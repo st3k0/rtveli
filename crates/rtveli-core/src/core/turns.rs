@@ -10,7 +10,7 @@ use rtveli_model::{
     PermissionKind, PermissionRequest, RunId, mentions,
 };
 use rtveli_store::StoreError;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::{Core, ensure_folder};
 use crate::command::{CoreError, Outcome};
@@ -19,7 +19,7 @@ use crate::prompt::{Prompt, Trigger};
 
 /// Where an agent's session in a channel stands, as shown to the user. Ordered from least to
 /// most busy.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Status {
     /// No session yet; the next message starts one.
     Idle,
@@ -40,7 +40,7 @@ impl Status {
 }
 
 /// Context window use reported by the agent, in tokens.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Usage {
     pub used: u64,
     pub size: u64,

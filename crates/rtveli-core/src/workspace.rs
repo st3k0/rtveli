@@ -1,0 +1,427 @@
+//! What a client draws, wherever the workspace lives: [`Workspace`] is the read side of [`Core`]
+//! plus [`Workspace::execute`], so the window works the same on this computer's `Core` and on a
+//! server's (through `rtveli-remote`). [`Snapshot`] is how a server sends that state.
+
+use std::path::PathBuf;
+
+use rtveli_model::{
+    Agent, AgentId, Channel, ChannelId, ChannelKind, Message, MessageId, ModelOption, PermissionRequest, Person,
+    Provider, ProviderKind, Run, RunStatus, Timestamp, Workflow, WorkflowId,
+};
+use serde::{Deserialize, Serialize};
+
+use crate::Wake;
+use crate::command::{Command, CoreError, Outcome};
+use crate::core::{Core, Status, Usage};
+use crate::paths;
+
+/// A workspace a client can show and change: the local [`Core`], or a server's.
+///
+/// Reads are cheap and never block. A remote workspace answers them from its latest copy of the
+/// server's state, and only has the messages of the channel it was told to [`show`](Self::show).
+pub trait Workspace {
+    fn agents(&self) -> &[Agent];
+    fn channels(&self) -> &[Channel];
+    fn workflows(&self) -> &[Workflow];
+    fn messages(&self, channel: ChannelId) -> &[Message];
+
+    fn agent(&self, id: AgentId) -> Option<&Agent> {
+        self.agents().iter().find(|a| a.id == id)
+    }
+
+    fn channel(&self, id: ChannelId) -> Option<&Channel> {
+        self.channels().iter().find(|c| c.id == id)
+    }
+
+    fn workflow(&self, id: WorkflowId) -> Option<&Workflow> {
+        self.workflows().iter().find(|w| w.id == id)
+    }
+
+    fn direct_channel(&self, agent: AgentId) -> Option<ChannelId> {
+        self.channels().iter().find(|c| c.kind == ChannelKind::Direct && c.is_member(agent)).map(|c| c.id)
+    }
+
+    /// Whether `message` is still receiving streamed text.
+    fn is_streaming(&self, channel: ChannelId, message: MessageId) -> bool;
+    /// Whether the agent's streamed text is arriving in the channel right now.
+    fn is_streaming_from(&self, channel: ChannelId, agent: AgentId) -> bool;
+    /// The agent's session in this channel.
+    fn status(&self, agent: AgentId, channel: ChannelId) -> Status;
+    /// The agent's busiest session anywhere.
+    fn agent_status(&self, agent: AgentId) -> Status;
+    /// Tasks and messages waiting for the agent in the channel.
+    fn queued(&self, agent: AgentId, channel: ChannelId) -> usize;
+    /// The channel's pending permission questions, in member order.
+    fn permissions(&self, channel: ChannelId) -> Vec<(AgentId, &PermissionRequest)>;
+    fn usage(&self, agent: AgentId, channel: ChannelId) -> Option<Usage>;
+    /// Whether anything runs or waits anywhere.
+    fn any_busy(&self) -> bool;
+
+    /// The agents in the channel that are working or starting, in member order.
+    fn busy(&self, channel: ChannelId) -> Vec<(AgentId, Status)> {
+        let members = self.channel(channel).map(|c| c.spec.members.clone()).unwrap_or_default();
+        members.into_iter().map(|a| (a, self.status(a, channel))).filter(|(_, s)| s.is_busy()).collect()
+    }
+
+    /// Whether the agent moved to its fallback because its plan hit a limit.
+    fn on_fallback(&self, agent: AgentId) -> bool;
+
+    /// The provider the agent runs on now: its own, or its fallback after a limit.
+    fn active_provider(&self, agent: AgentId) -> Option<&Provider> {
+        let agent = self.agent(agent)?;
+        match &agent.spec.fallback {
+            Some(fallback) if self.on_fallback(agent.id) => Some(fallback),
+            _ => Some(&agent.spec.provider),
+        }
+    }
+
+    /// The models a kind of provider offered in its latest session (empty until one has run).
+    fn models(&self, kind: ProviderKind) -> &[ModelOption];
+
+    /// The workflow's run that is under way or waiting for approval, if any.
+    fn active_run(&self, workflow: WorkflowId) -> Option<&Run>;
+    /// The workflow's latest run, active or over.
+    fn last_run(&self, workflow: WorkflowId) -> Option<&Run>;
+    /// When the schedule next starts the workflow (`None`: no schedule, or paused).
+    fn next_run_at(&self, workflow: WorkflowId) -> Option<Timestamp>;
+    /// A time as the user reads it: "Mon 9 Nov 09:00".
+    fn local_time(&self, at: Timestamp) -> String;
+
+    /// Change something. On a remote workspace this waits for the server's answer.
+    fn execute(&mut self, command: Command) -> Result<Outcome, CoreError>;
+    /// Take in what happened since the last call (agents' events, or the server's news). Call it
+    /// when woken; `true` when something changed.
+    fn poll(&mut self) -> bool;
+    /// The function to call when there is news for [`poll`](Self::poll).
+    fn set_wake(&mut self, wake: Wake);
+
+    /// The channel the client shows. A remote workspace fetches its messages; others ignore it.
+    fn show(&mut self, _channel: Option<ChannelId>) {}
+
+    /// Where new agents' folders go by default, on the machine that runs them.
+    fn agents_folder(&self) -> PathBuf {
+        paths::agents_folder()
+    }
+
+    /// Where this workspace lives, and who the client is there.
+    fn place(&self) -> Place {
+        Place::Here
+    }
+
+    /// This computer's core, when that's what this is. Previews and tests drive it directly.
+    fn local(&mut self) -> Option<&mut Core> {
+        None
+    }
+}
+
+/// Where a workspace lives.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// On this computer, with this computer's agents.
+    Here,
+    /// On a server. `problem` says why it can't be reached right now.
+    Server { address: String, me: Person, problem: Option<String> },
+}
+
+impl Place {
+    /// Whether the client may make or change agents, channels and workflows: always here, and
+    /// for owners on a server.
+    pub fn can_manage(&self) -> bool {
+        match self {
+            Place::Here => true,
+            Place::Server { me, .. } => me.role == rtveli_model::Role::Owner,
+        }
+    }
+
+    pub fn me(&self) -> Option<&Person> {
+        match self {
+            Place::Here => None,
+            Place::Server { me, .. } => Some(me),
+        }
+    }
+}
+
+impl Workspace for Core {
+    fn agents(&self) -> &[Agent] {
+        Core::agents(self)
+    }
+    fn channels(&self) -> &[Channel] {
+        Core::channels(self)
+    }
+    fn workflows(&self) -> &[Workflow] {
+        Core::workflows(self)
+    }
+    fn messages(&self, channel: ChannelId) -> &[Message] {
+        Core::messages(self, channel)
+    }
+    fn is_streaming(&self, channel: ChannelId, message: MessageId) -> bool {
+        Core::is_streaming(self, channel, message)
+    }
+    fn is_streaming_from(&self, channel: ChannelId, agent: AgentId) -> bool {
+        Core::is_streaming_from(self, channel, agent)
+    }
+    fn status(&self, agent: AgentId, channel: ChannelId) -> Status {
+        Core::status(self, agent, channel)
+    }
+    fn agent_status(&self, agent: AgentId) -> Status {
+        Core::agent_status(self, agent)
+    }
+    fn queued(&self, agent: AgentId, channel: ChannelId) -> usize {
+        Core::queued(self, agent, channel)
+    }
+    fn permissions(&self, channel: ChannelId) -> Vec<(AgentId, &PermissionRequest)> {
+        Core::permissions(self, channel)
+    }
+    fn usage(&self, agent: AgentId, channel: ChannelId) -> Option<Usage> {
+        Core::usage(self, agent, channel)
+    }
+    fn any_busy(&self) -> bool {
+        Core::any_busy(self)
+    }
+    fn on_fallback(&self, agent: AgentId) -> bool {
+        Core::on_fallback(self, agent)
+    }
+    fn models(&self, kind: ProviderKind) -> &[ModelOption] {
+        Core::models(self, kind)
+    }
+    fn active_run(&self, workflow: WorkflowId) -> Option<&Run> {
+        Core::active_run(self, workflow)
+    }
+    fn last_run(&self, workflow: WorkflowId) -> Option<&Run> {
+        Core::last_run(self, workflow)
+    }
+    fn next_run_at(&self, workflow: WorkflowId) -> Option<Timestamp> {
+        Core::next_run_at(self, workflow)
+    }
+    fn local_time(&self, at: Timestamp) -> String {
+        Core::local_time(self, at)
+    }
+    fn execute(&mut self, command: Command) -> Result<Outcome, CoreError> {
+        Core::execute(self, command)
+    }
+    fn poll(&mut self) -> bool {
+        Core::poll(self)
+    }
+    fn set_wake(&mut self, wake: Wake) {
+        Core::set_wake(self, wake);
+    }
+    fn local(&mut self) -> Option<&mut Core> {
+        Some(self)
+    }
+}
+
+// What a server sends
+
+/// A workspace's state for one person, without messages: everything the sidebar, headers and
+/// cards need. Fields beyond the model's (`role`, `runs_on`, `schedule_text`…) are there for thin
+/// clients like the web page, which don't share the model's code.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Snapshot {
+    /// Who asked; set by the server.
+    pub me: Option<Person>,
+    pub people: Vec<Person>,
+    pub agents: Vec<AgentState>,
+    pub channels: Vec<ChannelState>,
+    pub workflows: Vec<WorkflowState>,
+    /// The models each kind of provider offered.
+    pub models: Vec<ProviderModels>,
+    /// Where new agents' folders go by default, on the server.
+    pub agents_folder: PathBuf,
+    /// Whether anything runs or waits anywhere.
+    pub busy: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AgentState {
+    #[serde(flatten)]
+    pub agent: Agent,
+    /// The first line of the instructions.
+    pub role: String,
+    /// The provider it runs on now, as people read it: "Codex (gpt-6-luna)".
+    pub runs_on: String,
+    pub on_fallback: bool,
+    pub status: Status,
+    pub direct_channel: Option<ChannelId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ChannelState {
+    #[serde(flatten)]
+    pub channel: Channel,
+    /// Each member's session here, in member order.
+    pub sessions: Vec<SessionState>,
+    /// Pending permission questions, in member order.
+    pub permissions: Vec<Asking>,
+    /// Messages still receiving streamed text.
+    pub streaming: Vec<MessageId>,
+    /// Whether someone must answer something here: a permission question or an approval.
+    pub asking: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SessionState {
+    pub agent: AgentId,
+    pub status: Status,
+    pub queued: usize,
+    pub usage: Option<Usage>,
+    /// Whether its streamed text is arriving now.
+    pub streaming: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Asking {
+    pub agent: AgentId,
+    pub request: PermissionRequest,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WorkflowState {
+    #[serde(flatten)]
+    pub workflow: Workflow,
+    /// The run under way or waiting for approval.
+    pub run: Option<Run>,
+    pub last_run: Option<Run>,
+    pub next_run_at: Option<Timestamp>,
+    /// "Every Monday at 09:00"
+    pub schedule_text: Option<String>,
+    /// The next run in the server's time zone: "Mon 9 Nov 09:00".
+    pub next_run_text: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProviderModels {
+    pub kind: ProviderKind,
+    pub models: Vec<ModelOption>,
+}
+
+/// One channel's latest messages, oldest first.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ChannelMessages {
+    pub channel: ChannelId,
+    pub messages: Vec<Message>,
+}
+
+impl Core {
+    /// The workspace's state, for a server to send.
+    pub fn snapshot(&self) -> Snapshot {
+        let agents = Core::agents(self)
+            .iter()
+            .map(|agent| AgentState {
+                role: agent.role().to_string(),
+                runs_on: Workspace::active_provider(self, agent.id).map(Provider::describe).unwrap_or_default(),
+                on_fallback: Core::on_fallback(self, agent.id),
+                status: Core::agent_status(self, agent.id),
+                direct_channel: Workspace::direct_channel(self, agent.id),
+                agent: agent.clone(),
+            })
+            .collect();
+        let channels = Core::channels(self).iter().map(|c| self.channel_state(c)).collect();
+        let workflows = Core::workflows(self)
+            .iter()
+            .map(|workflow| {
+                let next_run_at = Core::next_run_at(self, workflow.id);
+                WorkflowState {
+                    run: Core::active_run(self, workflow.id).cloned(),
+                    last_run: Core::last_run(self, workflow.id).cloned(),
+                    next_run_at,
+                    schedule_text: workflow.spec.schedule.as_ref().map(|s| s.describe()),
+                    next_run_text: next_run_at.map(|t| Core::local_time(self, t)),
+                    workflow: workflow.clone(),
+                }
+            })
+            .collect();
+        let models = ProviderKind::ALL
+            .iter()
+            .map(|&kind| ProviderModels { kind, models: Core::models(self, kind).to_vec() })
+            .filter(|m| !m.models.is_empty())
+            .collect();
+        Snapshot {
+            me: None,
+            people: self.people().unwrap_or_default(),
+            agents,
+            channels,
+            workflows,
+            models,
+            agents_folder: paths::agents_folder(),
+            busy: Core::any_busy(self),
+        }
+    }
+
+    fn channel_state(&self, channel: &Channel) -> ChannelState {
+        let id = channel.id;
+        let sessions = channel
+            .spec
+            .members
+            .iter()
+            .map(|&agent| SessionState {
+                agent,
+                status: Core::status(self, agent, id),
+                queued: Core::queued(self, agent, id),
+                usage: Core::usage(self, agent, id),
+                streaming: Core::is_streaming_from(self, id, agent),
+            })
+            .collect();
+        let permissions: Vec<Asking> = Core::permissions(self, id)
+            .into_iter()
+            .map(|(agent, request)| Asking { agent, request: request.clone() })
+            .collect();
+        let streaming =
+            Core::messages(self, id).iter().map(|m| m.id).filter(|&m| Core::is_streaming(self, id, m)).collect();
+        let approval_waits = Core::workflows(self).iter().any(|w| {
+            w.spec.channel == id
+                && Core::active_run(self, w.id).is_some_and(|r| r.status == RunStatus::AwaitingApproval)
+        });
+        ChannelState {
+            asking: !permissions.is_empty() || approval_waits,
+            channel: channel.clone(),
+            sessions,
+            permissions,
+            streaming,
+        }
+    }
+
+    /// The channel's latest `limit` messages, for a server to send.
+    pub fn channel_messages(&self, channel: ChannelId, limit: usize) -> Option<ChannelMessages> {
+        Core::channel(self, channel)?;
+        let all = Core::messages(self, channel);
+        Some(ChannelMessages { channel, messages: all[all.len().saturating_sub(limit)..].to_vec() })
+    }
+}
+
+/// A time as people read it in a time zone: "Mon 9 Nov 09:00".
+pub fn time_in(at: Timestamp, tz: &jiff::tz::TimeZone) -> String {
+    jiff::Timestamp::from_millisecond(at.0)
+        .map(|t| t.to_zoned(tz.clone()).strftime("%a %-d %b %H:%M").to_string())
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use std::path::Path;
+    use std::sync::Arc;
+
+    use super::*;
+
+    #[test]
+    fn a_snapshot_survives_the_wire_and_answers_like_the_core() {
+        let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+        crate::demo::seed(&mut core, Path::new("/bin/true"), Path::new("/tmp/rtveli-agents")).unwrap();
+        let snapshot = core.snapshot();
+        let wire: Snapshot = serde_json::from_str(&serde_json::to_string(&snapshot).unwrap()).unwrap();
+        assert_eq!(wire, snapshot);
+
+        let ada = &wire.agents[0];
+        assert_eq!(
+            (ada.agent.name(), ada.status, ada.direct_channel),
+            ("Ada", Status::Idle, core.direct_channel(ada.agent.id))
+        );
+        let names: Vec<&str> = wire.channels.iter().map(|c| c.channel.name()).collect();
+        assert_eq!(names, core.channels().iter().map(Channel::name).collect::<Vec<_>>());
+        let release = wire.workflows.iter().find(|w| w.workflow.name() == "Release").unwrap();
+        assert_eq!((release.run.as_ref(), release.schedule_text.as_deref()), (None, None));
+        let report = wire.workflows.iter().find(|w| w.workflow.name() == "Weekly report").unwrap();
+        assert!(report.schedule_text.is_some() && report.next_run_text.is_some());
+    }
+}
