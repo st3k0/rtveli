@@ -16,6 +16,8 @@ web client where teammates, each with their own invite link, share channels with
 
 ![Ada hands the review to Linus in #launch](docs/shots/team.png)
 
+![Choosing Ada's model: providers by their logos, their models, and effort](docs/shots/model-picker.png)
+
 ## Try the demo
 
 ```sh
@@ -47,7 +49,9 @@ cargo run -p rtveli-app
 - **Providers:** Claude Code, Codex (your installed `codex`, through its own app-server protocol), Gemini
   (the Gemini CLI), any ACP agent program as a custom command, and chat-only models: Ollama, or any
   OpenAI-compatible API (OpenAI, OpenRouter, LM Studio…), with the key read from an environment variable.
-  Pick a model per agent, or leave it to the provider; the form suggests the models a provider offered.
+  Make an agent on one page: a shape and colour for its avatar, a name, what it helps with, and its
+  model in a picker that lists each provider (by its logo) and the models it offers, with how hard it
+  thinks (effort). Suggestions fill the form in for common jobs: fixer, reviewer, writer, tester…
 - **Moving and falling back.** Change an agent's provider in its settings, even while it works: its
   sessions stop, and the work it was doing starts again on the new provider, with the conversation so
   far. With a fallback set, an agent whose plan hits its limit moves there by itself and carries on.
@@ -140,7 +144,7 @@ How the pieces fit, and why: [docs/architecture.md](docs/architecture.md). Conve
 ## Known issues
 
 - **Codex and your plan.** Codex uses the model in `~/.codex/config.toml` unless the agent names one. If
-  your plan doesn't allow that model, turns fail with a message saying so: pick one the form suggests.
+  your plan doesn't allow that model, turns fail with a message saying so: pick one the picker lists.
 - **Gemini** is wired up but not yet tried with a real sign-in.
 - Only tested on macOS so far. The server's Docker image and systemd unit are written but not yet
   tried on a real Linux machine.

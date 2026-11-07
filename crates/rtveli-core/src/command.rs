@@ -1,7 +1,7 @@
 use rtveli_agents::LaunchError;
 use rtveli_model::{
-    AgentId, AgentSpec, ChannelError, ChannelId, ChannelSpec, PersonError, Provider, RunId, SpecError, WorkflowError,
-    WorkflowId, WorkflowSpec,
+    AgentId, AgentSpec, ChannelError, ChannelId, ChannelSpec, PersonError, Provider, ProviderKind, RunId, SpecError,
+    WorkflowError, WorkflowId, WorkflowSpec,
 };
 use rtveli_store::StoreError;
 use serde::{Deserialize, Serialize};
@@ -41,6 +41,11 @@ pub enum Command {
     /// Delete a group channel and its history.
     DeleteChannel {
         channel: ChannelId,
+    },
+    /// Ask a provider which models it offers, before any agent has run on it. The answer shows
+    /// in `models` once it comes.
+    LoadModels {
+        provider: ProviderKind,
     },
     /// Post the user's message. In a direct channel it goes to the agent; in a group channel to
     /// the agents it mentions (`@Ada`, `@all`), or to the only agent there is.

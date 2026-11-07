@@ -8,7 +8,9 @@ pub mod chat;
 mod connect;
 pub mod diff;
 mod form;
+pub mod logos;
 mod message;
+mod model_picker;
 mod sidebar;
 pub mod time;
 mod workflow_editor;
@@ -30,14 +32,17 @@ pub fn kit(dark: bool) -> &'static Kit {
 
 pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     let k = kit(cx.system_dark());
-    row()
+    let base = row()
         .key("root")
         .w_full()
         .h_full()
         .fill(k.c.bg_base)
         .child(sidebar::view(app, k))
         .child(el().w(1.0).h_full().fill(k.c.border_weak))
-        .child(main_pane(app, k))
+        .child(main_pane(app, k));
+    // Popovers draw over everything: the model picker, while the agent page has it open.
+    let overlays = if app.pane == Pane::AgentEditor { agent_editor::overlays(app, k) } else { Vec::new() };
+    rune_kit::root(base, overlays)
 }
 
 fn main_pane(app: &App, k: &Kit) -> El {

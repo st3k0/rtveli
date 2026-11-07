@@ -11,7 +11,14 @@ use rtveli_agents::{AcpLaunch, Launch, Session, SessionCommand, SessionEvent, sp
 use rtveli_model::{PermissionRequest, ToolStatus};
 
 fn launch(program: impl Into<String>, cwd: impl Into<std::path::PathBuf>) -> Launch {
-    Launch::Acp(AcpLaunch { program: program.into(), args: vec![], cwd: cwd.into(), mcp_servers: vec![], model: None })
+    Launch::Acp(AcpLaunch {
+        program: program.into(),
+        args: vec![],
+        cwd: cwd.into(),
+        mcp_servers: vec![],
+        model: None,
+        effort: None,
+    })
 }
 
 fn start() -> Session {
@@ -126,6 +133,7 @@ fn start_with(model: Option<&str>, args: &[&str]) -> Session {
         args: args.iter().map(|a| (*a).to_string()).collect(),
         cwd: std::env::temp_dir(),
         mcp_servers: vec![],
+        effort: None,
         model: model.map(String::from),
     });
     spawn(&launch, Arc::new(|| {})).unwrap_or_else(|e| panic!("spawn: {e}"))

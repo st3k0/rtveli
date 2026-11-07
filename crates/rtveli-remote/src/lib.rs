@@ -250,6 +250,10 @@ impl Workspace for Remote {
         self.state.snapshot.models.iter().find(|m| m.kind == kind).map_or(&[], |m| m.models.as_slice())
     }
 
+    fn loading_models(&self, kind: ProviderKind) -> bool {
+        self.state.snapshot.loading_models.contains(&kind)
+    }
+
     fn active_run(&self, workflow: WorkflowId) -> Option<&Run> {
         self.state.workflow(workflow)?.run.as_ref()
     }
@@ -315,7 +319,7 @@ impl Workspace for Remote {
         let mut changed = false;
         while let Some(news) = self.watch.next() {
             changed |= match news {
-                News::Fresh { snapshot, messages } => self.apply(snapshot, messages),
+                News::Fresh { snapshot, messages } => self.apply(*snapshot, messages),
                 News::Problem(problem) => self.problem.replace(problem.clone()).as_ref() != Some(&problem),
                 News::Answer(ticket, answer) => {
                     match &answer {

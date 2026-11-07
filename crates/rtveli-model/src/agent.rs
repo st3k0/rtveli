@@ -80,6 +80,11 @@ impl ProviderKind {
         ProviderKind::Custom,
     ];
 
+    /// Whether you can choose how hard its agents think.
+    pub fn has_effort(self) -> bool {
+        matches!(self, ProviderKind::ClaudeCode | ProviderKind::Codex | ProviderKind::Gemini)
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             ProviderKind::ClaudeCode => "Claude Code",
@@ -173,6 +178,12 @@ pub struct AgentSpec {
     /// Where the agent carries on when its provider's plan hits a limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fallback: Option<Provider>,
+    /// How hard it thinks, where the provider lets you choose; `None`: the provider's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<crate::Effort>,
+    /// Its avatar; `None`: one picked from its id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<crate::Look>,
 }
 
 impl AgentSpec {
@@ -239,6 +250,11 @@ pub struct Agent {
 impl Agent {
     pub fn name(&self) -> &str {
         &self.spec.name
+    }
+
+    /// Its avatar: the one chosen, or the one its id gives.
+    pub fn look(&self) -> crate::Look {
+        self.spec.look.unwrap_or_else(|| crate::Look::for_id(self.id.0))
     }
 
     /// The first line of the instructions, as a one-line role ("You fix failing tests.").

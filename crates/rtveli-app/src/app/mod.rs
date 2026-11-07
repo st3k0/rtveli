@@ -5,21 +5,20 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use rtveli_core::model::{
-    Agent, AgentId, AgentSpec, Channel, ChannelId, ChannelKind, ChannelSpec, MessageId, Provider, ProviderKind,
-};
-use rtveli_core::{Command, Outcome, Place, Posted, Ticket, Wake, Workspace, paths};
+use rtveli_core::model::{AgentId, Channel, ChannelId, ChannelKind, ChannelSpec, MessageId};
+use rtveli_core::{Command, Outcome, Posted, Ticket, Wake, Workspace};
 use rune::TextEdit;
 
 use crate::ui::diff::DiffLines;
 
+mod agent;
 mod places;
 mod workflow;
 
+pub use agent::{AgentEditor, Picker, ProviderFields, TEMPLATES, Which, hint, short_label};
 pub use places::{MCP_FLAG, Places};
 pub use workflow::{StepKind, WorkflowEditor};
 
@@ -64,7 +63,7 @@ pub struct App {
 }
 
 /// What a posted command's answer means for the window.
-enum Followup {
+pub(super) enum Followup {
     /// A message: if it fails, its text comes back to the composer.
     Send { channel: ChannelId, text: String },
     /// Anything else: only a failure shows.
@@ -146,7 +145,7 @@ impl App {
     }
 
     /// Send a chat command without waiting for it (on a server, it takes a moment).
-    fn post(&mut self, command: Command, followup: Followup) {
+    pub(super) fn post(&mut self, command: Command, followup: Followup) {
         match self.core.post(command) {
             Posted::Answered(answer) => self.answered(followup, answer),
             Posted::Pending(ticket) => {
@@ -249,23 +248,6 @@ impl App {
         self.post(Command::AnswerApproval { run, approve }, Followup::Chat);
     }
 
-    // Agents
-
-    pub fn new_agent(&mut self) {
-        self.agent_editor = AgentEditor::for_new(self.core.agents_folder());
-        self.pane = Pane::AgentEditor;
-        self.error = None;
-    }
-
-    pub fn edit_agent(&mut self, agent: AgentId) {
-        let base = self.core.agents_folder();
-        if let Some(agent) = self.core.agent(agent) {
-            self.agent_editor = AgentEditor::for_agent(agent, base);
-            self.pane = Pane::AgentEditor;
-            self.error = None;
-        }
-    }
-
     /// Back to the open channel, or the first there is.
     pub fn close_editor(&mut self) {
         if self.selected_channel().is_none() {
@@ -277,37 +259,6 @@ impl App {
         self.agent_editor.error = None;
         self.channel_editor.error = None;
         self.workflow_editor.error = None;
-    }
-
-    pub fn save_agent(&mut self) {
-        let spec = self.agent_editor.spec(self.core.place() == Place::Here);
-        let command = match self.agent_editor.agent {
-            Some(agent) => Command::UpdateAgent { agent, spec },
-            None => Command::CreateAgent { spec },
-        };
-        match self.core.execute(command) {
-            Ok(Outcome::AgentCreated(id)) => self.open_agent(id),
-            Ok(_) => self.close_editor(),
-            Err(e) => self.agent_editor.error = Some(e.to_string()),
-        }
-    }
-
-    pub fn delete_agent(&mut self) {
-        let Some(agent) = self.agent_editor.agent else { return };
-        if !self.agent_editor.confirm_delete {
-            self.agent_editor.confirm_delete = true;
-            return;
-        }
-        if let Err(e) = self.core.execute(Command::DeleteAgent { agent }) {
-            self.agent_editor.error = Some(e.to_string());
-            return;
-        }
-        self.after_delete();
-    }
-
-    pub fn set_folder(&mut self, folder: PathBuf) {
-        self.agent_editor.folder = TextEdit::new(folder.to_string_lossy());
-        self.agent_editor.folder_edited = true;
     }
 
     // Channels
@@ -362,7 +313,7 @@ impl App {
         self.after_delete();
     }
 
-    fn after_delete(&mut self) {
+    pub(super) fn after_delete(&mut self) {
         self.select(self.core.channels().first().map(|c| c.id));
         match self.selected {
             Some(id) => self.open_channel(id),
@@ -428,163 +379,6 @@ impl App {
     }
 }
 
-/// The agent form's fields.
-#[derive(Default)]
-pub struct AgentEditor {
-    /// The agent being edited; `None` for a new one.
-    pub agent: Option<AgentId>,
-    pub name: TextEdit,
-    pub instructions: TextEdit,
-    pub provider: ProviderFields,
-    /// Whether the agent has a fallback provider, and which.
-    pub has_fallback: bool,
-    pub fallback: ProviderFields,
-    pub folder: TextEdit,
-    /// Until the user types a folder, a new agent's folder follows its name, in this folder.
-    pub folder_edited: bool,
-    folder_base: PathBuf,
-    pub confirm_delete: bool,
-    pub error: Option<String>,
-}
-
-impl AgentEditor {
-    fn for_new(folder_base: PathBuf) -> AgentEditor {
-        AgentEditor {
-            name: focused(""),
-            folder: TextEdit::new(paths::agent_folder_in(&folder_base, "").to_string_lossy()),
-            folder_base,
-            fallback: ProviderFields { kind: ProviderKind::Codex, ..ProviderFields::default() },
-            ..AgentEditor::default()
-        }
-    }
-
-    fn for_agent(agent: &Agent, folder_base: PathBuf) -> AgentEditor {
-        let spec = &agent.spec;
-        AgentEditor {
-            agent: Some(agent.id),
-            name: focused(&spec.name),
-            instructions: TextEdit::new(&spec.instructions),
-            provider: ProviderFields::of(&spec.provider),
-            has_fallback: spec.fallback.is_some(),
-            fallback: spec.fallback.as_ref().map_or_else(
-                || ProviderFields { kind: ProviderKind::Codex, ..ProviderFields::default() },
-                ProviderFields::of,
-            ),
-            folder: TextEdit::new(spec.folder.to_string_lossy()),
-            folder_edited: true,
-            folder_base,
-            ..AgentEditor::default()
-        }
-    }
-
-    /// The name changed: a new agent's suggested folder follows it.
-    pub fn name_changed(&mut self) {
-        if !self.folder_edited {
-            self.folder =
-                TextEdit::new(paths::agent_folder_in(&self.folder_base, self.name.text.trim()).to_string_lossy());
-        }
-    }
-
-    /// The agent as typed. `~/` means this computer's home folder only when the agent runs here.
-    pub fn spec(&self, here: bool) -> AgentSpec {
-        let folder = self.folder.text.trim();
-        AgentSpec {
-            name: self.name.text.clone(),
-            instructions: self.instructions.text.clone(),
-            provider: self.provider.provider(),
-            folder: PathBuf::from(if here { expand_home(folder) } else { folder.to_string() }),
-            fallback: self.has_fallback.then(|| self.fallback.provider()),
-        }
-    }
-}
-
-/// Which provider fields of the agent form: the main provider or the fallback.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Which {
-    Main,
-    Fallback,
-}
-
-impl App {
-    pub fn provider_fields(&mut self, which: Which) -> &mut ProviderFields {
-        match which {
-            Which::Main => &mut self.agent_editor.provider,
-            Which::Fallback => &mut self.agent_editor.fallback,
-        }
-    }
-}
-
-/// The fields that pick a provider. Only those its kind uses count.
-#[derive(Default)]
-pub struct ProviderFields {
-    pub kind: ProviderKind,
-    /// Optional for Claude Code, Codex and Gemini (the provider's default); needed for chat models.
-    pub model: TextEdit,
-    pub command: TextEdit,
-    pub base_url: TextEdit,
-    pub api_key_env: TextEdit,
-}
-
-impl ProviderFields {
-    fn of(provider: &Provider) -> ProviderFields {
-        let mut fields = ProviderFields { kind: provider.kind(), ..ProviderFields::default() };
-        fields.model = TextEdit::new(provider.model().unwrap_or_default());
-        match provider {
-            Provider::Custom { command } => fields.command = TextEdit::new(command.as_str()),
-            Provider::OpenAi { base_url, api_key_env, .. } => {
-                fields.base_url = TextEdit::new(base_url.as_str());
-                fields.api_key_env = TextEdit::new(api_key_env.as_deref().unwrap_or_default());
-            }
-            _ => {}
-        }
-        fields
-    }
-
-    pub fn provider(&self) -> Provider {
-        let text = |edit: &TextEdit| edit.text.trim().to_string();
-        let optional = |edit: &TextEdit| Some(text(edit)).filter(|t| !t.is_empty());
-        match self.kind {
-            ProviderKind::ClaudeCode => Provider::ClaudeCode { model: optional(&self.model) },
-            ProviderKind::Codex => Provider::Codex { model: optional(&self.model) },
-            ProviderKind::Gemini => Provider::Gemini { model: optional(&self.model) },
-            ProviderKind::Ollama => Provider::Ollama { model: text(&self.model) },
-            ProviderKind::OpenAi => Provider::OpenAi {
-                base_url: text(&self.base_url),
-                model: text(&self.model),
-                api_key_env: optional(&self.api_key_env),
-            },
-            ProviderKind::Custom => Provider::Custom { command: text(&self.command) },
-        }
-    }
-}
-
-/// The provider picker's short labels.
-pub fn short_label(kind: ProviderKind) -> &'static str {
-    match kind {
-        ProviderKind::OpenAi => "OpenAI API",
-        ProviderKind::Custom => "Custom",
-        other => other.label(),
-    }
-}
-
-/// A line about what a provider needs and can do.
-pub fn hint(kind: ProviderKind) -> &'static str {
-    match kind {
-        ProviderKind::ClaudeCode => "Runs on your own Claude plan. Sign in once with `claude` in a terminal.",
-        ProviderKind::Codex => "Runs your installed `codex` on its own login and settings. Sign in once with `codex`.",
-        ProviderKind::Gemini => {
-            "Runs the Gemini CLI on your Google login or API key. The first start asks you to sign in."
-        }
-        ProviderKind::Ollama => {
-            "A local model, free and private. Chat only: it can't read files, run commands or hand off work."
-        }
-        ProviderKind::OpenAi => {
-            "Any OpenAI-compatible API: OpenAI, OpenRouter, LM Studio, vLLM. Chat only, like Ollama."
-        }
-        ProviderKind::Custom => "Any program that speaks the Agent Client Protocol (ACP) on stdin and stdout.",
-    }
-}
-
 /// The channel form's fields.
 #[derive(Default)]
 pub struct ChannelEditor {
@@ -621,12 +415,4 @@ fn focused(text: &str) -> TextEdit {
     let mut edit = TextEdit::new(text);
     edit.focused = true;
     edit
-}
-
-/// `~/x` → the home folder's `x`, as people type folders.
-fn expand_home(path: &str) -> String {
-    match (path.strip_prefix("~/"), std::env::var_os("HOME")) {
-        (Some(rest), Some(home)) => PathBuf::from(home).join(rest).to_string_lossy().into_owned(),
-        _ => path.to_string(),
-    }
 }

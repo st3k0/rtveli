@@ -199,13 +199,13 @@ fn channel_row(app: &App, channel: &Channel, now: Timestamp, k: &Kit) -> El {
     let preview = preview_line(app, id);
     let when = app.core.preview(id).map(|p| time::short(p.at, now));
     item(format!("channel-{}", id.0), channel.name(), app, Some(id), k)
-        .child(cluster(&members, k))
+        .child(cluster(app, &members, k))
         .child(lines(&format!("# {}", channel.name()), None, when, preview, marker, k))
         .on_press(move |s: &mut App| s.open_channel(id))
 }
 
 /// Up to two members' tiles, overlapping, or a # when there are none.
-fn cluster(members: &[&Agent], k: &Kit) -> El {
+fn cluster(app: &App, members: &[&Agent], k: &Kit) -> El {
     let ring = k.c.surface_base;
     match members {
         [] => row()
@@ -214,16 +214,11 @@ fn cluster(members: &[&Agent], k: &Kit) -> El {
             .fill(k.c.surface_raised)
             .center()
             .child(text("#").font(k.ty.ui_medium).color(k.c.text_muted)),
-        [only] => avatar::agent(only.id, only.name(), 32.0, k),
-        [first, second, ..] => {
-            el().size(32.0, 32.0).child(avatar::agent(first.id, first.name(), 22.0, k).absolute(0.0, 0.0)).child(
-                row()
-                    .radius(8.0)
-                    .border(2.0, ring)
-                    .child(avatar::agent(second.id, second.name(), 22.0, k))
-                    .absolute(8.0, 8.0),
-            )
-        }
+        [only] => avatar::agent(app, only.id, 32.0),
+        [first, second, ..] => el()
+            .size(32.0, 32.0)
+            .child(avatar::agent(app, first.id, 22.0).absolute(0.0, 0.0))
+            .child(row().radius(8.0).border(2.0, ring).child(avatar::agent(app, second.id, 22.0)).absolute(8.0, 8.0)),
     }
 }
 
@@ -266,7 +261,7 @@ fn agent_row(app: &App, agent: &Agent, now: Timestamp, k: &Kit) -> El {
     let when = channel.and_then(|c| app.core.preview(c)).map(|p| time::short(p.at, now));
     let marker = if status.is_busy() { Some(k.c.info.fg) } else { None };
     item(format!("agent-{}", id.0), agent.name(), app, channel, k)
-        .child(avatar::agent_with_status(id, agent.name(), status, 32.0, k.c.surface_base, k))
+        .child(avatar::agent_with_status(app, id, status, 32.0, k.c.surface_base, k))
         .child(lines(agent.name(), kind, when, line, marker, k))
         .on_press(move |s: &mut App| s.open_agent(id))
 }

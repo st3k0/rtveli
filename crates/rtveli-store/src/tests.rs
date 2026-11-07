@@ -14,6 +14,8 @@ fn spec(name: &str) -> AgentSpec {
         provider: Provider::Codex { model: None },
         folder: PathBuf::from("/work/ada"),
         fallback: None,
+        effort: None,
+        look: None,
     }
 }
 
@@ -44,6 +46,23 @@ fn agents_are_created_listed_updated_and_deleted() {
     store.delete_agent(linus.id).unwrap();
     assert!(matches!(store.agent(linus.id), Err(StoreError::NoSuchAgent(_))));
     assert!(matches!(store.delete_agent(linus.id), Err(StoreError::NoSuchAgent(_))));
+}
+
+#[test]
+fn an_agents_look_and_effort_are_kept() {
+    use rtveli_model::{Effort, Look, Shape, Swatch};
+    let mut store = Store::open_in_memory().unwrap();
+    let plain = store.create_agent(&spec("Ada")).unwrap();
+    assert_eq!((plain.spec.look, plain.spec.effort), (None, None));
+    let mut styled = spec("Linus");
+    styled.look = Some(Look { shape: Shape::Gem, color: Swatch::Teal });
+    styled.effort = Some(Effort::Max);
+    let linus = store.create_agent(&styled).unwrap();
+    assert_eq!(store.agent(linus.id).unwrap().spec, styled);
+    styled.effort = Some(Effort::Low);
+    store.update_agent(linus.id, &styled).unwrap();
+    assert_eq!(store.agent(linus.id).unwrap().spec.effort, Some(Effort::Low));
+    assert_eq!(store.agent(plain.id).unwrap().spec.look, None);
 }
 
 #[test]

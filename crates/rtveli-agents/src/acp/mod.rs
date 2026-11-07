@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
-use rtveli_model::ModelOption;
+use rtveli_model::{Effort, ModelOption};
 use serde_json::{Value, json};
 
 pub use self::parse::{parse_permission, parse_update};
@@ -34,6 +34,7 @@ pub(crate) fn spawn(launch: &AcpLaunch, wake: Wake) -> io::Result<Session> {
         cwd: program.cwd.clone(),
         mcp_servers: launch.mcp_servers.iter().map(mcp_server_json).collect(),
         model: launch.model.clone(),
+        effort: launch.effort,
     };
     let conn = program.conn.clone();
     thread::Builder::new().name("acp-driver".into()).spawn(move || drive(&conn, &emit, &setup, &command_rx))?;
@@ -44,6 +45,7 @@ struct Setup {
     cwd: std::path::PathBuf,
     mcp_servers: Vec<Value>,
     model: Option<String>,
+    effort: Option<Effort>,
 }
 
 /// An MCP server as ACP's `session/new` takes it (stdio transport).
@@ -77,6 +79,9 @@ fn drive(conn: &Arc<Conn>, emit: &Emit, setup: &Setup, commands: &Receiver<Sessi
         return emit.send(SessionEvent::Error("The agent opened no session.".into()));
     };
     choose_model(conn, emit, &session_id, &reply, setup.model.as_deref());
+    if let Some(effort) = setup.effort {
+        choose_effort(conn, emit, &session_id, &reply, effort);
+    }
     emit.send(SessionEvent::Ready { session_id: session_id.clone() });
 
     for command in commands {
@@ -175,6 +180,44 @@ fn choose_model(conn: &Conn, emit: &Emit, session_id: &str, reply: &Value, wante
     }
 }
 
+/// Select how hard the agent thinks through its `thought_level` config option. Agents without one
+/// think as they do: nothing to say about it.
+fn choose_effort(conn: &Conn, emit: &Emit, session_id: &str, reply: &Value, effort: Effort) {
+    let Some((config_id, value)) = effort_choice(reply, effort) else { return };
+    let params = json!({ "sessionId": session_id, "configId": config_id, "value": value });
+    if let Err(e) = wait(conn.request("session/set_config_option", params)) {
+        emit.send(SessionEvent::Error(format!("Could not set the effort to {}: {e}", effort.label())));
+    }
+}
+
+/// The session's `thought_level` option and the value that means `effort`: one named for it, or
+/// for Max the highest there is.
+fn effort_choice(reply: &Value, effort: Effort) -> Option<(String, String)> {
+    let option = reply.get("configOptions")?.as_array()?.iter().find(|o| {
+        o.get("category").and_then(Value::as_str) == Some("thought_level")
+            || o.get("id").and_then(Value::as_str).is_some_and(|id| id.contains("effort") || id.contains("thinking"))
+    })?;
+    let config_id = option.get("id").and_then(Value::as_str)?.to_string();
+    let values: Vec<(String, String)> = option
+        .get("options")?
+        .as_array()?
+        .iter()
+        .filter_map(|o| {
+            let value = o.get("value").and_then(Value::as_str)?.to_string();
+            let name = o.get("name").and_then(Value::as_str).unwrap_or(&value).to_lowercase();
+            Some((value, name))
+        })
+        .collect();
+    let word = effort.label().to_lowercase();
+    let named = values.iter().find(|(value, name)| value.to_lowercase() == word || name.contains(&word));
+    let chosen = match (named, effort) {
+        (Some((value, _)), _) => value.clone(),
+        (None, Effort::Max) => values.last()?.0.clone(),
+        (None, _) => return None,
+    };
+    Some((config_id, chosen))
+}
+
 fn model_options(option: &Value) -> Vec<ModelOption> {
     let options = option.get("options").and_then(Value::as_array).cloned().unwrap_or_default();
     options
@@ -213,6 +256,20 @@ fn dispatch(conn: &Conn, emit: &Emit, msg: &Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn effort_picks_the_thought_level_named_for_it() {
+        let reply = json!({ "configOptions": [
+            { "id": "model", "category": "model", "options": [{ "value": "opus" }] },
+            { "id": "effort", "category": "thought_level", "options": [
+                { "value": "low", "name": "Low" }, { "value": "med", "name": "Medium" }, { "value": "hi", "name": "High" },
+            ] },
+        ] });
+        assert_eq!(effort_choice(&reply, Effort::Medium), Some(("effort".into(), "med".into())));
+        assert_eq!(effort_choice(&reply, Effort::High), Some(("effort".into(), "hi".into())));
+        assert_eq!(effort_choice(&reply, Effort::Max), Some(("effort".into(), "hi".into())), "the highest there is");
+        assert_eq!(effort_choice(&json!({ "configOptions": [] }), Effort::Low), None);
+    }
 
     #[test]
     fn model_options_come_from_the_sessions_config() {

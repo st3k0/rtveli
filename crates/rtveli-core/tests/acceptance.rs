@@ -46,6 +46,7 @@ fn agent(core: &mut Core, name: &str, instructions: &str, folder: &Path) -> Agen
         provider: Provider::default(),
         folder: folder.into(),
         fallback: None,
+        ..AgentSpec::default()
     };
     let Ok(Outcome::AgentCreated(id)) = core.execute(Command::CreateAgent { spec }) else { panic!("create {name}") };
     id

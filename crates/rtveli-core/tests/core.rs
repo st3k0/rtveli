@@ -21,6 +21,7 @@ fn spec(name: &str, folder: &Path, instructions: &str) -> AgentSpec {
         provider: fake(&[]),
         folder: folder.join(name),
         fallback: None,
+        ..AgentSpec::default()
     }
 }
 
@@ -657,4 +658,31 @@ fn people_write_as_themselves_and_agents_know_who_wrote() {
     let fresh = core.renew_token(nino.id).unwrap();
     assert_eq!(core.person_for_token(&nino_token).unwrap(), None, "the old token stops working");
     assert_eq!(core.person_for_token(&fresh).unwrap().map(|p| p.name), Some("Nino".into()));
+}
+
+#[test]
+fn only_providers_that_can_say_are_asked_for_models() {
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    for kind in [ProviderKind::Ollama, ProviderKind::OpenAi, ProviderKind::Custom] {
+        assert_eq!(core.execute(Command::LoadModels { provider: kind }).unwrap(), Outcome::Done);
+        assert!(!core.loading_models(kind), "{kind:?} needs a model or command first");
+    }
+    assert!(core.snapshot().loading_models.is_empty());
+}
+
+#[test]
+fn an_agents_effort_and_look_survive_an_edit() {
+    use rtveli_core::model::{Effort, Look, Shape, Swatch};
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let mut ada = spec("Ada", dir.path(), "Fix bugs.");
+    ada.effort = Some(Effort::Low);
+    ada.look = Some(Look { shape: Shape::Drop, color: Swatch::Wine });
+    let Outcome::AgentCreated(id) = core.execute(Command::CreateAgent { spec: ada.clone() }).unwrap() else { panic!() };
+    let agent = core.agent(id).unwrap();
+    assert_eq!(
+        (agent.spec.effort, agent.look()),
+        (Some(Effort::Low), Look { shape: Shape::Drop, color: Swatch::Wine })
+    );
+    assert_eq!(core.snapshot().agents[0].face, agent.look());
 }

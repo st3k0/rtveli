@@ -4,7 +4,9 @@
 
 use std::path::Path;
 
-use rtveli_model::{AgentId, AgentSpec, ChannelSpec, Provider, Schedule, Step, Weekday, WorkflowSpec};
+use rtveli_model::{
+    AgentId, AgentSpec, ChannelSpec, Look, Provider, Schedule, Shape, Step, Swatch, Weekday, WorkflowSpec,
+};
 
 use crate::{Command, Core, CoreError, Outcome};
 
@@ -17,22 +19,37 @@ pub fn seed(core: &mut Core, program: &Path, folder: &Path) -> Result<(), CoreEr
         return Ok(());
     }
     let provider = Provider::Custom { command: format!("\"{}\" {AGENT_FLAG}", program.display()) };
-    let mut agent = |name: &str, instructions: &str| -> Result<AgentId, CoreError> {
+    let mut agent = |name: &str, instructions: &str, look: Look| -> Result<AgentId, CoreError> {
         let spec = AgentSpec {
             name: name.into(),
             instructions: instructions.into(),
             provider: provider.clone(),
             folder: folder.join(name),
             fallback: None,
+            effort: None,
+            look: Some(look),
         };
         match core.execute(Command::CreateAgent { spec })? {
             Outcome::AgentCreated(id) => Ok(id),
             _ => unreachable!("creating an agent creates an agent"),
         }
     };
-    let ada = agent("Ada", "You fix bugs and keep the tests green.\nExplain the cause before changing code.")?;
-    let linus = agent("Linus", "You review changes before they ship.\nBe specific: say what to change and why.")?;
-    let grace = agent("Grace", "You write the docs and the weekly report.\nKeep them short.")?;
+    let look = |shape, color| Look { shape, color };
+    let ada = agent(
+        "Ada",
+        "You fix bugs and keep the tests green.\nExplain the cause before changing code.",
+        look(Shape::Triangle, Swatch::Sky),
+    )?;
+    let linus = agent(
+        "Linus",
+        "You review changes before they ship.\nBe specific: say what to change and why.",
+        look(Shape::Square, Swatch::Orange),
+    )?;
+    let grace = agent(
+        "Grace",
+        "You write the docs and the weekly report.\nKeep them short.",
+        look(Shape::Flower, Swatch::Magenta),
+    )?;
 
     let mut channel = |name: &str, topic: &str, members: Vec<AgentId>| -> Result<_, CoreError> {
         let spec = ChannelSpec { name: name.into(), topic: topic.into(), members };

@@ -80,8 +80,14 @@ pub trait Workspace {
         }
     }
 
-    /// The models a kind of provider offered in its latest session (empty until one has run).
+    /// The models a kind of provider offered in its latest session (empty until one has run, or
+    /// [`Command::LoadModels`] asked).
     fn models(&self, kind: ProviderKind) -> &[ModelOption];
+
+    /// Whether the provider is being asked for its models.
+    fn loading_models(&self, _kind: ProviderKind) -> bool {
+        false
+    }
 
     /// The workflow's run that is under way or waiting for approval, if any.
     fn active_run(&self, workflow: WorkflowId) -> Option<&Run>;
@@ -214,6 +220,9 @@ impl Workspace for Core {
     fn models(&self, kind: ProviderKind) -> &[ModelOption] {
         Core::models(self, kind)
     }
+    fn loading_models(&self, kind: ProviderKind) -> bool {
+        Core::loading_models(self, kind)
+    }
     fn active_run(&self, workflow: WorkflowId) -> Option<&Run> {
         Core::active_run(self, workflow)
     }
@@ -255,6 +264,9 @@ pub struct Snapshot {
     pub workflows: Vec<WorkflowState>,
     /// The models each kind of provider offered.
     pub models: Vec<ProviderModels>,
+    /// Providers being asked for their models.
+    #[serde(default)]
+    pub loading_models: Vec<ProviderKind>,
     /// Where new agents' folders go by default, on the server.
     pub agents_folder: PathBuf,
     /// Whether anything runs or waits anywhere.
@@ -272,6 +284,8 @@ pub struct AgentState {
     pub on_fallback: bool,
     pub status: Status,
     pub direct_channel: Option<ChannelId>,
+    /// Its avatar: the one chosen, or the one its id gives, so clients needn't work it out.
+    pub face: rtveli_model::Look,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -395,6 +409,7 @@ impl Core {
                 on_fallback: Core::on_fallback(self, agent.id),
                 status: Core::agent_status(self, agent.id),
                 direct_channel: Workspace::direct_channel(self, agent.id),
+                face: agent.look(),
                 agent: agent.clone(),
             })
             .collect();
@@ -425,6 +440,7 @@ impl Core {
             channels,
             workflows,
             models,
+            loading_models: ProviderKind::ALL.into_iter().filter(|&k| Core::loading_models(self, k)).collect(),
             agents_folder: paths::agents_folder(),
             busy: Core::any_busy(self),
         }

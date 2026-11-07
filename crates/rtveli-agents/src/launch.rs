@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use rtveli_model::Provider;
+use rtveli_model::{Effort, Provider};
 
 /// Claude Code's ACP adapter. Pinned, so an adapter release never changes behaviour silently.
 pub const CLAUDE_ACP_PACKAGE: &str = "@agentclientprotocol/claude-agent-acp@0.101.0";
@@ -32,6 +32,8 @@ pub struct AcpLaunch {
     pub mcp_servers: Vec<McpServer>,
     /// The model to select, through the session's `model` config option.
     pub model: Option<String>,
+    /// How hard it thinks, through the session's `thought_level` config option, if it has one.
+    pub effort: Option<Effort>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,6 +42,8 @@ pub struct CodexLaunch {
     pub cwd: PathBuf,
     pub mcp_servers: Vec<McpServer>,
     pub model: Option<String>,
+    /// Codex's reasoning effort.
+    pub effort: Option<Effort>,
 }
 
 /// An MCP server the agent starts itself, over stdio.
@@ -90,6 +94,7 @@ impl Launch {
                 cwd: cwd.clone(),
                 mcp_servers: Vec::new(),
                 model: model.clone(),
+                effort: None,
             })
         };
         match provider {
@@ -100,11 +105,19 @@ impl Launch {
                 cwd,
                 mcp_servers: Vec::new(),
                 model: model.clone(),
+                effort: None,
             })),
             Provider::Custom { command } => {
                 let mut words = shell_words::split(command).map_err(|_| LaunchError::BadQuoting)?.into_iter();
                 let program = words.next().ok_or(LaunchError::EmptyCommand)?;
-                Ok(Launch::Acp(AcpLaunch { program, args: words.collect(), cwd, mcp_servers: Vec::new(), model: None }))
+                Ok(Launch::Acp(AcpLaunch {
+                    program,
+                    args: words.collect(),
+                    cwd,
+                    mcp_servers: Vec::new(),
+                    model: None,
+                    effort: None,
+                }))
             }
             Provider::Ollama { model } => Ok(Launch::Http(HttpLaunch {
                 api: HttpApi::Ollama,
@@ -119,6 +132,16 @@ impl Launch {
                 api_key_env: api_key_env.clone(),
             })),
         }
+    }
+
+    /// Think this hard, where the agent lets us choose. Chat-only providers ignore it.
+    pub fn with_effort(mut self, effort: Option<Effort>) -> Launch {
+        match &mut self {
+            Launch::Acp(acp) => acp.effort = effort,
+            Launch::Codex(codex) => codex.effort = effort,
+            Launch::Http(_) => {}
+        }
+        self
     }
 
     /// Give the session an MCP server. Chat-only providers ignore it.

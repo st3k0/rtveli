@@ -2,8 +2,9 @@
 //! an in-memory core, with agent events applied directly: no agent program starts.
 
 use rtveli_core::model::{
-    AgentId, AgentRef, AgentSpec, ChannelId, ChannelSpec, FileEdit, MessageBody, PermissionKind, PermissionOption,
-    PermissionRequest, Provider, RequestId, Schedule, Step, ToolCall, ToolStatus, Weekday, WorkflowSpec,
+    AgentId, AgentRef, AgentSpec, ChannelId, ChannelSpec, FileEdit, Look, MessageBody, PermissionKind,
+    PermissionOption, PermissionRequest, Provider, RequestId, Schedule, Shape, Step, Swatch, ToolCall, ToolStatus,
+    Weekday, WorkflowSpec,
 };
 use rtveli_core::{Command, Outcome, SessionEvent};
 
@@ -18,6 +19,7 @@ pub const SCENES: &[Scene] = &[
     ("permission", permission),
     ("team", team),
     ("agent-editor", agent_editor),
+    ("model-picker", model_picker),
     ("channel-editor", channel_editor),
     ("workflow", workflow),
     ("approval", approval),
@@ -125,6 +127,20 @@ pub fn agent_editor(app: &mut App) {
     app.edit_agent(AgentId(1));
 }
 
+/// Editing Ada, with the model picker open on Claude Code's models.
+pub fn model_picker(app: &mut App) {
+    chat(app);
+    let ada = AgentId(1);
+    let channel = direct(app, ada);
+    let models = [("opus", "Claude Opus 5.5"), ("sonnet", "Claude Sonnet 5.5"), ("haiku", "Claude Haiku 5.5")]
+        .map(|(id, name)| rtveli_core::model::ModelOption { id: id.into(), name: name.into() });
+    event(app, ada, channel, SessionEvent::Models(models.to_vec()));
+    app.edit_agent(ada);
+    app.agent_editor.provider.model = rune::TextEdit::new("sonnet");
+    app.set_effort(Some(rtveli_core::model::Effort::High));
+    app.open_picker(crate::app::Which::Main);
+}
+
 /// Editing #launch.
 pub fn channel_editor(app: &mut App) {
     team(app);
@@ -201,7 +217,15 @@ fn team_of_two(app: &mut App) -> (AgentId, AgentId) {
 }
 
 fn add_agent(app: &mut App, name: &str, provider: Provider, instructions: &str) -> AgentId {
+    // The demo team's looks, so previews match what people see.
+    let look = match name {
+        "Ada" => Some(Look { shape: Shape::Triangle, color: Swatch::Sky }),
+        "Linus" => Some(Look { shape: Shape::Square, color: Swatch::Orange }),
+        _ => None,
+    };
     let spec = AgentSpec {
+        look,
+        effort: None,
         name: name.into(),
         instructions: instructions.into(),
         provider,
