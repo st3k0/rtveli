@@ -295,6 +295,21 @@ repository never touch each other's files or the user's checkout.
   system notifications (`notify-rust`, off a background thread; off in Settings, kept as a file in
   the data folder); the web client uses the browser's, once the person turns them on.
 
+## Attachments
+
+- **Kept by the core.** `Workspace::attach(name, bytes)` keeps a copy in a folder of its own under
+  `<data>/attachments` (the name's folders dropped, up to `Attachment::MAX_SIZE`) and records it
+  (`attachments`). On a server that is `POST /api/attachments?name=`, for anyone signed in.
+- **Sent by id.** `Send` names attachments by id, so a client can't point agents at a path of its
+  choosing; the core looks them up and puts them on the message (`MessageBody::User`'s
+  `attachments`).
+- **Agents read them.** The prompt for the message ends with each file's name, size and path, and
+  history lines mention them, so any agent with file tools opens them itself (Claude Code reads
+  pictures this way).
+- **People see them.** `GET /api/attachments/{id}` serves a kept file to anyone signed in, pictures
+  inline and the rest as downloads, with `nosniff`. The web client fetches them with its header
+  and shows pictures; the desktop app shows each file's kind, name and size.
+
 ## Search and the palette
 
 - **The index.** `message_search` is an FTS5 table (`unicode61`, diacritics folded) of what people
@@ -335,6 +350,7 @@ One SQLite file, WAL mode, foreign keys on. Migrations are SQL strings applied i
 | `people` | name (unique, case-insensitive), role (owner or member), the token's SHA-256 |
 | `branches` | an isolated agent's branch: repository, name, base branch and commit, worktree (deleted with the agent) |
 | `permission_rules` | an agent (or NULL: every agent), a title pattern, allow or refuse (deleted with the agent) |
+| `attachments` | files attached to messages: name, size, and where Rtveli kept its copy |
 | `reads` | each reader's last-read message per channel; reader 0 is the person at this computer (deleted with the channel) |
 
 Messages keep their author's name, so what a deleted agent said in a group channel still reads well.

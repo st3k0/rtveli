@@ -1,7 +1,7 @@
 use rtveli_agents::LaunchError;
 use rtveli_model::{
-    AgentId, AgentSpec, ChannelError, ChannelId, ChannelSpec, MessageId, PersonError, Provider, ProviderKind, RuleId,
-    RunId, SpecError, WorkflowError, WorkflowId, WorkflowSpec,
+    AgentId, AgentSpec, AttachmentId, ChannelError, ChannelId, ChannelSpec, MessageId, PersonError, Provider,
+    ProviderKind, RuleId, RunId, SpecError, WorkflowError, WorkflowId, WorkflowSpec,
 };
 use rtveli_store::StoreError;
 use serde::{Deserialize, Serialize};
@@ -86,6 +86,9 @@ pub enum Command {
     Send {
         channel: ChannelId,
         text: String,
+        /// Files given to [`Workspace::attach`](crate::Workspace::attach) first.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<AttachmentId>,
     },
     /// Answer an agent's pending permission question: `Some(option id)`, or `None` to dismiss.
     AnswerPermission {
@@ -119,6 +122,13 @@ pub enum Command {
     },
     /// Stop everything, everywhere, workflow runs included.
     StopAll,
+}
+
+impl Command {
+    /// A message with nothing attached.
+    pub fn send(channel: ChannelId, text: impl Into<String>) -> Command {
+        Command::Send { channel, text: text.into(), attachments: Vec::new() }
+    }
 }
 
 /// What a command produced, beyond the state change.
@@ -155,6 +165,10 @@ pub enum CoreError {
     Busy { name: String },
     #[error("Type a message first.")]
     EmptyMessage,
+    #[error("{name} is too big to attach: files can be up to {max} MB.", max = rtveli_model::Attachment::MAX_SIZE / (1024 * 1024))]
+    AttachmentTooBig { name: String },
+    #[error("That attachment is gone. Attach the file again.")]
+    NoSuchAttachment,
     #[error("{agent} isn't in #{channel}. Add {agent} to the channel, or pick an agent who is.")]
     NotInChannel { agent: String, channel: String },
     #[error("\u{201c}{name}\u{201d} is already running. Wait for it to finish, or stop it.")]

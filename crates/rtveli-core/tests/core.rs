@@ -55,7 +55,7 @@ fn dm(core: &Core, agent: AgentId) -> ChannelId {
 }
 
 fn send(core: &mut Core, channel: ChannelId, text: &str) -> Vec<AgentId> {
-    match core.execute(Command::Send { channel, text: text.into() }) {
+    match core.execute(Command::send(channel, text)) {
         Ok(Outcome::Sent { to }) => to,
         other => panic!("send: {other:?}"),
     }
@@ -195,6 +195,33 @@ fn permission_answers_reach_the_agent_and_are_noted() {
 }
 
 #[test]
+fn attached_files_are_kept_and_agents_are_told_where() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let channel = dm(&core, ada);
+    let shot = core.attach("../screens/login.png", b"\x89PNG fake").unwrap();
+    assert_eq!((shot.name.as_str(), shot.size), ("login.png", 9), "folders in the name are dropped");
+    assert_eq!(std::fs::read(&shot.path).unwrap(), b"\x89PNG fake");
+
+    // Files alone are a message too.
+    let sent = core.execute(Command::Send { channel, text: String::new(), attachments: vec![shot.id] }).unwrap();
+    assert_eq!(sent, Outcome::Sent { to: vec![ada] });
+    settle(&mut core);
+    let mine = core.messages(channel).iter().find(|m| m.author.agent().is_none()).unwrap();
+    assert_eq!(mine.body.attachments(), std::slice::from_ref(&shot));
+    let heard = replies(&core, channel, ada).join("");
+    assert!(heard.contains(&shot.path.display().to_string()), "Ada was told where it is: {heard}");
+
+    let too_big = vec![0u8; usize::try_from(rtveli_core::model::Attachment::MAX_SIZE).unwrap() + 1];
+    let error = core.attach("huge.bin", &too_big).unwrap_err().to_string();
+    assert!(error.starts_with("huge.bin is too big to attach"), "{error}");
+    let gone = rtveli_core::model::AttachmentId(999);
+    let error = core.execute(Command::Send { channel, text: "see".into(), attachments: vec![gone] }).unwrap_err();
+    assert_eq!(error.to_string(), "That attachment is gone. Attach the file again.");
+}
+
+#[test]
 fn each_reader_has_their_own_unread_news() {
     use rtveli_core::model::{Author, Role};
     let dir = tempfile::tempdir().unwrap();
@@ -209,7 +236,7 @@ fn each_reader_has_their_own_unread_news() {
     let (nino, _) = core.invite("Nino", Role::Member).unwrap();
     assert_eq!(core.unread_for(Some(nino.id), channel), 0);
     let as_nino = Author::Person(nino.as_ref());
-    core.execute_as(as_nino.clone(), Command::Send { channel, text: "hi from Nino".into() }).unwrap();
+    core.execute_as(as_nino.clone(), Command::send(channel, "hi from Nino")).unwrap();
     settle(&mut core);
     assert_eq!(core.unread_for(Some(nino.id), channel), 1, "Ada's answer to Nino");
     assert_eq!(core.unread_for(None, channel), 3, "for you: Nino's message too");
@@ -306,7 +333,7 @@ fn editing_an_agent_ends_its_sessions_and_deleting_removes_its_direct_channel() 
 
     core.execute(Command::DeleteAgent { agent: ada }).unwrap();
     assert!(core.agents().is_empty() && core.channel(channel).is_none() && core.messages(channel).is_empty());
-    let gone = core.execute(Command::Send { channel, text: "hi".into() });
+    let gone = core.execute(Command::send(channel, "hi"));
     assert!(matches!(gone, Err(CoreError::Store(StoreError::NoSuchChannel(_)))));
 }
 
@@ -323,7 +350,7 @@ fn bad_specs_and_messages_are_refused_with_a_reason() {
     let bad_channel = core
         .execute(Command::CreateChannel { spec: ChannelSpec { name: "two words".into(), ..ChannelSpec::default() } });
     assert!(matches!(bad_channel, Err(CoreError::Channel(_))));
-    let empty = core.execute(Command::Send { channel: dm(&core, ada), text: "  ".into() });
+    let empty = core.execute(Command::send(dm(&core, ada), "  "));
     assert!(matches!(empty, Err(CoreError::EmptyMessage)));
 }
 
@@ -716,7 +743,7 @@ fn people_write_as_themselves_and_agents_know_who_wrote() {
     let linus = create(&mut core, spec("Linus", dir.path(), ""));
     let launch = group(&mut core, "launch", &[ada, linus]);
     let say = |core: &mut Core, who: &rtveli_core::model::Person, text: &str| {
-        core.execute_as(Author::Person(who.as_ref()), Command::Send { channel: launch, text: text.into() }).unwrap();
+        core.execute_as(Author::Person(who.as_ref()), Command::send(launch, text)).unwrap();
     };
     say(&mut core, &nino, "@Ada can you check the build?");
     settle(&mut core);

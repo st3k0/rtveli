@@ -182,6 +182,16 @@ const MIGRATIONS: &[&str] = &[
     INSERT INTO message_search (rowid, text)
         SELECT id, coalesce(json_extract(messages.body, '$.text'), json_extract(messages.body, '$.task'), '') FROM messages WHERE kind IN ('user', 'agent', 'error', 'handoff', 'workflow_step', 'approval');
     "#,
+    // 11: files people attached to messages; Rtveli keeps a copy of each at `path`.
+    r#"
+    CREATE TABLE attachments (
+        id          INTEGER PRIMARY KEY,
+        name        TEXT    NOT NULL,
+        size        INTEGER NOT NULL,
+        path        TEXT    NOT NULL,
+        created_at  INTEGER NOT NULL
+    ) STRICT;
+    "#,
 ];
 
 /// The schema version this build writes.

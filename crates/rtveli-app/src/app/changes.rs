@@ -96,7 +96,7 @@ impl App {
              conflicts keeping both changes' intent, run the tests, and tell me when it's done."
         );
         self.open_channel(channel);
-        self.post(Command::Send { channel, text: text.clone() }, Followup::Send { channel, text });
+        self.post(Command::send(channel, text.clone()), Followup::Send { channel, text, attachments: Vec::new() });
     }
 }
 

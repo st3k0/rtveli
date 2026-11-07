@@ -1,6 +1,7 @@
 //! [`Core`]: agents, channels, their sessions and history. This file holds the state, reading,
 //! and agent and channel changes; `turns` runs agent sessions; `team` serves the team tools.
 
+mod attachments;
 mod branches;
 mod models;
 mod people;
@@ -51,6 +52,8 @@ pub struct Core {
     models: HashMap<ProviderKind, Vec<ModelOption>>,
     /// Where isolated agents' worktrees go.
     worktrees: PathBuf,
+    /// Where attached files are kept.
+    attachments: PathBuf,
     /// Isolated agents' branches, with what each has changed as of its last turn.
     branches: HashMap<AgentId, (rtveli_model::Branch, crate::git::DiffStat)>,
     /// Standing answers to permission questions, oldest first.
@@ -92,20 +95,22 @@ impl Core {
             std::fs::create_dir_all(dir)
                 .map_err(|e| CoreError::Io(format!("Could not create {}: {e}", dir.display())))?;
         }
-        let worktrees = path.parent().map_or_else(|| PathBuf::from("worktrees"), |dir| dir.join("worktrees"));
-        Core::with_store(Store::open(path)?, wake, worktrees)
+        let files = path.parent().map_or_else(|| PathBuf::from("."), Path::to_path_buf);
+        Core::with_store(Store::open(path)?, wake, &files)
     }
 
     /// A core on a throwaway in-memory database, for tests and previews. Isolated agents' worktrees
-    /// go in a folder of its own under the system's temporary folder.
+    /// and attachments go in a folder of its own under the system's temporary folder.
     pub fn in_memory(wake: Wake) -> Result<Core, CoreError> {
-        let worktrees = std::env::temp_dir().join(format!("rtveli-worktrees-{:x}", new_epoch()));
-        Core::with_store(Store::open_in_memory()?, wake, worktrees)
+        let files = std::env::temp_dir().join(format!("rtveli-{:x}", new_epoch()));
+        Core::with_store(Store::open_in_memory()?, wake, &files)
     }
 
-    fn with_store(store: Store, wake: Wake, worktrees: PathBuf) -> Result<Core, CoreError> {
+    /// `files` is the folder beside the database: worktrees and attachments go there.
+    fn with_store(store: Store, wake: Wake, files: &Path) -> Result<Core, CoreError> {
         let mut core = Core {
-            worktrees,
+            worktrees: files.join("worktrees"),
+            attachments: files.join("attachments"),
             branches: HashMap::new(),
             rules: store.rules()?,
             reads: store.reads()?.into_iter().map(|(reader, channel, message)| ((reader, channel), message)).collect(),
@@ -289,7 +294,7 @@ impl Core {
             Command::CreateChannel { spec } => self.create_channel(&spec).map(Outcome::ChannelCreated),
             Command::UpdateChannel { channel, spec } => self.update_channel(channel, &spec).map(done),
             Command::DeleteChannel { channel } => self.delete_channel(channel).map(done),
-            Command::Send { channel, text } => self.send(channel, &text),
+            Command::Send { channel, text, attachments } => self.send(channel, &text, &attachments),
             Command::AnswerPermission { channel, agent, option_id } => {
                 self.answer(SessionKey { agent, channel }, option_id).map(done)
             }

@@ -4,7 +4,7 @@
 "use strict";
 
 const TOKEN_KEY = "rtveli.token";
-const state = { token: null, data: null, channel: null, view: null, socket: null, timer: null, refreshing: false, again: false, section: "chats", page: null, changes: null, highlight: null, reveal: null,
+const state = { token: null, data: null, channel: null, view: null, socket: null, timer: null, refreshing: false, again: false, section: "chats", page: null, changes: null, highlight: null, reveal: null, attaching: [],
   // The last place each channel was marked read; what the reader has been told about.
   marked: {}, watch: { primed: false, asked: new Set(), approvals: new Set(), unread: new Map(), pending: new Set() } };
 const $ = (id) => document.getElementById(id);
@@ -681,7 +681,11 @@ $("search").addEventListener("input", () => state.data && renderSidebar(state.da
 
 function openChannel(id) {
   if (!id) return;
-  if (id !== state.channel) state.highlight = null;
+  if (id !== state.channel) {
+    state.highlight = null;
+    state.attaching = [];
+    drawAttaching();
+  }
   state.channel = id;
   state.page = null;
   $("hint").hidden = true;
@@ -777,7 +781,8 @@ function blocks(messages) {
 function block(b, channel) {
   switch (b.type) {
     case "day": return el("div", { class: "day" }, b.label);
-    case "mine": return tag(el("div", { class: "mine" }, el("div", { class: "bubble" }, b.m.body.text), el("span", { class: "time" }, clock(b.m.at))), b.m);
+    case "mine": return tag(el("div", { class: "mine" }, b.m.body.text ? el("div", { class: "bubble" }, b.m.body.text) : null,
+      files(b.m.body.attachments), el("span", { class: "time" }, clock(b.m.at))), b.m);
     case "event": return tag(event(b.m), b.m);
     default: {
       const a = b.author;
@@ -801,7 +806,7 @@ function entry(m, channel) {
   const body = m.body;
   switch (body.type) {
     case "agent": return markdown(body.text, channel.streaming.includes(m.id));
-    case "user": return el("div", { class: "bubble", style: "align-self:flex-start" }, body.text);
+    case "user": return el("div", { class: "theirs" }, body.text ? el("div", { class: "bubble", style: "align-self:flex-start" }, body.text) : null, files(body.attachments));
     case "thought": return el("div", { class: "thought" }, body.text);
     case "error": return el("div", { class: "oops" }, body.text);
     case "checkpoint": return checkpoint(m);
@@ -1003,13 +1008,17 @@ $("composer").addEventListener("submit", async (event) => {
   event.preventDefault();
   const text = $("text").value.trim();
   const channel = state.channel;
-  if (!text || !channel) return;
+  const attached = state.attaching;
+  if ((!text && !attached.length) || !channel) return;
   $("text").value = "";
+  state.attaching = [];
+  drawAttaching();
   $("hint").hidden = true;
   resize();
-  const outcome = await run({ command: "send", channel, text });
+  const outcome = await run({ command: "send", channel, text, attachments: attached.map((a) => a.id) });
   if (!outcome) {
     if (!$("text").value.trim() && state.channel === channel) { $("text").value = text; resize(); }
+    if (!state.attaching.length && state.channel === channel) { state.attaching = attached; drawAttaching(); }
     return;
   }
   const group = channelOf(channel)?.kind === "group";
@@ -1018,6 +1027,81 @@ $("composer").addEventListener("submit", async (event) => {
     $("hint").hidden = false;
   }
 });
+// Attachments: chosen with the paper clip, dropped on the chat or pasted; uploaded at once and
+// sent with the message. Pictures show as pictures; other files download when pressed.
+async function attachFiles(list) {
+  for (const file of list) {
+    try {
+      const response = await fetch(`/api/attachments?name=${encodeURIComponent(file.name || "pasted.png")}`, {
+        method: "POST", headers: { "Authorization": `Bearer ${state.token}`, "Content-Type": "application/octet-stream" }, body: file,
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
+      state.attaching.push(body);
+      showError(null);
+    } catch (e) {
+      showError(e.message);
+    }
+  }
+  drawAttaching();
+}
+
+function drawAttaching() {
+  $("attaching").replaceChildren(...state.attaching.map((a) => chip(a, () => {
+    state.attaching = state.attaching.filter((x) => x.id !== a.id);
+    drawAttaching();
+  })));
+}
+
+const isImage = (a) => /\.(png|jpe?g|gif|webp)$/i.test(a.name);
+const sizeLabel = (n) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.ceil(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`);
+// Attachments are fetched with the sign-in header, once each.
+const blobs = new Map();
+function blobUrl(a) {
+  if (!blobs.has(a.id)) {
+    blobs.set(a.id, fetch(`/api/attachments/${a.id}`, { headers: { "Authorization": `Bearer ${state.token}` } })
+      .then((r) => (r.ok ? r.blob() : Promise.reject(new Error(`HTTP ${r.status}`)))).then((b) => URL.createObjectURL(b)));
+  }
+  return blobs.get(a.id);
+}
+
+function chip(a, remove) {
+  return el("span", { class: "chip", title: a.name },
+    el("span", { class: "chip-name" }, a.name), el("span", { class: "chip-size" }, sizeLabel(a.size)),
+    remove ? el("button", { type: "button", class: "chip-remove", "aria-label": `Remove ${a.name}`, onclick: remove }, "×") : null);
+}
+
+// A message's files: pictures as pictures, the rest as chips that download.
+function files(attachments) {
+  if (!attachments?.length) return null;
+  return el("div", { class: "files" }, attachments.map((a) => {
+    if (isImage(a)) {
+      const img = el("img", { class: "picture", alt: a.name, title: a.name });
+      blobUrl(a).then((url) => { img.src = url; }).catch(() => img.replaceWith(chip(a)));
+      return img;
+    }
+    const node = chip(a);
+    node.classList.add("download");
+    node.onclick = () => blobUrl(a).then((url) => el("a", { href: url, download: a.name }).click()).catch((e) => showError(e.message));
+    return node;
+  }));
+}
+
+$("attach").addEventListener("click", () => $("attach-input").click());
+$("attach-input").addEventListener("change", (event) => { attachFiles([...event.target.files]); event.target.value = ""; });
+$("text").addEventListener("paste", (event) => {
+  const pasted = [...(event.clipboardData?.files || [])];
+  if (pasted.length) { event.preventDefault(); attachFiles(pasted); }
+});
+for (const id of ["scroller", "chat-foot"]) {
+  $(id).addEventListener("dragover", (event) => { if (event.dataTransfer?.types.includes("Files")) event.preventDefault(); });
+  $(id).addEventListener("drop", (event) => {
+    if (!event.dataTransfer?.files.length) return;
+    event.preventDefault();
+    attachFiles([...event.dataTransfer.files]);
+  });
+}
+
 // The palette (Cmd/Ctrl+K): go to a chat, agent or workflow by name, start something, or find
 // what was said. The arrows choose, Return goes, Escape closes.
 const palette = { open: false, query: "", chosen: 0, hits: [], error: null, timer: null, node: null };

@@ -98,7 +98,7 @@ fn m1_ada_fixes_a_real_bug_and_the_history_survives_a_restart() {
         let ada = agent(&mut core, "Ada", ADA, &repo);
         let channel = core.direct_channel(ada).unwrap();
         let text = "The test in test_calc.py fails. Find the bug and fix it, then run the tests to check.";
-        core.execute(Command::Send { channel, text: text.into() }).unwrap();
+        core.execute(Command::send(channel, text)).unwrap();
         run(&mut core, channel);
         (ada, channel)
     };
@@ -108,7 +108,7 @@ fn m1_ada_fixes_a_real_bug_and_the_history_survives_a_restart() {
 
     let core = Core::open(&db, Arc::new(|| {})).unwrap();
     let messages = core.messages(channel);
-    assert!(matches!(&messages[0].body, MessageBody::User { text } if text.contains("test_calc.py")));
+    assert!(matches!(&messages[0].body, MessageBody::User { text, .. } if text.contains("test_calc.py")));
     let edit = messages.iter().find_map(|m| match &m.body {
         MessageBody::Tool(call) => call.edits.iter().find(|e| e.path.ends_with("calc.py")),
         _ => None,
@@ -131,7 +131,7 @@ fn m2_ada_hands_the_review_to_linus_who_finishes_it_alone() {
     let Ok(Outcome::ChannelCreated(launch)) = core.execute(Command::CreateChannel { spec }) else { panic!("channel") };
 
     let text = "@Ada the test in test_calc.py fails. Fix it. Once the tests pass, hand the review to Linus.";
-    core.execute(Command::Send { channel: launch, text: text.into() }).unwrap();
+    core.execute(Command::send(launch, text)).unwrap();
     let approvals = run(&mut core, launch);
     eprintln!("approvals the user would have given: {approvals}");
 
@@ -169,7 +169,7 @@ fn m3_ada_moves_from_claude_code_to_codex_mid_task_and_carries_on() {
     let channel = core.direct_channel(ada).unwrap();
     let text = "Two tests fail here: test_calc.py and test_stats.py. Fix calc.py first and run its test, then \
                 fix stats.py and run all the tests.";
-    core.execute(Command::Send { channel, text: text.into() }).unwrap();
+    core.execute(Command::send(channel, text)).unwrap();
 
     // Wait for Claude Code to be under way, then move Ada to Codex.
     let start = Instant::now();

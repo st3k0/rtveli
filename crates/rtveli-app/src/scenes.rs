@@ -285,7 +285,7 @@ fn event(app: &mut App, agent: AgentId, channel: ChannelId, event: SessionEvent)
 
 /// The user posts a message (preview sessions take it and do nothing).
 fn say(app: &mut App, channel: ChannelId, text: &str) {
-    if let Err(e) = app.core.execute(Command::Send { channel, text: text.into() }) {
+    if let Err(e) = app.core.execute(Command::send(channel, text)) {
         panic!("preview message: {e}");
     }
 }

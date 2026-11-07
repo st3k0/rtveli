@@ -40,6 +40,14 @@ pub fn router(engine: Engine) -> Router {
         .route("/api/channels/{id}", get(channel))
         .route("/api/agents/{id}/changes", get(changes))
         .route("/api/search", get(search))
+        .route(
+            "/api/attachments",
+            // Room for the largest attachment the core takes; it says so when one is bigger.
+            post(attach).layer(axum::extract::DefaultBodyLimit::max(
+                usize::try_from(rtveli_core::model::Attachment::MAX_SIZE).unwrap_or(usize::MAX) + 1024,
+            )),
+        )
+        .route("/api/attachments/{id}", get(attachment))
         .route("/api/command", post(command))
         .route("/api/people", get(people).post(invite))
         .route("/api/people/{id}", delete(remove_person))
@@ -149,6 +157,52 @@ async fn changes(
 ) -> Result<Json<Vec<rtveli_core::model::FileEdit>>, ApiError> {
     let changes = engine.read(move |core| core.changes(rtveli_core::model::AgentId(id))).await.map_err(|_| gone())?;
     changes.map(Json).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))
+}
+
+#[derive(Deserialize)]
+struct AttachQuery {
+    name: String,
+}
+
+/// Keep an uploaded file to attach to a message, for anyone signed in (who may send messages).
+async fn attach(
+    State(engine): State<Engine>,
+    Me(_): Me,
+    Query(query): Query<AttachQuery>,
+    body: axum::body::Bytes,
+) -> Result<Json<rtveli_core::model::Attachment>, ApiError> {
+    let attached = engine.change(move |core| core.attach(&query.name, &body)).await.map_err(|_| gone())?;
+    attached.map(Json).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))
+}
+
+/// An attached file, to anyone signed in. Only files Rtveli kept are served.
+async fn attachment(State(engine): State<Engine>, Me(_): Me, Path(id): Path<i64>) -> Result<Response, ApiError> {
+    let id = rtveli_core::model::AttachmentId(id);
+    let found = engine.read(move |core| core.attachment(id)).await.map_err(|_| gone())?;
+    let missing = || ApiError(StatusCode::NOT_FOUND, "That attachment is gone.".into());
+    let attachment =
+        found.map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?.ok_or_else(missing)?;
+    let bytes = tokio::fs::read(&attachment.path).await.map_err(|_| missing())?;
+    let kind = match attachment.name.rsplit('.').next().map(str::to_lowercase).as_deref() {
+        Some("png") => "image/png",
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("gif") => "image/gif",
+        Some("webp") => "image/webp",
+        Some("txt" | "md" | "log" | "csv") => "text/plain; charset=utf-8",
+        _ => "application/octet-stream",
+    };
+    // Pictures show in the page; anything else downloads, under its own name.
+    let disposition = if kind.starts_with("image/") { "inline" } else { "attachment" };
+    let name = attachment.name.replace(['"', '\\', '\r', '\n'], "_");
+    Ok((
+        [
+            (header::CONTENT_TYPE, kind.to_string()),
+            (header::CONTENT_DISPOSITION, format!("{disposition}; filename=\"{name}\"")),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+        ],
+        bytes,
+    )
+        .into_response())
 }
 
 #[derive(serde::Deserialize)]

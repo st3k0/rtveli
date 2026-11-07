@@ -17,6 +17,7 @@ use crate::ui::diff::DiffLines;
 mod agent;
 mod attention;
 mod changes;
+mod files;
 mod palette;
 mod places;
 mod rules;
@@ -78,6 +79,8 @@ pub struct App {
     pub workflow_editor: WorkflowEditor,
     pub rule_form: RuleForm,
     pub composer: TextEdit,
+    /// Files attached to the message being written.
+    pub attaching: Vec<rtveli_core::model::Attachment>,
     /// The sidebar's search: it lists only what matches.
     pub search: TextEdit,
     /// Step groups (by their first message) the person opened or closed, against the default.
@@ -102,8 +105,8 @@ pub struct App {
 
 /// What a posted command's answer means for the window.
 pub(super) enum Followup {
-    /// A message: if it fails, its text comes back to the composer.
-    Send { channel: ChannelId, text: String },
+    /// A message: if it fails, its text and files come back to the composer.
+    Send { channel: ChannelId, text: String, attachments: Vec<rtveli_core::model::Attachment> },
     /// Anything else: only a failure shows.
     Chat,
 }
@@ -138,6 +141,7 @@ impl App {
             workflow_editor: WorkflowEditor::default(),
             rule_form: RuleForm::default(),
             composer: focused(""),
+            attaching: Vec::new(),
             search: TextEdit::default(),
             toggled: HashSet::new(),
             error: None,
@@ -213,9 +217,12 @@ impl App {
 
     fn answered(&mut self, followup: Followup, answer: Result<Outcome, rtveli_core::CoreError>) {
         match (followup, answer) {
-            (Followup::Send { channel, text }, Err(e)) => {
+            (Followup::Send { channel, text, attachments }, Err(e)) => {
                 if self.selected == Some(channel) && self.composer.text.trim().is_empty() {
                     self.composer = focused(&text);
+                }
+                if self.selected == Some(channel) && self.attaching.is_empty() {
+                    self.attaching = attachments;
                 }
                 self.error = Some(e.to_string());
             }
@@ -238,6 +245,7 @@ impl App {
     pub fn open_channel(&mut self, id: ChannelId) {
         if self.selected != Some(id) {
             self.composer = focused("");
+            self.attaching.clear();
             self.hint = None;
         }
         self.select(Some(id));
@@ -285,13 +293,16 @@ impl App {
     pub fn submit(&mut self) {
         let Some(channel) = self.selected else { return };
         let text = self.composer.text.trim().to_string();
-        if text.is_empty() {
+        if text.is_empty() && self.attaching.is_empty() {
             return;
         }
         self.composer = focused("");
         self.hint = None;
         self.error = None;
-        self.post(Command::Send { channel, text: text.clone() }, Followup::Send { channel, text });
+        let attachments = std::mem::take(&mut self.attaching);
+        let ids = attachments.iter().map(|a| a.id).collect();
+        let command = Command::Send { channel, text: text.clone(), attachments: ids };
+        self.post(command, Followup::Send { channel, text, attachments });
     }
 
     pub fn answer(&mut self, agent: AgentId, option_id: Option<String>) {

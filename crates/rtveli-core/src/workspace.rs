@@ -99,6 +99,10 @@ pub trait Workspace {
         &[]
     }
 
+    /// Keep a copy of a file to attach to a message ([`Command::Send`]'s `attachments`). On a
+    /// server this uploads it, and waits.
+    fn attach(&mut self, name: &str, bytes: &[u8]) -> Result<rtveli_model::Attachment, CoreError>;
+
     /// Messages that have every word of `query`, best match first. On a server this asks it,
     /// and waits.
     fn search(&mut self, query: &str) -> Result<Vec<rtveli_model::SearchHit>, CoreError>;
@@ -257,6 +261,9 @@ impl Workspace for Core {
     }
     fn search(&mut self, query: &str) -> Result<Vec<rtveli_model::SearchHit>, CoreError> {
         Core::search(self, query)
+    }
+    fn attach(&mut self, name: &str, bytes: &[u8]) -> Result<rtveli_model::Attachment, CoreError> {
+        Core::attach(self, name, bytes)
     }
     fn branch_of(&self, agent: AgentId) -> Option<BranchState> {
         let branch = Core::branch(self, agent)?;

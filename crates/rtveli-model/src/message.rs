@@ -87,8 +87,12 @@ pub struct AgentRef {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum MessageBody {
-    /// Something the user wrote.
-    User { text: String },
+    /// Something the user wrote, with the files they attached.
+    User {
+        text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<Attachment>,
+    },
     /// An agent's visible reply.
     Agent { text: String },
     /// An agent's reasoning, when the provider shares it.
@@ -116,6 +120,19 @@ pub enum MessageBody {
 }
 
 impl MessageBody {
+    /// What a person wrote, with nothing attached.
+    pub fn user(text: impl Into<String>) -> MessageBody {
+        MessageBody::User { text: text.into(), attachments: Vec::new() }
+    }
+
+    /// The files attached to it.
+    pub fn attachments(&self) -> &[Attachment] {
+        match self {
+            MessageBody::User { attachments, .. } => attachments,
+            _ => &[],
+        }
+    }
+
     /// A stable name for storage and logs.
     pub fn kind(&self) -> &'static str {
         match self {
@@ -135,7 +152,7 @@ impl MessageBody {
     /// The text of a text entry (a handoff's task); `None` for a tool call.
     pub fn text(&self) -> Option<&str> {
         match self {
-            MessageBody::User { text }
+            MessageBody::User { text, .. }
             | MessageBody::Agent { text }
             | MessageBody::Thought { text }
             | MessageBody::Notice { text }
@@ -268,7 +285,7 @@ mod tests {
     #[test]
     fn bodies_round_trip_through_json() {
         let bodies = [
-            MessageBody::User { text: "hi".into() },
+            MessageBody::user("hi"),
             MessageBody::Tool(ToolCall {
                 call_id: "t1".into(),
                 title: "Edit main.rs".into(),
@@ -295,6 +312,41 @@ mod tests {
         assert_eq!(ToolStatus::from_acp("in_progress"), ToolStatus::InProgress);
         assert_eq!(ToolStatus::from_acp("whatever"), ToolStatus::Pending);
         assert!(ToolStatus::Failed.is_finished());
+    }
+}
+
+/// A file attached to a message. Rtveli keeps a copy of its own at `path` (on the machine that
+/// runs the agents), which agents read; clients refer to it by `id`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Attachment {
+    pub id: AttachmentId,
+    pub name: String,
+    /// In bytes.
+    pub size: u64,
+    pub path: std::path::PathBuf,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct AttachmentId(pub i64);
+
+impl Attachment {
+    /// The largest file Rtveli takes, in bytes.
+    pub const MAX_SIZE: u64 = 25 * 1024 * 1024;
+
+    /// Whether it's a picture, by its name.
+    pub fn is_image(&self) -> bool {
+        let lower = self.name.to_lowercase();
+        [".png", ".jpg", ".jpeg", ".gif", ".webp"].iter().any(|ext| lower.ends_with(ext))
+    }
+
+    /// "240 KB", "3.1 MB".
+    pub fn size_label(&self) -> String {
+        match self.size {
+            s if s < 1024 => format!("{s} B"),
+            s if s < 1024 * 1024 => format!("{} KB", s.div_ceil(1024)),
+            s => format!("{:.1} MB", s as f64 / (1024.0 * 1024.0)),
+        }
     }
 }
 

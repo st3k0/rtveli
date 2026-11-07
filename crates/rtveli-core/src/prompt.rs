@@ -176,7 +176,11 @@ pub(crate) fn history_line(message: &Message, reader: &Agent) -> Option<String> 
         Author::System => "Rtveli".to_string(),
     };
     let line = match &message.body {
-        MessageBody::User { text } | MessageBody::Agent { text } => format!("{who}: {}", clip(text)),
+        MessageBody::User { text, attachments } if !attachments.is_empty() => {
+            let files: Vec<String> = attachments.iter().map(|a| a.path.display().to_string()).collect();
+            format!("{who}: {} [attached: {}]", clip(text), files.join(", "))
+        }
+        MessageBody::User { text, .. } | MessageBody::Agent { text } => format!("{who}: {}", clip(text)),
         MessageBody::Tool(call) => format!("[{who} used a tool: {} ({})]", call.title, call.status.label()),
         MessageBody::Handoff { to, task, .. } => format!("[{who} handed a task to {}: {}]", to.name, clip(task)),
         MessageBody::WorkflowStep { workflow, to, text, .. } => {
@@ -262,7 +266,7 @@ mod tests {
     fn a_fresh_direct_session_gets_instructions_and_history() {
         let ada = agent(1, "Ada", "You fix bugs. Be brief.");
         let history = [
-            message(Author::User, MessageBody::User { text: "What's broken?".into() }),
+            message(Author::User, MessageBody::user("What's broken?")),
             message(by(&ada), MessageBody::Thought { text: "private".into() }),
             message(
                 by(&ada),
@@ -307,7 +311,7 @@ mod tests {
             ..agent(2, "Linus", "")
         };
         let launch = channel(ChannelKind::Group, "launch", "Ship v2");
-        let history = [message(Author::User, MessageBody::User { text: "Morning!".into() })];
+        let history = [message(Author::User, MessageBody::user("Morning!"))];
         let prompt = Prompt {
             agent: &ada,
             channel: &launch,
@@ -366,16 +370,15 @@ mod tests {
     #[test]
     fn multi_line_messages_stay_one_entry() {
         let ada = agent(1, "Ada", "");
-        let line = history_line(&message(Author::User, MessageBody::User { text: "one\ntwo\n".into() }), &ada);
+        let line = history_line(&message(Author::User, MessageBody::user("one\ntwo\n")), &ada);
         assert_eq!(line.as_deref(), Some("User: one\n  two"));
     }
 
     #[test]
     fn long_histories_are_trimmed_to_the_latest_messages() {
         let ada = agent(1, "Ada", "");
-        let history: Vec<Message> = (0..40)
-            .map(|i| message(Author::User, MessageBody::User { text: format!("m{i} {}", "x".repeat(2_000)) }))
-            .collect();
+        let history: Vec<Message> =
+            (0..40).map(|i| message(Author::User, MessageBody::user(format!("m{i} {}", "x".repeat(2_000))))).collect();
         let dm = channel(ChannelKind::Direct, "Ada", "");
         let prompt = Prompt {
             agent: &ada,

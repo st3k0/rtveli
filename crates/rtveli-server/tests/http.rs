@@ -257,3 +257,34 @@ fn anyone_signed_in_searches_what_was_said() {
         401
     );
 }
+
+#[test]
+fn members_attach_files_that_agents_and_people_can_read() {
+    let server = server();
+    let (_, state) = server.get(&server.owner, "/api/state");
+    let ada = state["agents"].as_array().unwrap().iter().find(|a| a["name"] == "Ada").unwrap()["direct_channel"]
+        .as_i64()
+        .unwrap();
+    let upload = http()
+        .post(format!("{}/api/attachments?name=notes%2Ftodo.txt", server.url))
+        .header("Authorization", format!("Bearer {}", server.nino))
+        .send(&b"fix the expiry"[..])
+        .unwrap()
+        .into_body()
+        .read_json::<Value>()
+        .unwrap();
+    assert_eq!((upload["name"].as_str(), upload["size"].as_i64()), (Some("todo.txt"), Some(14)));
+    let send = json!({ "command": "send", "channel": ada, "text": "see the notes", "attachments": [upload["id"]] });
+    assert_eq!(server.command(&server.nino, send).0, 200);
+    let view =
+        server.wait(ada, |_, v| v["messages"].as_array().unwrap().iter().any(|m| m["body"]["attachments"].is_array()));
+    let sent = view["messages"].as_array().unwrap().iter().find(|m| m["body"]["attachments"].is_array()).unwrap();
+    assert_eq!(sent["body"]["attachments"][0]["name"], "todo.txt");
+
+    let id = upload["id"].as_i64().unwrap();
+    let mut file = http().get(format!("{}/api/attachments/{id}?token={}", server.url, server.owner)).call().unwrap();
+    assert_eq!(file.headers()["content-disposition"], "attachment; filename=\"todo.txt\"");
+    assert_eq!(file.body_mut().read_to_string().unwrap(), "fix the expiry");
+    let status = http().get(format!("{}/api/attachments/{id}", server.url)).call().map(|r| r.status().as_u16());
+    assert_eq!(status.unwrap_or(401), 401, "only for people signed in");
+}

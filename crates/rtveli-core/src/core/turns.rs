@@ -181,11 +181,18 @@ impl Live {
 }
 
 impl Core {
-    pub(super) fn send(&mut self, channel_id: ChannelId, text: &str) -> Result<Outcome, CoreError> {
+    pub(super) fn send(
+        &mut self,
+        channel_id: ChannelId,
+        text: &str,
+        attachments: &[rtveli_model::AttachmentId],
+    ) -> Result<Outcome, CoreError> {
         let text = text.trim();
-        if text.is_empty() {
+        if text.is_empty() && attachments.is_empty() {
             return Err(CoreError::EmptyMessage);
         }
+        let attachments = self.attachments_of(attachments)?;
+        let note = super::attachments::attachment_note(&attachments);
         let channel = self.channel(channel_id).cloned().ok_or(StoreError::NoSuchChannel(channel_id))?;
         let (targets, outsiders) = self.route(&channel, text);
         let conversation = self.conversations.get_mut(&channel_id).ok_or(StoreError::NoSuchChannel(channel_id))?;
@@ -194,7 +201,8 @@ impl Core {
             Author::Person(person) => Some(person.name.clone()),
             _ => None,
         };
-        let id = conversation.push(&self.store, author, MessageBody::User { text: text.into() })?.id;
+        let body = MessageBody::User { text: text.to_string(), attachments };
+        let id = conversation.push(&self.store, author, body)?.id;
         for name in outsiders {
             let text =
                 format!("{name} isn't in #{}. Add them in the channel's settings to ask them here.", channel.name());
@@ -202,7 +210,8 @@ impl Core {
         }
         for &agent in &targets {
             let key = SessionKey { agent, channel: channel_id };
-            self.queue.entry(key).or_default().push_back(Work::Message { id, text: text.into(), from: from.clone() });
+            let text = format!("{text}{note}");
+            self.queue.entry(key).or_default().push_back(Work::Message { id, text, from: from.clone() });
             self.start_next(key);
         }
         Ok(Outcome::Sent { to: targets })

@@ -57,3 +57,9 @@ mod tests {
         }
     }
 }
+// Attach: a paper clip.
+line_icon!(
+    PAPERCLIP,
+    "attach",
+    "M15.5 7.5L9.2 13.8A1.9 1.9 0 0 0 11.9 16.5L18.2 10.2A3.9 3.9 0 0 0 12.7 4.7L6.4 11A5.9 5.9 0 0 0 14.7 19.3L20 14"
+);

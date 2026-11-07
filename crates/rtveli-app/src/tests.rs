@@ -424,7 +424,7 @@ fn unread_news_shows_until_you_look_and_notifies_only_in_the_background() {
 
     // You're away, looking at Linus, while Ada is asked something.
     set(&mut rt, |app| app.focused = false);
-    rt.state.core.execute(Command::Send { channel: ada_dm, text: "permission please".into() }).unwrap();
+    rt.state.core.execute(Command::send(ada_dm, "permission please")).unwrap();
     pump(&mut rt, Duration::from_secs(10), |app| !app.core.permissions(ada_dm).is_empty());
     let asked = rt.state.notifier.sent().iter().find(|a| a.title == "Ada asks to").cloned();
     assert_eq!(asked.map(|a| a.body), Some("Run `ls`".into()));
@@ -447,7 +447,7 @@ fn unread_news_shows_until_you_look_and_notifies_only_in_the_background() {
 
     // What comes in where you're looking, while you look, is read and not notified.
     let told = rt.state.notifier.sent().len();
-    rt.state.core.execute(Command::Send { channel: ada_dm, text: "and again".into() }).unwrap();
+    rt.state.core.execute(Command::send(ada_dm, "and again")).unwrap();
     pump(&mut rt, Duration::from_secs(10), |app| !app.core.any_busy());
     rt.frame(1.0 / 60.0);
     assert_eq!((rt.state.core.unread(ada_dm), rt.state.notifier.sent().len()), (0, told));
@@ -468,6 +468,32 @@ fn notifications_turn_off_and_stay_off() {
     assert!(!Places::new(dir.path().to_path_buf(), false).notifications(), "kept");
     press(&mut rt, "notifications");
     assert!(rt.state.notifications_on() && Places::new(dir.path().to_path_buf(), false).notifications());
+}
+
+#[test]
+fn files_are_attached_shown_and_sent() {
+    let dir = tempfile::tempdir().unwrap();
+    let shot = dir.path().join("login.png");
+    std::fs::write(&shot, b"png").unwrap();
+    let mut rt = preview(scenes::chat);
+    let Some(channel) = rt.state.selected else { panic!("no channel open") };
+    assert_on_screen(&rt, &["attach"]);
+
+    set(&mut rt, |app| app.attach_files(&[shot.clone(), dir.path().to_path_buf()]));
+    assert_eq!(rt.state.error.as_deref().map(|e| e.contains("is a folder")), Some(true));
+    let id = rt.state.attaching[0].id;
+    assert_on_screen(&rt, &[&format!("attaching-{}", id.0), "send"]);
+
+    // Taken off, put back, then sent alone.
+    press(&mut rt, &format!("attaching-remove-{}", id.0));
+    assert!(rt.state.attaching.is_empty());
+    set(&mut rt, |app| app.attach_files(std::slice::from_ref(&shot)));
+    press(&mut rt, "send");
+    assert!(rt.state.attaching.is_empty(), "the composer clears");
+    let last = rt.state.core.messages(channel).iter().rev().find(|m| m.author.agent().is_none()).cloned();
+    let Some(last) = last else { panic!("nothing sent") };
+    assert_eq!(last.body.attachments().iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["login.png"]);
+    assert_on_screen(&rt, &[&format!("attachment-{}-0", last.id.0)]);
 }
 
 fn key(rt: &mut Runtime<App>, key: rune::Key, cmd: bool) {
@@ -591,7 +617,7 @@ fn a_message_streams_a_reply_and_the_conversation_survives_a_restart() {
     let reopened = runtime(open(&db));
     assert_eq!(reopened.state.selected, Some(channel), "the first channel opens on start");
     let first = reopened.state.core.messages(channel).first().map(|m| m.body.clone());
-    assert_eq!(first, Some(MessageBody::User { text: prompt.into() }));
+    assert_eq!(first, Some(MessageBody::user(prompt)));
     assert!(reply(&reopened.state).is_some_and(|r| r.contains(expected)));
     assert_on_screen(&reopened, &["message-1", "message-2"]);
 }
@@ -735,7 +761,7 @@ fn branches_are_reviewed_merged_and_discarded_from_the_window() {
     let linus = isolated(&mut app, "Linus", &repo);
     for (agent, text) in [(ada, "write app.txt from Ada"), (linus, "write app.txt from Linus")] {
         let channel = app.core.direct_channel(agent).unwrap();
-        app.core.execute(Command::Send { channel, text: text.into() }).unwrap();
+        app.core.execute(Command::send(channel, text)).unwrap();
     }
     app.open_agent(ada);
     let mut rt = runtime(app);
@@ -776,6 +802,6 @@ fn branches_are_reviewed_merged_and_discarded_from_the_window() {
         .core
         .messages(channel)
         .iter()
-        .any(|m| matches!(&m.body, MessageBody::User { text } if text.contains("git rebase main")));
+        .any(|m| matches!(&m.body, MessageBody::User { text, .. } if text.contains("git rebase main")));
     assert!(asked);
 }

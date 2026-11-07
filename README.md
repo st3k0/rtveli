@@ -79,6 +79,10 @@ cargo run -p rtveli-app
   for your approval, or an agent replies or fails (once its turn is over). Turn notifications off in
   Settings; on the web, turn them on there and allow them in the browser. On a server, each person
   reads for themselves.
+- **Attachments.** Attach files to a message with the paper clip, or drop them on the chat (on the
+  web, paste a screenshot too). Rtveli keeps a copy and tells the agents the message goes to where
+  to read it; agents with tools open it themselves. Up to 25 MB a file. The web shows pictures as
+  pictures.
 - **The palette (Cmd+K, or Ctrl+K off macOS).** Go to a chat, agent or workflow by typing
   its name, start a new agent or channel, open Settings, or find what was said in any chat: the
   matched words are in bold, and choosing a message opens its chat there, marked.

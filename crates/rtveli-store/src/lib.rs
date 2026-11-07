@@ -4,6 +4,7 @@
 //! own sessions, but those are disposable: a new session is rebuilt from what is stored here.
 
 mod agents;
+mod attachments;
 mod branches;
 mod channels;
 mod messages;

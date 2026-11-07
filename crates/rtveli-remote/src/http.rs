@@ -46,6 +46,23 @@ impl Http {
         self.read(request.call())
     }
 
+    /// `POST path?key=value` with `bytes` as the body.
+    pub fn post_bytes<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        key: &str,
+        value: &str,
+        bytes: &[u8],
+    ) -> Result<T, RemoteError> {
+        let request = self
+            .agent
+            .post(format!("{}{path}", self.link.server))
+            .query(key, value)
+            .header("Authorization", self.bearer())
+            .header("Content-Type", "application/octet-stream");
+        self.read(request.send(bytes))
+    }
+
     pub fn command(&self, command: &Command) -> Result<Outcome, RemoteError> {
         let request =
             self.agent.post(format!("{}/api/command", self.link.server)).header("Authorization", self.bearer());

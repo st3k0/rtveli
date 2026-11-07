@@ -61,6 +61,8 @@ pub struct Remote {
     watch: Watch,
     next_ticket: u64,
     answers: Vec<(Ticket, Result<Outcome, CoreError>)>,
+    /// What this client attached, so a message it sends shows its files at once.
+    attached: Vec<rtveli_core::model::Attachment>,
     /// Why the server can't be reached right now.
     problem: Option<String>,
 }
@@ -99,6 +101,7 @@ impl Remote {
             watch,
             next_ticket: 0,
             answers: Vec::new(),
+            attached: Vec::new(),
             problem: None,
         })
     }
@@ -258,6 +261,15 @@ impl Workspace for Remote {
         self.http.get(&format!("/api/agents/{}/changes", agent.0)).map_err(|e| CoreError::Remote(e.to_string()))
     }
 
+    fn attach(&mut self, name: &str, bytes: &[u8]) -> Result<rtveli_core::model::Attachment, CoreError> {
+        let attachment: rtveli_core::model::Attachment = self
+            .http
+            .post_bytes("/api/attachments", "name", name, bytes)
+            .map_err(|e| CoreError::Remote(e.to_string()))?;
+        self.attached.push(attachment.clone());
+        Ok(attachment)
+    }
+
     fn search(&mut self, query: &str) -> Result<Vec<rtveli_core::model::SearchHit>, CoreError> {
         self.http.get_with("/api/search", "q", query).map_err(|e| CoreError::Remote(e.to_string()))
     }
@@ -305,7 +317,7 @@ impl Workspace for Remote {
     fn post(&mut self, command: Command) -> Posted {
         self.next_ticket += 1;
         let ticket = Ticket(self.next_ticket);
-        if let Command::Send { channel, text } = &command
+        if let Command::Send { channel, text, attachments } = &command
             && Some(*channel) == self.shown
         {
             // Ids from the top down: never the server's, and after everything it sent.
@@ -315,7 +327,10 @@ impl Workspace for Remote {
                 channel: *channel,
                 author: Author::Person(self.me.as_ref()),
                 at: Timestamp::now(),
-                body: MessageBody::User { text: text.trim().to_string() },
+                body: MessageBody::User {
+                    text: text.trim().to_string(),
+                    attachments: self.attached.iter().filter(|a| attachments.contains(&a.id)).cloned().collect(),
+                },
             };
             let after = self.held.last().map(|m| m.id);
             self.sending.push(Sending { ticket, message, after, sent: false });

@@ -94,7 +94,7 @@ fn search_finds_what_was_said_as_it_changes() {
     let mut store = Store::open_in_memory().unwrap();
     let ada = store.create_agent(&spec("Ada")).unwrap();
     let direct = store.direct_channel(ada.id).unwrap();
-    store.append_message(direct, Author::User, MessageBody::User { text: "Fix the sign-in test".into() }).unwrap();
+    store.append_message(direct, Author::User, MessageBody::user("Fix the sign-in test")).unwrap();
     let mut reply = store.append_message(direct, ada_ref(ada.id), MessageBody::Agent { text: "On it".into() }).unwrap();
     store.append_message(direct, Author::System, MessageBody::Notice { text: "sign-in notice".into() }).unwrap();
 
@@ -118,8 +118,8 @@ fn reads_only_move_forward_and_a_newcomer_has_read_everything() {
     let mut store = Store::open_in_memory().unwrap();
     let ada = store.create_agent(&spec("Ada")).unwrap();
     let direct = store.direct_channel(ada.id).unwrap();
-    let first = store.append_message(direct, Author::User, MessageBody::User { text: "one".into() }).unwrap();
-    let second = store.append_message(direct, Author::User, MessageBody::User { text: "two".into() }).unwrap();
+    let first = store.append_message(direct, Author::User, MessageBody::user("one")).unwrap();
+    let second = store.append_message(direct, Author::User, MessageBody::user("two")).unwrap();
     store.mark_read(None, direct, second.id).unwrap();
     store.mark_read(None, direct, first.id).unwrap();
     assert_eq!(store.reads().unwrap(), [(None, direct, second.id)], "never back");
@@ -171,7 +171,7 @@ fn every_agent_has_a_direct_channel_that_follows_it() {
     assert!(matches!(store.update_channel(direct, &group("x", &[])), Err(StoreError::DirectChannel)));
     assert!(matches!(store.delete_channel(direct), Err(StoreError::DirectChannel)));
 
-    store.append_message(direct, Author::User, MessageBody::User { text: "hi".into() }).unwrap();
+    store.append_message(direct, Author::User, MessageBody::user("hi")).unwrap();
     store.delete_agent(ada.id).unwrap();
     assert!(matches!(store.channel(direct), Err(StoreError::NoSuchChannel(_))));
     assert!(store.recent_messages(direct, 10).unwrap().is_empty());
@@ -204,7 +204,7 @@ fn messages_keep_their_order_author_and_updates() {
     let ada = store.create_agent(&spec("Ada")).unwrap();
     let channel = store.create_channel(&group("launch", &[ada.id])).unwrap().id;
     for i in 0..5 {
-        store.append_message(channel, Author::User, MessageBody::User { text: format!("m{i}") }).unwrap();
+        store.append_message(channel, Author::User, MessageBody::user(format!("m{i}"))).unwrap();
     }
     let call = ToolCall { call_id: "t".into(), ..ToolCall::default() };
     let mut tool = store.append_message(channel, ada_ref(ada.id), MessageBody::Tool(call)).unwrap();
