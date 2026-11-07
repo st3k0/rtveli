@@ -1,2 +1,5 @@
 /target
+# Local snapshot renders; the reference shots in docs/ are committed.
 *.png
+!docs/**/*.png
+.DS_Store
