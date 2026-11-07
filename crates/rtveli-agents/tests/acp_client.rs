@@ -1,14 +1,21 @@
 //! The ACP client against the scripted fake agent: handshake, streaming, edits, permissions,
 //! cancel, and a program that doesn't exist.
 
+// Test helpers may panic: a failed setup is a failed test.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 use std::sync::Arc;
 use std::time::Duration;
 
-use rtveli_agents::{Launch, Session, SessionCommand, SessionEvent, spawn};
+use rtveli_agents::{AcpLaunch, Launch, Session, SessionCommand, SessionEvent, spawn};
 use rtveli_model::{PermissionRequest, ToolStatus};
 
+fn launch(program: impl Into<String>, cwd: impl Into<std::path::PathBuf>) -> Launch {
+    Launch::Acp(AcpLaunch { program: program.into(), args: vec![], cwd: cwd.into(), mcp_servers: vec![] })
+}
+
 fn start() -> Session {
-    let launch = Launch { program: env!("CARGO_BIN_EXE_fake_agent").into(), args: vec![], cwd: std::env::temp_dir() };
+    let launch = launch(env!("CARGO_BIN_EXE_fake_agent"), std::env::temp_dir());
     let session = spawn(&launch, Arc::new(|| {})).unwrap_or_else(|e| panic!("spawn: {e}"));
     let ready = wait_for(&session, |e| matches!(e, SessionEvent::Ready { .. }));
     assert!(matches!(ready.first(), Some(SessionEvent::Starting)), "{ready:?}");
@@ -52,7 +59,7 @@ fn a_prompt_streams_back_in_chunks_and_ends_the_turn() {
 
 #[test]
 fn prompts_sent_before_the_session_is_ready_wait_for_it() {
-    let launch = Launch { program: env!("CARGO_BIN_EXE_fake_agent").into(), args: vec![], cwd: std::env::temp_dir() };
+    let launch = launch(env!("CARGO_BIN_EXE_fake_agent"), std::env::temp_dir());
     let session = spawn(&launch, Arc::new(|| {})).unwrap_or_else(|e| panic!("spawn: {e}"));
     session.send(SessionCommand::Prompt("early".into()));
     assert_eq!(reply_text(&turn(&session)), "You said: early");
@@ -115,14 +122,14 @@ fn refusing_or_cancelling_stops_the_tool_call() {
 
 #[test]
 fn a_missing_program_is_an_error_not_a_panic() {
-    let launch = Launch { program: "rtveli-no-such-agent".into(), args: vec![], cwd: std::env::temp_dir() };
+    let launch = launch("rtveli-no-such-agent", std::env::temp_dir());
     let err = spawn(&launch, Arc::new(|| {})).err().map(|e| e.to_string()).unwrap_or_default();
     assert!(err.contains("could not start `rtveli-no-such-agent`"), "{err}");
 }
 
 #[test]
 fn a_missing_folder_is_an_error_not_a_panic() {
-    let launch = Launch { program: "true".into(), args: vec![], cwd: "/rtveli/no/such/folder".into() };
+    let launch = launch("true", "/rtveli/no/such/folder");
     let err = spawn(&launch, Arc::new(|| {})).err().map(|e| e.to_string()).unwrap_or_default();
     assert!(err.contains("/rtveli/no/such/folder"), "{err}");
 }

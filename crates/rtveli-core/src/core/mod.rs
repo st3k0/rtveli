@@ -1,0 +1,321 @@
+//! [`Core`]: agents, channels, their sessions and history. This file holds the state, reading,
+//! and agent and channel changes; `turns` runs agent sessions; `team` serves the team tools.
+
+mod team;
+mod turns;
+
+use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use rtveli_agents::Wake;
+use rtveli_model::{
+    Agent, AgentId, AgentSpec, Channel, ChannelId, ChannelKind, ChannelSpec, Message, MessageId, PermissionRequest,
+    Provider,
+};
+use rtveli_store::{Store, StoreError};
+
+use self::team::Team;
+pub use self::team::{MAX_HANDOFF_DEPTH, MAX_HANDOFFS_PER_HOUR};
+use self::turns::{Live, SessionKey, Work};
+pub use self::turns::{Status, Usage};
+use crate::command::{Command, CoreError, Outcome};
+use crate::conversation::Conversation;
+
+/// Rtveli's core.
+///
+/// Clients change things only through [`Core::execute`] and read state through the accessors.
+/// Agents report from their own threads and call `wake`; the client then calls [`Core::poll`]
+/// on its own thread, which applies and stores what they reported and answers team tool calls.
+pub struct Core {
+    store: Store,
+    agents: Vec<Agent>,
+    channels: Vec<Channel>,
+    conversations: HashMap<ChannelId, Conversation>,
+    live: HashMap<SessionKey, Live>,
+    queue: HashMap<SessionKey, VecDeque<Work>>,
+    team: Option<Team>,
+    wake: Arc<Mutex<Wake>>,
+}
+
+impl Core {
+    /// Open the workspace database at `path`. `wake` is called (from any thread) when an agent
+    /// has news; the client should then call [`Core::poll`] on its own thread.
+    pub fn open(path: &Path, wake: Wake) -> Result<Core, CoreError> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)
+                .map_err(|e| CoreError::Io(format!("Could not create {}: {e}", dir.display())))?;
+        }
+        Core::with_store(Store::open(path)?, wake)
+    }
+
+    /// A core on a throwaway in-memory database, for tests and previews.
+    pub fn in_memory(wake: Wake) -> Result<Core, CoreError> {
+        Core::with_store(Store::open_in_memory()?, wake)
+    }
+
+    fn with_store(store: Store, wake: Wake) -> Result<Core, CoreError> {
+        let mut core = Core {
+            agents: store.agents()?,
+            store,
+            channels: Vec::new(),
+            conversations: HashMap::new(),
+            live: HashMap::new(),
+            queue: HashMap::new(),
+            team: None,
+            wake: Arc::new(Mutex::new(wake)),
+        };
+        core.reload_channels()?;
+        Ok(core)
+    }
+
+    /// Replace the waker: a window only has one once it is open. Running sessions use it too.
+    pub fn set_wake(&mut self, wake: Wake) {
+        *lock(&self.wake) = wake;
+    }
+
+    /// Give ACP agents Rtveli's team tools. Agents start `program args…` as an MCP server over
+    /// stdio: `rtveli-mcp`, or the app itself with `--mcp`. Sessions started from now on get them.
+    pub fn enable_team_tools(&mut self, program: PathBuf, args: Vec<String>) -> Result<(), CoreError> {
+        let team = Team::start(program, args, self.waker())
+            .map_err(|e| CoreError::Io(format!("Could not start the team tools: {e}")))?;
+        self.team = Some(team);
+        Ok(())
+    }
+
+    /// A waker that always calls the current one.
+    fn waker(&self) -> Wake {
+        let shared = self.wake.clone();
+        Arc::new(move || {
+            let wake = lock(&shared).clone();
+            wake();
+        })
+    }
+
+    // Reading
+
+    pub fn agents(&self) -> &[Agent] {
+        &self.agents
+    }
+
+    pub fn agent(&self, id: AgentId) -> Option<&Agent> {
+        self.agents.iter().find(|a| a.id == id)
+    }
+
+    /// Group channels by name, then direct channels in agent order.
+    pub fn channels(&self) -> &[Channel] {
+        &self.channels
+    }
+
+    pub fn channel(&self, id: ChannelId) -> Option<&Channel> {
+        self.channels.iter().find(|c| c.id == id)
+    }
+
+    pub fn direct_channel(&self, agent: AgentId) -> Option<ChannelId> {
+        self.channels.iter().find(|c| c.kind == ChannelKind::Direct && c.is_member(agent)).map(|c| c.id)
+    }
+
+    pub fn messages(&self, channel: ChannelId) -> &[Message] {
+        self.conversations.get(&channel).map_or(&[], Conversation::messages)
+    }
+
+    /// Whether `message` is still receiving streamed text.
+    pub fn is_streaming(&self, channel: ChannelId, message: MessageId) -> bool {
+        self.conversations.get(&channel).is_some_and(|c| c.is_streaming(message))
+    }
+
+    /// Whether the agent's streamed text is arriving in the channel right now.
+    pub fn is_streaming_from(&self, channel: ChannelId, agent: AgentId) -> bool {
+        self.conversations.get(&channel).is_some_and(|c| c.is_streaming_from(agent))
+    }
+
+    /// The agent's session in this channel.
+    pub fn status(&self, agent: AgentId, channel: ChannelId) -> Status {
+        self.live.get(&SessionKey { agent, channel }).map_or(Status::Idle, Live::status)
+    }
+
+    /// The agent's busiest session anywhere, for an overview.
+    pub fn agent_status(&self, agent: AgentId) -> Status {
+        self.live.iter().filter(|(k, _)| k.agent == agent).map(|(_, l)| l.status()).max().unwrap_or(Status::Idle)
+    }
+
+    /// The agents in the channel that are working or starting, in member order.
+    pub fn busy(&self, channel: ChannelId) -> Vec<(AgentId, Status)> {
+        let members = self.channel(channel).map(|c| c.spec.members.as_slice()).unwrap_or_default();
+        members.iter().map(|&a| (a, self.status(a, channel))).filter(|(_, s)| s.is_busy()).collect()
+    }
+
+    /// Tasks and messages waiting for the agent in the channel.
+    pub fn queued(&self, agent: AgentId, channel: ChannelId) -> usize {
+        self.queue.get(&SessionKey { agent, channel }).map_or(0, VecDeque::len)
+    }
+
+    /// The channel's pending permission questions, in member order.
+    pub fn permissions(&self, channel: ChannelId) -> Vec<(AgentId, &PermissionRequest)> {
+        let members = self.channel(channel).map(|c| c.spec.members.as_slice()).unwrap_or_default();
+        members
+            .iter()
+            .filter_map(|&agent| {
+                let request = self.live.get(&SessionKey { agent, channel })?.permission.as_ref()?;
+                Some((agent, request))
+            })
+            .collect()
+    }
+
+    pub fn usage(&self, agent: AgentId, channel: ChannelId) -> Option<Usage> {
+        self.live.get(&SessionKey { agent, channel }).and_then(|l| l.usage)
+    }
+
+    /// Whether anything runs or waits anywhere.
+    pub fn any_busy(&self) -> bool {
+        self.live.values().any(|l| l.status().is_busy()) || self.queue.values().any(|q| !q.is_empty())
+    }
+
+    // Changing
+
+    pub fn execute(&mut self, command: Command) -> Result<Outcome, CoreError> {
+        let done = |()| Outcome::Done;
+        match command {
+            Command::CreateAgent { spec } => self.create_agent(&spec).map(Outcome::AgentCreated),
+            Command::UpdateAgent { agent, spec } => self.update_agent(agent, &spec).map(done),
+            Command::DeleteAgent { agent } => self.delete_agent(agent).map(done),
+            Command::CreateChannel { spec } => self.create_channel(&spec).map(Outcome::ChannelCreated),
+            Command::UpdateChannel { channel, spec } => self.update_channel(channel, &spec).map(done),
+            Command::DeleteChannel { channel } => self.delete_channel(channel).map(done),
+            Command::Send { channel, text } => self.send(channel, &text),
+            Command::AnswerPermission { channel, agent, option_id } => {
+                self.answer(SessionKey { agent, channel }, option_id).map(done)
+            }
+            Command::Cancel { channel } => {
+                self.cancel_where(|k| k.channel == channel);
+                Ok(Outcome::Done)
+            }
+            Command::StopAll => {
+                self.cancel_where(|_| true);
+                Ok(Outcome::Done)
+            }
+        }
+    }
+
+    fn create_agent(&mut self, spec: &AgentSpec) -> Result<AgentId, CoreError> {
+        let spec = normalized_agent(spec);
+        spec.validate()?;
+        ensure_folder(&spec.folder)?;
+        let agent = self.store.create_agent(&spec)?;
+        tracing::info!(agent = %agent.id, name = agent.name(), "agent created");
+        let id = agent.id;
+        self.agents.push(agent);
+        self.reload_channels()?;
+        Ok(id)
+    }
+
+    fn update_agent(&mut self, id: AgentId, spec: &AgentSpec) -> Result<(), CoreError> {
+        let spec = normalized_agent(spec);
+        spec.validate()?;
+        let name = self.agent(id).ok_or(StoreError::NoSuchAgent(id))?.spec.name.clone();
+        if self.agent_status(id).is_busy() {
+            return Err(CoreError::Busy { name });
+        }
+        ensure_folder(&spec.folder)?;
+        let updated = self.store.update_agent(id, &spec)?;
+        // Instructions, provider and folder are fixed for a session's life: start afresh.
+        self.end_sessions_where(|k| k.agent == id);
+        if let Some(agent) = self.agents.iter_mut().find(|a| a.id == id) {
+            *agent = updated;
+        }
+        self.reload_channels()?;
+        Ok(())
+    }
+
+    fn delete_agent(&mut self, id: AgentId) -> Result<(), CoreError> {
+        self.end_sessions_where(|k| k.agent == id);
+        self.queue.retain(|k, _| k.agent != id);
+        self.store.delete_agent(id)?;
+        self.agents.retain(|a| a.id != id);
+        self.reload_channels()?;
+        tracing::info!(agent = %id, "agent deleted");
+        Ok(())
+    }
+
+    fn create_channel(&mut self, spec: &ChannelSpec) -> Result<ChannelId, CoreError> {
+        let spec = self.normalized_channel(spec)?;
+        let channel = self.store.create_channel(&spec)?;
+        tracing::info!(channel = %channel.id, name = channel.name(), "channel created");
+        self.reload_channels()?;
+        Ok(channel.id)
+    }
+
+    fn update_channel(&mut self, id: ChannelId, spec: &ChannelSpec) -> Result<(), CoreError> {
+        let spec = self.normalized_channel(spec)?;
+        self.store.update_channel(id, &spec)?;
+        // Agents who left stop working here; those who stay keep their sessions.
+        self.end_sessions_where(|k| k.channel == id && !spec.members.contains(&k.agent));
+        self.queue.retain(|k, _| k.channel != id || spec.members.contains(&k.agent));
+        self.reload_channels()?;
+        Ok(())
+    }
+
+    fn delete_channel(&mut self, id: ChannelId) -> Result<(), CoreError> {
+        self.store.delete_channel(id)?;
+        self.end_sessions_where(|k| k.channel == id);
+        self.queue.retain(|k, _| k.channel != id);
+        self.reload_channels()?;
+        Ok(())
+    }
+
+    /// Re-read the channel list (names, members) and load conversations for new channels.
+    fn reload_channels(&mut self) -> Result<(), StoreError> {
+        self.channels = self.store.channels()?;
+        self.conversations.retain(|id, _| self.channels.iter().any(|c| c.id == *id));
+        for channel in &self.channels {
+            if !self.conversations.contains_key(&channel.id) {
+                self.conversations.insert(channel.id, Conversation::load(&self.store, channel.id)?);
+            }
+        }
+        Ok(())
+    }
+
+    /// Trim what the user typed (and a leading `#`), drop repeated members, and check the rest.
+    fn normalized_channel(&self, spec: &ChannelSpec) -> Result<ChannelSpec, CoreError> {
+        let mut members: Vec<AgentId> = Vec::new();
+        for &member in &spec.members {
+            if self.agent(member).is_none() {
+                return Err(StoreError::NoSuchAgent(member).into());
+            }
+            if !members.contains(&member) {
+                members.push(member);
+            }
+        }
+        let spec = ChannelSpec {
+            name: spec.name.trim().trim_start_matches('#').to_string(),
+            topic: spec.topic.trim().to_string(),
+            members,
+        };
+        spec.validate()?;
+        Ok(spec)
+    }
+}
+
+/// Trim what the user typed; the folder keeps its exact path.
+fn normalized_agent(spec: &AgentSpec) -> AgentSpec {
+    AgentSpec {
+        name: spec.name.trim().to_string(),
+        instructions: spec.instructions.trim().to_string(),
+        provider: match &spec.provider {
+            Provider::Custom { command } => Provider::Custom { command: command.trim().into() },
+            Provider::Ollama { model } => Provider::Ollama { model: model.trim().into() },
+            other => other.clone(),
+        },
+        folder: spec.folder.clone(),
+    }
+}
+
+fn ensure_folder(folder: &Path) -> Result<(), CoreError> {
+    std::fs::create_dir_all(folder)
+        .map_err(|e| CoreError::Io(format!("Could not create the folder {}: {e}", folder.display())))
+}
+
+/// Lock a mutex even if a thread panicked while holding it: the data here stays consistent.
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}

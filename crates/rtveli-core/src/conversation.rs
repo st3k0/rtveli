@@ -1,14 +1,15 @@
-//! One agent's conversation: stored messages, kept in step with the agent's live events.
+//! One channel's conversation: stored messages, kept in step with its agents' live events.
 //!
-//! New entries are written to the store at once (so they have ids). Entries that keep changing
-//! (streamed text, tool status) are marked dirty and written in one batch by [`flush`].
+//! Several agents can stream into a channel at once, so streaming and tool calls are tracked per
+//! agent. New entries are written to the store at once (so they have ids); entries that keep
+//! changing (streamed text, tool status) are marked dirty and written in one batch by [`flush`].
 //!
 //! [`flush`]: Conversation::flush
 
 use std::collections::{BTreeSet, HashMap};
 
 use rtveli_agents::ToolCallUpdate;
-use rtveli_model::{AgentId, Message, MessageBody, MessageId, ToolCall};
+use rtveli_model::{AgentId, AgentRef, Author, ChannelId, Message, MessageBody, MessageId, ToolCall};
 use rtveli_store::{Store, StoreError};
 
 /// How much history is loaded for display.
@@ -22,22 +23,22 @@ pub(crate) enum Stream {
 }
 
 pub(crate) struct Conversation {
-    agent: AgentId,
+    channel: ChannelId,
     messages: Vec<Message>,
-    /// The entry receiving streamed text, while the last thing that arrived was text.
-    streaming: Option<usize>,
-    /// Tool call id → its entry, for the current session.
-    tools: HashMap<String, usize>,
+    /// Per agent, the entry receiving its streamed text, while the last thing it sent was text.
+    streaming: HashMap<AgentId, usize>,
+    /// (agent, tool call id) → its entry, for the agents' current sessions.
+    tools: HashMap<(AgentId, String), usize>,
     /// Entries changed since the last flush.
     dirty: BTreeSet<usize>,
 }
 
 impl Conversation {
-    pub(crate) fn load(store: &Store, agent: AgentId) -> Result<Conversation, StoreError> {
+    pub(crate) fn load(store: &Store, channel: ChannelId) -> Result<Conversation, StoreError> {
         Ok(Conversation {
-            agent,
-            messages: store.recent_messages(agent, LOADED_MESSAGES)?,
-            streaming: None,
+            channel,
+            messages: store.recent_messages(channel, LOADED_MESSAGES)?,
+            streaming: HashMap::new(),
             tools: HashMap::new(),
             dirty: BTreeSet::new(),
         })
@@ -47,19 +48,37 @@ impl Conversation {
         &self.messages
     }
 
-    /// The entry that streamed text is going into, if any.
-    pub(crate) fn streaming(&self) -> Option<MessageId> {
-        self.streaming.map(|i| self.messages[i].id)
+    pub(crate) fn last_id(&self) -> Option<MessageId> {
+        self.messages.last().map(|m| m.id)
     }
 
-    pub(crate) fn push(&mut self, store: &Store, body: MessageBody) -> Result<(), StoreError> {
-        self.end_stream();
-        self.append(store, body).map(|_| ())
+    /// Whether `message` is still receiving streamed text.
+    pub(crate) fn is_streaming(&self, message: MessageId) -> bool {
+        self.streaming.values().any(|&i| self.messages[i].id == message)
     }
 
-    /// Streamed text goes on the end of the current entry of the same kind, or starts one.
-    pub(crate) fn stream(&mut self, store: &Store, kind: Stream, chunk: &str) -> Result<(), StoreError> {
-        if let Some(i) = self.streaming {
+    pub(crate) fn is_streaming_from(&self, agent: AgentId) -> bool {
+        self.streaming.contains_key(&agent)
+    }
+
+    /// Add an entry. If it is an agent's, that agent's streamed text ends here.
+    pub(crate) fn push(&mut self, store: &Store, author: Author, body: MessageBody) -> Result<&Message, StoreError> {
+        if let Some(agent) = author.agent() {
+            self.end_stream(agent);
+        }
+        let i = self.append(store, author, body)?;
+        Ok(&self.messages[i])
+    }
+
+    /// Streamed text goes on the end of the agent's current entry of the same kind, or starts one.
+    pub(crate) fn stream(
+        &mut self,
+        store: &Store,
+        agent: &AgentRef,
+        kind: Stream,
+        chunk: &str,
+    ) -> Result<(), StoreError> {
+        if let Some(&i) = self.streaming.get(&agent.id) {
             match (&mut self.messages[i].body, kind) {
                 (MessageBody::Agent { text }, Stream::Reply) | (MessageBody::Thought { text }, Stream::Thought) => {
                     text.push_str(chunk);
@@ -74,41 +93,42 @@ impl Conversation {
             Stream::Reply => MessageBody::Agent { text },
             Stream::Thought => MessageBody::Thought { text },
         };
-        self.streaming = Some(self.append(store, body)?);
+        let i = self.append(store, Author::Agent(agent.clone()), body)?;
+        self.streaming.insert(agent.id, i);
         Ok(())
     }
 
-    pub(crate) fn tool_call(&mut self, store: &Store, call: ToolCall) -> Result<(), StoreError> {
-        self.end_stream();
-        let call_id = call.call_id.clone();
+    pub(crate) fn tool_call(&mut self, store: &Store, agent: &AgentRef, call: ToolCall) -> Result<(), StoreError> {
+        self.end_stream(agent.id);
+        let key = (agent.id, call.call_id.clone());
         // Some agents repeat `tool_call` for a call they already announced: update it in place.
-        if let Some(&i) = self.tools.get(&call_id) {
+        if let Some(&i) = self.tools.get(&key) {
             self.messages[i].body = MessageBody::Tool(call);
             self.dirty.insert(i);
             return Ok(());
         }
-        let i = self.append(store, MessageBody::Tool(call))?;
-        self.tools.insert(call_id, i);
+        let i = self.append(store, Author::Agent(agent.clone()), MessageBody::Tool(call))?;
+        self.tools.insert(key, i);
         Ok(())
     }
 
-    pub(crate) fn tool_update(&mut self, update: &ToolCallUpdate) {
-        let Some(&i) = self.tools.get(&update.call_id) else { return };
+    pub(crate) fn tool_update(&mut self, agent: AgentId, update: &ToolCallUpdate) {
+        let Some(&i) = self.tools.get(&(agent, update.call_id.clone())) else { return };
         if let MessageBody::Tool(call) = &mut self.messages[i].body {
             update.apply_to(call);
             self.dirty.insert(i);
         }
     }
 
-    /// The turn is over: the next text starts a new entry.
-    pub(crate) fn end_stream(&mut self) {
-        self.streaming = None;
+    /// The agent's turn is over: its next text starts a new entry.
+    pub(crate) fn end_stream(&mut self, agent: AgentId) {
+        self.streaming.remove(&agent);
     }
 
-    /// A new session starts: its tool call ids are new too.
-    pub(crate) fn new_session(&mut self) {
-        self.end_stream();
-        self.tools.clear();
+    /// The agent's session ended: its tool call ids won't come again.
+    pub(crate) fn end_session(&mut self, agent: AgentId) {
+        self.end_stream(agent);
+        self.tools.retain(|(a, _), _| *a != agent);
     }
 
     /// Write every changed entry.
@@ -121,8 +141,8 @@ impl Conversation {
         Ok(())
     }
 
-    fn append(&mut self, store: &Store, body: MessageBody) -> Result<usize, StoreError> {
-        let message = store.append_message(self.agent, body)?;
+    fn append(&mut self, store: &Store, author: Author, body: MessageBody) -> Result<usize, StoreError> {
+        let message = store.append_message(self.channel, author, body)?;
         self.messages.push(message);
         Ok(self.messages.len() - 1)
     }

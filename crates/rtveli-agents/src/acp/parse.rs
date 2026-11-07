@@ -53,7 +53,20 @@ pub fn parse_permission(request_id: Value, params: &Value) -> PermissionRequest 
                 .collect()
         })
         .unwrap_or_default();
-    PermissionRequest { request_id: RequestId(request_id), title, options }
+    PermissionRequest { request_id: RequestId(request_id), title, options, mcp_server: mcp_server_of(params) }
+}
+
+/// The MCP server behind the tool asking for permission. Claude Code's adapter says it in
+/// `_meta.claudeCode.mcpServer`; otherwise an `mcp__<server>__<tool>` name gives it away.
+fn mcp_server_of(params: &Value) -> Option<String> {
+    let call = params.get("toolCall")?;
+    if let Some(name) = call.pointer("/_meta/claudeCode/mcpServer/name").and_then(Value::as_str) {
+        return Some(name.to_string());
+    }
+    let tool =
+        call.pointer("/_meta/claudeCode/toolName").and_then(Value::as_str).or_else(|| call.get("title")?.as_str())?;
+    let rest = tool.strip_prefix("mcp__")?;
+    rest.split_once("__").map(|(server, _)| server.to_string())
 }
 
 /// The file edits in a tool call's `content` (`{"type": "diff", "path", "oldText", "newText"}`).
@@ -149,5 +162,15 @@ mod tests {
         assert_eq!(req.title, "Run `ls`");
         assert_eq!(req.options.iter().map(|o| o.id.as_str()).collect::<Vec<_>>(), ["a", "r"]);
         assert!(req.options[0].kind.allows() && !req.options[1].kind.allows());
+        assert_eq!(req.mcp_server, None);
+    }
+
+    #[test]
+    fn permission_requests_name_the_mcp_server_behind_the_tool() {
+        let meta = json!({ "toolCall": { "title": "Hand off", "_meta": { "claudeCode": {
+            "toolName": "mcp__rtveli__handoff", "mcpServer": { "name": "rtveli", "source": "client" } } } } });
+        assert_eq!(parse_permission(json!(1), &meta).mcp_server.as_deref(), Some("rtveli"));
+        let named = json!({ "toolCall": { "title": "mcp__rtveli__post_message" } });
+        assert_eq!(parse_permission(json!(2), &named).mcp_server.as_deref(), Some("rtveli"));
     }
 }

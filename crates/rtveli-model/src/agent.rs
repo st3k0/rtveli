@@ -16,7 +16,7 @@ impl fmt::Display for AgentId {
     }
 }
 
-/// How an agent's AI runs. Each variant maps to an agent program spoken to over ACP.
+/// How an agent's AI runs: an agent program spoken to over ACP, or a model behind an HTTP API.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Provider {
@@ -27,6 +27,9 @@ pub enum Provider {
     Codex,
     /// Any other ACP agent program, as a command line (`program arg ...`).
     Custom { command: String },
+    /// A local model served by Ollama (`OLLAMA_HOST`, default `http://localhost:11434`). Chat only:
+    /// it has no tools, so it reads no files and cannot hand off.
+    Ollama { model: String },
 }
 
 impl Provider {
@@ -35,7 +38,13 @@ impl Provider {
             Provider::ClaudeCode => "Claude Code",
             Provider::Codex => "Codex",
             Provider::Custom { .. } => "Custom command",
+            Provider::Ollama { .. } => "Ollama",
         }
+    }
+
+    /// Whether the agent runs as an ACP program, with its own tools and Rtveli's team tools.
+    pub fn is_acp(&self) -> bool {
+        !matches!(self, Provider::Ollama { .. })
     }
 }
 
@@ -68,10 +77,10 @@ impl AgentSpec {
         if !starts_with_letter || !chars.all(|c| c.is_alphanumeric() || c == '-' || c == '_') {
             return Err(SpecError::NameInvalid);
         }
-        if let Provider::Custom { command } = &self.provider
-            && command.trim().is_empty()
-        {
-            return Err(SpecError::CommandEmpty);
+        match &self.provider {
+            Provider::Custom { command } if command.trim().is_empty() => return Err(SpecError::CommandEmpty),
+            Provider::Ollama { model } if model.trim().is_empty() => return Err(SpecError::ModelEmpty),
+            _ => {}
         }
         if !self.folder.is_absolute() {
             return Err(SpecError::FolderNotAbsolute);
@@ -90,6 +99,8 @@ pub enum SpecError {
     NameInvalid,
     #[error("Enter the command that starts the agent program.")]
     CommandEmpty,
+    #[error("Enter the Ollama model to use, such as llama3.2.")]
+    ModelEmpty,
     #[error("Choose a full folder path, such as /Users/you/projects/app.")]
     FolderNotAbsolute,
 }
@@ -105,6 +116,11 @@ pub struct Agent {
 impl Agent {
     pub fn name(&self) -> &str {
         &self.spec.name
+    }
+
+    /// The first line of the instructions, as a one-line role ("You fix failing tests.").
+    pub fn role(&self) -> &str {
+        self.spec.instructions.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("")
     }
 }
 
@@ -131,6 +147,8 @@ mod tests {
     fn custom_commands_and_folders_are_checked() {
         let custom = AgentSpec { provider: Provider::Custom { command: "  ".into() }, ..spec("Ada") };
         assert_eq!(custom.validate(), Err(SpecError::CommandEmpty));
+        let ollama = AgentSpec { provider: Provider::Ollama { model: " ".into() }, ..spec("Ada") };
+        assert_eq!(ollama.validate(), Err(SpecError::ModelEmpty));
         let relative = AgentSpec { folder: "work/ada".into(), ..spec("Ada") };
         assert_eq!(relative.validate(), Err(SpecError::FolderNotAbsolute));
     }

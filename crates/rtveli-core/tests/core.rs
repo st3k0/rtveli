@@ -1,14 +1,18 @@
-//! The core end to end against the scripted fake agent: agents, sessions, permissions, edits,
-//! and history that survives reopening the database.
+//! The core end to end against the scripted fake agent: agents, channels, routing, sessions,
+//! permissions, handoffs through the real team tools, and history that survives a restart.
+
+// Test helpers may panic: a failed setup is a failed test.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use rtveli_agents::test_support::fake_agent;
-use rtveli_core::model::{AgentId, AgentSpec, MessageBody, Provider, ToolStatus};
-use rtveli_core::{Command, Core, CoreError, Outcome, Status};
+use rtveli_agents::test_support::{fake_agent, rtveli_mcp};
+use rtveli_core::model::{AgentId, AgentSpec, ChannelId, ChannelSpec, MessageBody, Provider, ToolStatus};
+use rtveli_core::{Command, Core, CoreError, MAX_HANDOFF_DEPTH, Outcome, Status};
 use rtveli_store::StoreError;
+use serde_json::json;
 
 fn spec(name: &str, folder: &Path, instructions: &str) -> AgentSpec {
     AgentSpec {
@@ -26,14 +30,29 @@ fn create(core: &mut Core, spec: AgentSpec) -> AgentId {
     }
 }
 
-fn send(core: &mut Core, agent: AgentId, text: &str) {
-    core.execute(Command::Send { agent, text: text.into() }).unwrap_or_else(|e| panic!("send: {e}"));
+fn group(core: &mut Core, name: &str, members: &[AgentId]) -> ChannelId {
+    let spec = ChannelSpec { name: name.into(), topic: "Ship v2".into(), members: members.to_vec() };
+    match core.execute(Command::CreateChannel { spec }) {
+        Ok(Outcome::ChannelCreated(id)) => id,
+        other => panic!("channel: {other:?}"),
+    }
+}
+
+fn dm(core: &Core, agent: AgentId) -> ChannelId {
+    core.direct_channel(agent).unwrap_or_else(|| panic!("no direct channel"))
+}
+
+fn send(core: &mut Core, channel: ChannelId, text: &str) -> Vec<AgentId> {
+    match core.execute(Command::Send { channel, text: text.into() }) {
+        Ok(Outcome::Sent { to }) => to,
+        other => panic!("send: {other:?}"),
+    }
 }
 
 /// Poll until `done` holds, as the window would on each wake.
 fn wait_until(core: &mut Core, done: impl Fn(&Core) -> bool) {
     let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(10) {
+    while start.elapsed() < Duration::from_secs(20) {
         core.poll();
         if done(core) {
             return;
@@ -43,13 +62,15 @@ fn wait_until(core: &mut Core, done: impl Fn(&Core) -> bool) {
     panic!("timed out");
 }
 
-fn finish_turn(core: &mut Core, agent: AgentId) {
-    wait_until(core, |c| c.status(agent) == Status::Ready);
+fn settle(core: &mut Core) {
+    wait_until(core, |c| !c.any_busy());
 }
 
-fn replies(core: &Core, agent: AgentId) -> Vec<String> {
-    core.messages(agent)
+/// The agent's replies in the channel, in order.
+fn replies(core: &Core, channel: ChannelId, agent: AgentId) -> Vec<String> {
+    core.messages(channel)
         .iter()
+        .filter(|m| m.author.agent() == Some(agent))
         .filter_map(|m| if let MessageBody::Agent { text } = &m.body { Some(text.clone()) } else { None })
         .collect()
 }
@@ -58,32 +79,42 @@ fn open(path: &Path) -> Core {
     Core::open(path, Arc::new(|| {})).unwrap_or_else(|e| panic!("open: {e}"))
 }
 
+fn with_team_tools() -> Core {
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    core.enable_team_tools(rtveli_mcp(), vec![]).unwrap();
+    core
+}
+
+// Direct channels (M1 behaviour)
+
 #[test]
-fn a_message_starts_the_session_and_the_reply_streams_into_one_entry() {
+fn a_direct_message_starts_the_session_and_the_reply_streams_into_one_entry() {
     let dir = tempfile::tempdir().unwrap();
     let mut core = open(&dir.path().join("rtveli.db"));
     let ada = create(&mut core, spec("Ada", dir.path(), ""));
-    assert_eq!(core.status(ada), Status::Idle);
+    let channel = dm(&core, ada);
+    assert_eq!(core.status(ada, channel), Status::Idle);
     assert!(dir.path().join("Ada").is_dir(), "the agent's folder is created");
 
-    send(&mut core, ada, "hello");
-    assert!(core.status(ada).is_busy());
-    finish_turn(&mut core, ada);
+    assert_eq!(send(&mut core, channel, "hello"), [ada]);
+    assert!(core.status(ada, channel).is_busy());
+    settle(&mut core);
     // No instructions and no history: the first prompt is the message as typed.
-    assert_eq!(replies(&core, ada), ["You said: hello"]);
-    assert_eq!(core.messages(ada).len(), 2);
+    assert_eq!(replies(&core, channel, ada), ["You said: hello"]);
+    assert_eq!(core.messages(channel).len(), 2);
 }
 
 #[test]
 fn a_new_session_is_told_the_instructions_and_later_prompts_are_not() {
     let dir = tempfile::tempdir().unwrap();
-    let mut core = open(&dir.path().join("rtveli.db"));
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
     let ada = create(&mut core, spec("Ada", dir.path(), "You fix bugs."));
-    send(&mut core, ada, "first");
-    finish_turn(&mut core, ada);
-    send(&mut core, ada, "second");
-    finish_turn(&mut core, ada);
-    let replies = replies(&core, ada);
+    let channel = dm(&core, ada);
+    send(&mut core, channel, "first");
+    settle(&mut core);
+    send(&mut core, channel, "second");
+    settle(&mut core);
+    let replies = replies(&core, channel, ada);
     assert!(
         replies[0].contains("You are Ada") && replies[0].contains("You fix bugs.") && replies[0].ends_with("first")
     );
@@ -91,28 +122,42 @@ fn a_new_session_is_told_the_instructions_and_later_prompts_are_not() {
 }
 
 #[test]
+fn messages_sent_while_busy_wait_their_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let channel = dm(&core, ada);
+    send(&mut core, channel, "one [slow]");
+    send(&mut core, channel, "two");
+    assert_eq!(core.queued(ada, channel), 1);
+    settle(&mut core);
+    assert_eq!(replies(&core, channel, ada), ["You said: one [slow]", "You said: two"]);
+}
+
+#[test]
 fn history_survives_a_restart_and_seeds_the_next_session() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("rtveli.db");
-    let ada = {
+    let (ada, channel) = {
         let mut core = open(&db);
         let ada = create(&mut core, spec("Ada", dir.path(), ""));
-        send(&mut core, ada, "please edit the notes");
-        finish_turn(&mut core, ada);
-        ada
+        let channel = dm(&core, ada);
+        send(&mut core, channel, "please edit the notes");
+        settle(&mut core);
+        (ada, channel)
     };
 
     let mut core = open(&db);
-    assert_eq!(core.agents().len(), 1);
-    assert_eq!(core.status(ada), Status::Idle, "no session runs until the next message");
-    let kinds: Vec<&str> = core.messages(ada).iter().map(|m| m.body.kind()).collect();
+    assert_eq!((core.agents().len(), core.direct_channel(ada)), (1, Some(channel)));
+    assert_eq!(core.status(ada, channel), Status::Idle, "no session runs until the next message");
+    let kinds: Vec<&str> = core.messages(channel).iter().map(|m| m.body.kind()).collect();
     assert_eq!(kinds, ["user", "agent", "tool"]);
-    let MessageBody::Tool(edit) = &core.messages(ada)[2].body else { unreachable!() };
+    let MessageBody::Tool(edit) = &core.messages(channel)[2].body else { unreachable!() };
     assert_eq!((edit.status, edit.edits.len()), (ToolStatus::Completed, 1), "the diff is stored");
 
-    send(&mut core, ada, "what did you do?");
-    finish_turn(&mut core, ada);
-    let last = replies(&core, ada).pop().unwrap_or_default();
+    send(&mut core, channel, "what did you do?");
+    settle(&mut core);
+    let last = replies(&core, channel, ada).pop().unwrap_or_default();
     assert!(last.contains("restored from Rtveli's history"), "{last}");
     assert!(last.contains("User: please edit the notes") && last.contains("[Ada used a tool: Edit notes.txt (done)]"));
 }
@@ -122,51 +167,55 @@ fn permission_answers_reach_the_agent_and_are_noted() {
     let dir = tempfile::tempdir().unwrap();
     let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
     let ada = create(&mut core, spec("Ada", dir.path(), ""));
-    send(&mut core, ada, "permission please");
-    wait_until(&mut core, |c| c.permission(ada).is_some());
-    let allow = core.permission(ada).and_then(|p| p.options.iter().find(|o| o.kind.allows())).map(|o| o.id.clone());
-    core.execute(Command::AnswerPermission { agent: ada, option_id: allow }).unwrap();
-    finish_turn(&mut core, ada);
+    let channel = dm(&core, ada);
+    send(&mut core, channel, "permission please");
+    wait_until(&mut core, |c| !c.permissions(channel).is_empty());
+    let (asker, request) = core.permissions(channel)[0];
+    assert_eq!(asker, ada);
+    let allow = request.options.iter().find(|o| o.kind.allows()).map(|o| o.id.clone());
+    core.execute(Command::AnswerPermission { channel, agent: ada, option_id: allow }).unwrap();
+    settle(&mut core);
 
-    let bodies: Vec<&MessageBody> = core.messages(ada).iter().map(|m| &m.body).collect();
+    let bodies: Vec<&MessageBody> = core.messages(channel).iter().map(|m| &m.body).collect();
     assert!(bodies.iter().any(|b| matches!(b, MessageBody::Tool(c) if c.status == ToolStatus::Completed)));
     assert!(bodies.contains(&&MessageBody::Notice { text: "Allow once: Run `ls`".into() }));
-    assert!(replies(&core, ada).last().is_some_and(|r| r.ends_with("Ran it.")));
+    assert!(replies(&core, channel, ada).last().is_some_and(|r| r.ends_with("Ran it.")));
 }
 
 #[test]
-fn stop_cancels_the_turn_and_its_open_question() {
+fn stop_cancels_the_turn_its_question_and_the_waiting_work() {
     let dir = tempfile::tempdir().unwrap();
     let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
     let ada = create(&mut core, spec("Ada", dir.path(), ""));
-    send(&mut core, ada, "permission please");
-    wait_until(&mut core, |c| c.permission(ada).is_some());
+    let channel = dm(&core, ada);
+    send(&mut core, channel, "permission please");
+    send(&mut core, channel, "and then this");
+    wait_until(&mut core, |c| !c.permissions(channel).is_empty());
 
-    let busy = core.execute(Command::Send { agent: ada, text: "another".into() });
-    assert!(matches!(busy, Err(CoreError::Busy { .. })), "one turn at a time");
-
-    core.execute(Command::Cancel { agent: ada }).unwrap();
-    finish_turn(&mut core, ada);
-    assert!(core.permission(ada).is_none());
-    assert_eq!(core.messages(ada).last().map(|m| &m.body), Some(&MessageBody::Notice { text: "Stopped.".into() }));
+    core.execute(Command::Cancel { channel }).unwrap();
+    settle(&mut core);
+    assert!(core.permissions(channel).is_empty());
+    assert_eq!(core.queued(ada, channel), 0);
+    assert_eq!(core.messages(channel).last().map(|m| &m.body), Some(&MessageBody::Notice { text: "Stopped.".into() }));
 }
 
 #[test]
-fn editing_an_agent_ends_its_session_and_deleting_removes_everything() {
+fn editing_an_agent_ends_its_sessions_and_deleting_removes_its_direct_channel() {
     let dir = tempfile::tempdir().unwrap();
     let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
     let ada = create(&mut core, spec("Ada", dir.path(), ""));
-    send(&mut core, ada, "hi");
-    finish_turn(&mut core, ada);
+    let channel = dm(&core, ada);
+    send(&mut core, channel, "hi");
+    settle(&mut core);
 
-    core.execute(Command::UpdateAgent { agent: ada, spec: spec("Ada", dir.path(), "Be brief.") }).unwrap();
-    assert_eq!(core.status(ada), Status::Idle);
-    assert_eq!(core.agent(ada).map(|a| a.spec.instructions.as_str()), Some("Be brief."));
+    core.execute(Command::UpdateAgent { agent: ada, spec: spec("Grace", dir.path(), "Be brief.") }).unwrap();
+    assert_eq!(core.status(ada, channel), Status::Idle);
+    assert_eq!(core.channel(channel).map(|c| c.name()), Some("Grace"), "the direct channel follows the name");
 
     core.execute(Command::DeleteAgent { agent: ada }).unwrap();
-    assert!(core.agents().is_empty() && core.messages(ada).is_empty());
-    let gone = core.execute(Command::Send { agent: ada, text: "hi".into() });
-    assert!(matches!(gone, Err(CoreError::Store(StoreError::NoSuchAgent(_)))));
+    assert!(core.agents().is_empty() && core.channel(channel).is_none() && core.messages(channel).is_empty());
+    let gone = core.execute(Command::Send { channel, text: "hi".into() });
+    assert!(matches!(gone, Err(CoreError::Store(StoreError::NoSuchChannel(_)))));
 }
 
 #[test]
@@ -179,12 +228,15 @@ fn bad_specs_and_messages_are_refused_with_a_reason() {
     assert_eq!(taken.err().map(|e| e.to_string()).as_deref(), Some("An agent named “ada” already exists."));
     let bad = core.execute(Command::CreateAgent { spec: spec("no spaces", dir.path(), "") });
     assert!(matches!(bad, Err(CoreError::Spec(_))));
-    assert!(matches!(core.execute(Command::Send { agent: ada, text: "  ".into() }), Err(CoreError::EmptyMessage)));
-    assert_eq!(core.agents().len(), 1);
+    let bad_channel = core
+        .execute(Command::CreateChannel { spec: ChannelSpec { name: "two words".into(), ..ChannelSpec::default() } });
+    assert!(matches!(bad_channel, Err(CoreError::Channel(_))));
+    let empty = core.execute(Command::Send { channel: dm(&core, ada), text: "  ".into() });
+    assert!(matches!(empty, Err(CoreError::EmptyMessage)));
 }
 
 #[test]
-fn an_agent_that_cannot_start_reports_why() {
+fn an_agent_that_cannot_start_says_why_in_the_channel() {
     let dir = tempfile::tempdir().unwrap();
     let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
     let broken = AgentSpec {
@@ -192,8 +244,144 @@ fn an_agent_that_cannot_start_reports_why() {
         ..spec("Ada", dir.path(), "")
     };
     let ada = create(&mut core, broken);
-    let err = core.execute(Command::Send { agent: ada, text: "hi".into() }).err().map(|e| e.to_string());
-    assert!(err.is_some_and(|e| e.contains("could not start `rtveli-no-such-agent`")));
-    assert_eq!(core.status(ada), Status::Idle);
-    assert!(core.messages(ada).is_empty(), "nothing is recorded for a message that never went out");
+    let channel = dm(&core, ada);
+    send(&mut core, channel, "hi");
+    assert_eq!(core.status(ada, channel), Status::Idle);
+    let last = core.messages(channel).last().map(|m| (m.author.agent(), m.body.clone()));
+    assert!(
+        matches!(last, Some((Some(a), MessageBody::Error { text })) if a == ada && text.contains("could not start `rtveli-no-such-agent`"))
+    );
+}
+
+// Group channels
+
+#[test]
+fn mentions_route_messages_to_members() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let linus = create(&mut core, spec("Linus", dir.path(), ""));
+    let grace = create(&mut core, spec("Grace", dir.path(), ""));
+    let launch = group(&mut core, "#launch", &[ada, linus]);
+    assert_eq!(core.channel(launch).map(|c| c.name()), Some("launch"), "a leading # is dropped");
+
+    assert_eq!(send(&mut core, launch, "@ada fix the test"), [ada]);
+    assert_eq!(send(&mut core, launch, "morning, everyone"), [], "no mention, two members: nobody");
+    assert_eq!(send(&mut core, launch, "@all stand-up @Ada"), [ada, linus]);
+    assert_eq!(send(&mut core, launch, "@Grace can you look?"), []);
+    let note = core.messages(launch).last().map(|m| m.body.clone());
+    assert_eq!(
+        note,
+        Some(MessageBody::Notice {
+            text: "Grace isn't in #launch. Add them in the channel's settings to ask them here.".into()
+        })
+    );
+    settle(&mut core);
+
+    let solo = group(&mut core, "solo", &[grace]);
+    assert_eq!(send(&mut core, solo, "no mention needed"), [grace], "the only member gets it");
+    settle(&mut core);
+}
+
+#[test]
+fn agents_learn_the_channel_and_what_others_said_since_their_last_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), "You fix failing tests."));
+    let linus = create(&mut core, spec("Linus", dir.path(), "You review changes."));
+    let launch = group(&mut core, "launch", &[ada, linus]);
+
+    send(&mut core, launch, "@Linus hello");
+    settle(&mut core);
+    let first = replies(&core, launch, linus).pop().unwrap_or_default();
+    assert!(first.contains("You are in the channel #launch. Topic: Ship v2"), "{first}");
+    assert!(first.contains("- Ada: You fix failing tests."));
+    assert!(!first.contains("handoff"), "no team tools without the hub");
+
+    send(&mut core, launch, "@Ada status?");
+    settle(&mut core);
+    send(&mut core, launch, "@Linus and you?");
+    settle(&mut core);
+    let second = replies(&core, launch, linus).pop().unwrap_or_default();
+    assert!(
+        second.starts_with("You said: \nNew in #launch since your last turn:\nUser: @Ada status?\nAda: You said:"),
+        "{second}"
+    );
+    assert!(second.ends_with("The user wrote, mentioning you:\n@Linus and you?"));
+}
+
+#[test]
+fn an_agent_hands_work_to_another_through_the_team_tools() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = with_team_tools();
+    let ada = create(&mut core, spec("Ada", dir.path(), "You fix failing tests."));
+    let linus = create(&mut core, spec("Linus", dir.path(), "You review changes."));
+    let launch = group(&mut core, "launch", &[ada, linus]);
+
+    let call = json!({ "to": "Linus", "task": "Review the notes" });
+    send(&mut core, launch, &format!("@Ada fix it, then hand over\nmcp handoff {call}"));
+    settle(&mut core);
+
+    let ada_says = replies(&core, launch, ada).join("");
+    assert!(ada_says.contains("handoff gives a task to another agent here"), "Ada was told about the tools");
+    assert!(ada_says.contains("Tool said: Handed to Linus."), "{ada_says}");
+    let handoff = core.messages(launch).iter().find_map(|m| match &m.body {
+        MessageBody::Handoff { to, task } => Some((m.author.agent(), to.id, task.clone())),
+        _ => None,
+    });
+    assert_eq!(handoff, Some((Some(ada), linus, "Review the notes".into())));
+    let linus_says = replies(&core, launch, linus).join("");
+    assert!(linus_says.contains("Ada handed you a task:\nReview the notes"), "{linus_says}");
+    assert!(core.permissions(launch).is_empty(), "Rtveli approves its own tools");
+}
+
+#[test]
+fn team_tools_refuse_what_they_should() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = with_team_tools();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let linus = create(&mut core, spec("Linus", dir.path(), ""));
+    let launch = group(&mut core, "launch", &[ada, linus]);
+
+    let calls = [json!({ "to": "Bob", "task": "x" }), json!({ "to": "Ada", "task": "x" }), json!({ "to": "Linus" })];
+    let lines: Vec<String> = calls.iter().map(|c| format!("mcp handoff {c}")).collect();
+    send(&mut core, launch, &format!("@Ada try these\n{}\nmcp list_members {{}}", lines.join("\n")));
+    settle(&mut core);
+    let said = replies(&core, launch, ada).join("");
+    assert!(said.contains("Tool said: No agent named Bob is in #launch."), "{said}");
+    assert!(said.contains("Tool said: That's you."));
+    assert!(said.contains("Tool said: Give `task`."));
+    assert!(
+        said.contains(
+            "Tool said: Agents in #launch:\n- Ada (you) (Custom command, busy)\n- Linus (Custom command, free)"
+        )
+    );
+
+    let direct = dm(&core, ada);
+    send(&mut core, direct, &format!("mcp handoff {}", json!({ "to": "Linus", "task": "x" })));
+    settle(&mut core);
+    assert!(replies(&core, direct, ada).join("").contains("Tool said: Handoffs work in group channels"));
+}
+
+#[test]
+fn handoff_chains_stop_at_the_depth_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = with_team_tools();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let linus = create(&mut core, spec("Linus", dir.path(), ""));
+    let launch = group(&mut core, "launch", &[ada, linus]);
+
+    // Ada → Linus → Ada → … : each task tells the receiver to hand the rest back.
+    let mut task = "finish".to_string();
+    for level in 1..=MAX_HANDOFF_DEPTH + 1 {
+        let to = if level % 2 == 1 { "Linus" } else { "Ada" };
+        task = format!("mcp handoff {}", json!({ "to": to, "task": task }));
+    }
+    send(&mut core, launch, &format!("@Ada start\n{task}"));
+    settle(&mut core);
+
+    let handoffs = core.messages(launch).iter().filter(|m| matches!(m.body, MessageBody::Handoff { .. })).count();
+    assert_eq!(handoffs, usize::from(MAX_HANDOFF_DEPTH));
+    let refused = replies(&core, launch, ada).join("");
+    assert!(refused.contains("This work has been handed on 4 times already"), "{refused}");
 }

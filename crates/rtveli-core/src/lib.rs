@@ -1,4 +1,4 @@
-//! Rtveli's core: agents, their sessions and their history, behind one [`Core`].
+//! Rtveli's core: agents, channels, their sessions and history, behind one [`Core`].
 //!
 //! The window (and later the web and phone clients) never talks to an agent program directly:
 //! it sends a [`Command`], reads state from the [`Core`], and calls [`Core::poll`] when woken.
@@ -12,6 +12,6 @@ pub mod paths;
 pub mod prompt;
 
 pub use crate::command::{Command, CoreError, Outcome};
-pub use crate::core::{Core, Status, Usage};
+pub use crate::core::{Core, MAX_HANDOFF_DEPTH, MAX_HANDOFFS_PER_HOUR, Status, Usage};
 pub use rtveli_agents::{SessionEvent, ToolCallUpdate, Wake};
 pub use rtveli_model as model;

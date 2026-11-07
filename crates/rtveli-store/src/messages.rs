@@ -1,0 +1,84 @@
+use rtveli_model::{Author, ChannelId, Message, MessageBody, MessageId, Timestamp};
+use rusqlite::{Row, params};
+
+use crate::{Result, Store, StoreError};
+
+const COLUMNS: &str = "id, channel_id, author, created_at, body";
+
+impl Store {
+    /// The channel's last `limit` messages, oldest first.
+    pub fn recent_messages(&self, channel: ChannelId, limit: usize) -> Result<Vec<Message>> {
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT {COLUMNS} FROM (SELECT * FROM messages WHERE channel_id = ?1 ORDER BY id DESC LIMIT ?2) ORDER BY id"
+        ))?;
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let rows = stmt.query_map(params![channel.0, limit], MessageRow::read)?;
+        rows.map(|row| row?.into_message()).collect()
+    }
+
+    pub fn append_message(&self, channel: ChannelId, author: Author, body: MessageBody) -> Result<Message> {
+        let at = Timestamp::now();
+        self.conn
+            .prepare_cached(
+                "INSERT INTO messages (channel_id, author, author_agent, kind, body, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            )?
+            .execute(params![
+                channel.0,
+                serde_json::to_string(&author)?,
+                author.agent().map(|a| a.0),
+                body.kind(),
+                serde_json::to_string(&body)?,
+                at.0
+            ])
+            .map_err(|e| match e.sqlite_error_code() {
+                Some(rusqlite::ErrorCode::ConstraintViolation) => StoreError::NoSuchChannel(channel),
+                _ => e.into(),
+            })?;
+        Ok(Message { id: MessageId(self.conn.last_insert_rowid()), channel, author, at, body })
+    }
+
+    /// Rewrite the bodies of messages that changed (streamed text, tool status), in one
+    /// transaction.
+    pub fn update_messages<'a>(&mut self, changed: impl IntoIterator<Item = &'a Message>) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        {
+            let mut stmt = tx.prepare_cached("UPDATE messages SET kind = ?2, body = ?3 WHERE id = ?1")?;
+            for message in changed {
+                stmt.execute(params![message.id.0, message.body.kind(), serde_json::to_string(&message.body)?])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+}
+
+struct MessageRow {
+    id: i64,
+    channel: i64,
+    author: String,
+    at: i64,
+    body: String,
+}
+
+impl MessageRow {
+    fn read(row: &Row<'_>) -> rusqlite::Result<MessageRow> {
+        Ok(MessageRow {
+            id: row.get(0)?,
+            channel: row.get(1)?,
+            author: row.get(2)?,
+            at: row.get(3)?,
+            body: row.get(4)?,
+        })
+    }
+
+    fn into_message(self) -> Result<Message> {
+        Ok(Message {
+            id: MessageId(self.id),
+            channel: ChannelId(self.channel),
+            author: serde_json::from_str(&self.author)?,
+            at: Timestamp(self.at),
+            body: serde_json::from_str(&self.body)?,
+        })
+    }
+}

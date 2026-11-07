@@ -1,6 +1,6 @@
-//! An agent's conversation: header, messages, permission question and composer.
+//! A channel: header, messages, the agents' permission questions and the composer.
 
-use rtveli_core::model::{Agent, PermissionRequest};
+use rtveli_core::model::{AgentId, Channel, ChannelKind, PermissionRequest};
 use rtveli_core::{Status, Usage};
 use rune::{El, ScrollSpec, col, row, text, text_input};
 use rune_kit::{Button, ButtonVariant, Kit};
@@ -8,81 +8,155 @@ use rune_kit::{Button, ButtonVariant, Kit};
 use super::{dot, header_bar, message, separator, status_color, status_label};
 use crate::app::App;
 
-pub fn view(app: &App, agent: &Agent, k: &Kit) -> El {
-    let status = app.core.status(agent.id);
+pub fn view(app: &App, channel: &Channel, k: &Kit) -> El {
     let mut pane = col()
         .key("chat")
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .child(header(app, agent, status, k))
+        .child(header(app, channel, k))
         .child(separator(k))
-        .child(messages(app, agent, status, k));
-    if let Some(request) = app.core.permission(agent.id) {
-        pane = pane.child(permission(request, agent.name(), k));
+        .child(messages(app, channel, k));
+    for (agent, request) in app.core.permissions(channel.id) {
+        let name = app.core.agent(agent).map_or("An agent", |a| a.name());
+        pane = pane.child(permission(agent, name, request, k));
     }
-    pane.child(composer(app, agent, status, k))
+    pane.child(composer(app, channel, k))
 }
 
-fn header(app: &App, agent: &Agent, status: Status, k: &Kit) -> El {
-    let folder = agent.spec.folder.display().to_string();
-    let titles = col()
+fn header(app: &App, channel: &Channel, k: &Kit) -> El {
+    match channel.kind {
+        ChannelKind::Direct => direct_header(app, channel, k),
+        ChannelKind::Group => group_header(app, channel, k),
+    }
+}
+
+fn direct_header(app: &App, channel: &Channel, k: &Kit) -> El {
+    let Some(agent) = channel.spec.members.first().and_then(|&a| app.core.agent(a)) else {
+        return header_bar("chat-header");
+    };
+    let status = app.core.status(agent.id, channel.id);
+    let id = agent.id;
+    let mut bar = header_bar("chat-header").child(titles(
+        agent.name(),
+        &format!("{} · {}", agent.spec.provider.label(), agent.spec.folder.display()),
+        k,
+    ));
+    if let Some(usage) = app.core.usage(agent.id, channel.id) {
+        bar = bar.child(text(usage_label(usage)).key("usage").font(k.ty.small).color(k.c.text_muted));
+    }
+    bar.child(status_badge(status, k)).child(
+        Button::new("Edit")
+            .variant(ButtonVariant::Ghost)
+            .on_press(move |s: &mut App| s.edit_agent(id))
+            .build(k)
+            .key("edit-agent"),
+    )
+}
+
+fn group_header(app: &App, channel: &Channel, k: &Kit) -> El {
+    let topic = if channel.spec.topic.is_empty() { "No topic".to_string() } else { channel.spec.topic.clone() };
+    let mut members = row().key("members").gap(12.0).center_y();
+    for agent in channel.spec.members.iter().filter_map(|&a| app.core.agent(a)) {
+        let status = app.core.status(agent.id, channel.id);
+        let color = if status == Status::Idle { k.c.text_faint } else { status_color(status, k) };
+        members = members.child(
+            row()
+                .gap(5.0)
+                .center_y()
+                .child(dot(color, 7.0))
+                .child(text(agent.name().to_string()).font(k.ty.small).color(k.c.text_muted)),
+        );
+    }
+    header_bar("chat-header").child(titles(&format!("# {}", channel.name()), &topic, k)).child(members).child(
+        Button::new("Edit").variant(ButtonVariant::Ghost).on_press(App::edit_channel).build(k).key("edit-channel"),
+    )
+}
+
+fn titles(title: &str, subtitle: &str, k: &Kit) -> El {
+    col()
         .gap(1.0)
         .grow(1.0)
         .shrink()
-        .child(text(agent.name().to_string()).font(k.ty.ui_medium).color(k.c.text_base).truncate())
-        .child(
-            text(format!("{} · {folder}", agent.spec.provider.label()))
-                .font(k.ty.small)
-                .color(k.c.text_muted)
-                .truncate(),
-        );
-    let mut bar = header_bar("chat-header").child(titles);
-    if let Some(usage) = app.core.usage(agent.id) {
-        bar = bar.child(text(usage_label(usage)).key("usage").font(k.ty.small).color(k.c.text_muted));
-    }
-    bar.child(
-        row()
-            .key("status")
-            .gap(6.0)
-            .center_y()
-            .child(dot(status_color(status, k), 8.0))
-            .child(text(status_label(status)).font(k.ty.small).color(k.c.text_muted)),
-    )
-    .child(Button::new("Edit").variant(ButtonVariant::Ghost).on_press(App::edit_agent).build(k).key("edit-agent"))
+        .child(text(title.to_string()).font(k.ty.ui_medium).color(k.c.text_base).truncate())
+        .child(text(subtitle.to_string()).font(k.ty.small).color(k.c.text_muted).truncate())
 }
 
-fn messages(app: &App, agent: &Agent, status: Status, k: &Kit) -> El {
+fn status_badge(status: Status, k: &Kit) -> El {
+    row()
+        .key("status")
+        .gap(6.0)
+        .center_y()
+        .child(dot(status_color(status, k), 8.0))
+        .child(text(status_label(status)).font(k.ty.small).color(k.c.text_muted))
+}
+
+fn messages(app: &App, channel: &Channel, k: &Kit) -> El {
     let mut list = col().key("messages").w_full().padding(16.0).gap(12.0);
-    let history = app.core.messages(agent.id);
+    let history = app.core.messages(channel.id);
     if history.is_empty() {
-        let folder = agent
-            .spec
-            .folder
-            .file_name()
-            .map_or_else(|| agent.spec.folder.display().to_string(), |n| n.to_string_lossy().into_owned());
-        let hint = format!("Ask {} something. {} works in the “{folder}” folder.", agent.name(), agent.name());
-        list = list.child(text(hint).key("hint").font(k.ty.body).color(k.c.text_muted).wrap().w_full());
+        list = list
+            .child(text(empty_hint(app, channel)).key("hint").font(k.ty.body).color(k.c.text_muted).wrap().w_full());
     }
-    let streaming = app.core.streaming(agent.id);
     for entry in history {
-        list = list.child(message::view(app, agent, entry, streaming == Some(entry.id), k));
+        list = list.child(message::view(app, channel, entry, k));
     }
-    // While text streams in, or a question waits for the user, the agent's state is plain to see.
-    if status.is_busy() && streaming.is_none() && app.core.permission(agent.id).is_none() {
-        let what = if status == Status::Starting {
-            format!("Starting {}…", agent.spec.provider.label())
-        } else {
-            format!("{} is working…", agent.name())
-        };
-        list = list.child(text(what).key("busy").font(k.ty.small).color(k.c.text_muted).px(12.0));
+    // Agents that are busy but quiet: no text streaming in, no question waiting.
+    let asking: Vec<AgentId> = app.core.permissions(channel.id).iter().map(|(a, _)| *a).collect();
+    let quiet: Vec<String> = app
+        .core
+        .busy(channel.id)
+        .into_iter()
+        .filter(|(agent, _)| !asking.contains(agent) && !app.core.is_streaming_from(channel.id, *agent))
+        .filter_map(|(agent, status)| {
+            let agent = app.core.agent(agent)?;
+            let waiting = app.core.queued(agent.id, channel.id);
+            let more = if waiting > 0 { format!(" ({waiting} more waiting)") } else { String::new() };
+            Some(match status {
+                Status::Starting => format!("Starting {} for {}…{more}", agent.spec.provider.label(), agent.name()),
+                _ => format!("{} is working…{more}", agent.name()),
+            })
+        })
+        .collect();
+    if !quiet.is_empty() {
+        list = list
+            .child(text(quiet.join("   ")).key("busy").font(k.ty.small).color(k.c.text_muted).px(12.0).wrap().w_full());
     }
     // Past what the window holds the list scrolls, following new text as it streams in.
     list.scroll(ScrollSpec { stick_bottom: true }).grow(1.0).min_h(0.0)
 }
 
-fn permission(request: &PermissionRequest, agent_name: &str, k: &Kit) -> El {
-    let mut buttons = row().key("permission-buttons").gap(8.0);
+fn empty_hint(app: &App, channel: &Channel) -> String {
+    match channel.kind {
+        ChannelKind::Direct => {
+            let Some(agent) = channel.spec.members.first().and_then(|&a| app.core.agent(a)) else {
+                return String::new();
+            };
+            let folder = agent
+                .spec
+                .folder
+                .file_name()
+                .map_or_else(|| agent.spec.folder.display().to_string(), |n| n.to_string_lossy().into_owned());
+            format!("Ask {0} something. {0} works in the “{folder}” folder.", agent.name())
+        }
+        ChannelKind::Group if channel.spec.members.is_empty() => {
+            "No agents here yet. Press Edit to add some.".to_string()
+        }
+        ChannelKind::Group => {
+            let names: Vec<String> = channel
+                .spec
+                .members
+                .iter()
+                .filter_map(|&a| app.core.agent(a))
+                .map(|a| format!("@{}", a.name()))
+                .collect();
+            format!("Mention an agent to ask them: {}. They can hand work to each other here.", names.join(", "))
+        }
+    }
+}
+
+fn permission(agent: AgentId, agent_name: &str, request: &PermissionRequest, k: &Kit) -> El {
+    let mut buttons = row().key(format!("permission-buttons-{}", agent.0)).gap(8.0);
     let first_allow = request.options.iter().position(|o| o.kind.allows());
     for (i, option) in request.options.iter().enumerate() {
         let id = option.id.clone();
@@ -90,13 +164,13 @@ fn permission(request: &PermissionRequest, agent_name: &str, k: &Kit) -> El {
         buttons = buttons.child(
             Button::new(option.name.clone())
                 .variant(variant)
-                .on_press(move |s: &mut App| s.answer(Some(id.clone())))
+                .on_press(move |s: &mut App| s.answer(agent, Some(id.clone())))
                 .build(k)
-                .key(format!("perm-{}", option.id)),
+                .key(format!("perm-{}-{}", agent.0, option.id)),
         );
     }
     let card = col()
-        .key("permission")
+        .key(format!("permission-{}", agent.0))
         .w_full()
         .padding(14.0)
         .gap(10.0)
@@ -114,12 +188,10 @@ fn permission(request: &PermissionRequest, agent_name: &str, k: &Kit) -> El {
     col().w_full().px(16.0).pb(4.0).child(card)
 }
 
-fn composer(app: &App, agent: &Agent, status: Status, k: &Kit) -> El {
-    let name = agent.name();
-    let placeholder = match status {
-        Status::Starting => format!("Starting {name}…"),
-        Status::Working => format!("{name} is working…"),
-        _ => format!("Message {name}"),
+fn composer(app: &App, channel: &Channel, k: &Kit) -> El {
+    let placeholder = match channel.kind {
+        ChannelKind::Direct => format!("Message {}", channel.name()),
+        ChannelKind::Group => format!("Message #{}, @mention agents", channel.name()),
     };
     let field = text_input(&app.composer, k.ty.body)
         .key("composer")
@@ -128,31 +200,31 @@ fn composer(app: &App, agent: &Agent, status: Status, k: &Kit) -> El {
         .placeholder(placeholder, k.c.text_faint)
         .on_edit(|s: &mut App| &mut s.composer)
         .on_submit(|s: &mut App, _| s.submit());
-    let action = if status.is_busy() {
-        Button::new("Stop").variant(ButtonVariant::Neutral).on_press(App::stop).build(k).key("stop")
-    } else {
-        let empty = app.composer.text.trim().is_empty();
-        Button::new("Send").variant(ButtonVariant::Submit).disabled(empty).on_press(App::submit).build(k).key("send")
-    };
-    row()
-        .key("composer-row")
-        .w_full()
-        .px(16.0)
-        .py(12.0)
-        .gap(8.0)
-        .center_y()
-        .child(
-            row()
-                .grow(1.0)
-                .min_h(40.0)
-                .px(12.0)
-                .py(10.0)
-                .radius(k.radius.lg)
-                .fill(k.c.surface_raised)
-                .border(1.0, k.c.border_weak)
-                .child(field),
-        )
-        .child(action)
+    let empty = app.composer.text.trim().is_empty();
+    // Messages sent while agents work wait their turn, so Send stays; Stop appears beside it.
+    let mut bar = row().key("composer-row").w_full().px(16.0).py(12.0).gap(8.0).center_y().child(
+        row()
+            .grow(1.0)
+            .min_h(40.0)
+            .px(12.0)
+            .py(10.0)
+            .radius(k.radius.lg)
+            .fill(k.c.surface_raised)
+            .border(1.0, k.c.border_weak)
+            .child(field),
+    );
+    if !app.core.busy(channel.id).is_empty() {
+        bar = bar.child(Button::new("Stop").variant(ButtonVariant::Neutral).on_press(App::stop).build(k).key("stop"));
+    }
+    bar = bar.child(
+        Button::new("Send").variant(ButtonVariant::Submit).disabled(empty).on_press(App::submit).build(k).key("send"),
+    );
+    let mut composer = col().w_full();
+    if let Some(hint) = &app.hint {
+        composer =
+            composer.child(text(hint.clone()).key("send-hint").font(k.ty.small).color(k.c.warning.fg).px(20.0).pt(6.0));
+    }
+    composer.child(bar)
 }
 
 fn usage_label(usage: Usage) -> String {

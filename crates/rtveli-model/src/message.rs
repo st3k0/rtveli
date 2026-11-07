@@ -1,18 +1,46 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{AgentId, Timestamp};
+use crate::{AgentId, ChannelId, Timestamp};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct MessageId(pub i64);
 
-/// One entry in an agent's conversation.
+/// One entry in a channel.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Message {
     pub id: MessageId,
-    pub agent: AgentId,
+    pub channel: ChannelId,
+    pub author: Author,
     pub at: Timestamp,
     pub body: MessageBody,
+}
+
+/// Who an entry is from. An agent's name is kept with it, so the history still reads well after
+/// the agent is renamed or deleted.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Author {
+    User,
+    Agent(AgentRef),
+    /// Rtveli itself.
+    System,
+}
+
+impl Author {
+    pub fn agent(&self) -> Option<AgentId> {
+        match self {
+            Author::Agent(agent) => Some(agent.id),
+            Author::User | Author::System => None,
+        }
+    }
+}
+
+/// An agent as named at the time.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentRef {
+    pub id: AgentId,
+    pub name: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -20,13 +48,15 @@ pub struct Message {
 pub enum MessageBody {
     /// Something the user wrote.
     User { text: String },
-    /// The agent's visible reply.
+    /// An agent's visible reply.
     Agent { text: String },
-    /// The agent's reasoning, when the provider shares it.
+    /// An agent's reasoning, when the provider shares it.
     Thought { text: String },
-    /// A tool the agent ran: reading a file, running a command, editing.
+    /// A tool an agent ran: reading a file, running a command, editing.
     Tool(ToolCall),
-    /// A note from Rtveli itself ("Turn cancelled").
+    /// The author handed a task to another agent in the channel.
+    Handoff { to: AgentRef, task: String },
+    /// A note from Rtveli ("Stopped.").
     Notice { text: String },
     /// Something went wrong ("Claude Code stopped (exit code 1)").
     Error { text: String },
@@ -40,19 +70,21 @@ impl MessageBody {
             MessageBody::Agent { .. } => "agent",
             MessageBody::Thought { .. } => "thought",
             MessageBody::Tool(_) => "tool",
+            MessageBody::Handoff { .. } => "handoff",
             MessageBody::Notice { .. } => "notice",
             MessageBody::Error { .. } => "error",
         }
     }
 
-    /// The text of a text entry; `None` for a tool call.
+    /// The text of a text entry (a handoff's task); `None` for a tool call.
     pub fn text(&self) -> Option<&str> {
         match self {
             MessageBody::User { text }
             | MessageBody::Agent { text }
             | MessageBody::Thought { text }
             | MessageBody::Notice { text }
-            | MessageBody::Error { text } => Some(text),
+            | MessageBody::Error { text }
+            | MessageBody::Handoff { task: text, .. } => Some(text),
             MessageBody::Tool(_) => None,
         }
     }
@@ -131,6 +163,7 @@ mod tests {
                 status: ToolStatus::Completed,
                 edits: vec![FileEdit { path: "/p/main.rs".into(), old_text: None, new_text: "fn main() {}".into() }],
             }),
+            MessageBody::Handoff { to: AgentRef { id: AgentId(2), name: "Linus".into() }, task: "Review it".into() },
             MessageBody::Error { text: "boom".into() },
         ];
         for body in bodies {

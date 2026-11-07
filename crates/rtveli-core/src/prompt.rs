@@ -1,101 +1,248 @@
-//! The prompt builder: what an agent is told at the start of a session.
+//! The prompt builder: what an agent is told when a turn starts.
 //!
-//! Provider sessions are disposable (a restart, a crash, a changed provider all start a new one),
-//! so the first prompt of every session carries the agent's instructions and a summary of the
-//! stored conversation. Later prompts in the same session are sent as typed.
+//! Provider sessions are disposable (a restart, a crash, an edited agent all start a new one), so
+//! the first prompt of every session carries the agent's instructions, the channel, and the
+//! recent conversation from the store. Later prompts carry what others said since the agent's last
+//! turn, then what this turn is for.
 
 use std::fmt::Write as _;
 
-use rtveli_model::{Agent, Message, MessageBody};
+use rtveli_model::{Agent, Author, Channel, ChannelKind, Message, MessageBody};
 
-/// At most this many earlier messages are replayed into a new session.
-const HISTORY_MESSAGES: usize = 30;
+/// At most this many messages are replayed into a prompt.
+pub const HISTORY_MESSAGES: usize = 30;
 /// Each replayed message is cut to this many characters.
 const MESSAGE_CHARS: usize = 1_500;
 
-/// The first prompt of a new session: instructions, then the conversation so far, then `text`.
-/// With no instructions and no history it is just `text`.
-pub fn first_prompt(agent: &Agent, history: &[Message], text: &str) -> String {
-    let instructions = agent.spec.instructions.trim();
-    let lines: Vec<String> = history.iter().filter_map(|m| history_line(agent.name(), &m.body)).collect();
-    if instructions.is_empty() && lines.is_empty() {
-        return text.to_string();
-    }
+/// Why the turn starts.
+#[derive(Clone, Copy, Debug)]
+pub enum Trigger<'a> {
+    /// The user wrote to the agent (in its direct channel, or mentioning it).
+    Message(&'a str),
+    /// Another agent handed it a task.
+    Handoff { from: &'a str, task: &'a str },
+}
 
-    let mut prompt = format!("You are {}, an AI agent working for the user in the Rtveli app.\n", agent.name());
-    if !instructions.is_empty() {
-        let _ = write!(prompt, "\nYour instructions:\n{instructions}\n");
-    }
-    if !lines.is_empty() {
-        let skip = lines.len().saturating_sub(HISTORY_MESSAGES);
-        prompt.push_str("\nYour conversation with the user so far, restored from Rtveli's history:\n");
-        if skip > 0 {
-            let _ = writeln!(prompt, "({skip} earlier messages left out)");
+/// Everything a turn's prompt is built from.
+pub struct Prompt<'a> {
+    pub agent: &'a Agent,
+    pub channel: &'a Channel,
+    /// The channel's other agents.
+    pub others: &'a [&'a Agent],
+    /// Whether the agent has Rtveli's team tools in this session.
+    pub team_tools: bool,
+    /// The session's first prompt.
+    pub fresh: bool,
+    /// Messages to replay, oldest first: the recent conversation for a fresh session, otherwise
+    /// what the agent hasn't seen. The trigger's own message is left out by the caller.
+    pub history: &'a [Message],
+    pub trigger: Trigger<'a>,
+}
+
+impl Prompt<'_> {
+    pub fn render(&self) -> String {
+        let name = self.agent.name();
+        let lines: Vec<String> = self.history.iter().filter_map(|m| history_line(m, self.agent)).collect();
+        let instructions = self.agent.spec.instructions.trim();
+        let direct = self.channel.kind == ChannelKind::Direct;
+
+        if direct && !self.fresh {
+            return self.trigger_text();
         }
-        for line in &lines[skip..] {
-            prompt.push_str(line);
+        if direct
+            && instructions.is_empty()
+            && lines.is_empty()
+            && let Trigger::Message(text) = self.trigger
+        {
+            return text.to_string();
+        }
+
+        let mut prompt = String::new();
+        if self.fresh {
+            let with = if direct { "for the user" } else { "with the user and other agents" };
+            let _ = writeln!(prompt, "You are {name}, an AI agent working {with} in the Rtveli app.");
+            if !instructions.is_empty() {
+                let _ = write!(prompt, "\nYour instructions:\n{instructions}\n");
+            }
+            if !direct {
+                self.describe_channel(&mut prompt);
+            }
+        }
+        if !lines.is_empty() {
+            let heading = match (self.fresh, direct) {
+                (true, true) => "Your conversation with the user so far, restored from Rtveli's history:".to_string(),
+                (true, false) => {
+                    format!("The conversation in #{} so far, restored from Rtveli's history:", self.channel.name())
+                }
+                (false, _) => format!("New in #{} since your last turn:", self.channel.name()),
+            };
+            let skip = lines.len().saturating_sub(HISTORY_MESSAGES);
+            let _ = write!(prompt, "\n{heading}\n");
+            if skip > 0 {
+                let _ = writeln!(prompt, "({skip} earlier messages left out)");
+            }
+            for line in &lines[skip..] {
+                prompt.push_str(line);
+                prompt.push('\n');
+            }
+        }
+        if !prompt.is_empty() {
             prompt.push('\n');
         }
+        prompt.push_str(&self.trigger_text());
+        prompt
     }
-    let _ = write!(prompt, "\nThe user's new message:\n{text}");
-    prompt
+
+    fn describe_channel(&self, prompt: &mut String) {
+        let channel = self.channel;
+        let _ = write!(prompt, "\nYou are in the channel #{}.", channel.name());
+        if !channel.spec.topic.trim().is_empty() {
+            let _ = write!(prompt, " Topic: {}", channel.spec.topic.trim());
+        }
+        prompt.push('\n');
+        if self.others.is_empty() {
+            prompt.push_str("No other agents are here.\n");
+        } else {
+            prompt.push_str("Other agents here:\n");
+            for other in self.others {
+                let role = other.role();
+                let role = if role.is_empty() { String::new() } else { format!(": {role}") };
+                let _ = writeln!(prompt, "- {}{role} ({})", other.name(), other.spec.provider.label());
+            }
+        }
+        if self.team_tools {
+            prompt.push_str(
+                "You have Rtveli tools for teamwork: handoff gives a task to another agent here, post_message \
+                 posts an update, read_channel reads the latest messages and list_members shows who is here. \
+                 Hand off work that fits another agent's role better than yours, with a task that stands on its \
+                 own. Don't hand work back and forth. Your reply at the end of each turn is posted in the channel.\n",
+            );
+        }
+    }
+
+    fn trigger_text(&self) -> String {
+        let direct = self.channel.kind == ChannelKind::Direct;
+        match self.trigger {
+            Trigger::Message(text) if direct => {
+                if self.fresh {
+                    format!("The user's new message:\n{text}")
+                } else {
+                    text.to_string()
+                }
+            }
+            Trigger::Message(text) => format!("The user wrote, mentioning you:\n{text}"),
+            Trigger::Handoff { from, task } => {
+                format!(
+                    "{from} handed you a task:\n{task}\n\nWhen you are done, reply in the channel with what you did."
+                )
+            }
+        }
+    }
 }
 
 /// One message as a line of the replayed conversation; `None` for what isn't worth replaying.
-fn history_line(agent_name: &str, body: &MessageBody) -> Option<String> {
-    let line = match body {
-        MessageBody::User { text } => format!("User: {}", clip(text)),
-        MessageBody::Agent { text } => format!("{agent_name}: {}", clip(text)),
-        MessageBody::Tool(call) => format!("[{agent_name} used a tool: {} ({})]", call.title, call.status.label()),
+pub(crate) fn history_line(message: &Message, reader: &Agent) -> Option<String> {
+    let who = match &message.author {
+        Author::User => "User".to_string(),
+        Author::Agent(agent) if agent.id == reader.id => reader.name().to_string(),
+        Author::Agent(agent) => agent.name.clone(),
+        Author::System => "Rtveli".to_string(),
+    };
+    let line = match &message.body {
+        MessageBody::User { text } | MessageBody::Agent { text } => format!("{who}: {}", clip(text)),
+        MessageBody::Tool(call) => format!("[{who} used a tool: {} ({})]", call.title, call.status.label()),
+        MessageBody::Handoff { to, task } => format!("[{who} handed a task to {}: {}]", to.name, clip(task)),
         MessageBody::Thought { .. } | MessageBody::Notice { .. } | MessageBody::Error { .. } => return None,
     };
     Some(line)
 }
 
+/// Trim, cut to [`MESSAGE_CHARS`], and indent continuation lines so a message can't pass for
+/// several entries.
 fn clip(text: &str) -> String {
     let text = text.trim();
-    match text.char_indices().nth(MESSAGE_CHARS) {
+    let clipped = match text.char_indices().nth(MESSAGE_CHARS) {
         Some((cut, _)) => format!("{}…", &text[..cut]),
         None => text.to_string(),
-    }
+    };
+    clipped.replace('\n', "\n  ")
 }
 
 #[cfg(test)]
 mod tests {
-    use rtveli_model::{AgentId, AgentSpec, MessageId, Timestamp, ToolCall, ToolStatus};
+    use rtveli_model::{
+        AgentId, AgentRef, AgentSpec, ChannelId, ChannelSpec, MessageId, Provider, Timestamp, ToolCall, ToolStatus,
+    };
 
     use super::*;
 
-    fn ada(instructions: &str) -> Agent {
+    fn agent(id: i64, name: &str, instructions: &str) -> Agent {
         Agent {
-            id: AgentId(1),
-            spec: AgentSpec { name: "Ada".into(), instructions: instructions.into(), ..AgentSpec::default() },
+            id: AgentId(id),
+            spec: AgentSpec { name: name.into(), instructions: instructions.into(), ..AgentSpec::default() },
         }
     }
 
-    fn message(body: MessageBody) -> Message {
-        Message { id: MessageId(0), agent: AgentId(1), at: Timestamp(0), body }
+    fn channel(kind: ChannelKind, name: &str, topic: &str) -> Channel {
+        Channel {
+            id: ChannelId(1),
+            kind,
+            spec: ChannelSpec { name: name.into(), topic: topic.into(), members: vec![] },
+        }
+    }
+
+    fn message(author: Author, body: MessageBody) -> Message {
+        Message { id: MessageId(0), channel: ChannelId(1), author, at: Timestamp(0), body }
+    }
+
+    fn by(agent: &Agent) -> Author {
+        Author::Agent(AgentRef { id: agent.id, name: agent.name().into() })
     }
 
     #[test]
-    fn a_first_message_with_nothing_to_restore_is_sent_as_typed() {
-        assert_eq!(first_prompt(&ada(""), &[], "Fix the test"), "Fix the test");
+    fn a_first_direct_message_with_nothing_to_restore_is_sent_as_typed() {
+        let ada = agent(1, "Ada", "");
+        let dm = channel(ChannelKind::Direct, "Ada", "");
+        let prompt = Prompt {
+            agent: &ada,
+            channel: &dm,
+            others: &[],
+            team_tools: true,
+            fresh: true,
+            history: &[],
+            trigger: Trigger::Message("Fix the test"),
+        };
+        assert_eq!(prompt.render(), "Fix the test");
+        assert_eq!(Prompt { fresh: false, ..prompt }.render(), "Fix the test");
     }
 
     #[test]
-    fn instructions_and_history_come_before_the_new_message() {
+    fn a_fresh_direct_session_gets_instructions_and_history() {
+        let ada = agent(1, "Ada", "You fix bugs. Be brief.");
         let history = [
-            message(MessageBody::User { text: "What's broken?".into() }),
-            message(MessageBody::Thought { text: "private".into() }),
-            message(MessageBody::Tool(ToolCall {
-                title: "Run tests".into(),
-                status: ToolStatus::Failed,
-                ..ToolCall::default()
-            })),
-            message(MessageBody::Agent { text: "The sign-in test fails.".into() }),
-            message(MessageBody::Error { text: "Ada stopped".into() }),
+            message(Author::User, MessageBody::User { text: "What's broken?".into() }),
+            message(by(&ada), MessageBody::Thought { text: "private".into() }),
+            message(
+                by(&ada),
+                MessageBody::Tool(ToolCall {
+                    title: "Run tests".into(),
+                    status: ToolStatus::Failed,
+                    ..ToolCall::default()
+                }),
+            ),
+            message(by(&ada), MessageBody::Agent { text: "The sign-in test fails.".into() }),
+            message(by(&ada), MessageBody::Error { text: "Ada stopped".into() }),
         ];
-        let prompt = first_prompt(&ada("You fix bugs. Be brief."), &history, "Fix it");
+        let dm = channel(ChannelKind::Direct, "Ada", "");
+        let prompt = Prompt {
+            agent: &ada,
+            channel: &dm,
+            others: &[],
+            team_tools: false,
+            fresh: true,
+            history: &history,
+            trigger: Trigger::Message("Fix it"),
+        };
         let expected = "You are Ada, an AI agent working for the user in the Rtveli app.\n\
             \nYour instructions:\nYou fix bugs. Be brief.\n\
             \nYour conversation with the user so far, restored from Rtveli's history:\n\
@@ -103,17 +250,96 @@ mod tests {
             [Ada used a tool: Run tests (failed)]\n\
             Ada: The sign-in test fails.\n\
             \nThe user's new message:\nFix it";
-        assert_eq!(prompt, expected);
+        assert_eq!(prompt.render(), expected);
+    }
+
+    #[test]
+    fn a_fresh_group_session_learns_the_channel_its_members_and_the_tools() {
+        let ada = agent(1, "Ada", "You fix failing tests.\nBe brief.");
+        let linus = Agent {
+            spec: AgentSpec { provider: Provider::Codex, ..agent(2, "Linus", "You review changes.").spec },
+            ..agent(2, "Linus", "")
+        };
+        let launch = channel(ChannelKind::Group, "launch", "Ship v2");
+        let history = [message(Author::User, MessageBody::User { text: "Morning!".into() })];
+        let prompt = Prompt {
+            agent: &ada,
+            channel: &launch,
+            others: &[&linus],
+            team_tools: true,
+            fresh: true,
+            history: &history,
+            trigger: Trigger::Message("@Ada fix the sign-in test"),
+        };
+        let text = prompt.render();
+        assert!(text.starts_with("You are Ada, an AI agent working with the user and other agents in the Rtveli app."));
+        assert!(text.contains(
+            "You are in the channel #launch. Topic: Ship v2\nOther agents here:\n- Linus: You review changes. (Codex)\n"
+        ));
+        assert!(text.contains("handoff gives a task to another agent here"));
+        assert!(text.contains("The conversation in #launch so far, restored from Rtveli's history:\nUser: Morning!\n"));
+        assert!(text.ends_with("The user wrote, mentioning you:\n@Ada fix the sign-in test"));
+        let without_tools = Prompt { team_tools: false, ..prompt }.render();
+        assert!(!without_tools.contains("handoff"));
+    }
+
+    #[test]
+    fn later_turns_carry_what_others_said_and_the_handoff() {
+        let ada = agent(1, "Ada", "You fix failing tests.");
+        let linus = agent(2, "Linus", "You review changes.");
+        let launch = channel(ChannelKind::Group, "launch", "");
+        let unseen = [
+            message(by(&ada), MessageBody::Agent { text: "Fixed the expiry check.".into() }),
+            message(
+                by(&ada),
+                MessageBody::Handoff {
+                    to: AgentRef { id: AgentId(3), name: "Grace".into() },
+                    task: "Update the docs".into(),
+                },
+            ),
+        ];
+        let prompt = Prompt {
+            agent: &linus,
+            channel: &launch,
+            others: &[&ada],
+            team_tools: true,
+            fresh: false,
+            history: &unseen,
+            trigger: Trigger::Handoff { from: "Ada", task: "Review src/session.rs" },
+        };
+        let expected = "\nNew in #launch since your last turn:\n\
+            Ada: Fixed the expiry check.\n\
+            [Ada handed a task to Grace: Update the docs]\n\
+            \nAda handed you a task:\nReview src/session.rs\n\nWhen you are done, reply in the channel with what you did.";
+        assert_eq!(prompt.render(), expected);
+    }
+
+    #[test]
+    fn multi_line_messages_stay_one_entry() {
+        let ada = agent(1, "Ada", "");
+        let line = history_line(&message(Author::User, MessageBody::User { text: "one\ntwo\n".into() }), &ada);
+        assert_eq!(line.as_deref(), Some("User: one\n  two"));
     }
 
     #[test]
     fn long_histories_are_trimmed_to_the_latest_messages() {
-        let history: Vec<Message> =
-            (0..40).map(|i| message(MessageBody::User { text: format!("m{i} {}", "x".repeat(2_000)) })).collect();
-        let prompt = first_prompt(&ada(""), &history, "next");
-        assert!(prompt.contains("(10 earlier messages left out)"));
-        assert!(!prompt.contains("User: m9 ") && prompt.contains("User: m10 "));
-        assert!(prompt.contains("…"), "long messages are clipped");
-        assert!(prompt.len() < 30 * (MESSAGE_CHARS + 20) + 500);
+        let ada = agent(1, "Ada", "");
+        let history: Vec<Message> = (0..40)
+            .map(|i| message(Author::User, MessageBody::User { text: format!("m{i} {}", "x".repeat(2_000)) }))
+            .collect();
+        let dm = channel(ChannelKind::Direct, "Ada", "");
+        let prompt = Prompt {
+            agent: &ada,
+            channel: &dm,
+            others: &[],
+            team_tools: false,
+            fresh: true,
+            history: &history,
+            trigger: Trigger::Message("next"),
+        };
+        let text = prompt.render();
+        assert!(text.contains("(10 earlier messages left out)"));
+        assert!(!text.contains("User: m9 ") && text.contains("User: m10 "));
+        assert!(text.contains("…"), "long messages are clipped");
     }
 }

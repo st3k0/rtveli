@@ -4,12 +4,12 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use rtveli_agents::test_support::fake_agent;
-use rtveli_core::model::{AgentSpec, MessageBody, Provider};
-use rtveli_core::{Command, Core, Outcome, Status};
+use rtveli_agents::test_support::{fake_agent, rtveli_mcp};
+use rtveli_core::model::{AgentId, AgentSpec, ChannelKind, ChannelSpec, MessageBody, Provider};
+use rtveli_core::{Command, Core, Outcome};
 use rune::{Env, Runtime, TextEdit};
 
-use crate::app::{App, Pane};
+use crate::app::{App, Pane, ProviderChoice};
 use crate::{poll, scenes, ui};
 
 const SIZE: (f32, f32) = (1040.0, 700.0);
@@ -27,8 +27,17 @@ fn preview(scene: fn(&mut App)) -> Runtime<App> {
     runtime(app)
 }
 
+/// Change the app's state from a test, then redraw.
+fn set(rt: &mut Runtime<App>, change: impl FnOnce(&mut App)) {
+    change(&mut rt.state);
+    rt.invalidate();
+    rt.frame(1.0 / 60.0);
+}
+
 fn press(rt: &mut Runtime<App>, key: &str) {
     let Some((x, y)) = rt.find(key) else { panic!("no `{key}` on screen") };
+    // Hover first, as a real pointer does: some controls only take a press under the pointer.
+    rt.pointer_move(x, y);
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(1.0 / 60.0);
@@ -42,60 +51,130 @@ fn assert_on_screen(rt: &Runtime<App>, keys: &[&str]) {
 
 #[test]
 fn every_scene_lays_out_its_parts() {
-    assert_on_screen(&preview(scenes::welcome), &["sidebar", "new-agent", "editor", "editor-name", "editor-save"]);
+    assert_on_screen(
+        &preview(scenes::welcome),
+        &["sidebar", "new-agent", "new-channel", "agent-editor", "agent-name", "agent-save"],
+    );
     assert_on_screen(
         &preview(scenes::chat),
         &["agent-1", "agent-2", "chat-header", "usage", "messages", "diff-3-0", "send"],
     );
-    assert_on_screen(&preview(scenes::permission), &["permission", "perm-allow", "perm-always", "perm-reject", "stop"]);
-    assert_on_screen(&preview(scenes::editor), &["editor-name", "editor-provider", "editor-folder", "editor-delete"]);
+    assert_on_screen(
+        &preview(scenes::permission),
+        &["permission-1", "perm-1-allow", "perm-1-always", "perm-1-reject", "stop", "stop-all"],
+    );
+    assert_on_screen(&preview(scenes::team), &["channel-3", "members", "edit-channel", "message-4", "diff-2-0"]);
+    assert_on_screen(&preview(scenes::agent_editor), &["agent-name", "agent-provider", "agent-folder", "agent-delete"]);
+    assert_on_screen(
+        &preview(scenes::channel_editor),
+        &["channel-name", "channel-topic", "member-1", "member-2", "channel-delete"],
+    );
 }
 
 #[test]
 fn answering_a_permission_clears_the_card_and_notes_the_answer() {
     let mut rt = preview(scenes::permission);
-    press(&mut rt, "perm-allow");
-    let Some(ada) = rt.state.selected else { panic!("no agent selected") };
-    assert!(rt.state.core.permission(ada).is_none());
-    assert!(rt.find("permission").is_none());
-    let last = rt.state.core.messages(ada).last().map(|m| m.body.clone());
+    press(&mut rt, "perm-1-allow");
+    let Some(channel) = rt.state.selected else { panic!("no channel open") };
+    assert!(rt.state.core.permissions(channel).is_empty());
+    assert!(rt.find("permission-1").is_none());
+    let last = rt.state.core.messages(channel).last().map(|m| m.body.clone());
     assert_eq!(last, Some(MessageBody::Notice { text: "Allow once: Run `cargo test`".into() }));
 }
 
 #[test]
-fn the_form_creates_an_agent_and_selects_it() {
+fn the_sidebar_opens_channels_and_direct_messages() {
+    let mut rt = preview(scenes::team);
+    press(&mut rt, "agent-2");
+    let open = rt.state.selected_channel().map(|c| (c.kind, c.name().to_string()));
+    assert_eq!(open, Some((ChannelKind::Direct, "Linus".into())));
+    press(&mut rt, "channel-3");
+    assert_eq!(rt.state.selected_channel().map(|c| c.name()), Some("launch"));
+}
+
+#[test]
+fn the_agent_form_creates_an_agent_and_opens_its_direct_channel() {
     let dir = tempfile::tempdir().unwrap();
     let mut rt = preview(scenes::welcome);
-    rt.state.editor.name = TextEdit::new("Grace");
-    rt.state.editor.name_changed();
-    assert!(rt.state.editor.folder.text.ends_with("Grace"), "the suggested folder follows the name");
-    rt.state.set_folder(dir.path().join("grace"));
-    press(&mut rt, "editor-save");
+    set(&mut rt, |app| {
+        app.agent_editor.name = TextEdit::new("Grace");
+        app.agent_editor.name_changed();
+    });
+    assert!(rt.state.agent_editor.folder.text.ends_with("Grace"), "the suggested folder follows the name");
+    set(&mut rt, |app| app.set_folder(dir.path().join("grace")));
+    press(&mut rt, "agent-save");
 
     assert_eq!(rt.state.pane, Pane::Chat);
-    let grace = rt.state.selected_agent().map(|a| (a.name().to_string(), a.spec.provider.clone()));
-    assert_eq!(grace, Some(("Grace".into(), Provider::ClaudeCode)));
+    let open = rt.state.selected_channel().map(|c| (c.kind, c.name().to_string()));
+    assert_eq!(open, Some((ChannelKind::Direct, "Grace".into())));
     assert_on_screen(&rt, &["agent-1", "hint", "composer"]);
+}
+
+#[test]
+fn choose_opens_a_folder_picker() {
+    let mut rt = preview(scenes::welcome);
+    press(&mut rt, "agent-choose-folder");
+    let asked = rt.file_dialog().map(|(kind, options)| (kind, options.title.clone()));
+    assert_eq!(asked, Some((rune::FileDialogKind::Folder, "Choose the agent's folder".to_string())));
+}
+
+#[test]
+fn an_ollama_agent_needs_a_model() {
+    let mut rt = preview(scenes::welcome);
+    set(&mut rt, |app| {
+        app.agent_editor.name = TextEdit::new("Llama");
+        app.agent_editor.provider = ProviderChoice::Ollama;
+    });
+    assert_on_screen(&rt, &["agent-model"]);
+    press(&mut rt, "agent-save");
+    assert_eq!(rt.state.agent_editor.error.as_deref(), Some("Enter the Ollama model to use, such as llama3.2."));
+    set(&mut rt, |app| app.agent_editor.model = TextEdit::new("gemma4:e4b"));
+    press(&mut rt, "agent-save");
+    assert_eq!(rt.state.core.agents()[0].spec.provider, Provider::Ollama { model: "gemma4:e4b".into() });
 }
 
 #[test]
 fn the_form_shows_why_it_cannot_save() {
     let mut rt = preview(scenes::welcome);
-    rt.state.editor.name = TextEdit::new("two words");
-    press(&mut rt, "editor-save");
-    assert_eq!(rt.state.pane, Pane::Editor);
-    assert!(rt.state.editor.error.as_deref().is_some_and(|e| e.starts_with("Start the name with a letter")));
-    assert_on_screen(&rt, &["editor-error"]);
+    set(&mut rt, |app| app.agent_editor.name = TextEdit::new("two words"));
+    press(&mut rt, "agent-save");
+    assert_eq!(rt.state.pane, Pane::AgentEditor);
+    assert!(rt.state.agent_editor.error.as_deref().is_some_and(|e| e.starts_with("Start the name with a letter")));
+    assert_on_screen(&rt, &["agent-error"]);
 }
 
 #[test]
-fn deleting_an_agent_asks_first() {
-    let mut rt = preview(scenes::editor);
-    press(&mut rt, "editor-delete");
+fn the_channel_form_creates_a_channel_with_the_chosen_agents() {
+    let mut rt = preview(scenes::chat);
+    press(&mut rt, "new-channel");
+    set(&mut rt, |app| app.channel_editor.name = TextEdit::new("#review"));
+    press(&mut rt, "member-2");
+    press(&mut rt, "channel-save");
+    let channel = rt.state.selected_channel().cloned().unwrap_or_else(|| panic!("no channel open"));
+    assert_eq!(channel.kind, ChannelKind::Group);
+    assert_eq!((channel.name(), channel.spec.members.as_slice()), ("review", [AgentId(2)].as_slice()));
+}
+
+#[test]
+fn deleting_asks_first() {
+    let mut rt = preview(scenes::agent_editor);
+    press(&mut rt, "agent-delete");
     assert_eq!(rt.state.core.agents().len(), 2, "the first press only asks");
-    press(&mut rt, "editor-confirm-delete");
+    press(&mut rt, "agent-confirm-delete");
     assert_eq!(rt.state.core.agents().len(), 1);
-    assert_eq!(rt.state.selected_agent().map(|a| a.name()), Some("Linus"));
+
+    let mut rt = preview(scenes::channel_editor);
+    press(&mut rt, "channel-delete");
+    press(&mut rt, "channel-confirm-delete");
+    assert!(rt.state.core.channels().iter().all(|c| c.kind == ChannelKind::Direct));
+}
+
+#[test]
+fn a_message_nobody_was_mentioned_in_gets_a_hint() {
+    let mut rt = preview(scenes::team);
+    set(&mut rt, |app| app.composer = TextEdit::new("thanks, both"));
+    press(&mut rt, "send");
+    assert_on_screen(&rt, &["send-hint"]);
 }
 
 /// Poll and draw frames until `done`, as the window does when an agent wakes it.
@@ -115,6 +194,18 @@ fn open(db: &Path) -> App {
     App::new(Core::open(db, Arc::new(|| {})).unwrap_or_else(|e| panic!("open: {e}")))
 }
 
+fn add_agent(app: &mut App, name: &str, provider: Provider, folder: &Path) -> AgentId {
+    let spec = AgentSpec { name: name.into(), instructions: String::new(), provider, folder: folder.join(name) };
+    match app.core.execute(Command::CreateAgent { spec }) {
+        Ok(Outcome::AgentCreated(id)) => id,
+        other => panic!("create: {other:?}"),
+    }
+}
+
+fn fake() -> Provider {
+    Provider::Custom { command: format!("\"{}\"", fake_agent().display()) }
+}
+
 /// End to end through the window and a real agent process: type, press Send, watch the reply
 /// stream in, then reopen the app and find the conversation still there.
 ///
@@ -123,36 +214,28 @@ fn open(db: &Path) -> App {
 fn a_message_streams_a_reply_and_the_conversation_survives_a_restart() {
     let claude = std::env::var("RTVELI_E2E_AGENT").as_deref() == Ok("claude");
     let (provider, prompt, expected, limit) = if claude {
-        (Provider::ClaudeCode, "Reply with exactly: Rtveli M1 works.", "Rtveli M1 works", Duration::from_secs(180))
+        (Provider::ClaudeCode, "Reply with exactly: Rtveli works.", "Rtveli works", Duration::from_secs(180))
     } else {
-        let command = format!("\"{}\"", fake_agent().display());
-        (
-            Provider::Custom { command },
-            "hello from the window",
-            "You said: hello from the window",
-            Duration::from_secs(10),
-        )
+        (fake(), "hello from the window", "You said: hello from the window", Duration::from_secs(10))
     };
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("rtveli.db");
 
     let mut app = open(&db);
-    let spec = AgentSpec { name: "Ada".into(), instructions: String::new(), provider, folder: dir.path().join("Ada") };
-    let Ok(Outcome::AgentCreated(ada)) = app.core.execute(Command::CreateAgent { spec }) else { panic!("create") };
-    app.select(ada);
+    let ada = add_agent(&mut app, "Ada", provider, dir.path());
+    app.open_agent(ada);
+    let channel = app.selected.unwrap_or_else(|| panic!("no channel open"));
     let mut rt = runtime(app);
 
-    rt.state.composer = TextEdit::new(prompt);
-    rt.invalidate();
-    rt.frame(1.0 / 60.0);
+    set(&mut rt, |app| app.composer = TextEdit::new(prompt));
     press(&mut rt, "send");
-    assert!(rt.state.core.status(ada).is_busy(), "not sent: {:?}", rt.state.error);
+    assert!(rt.state.core.status(ada, channel).is_busy(), "not sent: {:?}", rt.state.error);
     assert!(rt.state.composer.text.is_empty(), "the composer clears on send");
     assert_on_screen(&rt, &["stop"]);
 
-    pump(&mut rt, limit, |app| app.core.status(ada) == Status::Ready);
+    pump(&mut rt, limit, |app| !app.core.any_busy());
     let reply = |app: &App| {
-        app.core.messages(ada).iter().find_map(|m| match &m.body {
+        app.core.messages(channel).iter().find_map(|m| match &m.body {
             MessageBody::Agent { text } => Some(text.clone()),
             _ => None,
         })
@@ -161,11 +244,39 @@ fn a_message_streams_a_reply_and_the_conversation_survives_a_restart() {
     drop(rt);
 
     let reopened = runtime(open(&db));
-    assert_eq!(reopened.state.selected, Some(ada), "the first agent is selected on start");
-    assert_eq!(
-        reopened.state.core.messages(ada).first().map(|m| m.body.clone()),
-        Some(MessageBody::User { text: prompt.into() })
-    );
+    assert_eq!(reopened.state.selected, Some(channel), "the first channel opens on start");
+    let first = reopened.state.core.messages(channel).first().map(|m| m.body.clone());
+    assert_eq!(first, Some(MessageBody::User { text: prompt.into() }));
     assert!(reply(&reopened.state).is_some_and(|r| r.contains(expected)));
     assert_on_screen(&reopened, &["message-1", "message-2"]);
+}
+
+/// A handoff from the window: the user asks Ada in a channel, Ada hands off through the team
+/// tools, and Linus answers, all on screen.
+#[test]
+fn a_handoff_shows_up_in_the_channel() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    core.enable_team_tools(rtveli_mcp(), vec![]).unwrap();
+    let mut app = App::new(core);
+    let ada = add_agent(&mut app, "Ada", fake(), dir.path());
+    let linus = add_agent(&mut app, "Linus", fake(), dir.path());
+    let spec = ChannelSpec { name: "launch".into(), topic: String::new(), members: vec![ada, linus] };
+    let Ok(Outcome::ChannelCreated(launch)) = app.core.execute(Command::CreateChannel { spec }) else {
+        panic!("channel")
+    };
+    app.open_channel(launch);
+    let mut rt = runtime(app);
+
+    let text = format!("@Ada over to Linus\nmcp handoff {}", serde_json::json!({ "to": "Linus", "task": "Check it" }));
+    set(&mut rt, |app| app.composer = TextEdit::new(&text));
+    press(&mut rt, "send");
+    pump(&mut rt, Duration::from_secs(20), |app| {
+        !app.core.any_busy() && app.core.messages(launch).iter().any(|m| m.author.agent() == Some(linus))
+    });
+    let messages = rt.state.core.messages(launch);
+    let handoff = messages.iter().find(|m| matches!(m.body, MessageBody::Handoff { .. }));
+    let Some(handoff) = handoff else { panic!("no handoff in the channel") };
+    let key = format!("message-{}", handoff.id.0);
+    assert_on_screen(&rt, &[key.as_str()]);
 }

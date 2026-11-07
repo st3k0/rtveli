@@ -4,11 +4,15 @@
 //! network boundary unchanged.
 
 mod agent;
+mod channel;
+mod mention;
 mod message;
 mod permission;
 mod time;
 
 pub use agent::{Agent, AgentId, AgentSpec, Provider, SpecError};
-pub use message::{FileEdit, Message, MessageBody, MessageId, ToolCall, ToolStatus};
+pub use channel::{Channel, ChannelError, ChannelId, ChannelKind, ChannelSpec};
+pub use mention::{MENTION_ALL, mentions};
+pub use message::{AgentRef, Author, FileEdit, Message, MessageBody, MessageId, ToolCall, ToolStatus};
 pub use permission::{PermissionKind, PermissionOption, PermissionRequest, RequestId};
 pub use time::Timestamp;

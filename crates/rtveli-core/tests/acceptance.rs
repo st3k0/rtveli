@@ -1,81 +1,111 @@
-//! M1 acceptance, against real Claude Code: Ada fixes a real bug in a test repo, and the history
-//! (with the edit's diff) survives reopening the database.
+//! Milestone acceptance tests against real Claude Code, in a small Python repo with a real bug.
 //!
-//! Ignored by default: it needs Node.js, a signed-in `claude`, and uses your Claude plan.
-//! `cargo test -p rtveli-core --test acceptance -- --ignored --nocapture`
+//! - M1: Ada fixes the bug, and the history (with the edit's diff) survives reopening the database.
+//! - M2: in a channel, Ada fixes it and hands the review to Linus, who finishes without the user.
+//!
+//! Ignored by default: they need Node.js, a signed-in `claude`, and use your Claude plan.
+//! `cargo test -p rtveli-core --test acceptance -- --ignored --nocapture --test-threads 1`
 
-use std::path::Path;
+// Test helpers may panic: a failed setup is a failed test.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::path::{Path, PathBuf};
 use std::process::Command as Process;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use rtveli_core::model::{AgentSpec, MessageBody, Provider};
-use rtveli_core::{Command, Core, Outcome, Status};
+use rtveli_agents::test_support::rtveli_mcp;
+use rtveli_core::model::{AgentId, AgentSpec, ChannelId, ChannelSpec, MessageBody, Provider};
+use rtveli_core::{Command, Core, Outcome};
 
 const CALC: &str = "def average(numbers):\n    \"\"\"The mean of a non-empty list.\"\"\"\n    return sum(numbers) / len(numbers) - 1\n";
 const TEST: &str = "import unittest\nfrom calc import average\n\n\nclass AverageTest(unittest.TestCase):\n    def test_average(self):\n        self.assertEqual(average([2, 4, 6]), 4)\n\n\nif __name__ == \"__main__\":\n    unittest.main()\n";
+/// Asking for the edit tool (not `sed`) makes the change arrive as a diff, which M1 checks.
+const ADA: &str = "You fix failing tests. Change the code, never the tests. Change files with your file editing \
+                   tool, not shell commands. Be brief.";
+const LINUS: &str = "You review changes other agents made. Read the code and run the tests, but don't change \
+                     files. Reply with your verdict in two sentences.";
+
+fn broken_repo(dir: &Path) -> PathBuf {
+    let repo = dir.join("calc");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::write(repo.join("calc.py"), CALC).unwrap();
+    std::fs::write(repo.join("test_calc.py"), TEST).unwrap();
+    assert!(!tests_pass(&repo), "the test repo starts broken");
+    repo
+}
 
 fn tests_pass(repo: &Path) -> bool {
     Process::new("python3").args(["-m", "unittest", "-q"]).current_dir(repo).output().is_ok_and(|o| o.status.success())
 }
 
+fn agent(core: &mut Core, name: &str, instructions: &str, folder: &Path) -> AgentId {
+    let spec = AgentSpec {
+        name: name.into(),
+        instructions: instructions.into(),
+        provider: Provider::ClaudeCode,
+        folder: folder.into(),
+    };
+    let Ok(Outcome::AgentCreated(id)) = core.execute(Command::CreateAgent { spec }) else { panic!("create {name}") };
+    id
+}
+
+/// Poll until nothing runs or waits, approving whatever the agents ask (as a user watching
+/// would) and counting it. Prints the channel at the end.
+fn run(core: &mut Core, channel: ChannelId) -> usize {
+    let start = Instant::now();
+    let mut approvals = 0;
+    while core.any_busy() || start.elapsed() < Duration::from_secs(1) {
+        assert!(start.elapsed() < Duration::from_secs(900), "not done within 15 minutes");
+        core.poll();
+        let asks: Vec<(AgentId, String, Option<String>)> = core
+            .permissions(channel)
+            .into_iter()
+            .map(|(agent, r)| {
+                (agent, r.title.clone(), r.options.iter().find(|o| o.kind.allows()).map(|o| o.id.clone()))
+            })
+            .collect();
+        for (agent, title, allow) in asks {
+            eprintln!("approving for {agent}: {title}");
+            approvals += 1;
+            core.execute(Command::AnswerPermission { channel, agent, option_id: allow }).unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    for m in core.messages(channel) {
+        let who = core.agent(m.author.agent().unwrap_or(AgentId(0))).map_or("user", |a| a.name());
+        let what = match &m.body {
+            MessageBody::Tool(call) => format!("[tool] {}", call.title),
+            MessageBody::Handoff { to, task } => format!("[handoff → {}] {task}", to.name),
+            body => body.text().unwrap_or_default().to_string(),
+        };
+        eprintln!("{who:>6} {:>8}  {}", m.body.kind(), what.replace('\n', " ⏎ "));
+    }
+    approvals
+}
+
 #[test]
 #[ignore = "needs a signed-in Claude Code and uses your plan"]
-fn ada_fixes_a_real_bug_and_the_history_survives_a_restart() {
+fn m1_ada_fixes_a_real_bug_and_the_history_survives_a_restart() {
     let dir = tempfile::tempdir().unwrap();
-    let repo = dir.path().join("calc");
-    std::fs::create_dir_all(&repo).unwrap();
-    std::fs::write(repo.join("calc.py"), CALC).unwrap();
-    std::fs::write(repo.join("test_calc.py"), TEST).unwrap();
-    assert!(!tests_pass(&repo), "the test repo starts broken");
+    let repo = broken_repo(dir.path());
     let db = dir.path().join("rtveli.db");
 
-    let ada = {
+    let (ada, channel) = {
         let mut core = Core::open(&db, Arc::new(|| {})).unwrap();
-        let spec = AgentSpec {
-            name: "Ada".into(),
-            // Asking for the edit tool (not `sed`) makes the change arrive as a diff, which this checks.
-            instructions: "You fix failing tests. Change the code, never the tests. Change files with your file \
-                           editing tool, not shell commands. Be brief."
-                .into(),
-            provider: Provider::ClaudeCode,
-            folder: repo.clone(),
-        };
-        let Ok(Outcome::AgentCreated(ada)) = core.execute(Command::CreateAgent { spec }) else { panic!("create") };
+        let ada = agent(&mut core, "Ada", ADA, &repo);
+        let channel = core.direct_channel(ada).unwrap();
         let text = "The test in test_calc.py fails. Find the bug and fix it, then run the tests to check.";
-        core.execute(Command::Send { agent: ada, text: text.into() }).unwrap();
-
-        let start = Instant::now();
-        while core.status(ada) != Status::Ready || start.elapsed() < Duration::from_secs(1) {
-            assert!(start.elapsed() < Duration::from_secs(600), "no fix within 10 minutes");
-            assert_ne!(core.status(ada), Status::Stopped, "Ada stopped: {:?}", core.messages(ada).last());
-            core.poll();
-            // Approve what Ada asks, as a user watching would.
-            if let Some(request) = core.permission(ada) {
-                let allow = request.options.iter().find(|o| o.kind.allows()).map(|o| o.id.clone());
-                eprintln!("approving: {}", request.title);
-                core.execute(Command::AnswerPermission { agent: ada, option_id: allow }).unwrap();
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        for message in core.messages(ada) {
-            eprintln!(
-                "{:>8} {}",
-                message.body.kind(),
-                message.body.text().unwrap_or_else(|| match &message.body {
-                    MessageBody::Tool(call) => &call.title,
-                    _ => "",
-                })
-            );
-        }
-        ada
+        core.execute(Command::Send { channel, text: text.into() }).unwrap();
+        run(&mut core, channel);
+        (ada, channel)
     };
 
     assert!(tests_pass(&repo), "the bug is fixed");
     assert_eq!(std::fs::read_to_string(repo.join("test_calc.py")).unwrap(), TEST, "the test is untouched");
 
     let core = Core::open(&db, Arc::new(|| {})).unwrap();
-    let messages = core.messages(ada);
+    let messages = core.messages(channel);
     assert!(matches!(&messages[0].body, MessageBody::User { text } if text.contains("test_calc.py")));
     let edit = messages.iter().find_map(|m| match &m.body {
         MessageBody::Tool(call) => call.edits.iter().find(|e| e.path.ends_with("calc.py")),
@@ -83,5 +113,41 @@ fn ada_fixes_a_real_bug_and_the_history_survives_a_restart() {
     });
     let edit = edit.unwrap_or_else(|| panic!("no stored edit of calc.py among {} messages", messages.len()));
     assert!(edit.new_text.contains("len(numbers)") && !edit.new_text.contains("- 1"), "{edit:?}");
-    assert!(messages.iter().any(|m| matches!(m.body, MessageBody::Agent { .. })), "Ada replied");
+    assert!(messages.iter().any(|m| m.author.agent() == Some(ada) && matches!(m.body, MessageBody::Agent { .. })));
+}
+
+#[test]
+#[ignore = "needs a signed-in Claude Code and uses your plan"]
+fn m2_ada_hands_the_review_to_linus_who_finishes_it_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = broken_repo(dir.path());
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    core.enable_team_tools(rtveli_mcp(), vec![]).unwrap();
+    let ada = agent(&mut core, "Ada", ADA, &repo);
+    let linus = agent(&mut core, "Linus", LINUS, &repo);
+    let spec = ChannelSpec { name: "launch".into(), topic: "Fix the calc tests".into(), members: vec![ada, linus] };
+    let Ok(Outcome::ChannelCreated(launch)) = core.execute(Command::CreateChannel { spec }) else { panic!("channel") };
+
+    let text = "@Ada the test in test_calc.py fails. Fix it. Once the tests pass, hand the review to Linus.";
+    core.execute(Command::Send { channel: launch, text: text.into() }).unwrap();
+    let approvals = run(&mut core, launch);
+    eprintln!("approvals the user would have given: {approvals}");
+
+    assert!(tests_pass(&repo), "the bug is fixed");
+    let messages = core.messages(launch);
+    let handoff = messages
+        .iter()
+        .position(|m| {
+            matches!(&m.body, MessageBody::Handoff { to, .. } if to.id == linus) && m.author.agent() == Some(ada)
+        })
+        .unwrap_or_else(|| panic!("Ada never handed off to Linus"));
+    let review = messages[handoff..]
+        .iter()
+        .find(|m| m.author.agent() == Some(linus) && matches!(m.body, MessageBody::Agent { .. }))
+        .unwrap_or_else(|| panic!("Linus never replied after the handoff"));
+    eprintln!("Linus: {}", review.body.text().unwrap_or_default());
+    assert!(
+        messages.iter().filter(|m| m.author.agent().is_none()).all(|m| matches!(m.body, MessageBody::User { .. })),
+        "the user wrote only the first message"
+    );
 }

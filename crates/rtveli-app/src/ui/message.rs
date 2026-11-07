@@ -1,18 +1,24 @@
-//! One conversation entry.
+//! One channel entry, labelled by who it's from.
 
-use rtveli_core::model::{Agent, Message, MessageBody, ToolCall, ToolStatus};
+use std::path::Path;
+
+use rtveli_core::model::{Author, Channel, Message, MessageBody, ToolCall, ToolStatus};
 use rune::{El, col, row, spacer, text};
 use rune_kit::{Kit, Markdown};
 
 use super::{diff, dot};
 use crate::app::App;
 
-pub fn view(app: &App, agent: &Agent, message: &Message, streaming: bool, k: &Kit) -> El {
+pub fn view(app: &App, channel: &Channel, message: &Message, k: &Kit) -> El {
     let key = format!("message-{}", message.id.0);
     let label = |s: &str| text(s.to_string()).font(k.ty.small_medium).color(k.c.text_muted);
-    let plain = |s: &str| text(s.to_string()).font(k.ty.body).color(k.c.text_base).wrap().w_full().selectable(true);
+    let author = match &message.author {
+        Author::User => "You",
+        Author::Agent(agent) => agent.name.as_str(),
+        Author::System => "Rtveli",
+    };
     match &message.body {
-        MessageBody::User { text } => col()
+        MessageBody::User { text: said } => col()
             .key(key)
             .w_full()
             .gap(4.0)
@@ -20,24 +26,42 @@ pub fn view(app: &App, agent: &Agent, message: &Message, streaming: bool, k: &Ki
             .radius(k.radius.lg)
             .fill(k.c.surface_base)
             .child(label("You"))
-            .child(plain(text)),
-        MessageBody::Agent { text } => col()
-            .key(key)
-            .w_full()
-            .gap(4.0)
-            .px(12.0)
-            .child(label(agent.name()))
-            .child(Markdown::new(text.clone()).streaming(streaming).selectable(true).build(k)),
+            .child(text(said.clone()).font(k.ty.body).color(k.c.text_base).wrap().w_full().selectable(true)),
+        MessageBody::Agent { text: said } => col().key(key).w_full().gap(4.0).px(12.0).child(label(author)).child(
+            Markdown::new(said.clone())
+                .streaming(app.core.is_streaming(channel.id, message.id))
+                .selectable(true)
+                .build(k),
+        ),
         MessageBody::Thought { text: thought } => col()
             .key(key)
             .w_full()
             .gap(4.0)
             .px(12.0)
-            .child(label("Thinking"))
+            .child(label(&format!("{author} is thinking")))
             .child(text(thought.clone()).font(k.ty.ui).color(k.c.text_muted).wrap().w_full().selectable(true)),
-        MessageBody::Tool(call) => tool(app, agent, message, call, k).key(key),
+        MessageBody::Tool(call) => {
+            // Diff paths read best relative to the agent's folder, while the agent exists.
+            let folder = message.author.agent().and_then(|a| app.core.agent(a)).map(|a| a.spec.folder.as_path());
+            tool(app, message, call, folder, author, k).key(key)
+        }
+        MessageBody::Handoff { to, task } => col()
+            .key(key)
+            .w_full()
+            .gap(6.0)
+            .padding(12.0)
+            .radius(k.radius.lg)
+            .border(1.0, k.c.info.fg)
+            .child(row().gap(6.0).center_y().child(
+                text(format!("{author} handed a task to {}", to.name)).font(k.ty.small_medium).color(k.c.info.fg),
+            ))
+            .child(Markdown::new(task.clone()).selectable(true).build(k)),
         MessageBody::Notice { text: note } => {
-            text(note.clone()).key(key).font(k.ty.small).color(k.c.text_muted).wrap().w_full().px(12.0)
+            let shown = match &message.author {
+                Author::Agent(agent) => format!("{}: {note}", agent.name),
+                Author::User | Author::System => note.clone(),
+            };
+            text(shown).key(key).font(k.ty.small).color(k.c.text_muted).wrap().w_full().px(12.0)
         }
         MessageBody::Error { text: error } => {
             text(error.clone()).key(key).font(k.ty.small).color(k.c.danger.fg).wrap().w_full().px(12.0).selectable(true)
@@ -45,14 +69,13 @@ pub fn view(app: &App, agent: &Agent, message: &Message, streaming: bool, k: &Ki
     }
 }
 
-fn tool(app: &App, agent: &Agent, message: &Message, call: &ToolCall, k: &Kit) -> El {
+fn tool(app: &App, message: &Message, call: &ToolCall, folder: Option<&Path>, author: &str, k: &Kit) -> El {
     let color = match call.status {
         ToolStatus::Pending => k.c.text_faint,
         ToolStatus::InProgress => k.c.info.fg,
         ToolStatus::Completed => k.c.success.fg,
         ToolStatus::Failed => k.c.danger.fg,
     };
-    let title = if call.title.is_empty() { call.kind.clone() } else { call.title.clone() };
     let line = row()
         .w_full()
         .h(30.0)
@@ -62,12 +85,35 @@ fn tool(app: &App, agent: &Agent, message: &Message, call: &ToolCall, k: &Kit) -
         .radius(k.radius.md)
         .fill(k.c.surface_base)
         .child(dot(color, 7.0))
-        .child(text(title).font(k.ty.mono).color(k.c.text_base).truncate().shrink())
+        .child(text(author.to_string()).font(k.ty.small_medium).color(k.c.text_muted))
+        .child(text(tool_title(call)).font(k.ty.mono).color(k.c.text_base).truncate().shrink())
         .child(spacer())
         .child(text(call.status.label()).font(k.ty.small).color(k.c.text_muted));
     let mut entry = col().w_full().gap(6.0).child(line);
     for (i, edit) in call.edits.iter().enumerate() {
-        entry = entry.child(diff::view(app, message.id, i, edit, &agent.spec.folder, k));
+        entry = entry.child(diff::view(app, message.id, i, edit, folder, k));
     }
     entry
+}
+
+/// The call's title; MCP tools (`mcp__rtveli__handoff`) read as `handoff · rtveli`.
+fn tool_title(call: &ToolCall) -> String {
+    let title = if call.title.is_empty() { call.kind.as_str() } else { call.title.as_str() };
+    match title.strip_prefix("mcp__").and_then(|rest| rest.split_once("__")) {
+        Some((server, tool)) => format!("{tool} · {server}"),
+        None => title.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mcp_tool_names_read_as_tool_and_server() {
+        let call = |title: &str| ToolCall { title: title.into(), kind: "other".into(), ..ToolCall::default() };
+        assert_eq!(tool_title(&call("mcp__rtveli__handoff")), "handoff · rtveli");
+        assert_eq!(tool_title(&call("Read calc.py")), "Read calc.py");
+        assert_eq!(tool_title(&call("")), "other");
+    }
 }

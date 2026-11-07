@@ -1,0 +1,168 @@
+use std::path::PathBuf;
+
+use rtveli_model::{
+    AgentId, AgentRef, AgentSpec, Author, ChannelKind, ChannelSpec, MessageBody, Provider, ToolCall, ToolStatus,
+};
+use rusqlite::Connection;
+
+use crate::{SCHEMA_VERSION, Store, StoreError, migrations};
+
+fn spec(name: &str) -> AgentSpec {
+    AgentSpec {
+        name: name.into(),
+        instructions: "Fix bugs.".into(),
+        provider: Provider::Codex,
+        folder: PathBuf::from("/work/ada"),
+    }
+}
+
+fn group(name: &str, members: &[AgentId]) -> ChannelSpec {
+    ChannelSpec { name: name.into(), topic: "Ship it".into(), members: members.to_vec() }
+}
+
+fn ada_ref(id: AgentId) -> Author {
+    Author::Agent(AgentRef { id, name: "Ada".into() })
+}
+
+#[test]
+fn agents_are_created_listed_updated_and_deleted() {
+    let mut store = Store::open_in_memory().unwrap();
+    let ada = store.create_agent(&spec("Ada")).unwrap();
+    let linus = store.create_agent(&spec("Linus")).unwrap();
+    assert_eq!(store.agents().unwrap(), [ada.clone(), linus.clone()]);
+
+    let renamed = AgentSpec { name: "Grace".into(), provider: Provider::ClaudeCode, ..ada.spec.clone() };
+    store.update_agent(ada.id, &renamed).unwrap();
+    assert_eq!(store.agent(ada.id).unwrap().spec, renamed);
+
+    store.delete_agent(linus.id).unwrap();
+    assert!(matches!(store.agent(linus.id), Err(StoreError::NoSuchAgent(_))));
+    assert!(matches!(store.delete_agent(linus.id), Err(StoreError::NoSuchAgent(_))));
+}
+
+#[test]
+fn agent_names_are_unique_ignoring_case() {
+    let mut store = Store::open_in_memory().unwrap();
+    let ada = store.create_agent(&spec("Ada")).unwrap();
+    assert!(matches!(store.create_agent(&spec("ADA")), Err(StoreError::NameTaken(n)) if n == "ADA"));
+    let linus = store.create_agent(&spec("Linus")).unwrap();
+    assert!(matches!(store.update_agent(linus.id, &spec("ada")), Err(StoreError::NameTaken(_))));
+    store.update_agent(ada.id, &spec("ada")).unwrap();
+}
+
+#[test]
+fn every_agent_has_a_direct_channel_that_follows_it() {
+    let mut store = Store::open_in_memory().unwrap();
+    let ada = store.create_agent(&spec("Ada")).unwrap();
+    let direct = store.direct_channel(ada.id).unwrap();
+    let channel = store.channel(direct).unwrap();
+    assert_eq!(
+        (channel.kind, channel.name(), channel.spec.members.as_slice()),
+        (ChannelKind::Direct, "Ada", [ada.id].as_slice())
+    );
+
+    store.update_agent(ada.id, &spec("Grace")).unwrap();
+    assert_eq!(store.channel(direct).unwrap().name(), "Grace");
+    assert!(matches!(store.update_channel(direct, &group("x", &[])), Err(StoreError::DirectChannel)));
+    assert!(matches!(store.delete_channel(direct), Err(StoreError::DirectChannel)));
+
+    store.append_message(direct, Author::User, MessageBody::User { text: "hi".into() }).unwrap();
+    store.delete_agent(ada.id).unwrap();
+    assert!(matches!(store.channel(direct), Err(StoreError::NoSuchChannel(_))));
+    assert!(store.recent_messages(direct, 10).unwrap().is_empty());
+}
+
+#[test]
+fn group_channels_keep_members_in_order_and_unique_names() {
+    let mut store = Store::open_in_memory().unwrap();
+    let ada = store.create_agent(&spec("Ada")).unwrap().id;
+    let linus = store.create_agent(&spec("Linus")).unwrap().id;
+    let launch = store.create_channel(&group("launch", &[linus, ada])).unwrap();
+    assert_eq!(store.channel(launch.id).unwrap().spec, group("launch", &[linus, ada]));
+    assert!(matches!(store.create_channel(&group("LAUNCH", &[])), Err(StoreError::ChannelNameTaken(_))));
+    // A group channel may share a name with an agent's direct channel.
+    store.create_channel(&group("Ada", &[])).unwrap();
+
+    store.update_channel(launch.id, &group("launch-week", &[ada])).unwrap();
+    let names: Vec<String> = store.channels().unwrap().iter().map(|c| c.name().to_string()).collect();
+    assert_eq!(names, ["Ada", "launch-week", "Ada", "Linus"], "groups by name, then direct channels");
+
+    store.delete_agent(ada).unwrap();
+    assert!(store.channel(launch.id).unwrap().spec.members.is_empty(), "a deleted agent leaves its channels");
+    let missing = store.update_channel(launch.id, &group("launch-week", &[AgentId(99)]));
+    assert!(matches!(missing, Err(StoreError::NoSuchAgent(AgentId(99)))));
+}
+
+#[test]
+fn messages_keep_their_order_author_and_updates() {
+    let mut store = Store::open_in_memory().unwrap();
+    let ada = store.create_agent(&spec("Ada")).unwrap();
+    let channel = store.create_channel(&group("launch", &[ada.id])).unwrap().id;
+    for i in 0..5 {
+        store.append_message(channel, Author::User, MessageBody::User { text: format!("m{i}") }).unwrap();
+    }
+    let call = ToolCall { call_id: "t".into(), ..ToolCall::default() };
+    let mut tool = store.append_message(channel, ada_ref(ada.id), MessageBody::Tool(call)).unwrap();
+    if let MessageBody::Tool(call) = &mut tool.body {
+        call.status = ToolStatus::Completed;
+    }
+    store.update_messages([&tool]).unwrap();
+
+    let recent = store.recent_messages(channel, 3).unwrap();
+    assert_eq!(recent.iter().map(|m| m.body.kind()).collect::<Vec<_>>(), ["user", "user", "tool"]);
+    assert_eq!(recent[0].body.text(), Some("m3"));
+    assert_eq!(recent[2], tool);
+
+    // History outlives the agent that wrote it.
+    store.delete_agent(ada.id).unwrap();
+    assert_eq!(store.recent_messages(channel, 1).unwrap()[0].author, ada_ref(ada.id));
+}
+
+#[test]
+fn an_m1_database_moves_each_conversation_into_a_direct_channel() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rtveli.db");
+    {
+        let mut conn = Connection::open(&path).unwrap();
+        migrations::migrate_to(&mut conn, 1).unwrap();
+        conn.execute_batch(
+            r#"INSERT INTO agents (id, name, instructions, provider, folder, created_at, updated_at)
+                   VALUES (7, 'Ada', '', '{"kind":"claude_code"}', '/w/ada', 1, 1);
+               INSERT INTO messages (agent_id, kind, body, created_at) VALUES
+                   (7, 'user', '{"type":"user","text":"Fix it"}', 2),
+                   (7, 'agent', '{"type":"agent","text":"Fixed."}', 3);"#,
+        )
+        .unwrap();
+    }
+    let store = Store::open(&path).unwrap();
+    let direct = store.direct_channel(AgentId(7)).unwrap();
+    let messages = store.recent_messages(direct, 10).unwrap();
+    assert_eq!(messages.len(), 2);
+    assert_eq!((&messages[0].author, messages[0].body.text()), (&Author::User, Some("Fix it")));
+    assert_eq!((&messages[1].author, messages[1].body.text()), (&ada_ref(AgentId(7)), Some("Fixed.")));
+}
+
+#[test]
+fn data_survives_reopening_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rtveli.db");
+    let (ada, launch) = {
+        let mut store = Store::open(&path).unwrap();
+        let ada = store.create_agent(&spec("Ada")).unwrap();
+        let launch = store.create_channel(&group("launch", &[ada.id])).unwrap();
+        store.append_message(launch.id, ada_ref(ada.id), MessageBody::Agent { text: "Fixed it.".into() }).unwrap();
+        (ada, launch)
+    };
+    let store = Store::open(&path).unwrap();
+    assert_eq!(store.agents().unwrap(), std::slice::from_ref(&ada));
+    assert_eq!(store.channel(launch.id).unwrap(), launch);
+    assert_eq!(store.recent_messages(launch.id, 10).unwrap()[0].body.text(), Some("Fixed it."));
+}
+
+#[test]
+fn a_newer_schema_is_refused_not_damaged() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rtveli.db");
+    Connection::open(&path).unwrap().pragma_update(None, "user_version", SCHEMA_VERSION + 1).unwrap();
+    assert!(matches!(Store::open(&path), Err(StoreError::NewerSchema { .. })));
+}

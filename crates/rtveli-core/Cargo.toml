@@ -10,9 +10,11 @@ publish.workspace = true
 [dependencies]
 directories.workspace = true
 rtveli-agents.workspace = true
+rtveli-hub.workspace = true
 rtveli-model.workspace = true
 rtveli-store.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 

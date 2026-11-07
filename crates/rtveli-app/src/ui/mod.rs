@@ -1,9 +1,11 @@
 //! The window's views. Each function draws one area from `&App` and wires its controls to
 //! `App` actions; none of them change state directly.
 
+mod agent_editor;
+mod channel_editor;
 mod chat;
 pub mod diff;
-mod editor;
+mod form;
 mod message;
 mod sidebar;
 
@@ -35,10 +37,10 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
 }
 
 fn main_pane(app: &App, k: &Kit) -> El {
-    let body = match (app.pane, app.selected_agent()) {
-        (Pane::Editor, _) => editor::view(app, k),
-        (Pane::Chat, Some(agent)) => chat::view(app, agent, k),
-        (Pane::Chat, None) => editor::view(app, k),
+    let body = match (app.pane, app.selected_channel()) {
+        (Pane::Chat, Some(channel)) => chat::view(app, channel, k),
+        (Pane::ChannelEditor, _) => channel_editor::view(app, k),
+        (Pane::AgentEditor | Pane::Chat, _) => agent_editor::view(app, k),
     };
     let mut pane = col().key("main").grow(1.0).min_w(0.0).h_full();
     if let Some(error) = &app.error {

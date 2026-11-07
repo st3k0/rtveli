@@ -61,10 +61,10 @@ fn lines(app: &App, message: MessageId, index: usize, edit: &FileEdit) -> Rc<Dif
     app.diffs.borrow_mut().entry(key).or_insert_with(|| Rc::new(DiffLines::of(edit))).clone()
 }
 
-pub fn view(app: &App, message: MessageId, index: usize, edit: &FileEdit, folder: &Path, k: &Kit) -> El {
+pub fn view(app: &App, message: MessageId, index: usize, edit: &FileEdit, folder: Option<&Path>, k: &Kit) -> El {
     let diff = lines(app, message, index, edit);
     let path = Path::new(&edit.path);
-    let shown_path = path.strip_prefix(folder).unwrap_or(path).to_string_lossy().into_owned();
+    let shown_path = folder.and_then(|f| path.strip_prefix(f).ok()).unwrap_or(path).to_string_lossy().into_owned();
     let new_file = edit.old_text.is_none();
 
     let header = row()

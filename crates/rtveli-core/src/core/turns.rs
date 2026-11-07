@@ -1,0 +1,482 @@
+//! Agent turns: routing the user's messages, each agent's queue of work per channel, starting and
+//! ending sessions, and applying what agents report.
+
+use std::collections::VecDeque;
+
+use rtveli_agents::{Launch, Session, SessionCommand, SessionEvent};
+use rtveli_hub::SERVER_NAME;
+use rtveli_model::{
+    Agent, AgentId, AgentRef, Author, Channel, ChannelId, ChannelKind, MENTION_ALL, Message, MessageBody, MessageId,
+    PermissionKind, PermissionRequest, mentions,
+};
+use rtveli_store::StoreError;
+use serde::Serialize;
+
+use super::{Core, ensure_folder};
+use crate::command::{CoreError, Outcome};
+use crate::conversation::{Conversation, Stream};
+use crate::prompt::{Prompt, Trigger};
+
+/// Where an agent's session in a channel stands, as shown to the user. Ordered from least to
+/// most busy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub enum Status {
+    /// No session yet; the next message starts one.
+    Idle,
+    /// The agent program exited; the next message starts a new session.
+    Stopped,
+    Ready,
+    /// The agent program is starting (a first `npx` run downloads its adapter).
+    Starting,
+    /// A turn is running.
+    Working,
+}
+
+impl Status {
+    /// Busy agents take new work after the current turn.
+    pub fn is_busy(self) -> bool {
+        matches!(self, Status::Starting | Status::Working)
+    }
+}
+
+/// Context window use reported by the agent, in tokens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Usage {
+    pub used: u64,
+    pub size: u64,
+}
+
+/// One agent working in one channel. Each has its own session, so each channel is its own context.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct SessionKey {
+    pub agent: AgentId,
+    pub channel: ChannelId,
+}
+
+/// A turn waiting to run.
+#[derive(Clone, Debug)]
+pub(crate) enum Work {
+    /// The user's message (`id`) addressed the agent.
+    Message { id: MessageId, text: String },
+    /// Another agent handed over a task, in message `id`. `depth` counts handoffs in the chain.
+    Handoff { id: MessageId, from: String, task: String, depth: u8 },
+}
+
+impl Work {
+    fn message(&self) -> MessageId {
+        match self {
+            Work::Message { id, .. } | Work::Handoff { id, .. } => *id,
+        }
+    }
+
+    fn depth(&self) -> u8 {
+        match self {
+            Work::Message { .. } => 0,
+            Work::Handoff { depth, .. } => *depth,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Phase {
+    Starting,
+    Ready,
+    Exited,
+}
+
+/// A running (or just exited) agent session.
+pub(crate) struct Live {
+    /// `None` for a session that exists only through [`Core::apply_event`] (previews, tests).
+    session: Option<Session>,
+    phase: Phase,
+    /// A prompt is out and its turn hasn't ended.
+    working: bool,
+    pub(super) permission: Option<PermissionRequest>,
+    pub(super) usage: Option<Usage>,
+    /// No prompt sent yet: the next one carries instructions and history.
+    fresh: bool,
+    /// The last channel message the agent has been shown.
+    seen: Option<MessageId>,
+    /// The running turn's handoff depth (0 when the user started it).
+    pub(super) depth: u8,
+    /// This session's team tools token.
+    token: Option<String>,
+}
+
+impl Live {
+    fn new() -> Live {
+        Live {
+            session: None,
+            phase: Phase::Starting,
+            working: false,
+            permission: None,
+            usage: None,
+            fresh: true,
+            seen: None,
+            depth: 0,
+            token: None,
+        }
+    }
+
+    pub(super) fn status(&self) -> Status {
+        match (self.phase, self.working) {
+            (Phase::Starting, _) => Status::Starting,
+            (Phase::Ready, true) => Status::Working,
+            (Phase::Ready, false) => Status::Ready,
+            (Phase::Exited, _) => Status::Stopped,
+        }
+    }
+
+    /// Queue a command for the agent; false once its program has stopped. A preview session
+    /// (no program) takes every command and does nothing with it.
+    fn send(&self, command: SessionCommand) -> bool {
+        self.session.as_ref().is_none_or(|s| s.send(command))
+    }
+}
+
+impl Core {
+    pub(super) fn send(&mut self, channel_id: ChannelId, text: &str) -> Result<Outcome, CoreError> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(CoreError::EmptyMessage);
+        }
+        let channel = self.channel(channel_id).cloned().ok_or(StoreError::NoSuchChannel(channel_id))?;
+        let (targets, outsiders) = self.route(&channel, text);
+        let conversation = self.conversations.get_mut(&channel_id).ok_or(StoreError::NoSuchChannel(channel_id))?;
+        let id = conversation.push(&self.store, Author::User, MessageBody::User { text: text.into() })?.id;
+        for name in outsiders {
+            let text =
+                format!("{name} isn't in #{}. Add them in the channel's settings to ask them here.", channel.name());
+            conversation.push(&self.store, Author::System, MessageBody::Notice { text })?;
+        }
+        for &agent in &targets {
+            let key = SessionKey { agent, channel: channel_id };
+            self.queue.entry(key).or_default().push_back(Work::Message { id, text: text.into() });
+            self.start_next(key);
+        }
+        Ok(Outcome::Sent { to: targets })
+    }
+
+    /// Who a message is for: in a direct channel its agent; in a group channel the members it
+    /// mentions (`@all` is everyone), or the only member. Also returns mentioned agents who
+    /// aren't members.
+    fn route(&self, channel: &Channel, text: &str) -> (Vec<AgentId>, Vec<String>) {
+        let members = &channel.spec.members;
+        if channel.kind == ChannelKind::Direct {
+            return (members.clone(), Vec::new());
+        }
+        let mentioned = mentions(text);
+        if mentioned.is_empty() {
+            return (if members.len() == 1 { members.clone() } else { Vec::new() }, Vec::new());
+        }
+        let by_name = |name: &str| self.agents.iter().find(|a| a.name().to_lowercase() == name.to_lowercase());
+        let mut targets = Vec::new();
+        let mut outsiders = Vec::new();
+        for name in mentioned {
+            match by_name(&name) {
+                Some(agent) if members.contains(&agent.id) => targets.push(agent.id),
+                Some(agent) => outsiders.push(agent.name().to_string()),
+                None if name.eq_ignore_ascii_case(MENTION_ALL) => targets.extend(members.iter().copied()),
+                None => {}
+            }
+        }
+        let mut unique = Vec::new();
+        for agent in targets {
+            if !unique.contains(&agent) {
+                unique.push(agent);
+            }
+        }
+        (unique, outsiders)
+    }
+
+    /// Start the agent's next waiting turn in the channel, if it is free. A failure to start is
+    /// recorded in the channel, and the work still waiting there is dropped: it would fail too.
+    pub(super) fn start_next(&mut self, key: SessionKey) {
+        if let Err(e) = self.try_start_next(key) {
+            tracing::warn!(agent = %key.agent, channel = %key.channel, "could not start a turn: {e}");
+            self.queue.remove(&key);
+            let author = Author::Agent(self.agent_ref(key.agent));
+            if let Some(conversation) = self.conversations.get_mut(&key.channel)
+                && let Err(e) = conversation.push(&self.store, author, MessageBody::Error { text: e.to_string() })
+            {
+                tracing::error!("could not store an error: {e}");
+            }
+        }
+    }
+
+    fn try_start_next(&mut self, key: SessionKey) -> Result<(), CoreError> {
+        if self.live.get(&key).is_some_and(|l| l.working) {
+            return Ok(());
+        }
+        let Some(work) = self.queue.get_mut(&key).and_then(VecDeque::pop_front) else { return Ok(()) };
+        if matches!(self.status(key.agent, key.channel), Status::Idle | Status::Stopped) {
+            self.start_session(key)?;
+        }
+        let prompt = self.prompt_for(key, &work)?;
+        let seen = self.conversations.get(&key.channel).and_then(Conversation::last_id);
+        let name = self.agent_ref(key.agent).name;
+        let live = self.live.get_mut(&key).ok_or(StoreError::NoSuchAgent(key.agent))?;
+        if !live.send(SessionCommand::Prompt(prompt)) {
+            return Err(CoreError::Io(format!("{name} has stopped.")));
+        }
+        live.fresh = false;
+        live.working = true;
+        live.depth = work.depth();
+        live.seen = seen;
+        Ok(())
+    }
+
+    fn prompt_for(&self, key: SessionKey, work: &Work) -> Result<String, CoreError> {
+        let agent = self.agent(key.agent).ok_or(StoreError::NoSuchAgent(key.agent))?;
+        let channel = self.channel(key.channel).ok_or(StoreError::NoSuchChannel(key.channel))?;
+        let live = self.live.get(&key).ok_or(StoreError::NoSuchAgent(key.agent))?;
+        let others: Vec<&Agent> =
+            channel.spec.members.iter().filter(|&&m| m != key.agent).filter_map(|&m| self.agent(m)).collect();
+        let trigger_id = work.message();
+        let unseen = |m: &&Message| live.seen.is_none_or(|seen| m.id > seen) && m.author.agent() != Some(key.agent);
+        let history: Vec<Message> = self
+            .messages(key.channel)
+            .iter()
+            .filter(|m| m.id != trigger_id)
+            .filter(|m| live.fresh || unseen(m))
+            .cloned()
+            .collect();
+        let trigger = match work {
+            Work::Message { text, .. } => Trigger::Message(text),
+            Work::Handoff { from, task, .. } => Trigger::Handoff { from, task },
+        };
+        let prompt = Prompt {
+            agent,
+            channel,
+            others: &others,
+            team_tools: live.token.is_some(),
+            fresh: live.fresh,
+            history: &history,
+            trigger,
+        };
+        Ok(prompt.render())
+    }
+
+    fn start_session(&mut self, key: SessionKey) -> Result<(), CoreError> {
+        let agent = self.agent(key.agent).cloned().ok_or(StoreError::NoSuchAgent(key.agent))?;
+        ensure_folder(&agent.spec.folder)?;
+        let mut launch = Launch::for_provider(&agent.spec.provider, &agent.spec.folder)?;
+        let mut token = None;
+        if let Some(team) = &mut self.team
+            && agent.spec.provider.is_acp()
+        {
+            let new = rtveli_hub::new_token().map_err(|e| CoreError::Io(e.to_string()))?;
+            launch = launch.with_mcp_server(team.server(&new));
+            team.tokens.insert(new.clone(), key);
+            token = Some(new);
+        }
+        let session = match rtveli_agents::spawn(&launch, self.waker()) {
+            Ok(session) => session,
+            Err(e) => {
+                if let (Some(team), Some(token)) = (&mut self.team, &token) {
+                    team.tokens.remove(token);
+                }
+                return Err(CoreError::Io(e.to_string()));
+            }
+        };
+        tracing::info!(agent = %key.agent, channel = %key.channel, provider = agent.spec.provider.label(), "session starting");
+        if let Some(conversation) = self.conversations.get_mut(&key.channel) {
+            conversation.end_session(key.agent);
+        }
+        self.live.insert(key, Live { session: Some(session), token, ..Live::new() });
+        Ok(())
+    }
+
+    /// Stop the agent program for each session matching `which`. History stays.
+    pub(super) fn end_sessions_where(&mut self, which: impl Fn(&SessionKey) -> bool) {
+        let keys: Vec<SessionKey> = self.live.keys().filter(|k| which(k)).copied().collect();
+        for key in keys {
+            if let Some(live) = self.live.remove(&key) {
+                tracing::info!(agent = %key.agent, channel = %key.channel, "session ended");
+                if let (Some(team), Some(token)) = (&mut self.team, &live.token) {
+                    team.tokens.remove(token);
+                }
+            }
+            if let Some(conversation) = self.conversations.get_mut(&key.channel) {
+                conversation.end_session(key.agent);
+            }
+        }
+    }
+
+    /// Stop the running turns matching `which` and drop the work waiting for them.
+    pub(super) fn cancel_where(&mut self, which: impl Fn(&SessionKey) -> bool) {
+        self.queue.retain(|k, _| !which(k));
+        for (key, live) in self.live.iter_mut().filter(|(k, _)| which(k)) {
+            if !live.working {
+                continue;
+            }
+            // ACP: a cancelled turn's open permission questions must be answered as cancelled.
+            if let Some(request) = live.permission.take() {
+                live.send(SessionCommand::Permission { request_id: request.request_id, option_id: None });
+            }
+            live.send(SessionCommand::Cancel);
+            tracing::info!(agent = %key.agent, channel = %key.channel, "turn cancelled");
+        }
+    }
+
+    pub(super) fn answer(&mut self, key: SessionKey, option_id: Option<String>) -> Result<(), CoreError> {
+        let Some(live) = self.live.get_mut(&key) else { return Ok(()) };
+        let Some(request) = live.permission.take() else { return Ok(()) };
+        let chosen = option_id.as_ref().and_then(|o| request.options.iter().find(|opt| &opt.id == o));
+        let note = match chosen {
+            Some(option) => format!("{}: {}", option.name, request.title),
+            None => format!("Dismissed: {}", request.title),
+        };
+        live.send(SessionCommand::Permission { request_id: request.request_id, option_id });
+        if let Some(conversation) = self.conversations.get_mut(&key.channel) {
+            conversation.push(&self.store, Author::User, MessageBody::Notice { text: note })?;
+        }
+        Ok(())
+    }
+
+    // Agent events
+
+    /// Apply every queued agent event and store the results, answer team tool calls, and start
+    /// waiting turns whose agent came free. Returns whether anything changed.
+    pub fn poll(&mut self) -> bool {
+        let mut changed = self.serve_team_calls();
+        let keys: Vec<SessionKey> = self.live.keys().copied().collect();
+        let mut finished = Vec::new();
+        for key in keys {
+            while let Some(event) = self.live.get(&key).and_then(|l| l.session.as_ref()?.try_event()) {
+                changed = true;
+                let ends_turn = matches!(event, SessionEvent::TurnEnded { .. });
+                if let Err(e) = self.apply(key, event) {
+                    tracing::error!(agent = %key.agent, channel = %key.channel, "could not store an agent event: {e}");
+                }
+                if ends_turn {
+                    finished.push(key);
+                }
+            }
+        }
+        for key in finished {
+            self.start_next(key);
+        }
+        self.flush();
+        changed
+    }
+
+    /// Apply an agent event as if the agent's session in `channel` had reported it, and store
+    /// the result. For previews and tests: a client normally gets events through [`Core::poll`].
+    pub fn apply_event(&mut self, agent: AgentId, channel: ChannelId, event: SessionEvent) -> Result<(), CoreError> {
+        let key = SessionKey { agent, channel };
+        let ends_turn = matches!(event, SessionEvent::TurnEnded { .. });
+        self.live.entry(key).or_insert_with(Live::new);
+        self.apply(key, event)?;
+        if ends_turn {
+            self.start_next(key);
+        }
+        self.flush();
+        Ok(())
+    }
+
+    /// Post a message as the agent, as its team tools would, without starting anyone's turn.
+    /// For previews and tests.
+    pub fn post_as(&mut self, channel: ChannelId, agent: AgentId, body: MessageBody) -> Result<(), CoreError> {
+        let author = Author::Agent(self.agent_ref(agent));
+        let conversation = self.conversations.get_mut(&channel).ok_or(StoreError::NoSuchChannel(channel))?;
+        conversation.push(&self.store, author, body)?;
+        Ok(())
+    }
+
+    fn flush(&mut self) {
+        for (channel, conversation) in &mut self.conversations {
+            if let Err(e) = conversation.flush(&mut self.store) {
+                tracing::error!(%channel, "could not store the conversation: {e}");
+            }
+        }
+    }
+
+    fn apply(&mut self, key: SessionKey, event: SessionEvent) -> Result<(), StoreError> {
+        let agent = self.agent_ref(key.agent);
+        let team_tools = self.team.is_some();
+        let (Some(live), Some(conversation)) = (self.live.get_mut(&key), self.conversations.get_mut(&key.channel))
+        else {
+            return Ok(());
+        };
+        let store = &self.store;
+        let by_agent = || Author::Agent(agent.clone());
+        match event {
+            SessionEvent::Starting => live.phase = Phase::Starting,
+            SessionEvent::Ready { .. } => live.phase = Phase::Ready,
+            SessionEvent::MessageChunk(text) => conversation.stream(store, &agent, Stream::Reply, &text)?,
+            SessionEvent::ThoughtChunk(text) => conversation.stream(store, &agent, Stream::Thought, &text)?,
+            SessionEvent::ToolCall(call) => conversation.tool_call(store, &agent, call)?,
+            SessionEvent::ToolCallUpdate(update) => conversation.tool_update(key.agent, &update),
+            SessionEvent::Plan(steps) if !steps.is_empty() => {
+                conversation.push(
+                    store,
+                    by_agent(),
+                    MessageBody::Notice { text: format!("Plan: {}", steps.join(" → ")) },
+                )?;
+            }
+            SessionEvent::Plan(_) => {}
+            SessionEvent::PermissionRequest(request) => {
+                // Rtveli's own team tools are limited by the core, so they need no human approval.
+                let ours = team_tools && request.mcp_server.as_deref() == Some(SERVER_NAME);
+                let allow = request
+                    .options
+                    .iter()
+                    .find(|o| o.kind == PermissionKind::AllowOnce)
+                    .or_else(|| request.options.iter().find(|o| o.kind.allows()))
+                    .map(|o| o.id.clone());
+                match allow {
+                    Some(option_id) if ours => {
+                        live.send(SessionCommand::Permission {
+                            request_id: request.request_id,
+                            option_id: Some(option_id),
+                        });
+                    }
+                    _ => live.permission = Some(request),
+                }
+            }
+            SessionEvent::Usage { used, size } => live.usage = Some(Usage { used, size }),
+            SessionEvent::TurnEnded { stop_reason } => {
+                live.working = false;
+                live.permission = None;
+                conversation.end_stream(key.agent);
+                if let Some(note) = turn_note(&stop_reason) {
+                    conversation.push(store, by_agent(), MessageBody::Notice { text: note.into() })?;
+                }
+            }
+            SessionEvent::Error(text) => {
+                conversation.push(store, by_agent(), MessageBody::Error { text })?;
+            }
+            SessionEvent::Exited(code) => {
+                live.phase = Phase::Exited;
+                live.working = false;
+                live.permission = None;
+                // Waiting work would only restart a program that just stopped.
+                self.queue.remove(&key);
+                let text = match code {
+                    Some(code) if code != 0 => format!("{} stopped (exit code {code}).", agent.name),
+                    _ => format!("{} stopped.", agent.name),
+                };
+                conversation.push(store, by_agent(), MessageBody::Error { text })?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The agent as messages name it (still named after it is deleted).
+    pub(super) fn agent_ref(&self, id: AgentId) -> AgentRef {
+        let name = self.agent(id).map_or_else(|| "A deleted agent".to_string(), |a| a.name().to_string());
+        AgentRef { id, name }
+    }
+}
+
+/// What to tell the user when a turn ends some other way than finishing.
+fn turn_note(stop_reason: &str) -> Option<&'static str> {
+    match stop_reason {
+        "end_turn" | "error" => None,
+        "cancelled" => Some("Stopped."),
+        "max_tokens" | "max_turn_requests" => Some("The agent hit its length limit for this turn."),
+        "refusal" => Some("The agent declined to continue."),
+        _ => Some("The turn ended early."),
+    }
+}

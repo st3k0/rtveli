@@ -1,0 +1,128 @@
+use std::path::{Path, PathBuf};
+
+use rtveli_model::{Agent, AgentId, AgentSpec, Provider, Timestamp};
+use rusqlite::{OptionalExtension, Row, params};
+
+use crate::{Result, Store, StoreError, unique_or};
+
+const COLUMNS: &str = "id, name, instructions, provider, folder";
+
+impl Store {
+    /// Every agent, in the order they were created.
+    pub fn agents(&self) -> Result<Vec<Agent>> {
+        let mut stmt = self.conn.prepare_cached(&format!("SELECT {COLUMNS} FROM agents ORDER BY id"))?;
+        let rows = stmt.query_map([], AgentRow::read)?;
+        rows.map(|row| row?.into_agent()).collect()
+    }
+
+    pub fn agent(&self, id: AgentId) -> Result<Agent> {
+        self.conn
+            .prepare_cached(&format!("SELECT {COLUMNS} FROM agents WHERE id = ?1"))?
+            .query_row([id.0], AgentRow::read)
+            .optional()?
+            .ok_or(StoreError::NoSuchAgent(id))?
+            .into_agent()
+    }
+
+    /// Create an agent and its direct channel.
+    pub fn create_agent(&mut self, spec: &AgentSpec) -> Result<Agent> {
+        let now = Timestamp::now().0;
+        let tx = self.conn.transaction()?;
+        tx.prepare_cached(
+            "INSERT INTO agents (name, instructions, provider, folder, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+        )?
+        .execute(params![spec.name, spec.instructions, provider_json(&spec.provider)?, folder_text(&spec.folder), now])
+        .map_err(|e| unique_or(e, || StoreError::NameTaken(spec.name.clone())))?;
+        let id = tx.last_insert_rowid();
+        tx.prepare_cached(
+            "INSERT INTO channels (kind, name, agent_id, created_at, updated_at) VALUES ('direct', ?1, ?2, ?3, ?3)",
+        )?
+        .execute(params![spec.name, id, now])?;
+        let channel = tx.last_insert_rowid();
+        tx.prepare_cached("INSERT INTO channel_members (channel_id, agent_id, position) VALUES (?1, ?2, 0)")?
+            .execute(params![channel, id])?;
+        tx.commit()?;
+        Ok(Agent { id: AgentId(id), spec: spec.clone() })
+    }
+
+    /// Change an agent; its direct channel takes the new name.
+    pub fn update_agent(&mut self, id: AgentId, spec: &AgentSpec) -> Result<Agent> {
+        let now = Timestamp::now().0;
+        let tx = self.conn.transaction()?;
+        let changed = tx
+            .prepare_cached(
+                "UPDATE agents SET name = ?2, instructions = ?3, provider = ?4, folder = ?5, updated_at = ?6
+                 WHERE id = ?1",
+            )?
+            .execute(params![
+                id.0,
+                spec.name,
+                spec.instructions,
+                provider_json(&spec.provider)?,
+                folder_text(&spec.folder),
+                now
+            ])
+            .map_err(|e| unique_or(e, || StoreError::NameTaken(spec.name.clone())))?;
+        if changed == 0 {
+            return Err(StoreError::NoSuchAgent(id));
+        }
+        tx.prepare_cached("UPDATE channels SET name = ?2, updated_at = ?3 WHERE agent_id = ?1")?
+            .execute(params![id.0, spec.name, now])?;
+        tx.commit()?;
+        Ok(Agent { id, spec: spec.clone() })
+    }
+
+    /// Delete an agent, its direct channel and that channel's history. What it said in group
+    /// channels stays, under its name.
+    pub fn delete_agent(&self, id: AgentId) -> Result<()> {
+        let changed = self.conn.prepare_cached("DELETE FROM agents WHERE id = ?1")?.execute([id.0])?;
+        if changed == 0 {
+            return Err(StoreError::NoSuchAgent(id));
+        }
+        Ok(())
+    }
+}
+
+/// Folders are stored as text. Paths that aren't valid UTF-8 are stored lossily; agent folders
+/// are chosen in the app, so in practice they are always UTF-8.
+fn folder_text(folder: &Path) -> String {
+    folder.to_string_lossy().into_owned()
+}
+
+fn provider_json(provider: &Provider) -> Result<String> {
+    Ok(serde_json::to_string(provider)?)
+}
+
+/// A row read as plain columns; JSON is decoded after, so its errors stay ours, not SQLite's.
+struct AgentRow {
+    id: i64,
+    name: String,
+    instructions: String,
+    provider: String,
+    folder: String,
+}
+
+impl AgentRow {
+    fn read(row: &Row<'_>) -> rusqlite::Result<AgentRow> {
+        Ok(AgentRow {
+            id: row.get(0)?,
+            name: row.get(1)?,
+            instructions: row.get(2)?,
+            provider: row.get(3)?,
+            folder: row.get(4)?,
+        })
+    }
+
+    fn into_agent(self) -> Result<Agent> {
+        Ok(Agent {
+            id: AgentId(self.id),
+            spec: AgentSpec {
+                name: self.name,
+                instructions: self.instructions,
+                provider: serde_json::from_str(&self.provider)?,
+                folder: PathBuf::from(self.folder),
+            },
+        })
+    }
+}

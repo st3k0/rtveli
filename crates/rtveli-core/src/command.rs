@@ -1,5 +1,5 @@
 use rtveli_agents::LaunchError;
-use rtveli_model::{AgentId, AgentSpec, SpecError};
+use rtveli_model::{AgentId, AgentSpec, ChannelError, ChannelId, ChannelSpec, SpecError};
 use rtveli_store::StoreError;
 use serde::{Deserialize, Serialize};
 
@@ -8,45 +8,69 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "command", rename_all = "snake_case")]
 pub enum Command {
+    /// Create an agent, with its direct channel.
     CreateAgent {
         spec: AgentSpec,
     },
-    /// Change an agent. Its running session, if any, ends; the next message starts a new one.
+    /// Change an agent. Its running sessions end; the next message starts new ones.
     UpdateAgent {
         agent: AgentId,
         spec: AgentSpec,
     },
-    /// Delete an agent and its history.
+    /// Delete an agent and its direct channel. What it said in group channels stays.
     DeleteAgent {
         agent: AgentId,
     },
-    /// Send the user's message to an agent, starting its session if needed.
+    CreateChannel {
+        spec: ChannelSpec,
+    },
+    /// Rename a group channel, change its topic or members. Removed members' sessions end.
+    UpdateChannel {
+        channel: ChannelId,
+        spec: ChannelSpec,
+    },
+    /// Delete a group channel and its history.
+    DeleteChannel {
+        channel: ChannelId,
+    },
+    /// Post the user's message. In a direct channel it goes to the agent; in a group channel to
+    /// the agents it mentions (`@Ada`, `@all`), or to the only agent there is.
     Send {
-        agent: AgentId,
+        channel: ChannelId,
         text: String,
     },
-    /// Answer the agent's pending permission question: `Some(option id)`, or `None` to dismiss.
+    /// Answer an agent's pending permission question: `Some(option id)`, or `None` to dismiss.
     AnswerPermission {
+        channel: ChannelId,
         agent: AgentId,
         option_id: Option<String>,
     },
-    /// Stop the agent's current turn.
+    /// Stop every turn in the channel and drop the work waiting there.
     Cancel {
-        agent: AgentId,
+        channel: ChannelId,
     },
+    /// Stop everything, everywhere.
+    StopAll,
 }
 
 /// What a command produced, beyond the state change.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Outcome {
     Done,
     AgentCreated(AgentId),
+    ChannelCreated(ChannelId),
+    /// The message was posted and went to these agents (none: it only sits in the channel).
+    Sent {
+        to: Vec<AgentId>,
+    },
 }
 
 #[derive(Debug, thiserror::Error)]
 pub enum CoreError {
     #[error(transparent)]
     Spec(#[from] SpecError),
+    #[error(transparent)]
+    Channel(#[from] ChannelError),
     #[error(transparent)]
     Store(#[from] StoreError),
     #[error("Could not read the agent's command: {0}")]

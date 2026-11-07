@@ -4,6 +4,8 @@
 //! Three threads per session: a reader (stdout → events and replies), a stderr logger (kept to
 //! explain crashes) and a driver (handshake, then commands → requests). Nothing here blocks the
 //! caller: events queue on the [`Session`] and `wake` tells the caller to drain them.
+//!
+//! [`Session`]: crate::Session
 
 mod conn;
 mod parse;
@@ -12,7 +14,7 @@ use std::collections::VecDeque;
 use std::io::{self, BufRead, BufReader};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
@@ -21,49 +23,17 @@ use serde_json::{Value, json};
 
 use self::conn::{Conn, wait};
 pub use self::parse::{parse_permission, parse_update};
-use crate::{Launch, SessionCommand, SessionEvent};
+use crate::session::Emit;
+use crate::{AcpLaunch, McpServer, Session, SessionCommand, SessionEvent, Wake};
 
 pub const PROTOCOL_VERSION: u64 = 1;
 
 /// How many of the agent's last stderr lines to keep for explaining a crash.
 const STDERR_TAIL: usize = 20;
 
-/// Called after each event is queued, so the caller can wake up and drain it.
-pub type Wake = Arc<dyn Fn() + Send + Sync>;
-
-/// A running agent session. Dropping it stops the agent program.
-pub struct Session {
-    events: Receiver<SessionEvent>,
-    commands: Sender<SessionCommand>,
-    child: Arc<Mutex<Child>>,
-}
-
-impl Session {
-    /// Queue a command; false once the agent has stopped.
-    pub fn send(&self, command: SessionCommand) -> bool {
-        self.commands.send(command).is_ok()
-    }
-
-    /// The next event, if one is waiting.
-    pub fn try_event(&self) -> Option<SessionEvent> {
-        self.events.try_recv().ok()
-    }
-
-    /// The next event, waiting up to `timeout`.
-    pub fn next_event(&self, timeout: Duration) -> Option<SessionEvent> {
-        self.events.recv_timeout(timeout).ok()
-    }
-}
-
-impl Drop for Session {
-    fn drop(&mut self) {
-        let _ = lock(&self.child).kill();
-    }
-}
-
 /// Start the agent program and open a session in `launch.cwd`. Events arrive on the session;
 /// `wake` runs after each one.
-pub fn spawn(launch: &Launch, wake: Wake) -> io::Result<Session> {
+pub(crate) fn spawn(launch: &AcpLaunch, wake: Wake) -> io::Result<Session> {
     let cwd = launch
         .cwd
         .canonicalize()
@@ -84,7 +54,7 @@ pub fn spawn(launch: &Launch, wake: Wake) -> io::Result<Session> {
 
     let conn = Arc::new(Conn::new(stdin));
     let (event_tx, events) = mpsc::channel();
-    let emit = Emit { tx: event_tx, wake };
+    let emit = Emit::new(event_tx, wake);
     let (commands, command_rx) = mpsc::channel();
     let stderr_tail = Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_TAIL)));
 
@@ -124,27 +94,28 @@ pub fn spawn(launch: &Launch, wake: Wake) -> io::Result<Session> {
     }
     {
         let (conn, emit) = (conn.clone(), emit.clone());
-        thread::Builder::new().name("acp-driver".into()).spawn(move || drive(&conn, &emit, &cwd, &command_rx))?;
+        let servers = launch.mcp_servers.iter().map(mcp_server_json).collect();
+        thread::Builder::new()
+            .name("acp-driver".into())
+            .spawn(move || drive(&conn, &emit, &cwd, servers, &command_rx))?;
     }
-    Ok(Session { events, commands, child })
+    Ok(Session::new(events, commands, move || {
+        let _ = lock(&child).kill();
+    }))
 }
 
-#[derive(Clone)]
-struct Emit {
-    tx: Sender<SessionEvent>,
-    wake: Wake,
-}
-
-impl Emit {
-    fn send(&self, event: SessionEvent) {
-        if self.tx.send(event).is_ok() {
-            (self.wake)();
-        }
-    }
+/// An MCP server as ACP's `session/new` takes it (stdio transport).
+fn mcp_server_json(server: &McpServer) -> Value {
+    json!({
+        "name": server.name,
+        "command": server.command.to_string_lossy(),
+        "args": server.args,
+        "env": server.env.iter().map(|(name, value)| json!({ "name": name, "value": value })).collect::<Vec<_>>(),
+    })
 }
 
 /// Handshake, open a session, then turn commands into requests until the session is dropped.
-fn drive(conn: &Arc<Conn>, emit: &Emit, cwd: &Path, commands: &Receiver<SessionCommand>) {
+fn drive(conn: &Arc<Conn>, emit: &Emit, cwd: &Path, mcp_servers: Vec<Value>, commands: &Receiver<SessionCommand>) {
     emit.send(SessionEvent::Starting);
     let init = json!({
         "protocolVersion": PROTOCOL_VERSION,
@@ -156,7 +127,7 @@ fn drive(conn: &Arc<Conn>, emit: &Emit, cwd: &Path, commands: &Receiver<SessionC
         emit.send(SessionEvent::Error(format!("The agent did not start: {e}")));
         return;
     }
-    let new_session = json!({ "cwd": cwd.to_string_lossy(), "mcpServers": [] });
+    let new_session = json!({ "cwd": cwd.to_string_lossy(), "mcpServers": mcp_servers });
     let session_id = match wait(conn.request("session/new", new_session)) {
         Ok(r) => match r.get("sessionId").and_then(Value::as_str) {
             Some(id) => id.to_string(),

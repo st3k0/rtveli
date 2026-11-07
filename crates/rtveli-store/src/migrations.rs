@@ -29,18 +29,81 @@ const MIGRATIONS: &[&str] = &[
 
     CREATE INDEX messages_by_agent ON messages(agent_id, id);
     "#,
+    // 2: channels. Each agent gets a direct channel, which takes over its M1 conversation, and
+    // messages record their author.
+    r#"
+    CREATE TABLE channels (
+        id         INTEGER PRIMARY KEY,
+        kind       TEXT    NOT NULL CHECK (kind IN ('group', 'direct')),
+        name       TEXT    NOT NULL COLLATE NOCASE,
+        topic      TEXT    NOT NULL DEFAULT '',
+        -- A direct channel's agent; it goes with the agent.
+        agent_id   INTEGER UNIQUE REFERENCES agents(id) ON DELETE CASCADE,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        CHECK ((kind = 'direct') = (agent_id IS NOT NULL))
+    ) STRICT;
+
+    CREATE UNIQUE INDEX group_channel_names ON channels(name) WHERE kind = 'group';
+
+    CREATE TABLE channel_members (
+        channel_id INTEGER NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+        agent_id   INTEGER NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+        position   INTEGER NOT NULL,
+        PRIMARY KEY (channel_id, agent_id)
+    ) STRICT;
+
+    INSERT INTO channels (kind, name, agent_id, created_at, updated_at)
+        SELECT 'direct', name, id, created_at, updated_at FROM agents ORDER BY id;
+    INSERT INTO channel_members (channel_id, agent_id, position)
+        SELECT id, agent_id, 0 FROM channels WHERE kind = 'direct';
+
+    CREATE TABLE messages_v2 (
+        id           INTEGER PRIMARY KEY,
+        channel_id   INTEGER NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+        author       TEXT    NOT NULL,          -- JSON rtveli_model::Author
+        -- The authoring agent, for queries. No foreign key: history outlives its agents.
+        author_agent INTEGER,
+        kind         TEXT    NOT NULL,
+        body         TEXT    NOT NULL,
+        created_at   INTEGER NOT NULL
+    ) STRICT;
+
+    INSERT INTO messages_v2 (id, channel_id, author, author_agent, kind, body, created_at)
+        SELECT m.id,
+               c.id,
+               CASE WHEN m.kind = 'user' THEN '{"kind":"user"}'
+                    ELSE json_object('kind', 'agent', 'id', a.id, 'name', a.name) END,
+               CASE WHEN m.kind = 'user' THEN NULL ELSE a.id END,
+               m.kind,
+               m.body,
+               m.created_at
+        FROM messages m
+        JOIN agents a ON a.id = m.agent_id
+        JOIN channels c ON c.agent_id = a.id;
+
+    DROP TABLE messages;
+    ALTER TABLE messages_v2 RENAME TO messages;
+    CREATE INDEX messages_by_channel ON messages(channel_id, id);
+    "#,
 ];
 
 /// The schema version this build writes.
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
 
 pub fn migrate(conn: &mut Connection) -> Result<(), StoreError> {
+    migrate_to(conn, SCHEMA_VERSION)
+}
+
+/// Apply migrations up to `version` (tests use this to build an old database).
+pub(crate) fn migrate_to(conn: &mut Connection, version: i64) -> Result<(), StoreError> {
     let current: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
     if current > SCHEMA_VERSION {
         return Err(StoreError::NewerSchema { found: current, supported: SCHEMA_VERSION });
     }
     let pending = usize::try_from(current).unwrap_or(0);
-    for (i, sql) in MIGRATIONS.iter().enumerate().skip(pending) {
+    let target = usize::try_from(version).unwrap_or(0);
+    for (i, sql) in MIGRATIONS.iter().enumerate().take(target).skip(pending) {
         let tx = conn.transaction()?;
         tx.execute_batch(sql)?;
         tx.pragma_update(None, "user_version", i as i64 + 1)?;

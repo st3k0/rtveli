@@ -1,9 +1,9 @@
-//! Headless preview scenes (`rtveli --snap shot.png --scene chat`) and test fixtures. They run on
+//! Headless preview scenes (`rtveli --snap shot.png --scene team`) and test fixtures. They run on
 //! an in-memory core, with agent events applied directly: no agent program starts.
 
 use rtveli_core::model::{
-    AgentId, AgentSpec, FileEdit, PermissionKind, PermissionOption, PermissionRequest, Provider, RequestId, ToolCall,
-    ToolStatus,
+    AgentId, AgentRef, AgentSpec, ChannelId, ChannelSpec, FileEdit, MessageBody, PermissionKind, PermissionOption,
+    PermissionRequest, Provider, RequestId, ToolCall, ToolStatus,
 };
 use rtveli_core::{Command, Outcome, SessionEvent};
 
@@ -12,60 +12,60 @@ use crate::app::App;
 /// A named scene: it puts a fresh app in some state.
 pub type Scene = (&'static str, fn(&mut App));
 
-pub const SCENES: &[Scene] = &[("welcome", welcome), ("chat", chat), ("permission", permission), ("editor", editor)];
+pub const SCENES: &[Scene] = &[
+    ("welcome", welcome),
+    ("chat", chat),
+    ("permission", permission),
+    ("team", team),
+    ("agent-editor", agent_editor),
+    ("channel-editor", channel_editor),
+];
 
 /// No agents yet: the form for the first one.
 pub fn welcome(app: &mut App) {
     app.new_agent();
 }
 
-/// Ada has fixed a bug: a tool call with its diff, and a Markdown reply.
+/// Ada has fixed a bug in her direct channel: a tool call with its diff, and a Markdown reply.
 pub fn chat(app: &mut App) {
-    let ada = add_agent(app, "Ada", Provider::ClaudeCode, "You fix failing tests. Explain the cause first.");
-    add_agent(app, "Linus", Provider::Codex, "You review changes.");
+    let (ada, _) = team_of_two(app);
+    let channel = direct(app, ada);
+    app.open_channel(channel);
     let folder = app.core.agent(ada).map(|a| a.spec.folder.clone()).unwrap_or_default();
-    app.select(ada);
 
-    event(app, ada, SessionEvent::Ready { session_id: "preview".into() });
-    say(app, ada, "The sign-in test fails. Can you fix it?");
-    event(app, ada, tool("t1", "Run `cargo test sign_in`", "execute", ToolStatus::Failed, vec![]));
+    event(app, ada, channel, SessionEvent::Ready { session_id: "preview".into() });
+    say(app, channel, "The sign-in test fails. Can you fix it?");
+    event(app, ada, channel, tool("t1", "Run `cargo test sign_in`", "execute", ToolStatus::Failed, vec![]));
     event(
         app,
         ada,
-        tool(
-            "t2",
-            "Edit src/session.rs",
-            "edit",
-            ToolStatus::Completed,
-            vec![FileEdit {
-                path: folder.join("src/session.rs").to_string_lossy().into_owned(),
-                old_text: Some("fn expired(&self, now: u64) -> bool {\n    now > self.expires_at\n}\n".into()),
-                new_text: "fn expired(&self, now: u64) -> bool {\n    now >= self.expires_at\n}\n".into(),
-            }],
-        ),
+        channel,
+        tool("t2", "Edit src/session.rs", "edit", ToolStatus::Completed, vec![expiry_fix(&folder)]),
     );
-    event(app, ada, tool("t3", "Run `cargo test sign_in`", "execute", ToolStatus::Completed, vec![]));
+    event(app, ada, channel, tool("t3", "Run `cargo test sign_in`", "execute", ToolStatus::Completed, vec![]));
     for chunk in [
         "Fixed. The session check used `>` where it needed `>=`, so a token ",
         "expiring at the exact second still counted as valid.\n\n",
         "- Changed `expired` in `src/session.rs`\n- `cargo test sign_in` passes now",
     ] {
-        event(app, ada, SessionEvent::MessageChunk(chunk.into()));
+        event(app, ada, channel, SessionEvent::MessageChunk(chunk.into()));
     }
-    event(app, ada, SessionEvent::Usage { used: 43_700, size: 1_000_000 });
-    event(app, ada, SessionEvent::TurnEnded { stop_reason: "end_turn".into() });
+    event(app, ada, channel, SessionEvent::Usage { used: 43_700, size: 1_000_000 });
+    event(app, ada, channel, SessionEvent::TurnEnded { stop_reason: "end_turn".into() });
 }
 
 /// Ada is mid-turn and asks before running a command.
 pub fn permission(app: &mut App) {
     chat(app);
-    let Some(ada) = app.selected else { return };
-    say(app, ada, "Run the whole test suite.");
-    event(app, ada, SessionEvent::MessageChunk("I'll run all the tests.".into()));
-    event(app, ada, tool("t4", "Run `cargo test`", "execute", ToolStatus::Pending, vec![]));
+    let Some(channel) = app.selected else { return };
+    let ada = AgentId(1);
+    say(app, channel, "Run the whole test suite.");
+    event(app, ada, channel, SessionEvent::MessageChunk("I'll run all the tests.".into()));
+    event(app, ada, channel, tool("t4", "Run `cargo test`", "execute", ToolStatus::Pending, vec![]));
     event(
         app,
         ada,
+        channel,
         SessionEvent::PermissionRequest(PermissionRequest {
             request_id: RequestId(7.into()),
             title: "Run `cargo test`".into(),
@@ -74,14 +74,65 @@ pub fn permission(app: &mut App) {
                 option("always", "Always allow", PermissionKind::AllowAlways),
                 option("reject", "Reject", PermissionKind::RejectOnce),
             ],
+            mcp_server: None,
         }),
     );
 }
 
+/// In #launch, Ada fixes the bug and hands the review to Linus, who is on it.
+pub fn team(app: &mut App) {
+    let (ada, linus) = team_of_two(app);
+    let spec = ChannelSpec { name: "launch".into(), topic: "Ship v2 by Friday".into(), members: vec![ada, linus] };
+    let Ok(Outcome::ChannelCreated(launch)) = app.core.execute(Command::CreateChannel { spec }) else {
+        panic!("preview channel")
+    };
+    app.open_channel(launch);
+    let folder = app.core.agent(ada).map(|a| a.spec.folder.clone()).unwrap_or_default();
+
+    event(app, ada, launch, SessionEvent::Ready { session_id: "preview".into() });
+    event(app, linus, launch, SessionEvent::Ready { session_id: "preview".into() });
+    say(app, launch, "@Ada the sign-in test fails. Fix it, then get Linus to review.");
+    event(
+        app,
+        ada,
+        launch,
+        tool("t1", "Edit src/session.rs", "edit", ToolStatus::Completed, vec![expiry_fix(&folder)]),
+    );
+    event(app, ada, launch, tool("t2", "Run `cargo test sign_in`", "execute", ToolStatus::Completed, vec![]));
+    event(app, ada, launch, tool("h1", "mcp__rtveli__handoff", "other", ToolStatus::Completed, vec![]));
+    let handoff = MessageBody::Handoff {
+        to: AgentRef { id: linus, name: "Linus".into() },
+        task:
+            "Review the expiry fix in `src/session.rs` (`>` became `>=`). Run `cargo test` and reply with your verdict."
+                .into(),
+    };
+    if let Err(e) = app.core.post_as(launch, ada, handoff) {
+        panic!("preview handoff: {e}");
+    }
+    event(app, ada, launch, SessionEvent::MessageChunk("Fixed, and handed the review to Linus.".into()));
+    event(app, ada, launch, SessionEvent::TurnEnded { stop_reason: "end_turn".into() });
+    event(app, linus, launch, tool("r1", "Run `cargo test`", "execute", ToolStatus::InProgress, vec![]));
+    if let Err(e) = app.core.post_as(launch, linus, MessageBody::Agent { text: "On it.".into() }) {
+        panic!("preview post: {e}");
+    }
+}
+
 /// Editing an existing agent.
-pub fn editor(app: &mut App) {
+pub fn agent_editor(app: &mut App) {
     chat(app);
-    app.edit_agent();
+    app.edit_agent(AgentId(1));
+}
+
+/// Editing #launch.
+pub fn channel_editor(app: &mut App) {
+    team(app);
+    app.edit_channel();
+}
+
+fn team_of_two(app: &mut App) -> (AgentId, AgentId) {
+    let ada = add_agent(app, "Ada", Provider::ClaudeCode, "You fix failing tests. Explain the cause first.");
+    let linus = add_agent(app, "Linus", Provider::Codex, "You review changes before they ship.");
+    (ada, linus)
 }
 
 fn add_agent(app: &mut App, name: &str, provider: Provider, instructions: &str) -> AgentId {
@@ -97,21 +148,33 @@ fn add_agent(app: &mut App, name: &str, provider: Provider, instructions: &str) 
     }
 }
 
-fn event(app: &mut App, agent: AgentId, event: SessionEvent) {
-    if let Err(e) = app.core.apply_event(agent, event) {
+fn direct(app: &App, agent: AgentId) -> ChannelId {
+    app.core.direct_channel(agent).unwrap_or_else(|| panic!("no direct channel"))
+}
+
+fn event(app: &mut App, agent: AgentId, channel: ChannelId, event: SessionEvent) {
+    if let Err(e) = app.core.apply_event(agent, channel, event) {
         panic!("preview event: {e}");
     }
 }
 
-/// The user sends a message (the preview session takes it and does nothing).
-fn say(app: &mut App, agent: AgentId, text: &str) {
-    if let Err(e) = app.core.execute(Command::Send { agent, text: text.into() }) {
+/// The user posts a message (preview sessions take it and do nothing).
+fn say(app: &mut App, channel: ChannelId, text: &str) {
+    if let Err(e) = app.core.execute(Command::Send { channel, text: text.into() }) {
         panic!("preview message: {e}");
     }
 }
 
 fn tool(id: &str, title: &str, kind: &str, status: ToolStatus, edits: Vec<FileEdit>) -> SessionEvent {
     SessionEvent::ToolCall(ToolCall { call_id: id.into(), title: title.into(), kind: kind.into(), status, edits })
+}
+
+fn expiry_fix(folder: &std::path::Path) -> FileEdit {
+    FileEdit {
+        path: folder.join("src/session.rs").to_string_lossy().into_owned(),
+        old_text: Some("fn expired(&self, now: u64) -> bool {\n    now > self.expires_at\n}\n".into()),
+        new_text: "fn expired(&self, now: u64) -> bool {\n    now >= self.expires_at\n}\n".into(),
+    }
 }
 
 fn option(id: &str, name: &str, kind: PermissionKind) -> PermissionOption {

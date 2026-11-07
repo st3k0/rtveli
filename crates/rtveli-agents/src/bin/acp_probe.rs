@@ -1,10 +1,11 @@
-//! Smoke test against a real agent: start it, send one prompt, print every event until the turn
+//! Smoke test against a real agent (any provider): start it, send one prompt, print every event until the turn
 //! ends. Permission requests are refused, so the probe never runs anything on your machine.
 //!
 //! ```sh
 //! cargo run -p rtveli-agents --bin acp_probe                       # Claude Code
 //! cargo run -p rtveli-agents --bin acp_probe -- --codex "Say hi."   # Codex
 //! cargo run -p rtveli-agents --bin acp_probe -- --command "my-agent --acp"
+//! cargo run -p rtveli-agents --bin acp_probe -- --ollama llama3.2 "Say hi."
 //! ```
 //!
 //! The agent works in an empty temporary folder.
@@ -26,6 +27,7 @@ fn main() -> ExitCode {
         match arg.as_str() {
             "--codex" => provider = Provider::Codex,
             "--command" => provider = Provider::Custom { command: args.next().unwrap_or_default() },
+            "--ollama" => provider = Provider::Ollama { model: args.next().unwrap_or_default() },
             _ => prompt = arg,
         }
     }
@@ -42,7 +44,10 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    println!("agent: {} {}", launch.program, launch.args.join(" "));
+    match &launch {
+        Launch::Acp(acp) => println!("agent: {} {}", acp.program, acp.args.join(" ")),
+        Launch::Ollama(ollama) => println!("agent: Ollama {} at {}", ollama.model, ollama.base_url),
+    }
     let session = match spawn(&launch, Arc::new(|| {})) {
         Ok(session) => session,
         Err(e) => {

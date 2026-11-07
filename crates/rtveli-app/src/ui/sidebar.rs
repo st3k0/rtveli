@@ -1,54 +1,120 @@
-//! The agent list.
+//! Channels and agents.
 
-use rtveli_core::model::Agent;
-use rune::{El, col, row, spacer, text};
+use rtveli_core::Status;
+use rtveli_core::model::{Agent, Channel, ChannelKind};
+use rune::{El, ScrollSpec, col, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 
 use super::{dot, header_bar, status_color};
 use crate::app::{App, Pane};
 
-const WIDTH: f32 = 220.0;
+const WIDTH: f32 = 230.0;
 
 pub fn view(app: &App, k: &Kit) -> El {
-    // The header leaves room for the window buttons on the left.
-    let header = header_bar("sidebar-header").child(spacer()).child(
-        Button::new("New agent").variant(ButtonVariant::Ghost).on_press(App::new_agent).build(k).key("new-agent"),
-    );
+    let mut header = header_bar("sidebar-header").child(spacer());
+    if app.core.any_busy() {
+        header = header.child(
+            Button::new("Stop all").variant(ButtonVariant::Ghost).on_press(App::stop_all).build(k).key("stop-all"),
+        );
+    }
 
-    let mut list = col().key("agents").w_full().px(8.0).gap(2.0);
+    let groups: Vec<&Channel> = app.core.channels().iter().filter(|c| c.kind == ChannelKind::Group).collect();
+    let mut list = col().key("sidebar-list").w_full().px(8.0).pb(12.0).gap(2.0);
+    list = list.child(section("Channels", "new-channel", App::new_channel, k));
+    for channel in &groups {
+        list = list.child(channel_row(app, channel, k));
+    }
+    if groups.is_empty() {
+        list = list.child(empty("Channels let agents work together.", k));
+    }
+    list = list.child(section("Agents", "new-agent", App::new_agent, k));
     for agent in app.core.agents() {
-        let selected = app.selected == Some(agent.id) && app.pane == Pane::Chat;
-        list = list.child(agent_row(app, agent, selected, k));
+        list = list.child(agent_row(app, agent, k));
     }
     if app.core.agents().is_empty() {
-        list = list.child(text("No agents yet").font(k.ty.small).color(k.c.text_faint).px(8.0).py(6.0));
+        list = list.child(empty("No agents yet.", k));
     }
 
-    col().key("sidebar").w(WIDTH).h_full().fill(k.c.surface_base).child(header).child(list)
+    col()
+        .key("sidebar")
+        .w(WIDTH)
+        .h_full()
+        .fill(k.c.surface_base)
+        .child(header)
+        .child(list.scroll(ScrollSpec { stick_bottom: false }).grow(1.0).min_h(0.0))
 }
 
-fn agent_row(app: &App, agent: &Agent, selected: bool, k: &Kit) -> El {
+fn section(title: &str, key: &str, add: fn(&mut App), k: &Kit) -> El {
+    row()
+        .w_full()
+        .pt(14.0)
+        .pb(4.0)
+        .pl(10.0)
+        .center_y()
+        .child(text(title.to_string()).font(k.ty.small_medium).color(k.c.text_muted))
+        .child(spacer())
+        .child(
+            Button::new("+")
+                .variant(ButtonVariant::GhostMuted)
+                .help(format!("New {}", title.to_lowercase().trim_end_matches('s')))
+                .on_press(add)
+                .build(k)
+                .key(key.to_string()),
+        )
+}
+
+fn empty(note: &str, k: &Kit) -> El {
+    text(note.to_string()).font(k.ty.small).color(k.c.text_faint).px(10.0).py(4.0).wrap().w_full()
+}
+
+fn channel_row(app: &App, channel: &Channel, k: &Kit) -> El {
+    let id = channel.id;
+    let busy = !app.core.busy(id).is_empty();
+    let asking = !app.core.permissions(id).is_empty();
+    let marker = if asking {
+        dot(k.c.warning.fg, 7.0)
+    } else if busy {
+        dot(k.c.info.fg, 7.0)
+    } else {
+        text("#").font(k.ty.ui_medium).color(k.c.text_muted).w(8.0)
+    };
+    item(format!("channel-{}", id.0), channel.name(), app, Some(id), k)
+        .child(marker)
+        .child(text(channel.name().to_string()).font(k.ty.ui_medium).color(k.c.text_base).truncate().shrink())
+        .on_press(move |s: &mut App| s.open_channel(id))
+}
+
+fn agent_row(app: &App, agent: &Agent, k: &Kit) -> El {
     let id = agent.id;
-    let status = app.core.status(id);
+    let status = app.core.agent_status(id);
+    let channel = app.core.direct_channel(id);
     let names = col()
         .gap(1.0)
         .grow(1.0)
         .shrink()
         .child(text(agent.name().to_string()).font(k.ty.ui_medium).color(k.c.text_base).truncate())
         .child(text(agent.spec.provider.label()).font(k.ty.small).color(k.c.text_muted).truncate());
+    let color = if status == Status::Idle { k.c.text_faint } else { status_color(status, k) };
+    item(format!("agent-{}", id.0), agent.name(), app, channel, k)
+        .child(dot(color, 8.0))
+        .child(names)
+        .on_press(move |s: &mut App| s.open_agent(id))
+}
+
+/// A selectable sidebar row; `channel` is what it opens.
+fn item(key: String, label: &str, app: &App, channel: Option<rtveli_core::model::ChannelId>, k: &Kit) -> El {
+    let selected = channel.is_some() && app.selected == channel && app.pane == Pane::Chat;
     let row = row()
-        .key(format!("agent-{}", id.0))
+        .key(key)
         .role("button")
-        .label(agent.name().to_string())
+        .label(label.to_string())
         .focusable(true)
         .w_full()
+        .min_h(32.0)
         .px(10.0)
-        .py(6.0)
+        .py(5.0)
         .gap(10.0)
         .center_y()
-        .radius(k.radius.md)
-        .child(dot(status_color(status, k), 8.0))
-        .child(names)
-        .on_press(move |s: &mut App| s.select(id));
+        .radius(k.radius.md);
     if selected { row.fill(k.c.surface_raised) } else { k.interactive(row) }
 }

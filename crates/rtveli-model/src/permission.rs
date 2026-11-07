@@ -14,6 +14,9 @@ pub struct PermissionRequest {
     pub title: String,
     /// The answers the agent offers, in its order.
     pub options: Vec<PermissionOption>,
+    /// The MCP server behind the tool, when the tool is an MCP tool and the agent says which.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp_server: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
