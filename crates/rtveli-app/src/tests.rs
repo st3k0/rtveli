@@ -70,7 +70,7 @@ fn every_scene_lays_out_its_parts() {
         &preview(scenes::permission),
         &["permission-1", "perm-1-allow", "perm-1-always", "perm-1-reject", "stop", "stop-all"],
     );
-    assert_on_screen(&preview(scenes::team), &["channel-3", "members", "edit-channel", "message-4", "diff-2-0"]);
+    assert_on_screen(&preview(scenes::team), &["channel-3", "members", "edit-channel", "steps-toggle-2", "diff-2-0"]);
     assert_on_screen(&preview(scenes::agent_editor), &["agent-name", "agent-provider", "agent-folder", "agent-delete"]);
     assert_on_screen(
         &preview(scenes::channel_editor),
@@ -253,6 +253,35 @@ fn deleting_asks_first() {
     press(&mut rt, "channel-delete");
     press(&mut rt, "channel-confirm-delete");
     assert!(rt.state.core.channels().iter().all(|c| c.kind == ChannelKind::Direct));
+}
+
+#[test]
+fn an_agents_finished_steps_fold_into_one_line_that_opens() {
+    let mut rt = preview(scenes::team);
+    assert!(rt.find("message-4").is_none(), "finished steps are folded");
+    assert_on_screen(&rt, &["diff-2-0"]);
+    press(&mut rt, "steps-toggle-2");
+    assert_on_screen(&rt, &["message-2", "message-3", "message-4", "diff-2-0"]);
+    press(&mut rt, "steps-toggle-2");
+    assert!(rt.find("message-4").is_none());
+}
+
+#[test]
+fn an_empty_channel_offers_its_agents() {
+    let mut rt = preview(scenes::welcome);
+    let ada = add_agent(&mut rt.state, "Ada", fake(), Path::new("/tmp/rtveli-ui"));
+    set(&mut rt, |app| app.open_agent(ada));
+    press(&mut rt, &format!("start-{}", ada.0));
+    assert_eq!(rt.state.composer.text, "@Ada ");
+}
+
+#[test]
+fn search_narrows_the_sidebar() {
+    let mut rt = preview(scenes::team);
+    assert_on_screen(&rt, &["agent-1", "agent-2", "channel-3"]);
+    set(&mut rt, |app| app.search = TextEdit::new("lin"));
+    assert_on_screen(&rt, &["agent-2"]);
+    assert!(rt.find("agent-1").is_none() && rt.find("channel-3").is_none());
 }
 
 #[test]

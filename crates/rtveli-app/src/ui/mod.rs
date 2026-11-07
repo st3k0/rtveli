@@ -2,6 +2,7 @@
 //! `App` actions; none of them change state directly.
 
 mod agent_editor;
+pub mod avatar;
 mod channel_editor;
 pub mod chat;
 mod connect;
@@ -9,6 +10,7 @@ pub mod diff;
 mod form;
 mod message;
 mod sidebar;
+pub mod time;
 mod workflow_editor;
 
 use std::sync::OnceLock;
@@ -112,6 +114,21 @@ pub fn dot(color: Color, size: f32) -> El {
 /// the sidebar's header, under a transparent titlebar, so the sidebar keeps that end clear.
 pub fn header_bar(key: &str) -> El {
     row().key(key.to_string()).w_full().h(52.0).px(16.0).gap(10.0).center_y().window_drag()
+}
+
+/// The background with a little of the text colour in it: a fill that shows on the background in
+/// light and dark alike (`amount` 0.04 for a box, 0.09 for a bubble).
+pub fn tone(k: &Kit, amount: f32) -> Color {
+    k.c.bg_base.mix(k.c.text_base, amount)
+}
+
+/// A path as people read it: the home folder as `~`.
+pub fn tidy_path(path: &std::path::Path) -> String {
+    let shown = path.display().to_string();
+    match std::env::var("HOME") {
+        Ok(home) if !home.is_empty() && shown.starts_with(&home) => format!("~{}", &shown[home.len()..]),
+        _ => shown,
+    }
 }
 
 pub fn separator(k: &Kit) -> El {

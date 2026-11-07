@@ -4,7 +4,7 @@
 //! composer, a message to show).
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -49,6 +49,10 @@ pub struct App {
     pub channel_editor: ChannelEditor,
     pub workflow_editor: WorkflowEditor,
     pub composer: TextEdit,
+    /// The sidebar's search: it lists only what matches.
+    pub search: TextEdit,
+    /// Step groups (by their first message) the person opened or closed, against the default.
+    pub toggled: HashSet<MessageId>,
     /// The last command error, shown until dismissed or replaced.
     pub error: Option<String>,
     /// A hint about the last message ("nobody was mentioned"), shown until the next one.
@@ -93,6 +97,8 @@ impl App {
             channel_editor: ChannelEditor::default(),
             workflow_editor: WorkflowEditor::default(),
             composer: focused(""),
+            search: TextEdit::default(),
+            toggled: HashSet::new(),
             error: None,
             hint: None,
             diffs: RefCell::default(),
@@ -188,6 +194,21 @@ impl App {
         if let Some(channel) = self.core.direct_channel(agent) {
             self.open_channel(channel);
         }
+    }
+
+    /// Open or close a group of an agent's steps.
+    pub fn toggle_steps(&mut self, first: MessageId) {
+        if !self.toggled.remove(&first) {
+            self.toggled.insert(first);
+        }
+    }
+
+    /// Start a message to an agent: `@Name ` in the composer.
+    pub fn mention(&mut self, agent: AgentId) {
+        let Some(name) = self.core.agent(agent).map(|a| a.name().to_string()) else { return };
+        let text = self.composer.text.trim_end();
+        let text = if text.is_empty() { format!("@{name} ") } else { format!("{text} @{name} ") };
+        self.composer = focused(&text);
     }
 
     pub fn dismiss_error(&mut self) {

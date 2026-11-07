@@ -3119,6 +3119,7 @@ dependencies = [
 name = "rtveli-app"
 version = "0.0.1"
 dependencies = [
+ "jiff",
  "rtveli-agents",
  "rtveli-core",
  "rtveli-hub",

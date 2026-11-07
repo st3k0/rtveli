@@ -13,6 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 rtveli-agents.workspace = true
+jiff.workspace = true
 rtveli-core.workspace = true
 rtveli-hub.workspace = true
 rtveli-remote.workspace = true
