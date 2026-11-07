@@ -44,6 +44,18 @@ impl Core {
         }
     }
 
+    /// Where the agent works now, making nothing: its worktree (at its folder's place in it) once
+    /// it has one, else its folder.
+    pub(super) fn place_of(&self, agent: &Agent) -> PathBuf {
+        let folder = agent.spec.folder.clone();
+        match self.branches.get(&agent.id) {
+            Some((branch, _)) if agent.spec.isolated && branch.worktree.exists() => {
+                inside(&branch.worktree, &Repo { root: branch.repo.clone() }, &folder)
+            }
+            _ => folder,
+        }
+    }
+
     /// The agent's worktree: the one it has, or a new one on a new branch from the repository's
     /// current branch.
     fn worktree_for(&mut self, agent: &Agent, repo: &Repo) -> Result<PathBuf, GitError> {

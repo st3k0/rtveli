@@ -40,6 +40,7 @@ pub fn router(engine: Engine) -> Router {
         .route("/api/channels/{id}", get(channel))
         .route("/api/agents/{id}/changes", get(changes))
         .route("/api/search", get(search))
+        .route("/api/channels/{id}/files", get(files))
         .route(
             "/api/attachments",
             // Room for the largest attachment the core takes; it says so when one is bigger.
@@ -157,6 +158,12 @@ async fn changes(
 ) -> Result<Json<Vec<rtveli_core::model::FileEdit>>, ApiError> {
     let changes = engine.read(move |core| core.changes(rtveli_core::model::AgentId(id))).await.map_err(|_| gone())?;
     changes.map(Json).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))
+}
+
+/// The files people can mention with `@` in a channel, for anyone signed in.
+async fn files(State(engine): State<Engine>, Me(_): Me, Path(id): Path<i64>) -> Result<Json<Vec<String>>, ApiError> {
+    let files = engine.read(move |core| core.files(ChannelId(id))).await.map_err(|_| gone())?;
+    files.map(Json).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))
 }
 
 #[derive(Deserialize)]

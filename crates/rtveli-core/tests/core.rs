@@ -195,6 +195,27 @@ fn permission_answers_reach_the_agent_and_are_noted() {
 }
 
 #[test]
+fn files_named_with_an_at_sign_are_listed_and_passed_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let folder = core.agent(ada).unwrap().spec.folder.clone();
+    std::fs::create_dir_all(folder.join("src")).unwrap();
+    std::fs::create_dir_all(folder.join("node_modules/x")).unwrap();
+    std::fs::write(folder.join("src/session.rs"), "fn main() {}").unwrap();
+    std::fs::write(folder.join("node_modules/x/index.js"), "").unwrap();
+    std::fs::write(folder.join(".env"), "SECRET=1").unwrap();
+    let channel = dm(&core, ada);
+    assert_eq!(core.files(channel).unwrap(), ["src/session.rs"], "no dependencies or hidden files");
+
+    send(&mut core, channel, "look at @src/session.rs and @src/gone.rs");
+    settle(&mut core);
+    let heard = replies(&core, channel, ada).join("");
+    assert!(heard.contains("Files mentioned") && heard.contains("- src/session.rs"), "{heard}");
+    assert!(!heard.contains("- src/gone.rs"), "only files that are there");
+}
+
+#[test]
 fn attached_files_are_kept_and_agents_are_told_where() {
     let dir = tempfile::tempdir().unwrap();
     let mut core = Core::in_memory(Arc::new(|| {})).unwrap();

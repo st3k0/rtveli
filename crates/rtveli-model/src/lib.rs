@@ -16,7 +16,7 @@ mod workflow;
 pub use agent::{Agent, AgentId, AgentSpec, Branch, ModelOption, Provider, ProviderKind, SpecError};
 pub use channel::{Channel, ChannelError, ChannelId, ChannelKind, ChannelSpec};
 pub use look::{Effort, Look, Shape, Swatch};
-pub use mention::{MENTION_ALL, mentions};
+pub use mention::{MENTION_ALL, file_mentions, mentions};
 pub use message::{
     AgentRef, Attachment, AttachmentId, Author, FileEdit, Message, MessageBody, MessageId, SearchHit, ToolCall,
     ToolStatus,

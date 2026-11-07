@@ -83,6 +83,9 @@ cargo run -p rtveli-app
   web, paste a screenshot too). Rtveli keeps a copy and tells the agents the message goes to where
   to read it; agents with tools open it themselves. Up to 25 MB a file. The web shows pictures as
   pictures.
+- **`@` for agents and files.** Type `@` and the composer lists the channel's agents (and `@all`)
+  and the files in their folders; the arrows choose, Tab or Return puts it in. An agent a message
+  goes to is told which files it names (`@src/session.rs`) are in its folder, to read them.
 - **The palette (Cmd+K, or Ctrl+K off macOS).** Go to a chat, agent or workflow by typing
   its name, start a new agent or channel, open Settings, or find what was said in any chat: the
   matched words are in bold, and choosing a message opens its chat there, marked.

@@ -26,7 +26,22 @@ pub const SCENES: &[Scene] = &[
     ("workflow", workflow),
     ("approval", approval),
     ("palette", palette),
+    ("mention", mention),
 ];
+
+/// Writing in #launch: an `@` lists who and what it could be.
+pub fn mention(app: &mut App) {
+    team(app);
+    if let Some(folder) = app.core.agents().first().map(|a| a.spec.folder.clone()) {
+        let _ = std::fs::create_dir_all(folder.join("src"));
+        for file in ["src/session.rs", "src/session_store.rs", "SECURITY.md"] {
+            let _ = std::fs::write(folder.join(file), "");
+        }
+    }
+    app.suggest_key(&rune::KeyEvent { key: rune::Key::Text("@".into()), mods: rune::Mods::default() });
+    app.composer = rune::TextEdit::new("Linus, check @se");
+    app.composer.focused = true;
+}
 
 /// The team at work, and the palette searching what was said.
 pub fn palette(app: &mut App) {

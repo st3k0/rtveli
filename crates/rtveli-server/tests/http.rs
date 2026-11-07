@@ -288,3 +288,17 @@ fn members_attach_files_that_agents_and_people_can_read() {
     let status = http().get(format!("{}/api/attachments/{id}", server.url)).call().map(|r| r.status().as_u16());
     assert_eq!(status.unwrap_or(401), 401, "only for people signed in");
 }
+
+#[test]
+fn anyone_signed_in_lists_a_channels_files() {
+    let server = server();
+    let (_, state) = server.get(&server.owner, "/api/state");
+    let ada = state["agents"].as_array().unwrap().iter().find(|a| a["name"] == "Ada").unwrap();
+    let folder = std::path::PathBuf::from(ada["folder"].as_str().unwrap());
+    std::fs::create_dir_all(folder.join("src")).unwrap();
+    std::fs::write(folder.join("src/session.rs"), "").unwrap();
+    let channel = ada["direct_channel"].as_i64().unwrap();
+    let (status, files) = server.get(&server.nino, &format!("/api/channels/{channel}/files"));
+    assert_eq!(status, 200);
+    assert!(files.as_array().unwrap().iter().any(|f| f == "src/session.rs"), "{files}");
+}

@@ -310,6 +310,19 @@ repository never touch each other's files or the user's checkout.
   inline and the rest as downloads, with `nosniff`. The web client fetches them with its header
   and shows pictures; the desktop app shows each file's kind, name and size.
 
+## Naming files with `@`
+
+- **Which files.** `Workspace::files(channel)` lists the files in the folders the channel's agents
+  work in (an isolated agent's worktree once it has one), relative to them: git's view in a
+  repository (tracked, plus untracked that aren't ignored), else a walk that skips hidden files
+  and dependency and build folders; at most 20,000. On a server `GET /api/channels/{id}/files`.
+- **Clients suggest.** After an `@` the composer offers the channel's agents and the files that
+  match what's typed (the name first, then the path, then the letters in order), fetched again
+  each time an `@` is typed.
+- **Agents are told.** `file_mentions` finds `@paths` (with a `/` or an extension; never `..` or
+  an absolute path), and the prompt for each agent the message goes to lists those that exist in
+  its working folder. `mentions` leaves them alone, so `@Ada.md` doesn't call Ada.
+
 ## Search and the palette
 
 - **The index.** `message_search` is an FTS5 table (`unicode61`, diacritics folded) of what people
