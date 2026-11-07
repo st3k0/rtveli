@@ -4,13 +4,14 @@ A native desktop app, written in Rust with [Rune](https://github.com/anomalyco/r
 agents works together on your own computer. *Rtveli* (rt-VEH-lee) is the Georgian grape harvest, when the
 whole village works together.
 
-**Status: milestone M4, "workflows".** Create agents with a name, instructions, a provider, a model and a
+**Status: milestone M5, "server mode and teammates" (in progress).** Create agents with a name, instructions, a provider, a model and a
 folder. Put them in channels and `@mention` them. They hand work to each other through Rtveli's team
 tools, and replies stream in with tool calls and diffs inline. Move an agent to another provider at any
 time, even mid-task, and it carries on; give it a fallback, and it moves there by itself when its plan
 hits a limit. Save **workflows**: steps for agents with approval gates, run by hand or on a schedule
 ("every Monday at 9:00, write the weekly report"). Everything is stored in SQLite, so history and
-waiting approvals survive a restart.
+waiting approvals survive a restart. Or run it on a **server** for your team: `rtveli-server` serves a
+web client where teammates, each with their own invite link, share channels with the agents.
 
 ![Ada hands the review to Linus in #launch](docs/shots/team.png)
 
@@ -63,6 +64,21 @@ Offline, with the scripted fake agent: build it with `cargo build -p rtveli-agen
 create an agent with provider **Custom** and the command `/full/path/to/target/debug/fake_agent`. Say
 "permission" to see an approval prompt, or "edit" to see a diff.
 
+## Run it on a server
+
+`rtveli-server` is the same core without a window: an HTTP and WebSocket API and a web client, for a
+team that shares agents running on a VPS.
+
+```sh
+cargo run -p rtveli-server -- --demo        # the demo team, at http://127.0.0.1:7420
+cargo run -p rtveli-server -- --owner Mirian
+cargo run -p rtveli-server -- invite Nino   # a link for a teammate
+```
+
+The first start prints the owner's link. Owners invite teammates, who write in channels, answer
+questions and approvals, and run workflows; making agents, channels and workflows stays with owners.
+Docker, systemd, HTTPS and backups: [docs/self-hosting.md](docs/self-hosting.md).
+
 ## Develop
 
 ```sh
@@ -104,6 +120,7 @@ cargo run -p rtveli-app -- --snap team.png --scene team
 | [`rtveli-hub`](crates/rtveli-hub) | The team tools: the MCP server agents start, and the core's end of it. |
 | [`rtveli-core`](crates/rtveli-core) | Agents, channels, sessions and history behind one `Core`: commands in, state out. |
 | [`rtveli-app`](crates/rtveli-app) | The Rune window (and `rtveli --mcp`). |
+| [`rtveli-server`](crates/rtveli-server) | The core over HTTP and WebSocket, people and their tokens, and the web client. |
 
 How the pieces fit, and why: [docs/architecture.md](docs/architecture.md). Conventions:
 [CONTRIBUTING.md](CONTRIBUTING.md).
@@ -113,4 +130,5 @@ How the pieces fit, and why: [docs/architecture.md](docs/architecture.md). Conve
 - **Codex and your plan.** Codex uses the model in `~/.codex/config.toml` unless the agent names one. If
   your plan doesn't allow that model, turns fail with a message saying so: pick one the form suggests.
 - **Gemini** is wired up but not yet tried with a real sign-in.
-- Only tested on macOS so far.
+- Only tested on macOS so far. The server's Docker image and systemd unit are written but not yet
+  tried on a real Linux machine.

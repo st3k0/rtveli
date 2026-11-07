@@ -1,0 +1,24 @@
+# Rtveli as a systemd service. deploy/install.sh puts it in place; edit --public-url first.
+[Unit]
+Description=Rtveli, a team of AI agents
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=rtveli
+Group=rtveli
+WorkingDirectory=/var/lib/rtveli
+Environment=RTVELI_LOG=info
+# Listen locally; HTTPS (Caddy, nginx) in front makes it reachable. See docs/self-hosting.md.
+ExecStart=/usr/local/bin/rtveli-server --listen 127.0.0.1:7420 --data /var/lib/rtveli/data --public-url https://rtveli.example.com
+Restart=on-failure
+RestartSec=3
+# Agents run commands in their folders; keep them from changing the rest of the system.
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=read-only
+ReadWritePaths=/var/lib/rtveli
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

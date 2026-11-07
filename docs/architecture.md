@@ -3,12 +3,11 @@
 Rtveli is a Rust workspace of small crates around one core. Dependencies point one way:
 
 ```
-rtveli-app ──► rtveli-core ──┬──► rtveli-store ──┐
-     │                       ├──► rtveli-agents ─┼──► rtveli-model
-     └───────────────────────┴──► rtveli-hub     │
-                                                 ┘
+rtveli-app ────┐
+               ├──► rtveli-core ──┬──► rtveli-store ──┐
+rtveli-server ─┘                  ├──► rtveli-agents ─┼──► rtveli-model
+                                  └──► rtveli-hub ────┘
 ```
-
 - **model** holds plain data (serde, validation, no I/O): agents, providers, channels, messages, tool
   calls, permissions, and `@mention` parsing. The same types can later cross a network to the web and
   phone clients.
@@ -21,6 +20,8 @@ rtveli-app ──► rtveli-core ──┬──► rtveli-store ──┐
 - **core** ties them together behind `Core`.
 - **app** draws `Core`'s state with Rune and turns presses into commands. The same binary is the team
   tools' MCP server when started as `rtveli --mcp`, so the app is one program to ship.
+- **server** is the other client: `Core` behind an HTTP and WebSocket API, people with tokens, and a
+  web client. See [Server](#server).
 
 ## The core's contract
 
@@ -144,6 +145,36 @@ in the computer's time zone, computed with `jiff` so daylight-saving changes com
   starts from now, never from times already past. One run per workflow at a time.
 - **Stopping.** Stop in a channel, or Stop all, also stops its runs.
 
+## Server
+
+`rtveli-server` runs the same `Core` for a team. The contract above didn't change; the server is a
+client of it like the window.
+
+- **One thread owns `Core`.** As in the window, one thread uses `Core`: the engine thread (`engine.rs`) owns it,
+  runs jobs that axum handlers send it (a closure and a oneshot for the answer), and calls `poll()`
+  when agents wake it or every 5 seconds. After each job or poll that changed something it bumps a
+  version on a broadcast channel.
+- **The API** (`api.rs`) is small: `GET /api/state` (agents, channels, workflows, people, who you
+  are), `GET /api/channels/{id}` (messages, waiting questions, queue), `POST /api/command` (a
+  serialized `Command`, the same enum the window uses), `/api/people` for the owner, and
+  `GET /api/events`, a WebSocket that sends the version. Clients refetch what they show when it
+  changes, so there is no event protocol to keep in step with the core.
+- **People and tokens.** A person has a name, a role (owner or member) and a token: 256 random bits,
+  sent as `Authorization: Bearer`, or `?token=` for the WebSocket, which browsers can't give headers.
+  Only its SHA-256 is stored. Invite links carry the token in the URL's fragment, which browsers
+  never send to the server.
+- **Who wrote it.** Each command runs with `Core::execute_as(Author::Person(..), command)`, so
+  messages carry their author and agents' prompts say "Nino wrote, mentioning you".
+- **Roles.** Members may send, answer permission questions and approvals, run workflows and stop
+  work. Everything else (agents, channels, workflows, people) is the owner's, because an agent's
+  command and folder run on the server: whoever can make an agent can run any program there.
+- **The web client** (`src/web`) is three files compiled into the binary: no build step, no
+  framework. It builds the page with DOM calls, never `innerHTML`, so nothing an agent writes is ever
+  markup. It draws the same things as the window: streaming text, tool calls with diffs, handoffs,
+  permission and approval cards.
+- **The server's tests** run it over real HTTP with the demo team: two people and three scripted
+  agents in one channel, with a handoff.
+
 ## Storage
 
 One SQLite file, WAL mode, foreign keys on. Migrations are SQL strings applied in order and tracked in
@@ -157,6 +188,7 @@ One SQLite file, WAL mode, foreign keys on. Migrations are SQL strings applied i
 | `messages` | channel, author (JSON, with the agent's name at the time), kind, body (JSON), time |
 | `workflows` | name, channel (deleted with it), definition (JSON: schedule, steps, paused), last fired |
 | `workflow_runs` | workflow, trigger (schedule or by hand), status, step, start and end |
+| `people` | name (unique, case-insensitive), role (owner or member), the token's SHA-256 |
 
 Messages keep their author's name, so what a deleted agent said in a group channel still reads well.
 
@@ -187,4 +219,7 @@ marked dirty and written in one transaction per poll.
   HTTP MCP is optional. The relay keeps the tools' logic in the core, where the state is.
 - **One session per agent per channel.** Context stays clean per channel, at the cost of one agent
   process per channel an agent is active in.
+- **The server refetches instead of streaming events.** A version number over the WebSocket, then
+  plain GETs, means a client that missed something just catches up, and the API is the accessors the
+  window already uses. A channel's view is a few hundred messages, cheap to send again.
 - **Rune is pinned to one commit.** It is pre-release. `rune` and `rune-kit` move together, on purpose.
