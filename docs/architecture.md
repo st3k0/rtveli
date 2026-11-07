@@ -263,6 +263,24 @@ repository never touch each other's files or the user's checkout.
   conflict is undone and named, and the client offers to ask the agent to rebase. After a merge
   the agent's branch starts again from the merge. Discarding resets the branch to where it forked.
   A pull request pushes the branch to `origin` and opens it with your signed-in GitHub CLI.
+- **Checkpoints.** When a turn ends with changes in the worktree, the core commits them
+  ("checkpoint: <first line of the request>") and posts a `MessageBody::Checkpoint` with the
+  commit and its counts. Prompts leave checkpoints out. `RestoreCheckpoint` resets the worktree to
+  one, while the agent is idle, and only if the commit is still on the branch.
+- **Review handoffs.** The `handoff` tool takes `review: true`. The core then commits what the
+  sender left uncommitted, adds to the task where its branch is and how to diff it, and records the
+  branch on the `Handoff` message.
+
+## Permission rules
+
+A rule (`PermissionRule`: an agent or every agent, a pattern on the request's title, allow or
+refuse) answers matching permission questions without asking. `*` matches any run of characters.
+The core keeps the rules in memory (`core/rules.rs`) and checks them in the same place it approves
+its own team tools: the `PermissionRequest` arm of `core/turns.rs`. The agent's own rules come before
+rules for everyone, and within either a refusing rule wins. The answer is the agent's "once" option
+of that kind, and the channel notes it ("Allowed by your rule: …"). Adding a rule answers the
+questions waiting now that it matches, so "Always allow" on a card also answers that card. Rules
+are owner-only on a server and come to clients in the snapshot.
 
 ## Storage
 
@@ -279,6 +297,7 @@ One SQLite file, WAL mode, foreign keys on. Migrations are SQL strings applied i
 | `workflow_runs` | workflow, trigger (schedule or by hand), status, step, start and end |
 | `people` | name (unique, case-insensitive), role (owner or member), the token's SHA-256 |
 | `branches` | an isolated agent's branch: repository, name, base branch and commit, worktree (deleted with the agent) |
+| `permission_rules` | an agent (or NULL: every agent), a title pattern, allow or refuse (deleted with the agent) |
 
 Messages keep their author's name, so what a deleted agent said in a group channel still reads well.
 

@@ -133,6 +133,11 @@ impl Repo {
         }
     }
 
+    /// Whether `commit` is on `branch` (it or an ancestor of its tip).
+    pub fn contains(&self, branch: &str, commit: &str) -> bool {
+        self.run(&["merge-base", "--is-ancestor", commit, branch]).is_ok()
+    }
+
     pub fn has_remote(&self) -> bool {
         self.run(&["remote"]).is_ok_and(|r| !r.is_empty())
     }

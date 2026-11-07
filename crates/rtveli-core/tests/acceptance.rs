@@ -78,7 +78,7 @@ fn run(core: &mut Core, channel: ChannelId) -> usize {
         let who = core.agent(m.author.agent().unwrap_or(AgentId(0))).map_or("user", |a| a.name());
         let what = match &m.body {
             MessageBody::Tool(call) => format!("[tool] {}", call.title),
-            MessageBody::Handoff { to, task } => format!("[handoff → {}] {task}", to.name),
+            MessageBody::Handoff { to, task, .. } => format!("[handoff → {}] {task}", to.name),
             body => body.text().unwrap_or_default().to_string(),
         };
         eprintln!("{who:>6} {:>8}  {}", m.body.kind(), what.replace('\n', " ⏎ "));

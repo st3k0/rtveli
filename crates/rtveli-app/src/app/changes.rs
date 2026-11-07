@@ -66,6 +66,18 @@ impl App {
         self.refresh_changes();
     }
 
+    /// The first press asks; the second takes the agent's branch back to the checkpoint.
+    pub fn restore_checkpoint(&mut self, message: rtveli_core::model::MessageId, agent: AgentId, commit: String) {
+        if self.confirm_restore != Some(message) {
+            self.confirm_restore = Some(message);
+            return;
+        }
+        self.confirm_restore = None;
+        if let Err(e) = self.core.execute(Command::RestoreCheckpoint { agent, commit }) {
+            self.error = Some(e.to_string());
+        }
+    }
+
     pub fn cancel_branch_action(&mut self) {
         if let Some(view) = &mut self.changes {
             view.confirm = None;

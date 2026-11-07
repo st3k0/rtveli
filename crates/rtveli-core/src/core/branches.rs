@@ -134,6 +134,70 @@ impl Core {
         Ok(())
     }
 
+    /// After a turn: save what it changed as a commit on the agent's branch, and say so in the
+    /// channel with a way back to it.
+    pub(super) fn checkpoint(&mut self, key: super::turns::SessionKey) {
+        let Some((branch, _)) = self.branches.get(&key.agent) else { return };
+        let tree = branch.worktree.clone();
+        let task = self.live.get(&key).and_then(|l| l.task.clone()).unwrap_or_else(|| "a turn".into());
+        let before = match git::head_of(&tree) {
+            Ok(head) => head,
+            Err(e) => return tracing::warn!(agent = %key.agent, "no checkpoint: {e}"),
+        };
+        match git::commit_all(&tree, &format!("checkpoint: {task}")) {
+            Ok(true) => {}
+            Ok(false) => return,
+            Err(e) => return tracing::warn!(agent = %key.agent, "no checkpoint: {e}"),
+        }
+        let (Ok(commit), Ok(stat)) = (git::head_of(&tree), changes_since(&tree, &before)) else { return };
+        let body = MessageBody::Checkpoint {
+            commit,
+            files: stat.files,
+            insertions: stat.insertions,
+            deletions: stat.deletions,
+        };
+        let author = Author::Agent(self.agent_ref(key.agent));
+        if let Some(conversation) = self.conversations.get_mut(&key.channel)
+            && let Err(e) = conversation.push(&self.store, author, body)
+        {
+            tracing::error!("could not store a checkpoint: {e}");
+        }
+    }
+
+    /// Take the agent's branch back to a checkpoint on it.
+    pub(super) fn restore_checkpoint(&mut self, agent: AgentId, commit: &str) -> Result<(), CoreError> {
+        let branch = self.idle_branch(agent)?;
+        if !(Repo { root: branch.repo.clone() }).contains(&branch.name, commit) {
+            return Err(GitError::Failed {
+                command: "reset".into(),
+                message: format!("that checkpoint isn't on {} any more", branch.name),
+            }
+            .into());
+        }
+        git::reset_to(&branch.worktree, commit)?;
+        let name = self.agent_name(agent);
+        self.keep_branch(branch);
+        let short: String = commit.chars().take(7).collect();
+        self.say(agent, format!("Took {name}'s branch back to checkpoint {short}."));
+        Ok(())
+    }
+
+    /// Hand the agent's changes over for review: commit what's uncommitted, so the branch has it
+    /// all, and say where to find it.
+    pub(super) fn review_note(&mut self, agent: AgentId) -> Option<(String, String)> {
+        let (branch, _) = self.branches.get(&agent)?;
+        let (name, base, tree) = (branch.name.clone(), branch.base_branch.clone(), branch.worktree.clone());
+        if let Err(e) = git::commit_all(&tree, "checkpoint: before review") {
+            tracing::warn!(agent = %agent, "could not commit before review: {e}");
+        }
+        self.refresh_branch(agent);
+        let note = format!(
+            "\n\nThe changes to review are on the branch `{name}`, forked from `{base}`. See them with \
+             `git diff {base}...{name}` (or `git log -p {base}..{name}`). Read them there; don't commit to that branch."
+        );
+        Some((name, note))
+    }
+
     fn branch_or_err(&self, agent: AgentId) -> Result<&Branch, CoreError> {
         self.branch(agent).ok_or_else(|| CoreError::NoBranch { name: self.agent_name(agent) })
     }

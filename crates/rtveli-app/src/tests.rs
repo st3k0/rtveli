@@ -68,7 +68,7 @@ fn every_scene_lays_out_its_parts() {
     );
     assert_on_screen(
         &preview(scenes::permission),
-        &["permission-1", "perm-1-allow", "perm-1-always", "perm-1-reject", "stop", "stop-all"],
+        &["permission-1", "perm-1-allow", "perm-1-always", "perm-1-reject", "perm-1-rule", "stop", "stop-all"],
     );
     assert_on_screen(&preview(scenes::team), &["channel-3", "members", "edit-channel", "steps-toggle-2", "diff-2-0"]);
     assert_on_screen(
@@ -142,6 +142,30 @@ fn answering_a_permission_clears_the_card_and_notes_the_answer() {
     assert!(rt.find("permission-1").is_none());
     let last = rt.state.core.messages(channel).last().map(|m| m.body.clone());
     assert_eq!(last, Some(MessageBody::Notice { text: "Allow once: Run `cargo test`".into() }));
+}
+
+#[test]
+fn always_allow_saves_a_rule_that_settings_lists_and_removes() {
+    let mut rt = preview(scenes::permission);
+    let Some(channel) = rt.state.selected else { panic!("no channel open") };
+    press(&mut rt, "perm-1-rule");
+    assert!(rt.state.core.permissions(channel).is_empty(), "the waiting question is answered");
+    let last = rt.state.core.messages(channel).last().map(|m| m.body.clone());
+    assert_eq!(last, Some(MessageBody::Notice { text: "Allowed by your rule: Run `cargo test`".into() }));
+    let rule = rt.state.core.rules()[0].clone();
+    assert_eq!((rule.agent, rule.pattern.as_str(), rule.allow), (Some(AgentId(1)), "Run `cargo test`", true));
+
+    press(&mut rt, "rail-settings");
+    assert_on_screen(&rt, &[&format!("rule-{}", rule.id.0), "rule-pattern", "rule-allow"]);
+    press(&mut rt, "rule-allow");
+    assert!(rt.state.rule_form.error.as_deref().is_some_and(|e| e.starts_with("Write what the rule answers")));
+    set(&mut rt, |app| app.rule_form.pattern = TextEdit::new("Run `rm*"));
+    press(&mut rt, "rule-refuse");
+    assert_eq!(rt.state.rule_form.error, None);
+    assert_eq!(rt.state.core.rules().len(), 2);
+    press(&mut rt, &format!("rule-remove-{}", rule.id.0));
+    let left: Vec<_> = rt.state.core.rules().iter().map(|r| (r.agent, r.allow)).collect();
+    assert_eq!(left, [(None, false)]);
 }
 
 #[test]

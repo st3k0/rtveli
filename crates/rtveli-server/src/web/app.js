@@ -537,8 +537,34 @@ function renderSettings(data) {
       el("div", { class: "grow" }, el("strong", {}, location.host), el("div", { class: "note" }, `You're ${data.me.name}, ${data.me.role === "owner" ? "an owner" : "a member"}. Agents run on this server's plans.`))))),
     section("People", card(...people, isOwner() ? el("div", { class: "settings-row" }, el("button", { onclick: invite }, "Invite a teammate")) : null)),
     section("Providers", card(...providers)),
+    section("Permission rules", card(...rules(data))),
     section("About", card(el("div", { class: "note" }, "Rtveli, served by rtveli-server."))),
   );
+}
+
+// Standing answers to agents' questions; owners add rules for every agent and remove any.
+function rules(data) {
+  const rows = (data.rules || []).map((r) => {
+    const agent = r.agent == null ? null : agentOf(r.agent);
+    return el("div", { class: "settings-row" },
+      agent ? agentFace(agent.id, 22) : el("span", { class: "tile everyone" }),
+      el("strong", {}, agent ? agent.name : "Every agent"),
+      el("span", { class: r.allow ? "verdict yes" : "verdict no" }, r.allow ? "Allow" : "Refuse"),
+      el("code", { class: "grow pattern" }, r.pattern),
+      isOwner() ? el("button", { class: "ghost", onclick: () => run({ command: "remove_permission_rule", rule: r.id }) }, "Remove") : null);
+  });
+  const out = [el("div", { class: "settings-row note" }, "Rtveli answers questions these match without asking. A * matches anything: Run `cargo test*.")];
+  out.push(...(rows.length ? rows : [el("div", { class: "settings-row note" }, "No rules yet. Press “Always allow” when an agent asks, or add one here.")]));
+  if (isOwner()) {
+    const input = el("input", { id: "rule-pattern", placeholder: "Run `cargo test*", class: "grow" });
+    const add = async (allow) => {
+      if (await run({ command: "add_permission_rule", agent: null, pattern: input.value, allow })) input.value = "";
+    };
+    out.push(el("div", { class: "settings-row" }, input,
+      el("button", { class: "primary", onclick: () => add(true) }, "Allow"),
+      el("button", { class: "ghost", onclick: () => add(false) }, "Refuse")));
+  }
+  return out;
 }
 
 $("search").addEventListener("input", () => state.data && renderSidebar(state.data));
@@ -592,7 +618,11 @@ function renderChannel(data, view) {
       el("div", { class: "actions" }, p.request.options.map((option, i) => el("button", {
         class: i === 0 && option.kind.startsWith("allow") ? "primary" : null,
         onclick: () => run({ command: "answer_permission", channel: channel.id, agent: p.agent, option_id: option.id }),
-      }, option.name)))))));
+      }, option.name)), isOwner() ? el("button", {
+        class: "ghost",
+        title: "Saves a rule: Rtveli says yes to this for it from now on, in every session.",
+        onclick: () => run({ command: "add_permission_rule", agent: p.agent, pattern: p.request.title, allow: true }),
+      }, `Always allow for ${agentName(p.agent)}`) : null)))));
   $("stop").hidden = busyIn(channel).length === 0;
 }
 
@@ -648,8 +678,24 @@ function entry(m, channel) {
     case "user": return el("div", { class: "bubble", style: "align-self:flex-start" }, body.text);
     case "thought": return el("div", { class: "thought" }, body.text);
     case "error": return el("div", { class: "oops" }, body.text);
+    case "checkpoint": return checkpoint(m);
     default: return el("div", { class: "note" }, body.text || "");
   }
+}
+
+// A commit Rtveli made of an isolated agent's work after a turn; owners can take the branch back.
+function checkpoint(m) {
+  const c = m.body;
+  const short = c.commit.slice(0, 7);
+  const restore = () => dialog("Restore to here?", [el("p", {}, `${m.author.name}'s branch goes back to checkpoint ${short}. What it did after that is lost.`)], "Restore", async () => {
+    await api("/api/command", { method: "POST", body: JSON.stringify({ command: "restore_checkpoint", agent: m.author.id, commit: c.commit }) });
+    refresh();
+    return true;
+  });
+  return el("div", { class: "checkpoint" }, el("span", { class: "dot" }), el("span", {}, "Checkpoint ", el("code", {}, short)),
+    el("span", { class: "note" }, `${c.files} ${c.files === 1 ? "file" : "files"}`),
+    el("span", { class: "plus" }, `+${c.insertions}`), el("span", { class: "minus" }, `−${c.deletions}`),
+    isOwner() && m.author.kind === "agent" ? el("button", { class: "ghost", onclick: restore }, "Restore to here") : null);
 }
 
 const STATUS = { pending: "pending", in_progress: "running", completed: "done", failed: "failed" };
@@ -690,7 +736,8 @@ function event(m) {
     case "handoff":
       return el("div", { class: "event" },
         el("div", { class: "event-line" }, m.author.kind === "agent" ? agentFace(m.author.id, 16) : null,
-          `${by} handed a task to ${body.to.name}`, agentFace(body.to.id, 16), el("span", { class: "time" }, clock(m.at))),
+          `${by} handed a task to ${body.to.name}`, agentFace(body.to.id, 16),
+          body.branch ? el("span", {}, "with ", el("code", {}, body.branch)) : null, el("span", { class: "time" }, clock(m.at))),
         el("div", { class: "quote" }, markdown(body.task)));
     case "workflow_step":
       return el("div", { class: "event" },

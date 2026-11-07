@@ -67,6 +67,21 @@ pub(crate) enum Work {
 }
 
 impl Work {
+    /// What the work asks, in one line: a checkpoint commit's message.
+    pub(super) fn summary(&self) -> String {
+        let text = match self {
+            Work::Message { text, .. } | Work::Workflow { text, .. } => text.as_str(),
+            Work::Handoff { task, .. } => task.as_str(),
+            Work::Resume { reason, .. } => reason.as_str(),
+        };
+        let line = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("a turn");
+        let mut short: String = line.chars().take(72).collect();
+        if line.chars().count() > 72 {
+            short.push('…');
+        }
+        short
+    }
+
     /// The message that asked for this work, which the prompt shows as its trigger.
     fn message(&self) -> Option<MessageId> {
         match self {
@@ -122,6 +137,8 @@ pub(crate) struct Live {
     pub(super) run: Option<RunId>,
     /// How the last turn ended.
     last_stop: Option<String>,
+    /// What the running turn was asked, in one line.
+    pub(super) task: Option<String>,
 }
 
 impl Live {
@@ -139,6 +156,7 @@ impl Live {
             limit: None,
             run: None,
             last_stop: None,
+            task: None,
         }
     }
 
@@ -157,7 +175,7 @@ impl Live {
 
     /// Queue a command for the agent; false once its program has stopped. A preview session
     /// (no program) takes every command and does nothing with it.
-    fn send(&self, command: SessionCommand) -> bool {
+    pub(super) fn send(&self, command: SessionCommand) -> bool {
         self.session.as_ref().is_none_or(|s| s.send(command))
     }
 }
@@ -256,6 +274,7 @@ impl Core {
         live.working = true;
         live.depth = work.depth();
         live.run = work.run();
+        live.task = Some(work.summary());
         live.seen = seen;
         Ok(())
     }
@@ -409,6 +428,7 @@ impl Core {
     /// A turn ended: fall back if it hit the plan's limit; else move its workflow run on, if it
     /// was a step, and start the next waiting turn.
     fn after_turn(&mut self, key: SessionKey) {
+        self.checkpoint(key);
         self.refresh_branch(key.agent);
         let Some(live) = self.live.get_mut(&key) else { return };
         let (limit, run, stop) = (live.limit.take(), live.run.take(), live.last_stop.take());
@@ -458,6 +478,10 @@ impl Core {
     fn apply(&mut self, key: SessionKey, event: SessionEvent) -> Result<(), StoreError> {
         let agent = self.agent_ref(key.agent);
         let team_tools = self.team.is_some();
+        let ruling = match &event {
+            SessionEvent::PermissionRequest(request) => self.ruling(key.agent, request),
+            _ => None,
+        };
         let kind = self.agent(key.agent).map(|a| self.provider_of(a).kind());
         let (Some(live), Some(conversation)) = (self.live.get_mut(&key), self.conversations.get_mut(&key.channel))
         else {
@@ -489,12 +513,20 @@ impl Core {
                     .find(|o| o.kind == PermissionKind::AllowOnce)
                     .or_else(|| request.options.iter().find(|o| o.kind.allows()))
                     .map(|o| o.id.clone());
-                match allow {
-                    Some(option_id) if ours => {
+                match (allow, ruling) {
+                    (Some(option_id), _) if ours => {
                         live.send(SessionCommand::Permission {
                             request_id: request.request_id,
                             option_id: Some(option_id),
                         });
+                    }
+                    // The user answered this kind of question for good.
+                    (_, Some(ruling)) => {
+                        live.send(SessionCommand::Permission {
+                            request_id: request.request_id,
+                            option_id: Some(ruling.option_id),
+                        });
+                        conversation.push(store, by_agent(), MessageBody::Notice { text: ruling.note })?;
                     }
                     _ => live.permission = Some(request),
                 }

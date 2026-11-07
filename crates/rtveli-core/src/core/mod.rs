@@ -5,6 +5,7 @@ mod branches;
 mod models;
 mod people;
 mod providers;
+mod rules;
 mod team;
 mod turns;
 mod workflows;
@@ -51,6 +52,8 @@ pub struct Core {
     worktrees: PathBuf,
     /// Isolated agents' branches, with what each has changed as of its last turn.
     branches: HashMap<AgentId, (rtveli_model::Branch, crate::git::DiffStat)>,
+    /// Standing answers to permission questions, oldest first.
+    rules: Vec<rtveli_model::PermissionRule>,
     /// Sessions asking a provider for its models ([`Core::load_models`]).
     probes: HashMap<ProviderKind, rtveli_agents::Session>,
     workflows: Vec<Workflow>,
@@ -101,6 +104,7 @@ impl Core {
         let mut core = Core {
             worktrees,
             branches: HashMap::new(),
+            rules: store.rules()?,
             agents: store.agents()?,
             store,
             channels: Vec::new(),
@@ -309,7 +313,10 @@ impl Core {
             Command::LoadModels { provider } => self.load_models(provider),
             Command::MergeBranch { agent } => self.merge_branch(agent).map(done),
             Command::DiscardBranch { agent } => self.discard_branch(agent).map(done),
+            Command::RestoreCheckpoint { agent, commit } => self.restore_checkpoint(agent, &commit).map(done),
             Command::OpenPullRequest { agent } => self.open_pull_request(agent).map(done),
+            Command::AddPermissionRule { agent, pattern, allow } => self.add_rule(agent, &pattern, allow).map(done),
+            Command::RemovePermissionRule { rule } => self.remove_rule(rule).map(done),
         }
     }
 

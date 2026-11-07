@@ -178,7 +178,7 @@ pub(crate) fn history_line(message: &Message, reader: &Agent) -> Option<String> 
     let line = match &message.body {
         MessageBody::User { text } | MessageBody::Agent { text } => format!("{who}: {}", clip(text)),
         MessageBody::Tool(call) => format!("[{who} used a tool: {} ({})]", call.title, call.status.label()),
-        MessageBody::Handoff { to, task } => format!("[{who} handed a task to {}: {}]", to.name, clip(task)),
+        MessageBody::Handoff { to, task, .. } => format!("[{who} handed a task to {}: {}]", to.name, clip(task)),
         MessageBody::WorkflowStep { workflow, to, text, .. } => {
             format!("[The workflow \u{201c}{workflow}\u{201d} asked {}: {}]", to.name, clip(text))
         }
@@ -190,7 +190,10 @@ pub(crate) fn history_line(message: &Message, reader: &Agent) -> Option<String> 
             };
             format!("[The workflow \u{201c}{workflow}\u{201d} asked the user: {} ({answer})]", clip(text))
         }
-        MessageBody::Thought { .. } | MessageBody::Notice { .. } | MessageBody::Error { .. } => return None,
+        MessageBody::Thought { .. }
+        | MessageBody::Notice { .. }
+        | MessageBody::Error { .. }
+        | MessageBody::Checkpoint { .. } => return None,
     };
     Some(line)
 }
@@ -339,6 +342,7 @@ mod tests {
                 MessageBody::Handoff {
                     to: AgentRef { id: AgentId(3), name: "Grace".into() },
                     task: "Update the docs".into(),
+                    branch: None,
                 },
             ),
         ];

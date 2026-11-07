@@ -206,12 +206,69 @@ fn entry(app: &App, channel: &Channel, message: &Message, k: &Kit) -> El {
             .radius(k.radius.md)
             .fill(k.c.danger.bg)
             .selectable(true),
+        MessageBody::Checkpoint { commit, files, insertions, deletions } => {
+            checkpoint(app, message, commit, (*files, *insertions, *deletions), k).key(key)
+        }
         // Grouped elsewhere; drawn alone if they turn up here.
         MessageBody::Tool(_) => steps_view(app, &[message], k),
         MessageBody::Handoff { .. } | MessageBody::WorkflowStep { .. } | MessageBody::Approval { .. } => {
             event(app, message, k)
         }
     }
+}
+
+/// A turn's changes saved on the agent's branch, with a way back to them. Restoring asks first:
+/// what came after goes.
+fn checkpoint(app: &App, message: &Message, commit: &str, (files, plus, minus): (u32, u32, u32), k: &Kit) -> El {
+    let short: String = commit.chars().take(7).collect();
+    let noun = if files == 1 { "file" } else { "files" };
+    let mut line = row()
+        .w_full()
+        .min_h(28.0)
+        .px(10.0)
+        .gap(8.0)
+        .center_y()
+        .radius(k.radius.md)
+        .fill(k.c.surface_weak)
+        .child(rune::icon(&rune_kit::glyphs::CHECK_SMALL, 14.0).color(k.c.success.fg))
+        .child(text(format!("Checkpoint {short}")).font(k.ty.small_medium).color(k.c.text_muted))
+        .child(text(format!("{files} {noun}")).font(k.ty.small).color(k.c.text_faint))
+        .child(text(format!("+{plus}")).font(k.ty.small).color(k.c.success.fg))
+        .child(text(format!("\u{2212}{minus}")).font(k.ty.small).color(k.c.danger.fg))
+        .child(spacer());
+    let Some(agent) = message.author.agent() else { return line };
+    if !app.core.place().can_manage() || app.core.branch_of(agent).is_none() {
+        return line;
+    }
+    let id = message.id;
+    let commit = commit.to_string();
+    if app.confirm_restore == Some(id) {
+        line = line
+            .child(text("Later changes on this branch go.").font(k.ty.small).color(k.c.warning.fg))
+            .child(
+                Button::new("Cancel")
+                    .variant(ButtonVariant::GhostMuted)
+                    .on_press(|s: &mut App| s.confirm_restore = None)
+                    .build(k)
+                    .key(format!("restore-cancel-{}", id.0)),
+            )
+            .child(
+                Button::new("Restore")
+                    .variant(ButtonVariant::Danger)
+                    .on_press(move |s: &mut App| s.restore_checkpoint(id, agent, commit.clone()))
+                    .build(k)
+                    .key(format!("restore-yes-{}", id.0)),
+            );
+    } else {
+        line = line.child(
+            Button::new("Restore to here")
+                .variant(ButtonVariant::GhostMuted)
+                .on_press(move |s: &mut App| s.restore_checkpoint(id, agent, commit.clone()))
+                .build(k)
+                .key(format!("restore-{}", id.0)),
+        );
+    }
+    line
 }
 
 /// Whether a group of steps shows each step: while any runs, unless the person said otherwise.
@@ -316,7 +373,7 @@ fn event(app: &App, message: &Message, k: &Kit) -> El {
         Author::System => "Rtveli".into(),
     };
     match &message.body {
-        MessageBody::Handoff { to, task } => col()
+        MessageBody::Handoff { to, task, branch } => col()
             .key(key)
             .w_full()
             .gap(8.0)
@@ -331,6 +388,11 @@ fn event(app: &App, message: &Message, k: &Kit) -> El {
                             .color(k.c.text_muted),
                     )
                     .child(avatar::agent(app, to.id, 16.0))
+                    .children(
+                        branch
+                            .as_ref()
+                            .map(|branch| text(format!("with {branch}")).font(k.ty.mono).color(k.c.text_faint)),
+                    )
                     .child(text(time::clock(message.at)).font(k.ty.text_xsmall).color(k.c.text_faint)),
             ))
             .child(quote(Markdown::new(task.clone()).selectable(true).build(k), k)),
@@ -470,7 +532,12 @@ mod tests {
             message(2, ada.clone(), tool(), now + 1),
             message(3, ada.clone(), tool(), now + 2),
             message(4, ada.clone(), say("Fixed."), now + 3),
-            message(5, ada.clone(), MessageBody::Handoff { to: linus.clone(), task: "Review".into() }, now + 4),
+            message(
+                5,
+                ada.clone(),
+                MessageBody::Handoff { to: linus.clone(), task: "Review".into(), branch: None },
+                now + 4,
+            ),
             message(6, Author::Agent(linus), say("On it."), now + 5),
             message(7, ada.clone(), say("Later."), now + 5 + TURN_GAP_MS),
         ];

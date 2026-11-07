@@ -90,6 +90,21 @@ fn an_isolated_agents_branch_is_kept_and_goes_with_it() {
 }
 
 #[test]
+fn permission_rules_are_kept_replaced_and_go_with_their_agent() {
+    let mut store = Store::open_in_memory().unwrap();
+    let ada = store.create_agent(&spec("Ada")).unwrap();
+    store.add_rule(Some(ada.id), "Run `cargo test*", true).unwrap();
+    let everyone = store.add_rule(None, "Run `rm*", false).unwrap();
+    store.add_rule(Some(ada.id), "Run `cargo test*", false).unwrap();
+    let rules = store.rules().unwrap();
+    assert_eq!(rules.len(), 2, "the same agent and pattern replace the old rule");
+    assert!(rules.iter().any(|r| r.agent == Some(ada.id) && !r.allow));
+    store.remove_rule(everyone.id).unwrap();
+    store.delete_agent(ada.id).unwrap();
+    assert!(store.rules().unwrap().is_empty(), "an agent's rules go with it");
+}
+
+#[test]
 fn agent_names_are_unique_ignoring_case() {
     let mut store = Store::open_in_memory().unwrap();
     let ada = store.create_agent(&spec("Ada")).unwrap();

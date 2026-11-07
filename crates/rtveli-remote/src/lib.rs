@@ -258,6 +258,10 @@ impl Workspace for Remote {
         self.http.get(&format!("/api/agents/{}/changes", agent.0)).map_err(|e| CoreError::Remote(e.to_string()))
     }
 
+    fn rules(&self) -> &[rtveli_core::model::PermissionRule] {
+        &self.state.snapshot.rules
+    }
+
     fn branch_of(&self, agent: AgentId) -> Option<rtveli_core::BranchState> {
         self.state.snapshot.agents.iter().find(|a| a.agent.id == agent)?.branch.clone()
     }

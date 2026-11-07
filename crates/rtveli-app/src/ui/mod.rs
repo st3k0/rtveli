@@ -14,6 +14,7 @@ pub mod logos;
 mod message;
 mod model_picker;
 mod rail;
+mod rules;
 mod settings;
 mod sidebar;
 pub mod time;

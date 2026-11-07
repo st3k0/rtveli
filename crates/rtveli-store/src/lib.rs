@@ -9,6 +9,7 @@ mod channels;
 mod messages;
 mod migrations;
 mod people;
+mod rules;
 mod workflows;
 
 use std::path::Path;

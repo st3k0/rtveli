@@ -143,6 +143,16 @@ const MIGRATIONS: &[&str] = &[
         created_at   INTEGER NOT NULL
     ) STRICT;
     "#,
+    // 8: standing answers to agents' permission questions.
+    r#"
+    CREATE TABLE permission_rules (
+        id          INTEGER PRIMARY KEY,
+        agent_id    INTEGER REFERENCES agents(id) ON DELETE CASCADE,   -- NULL: every agent
+        pattern     TEXT    NOT NULL,
+        allow       INTEGER NOT NULL,
+        created_at  INTEGER NOT NULL
+    ) STRICT;
+    "#,
 ];
 
 /// The schema version this build writes.

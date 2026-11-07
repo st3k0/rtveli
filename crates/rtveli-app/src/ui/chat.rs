@@ -275,6 +275,17 @@ fn permission(app: &App, agent: &Agent, request: &PermissionRequest, k: &Kit) ->
                 .key(format!("perm-{}-{}", id.0, option.id)),
         );
     }
+    if app.core.place().can_manage() {
+        let title = request.title.clone();
+        buttons = buttons.child(
+            Button::new(format!("Always allow for {}", agent.name()))
+                .variant(ButtonVariant::GhostMuted)
+                .help("Saves a rule: Rtveli says yes to this for it from now on, in every session.")
+                .on_press(move |s: &mut App| s.always_allow(id, title.clone()))
+                .build(k)
+                .key(format!("perm-{}-rule", id.0)),
+        );
+    }
     row()
         .key(format!("permission-{}", id.0))
         .w_full()

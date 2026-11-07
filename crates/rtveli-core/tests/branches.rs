@@ -7,8 +7,8 @@ use std::process::Command as Process;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use rtveli_agents::test_support::fake_agent;
-use rtveli_core::model::{AgentId, AgentSpec, MessageBody, Provider};
+use rtveli_agents::test_support::{fake_agent, rtveli_mcp};
+use rtveli_core::model::{AgentId, AgentSpec, ChannelSpec, MessageBody, Provider};
 use rtveli_core::{Command, Core, Outcome};
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -207,4 +207,83 @@ fn merging_waits_for_a_clean_checkout_on_the_base_branch() {
     git(&root, &["checkout", "-q", "main"]);
     core.execute(Command::MergeBranch { agent: ada }).unwrap();
     assert_eq!(std::fs::read_to_string(root.join("notes.txt")).unwrap(), "hello\n");
+}
+
+fn checkpoints(core: &Core, agent: AgentId) -> Vec<(String, u32)> {
+    let channel = core.direct_channel(agent).unwrap();
+    core.messages(channel)
+        .iter()
+        .filter_map(|m| match &m.body {
+            MessageBody::Checkpoint { commit, files, .. } => Some((commit.clone(), *files)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn each_turn_leaves_a_checkpoint_that_the_branch_can_go_back_to() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = repo(dir.path());
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = agent(&mut core, "Ada", &root, true);
+    say(&mut core, ada, "write a.txt one");
+    settle(&mut core);
+    say(&mut core, ada, "write b.txt two\nwrite app.txt changed");
+    settle(&mut core);
+    say(&mut core, ada, "just talking");
+    settle(&mut core);
+
+    let points = checkpoints(&core, ada);
+    assert_eq!(points.iter().map(|p| p.1).collect::<Vec<_>>(), [1, 2], "a turn that changed nothing leaves none");
+    let tree = core.branch(ada).unwrap().worktree.clone();
+    assert_eq!(git(&tree, &["log", "-1", "--format=%s"]), "checkpoint: write b.txt two");
+
+    core.execute(Command::RestoreCheckpoint { agent: ada, commit: points[0].0.clone() }).unwrap();
+    assert!(tree.join("a.txt").exists() && !tree.join("b.txt").exists());
+    assert_eq!(std::fs::read_to_string(tree.join("app.txt")).unwrap(), "one\n");
+    assert_eq!(core.branch_changes(ada).unwrap().files, 1);
+    let channel = core.direct_channel(ada).unwrap();
+    let short: String = points[0].0.chars().take(7).collect();
+    let said = core.messages(channel).last().map(|m| m.body.clone());
+    assert_eq!(said, Some(MessageBody::Notice { text: format!("Took Ada's branch back to checkpoint {short}.") }));
+
+    // What came after is gone from the branch, so it can't be restored.
+    let error = core.execute(Command::RestoreCheckpoint { agent: ada, commit: points[1].0.clone() }).unwrap_err();
+    assert!(error.to_string().contains("isn't on rtveli/ada any more"), "{error}");
+    assert_eq!(std::fs::read_to_string(root.join("app.txt")).unwrap(), "one\n", "your checkout is untouched");
+}
+
+#[test]
+fn a_review_handoff_names_the_branch_to_review() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = repo(dir.path());
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    core.enable_team_tools(rtveli_mcp(), vec![]).unwrap();
+    let ada = agent(&mut core, "Ada", &root, true);
+    let linus = agent(&mut core, "Linus", &root, false);
+    say(&mut core, ada, "write fix.txt done");
+    settle(&mut core);
+    let spec = ChannelSpec { name: "launch".into(), members: vec![ada, linus], ..ChannelSpec::default() };
+    let launch = match core.execute(Command::CreateChannel { spec }).unwrap() {
+        Outcome::ChannelCreated(id) => id,
+        other => panic!("{other:?}"),
+    };
+    let call = serde_json::json!({ "to": "Linus", "task": "Review my fix", "review": true });
+    core.execute(Command::Send { channel: launch, text: format!("@Ada hand it over\nmcp handoff {call}") }).unwrap();
+    settle(&mut core);
+
+    let handoff = core.messages(launch).iter().find_map(|m| match &m.body {
+        MessageBody::Handoff { task, branch, .. } => Some((task.clone(), branch.clone())),
+        _ => None,
+    });
+    let (task, branch) = handoff.expect("a handoff");
+    assert_eq!(branch.as_deref(), Some("rtveli/ada"));
+    assert!(task.starts_with("Review my fix") && task.contains("git diff main...rtveli/ada"), "{task}");
+    let linus_heard = core
+        .messages(launch)
+        .iter()
+        .filter(|m| m.author.agent() == Some(linus))
+        .filter_map(|m| if let MessageBody::Agent { text } = &m.body { Some(text.clone()) } else { None })
+        .collect::<String>();
+    assert!(linus_heard.contains("git diff main...rtveli/ada"), "{linus_heard}");
 }

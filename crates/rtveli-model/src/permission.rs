@@ -51,9 +51,67 @@ impl PermissionKind {
     }
 }
 
+/// A standing answer to an agent's permission question: allow or refuse requests whose title
+/// matches `pattern`, for one agent or (`agent: None`) every agent. `*` in the pattern matches
+/// anything: "Run `cargo test*".
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PermissionRule {
+    pub id: RuleId,
+    pub agent: Option<crate::AgentId>,
+    pub pattern: String,
+    pub allow: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct RuleId(pub i64);
+
+impl PermissionRule {
+    /// The longest pattern a rule may have.
+    pub const MAX_PATTERN: usize = 300;
+
+    /// Whether the rule answers a request titled `title`.
+    pub fn matches(&self, title: &str) -> bool {
+        glob(&self.pattern, title)
+    }
+}
+
+/// `*` matches any run of characters; everything else matches itself.
+fn glob(pattern: &str, text: &str) -> bool {
+    let parts: Vec<&str> = pattern.split('*').collect();
+    if parts.len() == 1 {
+        return pattern == text;
+    }
+    let (first, last) = (parts[0], parts[parts.len() - 1]);
+    if !text.starts_with(first) || !text[first.len()..].ends_with(last) {
+        return false;
+    }
+    let mut rest = &text[first.len()..text.len() - last.len()];
+    for part in &parts[1..parts.len() - 1] {
+        match rest.find(part) {
+            Some(at) => rest = &rest[at + part.len()..],
+            None => return false,
+        }
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rules_match_titles_with_stars() {
+        let rule = |pattern: &str| PermissionRule { id: RuleId(1), agent: None, pattern: pattern.into(), allow: true };
+        assert!(rule("Run `cargo test`").matches("Run `cargo test`"));
+        assert!(!rule("Run `cargo test`").matches("Run `cargo test sign_in`"));
+        assert!(rule("Run `cargo test*").matches("Run `cargo test sign_in`"));
+        assert!(rule("Run `*`").matches("Run `ls -la`"));
+        assert!(rule("Edit *.md").matches("Edit docs/guide.md"));
+        assert!(!rule("Edit *.md").matches("Edit main.rs"));
+        assert!(rule("*").matches("anything"));
+        assert!(!rule("Run `rm*").matches("Run `cargo test`"));
+    }
 
     #[test]
     fn unknown_kinds_do_not_allow() {

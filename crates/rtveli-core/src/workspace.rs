@@ -94,6 +94,11 @@ pub trait Workspace {
         None
     }
 
+    /// Standing answers to permission questions, oldest first.
+    fn rules(&self) -> &[rtveli_model::PermissionRule] {
+        &[]
+    }
+
     /// What an isolated agent's branch changed since it forked, file by file. On a server this
     /// asks it, and waits.
     fn changes(&mut self, agent: AgentId) -> Result<Vec<rtveli_model::FileEdit>, CoreError>;
@@ -235,6 +240,9 @@ impl Workspace for Core {
     fn changes(&mut self, agent: AgentId) -> Result<Vec<rtveli_model::FileEdit>, CoreError> {
         Core::changes(self, agent)
     }
+    fn rules(&self) -> &[rtveli_model::PermissionRule] {
+        Core::rules(self)
+    }
     fn branch_of(&self, agent: AgentId) -> Option<BranchState> {
         let branch = Core::branch(self, agent)?;
         Some(BranchState {
@@ -287,6 +295,9 @@ pub struct Snapshot {
     /// Providers being asked for their models.
     #[serde(default)]
     pub loading_models: Vec<ProviderKind>,
+    /// Standing answers to permission questions.
+    #[serde(default)]
+    pub rules: Vec<rtveli_model::PermissionRule>,
     /// Where new agents' folders go by default, on the server.
     pub agents_folder: PathBuf,
     /// Whether anything runs or waits anywhere.
@@ -475,6 +486,7 @@ impl Core {
             workflows,
             models,
             loading_models: ProviderKind::ALL.into_iter().filter(|&k| Core::loading_models(self, k)).collect(),
+            rules: Core::rules(self).to_vec(),
             agents_folder: paths::agents_folder(),
             busy: Core::any_busy(self),
         }

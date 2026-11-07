@@ -19,7 +19,9 @@ pub fn definitions() -> Value {
                 "type": "object",
                 "properties": {
                     "to": { "type": "string", "description": "The agent's name, as list_members shows it." },
-                    "task": { "type": "string", "description": "What they should do." }
+                    "task": { "type": "string", "description": "What they should do." },
+                    "review": { "type": "boolean", "description": "Set it when you hand over your changes for \
+                        review: they are told the branch your work is on." }
                 },
                 "required": ["to", "task"]
             }

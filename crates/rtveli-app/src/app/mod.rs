@@ -17,11 +17,13 @@ use crate::ui::diff::DiffLines;
 mod agent;
 mod changes;
 mod places;
+mod rules;
 mod workflow;
 
 pub use agent::{AgentEditor, Picker, ProviderFields, TEMPLATES, Which, hint, short_label};
 pub use changes::{BranchAction, ChangesView};
 pub use places::{MCP_FLAG, Places};
+pub use rules::RuleForm;
 pub use workflow::{StepKind, WorkflowEditor};
 
 /// What the main pane shows.
@@ -62,11 +64,14 @@ pub struct App {
     pub selected: Option<ChannelId>,
     pub pane: Pane,
     pub section: Section,
+    /// The checkpoint whose Restore was pressed once, waiting for the second press.
+    pub confirm_restore: Option<MessageId>,
     /// The Changes pane's agent and what it shows.
     pub changes: Option<ChangesView>,
     pub agent_editor: AgentEditor,
     pub channel_editor: ChannelEditor,
     pub workflow_editor: WorkflowEditor,
+    pub rule_form: RuleForm,
     pub composer: TextEdit,
     /// The sidebar's search: it lists only what matches.
     pub search: TextEdit,
@@ -114,9 +119,11 @@ impl App {
             pane: Pane::Chat,
             section: Section::default(),
             changes: None,
+            confirm_restore: None,
             agent_editor: AgentEditor::default(),
             channel_editor: ChannelEditor::default(),
             workflow_editor: WorkflowEditor::default(),
+            rule_form: RuleForm::default(),
             composer: focused(""),
             search: TextEdit::default(),
             toggled: HashSet::new(),

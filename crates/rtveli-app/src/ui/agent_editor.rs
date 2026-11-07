@@ -54,6 +54,17 @@ pub fn view(app: &App, k: &Kit) -> El {
     form = form.child(actions(app, editing.map(|a| a.name()), k));
 
     let mut body = col().w_full().padding(28.0).gap(40.0).items_center().child(form);
+    if let Some(agent) = editing {
+        body = body.child(
+            col()
+                .key("agent-rules")
+                .w_full()
+                .max_w(WIDTH)
+                .gap(10.0)
+                .child(text("Permission rules").font(k.ty.small_medium).color(k.c.text_muted))
+                .child(super::rules::list(app, Some(agent.id), k)),
+        );
+    }
     if editing.is_none() {
         body = body.child(suggestions(k));
     }

@@ -4,13 +4,13 @@
 use rtveli_core::Place;
 use rtveli_core::model::ProviderKind;
 use rune::{El, col, row, text};
-use rune_kit::{Button, ButtonVariant, Kit, Spinner};
+use rune_kit::{Button, ButtonVariant, Kit, Spinner, TextInput};
 
-use super::{avatar, form, logos, sidebar, tidy_path, tone};
+use super::{avatar, form, logos, rules, sidebar, tidy_path, tone};
 use crate::app::{App, hint, short_label};
 
 pub fn view(app: &App, k: &Kit) -> El {
-    let fields = vec![workspace(app, k), providers(app, k), about(app, k)];
+    let fields = vec![workspace(app, k), providers(app, k), permission_rules(app, k), about(app, k)];
     form::page("settings", "Settings", fields, k)
 }
 
@@ -130,6 +130,45 @@ fn providers(app: &App, k: &Kit) -> El {
         }
     }
     section("Providers", body, k)
+}
+
+/// Standing answers to agents' questions, and a form for one that answers every agent.
+fn permission_rules(app: &App, k: &Kit) -> El {
+    let mut body = card(k).child(
+        text("Rtveli answers questions these match without asking you. A * matches anything: Run `cargo test*.")
+            .font(k.ty.small)
+            .color(k.c.text_muted)
+            .wrap()
+            .w_full(),
+    );
+    body = body.child(rules::list(app, None, k));
+    if app.core.place().can_manage() {
+        let field = TextInput::new(&app.rule_form.pattern)
+            .placeholder("Run `cargo test*")
+            .width(None)
+            .on_edit(|s: &mut App| &mut s.rule_form.pattern)
+            .build(k)
+            .key("rule-pattern");
+        body = body.child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .center_y()
+                .child(row().grow(1.0).shrink().child(field))
+                .child(Button::new("Allow").on_press(|s: &mut App| s.add_rule(true)).build(k).key("rule-allow"))
+                .child(
+                    Button::new("Refuse")
+                        .variant(ButtonVariant::GhostMuted)
+                        .on_press(|s: &mut App| s.add_rule(false))
+                        .build(k)
+                        .key("rule-refuse"),
+                ),
+        );
+        if let Some(error) = &app.rule_form.error {
+            body = body.child(form::error("rule-error", error, k));
+        }
+    }
+    section("Permission rules", body, k)
 }
 
 /// Rtveli's version, and where it keeps this computer's workspace.

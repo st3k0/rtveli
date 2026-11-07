@@ -107,6 +107,7 @@ pub fn team(app: &mut App) {
     event(app, ada, launch, tool("t2", "Run `cargo test sign_in`", "execute", ToolStatus::Completed, vec![]));
     event(app, ada, launch, tool("h1", "mcp__rtveli__handoff", "other", ToolStatus::Completed, vec![]));
     let handoff = MessageBody::Handoff {
+        branch: None,
         to: AgentRef { id: linus, name: "Linus".into() },
         task:
             "Review the expiry fix in `src/session.rs` (`>` became `>=`). Run `cargo test` and reply with your verdict."
