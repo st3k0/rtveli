@@ -90,6 +90,23 @@ fn an_isolated_agents_branch_is_kept_and_goes_with_it() {
 }
 
 #[test]
+fn skills_start_with_three_and_names_are_unique() {
+    use rtveli_model::SkillSpec;
+    let store = Store::open_in_memory().unwrap();
+    let names: Vec<String> = store.skills().unwrap().into_iter().map(|s| s.spec.name).collect();
+    assert_eq!(names, ["explain", "fix-tests", "review"]);
+    let spec = SkillSpec { name: "deploy".into(), description: "Ship it".into(), text: "Run make deploy.".into() };
+    let deploy = store.create_skill(&spec).unwrap();
+    let taken = SkillSpec { name: "review".into(), ..spec.clone() };
+    assert_eq!(
+        store.update_skill(deploy.id, &taken).unwrap_err().to_string(),
+        "There is already a skill called /review."
+    );
+    store.delete_skill(deploy.id).unwrap();
+    assert_eq!(store.skills().unwrap().len(), 3);
+}
+
+#[test]
 fn memories_are_kept_forgotten_and_go_with_their_agent() {
     let mut store = Store::open_in_memory().unwrap();
     let ada = store.create_agent(&spec("Ada")).unwrap();

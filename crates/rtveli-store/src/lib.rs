@@ -14,6 +14,7 @@ mod people;
 mod reads;
 mod rules;
 mod search;
+mod skills;
 mod workflows;
 
 use std::path::Path;
@@ -39,6 +40,8 @@ pub enum StoreError {
     NoSuchPerson(rtveli_model::PersonId),
     #[error("No such workflow ({0}).")]
     NoSuchWorkflow(rtveli_model::WorkflowId),
+    #[error(transparent)]
+    Skill(#[from] rtveli_model::SkillError),
     #[error("A direct channel belongs to its agent and changes with it.")]
     DirectChannel,
     #[error("This data was written by a newer Rtveli (schema {found}; this build reads up to {supported}).")]

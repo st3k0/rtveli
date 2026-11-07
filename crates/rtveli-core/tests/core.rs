@@ -509,6 +509,35 @@ fn agents_remember_through_the_tool_and_start_sessions_with_it() {
 }
 
 #[test]
+fn a_message_starting_with_a_skill_gives_agents_its_instructions() {
+    use rtveli_core::model::SkillSpec;
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let channel = dm(&core, ada);
+    send(&mut core, channel, "/review src/session.rs");
+    settle(&mut core);
+    let mine = core.messages(channel).iter().find(|m| m.author.agent().is_none()).unwrap();
+    assert_eq!(mine.body.text(), Some("/review src/session.rs"), "the chat shows what was typed");
+    let heard = replies(&core, channel, ada).join("");
+    assert!(heard.contains("Use the skill /review (Review changes for bugs and risks):"), "{heard}");
+    assert!(heard.contains("It's for: src/session.rs"), "{heard}");
+
+    // Skills are made, changed and deleted; a name that isn't one is just text.
+    let spec = SkillSpec { name: "/Deploy".into(), description: "Ship it".into(), text: "Run make deploy.".into() };
+    core.execute(Command::CreateSkill { spec }).unwrap();
+    let deploy = core.skills().iter().find(|s| s.spec.name == "deploy").unwrap().id;
+    let bad = SkillSpec { name: "ship it".into(), description: String::new(), text: "x".into() };
+    let error = core.execute(Command::UpdateSkill { skill: deploy, spec: bad }).unwrap_err().to_string();
+    assert!(error.starts_with("Name the skill with lowercase letters"), "{error}");
+    core.execute(Command::DeleteSkill { skill: deploy }).unwrap();
+    assert_eq!(core.skills().len(), 3);
+    send(&mut core, channel, "/deploy now");
+    settle(&mut core);
+    assert!(replies(&core, channel, ada).last().is_some_and(|r| !r.contains("Use the skill")));
+}
+
+#[test]
 fn team_tools_refuse_what_they_should() {
     let dir = tempfile::tempdir().unwrap();
     let mut core = with_team_tools();

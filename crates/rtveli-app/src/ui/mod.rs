@@ -19,6 +19,7 @@ mod rail;
 mod rules;
 mod settings;
 mod sidebar;
+mod skills;
 pub mod time;
 mod workflow_editor;
 

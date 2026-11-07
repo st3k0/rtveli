@@ -211,7 +211,7 @@ impl Core {
         for &agent in &targets {
             let key = SessionKey { agent, channel: channel_id };
             let files = self.agent(agent).map(|a| self.file_note(a, text)).unwrap_or_default();
-            let text = format!("{text}{note}{files}");
+            let text = format!("{}{note}{files}", self.with_skill(text));
             self.queue.entry(key).or_default().push_back(Work::Message { id, text, from: from.clone() });
             self.start_next(key);
         }

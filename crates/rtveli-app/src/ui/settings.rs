@@ -13,6 +13,7 @@ pub fn view(app: &App, k: &Kit) -> El {
     let fields = vec![
         workspace(app, k),
         providers(app, k),
+        section("Skills", card(k).child(super::skills::view(app, k)), k),
         section("Team memory", card(k).child(super::memory::view(app, None, k)), k),
         permission_rules(app, k),
         notifications(app, k),

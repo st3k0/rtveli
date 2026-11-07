@@ -73,6 +73,9 @@ cargo run -p rtveli-app
 - **Permission rules.** Press **Always allow for Ada** when Ada asks, and Rtveli says yes to that for
   her from then on. Settings lists the rules, removes them, and adds rules for every agent with `*`
   for anything (``Run `cargo test*``), allowing or refusing.
+- **Skills.** Start a message with `/review src/session.rs` and the agents it goes to follow the
+  skill's instructions, with the rest as what it's for. Typing `/` lists them. Three come with
+  Rtveli (`/review`, `/fix-tests`, `/explain`); write your own in Settings.
 - **Memory.** Agents keep facts for their next sessions with a `remember` tool (how to run the
   tests, your preferences, decisions made), their own or the whole team's, and the chat says what
   they kept. Each session starts with what the agent and the team remember. See, add and forget

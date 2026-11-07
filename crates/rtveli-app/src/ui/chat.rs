@@ -419,6 +419,10 @@ fn suggestions(app: &App, k: &Kit) -> Option<El> {
             Suggestion::File(path) => {
                 (rune::icon(&rune_kit::glyphs::FILE, 14.0).color(k.c.text_muted), path.clone(), "File")
             }
+            Suggestion::Skill(name, about) => {
+                let about = if about.is_empty() { "Skill" } else { about.as_str() };
+                (rune::icon(&rune_kit::glyphs::SPARKLE, 14.0).color(k.c.text_muted), format!("/{name}"), about)
+            }
         };
         let line = row()
             .key(format!("suggest-{i}"))

@@ -276,6 +276,18 @@ repository never touch each other's files or the user's checkout.
   sender left uncommitted, adds to the task where its branch is and how to diff it, and records the
   branch on the `Handoff` message.
 
+## Skills
+
+- **What they are.** A `Skill` is a name (a slug: `fix-tests`), a line on what it's for and
+  instructions (up to 4,000 characters), kept in `skills`; the migration that made the table added
+  `review`, `fix-tests` and `explain`. `CreateSkill`, `UpdateSkill` and `DeleteSkill` are
+  owner-only on a server; the snapshot carries the skills.
+- **Using one.** A message starting with `/name` (`skill_call`) is kept as typed; the agents it goes
+  to are asked to use the skill, with its instructions and the rest of the message as what it's
+  for. A name that isn't a skill is just text.
+- **Clients suggest** skills while the caret is in a leading `/word`, as they do agents and files
+  after an `@`.
+
 ## Memory
 
 - **Notes.** A `Memory` is one short fact (up to 500 characters, kept on one line), an agent's or
@@ -376,6 +388,7 @@ One SQLite file, WAL mode, foreign keys on. Migrations are SQL strings applied i
 | `branches` | an isolated agent's branch: repository, name, base branch and commit, worktree (deleted with the agent) |
 | `permission_rules` | an agent (or NULL: every agent), a title pattern, allow or refuse (deleted with the agent) |
 | `attachments` | files attached to messages: name, size, and where Rtveli kept its copy |
+| `skills` | instructions used with a slash: a unique name, what it's for, the instructions |
 | `memories` | what agents remember: an agent's notes, or (NULL agent) the team's (deleted with the agent) |
 | `reads` | each reader's last-read message per channel; reader 0 is the person at this computer (deleted with the channel) |
 

@@ -316,3 +316,14 @@ fn only_owners_change_what_agents_remember_and_everyone_sees_it() {
     assert_eq!(server.command(&server.nino, forget.clone()).0, 403);
     assert_eq!(server.command(&server.owner, forget).0, 200);
 }
+
+#[test]
+fn only_owners_write_skills_and_everyone_uses_them() {
+    let server = server();
+    let spec = json!({ "name": "deploy", "description": "Ship it", "text": "Run make deploy." });
+    assert_eq!(server.command(&server.nino, json!({ "command": "create_skill", "spec": spec.clone() })).0, 403);
+    assert_eq!(server.command(&server.owner, json!({ "command": "create_skill", "spec": spec })).0, 200);
+    let (_, state) = server.get(&server.nino, "/api/state");
+    let names: Vec<&str> = state["skills"].as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["deploy", "explain", "fix-tests", "review"]);
+}

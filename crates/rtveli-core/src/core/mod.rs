@@ -10,6 +10,7 @@ mod people;
 mod providers;
 mod reads;
 mod rules;
+mod skills;
 mod team;
 mod turns;
 mod workflows;
@@ -60,6 +61,8 @@ pub struct Core {
     branches: HashMap<AgentId, (rtveli_model::Branch, crate::git::DiffStat)>,
     /// Standing answers to permission questions, oldest first.
     rules: Vec<rtveli_model::PermissionRule>,
+    /// Skills, by name.
+    skills: Vec<rtveli_model::Skill>,
     /// What agents remember, oldest first.
     memories: Vec<rtveli_model::Memory>,
     /// How far each reader (`None`: the person at this computer) has read each channel.
@@ -118,6 +121,7 @@ impl Core {
             branches: HashMap::new(),
             rules: store.rules()?,
             memories: store.memories()?,
+            skills: store.skills()?,
             reads: store.reads()?.into_iter().map(|(reader, channel, message)| ((reader, channel), message)).collect(),
             agents: store.agents()?,
             store,
@@ -334,6 +338,9 @@ impl Core {
             Command::MarkRead { channel, message } => self.mark_read(channel, message).map(done),
             Command::Remember { agent, text } => self.remember(agent, &text).map(|_| Outcome::Done),
             Command::Forget { memory } => self.forget(memory).map(done),
+            Command::CreateSkill { spec } => self.create_skill(&spec).map(|_| Outcome::Done),
+            Command::UpdateSkill { skill, spec } => self.update_skill(skill, &spec).map(done),
+            Command::DeleteSkill { skill } => self.delete_skill(skill).map(done),
         }
     }
 

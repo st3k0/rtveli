@@ -563,6 +563,7 @@ function renderSettings(data) {
       el("div", { class: "grow" }, el("strong", {}, location.host), el("div", { class: "note" }, `You're ${data.me.name}, ${data.me.role === "owner" ? "an owner" : "a member"}. Agents run on this server's plans.`))))),
     section("People", card(...people, isOwner() ? el("div", { class: "settings-row" }, el("button", { onclick: invite }, "Invite a teammate")) : null)),
     section("Providers", card(...providers)),
+    section("Skills", card(...skills(data))),
     section("Memory", card(...memories(data))),
     section("Permission rules", card(...rules(data))),
     section("Notifications", card(notificationsRow())),
@@ -651,6 +652,36 @@ function notificationsRow() {
   const button = canNotify() && Notification.permission !== "denied"
     ? el("button", { id: "notify-toggle", onclick: toggle }, notifying() ? "Turn off" : "Turn on") : null;
   return el("div", { class: "settings-row" }, el("div", { class: "grow note" }, note), button);
+}
+
+// Skills: instructions used by starting a message with /name. Owners write them in a dialog.
+function skills(data) {
+  const out = [el("div", { class: "settings-row note" }, "Start a message with /name and the agents it goes to follow the skill's instructions, with the rest of the message as what it's for.")];
+  for (const s of data.skills || []) {
+    out.push(el("div", { class: "settings-row" }, el("code", {}, `/${s.name}`), el("span", { class: "grow note" }, s.description),
+      isOwner() ? el("button", { class: "ghost", onclick: () => skillDialog(s) }, "Edit") : null,
+      isOwner() ? el("button", { class: "ghost", onclick: () => run({ command: "delete_skill", skill: s.id }) }, "Delete") : null));
+  }
+  if (isOwner()) out.push(el("div", { class: "settings-row" }, el("button", { onclick: () => skillDialog(null) }, "New skill")));
+  return out;
+}
+
+function skillDialog(skill) {
+  const name = el("input", { id: "skill-name", placeholder: "fix-tests", value: skill?.name || "" });
+  const description = el("input", { id: "skill-description", placeholder: "Make the failing tests pass", value: skill?.description || "" });
+  const text = el("textarea", { id: "skill-text", rows: 6, placeholder: "Run the tests, find out why the failing ones fail, and fix the code…" });
+  text.value = skill?.text || "";
+  dialog(skill ? `Edit /${skill.name}` : "New skill", [
+    ...field("Name", name, "What follows the slash: lowercase letters, digits and dashes."),
+    ...field("What it's for", description),
+    ...field("Instructions", text, "What the agents are asked to do."),
+  ], "Save", async () => {
+    const spec = { name: name.value, description: description.value, text: text.value };
+    const command = skill ? { command: "update_skill", skill: skill.id, spec } : { command: "create_skill", spec };
+    await api("/api/command", { method: "POST", body: JSON.stringify(command) });
+    refresh();
+    return true;
+  });
 }
 
 // What agents remember: the team's notes, then each agent's. Agents add their own with their
@@ -1276,9 +1307,11 @@ $("text").addEventListener("keydown", (event) => {
 // Return puts it in, Escape closes the list. Files are fetched again each time an @ is typed.
 const suggest = { chosen: 0, closed: null, files: null };
 
+// The sign the caret is after: a `/` starting the message (a skill), or an `@`.
 function mentionAt() {
   const text = $("text").value;
   const before = text.slice(0, $("text").selectionStart);
+  if (before.startsWith("/") && !/\s/.test(before)) return { at: 0, typed: before.slice(1), skill: true };
   const at = before.lastIndexOf("@");
   if (at < 0) return null;
   const typed = before.slice(at + 1);
@@ -1302,6 +1335,10 @@ function suggestions() {
   const channel = channelOf(state.channel);
   if (!m || !channel || suggest.closed === m.at) return [];
   const query = m.typed.toLowerCase();
+  if (m.skill) {
+    return (state.data.skills || []).filter((s) => s.name.startsWith(query)).slice(0, 8)
+      .map((s) => ({ text: s.name, sign: "/", detail: s.description || "Skill" }));
+  }
   const out = [];
   if (channel.kind === "group") {
     for (const id of channel.members) {
@@ -1326,7 +1363,7 @@ function drawSuggestions() {
   list.replaceChildren(...items.map((item, i) => el("li", {
     role: "option", "aria-selected": String(i === suggest.chosen),
     onmousedown: (event) => { event.preventDefault(); acceptSuggestion(i); },
-  }, item.face || el("span", { class: "glyph" }, item.detail === "File" ? "▤" : "@"), el("span", { class: "grow" }, item.text), el("span", { class: "note" }, item.detail))));
+  }, item.face || el("span", { class: "glyph" }, item.sign === "/" ? "/" : item.detail === "File" ? "▤" : "@"), el("span", { class: "grow" }, item.sign === "/" ? `/${item.text}` : item.text), el("span", { class: "note" }, item.detail))));
 }
 
 function acceptSuggestion(i) {
@@ -1335,7 +1372,7 @@ function acceptSuggestion(i) {
   if (!item || !m) return;
   const text = $("text").value;
   const rest = text.slice(m.at + 1 + m.typed.length).trimStart();
-  const head = `${text.slice(0, m.at)}@${item.text} `;
+  const head = `${text.slice(0, m.at)}${item.sign || "@"}${item.text} `;
   $("text").value = head + rest;
   $("text").setSelectionRange(head.length, head.length);
   suggest.chosen = 0;
@@ -1367,6 +1404,8 @@ async function loadFiles() {
 
 $("text").addEventListener("input", (event) => {
   suggest.chosen = 0;
+  // A new sign opens the list again, even where it was closed before.
+  if (event.data?.includes("@") || event.data?.includes("/")) suggest.closed = null;
   if (event.data?.includes("@")) loadFiles();
   drawSuggestions();
 });

@@ -201,6 +201,23 @@ const MIGRATIONS: &[&str] = &[
         created_at  INTEGER NOT NULL
     ) STRICT;
     "#,
+    // 13: skills, instructions used with a slash; three to start with.
+    r#"
+    CREATE TABLE skills (
+        id          INTEGER PRIMARY KEY,
+        name        TEXT    NOT NULL UNIQUE,
+        description TEXT    NOT NULL,
+        text        TEXT    NOT NULL,
+        created_at  INTEGER NOT NULL
+    ) STRICT;
+    INSERT INTO skills (name, description, text, created_at) VALUES
+        ('review', 'Review changes for bugs and risks',
+         'Review the changes named below (or, if none are named, your branch''s changes or the uncommitted ones). Look for bugs, missed cases, security problems and changes in behaviour. Run the tests. Reply with what you found, most serious first, each with where it is and how to fix it; say plainly if you found nothing.', 0),
+        ('fix-tests', 'Make the failing tests pass',
+         'Run the tests, find out why the failing ones fail, and fix the code (not the tests, unless a test is wrong; then say why). Run them again until they pass, and reply with what was wrong and what you changed.', 0),
+        ('explain', 'Explain how something works',
+         'Explain how the code named below works (or the project, if nothing is named): what it does, the main parts and how they fit, and anything surprising. Read the code first; don''t change anything.', 0);
+    "#,
 ];
 
 /// The schema version this build writes.

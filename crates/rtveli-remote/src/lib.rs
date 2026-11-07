@@ -282,6 +282,10 @@ impl Workspace for Remote {
         self.state.snapshot.channels.iter().find(|c| c.channel.id == channel).map_or(0, |c| c.unread)
     }
 
+    fn skills(&self) -> &[rtveli_core::model::Skill] {
+        &self.state.snapshot.skills
+    }
+
     fn memories(&self) -> &[rtveli_core::model::Memory] {
         &self.state.snapshot.memories
     }

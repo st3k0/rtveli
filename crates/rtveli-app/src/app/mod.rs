@@ -22,6 +22,7 @@ mod memory;
 mod palette;
 mod places;
 mod rules;
+mod skills;
 mod suggest;
 mod workflow;
 
@@ -33,6 +34,7 @@ pub use memory::MemoryForm;
 pub use palette::{Item, Palette, Target};
 pub use places::{MCP_FLAG, Places};
 pub use rules::RuleForm;
+pub use skills::SkillForm;
 use suggest::Suggest;
 pub use suggest::Suggestion;
 pub use workflow::{StepKind, WorkflowEditor};
@@ -84,6 +86,7 @@ pub struct App {
     pub workflow_editor: WorkflowEditor,
     pub rule_form: RuleForm,
     pub memory_form: MemoryForm,
+    pub skill_form: SkillForm,
     pub composer: TextEdit,
     /// The `@` list while writing.
     pub suggest: Suggest,
@@ -149,6 +152,7 @@ impl App {
             workflow_editor: WorkflowEditor::default(),
             rule_form: RuleForm::default(),
             memory_form: MemoryForm::default(),
+            skill_form: SkillForm::default(),
             composer: focused(""),
             attaching: Vec::new(),
             suggest: Suggest::default(),
