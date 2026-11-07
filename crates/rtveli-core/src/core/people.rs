@@ -27,6 +27,7 @@ impl Core {
         validate_person_name(name)?;
         let token = new_token()?;
         let person = self.store.create_person(name.trim(), role, &hash(&token))?;
+        self.mark_all_read(Some(person.id))?;
         tracing::info!(person = %person.id, role = role.as_str(), "person invited");
         Ok((person, token))
     }

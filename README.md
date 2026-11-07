@@ -73,6 +73,12 @@ cargo run -p rtveli-app
 - **Permission rules.** Press **Always allow for Ada** when Ada asks, and Rtveli says yes to that for
   her from then on. Settings lists the rules, removes them, and adds rules for every agent with `*`
   for anything (``Run `cargo test*``), allowing or refusing.
+- **Unread and notifications.** Chats you haven't read show how many new messages they have, and so
+  does the rail (and, on the web, the tab's title); a chat is read as you look at it. While Rtveli
+  is in the background it notifies you when an agent asks before doing something, a workflow waits
+  for your approval, or an agent replies or fails (once its turn is over). Turn notifications off in
+  Settings; on the web, turn them on there and allow them in the browser. On a server, each person
+  reads for themselves.
 - **Moving and falling back.** Change an agent's provider in its settings, even while it works: its
   sessions stop, and the work it was doing starts again on the new provider, with the conversation so
   far. With a fallback set, an agent whose plan hits its limit moves there by itself and carries on.

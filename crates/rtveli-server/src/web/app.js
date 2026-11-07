@@ -4,7 +4,9 @@
 "use strict";
 
 const TOKEN_KEY = "rtveli.token";
-const state = { token: null, data: null, channel: null, view: null, socket: null, timer: null, refreshing: false, again: false, section: "chats", page: null, changes: null };
+const state = { token: null, data: null, channel: null, view: null, socket: null, timer: null, refreshing: false, again: false, section: "chats", page: null, changes: null,
+  // The last place each channel was marked read; what the reader has been told about.
+  marked: {}, watch: { primed: false, asked: new Set(), approvals: new Set(), unread: new Map(), pending: new Set() } };
 const $ = (id) => document.getElementById(id);
 
 // Small DOM helper: el("div", { class: "x", onclick }, child, "text", …)
@@ -140,6 +142,8 @@ async function refresh() {
     if (state.offline) showError(null);
     state.offline = false;
     render();
+    watch(state.data);
+    markRead();
   } catch (e) {
     if (!state.token) return;
     if (!(e instanceof Offline)) console.error(e);
@@ -297,6 +301,8 @@ const short = (at) => (sameDay(at, Date.now()) ? clock(at) : dayLabel(at));
 
 function render() {
   const data = state.data;
+  const unread = data.channels.reduce((sum, c) => sum + (c.unread || 0), 0);
+  document.title = unread ? `(${unread}) Rtveli` : "Rtveli";
   for (const node of document.querySelectorAll(".owner-only")) node.hidden = !isOwner();
   $("stop-all").hidden = !isOwner() || !data.busy;
   $("rail-workspace").title = `${data.me.name} on ${location.host}`;
@@ -332,7 +338,11 @@ function renderRail(data) {
   for (const section of Object.keys(SECTION_TITLES)) {
     const button = $(`rail-${section}`);
     const dot = attention(data, section);
-    button.replaceChildren(...[svg(24, RAIL_ICONS[section], 22, "currentColor"), dot ? el("span", { class: `rail-dot dot ${dot}` }) : null].filter(Boolean));
+    const unread = section === "chats" ? data.channels.reduce((sum, c) => sum + (c.unread || 0), 0) : 0;
+    // Something to answer comes first; then what you haven't read; then work under way.
+    const mark = dot === "warn" || (dot && !unread) ? el("span", { class: `rail-dot dot ${dot}` })
+      : unread ? count(unread, "rail-count") : null;
+    button.replaceChildren(...[svg(24, RAIL_ICONS[section], 22, "currentColor"), mark].filter(Boolean));
     button.setAttribute("aria-current", String(state.page !== "settings" && state.section === section));
   }
   $("rail-settings").replaceChildren(svg(24, RAIL_ICONS.settings, 22, "currentColor"));
@@ -368,13 +378,17 @@ function previewLine(preview) {
   return who ? `${who}: ${preview.text}` : preview.text;
 }
 
-function rowButton(current, onclick, face, name, tag, when, line, marker) {
-  return el("li", {}, el("button", { class: "row", onclick, "aria-current": String(current) },
+// How many news messages you haven't read, as a pill: "3", or "99+".
+const count = (n, cls = "count") => el("span", { class: cls }, n > 99 ? "99+" : String(n));
+
+function rowButton(current, onclick, face, name, tag, when, line, marker, unread = 0) {
+  return el("li", {}, el("button", { class: `row${unread ? " unread" : ""}`, onclick, "aria-current": String(current) },
     face,
     el("div", { class: "lines" },
       el("div", { class: "top" }, el("span", { class: "name" }, name), tag ? el("span", { class: "tag" }, tag) : null,
         when ? el("span", { class: "when" }, when) : null),
-      el("div", { class: "line" }, el("span", {}, line), marker ? el("span", { class: `dot ${marker}` }) : null))));
+      el("div", { class: "line" }, el("span", {}, line), marker ? el("span", { class: `dot ${marker}` }) : null,
+        unread ? count(unread) : null))));
 }
 
 function renderSidebar(data) {
@@ -410,7 +424,7 @@ function channelRow(c) {
     : el("span", { class: "cluster" }, agentFace(members[0], 22), agentFace(members[1], 22));
   const marker = c.asking ? "warn" : busyIn(c).length ? "info" : null;
   return rowButton(!state.page && state.channel === c.id, () => openChannel(c.id), face, `# ${c.name}`, null,
-    c.preview ? short(c.preview.at) : null, previewLine(c.preview) || c.topic || "", marker);
+    c.preview ? short(c.preview.at) : null, previewLine(c.preview) || c.topic || "", marker, c.unread);
 }
 
 const providerTag = (kind) => (kind ? [logo(kind, 11), PROVIDER_LABELS[kind]] : null);
@@ -418,7 +432,8 @@ const providerTag = (kind) => (kind ? [logo(kind, 11), PROVIDER_LABELS[kind]] : 
 function agentRow(a) {
   const direct = channelOf(a.direct_channel);
   return rowButton(!state.page && state.channel === a.direct_channel, () => openChannel(a.direct_channel), agentFace(a.id, 32, a.status), a.name, providerTag(a.provider?.kind),
-    direct?.preview ? short(direct.preview.at) : null, previewLine(direct?.preview) || a.role || "No messages yet", busy(a.status) ? "info" : null);
+    direct?.preview ? short(direct.preview.at) : null, previewLine(direct?.preview) || a.role || "No messages yet", busy(a.status) ? "info" : null,
+    direct?.unread);
 }
 
 // An agent in the Agents list: what it runs on and how hard it thinks.
@@ -549,8 +564,92 @@ function renderSettings(data) {
     section("People", card(...people, isOwner() ? el("div", { class: "settings-row" }, el("button", { onclick: invite }, "Invite a teammate")) : null)),
     section("Providers", card(...providers)),
     section("Permission rules", card(...rules(data))),
+    section("Notifications", card(notificationsRow())),
     section("About", card(el("div", { class: "note" }, "Rtveli, served by rtveli-server."))),
   );
+}
+
+// Reading and being told. The open channel is read while this tab is in front; while it isn't,
+// the browser notifies (when allowed) of agents' questions, approvals, and news once a turn is over.
+function looking() {
+  return document.visibilityState === "visible" && document.hasFocus();
+}
+
+function markRead() {
+  const channel = channelOf(state.channel);
+  const last = state.view?.channel === state.channel ? state.view.messages.at(-1)?.id : null;
+  if (!looking() || state.page || !channel?.unread || last == null || (state.marked[channel.id] ?? -1) >= last) return;
+  state.marked[channel.id] = last;
+  api("/api/command", { method: "POST", body: JSON.stringify({ command: "mark_read", channel: channel.id, message: last }) })
+    .catch((e) => console.warn("could not mark read", e));
+}
+window.addEventListener("focus", markRead);
+document.addEventListener("visibilitychange", markRead);
+
+const NOTIFY_KEY = "rtveli-notify";
+const canNotify = () => "Notification" in window;
+const notifying = () => canNotify() && Notification.permission === "granted" && localStorage.getItem(NOTIFY_KEY) === "on";
+
+function watch(data) {
+  const w = state.watch;
+  const alerts = [];
+  const asked = new Set();
+  for (const c of data.channels) {
+    const place = c.kind === "group" ? ` in #${c.name}` : "";
+    for (const p of c.permissions) {
+      const key = `${c.id}:${p.agent}:${p.request.title}`;
+      if (!w.asked.has(key)) alerts.push({ channel: c.id, title: `${agentName(p.agent)} asks to`, body: p.request.title });
+      asked.add(key);
+    }
+    const unread = c.unread || 0;
+    if (unread > (w.unread.get(c.id) ?? 0)) w.pending.add(c.id);
+    else if (!unread) w.pending.delete(c.id);
+    w.unread.set(c.id, unread);
+    // Told once the turn is over, not each time an agent pauses.
+    if (w.pending.has(c.id) && !busyIn(c).length) {
+      w.pending.delete(c.id);
+      const a = c.preview?.author;
+      const who = a?.kind === "agent" || a?.kind === "person" ? a.name : "Rtveli";
+      alerts.push({ channel: c.id, title: `${who}${place}${unread > 1 ? ` · ${unread} new` : ""}`, body: c.preview?.text || "" });
+    }
+  }
+  const approvals = new Set();
+  for (const wf of data.workflows) {
+    if (wf.run?.status !== "awaiting_approval") continue;
+    if (!w.approvals.has(wf.run.id)) {
+      const channel = channelOf(wf.channel);
+      alerts.push({ channel: wf.channel, title: `${wf.name} needs your approval`, body: `Approve or reject it${channel ? ` in #${channel.name}` : ""}.` });
+    }
+    approvals.add(wf.run.id);
+  }
+  w.asked = asked;
+  w.approvals = approvals;
+  // The first state only notes what's there.
+  if (!w.primed) {
+    w.primed = true;
+    w.pending.clear();
+    return;
+  }
+  if (looking() || !notifying()) return;
+  for (const alert of alerts) {
+    const shown = new Notification(alert.title, { body: alert.body, tag: `rtveli-${alert.channel}` });
+    shown.onclick = () => { window.focus(); openChannel(alert.channel); shown.close(); };
+  }
+}
+
+function notificationsRow() {
+  const note = !canNotify() ? "This browser can't show notifications."
+    : Notification.permission === "denied" ? "Notifications are blocked for this site; allow them in the browser's site settings."
+    : notifying() ? "On: you're told when an agent asks, a workflow waits for approval, or an agent replies or fails, while this tab is in the background."
+    : "Off. Turn them on to be told when an agent needs you while this tab is in the background.";
+  const toggle = async () => {
+    if (notifying()) localStorage.setItem(NOTIFY_KEY, "off");
+    else if ((await Notification.requestPermission()) === "granted") localStorage.setItem(NOTIFY_KEY, "on");
+    render();
+  };
+  const button = canNotify() && Notification.permission !== "denied"
+    ? el("button", { id: "notify-toggle", onclick: toggle }, notifying() ? "Turn off" : "Turn on") : null;
+  return el("div", { class: "settings-row" }, el("div", { class: "grow note" }, note), button);
 }
 
 // Standing answers to agents' questions; owners add rules for every agent and remove any.

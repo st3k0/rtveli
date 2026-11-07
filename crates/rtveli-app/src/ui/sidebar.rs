@@ -215,7 +215,7 @@ fn channel_row(app: &App, channel: &Channel, now: Timestamp, k: &Kit) -> El {
     let when = app.core.preview(id).map(|p| time::short(p.at, now));
     item(format!("channel-{}", id.0), channel.name(), app, Some(id), k)
         .child(cluster(app, &members, k))
-        .child(lines(&format!("# {}", channel.name()), None, when, preview, marker, k))
+        .child(lines(&format!("# {}", channel.name()), None, when, preview, marker, unread(app, Some(id), k), k))
         .on_press(move |s: &mut App| s.open_channel(id))
 }
 
@@ -260,7 +260,7 @@ fn workflow_row(app: &App, workflow: &Workflow, k: &Kit) -> El {
     let selected = app.pane == Pane::WorkflowEditor && app.workflow_editor.workflow == Some(id);
     let row = base_row(format!("workflow-{}", id.0), workflow.name(), k)
         .child(tile)
-        .child(lines(workflow.name(), None, None, line, marker, k))
+        .child(lines(workflow.name(), None, None, line, marker, None, k))
         .on_press(move |s: &mut App| s.edit_workflow(id));
     if selected { row.fill(k.c.surface_raised) } else { k.interactive(row) }
 }
@@ -277,7 +277,7 @@ fn agent_row(app: &App, agent: &Agent, now: Timestamp, k: &Kit) -> El {
     let marker = if status.is_busy() { Some(k.c.info.fg) } else { None };
     item(format!("agent-{}", id.0), agent.name(), app, channel, k)
         .child(avatar::agent_with_status(app, id, status, 32.0, k.c.surface_base, k))
-        .child(lines(agent.name(), kind, when, line, marker, k))
+        .child(lines(agent.name(), kind, when, line, marker, unread(app, channel, k), k))
         .on_press(move |s: &mut App| s.open_agent(id))
 }
 
@@ -304,9 +304,39 @@ fn waits_for_approval(app: &App, channel: ChannelId) -> bool {
     })
 }
 
+/// How many news messages the channel has that you haven't read, as a pill; `None` when none.
+fn unread(app: &App, channel: Option<ChannelId>, k: &Kit) -> Option<El> {
+    let channel = channel?;
+    let count = app.core.unread(channel);
+    (count > 0).then(|| count_pill(&format!("unread-{}", channel.0), count, k))
+}
+
+/// A count in a small filled pill: "3", or "99+".
+pub fn count_pill(key: &str, count: usize, k: &Kit) -> El {
+    let label = if count > 99 { "99+".to_string() } else { count.to_string() };
+    text(label)
+        .key(key.to_string())
+        .font(k.ty.text_xsmall)
+        .color(k.c.white)
+        .px(6.0)
+        .min_w(18.0)
+        .h(18.0)
+        .radius(9.0)
+        .fill(k.c.info.fg)
+        .center()
+}
+
 /// A row's text: the name (with a tag) and a time, then a muted line with a dot when something
-/// is going on.
-fn lines(name: &str, tag: Option<&str>, when: Option<String>, line: String, marker: Option<Color>, k: &Kit) -> El {
+/// is going on and how much you haven't read (the line reads stronger then).
+fn lines(
+    name: &str,
+    tag: Option<&str>,
+    when: Option<String>,
+    line: String,
+    marker: Option<Color>,
+    unread: Option<El>,
+    k: &Kit,
+) -> El {
     let mut top = row()
         .w_full()
         .gap(6.0)
@@ -328,13 +358,19 @@ fn lines(name: &str, tag: Option<&str>, when: Option<String>, line: String, mark
     if let Some(when) = when {
         top = top.child(text(when).font(k.ty.text_xsmall).color(k.c.text_faint));
     }
-    let mut bottom = row()
-        .w_full()
-        .gap(6.0)
-        .center_y()
-        .child(text(line).font(k.ty.small).color(k.c.text_muted).truncate().shrink().grow(1.0));
+    let mut bottom = row().w_full().gap(6.0).center_y().child(
+        text(line)
+            .font(k.ty.small)
+            .color(if unread.is_some() { k.c.text_base } else { k.c.text_muted })
+            .truncate()
+            .shrink()
+            .grow(1.0),
+    );
     if let Some(color) = marker {
         bottom = bottom.child(super::dot(color, 7.0));
+    }
+    if let Some(pill) = unread {
+        bottom = bottom.child(pill);
     }
     col().gap(2.0).grow(1.0).shrink().min_w(0.0).child(top).child(bottom)
 }

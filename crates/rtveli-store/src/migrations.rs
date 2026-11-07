@@ -153,6 +153,18 @@ const MIGRATIONS: &[&str] = &[
         created_at  INTEGER NOT NULL
     ) STRICT;
     "#,
+    // 9: how far each reader has read each channel; reader 0 is the person at this computer,
+    // others are people. What's there now counts as read.
+    r#"
+    CREATE TABLE reads (
+        reader      INTEGER NOT NULL,
+        channel_id  INTEGER NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+        message_id  INTEGER NOT NULL,
+        PRIMARY KEY (reader, channel_id)
+    ) STRICT, WITHOUT ROWID;
+    INSERT INTO reads SELECT 0, channel_id, MAX(id) FROM messages GROUP BY channel_id;
+    INSERT INTO reads SELECT p.id, m.channel_id, MAX(m.id) FROM people p, messages m GROUP BY p.id, m.channel_id;
+    "#,
 ];
 
 /// The schema version this build writes.

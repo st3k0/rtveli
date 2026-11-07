@@ -5,6 +5,7 @@ mod branches;
 mod models;
 mod people;
 mod providers;
+mod reads;
 mod rules;
 mod team;
 mod turns;
@@ -54,6 +55,8 @@ pub struct Core {
     branches: HashMap<AgentId, (rtveli_model::Branch, crate::git::DiffStat)>,
     /// Standing answers to permission questions, oldest first.
     rules: Vec<rtveli_model::PermissionRule>,
+    /// How far each reader (`None`: the person at this computer) has read each channel.
+    reads: HashMap<(Option<rtveli_model::PersonId>, ChannelId), rtveli_model::MessageId>,
     /// Sessions asking a provider for its models ([`Core::load_models`]).
     probes: HashMap<ProviderKind, rtveli_agents::Session>,
     workflows: Vec<Workflow>,
@@ -105,6 +108,7 @@ impl Core {
             worktrees,
             branches: HashMap::new(),
             rules: store.rules()?,
+            reads: store.reads()?.into_iter().map(|(reader, channel, message)| ((reader, channel), message)).collect(),
             agents: store.agents()?,
             store,
             channels: Vec::new(),
@@ -317,6 +321,7 @@ impl Core {
             Command::OpenPullRequest { agent } => self.open_pull_request(agent).map(done),
             Command::AddPermissionRule { agent, pattern, allow } => self.add_rule(agent, &pattern, allow).map(done),
             Command::RemovePermissionRule { rule } => self.remove_rule(rule).map(done),
+            Command::MarkRead { channel, message } => self.mark_read(channel, message).map(done),
         }
     }
 

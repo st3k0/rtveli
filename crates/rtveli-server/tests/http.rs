@@ -211,3 +211,28 @@ fn only_owners_set_permission_rules_and_everyone_sees_them() {
     assert_eq!(server.command(&server.nino, remove.clone()).0, 403);
     assert_eq!(server.command(&server.owner, remove).0, 200);
 }
+
+#[test]
+fn each_person_reads_for_themselves() {
+    let server = server();
+    let (_, state) = server.get(&server.owner, "/api/state");
+    let ada = state["agents"].as_array().unwrap().iter().find(|a| a["name"] == "Ada").unwrap()["direct_channel"]
+        .as_i64()
+        .unwrap();
+    assert_eq!(server.command(&server.owner, json!({ "command": "send", "channel": ada, "text": "status?" })).0, 200);
+    let view = server.wait(ada, |state, v| {
+        let channel = state["channels"].as_array().unwrap().iter().find(|c| c["id"] == ada).unwrap();
+        let replied = v["messages"].as_array().unwrap().iter().any(|m| m["body"]["type"] == "agent");
+        replied && channel["sessions"].as_array().unwrap().iter().all(|s| s["status"] != "Working")
+    });
+    let unread = |token: &str| {
+        let (_, state) = server.get(token, "/api/state");
+        state["channels"].as_array().unwrap().iter().find(|c| c["id"] == ada).unwrap()["unread"].as_i64().unwrap()
+    };
+    // Ada's reply is news to both; the owner's own message is news to Nino only.
+    assert_eq!((unread(&server.owner), unread(&server.nino)), (1, 2));
+    let last = view["messages"].as_array().unwrap().last().unwrap()["id"].clone();
+    let read = json!({ "command": "mark_read", "channel": ada, "message": last });
+    assert_eq!(server.command(&server.nino, read).0, 200, "members mark their own reading");
+    assert_eq!((unread(&server.owner), unread(&server.nino)), (1, 0));
+}

@@ -15,12 +15,15 @@ use rune::TextEdit;
 use crate::ui::diff::DiffLines;
 
 mod agent;
+mod attention;
 mod changes;
 mod places;
 mod rules;
 mod workflow;
 
 pub use agent::{AgentEditor, Picker, ProviderFields, TEMPLATES, Which, hint, short_label};
+use attention::Watch;
+pub use attention::Notifier;
 pub use changes::{BranchAction, ChangesView};
 pub use places::{MCP_FLAG, Places};
 pub use rules::RuleForm;
@@ -85,6 +88,10 @@ pub struct App {
     pub diffs: RefCell<HashMap<DiffKey, Rc<DiffLines>>>,
     /// Posted commands waiting for their answer, and what to do with it.
     pending: HashMap<Ticket, Followup>,
+    /// Whether the window has focus: notifications only come while it hasn't.
+    pub focused: bool,
+    pub notifier: Notifier,
+    watch: Watch,
 }
 
 /// What a posted command's answer means for the window.
@@ -131,6 +138,9 @@ impl App {
             hint: None,
             diffs: RefCell::default(),
             pending: HashMap::new(),
+            focused: true,
+            notifier: Notifier::Record(Vec::new()),
+            watch: Watch::default(),
         };
         app.start();
         app
@@ -139,6 +149,8 @@ impl App {
     /// Open the workspace's first channel, or the agent form when it has none.
     fn start(&mut self) {
         self.diffs.borrow_mut().clear();
+        self.watch = Watch::default();
+        self.watch();
         self.select(self.core.channels().first().map(|c| c.id));
         self.pane = Pane::Chat;
         if self.core.agents().is_empty() && self.core.place().can_manage() {
@@ -150,6 +162,7 @@ impl App {
     fn select(&mut self, channel: Option<ChannelId>) {
         self.selected = channel;
         self.core.show(channel);
+        self.mark_read();
     }
 
     pub fn set_wake(&mut self, wake: Wake) {
@@ -169,6 +182,10 @@ impl App {
         }
         if changed && self.selected.is_some() && self.selected_channel().is_none() {
             self.select(self.core.channels().first().map(|c| c.id));
+        }
+        if changed {
+            self.watch();
+            self.mark_read();
         }
         changed
     }

@@ -317,3 +317,9 @@ dialog .checks input { width: auto; }
 .settings-row .pattern { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .tile.everyone { width: 22px; height: 22px; border-radius: 50%; background: var(--tone); border: 1px dashed var(--border); }
 #rule-pattern { flex: 1; min-width: 0; }
+
+/* Unread news */
+.count { flex: none; min-width: 18px; height: 18px; padding: 0 6px; border-radius: 9px; background: var(--info); color: #fff; font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; }
+.rail-count { position: absolute; top: 4px; right: 3px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--info); color: #fff; font-size: 10.5px; font-weight: 600; line-height: 18px; text-align: center; box-shadow: 0 0 0 2px var(--rail); }
+.row.unread .line span:first-child { color: var(--text); }
+.row.unread .name { font-weight: 650; }

@@ -1,7 +1,7 @@
 use rtveli_agents::LaunchError;
 use rtveli_model::{
-    AgentId, AgentSpec, ChannelError, ChannelId, ChannelSpec, PersonError, Provider, ProviderKind, RuleId, RunId,
-    SpecError, WorkflowError, WorkflowId, WorkflowSpec,
+    AgentId, AgentSpec, ChannelError, ChannelId, ChannelSpec, MessageId, PersonError, Provider, ProviderKind, RuleId,
+    RunId, SpecError, WorkflowError, WorkflowId, WorkflowSpec,
 };
 use rtveli_store::StoreError;
 use serde::{Deserialize, Serialize};
@@ -59,6 +59,11 @@ pub enum Command {
     /// Push an isolated agent's branch and open a pull request for it with the GitHub CLI.
     OpenPullRequest {
         agent: AgentId,
+    },
+    /// The one who asks has read the channel up to `message`. Never moves back.
+    MarkRead {
+        channel: ChannelId,
+        message: MessageId,
     },
     /// Answer agents' permission questions whose title matches `pattern` (`*` matches anything)
     /// without asking: for one agent, or every agent (`agent: None`). Questions waiting now that

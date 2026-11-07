@@ -99,6 +99,11 @@ pub trait Workspace {
         &[]
     }
 
+    /// How many news messages the client's person hasn't read in the channel.
+    fn unread(&self, _channel: ChannelId) -> usize {
+        0
+    }
+
     /// What an isolated agent's branch changed since it forked, file by file. On a server this
     /// asks it, and waits.
     fn changes(&mut self, agent: AgentId) -> Result<Vec<rtveli_model::FileEdit>, CoreError>;
@@ -243,6 +248,9 @@ impl Workspace for Core {
     fn rules(&self) -> &[rtveli_model::PermissionRule] {
         Core::rules(self)
     }
+    fn unread(&self, channel: ChannelId) -> usize {
+        Core::unread_for(self, None, channel)
+    }
     fn branch_of(&self, agent: AgentId) -> Option<BranchState> {
         let branch = Core::branch(self, agent)?;
         Some(BranchState {
@@ -346,6 +354,9 @@ pub struct ChannelState {
     pub asking: bool,
     /// The latest entry, as one line.
     pub preview: Option<Preview>,
+    /// News the person asking hasn't read here.
+    #[serde(default)]
+    pub unread: usize,
 }
 
 /// A channel's latest entry, as one line: who, what, when.
@@ -443,8 +454,13 @@ pub struct Seen {
 }
 
 impl Core {
-    /// The workspace's state, for a server to send.
+    /// The workspace's state, as the person at this computer sees it.
     pub fn snapshot(&self) -> Snapshot {
+        self.snapshot_for(None)
+    }
+
+    /// The workspace's state, for a server to send to `reader`.
+    pub fn snapshot_for(&self, reader: Option<rtveli_model::PersonId>) -> Snapshot {
         let agents = Core::agents(self)
             .iter()
             .map(|agent| AgentState {
@@ -458,7 +474,7 @@ impl Core {
                 agent: agent.clone(),
             })
             .collect();
-        let channels = Core::channels(self).iter().map(|c| self.channel_state(c)).collect();
+        let channels = Core::channels(self).iter().map(|c| self.channel_state(c, reader)).collect();
         let workflows = Core::workflows(self)
             .iter()
             .map(|workflow| {
@@ -492,7 +508,7 @@ impl Core {
         }
     }
 
-    fn channel_state(&self, channel: &Channel) -> ChannelState {
+    fn channel_state(&self, channel: &Channel, reader: Option<rtveli_model::PersonId>) -> ChannelState {
         let id = channel.id;
         let sessions = channel
             .spec
@@ -519,6 +535,7 @@ impl Core {
         ChannelState {
             asking: !permissions.is_empty() || approval_waits,
             preview: Preview::of(Core::messages(self, id)),
+            unread: self.unread_for(reader, id),
             channel: channel.clone(),
             sessions,
             permissions,

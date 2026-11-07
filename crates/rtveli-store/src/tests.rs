@@ -90,6 +90,23 @@ fn an_isolated_agents_branch_is_kept_and_goes_with_it() {
 }
 
 #[test]
+fn reads_only_move_forward_and_a_newcomer_has_read_everything() {
+    let mut store = Store::open_in_memory().unwrap();
+    let ada = store.create_agent(&spec("Ada")).unwrap();
+    let direct = store.direct_channel(ada.id).unwrap();
+    let first = store.append_message(direct, Author::User, MessageBody::User { text: "one".into() }).unwrap();
+    let second = store.append_message(direct, Author::User, MessageBody::User { text: "two".into() }).unwrap();
+    store.mark_read(None, direct, second.id).unwrap();
+    store.mark_read(None, direct, first.id).unwrap();
+    assert_eq!(store.reads().unwrap(), [(None, direct, second.id)], "never back");
+    let nino = rtveli_model::PersonId(4);
+    store.mark_all_read(Some(nino)).unwrap();
+    assert!(store.reads().unwrap().contains(&(Some(nino), direct, second.id)));
+    store.delete_agent(ada.id).unwrap();
+    assert!(store.reads().unwrap().is_empty(), "reads go with their channel");
+}
+
+#[test]
 fn permission_rules_are_kept_replaced_and_go_with_their_agent() {
     let mut store = Store::open_in_memory().unwrap();
     let ada = store.create_agent(&spec("Ada")).unwrap();
@@ -204,6 +221,7 @@ fn an_m1_database_moves_each_conversation_into_a_direct_channel() {
     assert_eq!(messages.len(), 2);
     assert_eq!((&messages[0].author, messages[0].body.text()), (&Author::User, Some("Fix it")));
     assert_eq!((&messages[1].author, messages[1].body.text()), (&ada_ref(AgentId(7)), Some("Fixed.")));
+    assert_eq!(store.reads().unwrap(), [(None, direct, messages[1].id)], "what was there counts as read");
 }
 
 #[test]

@@ -81,8 +81,20 @@ fn section_button(app: &App, section: Section, glyph: &'static Icon, label: &str
     let chosen = app.section == section && app.pane != Pane::Settings;
     let color = if chosen { k.c.text_base } else { k.c.text_muted };
     let mut face = el().size(22.0, 22.0).child(icon(glyph, 22.0).color(color).absolute(0.0, 0.0));
-    if let Some(dot) = attention(app, section, k) {
-        face = face.child(el().size(9.0, 9.0).radius(4.5).fill(dot).border(1.5, k.c.bg_deep).absolute(15.0, -2.0));
+    let unread: usize = match section {
+        Section::Chats => app.core.channels().iter().map(|c| app.core.unread(c.id)).sum(),
+        _ => 0,
+    };
+    match attention(app, section, k) {
+        // Something to answer comes first; then what you haven't read; then work under way.
+        Some(dot) if dot == k.c.warning.fg || unread == 0 => {
+            face = face.child(el().size(9.0, 9.0).radius(4.5).fill(dot).border(1.5, k.c.bg_deep).absolute(15.0, -2.0));
+        }
+        _ if unread > 0 => {
+            let pill = super::sidebar::count_pill("rail-unread", unread, k).border(1.5, k.c.bg_deep);
+            face = face.child(pill.absolute(11.0, -7.0));
+        }
+        _ => {}
     }
     let key = match section {
         Section::Chats => "rail-chats",

@@ -195,6 +195,37 @@ fn permission_answers_reach_the_agent_and_are_noted() {
 }
 
 #[test]
+fn each_reader_has_their_own_unread_news() {
+    use rtveli_core::model::{Author, Role};
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let channel = dm(&core, ada);
+    send(&mut core, channel, "hello");
+    settle(&mut core);
+    assert_eq!(core.unread_for(None, channel), 1, "Ada's reply; your own message isn't news");
+
+    // A newcomer starts with everything read; then has news of their own.
+    let (nino, _) = core.invite("Nino", Role::Member).unwrap();
+    assert_eq!(core.unread_for(Some(nino.id), channel), 0);
+    let as_nino = Author::Person(nino.as_ref());
+    core.execute_as(as_nino.clone(), Command::Send { channel, text: "hi from Nino".into() }).unwrap();
+    settle(&mut core);
+    assert_eq!(core.unread_for(Some(nino.id), channel), 1, "Ada's answer to Nino");
+    assert_eq!(core.unread_for(None, channel), 3, "for you: Nino's message too");
+
+    let last = core.messages(channel).last().unwrap().id;
+    core.execute_as(as_nino, Command::MarkRead { channel, message: last }).unwrap();
+    assert_eq!((core.unread_for(Some(nino.id), channel), core.unread_for(None, channel)), (0, 3));
+    let first = core.messages(channel)[0].id;
+    core.execute(Command::MarkRead { channel, message: last }).unwrap();
+    core.execute(Command::MarkRead { channel, message: first }).unwrap();
+    assert_eq!(core.unread_for(None, channel), 0, "reading never moves back");
+    let snapshot = core.snapshot_for(Some(nino.id));
+    assert_eq!(snapshot.channels.iter().find(|c| c.channel.id == channel).map(|c| c.unread), Some(0));
+}
+
+#[test]
 fn permission_rules_answer_questions_without_asking() {
     let dir = tempfile::tempdir().unwrap();
     let mut core = Core::in_memory(Arc::new(|| {})).unwrap();

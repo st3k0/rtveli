@@ -258,6 +258,10 @@ impl Workspace for Remote {
         self.http.get(&format!("/api/agents/{}/changes", agent.0)).map_err(|e| CoreError::Remote(e.to_string()))
     }
 
+    fn unread(&self, channel: ChannelId) -> usize {
+        self.state.snapshot.channels.iter().find(|c| c.channel.id == channel).map_or(0, |c| c.unread)
+    }
+
     fn rules(&self) -> &[rtveli_core::model::PermissionRule] {
         &self.state.snapshot.rules
     }

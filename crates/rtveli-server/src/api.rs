@@ -111,11 +111,13 @@ fn members_may(command: &Command) -> bool {
             | Command::AnswerApproval { .. }
             | Command::Cancel { .. }
             | Command::RunWorkflow { .. }
+            | Command::MarkRead { .. }
     )
 }
 
 async fn state(State(engine): State<Engine>, Me(me): Me) -> Result<Json<Snapshot>, ApiError> {
-    let mut snapshot = engine.read(|core| core.snapshot()).await.map_err(|_| gone())?;
+    let reader = me.id;
+    let mut snapshot = engine.read(move |core| core.snapshot_for(Some(reader))).await.map_err(|_| gone())?;
     snapshot.me = Some(me);
     Ok(Json(snapshot))
 }

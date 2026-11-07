@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{AgentId, ChannelId, PersonRef, RunId, Timestamp};
+use crate::{AgentId, ChannelId, PersonId, PersonRef, RunId, Timestamp};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -14,6 +14,30 @@ pub struct Message {
     pub author: Author,
     pub at: Timestamp,
     pub body: MessageBody,
+}
+
+impl Message {
+    /// Whether it is news for `reader` (`None`: the person at this computer), the kind that
+    /// makes a channel unread and is worth a notification: what an agent or someone else said, an
+    /// error, a handoff, a workflow's request or question. Tool steps, thoughts, notes and
+    /// checkpoints aren't, and neither is what the reader wrote.
+    pub fn is_news_for(&self, reader: Option<PersonId>) -> bool {
+        let theirs = match (&self.author, reader) {
+            (Author::User, None) => true,
+            (Author::Person(person), Some(me)) => person.id == me,
+            _ => false,
+        };
+        !theirs
+            && matches!(
+                self.body,
+                MessageBody::User { .. }
+                    | MessageBody::Agent { .. }
+                    | MessageBody::Error { .. }
+                    | MessageBody::Handoff { .. }
+                    | MessageBody::WorkflowStep { .. }
+                    | MessageBody::Approval { .. }
+            )
+    }
 }
 
 /// Who an entry is from. An agent's name is kept with it, so the history still reads well after

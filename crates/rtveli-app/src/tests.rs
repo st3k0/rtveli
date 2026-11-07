@@ -410,6 +410,65 @@ fn a_message_nobody_was_mentioned_in_gets_a_hint() {
     assert_on_screen(&rt, &["send-hint"]);
 }
 
+#[test]
+fn unread_news_shows_until_you_look_and_notifies_only_in_the_background() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = open(&dir.path().join("rtveli.db"));
+    let ada = add_agent(&mut app, "Ada", fake(), dir.path());
+    let linus = add_agent(&mut app, "Linus", fake(), dir.path());
+    app.open_agent(linus);
+    let (ada_dm, linus_dm) = (app.core.direct_channel(ada).unwrap(), app.core.direct_channel(linus).unwrap());
+    let mut rt = runtime(app);
+    let titles = |app: &App| app.notifier.sent().iter().map(|a| a.title.clone()).collect::<Vec<_>>();
+
+    // You're away, looking at Linus, while Ada is asked something.
+    set(&mut rt, |app| app.focused = false);
+    rt.state.core.execute(Command::Send { channel: ada_dm, text: "permission please".into() }).unwrap();
+    pump(&mut rt, Duration::from_secs(10), |app| !app.core.permissions(ada_dm).is_empty());
+    let asked = rt.state.notifier.sent().iter().find(|a| a.title == "Ada asks to").cloned();
+    assert_eq!(asked.map(|a| a.body), Some("Run `ls`".into()));
+    let allow = rt.state.core.permissions(ada_dm)[0].1.options[0].id.clone();
+    rt.state.core.execute(Command::AnswerPermission { channel: ada_dm, agent: ada, option_id: Some(allow) }).unwrap();
+    pump(&mut rt, Duration::from_secs(10), |app| !app.core.any_busy());
+    rt.frame(1.0 / 60.0);
+    let news: Vec<String> =
+        titles(&rt.state).into_iter().filter(|t| t.starts_with("Ada") && t != "Ada asks to").collect();
+    assert_eq!(news.len(), 1, "one notification once Ada finished: {:?}", titles(&rt.state));
+    assert!(rt.state.core.unread(ada_dm) > 0);
+    assert_on_screen(&rt, &[&format!("unread-{}", ada_dm.0), "rail-unread"]);
+
+    // Coming back doesn't read Ada's chat; opening it does.
+    set(&mut rt, |app| app.focus_changed(true));
+    assert!(rt.state.core.unread(ada_dm) > 0);
+    press(&mut rt, &format!("agent-{}", ada.0));
+    assert_eq!(rt.state.core.unread(ada_dm), 0);
+    assert!(rt.find(&format!("unread-{}", ada_dm.0)).is_none() && rt.find("rail-unread").is_none());
+
+    // What comes in where you're looking, while you look, is read and not notified.
+    let told = rt.state.notifier.sent().len();
+    rt.state.core.execute(Command::Send { channel: ada_dm, text: "and again".into() }).unwrap();
+    pump(&mut rt, Duration::from_secs(10), |app| !app.core.any_busy());
+    rt.frame(1.0 / 60.0);
+    assert_eq!((rt.state.core.unread(ada_dm), rt.state.notifier.sent().len()), (0, told));
+    assert_eq!(rt.state.core.unread(linus_dm), 0);
+}
+
+#[test]
+fn notifications_turn_off_and_stay_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let places = Places::new(dir.path().to_path_buf(), false);
+    assert!(places.notifications(), "on unless turned off");
+    let mut app = App::with(Box::new(Core::in_memory(Arc::new(|| {})).unwrap()), Some(places));
+    app.notifier = crate::app::Notifier::System;
+    let mut rt = runtime(app);
+    press(&mut rt, "rail-settings");
+    press(&mut rt, "notifications");
+    assert!(!rt.state.notifications_on());
+    assert!(!Places::new(dir.path().to_path_buf(), false).notifications(), "kept");
+    press(&mut rt, "notifications");
+    assert!(rt.state.notifications_on() && Places::new(dir.path().to_path_buf(), false).notifications());
+}
+
 /// Poll and draw frames until `done`, as the window does when an agent wakes it.
 fn pump(rt: &mut Runtime<App>, limit: Duration, done: impl Fn(&App) -> bool) {
     let start = Instant::now();

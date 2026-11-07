@@ -276,6 +276,25 @@ repository never touch each other's files or the user's checkout.
   sender left uncommitted, adds to the task where its branch is and how to diff it, and records the
   branch on the `Handoff` message.
 
+## Unread and notifications
+
+- **What's news.** `Message::is_news_for(reader)` says which messages make a channel unread: what an
+  agent or someone else said, errors, handoffs, workflow steps and approvals; not tool steps,
+  thoughts, notes, checkpoints, or what the reader wrote. The reader is a person on a server, or
+  `None`: the person at this computer.
+- **Where each reader is.** The store keeps each reader's last-read message per channel (`reads`).
+  The migration that added it counts what was there as read, and a newcomer starts with everything
+  read. `MarkRead` moves a reader's place forward, never back; members may send it. The snapshot
+  carries the asking reader's `unread` per channel (`Core::snapshot_for`).
+- **Reading.** Clients mark the open channel read up to its last message while their window or tab
+  is in front.
+- **Notifications are the client's.** Each client compares what it sees after a poll with what it saw
+  before: a new permission question, a run waiting for approval, or more unread news in a channel
+  (told once no agent there is still working, so a turn is one notification). Nothing is told for
+  what was there when the workspace opened, or while the window is in front. The desktop app shows
+  system notifications (`notify-rust`, off a background thread; off in Settings, kept as a file in
+  the data folder); the web client uses the browser's, once the person turns them on.
+
 ## Permission rules
 
 A rule (`PermissionRule`: an agent or every agent, a pattern on the request's title, allow or
@@ -303,6 +322,7 @@ One SQLite file, WAL mode, foreign keys on. Migrations are SQL strings applied i
 | `people` | name (unique, case-insensitive), role (owner or member), the token's SHA-256 |
 | `branches` | an isolated agent's branch: repository, name, base branch and commit, worktree (deleted with the agent) |
 | `permission_rules` | an agent (or NULL: every agent), a title pattern, allow or refuse (deleted with the agent) |
+| `reads` | each reader's last-read message per channel; reader 0 is the person at this computer (deleted with the channel) |
 
 Messages keep their author's name, so what a deleted agent said in a group channel still reads well.
 
