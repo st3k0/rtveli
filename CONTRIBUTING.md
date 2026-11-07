@@ -12,9 +12,11 @@ CI runs the same three. Real-agent checks are opt-in; see the README.
 
 ## Conventions
 
-- **Crate boundaries.** Dependencies point app → core → {store, agents} → model. The app never imports
-  `rtveli-store` or `rtveli-agents`; it goes through `rtveli-core` (which re-exports the model as
-  `rtveli_core::model`).
+- **Crate boundaries.** Dependencies point app → core → {store, agents, hub} → model. The app never
+  imports `rtveli-store` or `rtveli-agents`; it goes through `rtveli-core`, which re-exports the model as
+  `rtveli_core::model`. (It uses `rtveli-hub` only to serve `rtveli --mcp`.)
+- **Agent-facing text.** Prompts and team tool answers are read by models. Keep them short, specific and
+  self-contained, and test their exact wording where it matters.
 - **State changes go through `Command`.** Add a variant rather than a new public method that mutates
   `Core`, so remote clients get the feature too.
 - **Errors.** Library crates return typed errors (`thiserror`), with messages written for the person
@@ -26,6 +28,7 @@ CI runs the same three. Real-agent checks are opt-in; see the README.
 - **Tests.** Name a test for the behaviour it checks (`names_are_unique_ignoring_case`). Prefer the fake
   agent or `Core::apply_event` over mocks. UI tests press real buttons in the headless runtime.
 - **UI.** Views read `&App` and wire handlers to `App` actions; they never change state themselves. Give
-  every control a stable `key`, because tests find controls by it.
+  every control a stable `key`, because tests find controls by it. Don't wrap groups of controls in a
+  kit `Field`: it takes presses to focus its one control.
 - **Commits.** One logical change per commit, in the imperative: "Store tool call diffs", not
   "fixes".
