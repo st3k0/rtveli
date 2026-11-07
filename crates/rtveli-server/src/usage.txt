@@ -1,0 +1,17 @@
+rtveli-server: Rtveli for a team, on a server.
+
+  rtveli-server [--listen ADDR] [--data DIR] [--public-url URL] [--owner NAME] [--demo]
+  rtveli-server [--data DIR] invite NAME
+  rtveli-server [--data DIR] link NAME
+
+  --listen ADDR      where to listen (default 127.0.0.1:7420; 0.0.0.0:7420 for other machines,
+                     behind HTTPS)
+  --data DIR         where the workspace lives (default: RTVELI_DATA_DIR, or the usual place)
+  --public-url URL   the address people use, for invite links (like https://rtveli.example.com)
+  --owner NAME       the owner's name, on the first start (default Owner)
+  --demo             a demo workspace with scripted agents (in DIR/demo)
+  invite NAME        add a teammate and print their link
+  link NAME          a new link for someone who lost theirs (the old one stops working)
+
+The first start makes you the owner and prints your link. Agents run on this machine, on the plans
+signed in here (run `claude` or `codex` once to sign in).

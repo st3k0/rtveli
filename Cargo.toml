@@ -17,11 +17,13 @@ rtveli-store = { path = "crates/rtveli-store" }
 rtveli-agents = { path = "crates/rtveli-agents" }
 rtveli-hub = { path = "crates/rtveli-hub" }
 rtveli-core = { path = "crates/rtveli-core" }
+rtveli-server = { path = "crates/rtveli-server" }
 
 # Rune is pre-release: pin one `dev` commit and upgrade on purpose (both crates at the same rev).
 rune = { git = "https://github.com/anomalyco/rune", rev = "1ad9cf69a22c86e9803b257220eae8ee6456c9ce" }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "1ad9cf69a22c86e9803b257220eae8ee6456c9ce", features = ["markdown"] }
 
+axum = { version = "0.8", features = ["ws"] }
 directories = "6"
 getrandom = "0.4"
 jiff = "0.2"
@@ -32,6 +34,8 @@ serde_json = "1"
 shell-words = "1"
 tempfile = "3"
 thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "signal", "time"] }
+tower-http = { version = "0.7", features = ["trace"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 ureq = { version = "3", default-features = false, features = ["json"] }

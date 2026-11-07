@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rtveli</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div id="signin" class="signin" hidden>
+    <h1>Rtveli</h1>
+    <p>Open the invite link you were given, or paste it here.</p>
+    <form id="signin-form">
+      <input id="signin-link" placeholder="https://…/#token=…" autocomplete="off" aria-label="Invite link">
+      <button type="submit" class="primary">Sign in</button>
+    </form>
+    <p id="signin-error" class="error" role="alert"></p>
+  </div>
+
+  <div id="app" class="app" hidden>
+    <nav class="sidebar" aria-label="Channels, workflows and agents">
+      <header class="sidebar-head">
+        <span class="brand">Rtveli</span>
+        <span id="me" class="me"></span>
+      </header>
+      <div class="sidebar-list">
+        <section>
+          <h2>Channels <button id="new-channel" class="ghost owner-only" title="New channel" aria-label="New channel">+</button></h2>
+          <ul id="channels"></ul>
+        </section>
+        <section>
+          <h2>Workflows</h2>
+          <ul id="workflows"></ul>
+        </section>
+        <section>
+          <h2>Agents <button id="new-agent" class="ghost owner-only" title="New agent" aria-label="New agent">+</button></h2>
+          <ul id="agents"></ul>
+        </section>
+      </div>
+      <footer class="sidebar-foot">
+        <button id="invite" class="owner-only">Invite a teammate</button>
+        <button id="stop-all" class="owner-only" hidden>Stop all</button>
+      </footer>
+    </nav>
+
+    <main class="main">
+      <header class="chat-head">
+        <div>
+          <div id="title" class="title"></div>
+          <div id="subtitle" class="subtitle"></div>
+        </div>
+        <div id="members" class="members"></div>
+      </header>
+      <div id="error" class="banner" role="alert" hidden></div>
+      <div id="messages" class="messages" aria-live="polite"></div>
+      <div id="asks" class="asks"></div>
+      <form id="composer" class="composer">
+        <textarea id="text" rows="1" placeholder="Message" aria-label="Message"></textarea>
+        <button id="stop" type="button" hidden>Stop</button>
+        <button id="send" type="submit" class="primary">Send</button>
+      </form>
+    </main>
+  </div>
+
+  <dialog id="dialog">
+    <form method="dialog" id="dialog-form">
+      <h2 id="dialog-title"></h2>
+      <div id="dialog-body"></div>
+      <p id="dialog-error" class="error" role="alert"></p>
+      <div class="dialog-actions">
+        <button value="cancel" formnovalidate>Close</button>
+        <button id="dialog-ok" value="ok" class="primary">OK</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/app.js"></script>
+</body>
+</html>
