@@ -4,7 +4,7 @@
 "use strict";
 
 const TOKEN_KEY = "rtveli.token";
-const state = { token: null, data: null, channel: null, view: null, socket: null, timer: null, refreshing: false, again: false };
+const state = { token: null, data: null, channel: null, view: null, socket: null, timer: null, refreshing: false, again: false, section: "chats", settings: false };
 const $ = (id) => document.getElementById(id);
 
 // Small DOM helper: el("div", { class: "x", onclick }, child, "text", …)
@@ -286,15 +286,67 @@ const short = (at) => (sameDay(at, Date.now()) ? clock(at) : dayLabel(at));
 
 function render() {
   const data = state.data;
-  $("me").textContent = data.me.name;
-  $("me-role").textContent = data.me.role === "owner" ? "Owner" : "Member";
-  $("me-avatar").replaceChildren(avatar("person", data.me.id, data.me.name, 26));
-  $("place").textContent = location.host;
   for (const node of document.querySelectorAll(".owner-only")) node.hidden = !isOwner();
   $("stop-all").hidden = !isOwner() || !data.busy;
+  $("rail-workspace").title = `${data.me.name} on ${location.host}`;
+  renderRail(data);
   renderSidebar(data);
-  renderChannel(data, state.view);
+  for (const id of ["chat-head", "scroller", "chat-foot"]) $(id).hidden = state.settings;
+  $("settings").hidden = !state.settings;
+  if (state.settings) renderSettings(data);
+  else renderChannel(data, state.view);
 }
+
+// The rail: sections, the providers agents run on (ringed by how they're doing), and settings.
+// Rtveli's own line icons, as in the desktop app's ui/icons.rs.
+const stroke = (d) => [["path", { d, fill: "none", stroke: "currentColor", "stroke-width": 1.7, "stroke-linecap": "round", "stroke-linejoin": "round" }]];
+const RAIL_ICONS = {
+  chats: stroke("M4.5 6.5A2.5 2.5 0 0 1 7 4H17A2.5 2.5 0 0 1 19.5 6.5V13.5A2.5 2.5 0 0 1 17 16H11L7 19.5V16A2.5 2.5 0 0 1 4.5 13.5Z M8.5 9H15.5 M8.5 12H13"),
+  agents: stroke("M6 9.5A2.5 2.5 0 0 1 8.5 7H15.5A2.5 2.5 0 0 1 18 9.5V16.5A2.5 2.5 0 0 1 15.5 19H8.5A2.5 2.5 0 0 1 6 16.5Z M12 7V4.5 M10 12V13.5 M14 12V13.5 M3.5 12V14 M20.5 12V14"),
+  workflows: stroke("M5 4.5H9V8.5H5Z M15 15.5H19V19.5H15Z M7 8.5V11.5A2 2 0 0 0 9 13.5H15A2 2 0 0 1 17 15.5 M15 6.5H19 M17 4.5V8.5"),
+  settings: stroke("M12 9.2A2.8 2.8 0 1 0 12 14.8A2.8 2.8 0 1 0 12 9.2Z M10.6 3.5H13.4L13.9 5.8L15.8 6.9L18 6.1L19.4 8.5L17.7 10.1V12.3L19.4 13.9L18 16.3L15.8 15.5L13.9 16.6L13.4 18.9H10.6L10.1 16.6L8.2 15.5L6 16.3L4.6 13.9L6.3 12.3V10.1L4.6 8.5L6 6.1L8.2 6.9L10.1 5.8Z"),
+};
+const SECTION_TITLES = { chats: "Chats", agents: "Agents", workflows: "Workflows" };
+
+function attention(data, section) {
+  if (section === "chats") return data.channels.some((c) => c.asking) ? "warn" : data.busy ? "info" : null;
+  if (section === "agents") return data.agents.some((a) => busy(a.status)) ? "info" : null;
+  const active = data.workflows.find((w) => w.run);
+  return active ? (active.run.status === "awaiting_approval" ? "warn" : "info") : null;
+}
+
+function renderRail(data) {
+  for (const section of Object.keys(SECTION_TITLES)) {
+    const button = $(`rail-${section}`);
+    const dot = attention(data, section);
+    button.replaceChildren(...[svg(24, RAIL_ICONS[section], 22, "currentColor"), dot ? el("span", { class: `rail-dot dot ${dot}` }) : null].filter(Boolean));
+    button.setAttribute("aria-current", String(!state.settings && state.section === section));
+  }
+  $("rail-settings").replaceChildren(svg(24, RAIL_ICONS.settings, 22, "currentColor"));
+  $("rail-settings").setAttribute("aria-current", String(state.settings));
+  const kinds = Object.keys(PROVIDER_LABELS).filter((kind) => data.agents.some((a) => a.provider?.kind === kind));
+  $("rail-providers").replaceChildren(...kinds.map((kind) => {
+    const on = data.agents.filter((a) => a.provider?.kind === kind);
+    const fallback = on.some((a) => a.on_fallback);
+    const working = on.some((a) => busy(a.status));
+    const [ring, how] = fallback ? ["warn", "its plan ran out; agents moved to their fallback"] : working ? ["info", "working"] : ["ok", "ready"];
+    return el("button", { class: `rail-provider ${ring}`, title: `${PROVIDER_LABELS[kind]} · ${on.map((a) => a.name).join(", ")} · ${how}`, onclick: openSettings }, logo(kind, 18));
+  }));
+}
+
+function showSection(section) {
+  state.section = section;
+  state.settings = false;
+  $("search").value = "";
+  render();
+}
+function openSettings() {
+  state.settings = true;
+  render();
+}
+for (const section of Object.keys(SECTION_TITLES)) $(`rail-${section}`).addEventListener("click", () => showSection(section));
+$("rail-settings").addEventListener("click", openSettings);
+$("rail-workspace").addEventListener("click", openSettings);
 
 function previewLine(preview) {
   if (!preview) return "";
@@ -313,43 +365,98 @@ function rowButton(current, onclick, face, name, tag, when, line, marker) {
 }
 
 function renderSidebar(data) {
+  const section = state.section || "chats";
+  $("list-title").textContent = SECTION_TITLES[section];
+  $("new-channel").hidden = !isOwner() || section !== "chats";
+  $("new-agent").hidden = !isOwner() || section === "workflows";
   const query = $("search").value.trim().toLowerCase();
   const matches = (...texts) => !query || texts.some((t) => (t || "").toLowerCase().includes(query));
-  const note = (text) => (query ? [] : [el("li", { class: "empty-note" }, text)]);
-
-  const groups = data.channels.filter((c) => c.kind === "group" && matches(c.name, c.topic));
-  $("channels").replaceChildren(...(groups.length ? groups.map((c) => {
-    const members = c.members.slice(0, 2);
-    const face = members.length === 0 ? el("span", { class: "tile" }, "#")
-      : members.length === 1 ? agentFace(members[0], 32)
-      : el("span", { class: "cluster" }, agentFace(members[0], 22), agentFace(members[1], 22));
-    const marker = c.asking ? "warn" : busyIn(c).length ? "info" : null;
-    return rowButton(state.channel === c.id, () => openChannel(c.id), face, `# ${c.name}`, null,
-      c.preview ? short(c.preview.at) : null, previewLine(c.preview) || c.topic || "", marker);
-  }) : note("No channels yet.")));
-
-  const workflows = data.workflows.filter((w) => matches(w.name));
-  $("workflows").replaceChildren(...(workflows.length ? workflows.flatMap((w) => {
-    const status = w.run ? (w.run.status === "awaiting_approval" ? "Waiting for approval" : "Running") : !w.enabled ? "Paused" : (w.schedule_text || "By hand");
-    const marker = w.run ? (w.run.status === "awaiting_approval" ? "warn" : "info") : null;
-    const item = rowButton(false, () => openChannel(w.channel), el("span", { class: "tile" }, "✦"), w.name, null, null, status, marker);
-    return w.run ? [item] : [item, el("li", {}, el("button", { class: "run-now", onclick: () => run({ command: "run_workflow", workflow: w.id }) }, "Run now"))];
-  }) : note("Workflows run steps on a schedule.")));
-
-  const agents = data.agents.filter((a) => matches(a.name));
-  $("agents").replaceChildren(...(agents.length ? agents.map((a) => {
-    const direct = channelOf(a.direct_channel);
-    const kind = a.provider?.kind;
-    const tag = kind ? [logo(kind, 11), PROVIDER_LABELS[kind]] : null;
-    return rowButton(state.channel === a.direct_channel, () => openChannel(a.direct_channel), agentFace(a.id, 32, a.status), a.name, tag,
-      direct?.preview ? short(direct.preview.at) : null, previewLine(direct?.preview) || a.role || "No messages yet", busy(a.status) ? "info" : null);
-  }) : note("No agents yet.")));
+  const empty = (text) => [el("li", { class: "empty-note" }, query ? "Nothing matches." : text)];
+  let items = [];
+  if (section === "chats") {
+    // Channels and agents' direct messages, the latest first; those with nothing yet last.
+    const chats = data.channels.filter((c) => c.kind === "group" && matches(c.name, c.topic)).map((c) => ({ at: c.preview?.at ?? -1, order: 0, row: channelRow(c) }))
+      .concat(data.agents.filter((a) => matches(a.name)).map((a) => ({ at: channelOf(a.direct_channel)?.preview?.at ?? -1, order: 1, row: agentRow(a) })));
+    chats.sort((x, y) => (y.at - x.at) || (x.order - y.order));
+    items = chats.map((c) => c.row);
+    if (!items.length) items = empty("No agents yet.");
+  } else if (section === "agents") {
+    items = data.agents.filter((a) => matches(a.name, a.role)).map(rosterRow);
+    if (!items.length) items = empty("No agents yet.");
+  } else {
+    items = data.workflows.filter((w) => matches(w.name)).flatMap(workflowRow);
+    if (!items.length) items = empty("Workflows run steps for agents, by hand or on a schedule.");
+  }
+  $("list").replaceChildren(...items);
 }
+
+function channelRow(c) {
+  const members = c.members.slice(0, 2);
+  const face = members.length === 0 ? el("span", { class: "tile" }, "#")
+    : members.length === 1 ? agentFace(members[0], 32)
+    : el("span", { class: "cluster" }, agentFace(members[0], 22), agentFace(members[1], 22));
+  const marker = c.asking ? "warn" : busyIn(c).length ? "info" : null;
+  return rowButton(!state.settings && state.channel === c.id, () => openChannel(c.id), face, `# ${c.name}`, null,
+    c.preview ? short(c.preview.at) : null, previewLine(c.preview) || c.topic || "", marker);
+}
+
+const providerTag = (kind) => (kind ? [logo(kind, 11), PROVIDER_LABELS[kind]] : null);
+
+function agentRow(a) {
+  const direct = channelOf(a.direct_channel);
+  return rowButton(!state.settings && state.channel === a.direct_channel, () => openChannel(a.direct_channel), agentFace(a.id, 32, a.status), a.name, providerTag(a.provider?.kind),
+    direct?.preview ? short(direct.preview.at) : null, previewLine(direct?.preview) || a.role || "No messages yet", busy(a.status) ? "info" : null);
+}
+
+// An agent in the Agents list: what it runs on and how hard it thinks.
+function rosterRow(a) {
+  const kind = a.provider?.kind;
+  const model = a.provider?.model || "Default model";
+  const effort = a.effort && ["claude_code", "codex", "gemini"].includes(kind) ? ` · ${a.effort[0].toUpperCase()}${a.effort.slice(1)}` : "";
+  return rowButton(!state.settings && state.channel === a.direct_channel, () => openChannel(a.direct_channel), agentFace(a.id, 36, a.status), a.name, providerTag(kind),
+    null, [kind ? logo(kind, 12) : null, ` ${model}${effort}`], busy(a.status) ? "info" : null);
+}
+
+function workflowRow(w) {
+  const status = w.run ? (w.run.status === "awaiting_approval" ? "Waiting for approval" : "Running") : !w.enabled ? "Paused" : (w.schedule_text || "By hand");
+  const marker = w.run ? (w.run.status === "awaiting_approval" ? "warn" : "info") : null;
+  const item = rowButton(false, () => openChannel(w.channel), el("span", { class: "tile" }, svg(24, RAIL_ICONS.workflows, 16, "currentColor")), w.name, null, null, status, marker);
+  return w.run ? [item] : [item, el("li", {}, el("button", { class: "run-now", onclick: () => run({ command: "run_workflow", workflow: w.id }) }, "Run now"))];
+}
+
+// Settings: the workspace and who you are, its people (owners invite), the providers, and Rtveli.
+function renderSettings(data) {
+  const card = (...children) => el("div", { class: "settings-card" }, ...children);
+  const section = (title, ...children) => el("section", {}, el("h3", {}, title), ...children);
+  const people = data.people.map((p) => el("div", { class: "settings-row" }, avatar("person", p.id, p.name, 28),
+    el("div", { class: "grow" }, el("strong", {}, p.name, p.id === data.me.id ? " (you)" : ""), el("div", { class: "note" }, p.role === "owner" ? "Owner" : "Member"))));
+  const providers = Object.keys(PROVIDER_LABELS).map((kind) => {
+    const on = data.agents.filter((a) => a.provider?.kind === kind).map((a) => a.name);
+    const models = (data.models.find((m) => m.kind === kind)?.models || []).filter((m) => m.id !== "default").length;
+    const listable = ["claude_code", "codex", "gemini"].includes(kind);
+    const loading = (data.loading_models || []).includes(kind);
+    const right = loading ? el("span", { class: "note" }, "Asking…")
+      : models ? el("span", { class: "note" }, `${models} models`)
+      : listable && isOwner() ? el("button", { class: "ghost", onclick: () => run({ command: "load_models", provider: kind }) }, "List models") : null;
+    return el("div", { class: "settings-row" }, el("span", { class: "tile" }, logo(kind, 18)),
+      el("div", { class: "grow" }, el("strong", {}, PROVIDER_LABELS[kind]), el("div", { class: "note" }, on.length ? on.join(", ") : "No agents")), right);
+  });
+  $("settings").replaceChildren(
+    el("h2", {}, "Settings"),
+    section("Workspace", card(el("div", { class: "settings-row" }, el("span", { class: "logo" }, "R"),
+      el("div", { class: "grow" }, el("strong", {}, location.host), el("div", { class: "note" }, `You're ${data.me.name}, ${data.me.role === "owner" ? "an owner" : "a member"}. Agents run on this server's plans.`))))),
+    section("People", card(...people, isOwner() ? el("div", { class: "settings-row" }, el("button", { onclick: invite }, "Invite a teammate")) : null)),
+    section("Providers", card(...providers)),
+    section("About", card(el("div", { class: "note" }, "Rtveli, served by rtveli-server."))),
+  );
+}
+
 $("search").addEventListener("input", () => state.data && renderSidebar(state.data));
 
 function openChannel(id) {
   if (!id) return;
   state.channel = id;
+  state.settings = false;
   $("hint").hidden = true;
   refresh();
 }
@@ -369,9 +476,9 @@ function renderChannel(data, view) {
   $("title").textContent = channel.name;
   $("subtitle").textContent = direct ? [agent?.runs_on, agent?.folder].filter(Boolean).join(" · ") : (channel.topic || "No topic");
   const shown = channel.members.slice(0, 4);
-  $("members").replaceChildren(direct ? [] : el("span", { class: "stack", title: channel.members.map(agentName).join(", ") },
+  $("members").replaceChildren(...(direct ? [] : [el("span", { class: "stack", title: channel.members.map(agentName).join(", ") },
     shown.map((id) => agentFace(id, 24, channel.sessions.find((s) => s.agent === id)?.status)),
-    channel.members.length > shown.length ? el("span", { class: "more" }, `+${channel.members.length - shown.length}`) : null));
+    channel.members.length > shown.length ? el("span", { class: "more" }, `+${channel.members.length - shown.length}`) : null)]));
   $("text").placeholder = direct ? `Message ${channel.name}` : `Message #${channel.name}`;
   $("route").textContent = direct ? `Goes to ${channel.name}.`
     : channel.members.length === 0 ? "Nobody's here to answer yet."
@@ -679,7 +786,7 @@ function dialog(title, body, okLabel, onOk) {
 
 const field = (label, input, help) => [el("label", { for: input.id }, label), input, help ? el("p", { class: "help" }, help) : null];
 
-$("invite").addEventListener("click", () => {
+function invite() {
   const name = el("input", { id: "invite-name", placeholder: "Nino", autocomplete: "off" });
   dialog("Invite a teammate", field("Name", name, "They'll appear under this name in channels."), "Make a link", async () => {
     const answer = await api("/api/people", { method: "POST", body: JSON.stringify({ name: name.value }) });
@@ -692,7 +799,7 @@ $("invite").addEventListener("click", () => {
     refresh();
     return false;
   });
-});
+}
 
 $("new-agent").addEventListener("click", () => {
   const name = el("input", { id: "agent-name", placeholder: "Ada", autocomplete: "off" });
