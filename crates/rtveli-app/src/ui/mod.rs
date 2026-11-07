@@ -4,6 +4,7 @@
 mod agent_editor;
 mod channel_editor;
 pub mod chat;
+mod connect;
 pub mod diff;
 mod form;
 mod message;
@@ -12,7 +13,7 @@ mod workflow_editor;
 
 use std::sync::OnceLock;
 
-use rtveli_core::Status;
+use rtveli_core::{Place, Status};
 use rune::{Color, Cx, El, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 
@@ -42,9 +43,21 @@ fn main_pane(app: &App, k: &Kit) -> El {
         (Pane::Chat, Some(channel)) => chat::view(app, channel, k),
         (Pane::ChannelEditor, _) => channel_editor::view(app, k),
         (Pane::WorkflowEditor, _) => workflow_editor::view(app, k),
+        (Pane::Connect, _) => connect::view(app, k),
         (Pane::AgentEditor | Pane::Chat, _) => agent_editor::view(app, k),
     };
     let mut pane = col().key("main").grow(1.0).min_w(0.0).h_full();
+    if let Place::Server { problem: Some(problem), .. } = app.core.place() {
+        pane = pane.child(
+            row()
+                .key("server-problem")
+                .w_full()
+                .px(16.0)
+                .py(8.0)
+                .fill(k.c.warning.bg)
+                .child(text(problem).font(k.ty.ui).color(k.c.warning.fg).wrap().grow(1.0).shrink()),
+        );
+    }
     if let Some(error) = &app.error {
         pane = pane.child(error_banner(error, k));
     }

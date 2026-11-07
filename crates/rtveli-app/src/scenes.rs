@@ -108,13 +108,13 @@ pub fn team(app: &mut App) {
             "Review the expiry fix in `src/session.rs` (`>` became `>=`). Run `cargo test` and reply with your verdict."
                 .into(),
     };
-    if let Err(e) = app.core.post_as(launch, ada, handoff) {
+    if let Err(e) = core(app).post_as(launch, ada, handoff) {
         panic!("preview handoff: {e}");
     }
     event(app, ada, launch, SessionEvent::MessageChunk("Fixed, and handed the review to Linus.".into()));
     event(app, ada, launch, SessionEvent::TurnEnded { stop_reason: "end_turn".into() });
     event(app, linus, launch, tool("r1", "Run `cargo test`", "execute", ToolStatus::InProgress, vec![]));
-    if let Err(e) = app.core.post_as(launch, linus, MessageBody::Agent { text: "On it.".into() }) {
+    if let Err(e) = core(app).post_as(launch, linus, MessageBody::Agent { text: "On it.".into() }) {
         panic!("preview post: {e}");
     }
 }
@@ -214,12 +214,20 @@ fn add_agent(app: &mut App, name: &str, provider: Provider, instructions: &str) 
     }
 }
 
+/// Previews run on an in-memory core of this computer's.
+fn core(app: &mut App) -> &mut rtveli_core::Core {
+    match app.core.local() {
+        Some(core) => core,
+        None => panic!("previews run on a local core"),
+    }
+}
+
 fn direct(app: &App, agent: AgentId) -> ChannelId {
     app.core.direct_channel(agent).unwrap_or_else(|| panic!("no direct channel"))
 }
 
 fn event(app: &mut App, agent: AgentId, channel: ChannelId, event: SessionEvent) {
-    if let Err(e) = app.core.apply_event(agent, channel, event) {
+    if let Err(e) = core(app).apply_event(agent, channel, event) {
         panic!("preview event: {e}");
     }
 }

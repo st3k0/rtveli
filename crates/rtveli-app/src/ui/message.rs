@@ -12,8 +12,13 @@ use crate::app::App;
 pub fn view(app: &App, channel: &Channel, message: &Message, k: &Kit) -> El {
     let key = format!("message-{}", message.id.0);
     let label = |s: &str| text(s.to_string()).font(k.ty.small_medium).color(k.c.text_muted);
+    let place = app.core.place();
+    let me = place.me().map(|p| p.id);
     let author = match &message.author {
+        // On a server, the server's own computer is nobody here.
+        Author::User if me.is_some() => "Someone at the server",
         Author::User => "You",
+        Author::Person(person) if Some(person.id) == me => "You",
         Author::Person(person) => person.name.as_str(),
         Author::Agent(agent) => agent.name.as_str(),
         Author::System => "Rtveli",

@@ -11,7 +11,7 @@ use rune::{Env, Runtime, TextEdit};
 
 use rtveli_core::model::ProviderKind;
 
-use crate::app::{App, Pane};
+use crate::app::{App, Pane, Places};
 use crate::{poll, scenes, ui};
 
 const SIZE: (f32, f32) = (1040.0, 700.0);
@@ -371,4 +371,45 @@ fn a_handoff_shows_up_in_the_channel() {
     let Some(handoff) = handoff else { panic!("no handoff in the channel") };
     let key = format!("message-{}", handoff.id.0);
     assert_on_screen(&rt, &[key.as_str()]);
+}
+
+/// The window on a server: connect with an invite link, work with the team as a member, then
+/// disconnect back to this computer's workspace.
+#[test]
+fn the_window_connects_to_a_server_and_back() {
+    let server = rtveli_server::test_support::demo_server();
+    let dir = tempfile::tempdir().unwrap();
+    let places = Places::new(dir.path().to_path_buf(), false);
+    let (here, _) = places.open_here(Arc::new(|| {})).unwrap();
+    let mut rt = runtime(App::with(Box::new(here), Some(places.clone())));
+    assert_on_screen(&rt, &["open-connect", "new-agent"]);
+
+    press(&mut rt, "open-connect");
+    set(&mut rt, |app| app.connect.link = TextEdit::new("not a link"));
+    press(&mut rt, "connect-save");
+    assert!(rt.state.connect.error.as_deref().is_some_and(|e| e.contains("isn't an invite link")));
+    let link = server.link(&server.member);
+    set(&mut rt, |app| app.connect.link = TextEdit::new(&link));
+    press(&mut rt, "connect-save");
+    assert_eq!(rt.state.pane, Pane::Chat, "connected: {:?}", rt.state.connect.error);
+    assert!(places.saved_link().is_some(), "the next start goes back there");
+    assert_on_screen(&rt, &["server", "disconnect"]);
+    assert!(rt.find("new-agent").is_none() && rt.find("edit-channel").is_none(), "members don't manage");
+
+    let launch = rt.state.core.channels().iter().find(|c| c.name() == "launch").map(|c| c.id).unwrap();
+    let ada = rt.state.core.agents().iter().find(|a| a.name() == "Ada").map(|a| a.id).unwrap();
+    press(&mut rt, &format!("channel-{}", launch.0));
+    set(&mut rt, |app| app.composer = TextEdit::new("@Ada fix the failing sign-in test"));
+    press(&mut rt, "send");
+    pump(&mut rt, Duration::from_secs(20), |app| {
+        app.core
+            .messages(launch)
+            .iter()
+            .any(|m| m.author.agent() == Some(ada) && matches!(m.body, MessageBody::Agent { .. }))
+    });
+
+    press(&mut rt, "disconnect");
+    assert_eq!(rt.state.core.place(), rtveli_core::Place::Here);
+    assert!(places.saved_link().is_none());
+    assert_on_screen(&rt, &["open-connect"]);
 }
