@@ -100,7 +100,10 @@ fn the_workflow_scenes_lay_out_their_parts() {
             "workflow-run",
         ],
     );
-    assert_on_screen(&preview(scenes::approval), &["workflow-1", "approve-1", "reject-1"]);
+    let mut approval = preview(scenes::approval);
+    assert_on_screen(&approval, &["approve-1", "reject-1"]);
+    press(&mut approval, "rail-workflows");
+    assert_on_screen(&approval, &["workflow-1"]);
 }
 
 #[test]
@@ -216,8 +219,11 @@ fn the_picker_chooses_a_model_and_an_effort() {
     press(&mut rt, "model-default");
     assert_eq!(rt.state.agent_editor.provider.model.text, "");
     press(&mut rt, "agent-model-button");
-    press(&mut rt, "picker-scrim");
-    assert!(rt.state.agent_editor.picker.is_none());
+    // Anywhere outside the picker: the window's bottom-right corner.
+    rt.pointer_down(SIZE.0 - 10.0, SIZE.1 - 10.0);
+    rt.pointer_up(SIZE.0 - 10.0, SIZE.1 - 10.0);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.agent_editor.picker.is_none(), "pressing outside closes the picker");
 }
 
 #[test]
@@ -325,6 +331,39 @@ fn an_empty_channel_offers_its_agents() {
     set(&mut rt, |app| app.open_agent(ada));
     press(&mut rt, &format!("start-{}", ada.0));
     assert_eq!(rt.state.composer.text, "@Ada ");
+}
+
+#[test]
+fn the_rail_switches_the_list_and_shows_providers_and_settings() {
+    let mut rt = preview(scenes::team);
+    assert_on_screen(&rt, &["rail", "rail-chats", "rail-agents", "rail-workflows", "rail-settings"]);
+    // Ada runs on Claude Code and Linus on Codex: their providers sit on the rail.
+    assert_on_screen(&rt, &["rail-provider-0", "rail-provider-1"]);
+    assert!(rt.find("rail-provider-2").is_none(), "nobody runs on Gemini");
+    assert_on_screen(&rt, &["channel-3", "agent-1"]);
+
+    press(&mut rt, "rail-agents");
+    assert_on_screen(&rt, &["roster-1", "roster-2"]);
+    assert!(rt.find("channel-3").is_none());
+    press(&mut rt, "roster-2");
+    assert_eq!((rt.state.pane, rt.state.agent_editor.agent), (Pane::AgentEditor, Some(AgentId(2))));
+
+    press(&mut rt, "rail-workflows");
+    assert_on_screen(&rt, &["new-workflow"]);
+    press(&mut rt, "rail-provider-1");
+    assert_eq!(rt.state.pane, Pane::Settings);
+    assert_on_screen(&rt, &["provider-row-0", "provider-row-5", "provider-load-1"]);
+    press(&mut rt, "rail-chats");
+    assert_eq!(rt.state.pane, Pane::Chat);
+}
+
+#[test]
+fn chats_list_the_latest_conversation_first() {
+    let rt = preview(scenes::team);
+    let channel = rt.state.core.channels().iter().find(|c| c.name() == "launch").map(|c| c.id).unwrap();
+    let launch = rt.find(&format!("channel-{}", channel.0)).unwrap().1;
+    let ada = rt.find("agent-1").unwrap().1;
+    assert!(launch < ada, "#launch has the latest message, so it comes first");
 }
 
 #[test]
@@ -464,8 +503,9 @@ fn the_window_connects_to_a_server_and_back() {
     let places = Places::new(dir.path().to_path_buf(), false);
     let (here, _) = places.open_here(Arc::new(|| {})).unwrap();
     let mut rt = runtime(App::with(Box::new(here), Some(places.clone())));
-    assert_on_screen(&rt, &["open-connect", "new-agent"]);
+    assert_on_screen(&rt, &["rail-settings", "new-agent"]);
 
+    press(&mut rt, "rail-settings");
     press(&mut rt, "open-connect");
     set(&mut rt, |app| app.connect.link = TextEdit::new("not a link"));
     press(&mut rt, "connect-save");
@@ -475,8 +515,10 @@ fn the_window_connects_to_a_server_and_back() {
     press(&mut rt, "connect-save");
     assert_eq!(rt.state.pane, Pane::Chat, "connected: {:?}", rt.state.connect.error);
     assert!(places.saved_link().is_some(), "the next start goes back there");
-    assert_on_screen(&rt, &["server", "disconnect"]);
     assert!(rt.find("new-agent").is_none() && rt.find("edit-channel").is_none(), "members don't manage");
+    press(&mut rt, "rail-settings");
+    assert_on_screen(&rt, &["server", "disconnect"]);
+    press(&mut rt, "rail-chats");
 
     let launch = rt.state.core.channels().iter().find(|c| c.name() == "launch").map(|c| c.id).unwrap();
     let ada = rt.state.core.agents().iter().find(|a| a.name() == "Ada").map(|a| a.id).unwrap();
@@ -490,8 +532,10 @@ fn the_window_connects_to_a_server_and_back() {
             .any(|m| m.author.agent() == Some(ada) && matches!(m.body, MessageBody::Agent { .. }))
     });
 
+    press(&mut rt, "rail-settings");
     press(&mut rt, "disconnect");
     assert_eq!(rt.state.core.place(), rtveli_core::Place::Here);
     assert!(places.saved_link().is_none());
+    press(&mut rt, "rail-settings");
     assert_on_screen(&rt, &["open-connect"]);
 }

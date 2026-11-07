@@ -254,7 +254,7 @@ impl App {
     }
 
     /// Ask a provider for its models, once, so the picker can list them.
-    fn load_models(&mut self, kind: ProviderKind) {
+    pub fn load_models(&mut self, kind: ProviderKind) {
         let can = self.core.place().can_manage();
         if can && self.core.models(kind).is_empty() && !self.core.loading_models(kind) {
             self.post(Command::LoadModels { provider: kind }, Followup::Chat);

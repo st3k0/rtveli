@@ -1,93 +1,124 @@
-//! The sidebar: the workspace, a search, channels, workflows and agents (each with what happened
-//! last), and who you are.
+//! The list beside the rail: the section the rail chose (chats, agents or workflows), with a
+//! search and what each item last did.
 
-use rtveli_core::Place;
 use rtveli_core::model::{Agent, Channel, ChannelId, ChannelKind, RunStatus, Timestamp, Workflow};
-use rune::{Color, El, ScrollSpec, col, el, oklch, row, spacer, text};
+use rune::{Color, El, ScrollSpec, col, el, icon, oklch, row, spacer, text};
 use rune_kit::glyphs::{SEARCH, SPARKLE};
 use rune_kit::{Button, ButtonVariant, Kit, TextInput};
 
-use super::{avatar, header_bar, time};
-use crate::app::{App, Pane, short_label};
+use super::{avatar, header_bar, icons, logos, time};
+use crate::app::{App, Pane, Section, short_label};
 
-const WIDTH: f32 = 264.0;
-/// Room for the macOS window buttons, which sit over the header's left end.
-const WINDOW_BUTTONS: f32 = 64.0;
+const WIDTH: f32 = 272.0;
 
 pub fn view(app: &App, k: &Kit) -> El {
-    let place = app.core.place();
-    let manage = place.can_manage();
+    let manage = app.core.place().can_manage();
     let query = app.search.text.trim().to_lowercase();
-    let matches = |name: &str| query.is_empty() || name.to_lowercase().contains(&query);
+    let matches = |texts: &[&str]| query.is_empty() || texts.iter().any(|t| t.to_lowercase().contains(&query));
     let now = Timestamp::now();
 
-    let mut list = col().key("sidebar-list").w_full().px(8.0).pb(12.0).gap(1.0);
-    let groups: Vec<&Channel> = app
-        .core
-        .channels()
-        .iter()
-        .filter(|c| c.kind == ChannelKind::Group && (matches(c.name()) || matches(&c.spec.topic)))
-        .collect();
-    list = list.child(section("Channels", "new-channel", manage.then_some(App::new_channel), k));
-    for channel in &groups {
-        list = list.child(channel_row(app, channel, now, k));
-    }
-    if groups.is_empty() && query.is_empty() {
-        list = list.child(empty("Channels let agents work together.", k));
-    }
-    let workflows: Vec<&Workflow> = app.core.workflows().iter().filter(|w| matches(w.name())).collect();
-    if !workflows.is_empty() || query.is_empty() {
-        list = list.child(section("Workflows", "new-workflow", manage.then_some(App::new_workflow), k));
-    }
-    for workflow in &workflows {
-        list = list.child(workflow_row(app, workflow, k));
-    }
-    if workflows.is_empty() && query.is_empty() {
-        list = list.child(empty("Workflows run steps on a schedule.", k));
-    }
-    let agents: Vec<&Agent> = app.core.agents().iter().filter(|a| matches(a.name())).collect();
-    list = list.child(section("Agents", "new-agent", manage.then_some(App::new_agent), k));
-    for agent in &agents {
-        list = list.child(agent_row(app, agent, now, k));
-    }
-    if agents.is_empty() && query.is_empty() {
-        list = list.child(empty("No agents yet.", k));
-    }
-    if !query.is_empty() && groups.is_empty() && workflows.is_empty() && agents.is_empty() {
-        list = list.child(empty("Nothing matches.", k));
-    }
-
-    col()
-        .key("sidebar")
-        .w(WIDTH)
-        .h_full()
-        .fill(k.c.surface_base)
-        .child(header(app, &place, k))
-        .child(search(app, k))
-        .child(list.scroll(ScrollSpec { stick_bottom: false }).grow(1.0).min_h(0.0))
-        .child(footer(app, &place, k))
-}
-
-/// The workspace's name, clear of the window buttons, and Stop all while anything works.
-fn header(app: &App, place: &Place, k: &Kit) -> El {
-    let (name, under) = match place {
-        Place::Here => ("Rtveli", "This computer".to_string()),
-        Place::Server { address, .. } => ("Rtveli", address.clone()),
+    let (title, actions, rows, nothing): (&str, Vec<El>, Vec<El>, &str) = match app.section {
+        Section::Chats => {
+            let mut actions = Vec::new();
+            if manage {
+                actions.push(add("new-channel", "New channel", &icons::HASH, App::new_channel, k));
+                actions.push(add("new-agent", "New agent", &icons::PLUS, App::new_agent, k));
+            }
+            let rows = chats(app)
+                .into_iter()
+                .filter(|chat| match chat {
+                    Chat::Channel(c) => matches(&[c.name(), &c.spec.topic]),
+                    Chat::Agent(a) => matches(&[a.name()]),
+                })
+                .map(|chat| match chat {
+                    Chat::Channel(c) => channel_row(app, c, now, k),
+                    Chat::Agent(a) => agent_row(app, a, now, k),
+                })
+                .collect();
+            ("Chats", actions, rows, "No agents yet. Press + to make one.")
+        }
+        Section::Agents => {
+            let actions =
+                if manage { vec![add("new-agent", "New agent", &icons::PLUS, App::new_agent, k)] } else { Vec::new() };
+            let rows = app
+                .core
+                .agents()
+                .iter()
+                .filter(|a| matches(&[a.name(), a.role()]))
+                .map(|a| roster_row(app, a, manage, k))
+                .collect();
+            ("Agents", actions, rows, "No agents yet.")
+        }
+        Section::Workflows => {
+            let actions = if manage {
+                vec![add("new-workflow", "New workflow", &icons::PLUS, App::new_workflow, k)]
+            } else {
+                Vec::new()
+            };
+            let rows =
+                app.core.workflows().iter().filter(|w| matches(&[w.name()])).map(|w| workflow_row(app, w, k)).collect();
+            ("Workflows", actions, rows, "Workflows run steps for agents, by hand or on a schedule.")
+        }
     };
-    let mut bar = header_bar("sidebar-header").pl(WINDOW_BUTTONS + 12.0).child(
-        row().gap(8.0).center_y().grow(1.0).shrink().child(logo(22.0, k)).child(
-            col()
-                .shrink()
-                .child(text(name).font(k.ty.ui_medium).color(k.c.text_base))
-                .child(text(under).font(k.ty.text_xsmall).color(k.c.text_muted).truncate()),
-        ),
-    );
+    let mut list = col().key("sidebar-list").w_full().px(8.0).pb(12.0).gap(1.0);
+    if rows.is_empty() {
+        list = list.child(empty(if query.is_empty() { nothing } else { "Nothing matches." }, k));
+    }
+    list = list.children(rows);
+
+    let mut bar =
+        header_bar("sidebar-header").child(text(title).font(k.ty.ui_medium).color(k.c.text_base)).child(spacer());
     if app.core.any_busy() {
         bar = bar.child(
             Button::new("Stop all").variant(ButtonVariant::GhostMuted).on_press(App::stop_all).build(k).key("stop-all"),
         );
     }
-    bar
+    col()
+        .key("sidebar")
+        .w(WIDTH)
+        .h_full()
+        .fill(k.c.surface_base)
+        .child(bar.children(actions))
+        .child(search(app, k))
+        .child(list.scroll(ScrollSpec { stick_bottom: false }).grow(1.0).min_h(0.0))
+}
+
+/// A conversation in the Chats list.
+enum Chat<'a> {
+    Channel(&'a Channel),
+    Agent(&'a Agent),
+}
+
+/// Group channels and agents' direct messages, the most recently active first; those with nothing
+/// yet last, channels before agents.
+fn chats(app: &App) -> Vec<Chat<'_>> {
+    let mut chats: Vec<(Option<Timestamp>, u8, Chat<'_>)> = Vec::new();
+    for channel in app.core.channels().iter().filter(|c| c.kind == ChannelKind::Group) {
+        chats.push((app.core.preview(channel.id).map(|p| p.at), 0, Chat::Channel(channel)));
+    }
+    for agent in app.core.agents() {
+        let last = app.core.direct_channel(agent.id).and_then(|c| app.core.preview(c)).map(|p| p.at);
+        chats.push((last, 1, Chat::Agent(agent)));
+    }
+    // Newest first; `None` (nothing yet) sorts last, then by kind; the sort is stable for the rest.
+    chats.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    chats.into_iter().map(|(_, _, chat)| chat).collect()
+}
+
+/// A small icon button in the list's header.
+fn add(key: &str, label: &str, glyph: &'static rune::Icon, press: fn(&mut App), k: &Kit) -> El {
+    let tile = row()
+        .key(key.to_string())
+        .role("button")
+        .label(label.to_string())
+        .help(label.to_string())
+        .focusable(true)
+        .size(28.0, 28.0)
+        .radius(8.0)
+        .center()
+        .child(icon(glyph, 16.0).color(k.c.text_muted))
+        .on_press(press);
+    k.interactive(tile)
 }
 
 /// Rtveli's mark: a grape-coloured tile.
@@ -112,77 +143,61 @@ fn search(app: &App, k: &Kit) -> El {
     row().w_full().px(12.0).pb(8.0).child(field)
 }
 
-/// Where you are, and the way to the other place.
-fn footer(app: &App, place: &Place, k: &Kit) -> El {
-    let foot = row().key("sidebar-footer").w_full().px(12.0).py(10.0).gap(10.0).center_y();
-    match place {
-        Place::Here if app.places.is_none() => foot,
-        Place::Here => {
-            foot.child(avatar::you(26.0, k))
-                .child(
-                    col().grow(1.0).shrink().child(text("You").font(k.ty.ui_medium).color(k.c.text_base)).child(
-                        text("Agents run on this computer").font(k.ty.text_xsmall).color(k.c.text_muted).truncate(),
-                    ),
-                )
-                .child(
-                    Button::new("Connect…")
-                        .variant(ButtonVariant::GhostMuted)
-                        .help("Connect to a team's server")
-                        .on_press(App::open_connect)
-                        .build(k)
-                        .key("open-connect"),
-                )
-        }
-        Place::Server { address, me, .. } => foot
-            .child(avatar::person(me.id, &me.name, 26.0, k))
-            .child(
-                col()
-                    .grow(1.0)
-                    .shrink()
-                    .child(text(me.name.clone()).font(k.ty.ui_medium).color(k.c.text_base).truncate())
-                    .child(
-                        text(format!("on {address}"))
-                            .key("server")
-                            .font(k.ty.text_xsmall)
-                            .color(k.c.text_muted)
-                            .truncate(),
-                    ),
-            )
-            .child(
-                Button::new("Disconnect")
-                    .variant(ButtonVariant::GhostMuted)
-                    .help("Back to this computer's agents")
-                    .on_press(App::disconnect)
-                    .build(k)
-                    .key("disconnect"),
-            ),
-    }
-}
-
-/// A section title, with a + for those who may add to it.
-fn section(title: &str, key: &str, add: Option<fn(&mut App)>, k: &Kit) -> El {
-    let row = row()
-        .w_full()
-        .pt(14.0)
-        .pb(4.0)
-        .pl(10.0)
-        .min_h(28.0)
-        .center_y()
-        .child(text(title.to_string()).font(k.ty.small_medium).color(k.c.text_muted))
-        .child(spacer());
-    let Some(add) = add else { return row };
-    row.child(
-        Button::new("+")
-            .variant(ButtonVariant::GhostMuted)
-            .help(format!("New {}", title.to_lowercase().trim_end_matches('s')))
-            .on_press(add)
-            .build(k)
-            .key(key.to_string()),
-    )
-}
-
 fn empty(note: &str, k: &Kit) -> El {
-    text(note.to_string()).font(k.ty.small).color(k.c.text_faint).px(10.0).py(4.0).wrap().w_full()
+    text(note.to_string()).font(k.ty.small).color(k.c.text_faint).px(10.0).py(8.0).wrap().w_full()
+}
+
+/// An agent in the Agents list: what it runs on and how hard it thinks. Pressing it opens its
+/// settings for those who manage, else its direct messages.
+fn roster_row(app: &App, agent: &Agent, manage: bool, k: &Kit) -> El {
+    let id = agent.id;
+    let status = app.core.agent_status(id);
+    let provider = app.core.active_provider(id);
+    let kind = provider.map(|p| p.kind());
+    let model = provider.and_then(|p| p.model()).map(str::to_string);
+    let model = match (model, kind) {
+        (Some(model), Some(kind)) => {
+            app.core.models(kind).iter().find(|m| m.id == model).map_or(model, |m| m.name.clone())
+        }
+        (None, _) => "Default model".to_string(),
+        (Some(model), None) => model,
+    };
+    let effort =
+        agent.spec.effort.filter(|_| kind.is_some_and(|k| k.has_effort())).map(|e| format!(" · {}", e.label()));
+    let line = row().gap(5.0).center_y().children(kind.map(|kind| logos::logo(kind, 12.0, k))).child(
+        text(format!("{model}{}", effort.unwrap_or_default()))
+            .font(k.ty.small)
+            .color(k.c.text_muted)
+            .truncate()
+            .shrink(),
+    );
+    let selected = app.pane == Pane::AgentEditor && app.agent_editor.agent == Some(id);
+    let names = col()
+        .gap(2.0)
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .child(
+            row()
+                .gap(6.0)
+                .center_y()
+                .child(text(agent.name().to_string()).font(k.ty.ui_medium).color(k.c.text_base).truncate().shrink())
+                .children(kind.map(|kind| {
+                    text(short_label(kind))
+                        .font(k.ty.text_xsmall)
+                        .color(k.c.text_muted)
+                        .px(5.0)
+                        .py(1.0)
+                        .radius(k.radius.sm)
+                        .fill(k.c.surface_raised)
+                })),
+        )
+        .child(line);
+    let row = base_row(format!("roster-{}", id.0), agent.name(), k)
+        .child(avatar::agent_with_status(app, id, status, 36.0, k.c.surface_base, k))
+        .child(names)
+        .on_press(move |s: &mut App| if manage { s.edit_agent(id) } else { s.open_agent(id) });
+    if selected { row.fill(k.c.surface_raised) } else { k.interactive(row) }
 }
 
 /// A channel's two lines: its name and when it last moved, then what was said last.

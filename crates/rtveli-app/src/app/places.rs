@@ -27,6 +27,11 @@ impl Places {
         Places { data, demo }
     }
 
+    /// The data folder.
+    pub fn data(&self) -> &std::path::Path {
+        &self.data
+    }
+
     /// The server the window was connected to last, if any.
     pub fn saved_link(&self) -> Option<Link> {
         let text = fs::read_to_string(self.data.join(LINK_FILE)).ok()?;

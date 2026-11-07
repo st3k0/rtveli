@@ -124,6 +124,7 @@ pub fn parse_time(text: &str) -> Option<(u8, u8)> {
 impl App {
     /// A new workflow, in the open group channel if there is one.
     pub fn new_workflow(&mut self) {
+        self.section = super::Section::Workflows;
         let channel = self
             .selected_channel()
             .filter(|c| c.kind == ChannelKind::Group)
@@ -135,6 +136,7 @@ impl App {
     }
 
     pub fn edit_workflow(&mut self, id: WorkflowId) {
+        self.section = super::Section::Workflows;
         if let Some(workflow) = self.core.workflow(id) {
             self.workflow_editor = WorkflowEditor::for_workflow(workflow);
             self.pane = Pane::WorkflowEditor;

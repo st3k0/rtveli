@@ -31,6 +31,19 @@ pub enum Pane {
     WorkflowEditor,
     /// Connecting to a server.
     Connect,
+    /// The workspace, its providers, and Rtveli itself.
+    Settings,
+}
+
+/// What the list beside the rail shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Section {
+    /// Channels and agents' direct messages, most recent first.
+    #[default]
+    Chats,
+    /// The agents: what they run on, to open or change.
+    Agents,
+    Workflows,
 }
 
 pub struct App {
@@ -44,6 +57,7 @@ pub struct App {
     /// The open channel (a group channel, or an agent's direct channel).
     pub selected: Option<ChannelId>,
     pub pane: Pane,
+    pub section: Section,
     pub agent_editor: AgentEditor,
     pub channel_editor: ChannelEditor,
     pub workflow_editor: WorkflowEditor,
@@ -92,6 +106,7 @@ impl App {
             connect: ConnectForm::default(),
             selected: None,
             pane: Pane::Chat,
+            section: Section::default(),
             agent_editor: AgentEditor::default(),
             channel_editor: ChannelEditor::default(),
             workflow_editor: WorkflowEditor::default(),
@@ -208,6 +223,15 @@ impl App {
         let text = self.composer.text.trim_end();
         let text = if text.is_empty() { format!("@{name} ") } else { format!("{text} @{name} ") };
         self.composer = focused(&text);
+    }
+
+    pub fn show_section(&mut self, section: Section) {
+        self.section = section;
+    }
+
+    pub fn open_settings(&mut self) {
+        self.pane = Pane::Settings;
+        self.error = None;
     }
 
     pub fn dismiss_error(&mut self) {
