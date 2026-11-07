@@ -126,6 +126,24 @@ replies. When a turn hits one, an agent with a fallback moves there the same way
 provider is changed by hand. Without a fallback, its waiting work is dropped (it would only hit the
 limit again) and the channel says how to set one.
 
+## Workflows
+
+A workflow belongs to a channel: a name, steps, and an optional schedule (days of the week and a time,
+in the computer's time zone, computed with `jiff` so daylight-saving changes come out right).
+
+- **Steps.** `Ask` posts the step in the channel and queues it for the agent as a turn; the step is done
+  when that turn ends well, and a failed or stopped turn fails the run. The run id travels with the work,
+  so a step that falls back to another provider stays part of its run. `Approve` posts an approval card
+  and waits, as long as it takes. Approving moves on; rejecting ends the run.
+- **Runs** are stored as they go (`workflow_runs`). On start, a run waiting for approval keeps waiting; a
+  run that was mid-step lost its agent's session, so it ends as failed and says why.
+- **Schedules.** `Core::poll` calls `run_due_workflows(now)`, and a clock thread wakes the client every
+  20 seconds so that happens while nothing else does. Each workflow stores when its schedule last
+  fired; the next time after that is due once now passes it. Due by less than a day: it runs (the
+  laptop slept through 9:00, or Rtveli was closed). Due longer ago: skipped. A new or changed schedule
+  starts from now, never from times already past. One run per workflow at a time.
+- **Stopping.** Stop in a channel, or Stop all, also stops its runs.
+
 ## Storage
 
 One SQLite file, WAL mode, foreign keys on. Migrations are SQL strings applied in order and tracked in
@@ -137,6 +155,8 @@ One SQLite file, WAL mode, foreign keys on. Migrations are SQL strings applied i
 | `channels` | kind (group or direct), name, topic; a direct channel's agent (deleted with it) |
 | `channel_members` | channel, agent, position |
 | `messages` | channel, author (JSON, with the agent's name at the time), kind, body (JSON), time |
+| `workflows` | name, channel (deleted with it), definition (JSON: schedule, steps, paused), last fired |
+| `workflow_runs` | workflow, trigger (schedule or by hand), status, step, start and end |
 
 Messages keep their author's name, so what a deleted agent said in a group channel still reads well.
 

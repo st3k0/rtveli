@@ -4,11 +4,13 @@ A native desktop app, written in Rust with [Rune](https://github.com/anomalyco/r
 agents works together on your own computer. *Rtveli* (rt-VEH-lee) is the Georgian grape harvest, when the
 whole village works together.
 
-**Status: milestone M3, "providers".** Create agents with a name, instructions, a provider, a model and a
+**Status: milestone M4, "workflows".** Create agents with a name, instructions, a provider, a model and a
 folder. Put them in channels and `@mention` them. They hand work to each other through Rtveli's team
 tools, and replies stream in with tool calls and diffs inline. Move an agent to another provider at any
 time, even mid-task, and it carries on; give it a fallback, and it moves there by itself when its plan
-hits a limit. Everything is stored in SQLite, so history survives a restart.
+hits a limit. Save **workflows**: steps for agents with approval gates, run by hand or on a schedule
+("every Monday at 9:00, write the weekly report"). Everything is stored in SQLite, so history and
+waiting approvals survive a restart.
 
 ![Ada hands the review to Linus in #launch](docs/shots/team.png)
 
@@ -35,6 +37,11 @@ cargo run -p rtveli-app
   sessions stop, and the work it was doing starts again on the new provider, with the conversation so
   far. With a fallback set, an agent whose plan hits its limit moves there by itself and carries on.
 
+- **Workflows** run in a channel. Each step either asks an agent to do something (the next step waits
+  for its turn to end) or waits for your approval, shown as a card with Approve and Reject. Schedules use
+  the computer's time; a run missed by less than a day (asleep, or Rtveli closed) happens when Rtveli is
+  next open, and older ones are skipped.
+
 Data lives in `~/Library/Application Support/run.rtveli.Rtveli` on macOS (`~/.local/share/rtveli` on Linux).
 `RTVELI_DATA_DIR=/some/folder` uses another place. New agents work in `~/Rtveli/<name>` unless you choose
 another folder.
@@ -55,7 +62,8 @@ Checks against real agents, which use your plan:
 
 ```sh
 # Milestone acceptance: M1 Ada fixes a real bug; M2 Ada hands the review to Linus, who finishes it
-# alone; M3 Ada moves from Claude Code to Codex mid-task and Codex finishes
+# alone; M3 Ada moves from Claude Code to Codex mid-task and Codex finishes; M4 the weekly report runs
+# on schedule and waits for approval
 RTVELI_E2E_CODEX_MODEL=gpt-6-luna cargo test -p rtveli-core --test acceptance -- --ignored --nocapture --test-threads 1
 RTVELI_E2E_AGENT=claude cargo test -p rtveli-app      # the window, end to end
 cargo run -p rtveli-agents --bin agent_probe          # one prompt, every event printed
@@ -68,7 +76,7 @@ Preview scenes render headless, without data or agents:
 
 ```sh
 cargo run -p rtveli-app -- --snap team.png --scene team
-# also: welcome, chat, permission, agent-editor, channel-editor
+# also: welcome, chat, permission, agent-editor, channel-editor, workflow, approval
 ```
 
 `RTVELI_LOG=debug` logs what the core, the hub and agents do, including each agent program's own output.
