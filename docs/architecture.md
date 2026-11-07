@@ -3,11 +3,18 @@
 Rtveli is a Rust workspace of small crates around one core. Dependencies point one way:
 
 ```
-rtveli-app ────┐
-               ├──► rtveli-core ──┬──► rtveli-store ──┐
-rtveli-server ─┘                  ├──► rtveli-agents ─┼──► rtveli-model
-                                  └──► rtveli-hub ────┘
+rtveli-app ───────► rtveli-remote
+     │                   │
+     └────────┐ ┌────────┘
+              ▼ ▼
+          rtveli-core ◄──────── rtveli-server
+               │
+     ┌─────────┼──────────┐
+     ▼         ▼          ▼
+rtveli-store rtveli-agents rtveli-hub
+     └─────────┴──────────┴──► rtveli-model
 ```
+
 - **model** holds plain data (serde, validation, no I/O): agents, providers, channels, messages, tool
   calls, permissions, and `@mention` parsing. The same types can later cross a network to the web and
   phone clients.
@@ -18,24 +25,33 @@ rtveli-server ─┘                  ├──► rtveli-agents ─┼──►
 - **hub** gives agents Rtveli's team tools: an MCP server they start themselves, which relays each call
   to the core.
 - **core** ties them together behind `Core`.
-- **app** draws `Core`'s state with Rune and turns presses into commands. The same binary is the team
-  tools' MCP server when started as `rtveli --mcp`, so the app is one program to ship.
-- **server** is the other client: `Core` behind an HTTP and WebSocket API, people with tokens, and a
-  web client. See [Server](#server).
+- **app** draws a `Workspace` with Rune and turns presses into commands: this computer's `Core`, or
+  a server's through `rtveli-remote`. The same binary is the team tools' MCP server when started as
+  `rtveli --mcp`, so the app is one program to ship.
+- **server** is the other host of a `Core`: an HTTP and WebSocket API, people with tokens, and a web
+  client. See [Server](#server).
+- **remote** is a server's workspace for the app: the server's state, mirrored behind the same
+  `Workspace` trait. See [The desktop app on a server](#the-desktop-app-on-a-server).
 
 ## The core's contract
 
 Clients never talk to an agent directly:
 
-1. A client changes things with `Core::execute(Command)`. `Command` is a serializable enum (agents,
-   channels, sending, answering permission questions, stopping), so a remote client can later send
-   exactly what the window sends.
+1. A client changes things with `execute(Command)`. `Command` is a serializable enum (agents,
+   channels, sending, answering permission questions, stopping), so a server can take exactly what the
+   window sends.
 2. A client reads state through accessors: `agents()`, `channels()`, `messages(channel)`,
    `status(agent, channel)`, `busy(channel)`, `permissions(channel)`, `queued(agent, channel)` and so on.
-3. Agents report on their own threads and call the client's `wake`. The client then calls `Core::poll()`
+3. Agents report on their own threads and call the client's `wake`. The client then calls `poll()`
    on its own thread, which applies and stores what they reported, answers team tool calls, and starts
    waiting turns. The window's Rune `poll` hook is exactly that call, so only the UI thread touches
    `Core`.
+
+The `Workspace` trait (`rtveli_core::Workspace`) is that contract: `Core` implements it, and so does
+`rtveli_remote::Remote`. The app only ever holds a `Box<dyn Workspace>`, so everything it draws works
+on a server too. Two methods matter only remotely: `show(channel)` says which channel's messages to
+fetch, and `place()` says where the workspace lives and who the client is there (`can_manage()`
+hides owner-only controls from members).
 
 ## Channels and sessions
 
@@ -150,16 +166,19 @@ in the computer's time zone, computed with `jiff` so daylight-saving changes com
 `rtveli-server` runs the same `Core` for a team. The contract above didn't change; the server is a
 client of it like the window.
 
-- **One thread owns `Core`.** As in the window, one thread uses `Core`: the engine thread (`engine.rs`) owns it,
-  runs jobs that axum handlers send it (a closure and a oneshot for the answer), and calls `poll()`
-  when agents wake it or every 5 seconds. `Engine::change` jobs, and polls that took in agents'
-  news, bump a version on a broadcast channel; `Engine::read` jobs never do, because clients read
-  when the version moves and would otherwise read forever.
-- **The API** (`api.rs`) is small: `GET /api/state` (agents, channels, workflows, people, who you
-  are), `GET /api/channels/{id}` (messages, waiting questions, queue), `POST /api/command` (a
-  serialized `Command`, the same enum the window uses), `/api/people` for the owner, and
-  `GET /api/events`, a WebSocket that sends the version. Clients refetch what they show when it
-  changes, so there is no event protocol to keep in step with the core.
+- **One thread owns `Core`.** As in the window, one thread uses `Core`: the engine thread
+  (`engine.rs`) owns it, runs jobs that axum handlers send it (a closure and a oneshot for the
+  answer), and calls `poll()` when agents wake it or every 5 seconds. `Engine::change` jobs, and polls
+  that took in agents' news, bump a version on a broadcast channel; `Engine::read` jobs never do,
+  because clients read when the version moves and would otherwise read forever.
+- **The API** (`api.rs`) is small and typed: `GET /api/state` answers a `Snapshot` (agents with
+  their status, channels with each member's session and the pending questions, workflows with their
+  runs, people, who you are), `GET /api/channels/{id}` a channel's latest 300 messages,
+  `POST /api/command` takes a serialized `Command`, the same enum the window uses, `/api/people` is
+  the owner's, and `GET /api/events` is a WebSocket that sends the version and pings every 25
+  seconds so proxies keep it open. Clients refetch what they show when the version moves, so there is
+  no event protocol to keep in step with the core. `Snapshot` lives in `rtveli-core`
+  (`workspace.rs`), next to the trait it feeds.
 - **People and tokens.** A person has a name, a role (owner or member) and a token: 256 random bits,
   sent as `Authorization: Bearer`, or `?token=` for the WebSocket, which browsers can't give headers.
   Only its SHA-256 is stored. Invite links carry the token in the URL's fragment, which browsers
@@ -174,7 +193,27 @@ client of it like the window.
   markup. It draws the same things as the window: streaming text, tool calls with diffs, handoffs,
   permission and approval cards.
 - **The server's tests** run it over real HTTP with the demo team: two people and three scripted
-  agents in one channel, with a handoff.
+  agents in one channel, with a handoff. `rtveli_server::test_support::demo_server()` (feature
+  `test-support`) starts the same server in-process for other crates' tests.
+
+## The desktop app on a server
+
+`rtveli-remote` makes a server's workspace look like the local one:
+
+- **Connecting** reads `/api/state` with the link's token, so a bad link or an unreachable server is
+  an error at once. The app remembers the link in the data folder (`server-link`, owner-readable
+  only) and goes back there on the next start; Disconnect forgets it and reopens this computer's
+  workspace. This computer's agents stop while connected: one workspace at a time.
+- **Reads** answer from a mirror of the latest `Snapshot` and the shown channel's messages, so
+  drawing never waits on the network.
+- **Two threads** keep the mirror fresh. One listens on `/api/events` (reconnecting every 2 seconds
+  when it drops) and marks the state stale; the other fetches when it's stale, at most every 150 ms,
+  and hands the result to the window's thread through `poll`. Changes during a fetch make one more
+  fetch, not one each, so a streaming agent costs a few fetches a second.
+- **Commands** wait for the server's answer, then fetch at once, so reads reflect them (a new
+  agent's channel opens straight away). A refusal comes back in the server's words.
+- **Its tests** run against `demo_server()`: a member works with the team, the owner manages, bad
+  links and revoked tokens are refused; the app's tests connect the window, work, and disconnect.
 
 ## Storage
 
@@ -220,6 +259,8 @@ marked dirty and written in one transaction per poll.
   HTTP MCP is optional. The relay keeps the tools' logic in the core, where the state is.
 - **One session per agent per channel.** Context stays clean per channel, at the cost of one agent
   process per channel an agent is active in.
+- **The desktop app talks to a server through the same trait as to its own core.** One view code,
+  tested once; the price is that the trait is the read surface of `Core`, kept in step by hand.
 - **The server refetches instead of streaming events.** A version number over the WebSocket, then
   plain GETs, means a client that missed something just catches up, and the API is the accessors the
   window already uses. A channel's view is a few hundred messages, cheap to send again.

@@ -56,6 +56,7 @@ so the links Rtveli prints point there.
 - The **first start** makes the owner (`--owner NAME`, default "Owner") and prints their link once.
 - **Invite** teammates from the web client (Invite a teammate), or on the server with
   `rtveli-server invite NAME`. Each gets their own link; open it once, and the browser remembers it.
+  In the desktop app, paste it into **Connect to a server…** (or start `rtveli --connect LINK`).
 - **Lost a link?** `rtveli-server link NAME` prints a new one; the old one stops working.
 - **Owners** do everything. **Members** write in channels, answer permission questions and
   approvals, run workflows and stop work. Making or changing agents, channels and workflows is the
