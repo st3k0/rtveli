@@ -18,8 +18,8 @@ mod workspace;
 pub use crate::command::{Command, CoreError, Outcome};
 pub use crate::core::{Core, MAX_HANDOFF_DEPTH, MAX_HANDOFFS_PER_HOUR, Status, Usage};
 pub use crate::workspace::{
-    AgentState, Asking, ChannelMessages, ChannelState, Place, ProviderModels, SessionState, Snapshot, WorkflowState,
-    Workspace, time_in,
+    AgentState, Asking, ChannelMessages, ChannelState, Place, Posted, Preview, ProviderModels, Seen, SessionState,
+    Snapshot, Ticket, WorkflowState, Workspace, time_in,
 };
 pub use jiff::tz::TimeZone;
 pub use rtveli_agents::{SessionEvent, ToolCallUpdate, Wake};

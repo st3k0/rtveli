@@ -113,6 +113,26 @@ impl MessageBody {
             MessageBody::Tool(_) => None,
         }
     }
+
+    /// One short line for a list of conversations: "Fixed, and handed the review to Linus.",
+    /// "Edit src/session.rs", "handed a task to Linus". At most `max` characters.
+    pub fn summary(&self, max: usize) -> String {
+        let line = match self {
+            MessageBody::Tool(call) if call.title.is_empty() => call.kind.clone(),
+            MessageBody::Tool(call) => call.title.clone(),
+            MessageBody::Handoff { to, .. } => format!("handed a task to {}", to.name),
+            MessageBody::WorkflowStep { workflow, to, .. } => format!("{workflow}: a step for {}", to.name),
+            MessageBody::Approval { workflow, approved: None, .. } => format!("{workflow} waits for approval"),
+            MessageBody::Approval { workflow, .. } => format!("{workflow}: answered"),
+            other => other.text().unwrap_or_default().to_string(),
+        };
+        let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+        if line.chars().count() <= max {
+            return line;
+        }
+        let cut: String = line.chars().take(max.saturating_sub(1)).collect();
+        format!("{}…", cut.trim_end())
+    }
 }
 
 /// A tool call as the agent reported it, updated in place as it progresses.
@@ -192,6 +212,19 @@ impl FileEdit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn summaries_are_one_short_line() {
+        let long = MessageBody::Agent {
+            text: "Fixed it.\n\nThe   expiry check was off by one, so tokens lived a second too long.".into(),
+        };
+        assert_eq!(long.summary(30), "Fixed it. The expiry check wa…");
+        assert_eq!(long.summary(200), "Fixed it. The expiry check was off by one, so tokens lived a second too long.");
+        let to = AgentRef { id: AgentId(2), name: "Linus".into() };
+        assert_eq!(MessageBody::Handoff { to, task: "Review".into() }.summary(80), "handed a task to Linus");
+        let call = ToolCall { title: "Run `cargo test`".into(), kind: "execute".into(), ..ToolCall::default() };
+        assert_eq!(MessageBody::Tool(call).summary(80), "Run `cargo test`");
+    }
 
     #[test]
     fn bodies_round_trip_through_json() {

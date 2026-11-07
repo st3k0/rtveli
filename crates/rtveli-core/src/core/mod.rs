@@ -54,6 +54,8 @@ pub struct Core {
     tz: jiff::tz::TimeZone,
     /// Set on drop, to stop the clock thread.
     clock_stop: Arc<AtomicBool>,
+    /// This run of the core, so clients holding message revisions notice a restart.
+    epoch: u64,
     /// Who the command being run is for ([`Core::execute_as`]); the local user otherwise.
     actor: rtveli_model::Author,
     wake: Arc<Mutex<Wake>>,
@@ -100,6 +102,7 @@ impl Core {
             last_runs: HashMap::new(),
             tz: jiff::tz::TimeZone::system(),
             clock_stop: Arc::new(AtomicBool::new(false)),
+            epoch: new_epoch(),
             actor: rtveli_model::Author::User,
             wake: Arc::new(Mutex::new(wake)),
         };
@@ -176,6 +179,15 @@ impl Core {
 
     pub fn direct_channel(&self, agent: AgentId) -> Option<ChannelId> {
         self.channels.iter().find(|c| c.kind == ChannelKind::Direct && c.is_member(agent)).map(|c| c.id)
+    }
+
+    /// Which run of the core this is: a random number, new every time a core opens.
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
+    pub(crate) fn conversation(&self, channel: ChannelId) -> Option<&Conversation> {
+        self.conversations.get(&channel)
     }
 
     pub fn messages(&self, channel: ChannelId) -> &[Message] {
@@ -431,4 +443,13 @@ fn ensure_folder(folder: &Path) -> Result<(), CoreError> {
 /// Lock a mutex even if a thread panicked while holding it: the data here stays consistent.
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A random epoch; the time if the system has no randomness to give.
+fn new_epoch() -> u64 {
+    let mut bytes = [0u8; 8];
+    match getrandom::fill(&mut bytes) {
+        Ok(()) => u64::from_le_bytes(bytes),
+        Err(_) => u64::try_from(rtveli_model::Timestamp::now().0).unwrap_or_default(),
+    }
 }

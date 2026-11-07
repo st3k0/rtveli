@@ -40,6 +40,13 @@ CI runs the same three. Real-agent checks are opt-in; see the README.
   The web client builds the page with DOM calls (`el(...)`), never `innerHTML`.
 - **UI.** Views read `&App` and wire handlers to `App` actions; they never change state themselves. Give
   every control a stable `key`, because tests find controls by it. Don't wrap groups of controls in a
-  kit `Field`: it takes presses to focus its one control.
+  kit `Field`: it takes presses to focus its one control. The history is grouped by
+  `ui::message::blocks` (days, your messages, each author's turn with its steps, events), and the
+  web client mirrors it in `blocks()`: change both together. Avatars take their colour from the id
+  (`ui::avatar`, `HUES` in `app.js`), so an agent looks the same in both clients. Fills that must show
+  on the background in light and dark use `ui::tone`, not `surface_raised`.
+- **Chat actions post, forms execute.** Something a person does in a conversation goes through
+  `App::post` and `Workspace::post`, so a server never makes the window wait; use `execute` only when
+  the next screen needs the result.
 - **Commits.** One logical change per commit, in the imperative: "Store tool call diffs", not
   "fixes".

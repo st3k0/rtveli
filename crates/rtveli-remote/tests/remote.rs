@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use rtveli_core::model::{Author, ChannelId, MessageBody, Role};
-use rtveli_core::{Command, Outcome, Place, Workspace};
+use rtveli_core::{Command, Outcome, Place, Posted, Workspace};
 use rtveli_remote::{Link, Remote, RemoteError};
 use rtveli_server::test_support::{TestServer, demo_server};
 
@@ -101,4 +101,48 @@ fn bad_links_and_old_tokens_are_refused() {
     }
     let nowhere = Link::parse("http://127.0.0.1:1/#token=ab").unwrap();
     assert!(matches!(Remote::connect(nowhere, Arc::new(|| {})), Err(RemoteError::Unreachable { .. })));
+}
+
+#[test]
+fn posted_messages_show_at_once_and_merged_changes_match_the_server() {
+    let server = demo_server();
+    let (mut remote, _) = connect(&server, &server.member);
+    let launch = channel(&remote, "launch");
+    remote.show(Some(launch));
+    let ada = remote.agents().iter().find(|a| a.name() == "Ada").unwrap().id;
+
+    let text = "@Ada fix the failing sign-in test";
+    let Posted::Pending(ticket) = remote.post(Command::Send { channel: launch, text: text.into() }) else {
+        panic!("a server's commands don't block")
+    };
+    let mine = |r: &Remote| {
+        r.messages(launch).iter().filter(|m| matches!(&m.body, MessageBody::User { text: t } if t == text)).count()
+    };
+    assert_eq!(mine(&remote), 1, "it shows before the server answers");
+
+    let mut answered = None;
+    wait(&mut remote, "the answer and Ada's reply", |r| {
+        r.messages(launch).iter().any(|m| m.author.agent() == Some(ada) && matches!(m.body, MessageBody::Agent { .. }))
+            && !r.any_busy()
+    });
+    for (t, answer) in remote.answers() {
+        if t == ticket {
+            answered = Some(answer);
+        }
+    }
+    assert_eq!(answered.unwrap().unwrap(), Outcome::Sent { to: vec![ada] });
+    assert_eq!(mine(&remote), 1, "the server's copy replaced the one shown while sending");
+
+    // What came in as changes adds up to what the server has.
+    let http = ureq::Agent::config_builder().http_status_as_error(false).build();
+    let http: ureq::Agent = http.into();
+    let full: rtveli_core::ChannelMessages = http
+        .get(format!("{}/api/channels/{}", server.url, launch.0))
+        .header("Authorization", format!("Bearer {}", server.member))
+        .call()
+        .unwrap()
+        .body_mut()
+        .read_json()
+        .unwrap();
+    assert_eq!(remote.messages(launch), full.messages.as_slice());
 }

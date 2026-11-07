@@ -4,6 +4,10 @@
 //! agent. New entries are written to the store at once (so they have ids); entries that keep
 //! changing (streamed text, tool status) are marked dirty and written in one batch by [`flush`].
 //!
+//!
+//! Every new or changed entry gets the conversation's next revision, so a client that has seen
+//! revision `r` can ask for what changed since ([`Conversation::changed_since`]).
+//!
 //! [`flush`]: Conversation::flush
 
 use std::collections::{BTreeSet, HashMap};
@@ -31,21 +35,38 @@ pub(crate) struct Conversation {
     tools: HashMap<(AgentId, String), usize>,
     /// Entries changed since the last flush.
     dirty: BTreeSet<usize>,
+    /// Each entry's revision: when it was added or last changed. Loaded entries are 0.
+    revs: Vec<u64>,
+    /// The latest revision.
+    rev: u64,
 }
 
 impl Conversation {
     pub(crate) fn load(store: &Store, channel: ChannelId) -> Result<Conversation, StoreError> {
+        let messages = store.recent_messages(channel, LOADED_MESSAGES)?;
         Ok(Conversation {
             channel,
-            messages: store.recent_messages(channel, LOADED_MESSAGES)?,
+            revs: vec![0; messages.len()],
+            messages,
             streaming: HashMap::new(),
             tools: HashMap::new(),
             dirty: BTreeSet::new(),
+            rev: 0,
         })
     }
 
     pub(crate) fn messages(&self) -> &[Message] {
         &self.messages
+    }
+
+    /// The latest revision: what a client has seen once it has every entry.
+    pub(crate) fn rev(&self) -> u64 {
+        self.rev
+    }
+
+    /// Entries added or changed after revision `since`, oldest first.
+    pub(crate) fn changed_since(&self, since: u64) -> impl Iterator<Item = &Message> {
+        self.messages.iter().zip(&self.revs).filter(move |&(_, &rev)| rev > since).map(|(m, _)| m)
     }
 
     pub(crate) fn last_id(&self) -> Option<MessageId> {
@@ -74,7 +95,7 @@ impl Conversation {
     pub(crate) fn edit_last(&mut self, which: impl Fn(&MessageBody) -> bool, change: impl FnOnce(&mut MessageBody)) {
         if let Some(i) = self.messages.iter().rposition(|m| which(&m.body)) {
             change(&mut self.messages[i].body);
-            self.dirty.insert(i);
+            self.touch(i);
         }
     }
 
@@ -90,7 +111,7 @@ impl Conversation {
             match (&mut self.messages[i].body, kind) {
                 (MessageBody::Agent { text }, Stream::Reply) | (MessageBody::Thought { text }, Stream::Thought) => {
                     text.push_str(chunk);
-                    self.dirty.insert(i);
+                    self.touch(i);
                     return Ok(());
                 }
                 _ => {}
@@ -112,7 +133,7 @@ impl Conversation {
         // Some agents repeat `tool_call` for a call they already announced: update it in place.
         if let Some(&i) = self.tools.get(&key) {
             self.messages[i].body = MessageBody::Tool(call);
-            self.dirty.insert(i);
+            self.touch(i);
             return Ok(());
         }
         let i = self.append(store, Author::Agent(agent.clone()), MessageBody::Tool(call))?;
@@ -124,7 +145,7 @@ impl Conversation {
         let Some(&i) = self.tools.get(&(agent, update.call_id.clone())) else { return };
         if let MessageBody::Tool(call) = &mut self.messages[i].body {
             update.apply_to(call);
-            self.dirty.insert(i);
+            self.touch(i);
         }
     }
 
@@ -152,6 +173,15 @@ impl Conversation {
     fn append(&mut self, store: &Store, author: Author, body: MessageBody) -> Result<usize, StoreError> {
         let message = store.append_message(self.channel, author, body)?;
         self.messages.push(message);
+        self.rev += 1;
+        self.revs.push(self.rev);
         Ok(self.messages.len() - 1)
+    }
+
+    /// Entry `i` changed: store it with the next flush, and give it a new revision.
+    fn touch(&mut self, i: usize) {
+        self.dirty.insert(i);
+        self.rev += 1;
+        self.revs[i] = self.rev;
     }
 }

@@ -6,7 +6,8 @@ whole village works together.
 
 **Status: milestone M5, "server mode and teammates" (in progress).** Create agents with a name, instructions, a provider, a model and a
 folder. Put them in channels and `@mention` them. They hand work to each other through Rtveli's team
-tools, and replies stream in with tool calls and diffs inline. Move an agent to another provider at any
+tools, and replies stream in under each agent's avatar, with its steps folded into one line and its
+diffs inline. Move an agent to another provider at any
 time, even mid-task, and it carries on; give it a fallback, and it moves there by itself when its plan
 hits a limit. Save **workflows**: steps for agents with approval gates, run by hand or on a schedule
 ("every Monday at 9:00, write the weekly report"). Everything is stored in SQLite, so history and
@@ -141,8 +142,5 @@ How the pieces fit, and why: [docs/architecture.md](docs/architecture.md). Conve
 - **Codex and your plan.** Codex uses the model in `~/.codex/config.toml` unless the agent names one. If
   your plan doesn't allow that model, turns fail with a message saying so: pick one the form suggests.
 - **Gemini** is wired up but not yet tried with a real sign-in.
-- **On a server, the desktop app waits for each command's answer** (a moment over the internet),
-  and every update fetches the shown channel's latest 300 messages again; sending only what changed
-  is still to do.
 - Only tested on macOS so far. The server's Docker image and systemd unit are written but not yet
   tried on a real Linux machine.

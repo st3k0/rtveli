@@ -1,7 +1,7 @@
 //! The workflow form's state and the actions on workflows and their runs.
 
 use rtveli_core::model::{
-    AgentId, ChannelId, ChannelKind, RunId, Schedule, Step, Weekday, Workflow, WorkflowId, WorkflowSpec,
+    AgentId, ChannelId, ChannelKind, Schedule, Step, Weekday, Workflow, WorkflowId, WorkflowSpec,
 };
 use rtveli_core::{Command, Outcome};
 use rune::TextEdit;
@@ -229,10 +229,6 @@ impl App {
             return;
         }
         self.close_editor();
-    }
-
-    pub fn answer_approval(&mut self, run: RunId, approve: bool) {
-        self.run_command(Command::AnswerApproval { run, approve });
     }
 }
 
