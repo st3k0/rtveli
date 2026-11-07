@@ -11,10 +11,11 @@ rust-version = "1.99"
 publish = false
 
 [workspace.dependencies]
-# Internal crates. Dependencies point one way: app → core → {store, agents} → model.
+# Internal crates. Dependencies point one way: app → core → {store, agents, hub} → model.
 rtveli-model = { path = "crates/rtveli-model" }
 rtveli-store = { path = "crates/rtveli-store" }
 rtveli-agents = { path = "crates/rtveli-agents" }
+rtveli-hub = { path = "crates/rtveli-hub" }
 rtveli-core = { path = "crates/rtveli-core" }
 
 # Rune is pre-release: pin one `dev` commit and upgrade on purpose (both crates at the same rev).
@@ -22,6 +23,7 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "1ad9cf69a22c86e9803b2
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "1ad9cf69a22c86e9803b257220eae8ee6456c9ce", features = ["markdown"] }
 
 directories = "6"
+getrandom = "0.4"
 rusqlite = { version = "0.41", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -30,6 +32,7 @@ tempfile = "3"
 thiserror = "2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+ureq = { version = "3", default-features = false, features = ["json"] }
 
 [profile.dev.package."*"]
 debug = false

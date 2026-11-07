@@ -1,0 +1,20 @@
+[package]
+name = "rtveli-hub"
+description = "Rtveli's team tools for agents: an MCP server (rtveli-mcp) that relays tool calls to the core."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "rtveli-mcp"
+path = "src/bin/rtveli-mcp.rs"
+
+[dependencies]
+getrandom.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

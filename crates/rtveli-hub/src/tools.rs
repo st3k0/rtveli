@@ -1,0 +1,53 @@
+//! The team tools as MCP describes them. The core implements them; the shim only lists them.
+
+use serde_json::{Value, json};
+
+pub const HANDOFF: &str = "handoff";
+pub const POST_MESSAGE: &str = "post_message";
+pub const READ_CHANNEL: &str = "read_channel";
+pub const LIST_MEMBERS: &str = "list_members";
+
+/// The tools, as an MCP `tools/list` result's `tools`.
+pub fn definitions() -> Value {
+    json!([
+        {
+            "name": HANDOFF,
+            "description": "Hand a task to another agent in this channel. They start on it as soon as they are \
+                free and reply in the channel. Use it when the task fits their role better than yours. The task \
+                must make sense on its own: say what to do, where, and what done looks like.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "to": { "type": "string", "description": "The agent's name, as list_members shows it." },
+                    "task": { "type": "string", "description": "What they should do." }
+                },
+                "required": ["to", "task"]
+            }
+        },
+        {
+            "name": POST_MESSAGE,
+            "description": "Post a message in the channel as yourself. Your reply at the end of a turn is posted \
+                anyway; use this for an update while you work.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "text": { "type": "string", "description": "The message, in Markdown." } },
+                "required": ["text"]
+            }
+        },
+        {
+            "name": READ_CHANNEL,
+            "description": "Read the channel's latest messages, from the user and every agent.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 100, "description": "How many (default 20)." }
+                }
+            }
+        },
+        {
+            "name": LIST_MEMBERS,
+            "description": "List the agents in this channel, with their roles and whether they are busy.",
+            "inputSchema": { "type": "object", "properties": {} }
+        }
+    ])
+}
