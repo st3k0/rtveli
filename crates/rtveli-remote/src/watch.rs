@@ -33,7 +33,7 @@ const FETCH_GAP: Duration = Duration::from_millis(150);
 /// What the threads found, for the window's thread.
 pub(crate) enum News {
     Fresh {
-        snapshot: Snapshot,
+        snapshot: Box<Snapshot>,
         messages: Option<ChannelMessages>,
     },
     Problem(String),
@@ -169,7 +169,7 @@ fn fetch(shared: &Shared, http: &Http) {
         let fetched = http.get::<Snapshot>("/api/state").and_then(|snapshot| {
             let messages =
                 shown.map(|(channel, seen)| http.get::<ChannelMessages>(&messages_path(channel, seen))).transpose()?;
-            Ok(News::Fresh { snapshot, messages })
+            Ok(News::Fresh { snapshot: Box::new(snapshot), messages })
         });
         shared.publish(fetched.unwrap_or_else(|e| News::Problem(e.to_string())));
         thread::sleep(FETCH_GAP.saturating_sub(started.elapsed()));

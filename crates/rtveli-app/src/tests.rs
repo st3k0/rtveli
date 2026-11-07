@@ -316,6 +316,7 @@ fn add_agent(app: &mut App, name: &str, provider: Provider, folder: &Path) -> Ag
         provider,
         folder: folder.join(name),
         fallback: None,
+        ..AgentSpec::default()
     };
     match app.core.execute(Command::CreateAgent { spec }) {
         Ok(Outcome::AgentCreated(id)) => id,

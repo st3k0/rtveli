@@ -494,6 +494,8 @@ impl AgentEditor {
             provider: self.provider.provider(),
             folder: PathBuf::from(if here { expand_home(folder) } else { folder.to_string() }),
             fallback: self.has_fallback.then(|| self.fallback.provider()),
+            effort: None,
+            look: None,
         }
     }
 }

@@ -202,6 +202,8 @@ fn team_of_two(app: &mut App) -> (AgentId, AgentId) {
 
 fn add_agent(app: &mut App, name: &str, provider: Provider, instructions: &str) -> AgentId {
     let spec = AgentSpec {
+        effort: None,
+        look: None,
         name: name.into(),
         instructions: instructions.into(),
         provider,

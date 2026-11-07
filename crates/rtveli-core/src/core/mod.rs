@@ -1,6 +1,7 @@
 //! [`Core`]: agents, channels, their sessions and history. This file holds the state, reading,
 //! and agent and channel changes; `turns` runs agent sessions; `team` serves the team tools.
 
+mod models;
 mod people;
 mod providers;
 mod team;
@@ -45,6 +46,8 @@ pub struct Core {
     on_fallback: HashSet<AgentId>,
     /// The models each kind of provider offered in its latest session.
     models: HashMap<ProviderKind, Vec<ModelOption>>,
+    /// Sessions asking a provider for its models ([`Core::load_models`]).
+    probes: HashMap<ProviderKind, rtveli_agents::Session>,
     workflows: Vec<Workflow>,
     /// Workflow runs under way or waiting for approval.
     runs: Vec<Run>,
@@ -97,6 +100,7 @@ impl Core {
             team: None,
             on_fallback: HashSet::new(),
             models: HashMap::new(),
+            probes: HashMap::new(),
             workflows: Vec::new(),
             runs: Vec::new(),
             last_runs: HashMap::new(),
@@ -291,6 +295,7 @@ impl Core {
                 run.map(Outcome::RunStarted)
             }
             Command::AnswerApproval { run, approve } => self.answer_approval(run, approve).map(done),
+            Command::LoadModels { provider } => self.load_models(provider),
         }
     }
 
@@ -416,6 +421,8 @@ fn normalized_agent(spec: &AgentSpec) -> AgentSpec {
         provider: normalized_provider(&spec.provider),
         folder: spec.folder.clone(),
         fallback: spec.fallback.as_ref().map(normalized_provider),
+        effort: spec.effort,
+        look: spec.look,
     }
 }
 

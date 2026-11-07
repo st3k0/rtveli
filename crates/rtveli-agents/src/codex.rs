@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use rtveli_model::{
-    FileEdit, ModelOption, PermissionKind, PermissionOption, PermissionRequest, RequestId, ToolCall, ToolStatus,
+    Effort, FileEdit, ModelOption, PermissionKind, PermissionOption, PermissionRequest, RequestId, ToolCall, ToolStatus,
 };
 use serde_json::{Map, Value, json};
 
@@ -48,7 +48,7 @@ pub(crate) fn spawn(launch: &CodexLaunch, wake: Wake) -> io::Result<Session> {
         Program::start(&launch.program, &["app-server".into()], &launch.cwd, &emit, move |conn, emit, msg| {
             dispatch(conn, emit, &reader_turn, msg);
         })?;
-    let thread_start = thread_start_params(&program.cwd, launch.model.as_deref(), &launch.mcp_servers);
+    let thread_start = thread_start_params(&program.cwd, launch.model.as_deref(), launch.effort, &launch.mcp_servers);
     let conn = program.conn.clone();
     thread::Builder::new()
         .name("codex-driver".into())
@@ -58,7 +58,7 @@ pub(crate) fn spawn(launch: &CodexLaunch, wake: Wake) -> io::Result<Session> {
 
 /// Codex's thread settings: the folder, the model, Codex's default sandbox (it may change files
 /// in the folder and asks before anything else), and the MCP servers.
-fn thread_start_params(cwd: &Path, model: Option<&str>, mcp_servers: &[McpServer]) -> Value {
+fn thread_start_params(cwd: &Path, model: Option<&str>, effort: Option<Effort>, mcp_servers: &[McpServer]) -> Value {
     let servers: Map<String, Value> = mcp_servers
         .iter()
         .map(|s| {
@@ -75,7 +75,20 @@ fn thread_start_params(cwd: &Path, model: Option<&str>, mcp_servers: &[McpServer
     if let Some(model) = model {
         params["model"] = json!(model);
     }
+    if let Some(effort) = effort {
+        params["config"]["model_reasoning_effort"] = json!(reasoning_effort(effort));
+    }
     params
+}
+
+/// Codex's names for how hard it reasons.
+fn reasoning_effort(effort: Effort) -> &'static str {
+    match effort {
+        Effort::Low => "low",
+        Effort::Medium => "medium",
+        Effort::High => "high",
+        Effort::Max => "xhigh",
+    }
 }
 
 fn drive(conn: &Arc<Conn>, emit: &Emit, turn: &Mutex<Turn>, thread_start: Value, commands: &Receiver<SessionCommand>) {
@@ -413,10 +426,12 @@ mod tests {
             args: vec!["--mcp".into()],
             env: vec![("RTVELI_HUB_TOKEN".into(), "t".into())],
         };
-        let params = thread_start_params(Path::new("/w"), Some("gpt-6-luna"), &[server]);
+        let params = thread_start_params(Path::new("/w"), Some("gpt-6-luna"), Some(Effort::Max), &[server]);
+        assert_eq!(params["config"]["model_reasoning_effort"], "xhigh");
         assert_eq!(params["model"], "gpt-6-luna");
         assert_eq!(params["config"]["mcp_servers"]["rtveli"]["args"], json!(["--mcp"]));
         assert_eq!(params["config"]["mcp_servers"]["rtveli"]["env"]["RTVELI_HUB_TOKEN"], "t");
-        assert!(thread_start_params(Path::new("/w"), None, &[]).get("model").is_none());
+        let plain = thread_start_params(Path::new("/w"), None, None, &[]);
+        assert!(plain.get("model").is_none() && plain["config"].get("model_reasoning_effort").is_none());
     }
 }

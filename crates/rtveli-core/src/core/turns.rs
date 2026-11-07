@@ -297,7 +297,7 @@ impl Core {
         let agent = self.agent(key.agent).cloned().ok_or(StoreError::NoSuchAgent(key.agent))?;
         let provider = self.provider_of(&agent).clone();
         ensure_folder(&agent.spec.folder)?;
-        let mut launch = Launch::for_provider(&provider, &agent.spec.folder)?;
+        let mut launch = Launch::for_provider(&provider, &agent.spec.folder)?.with_effort(agent.spec.effort);
         let mut token = None;
         if let Some(team) = &mut self.team
             && provider.has_tools()
@@ -380,6 +380,7 @@ impl Core {
     /// waiting turns whose agent came free. Returns whether anything changed.
     pub fn poll(&mut self) -> bool {
         let mut changed = self.serve_team_calls();
+        changed |= self.poll_probes();
         changed |= self.run_due_workflows(rtveli_model::Timestamp::now());
         let keys: Vec<SessionKey> = self.live.keys().copied().collect();
         let mut finished = Vec::new();

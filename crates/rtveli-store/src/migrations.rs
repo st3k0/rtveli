@@ -124,6 +124,11 @@ const MIGRATIONS: &[&str] = &[
         created_at INTEGER NOT NULL
     ) STRICT;
     "#,
+    // 6: how an agent looks and how hard it thinks.
+    r#"
+    ALTER TABLE agents ADD COLUMN look TEXT;     -- JSON rtveli_model::Look, or NULL for one from the id
+    ALTER TABLE agents ADD COLUMN effort TEXT;   -- JSON rtveli_model::Effort, or NULL for the provider's
+    "#,
 ];
 
 /// The schema version this build writes.
