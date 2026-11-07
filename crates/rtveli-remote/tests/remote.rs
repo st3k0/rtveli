@@ -1,0 +1,104 @@
+//! A desktop client on a real server: the demo team, over HTTP and the events WebSocket.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+use rtveli_core::model::{Author, ChannelId, MessageBody, Role};
+use rtveli_core::{Command, Outcome, Place, Workspace};
+use rtveli_remote::{Link, Remote, RemoteError};
+use rtveli_server::test_support::{TestServer, demo_server};
+
+fn connect(server: &TestServer, token: &str) -> (Remote, Arc<AtomicUsize>) {
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let counter = wakes.clone();
+    let link = Link::parse(&server.link(token)).unwrap();
+    let remote = Remote::connect(
+        link,
+        Arc::new(move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+        }),
+    )
+    .unwrap();
+    (remote, wakes)
+}
+
+/// Poll as a window would, until `done` holds.
+fn wait(remote: &mut Remote, what: &str, done: impl Fn(&Remote) -> bool) {
+    let start = Instant::now();
+    while !done(remote) {
+        assert!(start.elapsed() < Duration::from_secs(20), "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(20));
+        remote.poll();
+    }
+}
+
+fn channel(remote: &Remote, name: &str) -> ChannelId {
+    remote.channels().iter().find(|c| c.name() == name).unwrap().id
+}
+
+#[test]
+fn a_member_works_with_the_team_from_another_computer() {
+    let server = demo_server();
+    let (mut remote, wakes) = connect(&server, &server.member);
+    let Place::Server { address, me, problem } = remote.place() else { panic!("not a server") };
+    assert_eq!((me.name.as_str(), me.role, problem), ("Nino", Role::Member, None));
+    assert!(address.starts_with("127.0.0.1:"));
+    assert!(!remote.place().can_manage());
+    let names: Vec<&str> = remote.agents().iter().map(|a| a.name()).collect();
+    assert_eq!(names, ["Ada", "Linus", "Grace"]);
+
+    // The window shows #launch: its messages come, and a message gets an agent's answer.
+    let launch = channel(&remote, "launch");
+    remote.show(Some(launch));
+    let ada = remote.agents().iter().find(|a| a.name() == "Ada").unwrap().id;
+    let outcome = remote.execute(Command::Send { channel: launch, text: "@Ada fix the failing sign-in test".into() });
+    assert_eq!(outcome.unwrap(), Outcome::Sent { to: vec![ada] });
+    let mine = remote.messages(launch).iter().any(|m| matches!(&m.author, Author::Person(p) if p.name == "Nino"));
+    assert!(mine, "the message shows at once, without waiting for the events");
+
+    wait(&mut remote, "Ada's answer", |r| {
+        r.messages(launch).iter().any(|m| m.author.agent() == Some(ada) && matches!(m.body, MessageBody::Agent { .. }))
+            && !r.any_busy()
+    });
+    assert!(wakes.load(Ordering::SeqCst) > 0, "the events woke the window");
+
+    // Members can't change what runs on the server; the server's reason comes back.
+    let error = remote.execute(Command::DeleteAgent { agent: ada }).unwrap_err();
+    assert_eq!(error.to_string(), "Only the workspace's owner can do that.");
+}
+
+#[test]
+fn the_owner_manages_and_other_channels_load_when_shown() {
+    let server = demo_server();
+    let (mut remote, _) = connect(&server, &server.owner);
+    assert!(remote.place().can_manage());
+    let (launch, docs) = (channel(&remote, "launch"), channel(&remote, "docs"));
+    remote.show(Some(launch));
+    remote.execute(Command::Send { channel: launch, text: "Morning, team.".into() }).unwrap();
+    assert_eq!(remote.messages(launch).len(), 1);
+    // Another channel: its messages load, and only the shown channel's are kept.
+    remote.execute(Command::Send { channel: docs, text: "Docs day.".into() }).unwrap();
+    remote.show(Some(docs));
+    assert!(remote.messages(launch).is_empty());
+    assert!(remote.messages(docs).iter().any(|m| matches!(&m.body, MessageBody::User { text } if text == "Docs day.")));
+
+    let spec = rtveli_core::model::ChannelSpec { name: "ops".into(), topic: "On call".into(), members: vec![] };
+    let Outcome::ChannelCreated(ops) = remote.execute(Command::CreateChannel { spec }).unwrap() else { panic!() };
+    assert_eq!(remote.channel(ops).unwrap().spec.topic, "On call", "reads answer with the command's effect");
+    assert!(remote.agents_folder().is_absolute());
+}
+
+#[test]
+fn bad_links_and_old_tokens_are_refused() {
+    let server = demo_server();
+    let link = Link::parse(&server.link("0123abcd")).unwrap();
+    match Remote::connect(link, Arc::new(|| {})) {
+        Err(RemoteError::Refused(reason)) => assert!(reason.contains("no longer works"), "{reason}"),
+        other => panic!("expected a refusal, got {:?}", other.err()),
+    }
+    let nowhere = Link::parse("http://127.0.0.1:1/#token=ab").unwrap();
+    assert!(matches!(Remote::connect(nowhere, Arc::new(|| {})), Err(RemoteError::Unreachable { .. })));
+}
