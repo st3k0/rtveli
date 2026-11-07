@@ -121,6 +121,13 @@ itself. The native client uses the user's own `codex`, login, settings and model
 - **Models.** ACP sessions report their models in the `model` config option, and Rtveli selects the
   agent's choice with `session/set_config_option`; Codex lists them with `model/list` and takes the
   model when the thread starts. The core keeps the latest list per provider kind for the form.
+  Before any agent has run on a provider, `Command::LoadModels` asks it: the core opens a session in
+  a scratch folder (`core/models.rs`), keeps the list it reports, and closes it at once; no prompt is
+  sent, so nothing is spent. Clients see `loading_models` meanwhile.
+- **Effort.** An agent's `effort` (Low, Medium, High, Max) goes to ACP agents as the session's
+  `thought_level` config option, when it has one, picking the option named for it (Max: the highest
+  offered), and to Codex as `model_reasoning_effort` (Max is `xhigh`). Providers that don't offer a
+  choice ignore it.
 - **Sign-in.** If an ACP agent refuses to open a session for want of a login, Rtveli calls its first
   `authenticate` method (Gemini: "Log in with Google") and tells the user to finish it in the browser.
 - **Errors.** Adapters often say "Internal error" and hide the reason in `data.message`; Rtveli shows the
@@ -234,7 +241,7 @@ One SQLite file, WAL mode, foreign keys on. Migrations are SQL strings applied i
 
 | Table | Holds |
 | --- | --- |
-| `agents` | name (unique, case-insensitive), instructions, provider and fallback (JSON), folder |
+| `agents` | name (unique, case-insensitive), instructions, provider and fallback (JSON), folder; look and effort (JSON, or NULL) |
 | `channels` | kind (group or direct), name, topic; a direct channel's agent (deleted with it) |
 | `channel_members` | channel, agent, position |
 | `messages` | channel, author (JSON, with the agent's name at the time), kind, body (JSON), time |
@@ -277,4 +284,10 @@ marked dirty and written in one transaction per poll.
   plain GETs, means a client that missed something just catches up, and the API is the accessors the
   window already uses. Messages come as only what changed since the client's revision, so a
   streaming agent costs a few small fetches a second.
+- **Agents' looks are names, not pictures.** `Look` is a shape and a colour by name; the desktop
+  app (`ui/avatar.rs`) and the web client (`app.js`) each draw them, from the same shape paths and
+  colour values. An agent without one gets `Look::for_id`, the same everywhere.
+- **Providers' marks come from Simple Icons.** The Claude, OpenAI, Gemini and Ollama paths are Simple
+  Icons 16.36.0 (CC0), in `ui/logos.rs` and `app.js`; the marks are their owners' trademarks and only
+  name their products. The API and command marks are Rtveli's own.
 - **Rune is pinned to one commit.** It is pre-release. `rune` and `rune-kit` move together, on purpose.
