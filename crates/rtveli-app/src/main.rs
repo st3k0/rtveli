@@ -5,6 +5,8 @@
 //! - `RTVELI_LOG=debug` logs what the agents and core do, to stderr.
 //! - `cargo run -p rtveli-app -- --demo` opens a separate demo workspace with scripted agents,
 //!   channels and workflows (`RTVELI_DEMO=1` works too). Those agents are `rtveli --demo-agent`.
+//! - `cargo run -p rtveli-app -- --connect https://rtveli.example.com/#token=…` opens a server's
+//!   workspace, and remembers it for the next start. Disconnect in the sidebar to come back.
 //! - `rtveli --mcp` is the team tools' MCP server, which agents start themselves. It lives in this
 //!   binary so the app is one program to ship.
 
@@ -16,14 +18,12 @@ use std::io::{self, BufReader};
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use rtveli_core::{Core, demo, paths};
+use rtveli_core::{Core, Workspace, demo, paths};
+use rtveli_remote::Link;
 use rune::{AppSpec, Tx};
 use tracing_subscriber::EnvFilter;
 
-use crate::app::App;
-
-/// The argument that runs this binary as the team tools' MCP server.
-const MCP_FLAG: &str = "--mcp";
+use crate::app::{App, MCP_FLAG, Places};
 
 /// Rune's flags for headless runs (snapshots, layout dumps). Those must not touch real data.
 const HEADLESS_FLAGS: &[&str] =
@@ -38,36 +38,51 @@ fn demo_mode() -> bool {
     std::env::args().any(|a| a == "--demo") || std::env::var("RTVELI_DEMO").as_deref() == Ok("1")
 }
 
+/// The link given with `--connect`, if any.
+fn connect_arg() -> Option<String> {
+    let args: Vec<String> = std::env::args().collect();
+    args.iter().position(|a| a == "--connect").and_then(|i| args.get(i + 1).cloned())
+}
+
+/// Open the workspace: a server's when asked for (or connected to last time), else this
+/// computer's.
 fn init() -> App {
-    let noop = Arc::new(|| {});
     if headless() {
         return App::new(preview_core());
     }
     let data = if demo_mode() { paths::data_dir().join("demo") } else { paths::data_dir() };
-    let path = data.join(paths::DATABASE_FILE);
-    match Core::open(&path, noop) {
-        Ok(mut core) => {
-            let mut error = enable_team_tools(&mut core).err();
-            if demo_mode() {
-                let seeded = std::env::current_exe()
-                    .map_err(|e| e.to_string())
-                    .and_then(|exe| demo::seed(&mut core, &exe, &data.join("agents")).map_err(|e| e.to_string()));
-                if let Err(e) = seeded {
-                    error = Some(format!("Could not set up the demo: {e}"));
-                }
+    let places = Places::new(data, demo_mode());
+    let mut problem = None;
+    let link = match connect_arg().map(|text| Link::parse(&text)) {
+        Some(Ok(link)) => {
+            if let Err(e) = places.save_link(&link) {
+                tracing::warn!("could not remember the server: {e}");
             }
-            let mut app = App::new(core);
-            app.error = error;
-            app
+            Some(link)
         }
-        Err(e) => {
-            tracing::error!(path = %path.display(), "could not open the database: {e}");
-            let mut app = App::new(preview_core());
-            app.error =
-                Some(format!("Could not open your data at {}: {e}. Nothing you do now will be saved.", path.display()));
-            app
+        Some(Err(e)) => {
+            problem = Some(e.to_string());
+            None
+        }
+        None => places.saved_link(),
+    };
+    if let Some(link) = link {
+        let server = link.host().to_string();
+        match places.open_server(link, Arc::new(|| {})) {
+            Ok(remote) => return App::with(remote, Some(places)),
+            Err(e) => {
+                problem = Some(format!("{e} Showing this computer's workspace; connect again from the sidebar."));
+                tracing::warn!(%server, "could not connect");
+            }
         }
     }
+    let (core, opened) = match places.open_here(Arc::new(|| {})) {
+        Ok((core, opened)) => (Box::new(core) as Box<dyn Workspace>, opened),
+        Err(e) => (Box::new(preview_core()) as Box<dyn Workspace>, Some(e)),
+    };
+    let mut app = App::with(core, Some(places));
+    app.error = problem.or(opened);
+    app
 }
 
 fn preview_core() -> Core {
@@ -78,20 +93,13 @@ fn preview_core() -> Core {
     }
 }
 
-/// Agents get the team tools by starting this same program with `--mcp`.
-fn enable_team_tools(core: &mut Core) -> Result<(), String> {
-    let program = std::env::current_exe().map_err(|e| format!("Team tools are off: {e}"))?;
-    core.enable_team_tools(program, vec![MCP_FLAG.into()])
-        .map_err(|e| format!("Team tools are off, so agents can't hand off work: {e}"))
-}
-
 /// Agents wake the window from their own threads; `poll` then applies what they reported.
 fn setup(app: &mut App, wake: rune::Waker) {
-    app.core.set_wake(wake);
+    app.set_wake(wake);
 }
 
 fn poll(app: &mut App, _time: f64, _tx: &mut Tx) -> bool {
-    app.core.poll()
+    app.poll()
 }
 
 fn main() -> ExitCode {

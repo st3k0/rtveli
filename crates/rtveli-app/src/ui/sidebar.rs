@@ -1,7 +1,7 @@
 //! Channels and agents.
 
-use rtveli_core::Status;
 use rtveli_core::model::{Agent, Channel, ChannelKind};
+use rtveli_core::{Place, Status};
 use rune::{El, ScrollSpec, col, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 
@@ -11,6 +11,8 @@ use crate::app::{App, Pane};
 const WIDTH: f32 = 230.0;
 
 pub fn view(app: &App, k: &Kit) -> El {
+    let place = app.core.place();
+    let manage = place.can_manage();
     let mut header = header_bar("sidebar-header").child(spacer());
     if app.core.any_busy() {
         header = header.child(
@@ -20,21 +22,21 @@ pub fn view(app: &App, k: &Kit) -> El {
 
     let groups: Vec<&Channel> = app.core.channels().iter().filter(|c| c.kind == ChannelKind::Group).collect();
     let mut list = col().key("sidebar-list").w_full().px(8.0).pb(12.0).gap(2.0);
-    list = list.child(section("Channels", "new-channel", App::new_channel, k));
+    list = list.child(section("Channels", "new-channel", manage.then_some(App::new_channel), k));
     for channel in &groups {
         list = list.child(channel_row(app, channel, k));
     }
     if groups.is_empty() {
         list = list.child(empty("Channels let agents work together.", k));
     }
-    list = list.child(section("Workflows", "new-workflow", App::new_workflow, k));
+    list = list.child(section("Workflows", "new-workflow", manage.then_some(App::new_workflow), k));
     for workflow in app.core.workflows() {
         list = list.child(workflow_row(app, workflow, k));
     }
     if app.core.workflows().is_empty() {
         list = list.child(empty("Workflows run steps on a schedule.", k));
     }
-    list = list.child(section("Agents", "new-agent", App::new_agent, k));
+    list = list.child(section("Agents", "new-agent", manage.then_some(App::new_agent), k));
     for agent in app.core.agents() {
         list = list.child(agent_row(app, agent, k));
     }
@@ -49,25 +51,60 @@ pub fn view(app: &App, k: &Kit) -> El {
         .fill(k.c.surface_base)
         .child(header)
         .child(list.scroll(ScrollSpec { stick_bottom: false }).grow(1.0).min_h(0.0))
+        .child(footer(app, &place, k))
 }
 
-fn section(title: &str, key: &str, add: fn(&mut App), k: &Kit) -> El {
-    row()
+/// Where the workspace lives, and the way to the other place.
+fn footer(app: &App, place: &Place, k: &Kit) -> El {
+    let foot = col().key("sidebar-footer").w_full().px(16.0).py(12.0).gap(6.0);
+    match place {
+        Place::Here if app.places.is_none() => foot,
+        Place::Here => foot.child(
+            Button::new("Connect to a server…")
+                .variant(ButtonVariant::Ghost)
+                .on_press(App::open_connect)
+                .build(k)
+                .key("open-connect"),
+        ),
+        Place::Server { address, me, .. } => foot
+            .child(
+                text(format!("{} on {address}", me.name))
+                    .key("server")
+                    .font(k.ty.small_medium)
+                    .color(k.c.text_muted)
+                    .truncate(),
+            )
+            .child(
+                Button::new("Disconnect")
+                    .variant(ButtonVariant::Ghost)
+                    .help("Back to this computer's agents")
+                    .on_press(App::disconnect)
+                    .build(k)
+                    .key("disconnect"),
+            ),
+    }
+}
+
+/// A section title, with a + for those who may add to it.
+fn section(title: &str, key: &str, add: Option<fn(&mut App)>, k: &Kit) -> El {
+    let row = row()
         .w_full()
         .pt(14.0)
         .pb(4.0)
         .pl(10.0)
+        .min_h(28.0)
         .center_y()
         .child(text(title.to_string()).font(k.ty.small_medium).color(k.c.text_muted))
-        .child(spacer())
-        .child(
-            Button::new("+")
-                .variant(ButtonVariant::GhostMuted)
-                .help(format!("New {}", title.to_lowercase().trim_end_matches('s')))
-                .on_press(add)
-                .build(k)
-                .key(key.to_string()),
-        )
+        .child(spacer());
+    let Some(add) = add else { return row };
+    row.child(
+        Button::new("+")
+            .variant(ButtonVariant::GhostMuted)
+            .help(format!("New {}", title.to_lowercase().trim_end_matches('s')))
+            .on_press(add)
+            .build(k)
+            .key(key.to_string()),
+    )
 }
 
 fn empty(note: &str, k: &Kit) -> El {

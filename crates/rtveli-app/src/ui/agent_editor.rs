@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use rtveli_core::Place;
 use rtveli_core::model::ProviderKind;
 use rune::{El, FileDialogOptions, col, row};
 use rune_kit::{Button, ButtonVariant, Kit, SegmentedControl, TextArea, TextInput};
@@ -230,5 +231,7 @@ fn folder_picker(app: &App, k: &Kit) -> El {
         })
         .build(k)
         .key("agent-choose-folder");
-    row().w_full().gap(8.0).center_y().child(col().grow(1.0).shrink().child(folder)).child(choose)
+    let field = row().w_full().gap(8.0).center_y().child(col().grow(1.0).shrink().child(folder));
+    // The folder is on the machine the agent runs on; this computer's can only be browsed here.
+    if app.core.place() == Place::Here { field.child(choose) } else { field }
 }

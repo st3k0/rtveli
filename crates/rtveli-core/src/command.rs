@@ -122,4 +122,8 @@ pub enum CoreError {
     WorkflowBusy { name: String },
     #[error("That run isn't waiting for an answer any more.")]
     NoSuchRun,
+    /// A remote workspace's server refused the command, or couldn't be reached; the message is
+    /// its own.
+    #[error("{0}")]
+    Remote(String),
 }

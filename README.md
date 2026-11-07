@@ -79,6 +79,16 @@ The first start prints the owner's link. Owners invite teammates, who write in c
 questions and approvals, and run workflows; making agents, channels and workflows stays with owners.
 Docker, systemd, HTTPS and backups: [docs/self-hosting.md](docs/self-hosting.md).
 
+Teammates open their link in a browser, or in the desktop app: **Connect to a server…** at the
+bottom of the sidebar, or
+
+```sh
+cargo run -p rtveli-app -- --connect "https://rtveli.example.com/#token=…"
+```
+
+The app then shows the server's workspace and goes back there on the next start. **Disconnect** in
+the sidebar returns to this computer's agents (which stop while you're connected).
+
 ## Develop
 
 ```sh
@@ -121,6 +131,7 @@ cargo run -p rtveli-app -- --snap team.png --scene team
 | [`rtveli-core`](crates/rtveli-core) | Agents, channels, sessions and history behind one `Core`: commands in, state out. |
 | [`rtveli-app`](crates/rtveli-app) | The Rune window (and `rtveli --mcp`). |
 | [`rtveli-server`](crates/rtveli-server) | The core over HTTP and WebSocket, people and their tokens, and the web client. |
+| [`rtveli-remote`](crates/rtveli-remote) | A server's workspace for the desktop app, behind the same `Workspace` trait as the core. |
 
 How the pieces fit, and why: [docs/architecture.md](docs/architecture.md). Conventions:
 [CONTRIBUTING.md](CONTRIBUTING.md).
@@ -130,5 +141,8 @@ How the pieces fit, and why: [docs/architecture.md](docs/architecture.md). Conve
 - **Codex and your plan.** Codex uses the model in `~/.codex/config.toml` unless the agent names one. If
   your plan doesn't allow that model, turns fail with a message saying so: pick one the form suggests.
 - **Gemini** is wired up but not yet tried with a real sign-in.
+- **On a server, the desktop app waits for each command's answer** (a moment over the internet),
+  and every update fetches the shown channel's latest 300 messages again; sending only what changed
+  is still to do.
 - Only tested on macOS so far. The server's Docker image and systemd unit are written but not yet
   tried on a real Linux machine.

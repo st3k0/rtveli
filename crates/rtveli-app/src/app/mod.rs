@@ -1,22 +1,26 @@
 //! The window's state and the actions its controls trigger. Everything that changes agents,
-//! channels or history goes through [`Core::execute`]; this module only holds what the window
-//! itself needs (selection, form fields, the composer, a message to show).
+//! channels or history goes through [`Workspace::execute`], on this computer's core or a
+//! server's; this module only holds what the window itself needs (selection, form fields, the
+//! composer, a message to show).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use rtveli_core::model::{
     Agent, AgentId, AgentSpec, Channel, ChannelId, ChannelKind, ChannelSpec, MessageId, Provider, ProviderKind,
 };
-use rtveli_core::{Command, Core, Outcome, paths};
+use rtveli_core::{Command, Outcome, Place, Wake, Workspace, paths};
 use rune::TextEdit;
 
 use crate::ui::diff::DiffLines;
 
+mod places;
 mod workflow;
 
+pub use places::{MCP_FLAG, Places};
 pub use workflow::{StepKind, WorkflowEditor};
 
 /// What the main pane shows.
@@ -26,10 +30,18 @@ pub enum Pane {
     AgentEditor,
     ChannelEditor,
     WorkflowEditor,
+    /// Connecting to a server.
+    Connect,
 }
 
 pub struct App {
-    pub core: Core,
+    /// The workspace shown: this computer's, or a server's.
+    pub core: Box<dyn Workspace>,
+    /// Where workspaces come from; `None` in previews and tests that don't connect.
+    pub places: Option<Places>,
+    /// What wakes the window; workspaces opened later get it too.
+    wake: Wake,
+    pub connect: ConnectForm,
     /// The open channel (a group channel, or an agent's direct channel).
     pub selected: Option<ChannelId>,
     pub pane: Pane,
@@ -55,11 +67,17 @@ pub struct DiffKey {
 }
 
 impl App {
-    pub fn new(core: Core) -> App {
-        let selected = core.channels().first().map(|c| c.id);
+    pub fn new(core: impl Workspace + 'static) -> App {
+        App::with(Box::new(core), None)
+    }
+
+    pub fn with(core: Box<dyn Workspace>, places: Option<Places>) -> App {
         let mut app = App {
             core,
-            selected,
+            places,
+            wake: Arc::new(|| {}),
+            connect: ConnectForm::default(),
+            selected: None,
             pane: Pane::Chat,
             agent_editor: AgentEditor::default(),
             channel_editor: ChannelEditor::default(),
@@ -69,10 +87,38 @@ impl App {
             hint: None,
             diffs: RefCell::default(),
         };
-        if app.core.agents().is_empty() {
-            app.new_agent();
-        }
+        app.start();
         app
+    }
+
+    /// Open the workspace's first channel, or the agent form when it has none.
+    fn start(&mut self) {
+        self.diffs.borrow_mut().clear();
+        self.select(self.core.channels().first().map(|c| c.id));
+        self.pane = Pane::Chat;
+        if self.core.agents().is_empty() && self.core.place().can_manage() {
+            self.new_agent();
+        }
+    }
+
+    /// Show `channel`, and tell the workspace (a server's fetches its messages).
+    fn select(&mut self, channel: Option<ChannelId>) {
+        self.selected = channel;
+        self.core.show(channel);
+    }
+
+    pub fn set_wake(&mut self, wake: Wake) {
+        self.core.set_wake(wake.clone());
+        self.wake = wake;
+    }
+
+    /// Take in the workspace's news. A channel someone else deleted closes.
+    pub fn poll(&mut self) -> bool {
+        let changed = self.core.poll();
+        if changed && self.selected.is_some() && self.selected_channel().is_none() {
+            self.select(self.core.channels().first().map(|c| c.id));
+        }
+        changed
     }
 
     pub fn selected_channel(&self) -> Option<&Channel> {
@@ -80,7 +126,7 @@ impl App {
     }
 
     /// Run a command; on failure keep its message for the window to show.
-    pub(super) fn run_command(&mut self, command: Command) -> Option<Outcome> {
+    pub(crate) fn run_command(&mut self, command: Command) -> Option<Outcome> {
         match self.core.execute(command) {
             Ok(outcome) => {
                 self.error = None;
@@ -98,7 +144,7 @@ impl App {
             self.composer = focused("");
             self.hint = None;
         }
-        self.selected = Some(id);
+        self.select(Some(id));
         self.pane = Pane::Chat;
         self.error = None;
     }
@@ -152,14 +198,15 @@ impl App {
     // Agents
 
     pub fn new_agent(&mut self) {
-        self.agent_editor = AgentEditor::for_new();
+        self.agent_editor = AgentEditor::for_new(self.core.agents_folder());
         self.pane = Pane::AgentEditor;
         self.error = None;
     }
 
     pub fn edit_agent(&mut self, agent: AgentId) {
+        let base = self.core.agents_folder();
         if let Some(agent) = self.core.agent(agent) {
-            self.agent_editor = AgentEditor::for_agent(agent);
+            self.agent_editor = AgentEditor::for_agent(agent, base);
             self.pane = Pane::AgentEditor;
             self.error = None;
         }
@@ -168,7 +215,7 @@ impl App {
     /// Back to the open channel, or the first there is.
     pub fn close_editor(&mut self) {
         if self.selected_channel().is_none() {
-            self.selected = self.core.channels().first().map(|c| c.id);
+            self.select(self.core.channels().first().map(|c| c.id));
         }
         if self.selected.is_some() {
             self.pane = Pane::Chat;
@@ -179,7 +226,7 @@ impl App {
     }
 
     pub fn save_agent(&mut self) {
-        let spec = self.agent_editor.spec();
+        let spec = self.agent_editor.spec(self.core.place() == Place::Here);
         let command = match self.agent_editor.agent {
             Some(agent) => Command::UpdateAgent { agent, spec },
             None => Command::CreateAgent { spec },
@@ -262,10 +309,67 @@ impl App {
     }
 
     fn after_delete(&mut self) {
-        self.selected = self.core.channels().first().map(|c| c.id);
+        self.select(self.core.channels().first().map(|c| c.id));
         match self.selected {
             Some(id) => self.open_channel(id),
             None => self.new_agent(),
+        }
+    }
+}
+
+/// The form that connects the window to a server.
+#[derive(Default)]
+pub struct ConnectForm {
+    pub link: TextEdit,
+    pub error: Option<String>,
+}
+
+impl App {
+    pub fn open_connect(&mut self) {
+        let saved = self.places.as_ref().and_then(Places::saved_link).map(|l| l.to_string()).unwrap_or_default();
+        self.connect = ConnectForm { link: focused(&saved), error: None };
+        self.pane = Pane::Connect;
+        self.error = None;
+    }
+
+    /// Connect to the server in the form's link. This computer's agents stop.
+    pub fn connect(&mut self) {
+        let Some(places) = self.places.clone() else {
+            self.connect.error = Some("Connecting isn't available here.".into());
+            return;
+        };
+        let link = match rtveli_remote::Link::parse(&self.connect.link.text) {
+            Ok(link) => link,
+            Err(e) => {
+                self.connect.error = Some(e.to_string());
+                return;
+            }
+        };
+        match places.open_server(link.clone(), self.wake.clone()) {
+            Ok(remote) => {
+                if let Err(e) = places.save_link(&link) {
+                    tracing::warn!("could not remember the server: {e}");
+                }
+                self.core = remote;
+                self.connect = ConnectForm::default();
+                self.error = None;
+                self.start();
+            }
+            Err(e) => self.connect.error = Some(e),
+        }
+    }
+
+    /// Back to this computer's workspace, and forget the server.
+    pub fn disconnect(&mut self) {
+        let Some(places) = self.places.clone() else { return };
+        places.forget_link();
+        match places.open_here(self.wake.clone()) {
+            Ok((core, problem)) => {
+                self.core = Box::new(core);
+                self.start();
+                self.error = problem;
+            }
+            Err(e) => self.error = Some(e),
         }
     }
 }
@@ -282,23 +386,25 @@ pub struct AgentEditor {
     pub has_fallback: bool,
     pub fallback: ProviderFields,
     pub folder: TextEdit,
-    /// Until the user types a folder, a new agent's folder follows its name.
+    /// Until the user types a folder, a new agent's folder follows its name, in this folder.
     pub folder_edited: bool,
+    folder_base: PathBuf,
     pub confirm_delete: bool,
     pub error: Option<String>,
 }
 
 impl AgentEditor {
-    fn for_new() -> AgentEditor {
+    fn for_new(folder_base: PathBuf) -> AgentEditor {
         AgentEditor {
             name: focused(""),
-            folder: TextEdit::new(paths::default_agent_folder("").to_string_lossy()),
+            folder: TextEdit::new(paths::agent_folder_in(&folder_base, "").to_string_lossy()),
+            folder_base,
             fallback: ProviderFields { kind: ProviderKind::Codex, ..ProviderFields::default() },
             ..AgentEditor::default()
         }
     }
 
-    fn for_agent(agent: &Agent) -> AgentEditor {
+    fn for_agent(agent: &Agent, folder_base: PathBuf) -> AgentEditor {
         let spec = &agent.spec;
         AgentEditor {
             agent: Some(agent.id),
@@ -312,6 +418,7 @@ impl AgentEditor {
             ),
             folder: TextEdit::new(spec.folder.to_string_lossy()),
             folder_edited: true,
+            folder_base,
             ..AgentEditor::default()
         }
     }
@@ -319,16 +426,19 @@ impl AgentEditor {
     /// The name changed: a new agent's suggested folder follows it.
     pub fn name_changed(&mut self) {
         if !self.folder_edited {
-            self.folder = TextEdit::new(paths::default_agent_folder(self.name.text.trim()).to_string_lossy());
+            self.folder =
+                TextEdit::new(paths::agent_folder_in(&self.folder_base, self.name.text.trim()).to_string_lossy());
         }
     }
 
-    pub fn spec(&self) -> AgentSpec {
+    /// The agent as typed. `~/` means this computer's home folder only when the agent runs here.
+    pub fn spec(&self, here: bool) -> AgentSpec {
+        let folder = self.folder.text.trim();
         AgentSpec {
             name: self.name.text.clone(),
             instructions: self.instructions.text.clone(),
             provider: self.provider.provider(),
-            folder: PathBuf::from(expand_home(self.folder.text.trim())),
+            folder: PathBuf::from(if here { expand_home(folder) } else { folder.to_string() }),
             fallback: self.has_fallback.then(|| self.fallback.provider()),
         }
     }

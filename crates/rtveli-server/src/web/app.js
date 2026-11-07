@@ -24,12 +24,20 @@ function el(tag, props = {}, ...children) {
 
 // API
 
+// The server couldn't be reached at all (as opposed to answering with an error).
+class Offline extends Error {}
+
 async function api(path, options = {}) {
   const token = state.token;
-  const response = await fetch(path, {
-    ...options,
-    headers: { "Authorization": `Bearer ${token}`, "Content-Type": "application/json", ...(options.headers || {}) },
-  });
+  let response;
+  try {
+    response = await fetch(path, {
+      ...options,
+      headers: { "Authorization": `Bearer ${token}`, "Content-Type": "application/json", ...(options.headers || {}) },
+    });
+  } catch {
+    throw new Offline("Can't reach Rtveli. Trying again…");
+  }
   const body = await response.json().catch(() => ({}));
   if (response.status === 401) {
     // Only if it's still our token: a request sent before signing in with a new link must not
@@ -128,14 +136,16 @@ async function refresh() {
       state.channel = state.data.channels[0]?.id ?? null;
     }
     state.view = state.channel ? await api(`/api/channels/${state.channel}`) : null;
+    if (state.view && state.view.channel !== state.channel) state.view = null;
     // Back after losing the server: clear its banner (a command's error stays until the next command).
     if (state.offline) showError(null);
     state.offline = false;
     render();
   } catch (e) {
     if (!state.token) return;
+    if (!(e instanceof Offline)) console.error(e);
     state.offline = true;
-    showError(e instanceof TypeError ? "Can't reach Rtveli. Trying again…" : e.message);
+    showError(e.message);
   } finally {
     state.refreshing = false;
     if (state.again) {
@@ -149,6 +159,11 @@ async function refresh() {
 
 const agentName = (id) => state.data.agents.find((a) => a.id === id)?.name ?? "An agent";
 const isOwner = () => state.data?.me?.role === "owner";
+const channelOf = (id) => state.data?.channels.find((c) => c.id === id);
+// The channel's agents that are working or starting.
+const busyIn = (channel) => channel.sessions.filter((s) => s.status === "Working" || s.status === "Starting");
+// Whether a workflow run still waits for its approval.
+const waitingRun = (run) => state.data.workflows.some((w) => w.run && w.run.id === run);
 
 function render() {
   const data = state.data;
@@ -161,9 +176,9 @@ function render() {
 
 function renderSidebar(data) {
   const groups = data.channels.filter((c) => c.kind === "group");
-  $("channels").replaceChildren(...(groups.length ? groups.map((c) => item(c.id, c.busy.length ? "running" : c.asking ? "asking" : null, `# ${c.name}`)) : [el("li", { class: "sub" }, "No channels yet.")]));
+  $("channels").replaceChildren(...(groups.length ? groups.map((c) => item(c.id, busyIn(c).length ? "running" : c.asking ? "asking" : null, `# ${c.name}`)) : [el("li", { class: "sub" }, "No channels yet.")]));
   $("workflows").replaceChildren(...data.workflows.map((w) => {
-    const status = w.run ? (w.run.status === "awaiting_approval" ? "Waiting for approval" : "Running") : !w.enabled ? "Paused" : (w.schedule || "By hand");
+    const status = w.run ? (w.run.status === "awaiting_approval" ? "Waiting for approval" : "Running") : !w.enabled ? "Paused" : (w.schedule_text || "By hand");
     return el("li", {}, el("button", { onclick: () => openChannel(w.channel), title: "Open its channel" },
       el("span", { class: `dot ${w.run ? w.run.status : ""}` }),
       el("span", {}, w.name, el("span", { class: "sub" }, status)),
@@ -172,7 +187,7 @@ function renderSidebar(data) {
   }));
   $("agents").replaceChildren(...data.agents.map((a) => el("li", {}, el("button", {
     onclick: () => openChannel(a.direct_channel), "aria-current": String(state.channel === a.direct_channel),
-  }, el("span", { class: `dot ${a.status}` }), el("span", {}, a.name, el("span", { class: "sub" }, a.provider || ""))))));
+  }, el("span", { class: `dot ${a.status}` }), el("span", {}, a.name, el("span", { class: "sub" }, a.runs_on || ""))))));
 }
 
 function item(id, marker, label) {
@@ -195,11 +210,12 @@ function renderChannel(data, view) {
     $("members").replaceChildren();
     return;
   }
-  const channel = view.channel;
+  const channel = channelOf(view.channel);
+  if (!channel) return;
   const direct = channel.kind === "direct";
   const agent = direct ? data.agents.find((a) => a.id === channel.members[0]) : null;
   $("title").textContent = direct ? channel.name : `# ${channel.name}`;
-  $("subtitle").textContent = direct ? (agent?.provider || "") : (channel.topic || "No topic");
+  $("subtitle").textContent = direct ? (agent?.runs_on || "") : (channel.topic || "No topic");
   $("members").replaceChildren(...channel.members.map((id) => {
     const a = data.agents.find((x) => x.id === id);
     return el("span", {}, el("span", { class: `dot ${a?.status || ""}` }), a?.name || "?");
@@ -208,26 +224,26 @@ function renderChannel(data, view) {
 
   const list = $("messages");
   const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
-  const nodes = view.messages.map(message);
+  const nodes = view.messages.map((m) => message(m, channel));
   if (!nodes.length) {
     const names = channel.members.map((id) => `@${agentName(id)}`).join(", ");
     nodes.push(el("p", { class: "hint" }, direct ? `Ask ${channel.name} something.` : `Mention an agent to ask them: ${names}.`));
   }
-  const busy = channel.busy.filter((b) => !view.permissions.some((p) => p.agent === b.agent));
+  const busy = busyIn(channel).filter((b) => !channel.permissions.some((p) => p.agent === b.agent));
   if (busy.length) {
     nodes.push(el("div", { class: "busy" }, busy.map((b) => `${agentName(b.agent)} is ${b.status === "Starting" ? "starting" : "working"}…`).join("   ")));
   }
   list.replaceChildren(...nodes);
   if (atBottom) list.scrollTop = list.scrollHeight;
 
-  $("asks").replaceChildren(...view.permissions.map((p) => el("div", { class: "card" },
+  $("asks").replaceChildren(...channel.permissions.map((p) => el("div", { class: "card" },
     el("div", {}, el("strong", {}, `${agentName(p.agent)} asks to: `), p.request.title),
     el("div", { class: "actions" }, p.request.options.map((option, i) => el("button", {
       class: i === 0 && option.kind.startsWith("allow") ? "primary" : null,
       onclick: () => run({ command: "answer_permission", channel: channel.id, agent: p.agent, option_id: option.id }),
     }, option.name))),
   )));
-  $("stop").hidden = channel.busy.length === 0;
+  $("stop").hidden = busyIn(channel).length === 0;
 }
 
 function who(author) {
@@ -236,13 +252,13 @@ function who(author) {
   return "Rtveli";
 }
 
-function message(m) {
+function message(m, channel) {
   const body = m.body;
   switch (body.type) {
     case "user":
       return el("div", { class: "msg-user" }, el("div", { class: "label" }, m.author.id === state.data.me.id && m.author.kind === "person" ? "You" : who(m.author)), markdown(body.text));
     case "agent":
-      return el("div", { class: "msg-agent" }, el("div", { class: "label" }, who(m.author)), markdown(body.text, m.streaming));
+      return el("div", { class: "msg-agent" }, el("div", { class: "label" }, who(m.author)), markdown(body.text, channel.streaming.includes(m.id)));
     case "thought":
       return el("div", { class: "msg-thought" }, el("div", { class: "label" }, `${who(m.author)} is thinking`), el("div", { class: "text" }, body.text));
     case "tool":
@@ -252,7 +268,7 @@ function message(m) {
     case "workflow_step":
       return el("div", { class: "card" }, el("div", { class: "label" }, `${body.workflow} → ${body.to.name}`), markdown(body.text));
     case "approval":
-      return approval(body, m.waiting);
+      return approval(body, body.approved == null && waitingRun(body.run));
     case "notice":
       return el("div", { class: "msg-notice" }, m.author.kind === "agent" ? `${m.author.name}: ${body.text}` : body.text);
     case "error":
@@ -376,7 +392,7 @@ $("composer").addEventListener("submit", async (event) => {
   if (outcome) {
     $("text").value = "";
     resize();
-    const group = state.view?.channel.kind === "group";
+    const group = channelOf(state.channel)?.kind === "group";
     if (group && outcome.Sent && outcome.Sent.to.length === 0) showError("No agent was mentioned, so nobody will answer. Type @ and a name, or @all.");
   }
 });
@@ -437,7 +453,13 @@ $("new-agent").addEventListener("click", () => {
     }));
   const model = el("input", { id: "agent-model", placeholder: "The provider's default" });
   const command = el("input", { id: "agent-command", placeholder: "my-agent --acp" });
-  const folder = el("input", { id: "agent-folder", placeholder: "/home/rtveli/work/ada" });
+  const folder = el("input", { id: "agent-folder", placeholder: `${state.data.agents_folder}/ada` });
+  // Until someone types a folder, it follows the name, like the desktop app's form.
+  let folderTyped = false;
+  folder.addEventListener("input", () => { folderTyped = true; });
+  name.addEventListener("input", () => {
+    if (!folderTyped) folder.value = name.value.trim() ? `${state.data.agents_folder}/${name.value.trim()}` : "";
+  });
   dialog("New agent", [
     ...field("Name", name, "A short handle; mention it with @."),
     ...field("Instructions", instructions),

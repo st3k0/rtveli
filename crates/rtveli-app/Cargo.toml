@@ -15,6 +15,7 @@ path = "src/main.rs"
 rtveli-agents.workspace = true
 rtveli-core.workspace = true
 rtveli-hub.workspace = true
+rtveli-remote.workspace = true
 rune.workspace = true
 rune-kit.workspace = true
 tracing.workspace = true
@@ -22,6 +23,7 @@ tracing-subscriber.workspace = true
 
 [dev-dependencies]
 rtveli-agents = { workspace = true, features = ["test-support"] }
+rtveli-server = { workspace = true, features = ["test-support"] }
 serde_json.workspace = true
 tempfile.workspace = true
 

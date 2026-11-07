@@ -45,7 +45,11 @@ fn direct_header(app: &App, channel: &Channel, k: &Kit) -> El {
     if let Some(usage) = app.core.usage(agent.id, channel.id) {
         bar = bar.child(text(usage_label(usage)).key("usage").font(k.ty.small).color(k.c.text_muted));
     }
-    bar.child(status_badge(status, k)).child(
+    bar = bar.child(status_badge(status, k));
+    if !app.core.place().can_manage() {
+        return bar;
+    }
+    bar.child(
         Button::new("Edit")
             .variant(ButtonVariant::Ghost)
             .on_press(move |s: &mut App| s.edit_agent(id))
@@ -68,7 +72,11 @@ fn group_header(app: &App, channel: &Channel, k: &Kit) -> El {
                 .child(text(agent.name().to_string()).font(k.ty.small).color(k.c.text_muted)),
         );
     }
-    header_bar("chat-header").child(titles(&format!("# {}", channel.name()), &topic, k)).child(members).child(
+    let bar = header_bar("chat-header").child(titles(&format!("# {}", channel.name()), &topic, k)).child(members);
+    if !app.core.place().can_manage() {
+        return bar;
+    }
+    bar.child(
         Button::new("Edit").variant(ButtonVariant::Ghost).on_press(App::edit_channel).build(k).key("edit-channel"),
     )
 }

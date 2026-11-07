@@ -1,0 +1,66 @@
+//! The server's HTTP API, with a person's token.
+
+use std::time::Duration;
+
+use rtveli_core::{Command, Outcome};
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+
+use crate::{Link, RemoteError};
+
+/// The longest a request may take. Commands answer as soon as the core took them, not when
+/// agents finish.
+const TIMEOUT: Duration = Duration::from_secs(15);
+
+#[derive(Clone)]
+pub(crate) struct Http {
+    link: Link,
+    agent: ureq::Agent,
+}
+
+/// `POST /api/command`'s answer.
+#[derive(Deserialize)]
+struct Answer {
+    outcome: Outcome,
+}
+
+impl Http {
+    pub fn new(link: Link) -> Http {
+        let agent =
+            ureq::Agent::config_builder().http_status_as_error(false).timeout_global(Some(TIMEOUT)).build().into();
+        Http { link, agent }
+    }
+
+    pub fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, RemoteError> {
+        let request = self.agent.get(format!("{}{path}", self.link.server)).header("Authorization", self.bearer());
+        self.read(request.call())
+    }
+
+    pub fn command(&self, command: &Command) -> Result<Outcome, RemoteError> {
+        let request =
+            self.agent.post(format!("{}/api/command", self.link.server)).header("Authorization", self.bearer());
+        self.read::<Answer>(request.send_json(command)).map(|a| a.outcome)
+    }
+
+    fn bearer(&self) -> String {
+        format!("Bearer {}", self.link.token)
+    }
+
+    /// A successful answer's body, or the server's own reason for refusing.
+    fn read<T: DeserializeOwned>(
+        &self,
+        response: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
+    ) -> Result<T, RemoteError> {
+        let unreachable = |reason: String| RemoteError::Unreachable { server: self.link.host().to_string(), reason };
+        let mut response = response.map_err(|e| unreachable(e.to_string()))?;
+        let status = response.status();
+        if status.is_success() {
+            return response.body_mut().read_json().map_err(|e| unreachable(format!("unexpected answer ({e})")));
+        }
+        let body: serde_json::Value = response.body_mut().read_json().unwrap_or_default();
+        match body["error"].as_str() {
+            Some(error) => Err(RemoteError::Refused(error.to_string())),
+            None => Err(unreachable(format!("it answered {status}"))),
+        }
+    }
+}

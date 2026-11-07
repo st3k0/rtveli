@@ -7,6 +7,9 @@ license.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[lib]
+path = "src/lib.rs"
+
 [[bin]]
 name = "rtveli-server"
 path = "src/main.rs"
@@ -23,9 +26,14 @@ tower-http.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 
+# Pulled in by `test-support`: an in-process demo server for other crates' tests.
+tempfile = { workspace = true, optional = true }
+
+[features]
+test-support = ["dep:tempfile", "rtveli-agents/test-support"]
+
 [dev-dependencies]
-rtveli-agents = { workspace = true, features = ["test-support"] }
-tempfile.workspace = true
+rtveli-server = { path = ".", features = ["test-support"] }
 ureq.workspace = true
 
 [lints]

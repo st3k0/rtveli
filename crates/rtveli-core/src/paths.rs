@@ -19,10 +19,19 @@ pub fn data_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(".rtveli"))
 }
 
-/// A suggested folder for a new agent: `~/Rtveli/<name>`. Visible, because the agent's work is
-/// the user's work.
-pub fn default_agent_folder(name: &str) -> PathBuf {
+/// Where new agents' folders go: `~/Rtveli`. Visible, because the agent's work is the user's work.
+pub fn agents_folder() -> PathBuf {
     let home = UserDirs::new().map_or_else(|| PathBuf::from("."), |dirs| dirs.home_dir().to_path_buf());
+    home.join("Rtveli")
+}
+
+/// A suggested folder for a new agent: `<base>/<name>`.
+pub fn agent_folder_in(base: &std::path::Path, name: &str) -> PathBuf {
     let name = if name.trim().is_empty() { "agent" } else { name.trim() };
-    home.join("Rtveli").join(name)
+    base.join(name)
+}
+
+/// A suggested folder for a new agent on this computer: `~/Rtveli/<name>`.
+pub fn default_agent_folder(name: &str) -> PathBuf {
+    agent_folder_in(&agents_folder(), name)
 }

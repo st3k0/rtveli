@@ -46,9 +46,7 @@ impl Core {
 
     /// A time as the user reads it, in the schedules' time zone: "Mon 9 Nov 09:00".
     pub fn local_time(&self, at: Timestamp) -> String {
-        jiff::Timestamp::from_millisecond(at.0)
-            .map(|t| t.to_zoned(self.tz.clone()).strftime("%a %-d %b %H:%M").to_string())
-            .unwrap_or_default()
+        crate::workspace::time_in(at, &self.tz)
     }
 
     // Changing
