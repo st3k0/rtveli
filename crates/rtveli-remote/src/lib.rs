@@ -4,24 +4,31 @@
 //! draws its own [`Core`](rtveli_core::Core). It keeps a copy of the server's [`Snapshot`] and the
 //! messages of the channel the window shows. Two threads keep that copy fresh: one listens on the
 //! server's events WebSocket, the other fetches the state when told something changed, so a burst
-//! of changes costs one fetch. Commands go to the server and wait for its answer.
+//! of changes costs one fetch, and a channel's messages come as only those that changed.
+//!
+//! Chat commands ([`Workspace::post`]) go out on a third thread, so the window never waits on the
+//! network; a message you send shows at once, until the server's copy replaces it. Commands
+//! whose results the window reads straight away (a new agent, say) wait ([`Workspace::execute`]).
 
 mod http;
 mod link;
 mod watch;
 
 use rtveli_core::model::{
-    Agent, AgentId, Channel, ChannelId, Message, MessageId, ModelOption, PermissionRequest, Person, ProviderKind, Run,
-    Timestamp, Workflow, WorkflowId,
+    Agent, AgentId, Author, Channel, ChannelId, Message, MessageBody, MessageId, ModelOption, PermissionRequest,
+    Person, ProviderKind, Run, Timestamp, Workflow, WorkflowId,
 };
 use rtveli_core::{
-    ChannelMessages, ChannelState, Command, CoreError, Outcome, Place, SessionState, Snapshot, Status, TimeZone, Usage,
-    Wake, WorkflowState, Workspace,
+    ChannelMessages, ChannelState, Command, CoreError, Outcome, Place, Posted, Preview, Seen, SessionState, Snapshot,
+    Status, Ticket, TimeZone, Usage, Wake, WorkflowState, Workspace,
 };
 
 use crate::http::Http;
 pub use crate::link::Link;
-use crate::watch::{News, Watch};
+use crate::watch::{News, Watch, messages_path};
+
+/// How many of the shown channel's messages are kept, like the server sends.
+const KEPT_MESSAGES: usize = 300;
 
 /// Why a server couldn't be used.
 #[derive(Debug, thiserror::Error)]
@@ -42,12 +49,30 @@ pub struct Remote {
     me: Person,
     http: Http,
     state: Mirror,
-    /// The channel the window shows, and its messages.
+    /// The channel the window shows, its messages as the server sent them, and the revision
+    /// they bring us up to.
     shown: Option<ChannelId>,
+    held: Vec<Message>,
+    seen: Option<Seen>,
+    /// Messages sent but not yet back from the server.
+    sending: Vec<Sending>,
+    /// What the window draws: `held`, then `sending`.
     messages: Vec<Message>,
     watch: Watch,
+    next_ticket: u64,
+    answers: Vec<(Ticket, Result<Outcome, CoreError>)>,
     /// Why the server can't be reached right now.
     problem: Option<String>,
+}
+
+/// A message on its way to the server, shown meanwhile.
+struct Sending {
+    ticket: Ticket,
+    message: Message,
+    /// The newest message held when it was sent: the server's copy comes after it.
+    after: Option<MessageId>,
+    /// The server took it; it goes once the server's copy is held.
+    sent: bool,
 }
 
 impl Remote {
@@ -67,8 +92,13 @@ impl Remote {
             http,
             state: Mirror::new(snapshot),
             shown: None,
+            held: Vec::new(),
+            seen: None,
+            sending: Vec::new(),
             messages: Vec::new(),
             watch,
+            next_ticket: 0,
+            answers: Vec::new(),
             problem: None,
         })
     }
@@ -81,7 +111,7 @@ impl Remote {
     fn refresh(&mut self) -> Result<(), RemoteError> {
         let snapshot = self.http.get("/api/state")?;
         let messages = match self.shown {
-            Some(channel) => Some(self.http.get(&format!("/api/channels/{}", channel.0))?),
+            Some(channel) => Some(self.http.get(&messages_path(channel, self.seen))?),
             None => None,
         };
         self.apply(snapshot, messages);
@@ -98,12 +128,56 @@ impl Remote {
             self.state = Mirror::new(snapshot);
             changed = true;
         }
-        if let Some(messages) = messages.filter(|m| Some(m.channel) == self.shown)
-            && messages.messages != self.messages
-        {
-            self.messages = messages.messages;
-            changed = true;
+        if let Some(messages) = messages {
+            changed |= self.take_messages(messages);
         }
+        changed
+    }
+
+    /// Merge the shown channel's messages; `true` when that changed what the window draws.
+    fn take_messages(&mut self, messages: ChannelMessages) -> bool {
+        if Some(messages.channel) != self.shown {
+            return false;
+        }
+        // Changes are against what we held; after a switch or a server restart, only a full set will do.
+        let ours = self.seen.is_some_and(|seen| seen.epoch == messages.epoch);
+        if !messages.complete && !ours {
+            return false;
+        }
+        let rev = match self.seen {
+            Some(seen) if ours && !messages.complete => seen.rev.max(messages.rev),
+            _ => messages.rev,
+        };
+        self.seen = Some(Seen { epoch: messages.epoch, rev });
+        self.watch.show(self.shown.map(|c| (c, self.seen)));
+        if !messages.complete && messages.messages.is_empty() {
+            return false;
+        }
+        messages.merge_into(&mut self.held, KEPT_MESSAGES);
+        self.redraw_messages()
+    }
+
+    /// Rebuild what the window draws: held messages, then those still on their way. Sent ones
+    /// go once the server's copy is held. `true` when that changed anything.
+    fn redraw_messages(&mut self) -> bool {
+        let (held, me) = (&self.held, self.me.id);
+        self.sending.retain(|s| {
+            !s.sent
+                || !held.iter().any(|m| {
+                    Some(m.id) > s.after
+                        && matches!(&m.author, Author::Person(p) if p.id == me)
+                        && m.body == s.message.body
+                })
+        });
+        let shown = self.shown;
+        let messages: Vec<Message> = self
+            .held
+            .iter()
+            .cloned()
+            .chain(self.sending.iter().filter(|s| Some(s.message.channel) == shown).map(|s| s.message.clone()))
+            .collect();
+        let changed = messages != self.messages;
+        self.messages = messages;
         changed
     }
 
@@ -127,6 +201,10 @@ impl Workspace for Remote {
 
     fn messages(&self, channel: ChannelId) -> &[Message] {
         if Some(channel) == self.shown { &self.messages } else { &[] }
+    }
+
+    fn preview(&self, channel: ChannelId) -> Option<Preview> {
+        self.state.channel(channel)?.preview.clone()
     }
 
     fn is_streaming(&self, channel: ChannelId, message: MessageId) -> bool {
@@ -199,12 +277,55 @@ impl Workspace for Remote {
         Ok(outcome)
     }
 
+    /// Chat commands go out at once without waiting; a message shows straight away.
+    fn post(&mut self, command: Command) -> Posted {
+        self.next_ticket += 1;
+        let ticket = Ticket(self.next_ticket);
+        if let Command::Send { channel, text } = &command
+            && Some(*channel) == self.shown
+        {
+            // Ids from the top down: never the server's, and after everything it sent.
+            let id = MessageId(i64::MAX - i64::try_from(self.next_ticket).unwrap_or(0));
+            let message = Message {
+                id,
+                channel: *channel,
+                author: Author::Person(self.me.as_ref()),
+                at: Timestamp::now(),
+                body: MessageBody::User { text: text.trim().to_string() },
+            };
+            let after = self.held.last().map(|m| m.id);
+            self.sending.push(Sending { ticket, message, after, sent: false });
+            self.redraw_messages();
+        }
+        match self.watch.post(ticket, command) {
+            Ok(()) => Posted::Pending(ticket),
+            Err(e) => {
+                self.sending.retain(|s| s.ticket != ticket);
+                self.redraw_messages();
+                Posted::Answered(Err(CoreError::Remote(e.to_string())))
+            }
+        }
+    }
+
+    fn answers(&mut self) -> Vec<(Ticket, Result<Outcome, CoreError>)> {
+        std::mem::take(&mut self.answers)
+    }
+
     fn poll(&mut self) -> bool {
         let mut changed = false;
         while let Some(news) = self.watch.next() {
             changed |= match news {
                 News::Fresh { snapshot, messages } => self.apply(snapshot, messages),
                 News::Problem(problem) => self.problem.replace(problem.clone()).as_ref() != Some(&problem),
+                News::Answer(ticket, answer) => {
+                    match &answer {
+                        Ok(_) => self.sending.iter_mut().filter(|s| s.ticket == ticket).for_each(|s| s.sent = true),
+                        Err(_) => self.sending.retain(|s| s.ticket != ticket),
+                    }
+                    self.answers.push((ticket, answer.map_err(|e| CoreError::Remote(e.to_string()))));
+                    self.redraw_messages();
+                    true
+                }
             };
         }
         changed
@@ -219,13 +340,18 @@ impl Workspace for Remote {
             return;
         }
         self.shown = channel;
-        self.messages.clear();
-        self.watch.show(channel);
-        let Some(channel) = channel else { return };
-        match self.http.get::<ChannelMessages>(&format!("/api/channels/{}", channel.0)) {
-            Ok(messages) => self.messages = messages.messages,
-            Err(e) => self.problem = Some(e.to_string()),
+        self.held.clear();
+        self.seen = None;
+        self.watch.show(channel.map(|c| (c, None)));
+        if let Some(channel) = channel {
+            match self.http.get::<ChannelMessages>(&messages_path(channel, None)) {
+                Ok(messages) => {
+                    self.take_messages(messages);
+                }
+                Err(e) => self.problem = Some(e.to_string()),
+            }
         }
+        self.redraw_messages();
     }
 
     fn agents_folder(&self) -> std::path::PathBuf {

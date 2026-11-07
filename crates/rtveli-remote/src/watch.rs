@@ -1,17 +1,19 @@
 //! Following a server: a listener thread on the events WebSocket marks the state stale, and a
 //! fetcher thread fetches it, then hands it to the window's thread and wakes it. Changes that
-//! arrive while a fetch runs make one more fetch, not one each.
+//! arrive while a fetch runs make one more fetch, not one each. A third thread sends posted
+//! commands, in order, and hands back their answers the same way.
 
 use std::collections::VecDeque;
 use std::io::ErrorKind;
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use rtveli_core::model::ChannelId;
-use rtveli_core::{ChannelMessages, Snapshot, Wake};
+use rtveli_core::{ChannelMessages, Command, Outcome, Seen, Snapshot, Ticket, Wake};
 use tungstenite::client::IntoClientRequest;
 use tungstenite::http::Uri;
 
@@ -30,8 +32,25 @@ const FETCH_GAP: Duration = Duration::from_millis(150);
 
 /// What the threads found, for the window's thread.
 pub(crate) enum News {
-    Fresh { snapshot: Snapshot, messages: Option<ChannelMessages> },
+    Fresh {
+        snapshot: Snapshot,
+        messages: Option<ChannelMessages>,
+    },
     Problem(String),
+    /// A posted command's answer.
+    Answer(Ticket, Result<Outcome, RemoteError>),
+}
+
+/// The channel the window shows, and what it has of its messages.
+pub(crate) type Shown = Option<(ChannelId, Option<Seen>)>;
+
+/// The path that fetches a channel's messages: only what changed, when there is something to
+/// change from.
+pub(crate) fn messages_path(channel: ChannelId, seen: Option<Seen>) -> String {
+    match seen {
+        Some(seen) => format!("/api/channels/{}?epoch={}&since={}", channel.0, seen.epoch, seen.rev),
+        None => format!("/api/channels/{}", channel.0),
+    }
 }
 
 #[derive(Default)]
@@ -40,7 +59,7 @@ struct Shared {
     /// The state may have changed since the last fetch.
     stale: Mutex<bool>,
     stale_changed: Condvar,
-    shown: Mutex<Option<ChannelId>>,
+    shown: Mutex<Shown>,
     wake: Mutex<Option<Wake>>,
     stop: AtomicBool,
 }
@@ -53,9 +72,10 @@ impl Shared {
 
     fn publish(&self, news: News) {
         let mut queue = lock(&self.news);
-        // Only the latest state matters; a problem is shown until fresh state replaces it.
+        // Only the latest state matters, and a problem only until fresh state comes. Answers all
+        // count.
         if matches!(news, News::Fresh { .. }) {
-            queue.clear();
+            queue.retain(|n| matches!(n, News::Answer(..)));
         }
         queue.push_back(news);
         drop(queue);
@@ -65,16 +85,30 @@ impl Shared {
     }
 }
 
-/// The two threads, stopped on drop.
+/// The threads, stopped on drop.
 pub(crate) struct Watch {
     shared: Arc<Shared>,
+    commands: Sender<(Ticket, Command)>,
 }
 
 impl Watch {
     pub fn start(link: Link, wake: Wake) -> Watch {
         let shared = Arc::new(Shared { wake: Mutex::new(Some(wake)), ..Shared::default() });
         let listener = (shared.clone(), link.clone());
-        let fetcher = (shared.clone(), Http::new(link));
+        let fetcher = (shared.clone(), Http::new(link.clone()));
+        let (commands, inbox) = mpsc::channel::<(Ticket, Command)>();
+        let sender = (shared.clone(), Http::new(link));
+        let spawned = thread::Builder::new().name("rtveli-remote-commands".into()).spawn(move || {
+            // Ends when the Watch drops its sender.
+            for (ticket, command) in inbox {
+                let answer = sender.1.command(&command);
+                sender.0.publish(News::Answer(ticket, answer));
+                sender.0.mark_stale();
+            }
+        });
+        if let Err(e) = spawned {
+            tracing::error!("can't send commands to the server: {e}");
+        }
         let spawned =
             thread::Builder::new().name("rtveli-remote-events".into()).spawn(move || listen(&listener.0, &listener.1));
         if let Err(e) = spawned {
@@ -85,7 +119,14 @@ impl Watch {
         if let Err(e) = spawned {
             tracing::error!("can't fetch the server's state: {e}");
         }
-        Watch { shared }
+        Watch { shared, commands }
+    }
+
+    /// Send a command; its answer comes back as news.
+    pub fn post(&self, ticket: Ticket, command: Command) -> Result<(), RemoteError> {
+        self.commands.send((ticket, command)).map_err(|_| {
+            RemoteError::Refused("Rtveli stopped talking to the server. Reconnect from the sidebar.".into())
+        })
     }
 
     /// The next news, oldest first.
@@ -97,9 +138,9 @@ impl Watch {
         *lock(&self.shared.wake) = Some(wake);
     }
 
-    /// Fetch this channel's messages from now on.
-    pub fn show(&self, channel: Option<ChannelId>) {
-        *lock(&self.shared.shown) = channel;
+    /// Fetch this channel's messages from now on, from what the window has of them.
+    pub fn show(&self, shown: Shown) {
+        *lock(&self.shared.shown) = shown;
     }
 }
 
@@ -126,7 +167,8 @@ fn fetch(shared: &Shared, http: &Http) {
         let started = Instant::now();
         let shown = *lock(&shared.shown);
         let fetched = http.get::<Snapshot>("/api/state").and_then(|snapshot| {
-            let messages = shown.map(|c| http.get::<ChannelMessages>(&format!("/api/channels/{}", c.0))).transpose()?;
+            let messages =
+                shown.map(|(channel, seen)| http.get::<ChannelMessages>(&messages_path(channel, seen))).transpose()?;
             Ok(News::Fresh { snapshot, messages })
         });
         shared.publish(fetched.unwrap_or_else(|e| News::Problem(e.to_string())));

@@ -5,8 +5,8 @@
 use std::path::PathBuf;
 
 use rtveli_model::{
-    Agent, AgentId, Channel, ChannelId, ChannelKind, Message, MessageId, ModelOption, PermissionRequest, Person,
-    Provider, ProviderKind, Run, RunStatus, Timestamp, Workflow, WorkflowId,
+    Agent, AgentId, Author, Channel, ChannelId, ChannelKind, Message, MessageBody, MessageId, ModelOption,
+    PermissionRequest, Person, Provider, ProviderKind, Run, RunStatus, Timestamp, Workflow, WorkflowId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -57,6 +57,11 @@ pub trait Workspace {
     /// Whether anything runs or waits anywhere.
     fn any_busy(&self) -> bool;
 
+    /// The channel's latest entry, as one line for a list of conversations.
+    fn preview(&self, channel: ChannelId) -> Option<Preview> {
+        Preview::of(self.messages(channel))
+    }
+
     /// The agents in the channel that are working or starting, in member order.
     fn busy(&self, channel: ChannelId) -> Vec<(AgentId, Status)> {
         let members = self.channel(channel).map(|c| c.spec.members.clone()).unwrap_or_default();
@@ -89,6 +94,18 @@ pub trait Workspace {
 
     /// Change something. On a remote workspace this waits for the server's answer.
     fn execute(&mut self, command: Command) -> Result<Outcome, CoreError>;
+
+    /// Change something without waiting for the answer where that would take a while (on a
+    /// server). Locally it runs at once. A pending command's answer comes from
+    /// [`answers`](Self::answers) after a later `poll`; commands run in the order posted.
+    fn post(&mut self, command: Command) -> Posted {
+        Posted::Answered(self.execute(command))
+    }
+
+    /// Answers to posted commands that came in with the last `poll`.
+    fn answers(&mut self) -> Vec<(Ticket, Result<Outcome, CoreError>)> {
+        Vec::new()
+    }
     /// Take in what happened since the last call (agents' events, or the server's news). Call it
     /// when woken; `true` when something changed.
     fn poll(&mut self) -> bool;
@@ -112,6 +129,19 @@ pub trait Workspace {
     fn local(&mut self) -> Option<&mut Core> {
         None
     }
+}
+
+/// A posted command, until its answer comes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Ticket(pub u64);
+
+/// What [`Workspace::post`] did with a command.
+#[derive(Debug)]
+pub enum Posted {
+    /// It ran; here is how.
+    Answered(Result<Outcome, CoreError>),
+    /// It's on its way; its answer comes from [`Workspace::answers`] with this ticket.
+    Pending(Ticket),
 }
 
 /// Where a workspace lives.
@@ -256,6 +286,27 @@ pub struct ChannelState {
     pub streaming: Vec<MessageId>,
     /// Whether someone must answer something here: a permission question or an approval.
     pub asking: bool,
+    /// The latest entry, as one line.
+    pub preview: Option<Preview>,
+}
+
+/// A channel's latest entry, as one line: who, what, when.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Preview {
+    pub author: Author,
+    pub text: String,
+    pub at: Timestamp,
+}
+
+impl Preview {
+    /// The longest preview line, in characters.
+    pub const MAX: usize = 90;
+
+    /// The latest entry worth listing: anything but an agent's thinking.
+    pub fn of(messages: &[Message]) -> Option<Preview> {
+        let message = messages.iter().rev().find(|m| !matches!(m.body, MessageBody::Thought { .. }))?;
+        Some(Preview { author: message.author.clone(), text: message.body.summary(Preview::MAX), at: message.at })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -294,11 +345,43 @@ pub struct ProviderModels {
     pub models: Vec<ModelOption>,
 }
 
-/// One channel's latest messages, oldest first.
+/// One channel's messages, oldest first: its latest, or those that changed since a revision.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ChannelMessages {
     pub channel: ChannelId,
+    /// Which run of the core this is from. Revisions start again with a new one.
+    pub epoch: u64,
+    /// The revision these messages bring the client up to.
+    pub rev: u64,
+    /// `true`: these are the channel's latest messages, replacing what the client has. `false`:
+    /// only those added or changed since the client's revision, to merge by id.
+    pub complete: bool,
     pub messages: Vec<Message>,
+}
+
+impl ChannelMessages {
+    /// Bring `held` (a client's copy, oldest first) up to date, keeping at most `limit`.
+    pub fn merge_into(self, held: &mut Vec<Message>, limit: usize) {
+        if self.complete {
+            *held = self.messages;
+        } else {
+            for message in self.messages {
+                match held.binary_search_by_key(&message.id, |m| m.id) {
+                    Ok(i) => held[i] = message,
+                    Err(i) => held.insert(i, message),
+                }
+            }
+        }
+        let extra = held.len().saturating_sub(limit);
+        held.drain(..extra);
+    }
+}
+
+/// What a client has of a channel's messages: the core run and revision it saw.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Seen {
+    pub epoch: u64,
+    pub rev: u64,
 }
 
 impl Core {
@@ -373,6 +456,7 @@ impl Core {
         });
         ChannelState {
             asking: !permissions.is_empty() || approval_waits,
+            preview: Preview::of(Core::messages(self, id)),
             channel: channel.clone(),
             sessions,
             permissions,
@@ -380,11 +464,21 @@ impl Core {
         }
     }
 
-    /// The channel's latest `limit` messages, for a server to send.
-    pub fn channel_messages(&self, channel: ChannelId, limit: usize) -> Option<ChannelMessages> {
+    /// A channel's messages for a server to send: what changed since `seen`, when the client saw
+    /// this run of the core; otherwise the latest `limit`.
+    pub fn channel_messages(&self, channel: ChannelId, seen: Option<Seen>, limit: usize) -> Option<ChannelMessages> {
         Core::channel(self, channel)?;
-        let all = Core::messages(self, channel);
-        Some(ChannelMessages { channel, messages: all[all.len().saturating_sub(limit)..].to_vec() })
+        let conversation = self.conversation(channel)?;
+        let (epoch, rev) = (self.epoch(), conversation.rev());
+        let messages = match seen.filter(|s| s.epoch == epoch && s.rev <= rev) {
+            Some(seen) => {
+                let changed: Vec<Message> = conversation.changed_since(seen.rev).cloned().collect();
+                return Some(ChannelMessages { channel, epoch, rev, complete: false, messages: changed });
+            }
+            None => conversation.messages(),
+        };
+        let latest = messages[messages.len().saturating_sub(limit)..].to_vec();
+        Some(ChannelMessages { channel, epoch, rev, complete: true, messages: latest })
     }
 }
 
@@ -423,5 +517,41 @@ mod tests {
         assert_eq!((release.run.as_ref(), release.schedule_text.as_deref()), (None, None));
         let report = wire.workflows.iter().find(|w| w.workflow.name() == "Weekly report").unwrap();
         assert!(report.schedule_text.is_some() && report.next_run_text.is_some());
+    }
+
+    #[test]
+    fn clients_get_only_what_changed_since_they_looked() {
+        let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+        crate::demo::seed(&mut core, Path::new("/bin/true"), Path::new("/tmp/rtveli-agents")).unwrap();
+        let ada = core.agents()[0].id;
+        let channel = core.direct_channel(ada).unwrap();
+        core.post_as(channel, ada, MessageBody::Agent { text: "One.".into() }).unwrap();
+        core.post_as(channel, ada, MessageBody::Agent { text: "Two.".into() }).unwrap();
+
+        let first = core.channel_messages(channel, None, 1).unwrap();
+        assert!(first.complete);
+        assert_eq!(first.messages.len(), 1, "the latest `limit` only");
+        let mut held = Vec::new();
+        let seen = Seen { epoch: first.epoch, rev: first.rev };
+        first.merge_into(&mut held, 10);
+
+        // An agent streams into a new entry, then into the same one: one entry changes.
+        core.apply_event(ada, channel, rtveli_agents::SessionEvent::MessageChunk("Three".into())).unwrap();
+        let next = core.channel_messages(channel, Some(seen), 1).unwrap();
+        assert!(!next.complete);
+        assert_eq!(next.messages.len(), 1);
+        let seen = Seen { epoch: next.epoch, rev: next.rev };
+        next.merge_into(&mut held, 10);
+        core.apply_event(ada, channel, rtveli_agents::SessionEvent::MessageChunk(", four.".into())).unwrap();
+        let next = core.channel_messages(channel, Some(seen), 1).unwrap();
+        assert_eq!(next.messages.len(), 1, "the same entry, changed");
+        next.merge_into(&mut held, 10);
+        let texts: Vec<_> = held.iter().filter_map(|m| m.body.text()).collect();
+        assert_eq!(texts, ["Two.", "Three, four."]);
+
+        // Another run of the core (a restart): start over with the latest.
+        let stale = core.channel_messages(channel, Some(Seen { epoch: seen.epoch ^ 1, rev: 0 }), 10).unwrap();
+        assert!(stale.complete);
+        assert_eq!(core.preview(channel).unwrap().text, "Three, four.");
     }
 }

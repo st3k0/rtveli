@@ -135,8 +135,7 @@ async function refresh() {
     if (!state.channel || !state.data.channels.some((c) => c.id === state.channel)) {
       state.channel = state.data.channels[0]?.id ?? null;
     }
-    state.view = state.channel ? await api(`/api/channels/${state.channel}`) : null;
-    if (state.view && state.view.channel !== state.channel) state.view = null;
+    state.view = state.channel ? await fetchMessages(state.channel, state.view) : null;
     // Back after losing the server: clear its banner (a command's error stays until the next command).
     if (state.offline) showError(null);
     state.offline = false;
@@ -153,6 +152,29 @@ async function refresh() {
       refresh();
     }
   }
+}
+
+// A channel's messages: only what changed since `held` (what we have of it), merged by id.
+const KEPT_MESSAGES = 300;
+
+async function fetchMessages(channel, held) {
+  const ours = held && held.channel === channel;
+  const since = ours ? `?epoch=${held.epoch}&since=${held.rev}` : "";
+  const answer = await api(`/api/channels/${channel}${since}`);
+  if (answer.complete || !ours || answer.epoch !== held.epoch) {
+    // A full set, or changes against a run of the server we don't have: start over if needed.
+    return answer.complete ? answer : fetchMessages(channel, null);
+  }
+  const messages = held.messages.slice();
+  for (const message of answer.messages) {
+    const i = messages.findIndex((m) => m.id === message.id);
+    if (i >= 0) messages[i] = message;
+    else {
+      const at = messages.findIndex((m) => m.id > message.id);
+      messages.splice(at < 0 ? messages.length : at, 0, message);
+    }
+  }
+  return { ...answer, rev: Math.max(answer.rev, held.rev), messages: messages.slice(-KEPT_MESSAGES) };
 }
 
 // Rendering

@@ -12,7 +12,7 @@ use std::sync::Arc;
 use rtveli_core::model::{
     Agent, AgentId, AgentSpec, Channel, ChannelId, ChannelKind, ChannelSpec, MessageId, Provider, ProviderKind,
 };
-use rtveli_core::{Command, Outcome, Place, Wake, Workspace, paths};
+use rtveli_core::{Command, Outcome, Place, Posted, Ticket, Wake, Workspace, paths};
 use rune::TextEdit;
 
 use crate::ui::diff::DiffLines;
@@ -55,6 +55,16 @@ pub struct App {
     pub hint: Option<String>,
     /// Diffs are computed once per edit, not every frame.
     pub diffs: RefCell<HashMap<DiffKey, Rc<DiffLines>>>,
+    /// Posted commands waiting for their answer, and what to do with it.
+    pending: HashMap<Ticket, Followup>,
+}
+
+/// What a posted command's answer means for the window.
+enum Followup {
+    /// A message: if it fails, its text comes back to the composer.
+    Send { channel: ChannelId, text: String },
+    /// Anything else: only a failure shows.
+    Chat,
 }
 
 /// One file edit inside one tool call message. The text lengths catch an edit that changed.
@@ -86,6 +96,7 @@ impl App {
             error: None,
             hint: None,
             diffs: RefCell::default(),
+            pending: HashMap::new(),
         };
         app.start();
         app
@@ -112,31 +123,54 @@ impl App {
         self.wake = wake;
     }
 
-    /// Take in the workspace's news. A channel someone else deleted closes.
+    /// Take in the workspace's news and posted commands' answers. A channel someone else
+    /// deleted closes.
     pub fn poll(&mut self) -> bool {
-        let changed = self.core.poll();
+        let mut changed = self.core.poll();
+        for (ticket, answer) in self.core.answers() {
+            if let Some(followup) = self.pending.remove(&ticket) {
+                self.answered(followup, answer);
+                changed = true;
+            }
+        }
         if changed && self.selected.is_some() && self.selected_channel().is_none() {
             self.select(self.core.channels().first().map(|c| c.id));
         }
         changed
     }
 
-    pub fn selected_channel(&self) -> Option<&Channel> {
-        self.selected.and_then(|id| self.core.channel(id))
-    }
-
-    /// Run a command; on failure keep its message for the window to show.
-    pub(crate) fn run_command(&mut self, command: Command) -> Option<Outcome> {
-        match self.core.execute(command) {
-            Ok(outcome) => {
-                self.error = None;
-                Some(outcome)
-            }
-            Err(e) => {
-                self.error = Some(e.to_string());
-                None
+    /// Send a chat command without waiting for it (on a server, it takes a moment).
+    fn post(&mut self, command: Command, followup: Followup) {
+        match self.core.post(command) {
+            Posted::Answered(answer) => self.answered(followup, answer),
+            Posted::Pending(ticket) => {
+                self.pending.insert(ticket, followup);
             }
         }
+    }
+
+    fn answered(&mut self, followup: Followup, answer: Result<Outcome, rtveli_core::CoreError>) {
+        match (followup, answer) {
+            (Followup::Send { channel, text }, Err(e)) => {
+                if self.selected == Some(channel) && self.composer.text.trim().is_empty() {
+                    self.composer = focused(&text);
+                }
+                self.error = Some(e.to_string());
+            }
+            (Followup::Chat, Err(e)) => self.error = Some(e.to_string()),
+            (Followup::Send { channel, .. }, Ok(Outcome::Sent { to })) => {
+                let group = self.core.channel(channel).is_some_and(|c| c.kind == ChannelKind::Group);
+                if to.is_empty() && group && self.selected == Some(channel) {
+                    self.hint =
+                        Some("No agent was mentioned, so nobody will answer. Type @ and a name, or @all.".into());
+                }
+            }
+            (_, Ok(_)) => {}
+        }
+    }
+
+    pub fn selected_channel(&self) -> Option<&Channel> {
+        self.selected.and_then(|id| self.core.channel(id))
     }
 
     pub fn open_channel(&mut self, id: ChannelId) {
@@ -168,31 +202,30 @@ impl App {
         if text.is_empty() {
             return;
         }
-        let Some(outcome) = self.run_command(Command::Send { channel, text }) else { return };
         self.composer = focused("");
-        let group = self.selected_channel().is_some_and(|c| c.kind == ChannelKind::Group);
-        self.hint = match outcome {
-            Outcome::Sent { to } if to.is_empty() && group => {
-                Some("No agent was mentioned, so nobody will answer. Type @ and a name, or @all.".into())
-            }
-            _ => None,
-        };
+        self.hint = None;
+        self.error = None;
+        self.post(Command::Send { channel, text: text.clone() }, Followup::Send { channel, text });
     }
 
     pub fn answer(&mut self, agent: AgentId, option_id: Option<String>) {
         if let Some(channel) = self.selected {
-            self.run_command(Command::AnswerPermission { channel, agent, option_id });
+            self.post(Command::AnswerPermission { channel, agent, option_id }, Followup::Chat);
         }
     }
 
     pub fn stop(&mut self) {
         if let Some(channel) = self.selected {
-            self.run_command(Command::Cancel { channel });
+            self.post(Command::Cancel { channel }, Followup::Chat);
         }
     }
 
     pub fn stop_all(&mut self) {
-        self.run_command(Command::StopAll);
+        self.post(Command::StopAll, Followup::Chat);
+    }
+
+    pub fn answer_approval(&mut self, run: rtveli_core::model::RunId, approve: bool) {
+        self.post(Command::AnswerApproval { run, approve }, Followup::Chat);
     }
 
     // Agents

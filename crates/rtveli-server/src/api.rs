@@ -5,7 +5,7 @@
 //! [`Command`]s, run as that person.
 //!
 //! `GET /api/state` answers a [`Snapshot`] and `GET /api/channels/{id}` a channel's
-//! [`ChannelMessages`]; `/api/events` is a WebSocket that says when either may have changed.
+//! [`ChannelMessages`]: its latest, or with `?epoch=…&since=…` only those that changed since; `/api/events` is a WebSocket that says when either may have changed.
 //!
 //! Who may do what: anything that decides what runs on the server (agents and their commands,
 //! channels, workflows, stopping everything, people) is the owner's. Members talk, answer
@@ -19,7 +19,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use rtveli_core::model::{Author, ChannelId, Person, PersonId, Role};
-use rtveli_core::{ChannelMessages, Command, Snapshot};
+use rtveli_core::{ChannelMessages, Command, Seen, Snapshot};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -119,12 +119,21 @@ async fn state(State(engine): State<Engine>, Me(me): Me) -> Result<Json<Snapshot
     Ok(Json(snapshot))
 }
 
+/// What a client already has of a channel: `?epoch=…&since=…` from its last answer.
+#[derive(Deserialize)]
+struct SeenQuery {
+    epoch: Option<u64>,
+    since: Option<u64>,
+}
+
 async fn channel(
     State(engine): State<Engine>,
     Me(_): Me,
     Path(id): Path<i64>,
+    Query(seen): Query<SeenQuery>,
 ) -> Result<Json<ChannelMessages>, ApiError> {
-    let messages = engine.read(move |core| core.channel_messages(ChannelId(id), CHANNEL_MESSAGES)).await;
+    let seen = seen.epoch.zip(seen.since).map(|(epoch, rev)| Seen { epoch, rev });
+    let messages = engine.read(move |core| core.channel_messages(ChannelId(id), seen, CHANNEL_MESSAGES)).await;
     messages.map_err(|_| gone())?.map(Json).ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "No such channel.".into()))
 }
 
