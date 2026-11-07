@@ -4,18 +4,19 @@ A native desktop app, written in Rust with [Rune](https://github.com/anomalyco/r
 agents works together on your own computer. *Rtveli* (rt-VEH-lee) is the Georgian grape harvest, when the
 whole village works together.
 
-**Status: milestone M2, "team" (the MVP).** Create agents with a name, instructions, a provider and a
+**Status: milestone M3, "providers".** Create agents with a name, instructions, a provider, a model and a
 folder. Put them in channels and `@mention` them. They hand work to each other through Rtveli's team
-tools, and replies stream in with tool calls and diffs inline. Everything is stored in SQLite, so history
-survives a restart.
+tools, and replies stream in with tool calls and diffs inline. Move an agent to another provider at any
+time, even mid-task, and it carries on; give it a fallback, and it moves there by itself when its plan
+hits a limit. Everything is stored in SQLite, so history survives a restart.
 
 ![Ada hands the review to Linus in #launch](docs/shots/team.png)
 
 ## Run it
 
 You need Rust (rustup installs the pinned toolchain on first build) and Node.js, for `npx`. Agents run on
-your own plans: sign in once with `claude` (Claude Code) or `codex` (Codex) in a terminal. For local
-models, run [Ollama](https://ollama.com) and pull a model.
+your own plans: sign in once with `claude` (Claude Code) or `codex` (Codex) in a terminal; Gemini asks you
+to sign in on its first start. For local models, run [Ollama](https://ollama.com) and pull a model.
 
 ```sh
 cargo run -p rtveli-app
@@ -26,8 +27,13 @@ cargo run -p rtveli-app
 - **Team tools.** Claude Code, Codex and other ACP agents get four tools: `handoff`, `post_message`,
   `read_channel` and `list_members`. Rtveli approves these itself and limits handoff chains (4 deep, 20
   an hour per channel). Everything else an agent asks to do still comes to you.
-- **Providers:** Claude Code, Codex, Ollama (chat only: no files, commands or handoffs), or any ACP agent
-  program as a custom command.
+- **Providers:** Claude Code, Codex (your installed `codex`, through its own app-server protocol), Gemini
+  (the Gemini CLI), any ACP agent program as a custom command, and chat-only models: Ollama, or any
+  OpenAI-compatible API (OpenAI, OpenRouter, LM Studio…), with the key read from an environment variable.
+  Pick a model per agent, or leave it to the provider; the form suggests the models a provider offered.
+- **Moving and falling back.** Change an agent's provider in its settings, even while it works: its
+  sessions stop, and the work it was doing starts again on the new provider, with the conversation so
+  far. With a fallback set, an agent whose plan hits its limit moves there by itself and carries on.
 
 Data lives in `~/Library/Application Support/run.rtveli.Rtveli` on macOS (`~/.local/share/rtveli` on Linux).
 `RTVELI_DATA_DIR=/some/folder` uses another place. New agents work in `~/Rtveli/<name>` unless you choose
@@ -48,12 +54,14 @@ cargo fmt --check
 Checks against real agents, which use your plan:
 
 ```sh
-# M1 and M2 acceptance: Ada fixes a real bug; Ada hands the review to Linus, who finishes it alone
-cargo test -p rtveli-core --test acceptance -- --ignored --nocapture --test-threads 1
+# Milestone acceptance: M1 Ada fixes a real bug; M2 Ada hands the review to Linus, who finishes it
+# alone; M3 Ada moves from Claude Code to Codex mid-task and Codex finishes
+RTVELI_E2E_CODEX_MODEL=gpt-6-luna cargo test -p rtveli-core --test acceptance -- --ignored --nocapture --test-threads 1
 RTVELI_E2E_AGENT=claude cargo test -p rtveli-app      # the window, end to end
-cargo run -p rtveli-agents --bin acp_probe            # one prompt, every event printed
-cargo run -p rtveli-agents --bin acp_probe -- --codex "Say hi."
-cargo run -p rtveli-agents --bin acp_probe -- --ollama llama3.2 "Say hi."
+cargo run -p rtveli-agents --bin agent_probe          # one prompt, every event printed
+cargo run -p rtveli-agents --bin agent_probe -- --codex --model gpt-6-luna "Say hi."
+cargo run -p rtveli-agents --bin agent_probe -- --gemini "Say hi."
+cargo run -p rtveli-agents --bin agent_probe -- --ollama llama3.2 "Say hi."
 ```
 
 Preview scenes render headless, without data or agents:
@@ -71,7 +79,7 @@ cargo run -p rtveli-app -- --snap team.png --scene team
 | --- | --- |
 | [`rtveli-model`](crates/rtveli-model) | Domain types: agents, providers, channels, messages, tool calls, permissions, mentions. No I/O. |
 | [`rtveli-store`](crates/rtveli-store) | SQLite schema, migrations and queries. |
-| [`rtveli-agents`](crates/rtveli-agents) | Agent sessions: ACP programs and Ollama. Also the fake agent and the probe. |
+| [`rtveli-agents`](crates/rtveli-agents) | Agent sessions: ACP programs, Codex, and HTTP chat APIs. Also the fake agent and the probe. |
 | [`rtveli-hub`](crates/rtveli-hub) | The team tools: the MCP server agents start, and the core's end of it. |
 | [`rtveli-core`](crates/rtveli-core) | Agents, channels, sessions and history behind one `Core`: commands in, state out. |
 | [`rtveli-app`](crates/rtveli-app) | The Rune window (and `rtveli --mcp`). |
@@ -81,7 +89,7 @@ How the pieces fit, and why: [docs/architecture.md](docs/architecture.md). Conve
 
 ## Known issues
 
-- **Codex with a newer model in `~/.codex/config.toml`.** The newest Codex ACP adapter (0.16.0) bundles
-  an older Codex than the current CLI. If your config names a model the adapter doesn't know, every turn
-  fails with "Internal error". Pick a model the adapter knows, or wait for an adapter update.
+- **Codex and your plan.** Codex uses the model in `~/.codex/config.toml` unless the agent names one. If
+  your plan doesn't allow that model, turns fail with a message saying so: pick one the form suggests.
+- **Gemini** is wired up but not yet tried with a real sign-in.
 - Only tested on macOS so far.

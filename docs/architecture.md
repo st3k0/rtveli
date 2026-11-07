@@ -13,8 +13,9 @@ rtveli-app ──► rtveli-core ──┬──► rtveli-store ──┐
   calls, permissions, and `@mention` parsing. The same types can later cross a network to the web and
   phone clients.
 - **store** owns the SQLite file. It is the source of truth for agents, channels and history.
-- **agents** runs agent sessions behind one `Session` type: ACP agent programs (Claude Code and Codex
-  through their pinned adapters, or any ACP program as a custom command), and Ollama's HTTP chat API.
+- **agents** runs agent sessions behind one `Session` type: ACP agent programs (Claude Code through its
+  pinned adapter, the Gemini CLI, or any ACP program as a custom command), Codex through its own
+  app-server protocol, and HTTP chat APIs (Ollama, OpenAI-compatible).
 - **hub** gives agents Rtveli's team tools: an MCP server they start themselves, which relays each call
   to the core.
 - **core** ties them together behind `Core`.
@@ -86,6 +87,45 @@ work, within limits:
 
 Other tools' permission prompts still go to the user. Ollama sessions have no tools at all.
 
+## Providers
+
+| Provider | How Rtveli talks to it | Tools |
+| --- | --- | --- |
+| Claude Code | ACP, through `@agentclientprotocol/claude-agent-acp` (pinned, via `npx`) | yes |
+| Gemini | ACP, the Gemini CLI's own `--acp` mode (pinned, via `npx`) | yes |
+| Custom | ACP, any program the user names | yes |
+| Codex | Codex's app-server protocol, on the user's installed `codex` | yes |
+| Ollama | `/api/chat`, newline-delimited JSON | no |
+| OpenAI-compatible | `/chat/completions`, server-sent events; key from an environment variable | no |
+
+Codex runs natively because its ACP adapter lags behind the Codex CLI: it can't use models newer than
+itself. The native client uses the user's own `codex`, login, settings and models.
+
+- **Models.** ACP sessions report their models in the `model` config option, and Rtveli selects the
+  agent's choice with `session/set_config_option`; Codex lists them with `model/list` and takes the
+  model when the thread starts. The core keeps the latest list per provider kind for the form.
+- **Sign-in.** If an ACP agent refuses to open a session for want of a login, Rtveli calls its first
+  `authenticate` method (Gemini: "Log in with Google") and tells the user to finish it in the browser.
+- **Errors.** Adapters often say "Internal error" and hide the reason in `data.message`; Rtveli shows the
+  innermost message.
+- **Stopping.** Each agent program runs in its own process group, and stopping a session stops the whole
+  group (TERM, then KILL after two seconds). Otherwise `npx`'s children outlive it, and a stopped agent
+  could keep changing files and spending the plan.
+
+### Moving and falling back
+
+An agent's provider can change while it works (`Command::SwitchProvider`, or a new provider in the agent
+form). Its sessions end; work it was doing goes back to the front of its queues as a resume, and the new
+session's first prompt carries the stored conversation plus why it moved: "Rtveli moved you from Claude
+Code to Codex in the middle of this task. Carry on with the task from where the conversation above
+stops."
+
+Plan limits are recognised from Codex's error kinds (`usageLimitExceeded`, `rateLimitExceeded`), HTTP
+429, and the phrases providers use in errors ("usage limit reached", "quota", …), never from an agent's
+replies. When a turn hits one, an agent with a fallback moves there the same way, once, until its
+provider is changed by hand. Without a fallback, its waiting work is dropped (it would only hit the
+limit again) and the channel says how to set one.
+
 ## Storage
 
 One SQLite file, WAL mode, foreign keys on. Migrations are SQL strings applied in order and tracked in
@@ -93,7 +133,7 @@ One SQLite file, WAL mode, foreign keys on. Migrations are SQL strings applied i
 
 | Table | Holds |
 | --- | --- |
-| `agents` | name (unique, case-insensitive), instructions, provider (JSON), folder |
+| `agents` | name (unique, case-insensitive), instructions, provider and fallback (JSON), folder |
 | `channels` | kind (group or direct), name, topic; a direct channel's agent (deleted with it) |
 | `channel_members` | channel, agent, position |
 | `messages` | channel, author (JSON, with the agent's name at the time), kind, body (JSON), time |
@@ -106,8 +146,9 @@ marked dirty and written in one transaction per poll.
 ## Testing
 
 - `rtveli-agents` has a scripted fake ACP agent (`src/bin/fake_agent.rs`). It streams, asks permission,
-  reports edits, and calls MCP tools (an `mcp <tool> <json>` line in its prompt), so handoffs run for real
-  through `rtveli-mcp` and the hub without a network. Other crates get workspace binaries from
+  reports edits, offers models, hits plan limits (`--limited`), and calls MCP tools (an
+  `mcp <tool> <json>` line in its prompt), so handoffs, switching and fallback run for real without a
+  network. The HTTP providers are tested against a stand-in server. Other crates get workspace binaries from
   `rtveli_agents::test_support`.
 - `Core::apply_event` and `Core::post_as` put the core in any state without a process; preview scenes
   use them.
