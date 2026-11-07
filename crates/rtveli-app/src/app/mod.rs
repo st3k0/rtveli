@@ -15,13 +15,19 @@ use rune::TextEdit;
 use crate::ui::diff::DiffLines;
 
 mod agent;
+mod attention;
 mod changes;
+mod files;
+mod palette;
 mod places;
 mod rules;
 mod workflow;
 
 pub use agent::{AgentEditor, Picker, ProviderFields, TEMPLATES, Which, hint, short_label};
+pub use attention::Notifier;
+use attention::Watch;
 pub use changes::{BranchAction, ChangesView};
+pub use palette::{Item, Palette, Target};
 pub use places::{MCP_FLAG, Places};
 pub use rules::RuleForm;
 pub use workflow::{StepKind, WorkflowEditor};
@@ -73,6 +79,8 @@ pub struct App {
     pub workflow_editor: WorkflowEditor,
     pub rule_form: RuleForm,
     pub composer: TextEdit,
+    /// Files attached to the message being written.
+    pub attaching: Vec<rtveli_core::model::Attachment>,
     /// The sidebar's search: it lists only what matches.
     pub search: TextEdit,
     /// Step groups (by their first message) the person opened or closed, against the default.
@@ -85,12 +93,20 @@ pub struct App {
     pub diffs: RefCell<HashMap<DiffKey, Rc<DiffLines>>>,
     /// Posted commands waiting for their answer, and what to do with it.
     pending: HashMap<Ticket, Followup>,
+    /// Whether the window has focus: notifications only come while it hasn't.
+    pub focused: bool,
+    pub notifier: Notifier,
+    watch: Watch,
+    /// The palette (Cmd+K), while open.
+    pub palette: Option<Palette>,
+    /// The message a search went to, marked until another channel opens.
+    pub highlight: Option<MessageId>,
 }
 
 /// What a posted command's answer means for the window.
 pub(super) enum Followup {
-    /// A message: if it fails, its text comes back to the composer.
-    Send { channel: ChannelId, text: String },
+    /// A message: if it fails, its text and files come back to the composer.
+    Send { channel: ChannelId, text: String, attachments: Vec<rtveli_core::model::Attachment> },
     /// Anything else: only a failure shows.
     Chat,
 }
@@ -125,12 +141,18 @@ impl App {
             workflow_editor: WorkflowEditor::default(),
             rule_form: RuleForm::default(),
             composer: focused(""),
+            attaching: Vec::new(),
             search: TextEdit::default(),
             toggled: HashSet::new(),
             error: None,
             hint: None,
             diffs: RefCell::default(),
             pending: HashMap::new(),
+            focused: true,
+            notifier: Notifier::Record(Vec::new()),
+            watch: Watch::default(),
+            palette: None,
+            highlight: None,
         };
         app.start();
         app
@@ -139,6 +161,8 @@ impl App {
     /// Open the workspace's first channel, or the agent form when it has none.
     fn start(&mut self) {
         self.diffs.borrow_mut().clear();
+        self.watch = Watch::default();
+        self.watch();
         self.select(self.core.channels().first().map(|c| c.id));
         self.pane = Pane::Chat;
         if self.core.agents().is_empty() && self.core.place().can_manage() {
@@ -148,8 +172,12 @@ impl App {
 
     /// Show `channel`, and tell the workspace (a server's fetches its messages).
     fn select(&mut self, channel: Option<ChannelId>) {
+        if self.selected != channel {
+            self.highlight = None;
+        }
         self.selected = channel;
         self.core.show(channel);
+        self.mark_read();
     }
 
     pub fn set_wake(&mut self, wake: Wake) {
@@ -170,6 +198,10 @@ impl App {
         if changed && self.selected.is_some() && self.selected_channel().is_none() {
             self.select(self.core.channels().first().map(|c| c.id));
         }
+        if changed {
+            self.watch();
+            self.mark_read();
+        }
         changed
     }
 
@@ -185,9 +217,12 @@ impl App {
 
     fn answered(&mut self, followup: Followup, answer: Result<Outcome, rtveli_core::CoreError>) {
         match (followup, answer) {
-            (Followup::Send { channel, text }, Err(e)) => {
+            (Followup::Send { channel, text, attachments }, Err(e)) => {
                 if self.selected == Some(channel) && self.composer.text.trim().is_empty() {
                     self.composer = focused(&text);
+                }
+                if self.selected == Some(channel) && self.attaching.is_empty() {
+                    self.attaching = attachments;
                 }
                 self.error = Some(e.to_string());
             }
@@ -210,6 +245,7 @@ impl App {
     pub fn open_channel(&mut self, id: ChannelId) {
         if self.selected != Some(id) {
             self.composer = focused("");
+            self.attaching.clear();
             self.hint = None;
         }
         self.select(Some(id));
@@ -257,13 +293,16 @@ impl App {
     pub fn submit(&mut self) {
         let Some(channel) = self.selected else { return };
         let text = self.composer.text.trim().to_string();
-        if text.is_empty() {
+        if text.is_empty() && self.attaching.is_empty() {
             return;
         }
         self.composer = focused("");
         self.hint = None;
         self.error = None;
-        self.post(Command::Send { channel, text: text.clone() }, Followup::Send { channel, text });
+        let attachments = std::mem::take(&mut self.attaching);
+        let ids = attachments.iter().map(|a| a.id).collect();
+        let command = Command::Send { channel, text: text.clone(), attachments: ids };
+        self.post(command, Followup::Send { channel, text, attachments });
     }
 
     pub fn answer(&mut self, agent: AgentId, option_id: Option<String>) {

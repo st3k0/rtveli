@@ -27,7 +27,8 @@ pub fn view(app: &App, channel: &Channel, k: &Kit) -> El {
             pane = pane.child(column(permission(app, agent, request, k)));
         }
     }
-    pane.child(column(composer(app, channel, k)))
+    // Files dropped anywhere on the chat are attached to the message being written.
+    pane.child(column(composer(app, channel, k))).on_drop_files(|s: &mut App, paths, _| s.attach_files(paths))
 }
 
 /// Content at the conversation's width, centered in the pane.
@@ -337,11 +338,20 @@ fn composer(app: &App, channel: &Channel, k: &Kit) -> El {
         .placeholder(placeholder, k.c.text_faint)
         .on_edit(|s: &mut App| &mut s.composer)
         .on_submit(|s: &mut App, _| s.submit());
-    let empty = app.composer.text.trim().is_empty();
+    let empty = app.composer.text.trim().is_empty() && app.attaching.is_empty();
     let mut actions = row()
         .w_full()
         .gap(8.0)
         .center_y()
+        .child(
+            IconButton::new(&super::icons::PAPERCLIP)
+                .variant(IconButtonVariant::Ghost)
+                .label("Attach a file")
+                .help("Attach a file (or drop it here)")
+                .on_press_tx(App::choose_attachment)
+                .build(k)
+                .key("attach"),
+        )
         .child(text(route_hint(app, channel)).key("route").font(k.ty.small).color(k.c.text_faint).truncate().shrink())
         .child(spacer());
     // Messages sent while agents work wait their turn, so Send stays; Stop appears beside it.
@@ -374,9 +384,26 @@ fn composer(app: &App, channel: &Channel, k: &Kit) -> El {
             .radius(16.0)
             .fill(super::tone(k, 0.035))
             .border(1.0, k.c.border_weak)
+            .child(attaching(app, k))
             .child(field)
             .child(actions),
     )
+}
+
+/// The files attached to the message being written, each with a way to take it off.
+fn attaching(app: &App, k: &Kit) -> El {
+    let mut chips = row().key("attaching").w_full().gap(6.0).flex_wrap();
+    for attachment in &app.attaching {
+        let id = attachment.id;
+        let remove = IconButton::new(&rune_kit::glyphs::CLOSE)
+            .variant(IconButtonVariant::Ghost)
+            .label(format!("Remove {}", attachment.name))
+            .on_press(move |s: &mut App| s.remove_attachment(id))
+            .build(k)
+            .key(format!("attaching-remove-{}", id.0));
+        chips = chips.child(message::attachment_chip(attachment, k).key(format!("attaching-{}", id.0)).child(remove));
+    }
+    chips
 }
 
 /// The provider the agent runs on now, marked when it is the fallback.

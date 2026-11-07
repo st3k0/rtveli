@@ -4,12 +4,15 @@
 //! own sessions, but those are disposable: a new session is rebuilt from what is stored here.
 
 mod agents;
+mod attachments;
 mod branches;
 mod channels;
 mod messages;
 mod migrations;
 mod people;
+mod reads;
 mod rules;
+mod search;
 mod workflows;
 
 use std::path::Path;

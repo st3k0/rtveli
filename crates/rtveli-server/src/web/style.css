@@ -317,3 +317,38 @@ dialog .checks input { width: auto; }
 .settings-row .pattern { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .tile.everyone { width: 22px; height: 22px; border-radius: 50%; background: var(--tone); border: 1px dashed var(--border); }
 #rule-pattern { flex: 1; min-width: 0; }
+
+/* Unread news */
+.count { flex: none; min-width: 18px; height: 18px; padding: 0 6px; border-radius: 9px; background: var(--info); color: #fff; font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; }
+.rail-count { position: absolute; top: 4px; right: 3px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--info); color: #fff; font-size: 10.5px; font-weight: 600; line-height: 18px; text-align: center; box-shadow: 0 0 0 2px var(--rail); }
+.row.unread .line span:first-child { color: var(--text); }
+.row.unread .name { font-weight: 650; }
+
+/* The palette (Cmd/Ctrl+K) */
+#palette-layer { position: fixed; inset: 0; z-index: 50; background: rgb(0 0 0 / 0.4); display: flex; justify-content: center; align-items: flex-start; padding: 72px 16px 16px; }
+#palette { width: 100%; max-width: 600px; background: var(--panel, var(--bg)); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 20px 60px rgb(0 0 0 / 0.35); overflow: hidden; }
+.palette-field { padding: 10px; border-bottom: 1px solid var(--border); }
+#palette-input { width: 100%; border: none; outline: none; background: transparent; font-size: 15px; color: var(--text); padding: 6px 4px; }
+#palette-items { list-style: none; margin: 0; padding: 6px; max-height: 380px; overflow-y: auto; }
+#palette-items li[role="option"] { display: flex; gap: 10px; align-items: center; padding: 7px 10px; border-radius: 8px; cursor: pointer; }
+#palette-items li[aria-selected="true"], #palette-items li[role="option"]:hover { background: var(--tone); }
+#palette-items .lines { min-width: 0; flex: 1; }
+#palette-items .title { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#palette-items .title strong { font-weight: 700; }
+#palette-items .detail { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#palette-items .tile { width: 24px; height: 24px; flex: none; }
+.marked { background: var(--warn-bg, rgb(250 204 21 / 0.15)); outline: 1px solid var(--warn); outline-offset: 3px; border-radius: 8px; }
+
+/* Attachments */
+.attaching { display: flex; flex-wrap: wrap; gap: 6px; }
+.attaching:empty { display: none; }
+.files { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.mine .files { justify-content: flex-end; }
+.theirs { display: flex; flex-direction: column; gap: 4px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 6px 4px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--tone); font-size: 12.5px; max-width: 280px; }
+.chip.download { cursor: pointer; }
+.chip-name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip-size { color: var(--faint); flex: none; }
+.chip-remove { border: none; background: none; padding: 0 4px; color: var(--muted); cursor: pointer; font-size: 15px; line-height: 1; }
+.picture { max-width: 280px; max-height: 220px; border-radius: 10px; border: 1px solid var(--border); object-fit: cover; background: var(--tone); min-width: 60px; min-height: 40px; }
+button.attach { padding: 4px 8px; font-size: 15px; }

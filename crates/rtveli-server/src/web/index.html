@@ -65,7 +65,10 @@
         <div id="asks" class="asks"></div>
         <form id="composer" class="composer">
           <textarea id="text" rows="1" placeholder="Message" aria-label="Message"></textarea>
+          <div id="attaching" class="attaching"></div>
           <div class="composer-bar">
+            <button id="attach" type="button" class="ghost attach" title="Attach a file (or drop or paste it here)" aria-label="Attach a file">&#128206;</button>
+            <input id="attach-input" type="file" multiple hidden>
             <span id="route" class="route"></span>
             <button id="stop" type="button" class="ghost" hidden>Stop</button>
             <button id="send" type="submit" class="send" title="Send (Return)" aria-label="Send">&#8594;</button>

@@ -211,3 +211,80 @@ fn only_owners_set_permission_rules_and_everyone_sees_them() {
     assert_eq!(server.command(&server.nino, remove.clone()).0, 403);
     assert_eq!(server.command(&server.owner, remove).0, 200);
 }
+
+#[test]
+fn each_person_reads_for_themselves() {
+    let server = server();
+    let (_, state) = server.get(&server.owner, "/api/state");
+    let ada = state["agents"].as_array().unwrap().iter().find(|a| a["name"] == "Ada").unwrap()["direct_channel"]
+        .as_i64()
+        .unwrap();
+    assert_eq!(server.command(&server.owner, json!({ "command": "send", "channel": ada, "text": "status?" })).0, 200);
+    let view = server.wait(ada, |state, v| {
+        let channel = state["channels"].as_array().unwrap().iter().find(|c| c["id"] == ada).unwrap();
+        let replied = v["messages"].as_array().unwrap().iter().any(|m| m["body"]["type"] == "agent");
+        replied && channel["sessions"].as_array().unwrap().iter().all(|s| s["status"] != "Working")
+    });
+    let unread = |token: &str| {
+        let (_, state) = server.get(token, "/api/state");
+        state["channels"].as_array().unwrap().iter().find(|c| c["id"] == ada).unwrap()["unread"].as_i64().unwrap()
+    };
+    // Ada's reply is news to both; the owner's own message is news to Nino only.
+    assert_eq!((unread(&server.owner), unread(&server.nino)), (1, 2));
+    let last = view["messages"].as_array().unwrap().last().unwrap()["id"].clone();
+    let read = json!({ "command": "mark_read", "channel": ada, "message": last });
+    assert_eq!(server.command(&server.nino, read).0, 200, "members mark their own reading");
+    assert_eq!((unread(&server.owner), unread(&server.nino)), (1, 0));
+}
+
+#[test]
+fn anyone_signed_in_searches_what_was_said() {
+    let server = server();
+    let (_, state) = server.get(&server.owner, "/api/state");
+    let ada = state["agents"].as_array().unwrap().iter().find(|a| a["name"] == "Ada").unwrap()["direct_channel"]
+        .as_i64()
+        .unwrap();
+    let text = "please look at the token expiry";
+    assert_eq!(server.command(&server.owner, json!({ "command": "send", "channel": ada, "text": text })).0, 200);
+    let (status, hits) = server.get(&server.nino, "/api/search?q=token%20EXP");
+    assert_eq!(status, 200);
+    let hits = hits.as_array().unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!((hits[0]["channel"].as_i64(), hits[0]["author"]["kind"].as_str()), (Some(ada), Some("person")));
+    assert!(hits[0]["snippet"].as_str().unwrap().contains("\u{2}token\u{3}"));
+    assert_eq!(
+        http().get(format!("{}/api/search?q=x", server.url)).call().map(|r| r.status().as_u16()).unwrap_or(401),
+        401
+    );
+}
+
+#[test]
+fn members_attach_files_that_agents_and_people_can_read() {
+    let server = server();
+    let (_, state) = server.get(&server.owner, "/api/state");
+    let ada = state["agents"].as_array().unwrap().iter().find(|a| a["name"] == "Ada").unwrap()["direct_channel"]
+        .as_i64()
+        .unwrap();
+    let upload = http()
+        .post(format!("{}/api/attachments?name=notes%2Ftodo.txt", server.url))
+        .header("Authorization", format!("Bearer {}", server.nino))
+        .send(&b"fix the expiry"[..])
+        .unwrap()
+        .into_body()
+        .read_json::<Value>()
+        .unwrap();
+    assert_eq!((upload["name"].as_str(), upload["size"].as_i64()), (Some("todo.txt"), Some(14)));
+    let send = json!({ "command": "send", "channel": ada, "text": "see the notes", "attachments": [upload["id"]] });
+    assert_eq!(server.command(&server.nino, send).0, 200);
+    let view =
+        server.wait(ada, |_, v| v["messages"].as_array().unwrap().iter().any(|m| m["body"]["attachments"].is_array()));
+    let sent = view["messages"].as_array().unwrap().iter().find(|m| m["body"]["attachments"].is_array()).unwrap();
+    assert_eq!(sent["body"]["attachments"][0]["name"], "todo.txt");
+
+    let id = upload["id"].as_i64().unwrap();
+    let mut file = http().get(format!("{}/api/attachments/{id}?token={}", server.url, server.owner)).call().unwrap();
+    assert_eq!(file.headers()["content-disposition"], "attachment; filename=\"todo.txt\"");
+    assert_eq!(file.body_mut().read_to_string().unwrap(), "fix the expiry");
+    let status = http().get(format!("{}/api/attachments/{id}", server.url)).call().map(|r| r.status().as_u16());
+    assert_eq!(status.unwrap_or(401), 401, "only for people signed in");
+}

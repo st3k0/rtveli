@@ -54,7 +54,7 @@ fn a_member_works_with_the_team_from_another_computer() {
     let launch = channel(&remote, "launch");
     remote.show(Some(launch));
     let ada = remote.agents().iter().find(|a| a.name() == "Ada").unwrap().id;
-    let outcome = remote.execute(Command::Send { channel: launch, text: "@Ada fix the failing sign-in test".into() });
+    let outcome = remote.execute(Command::send(launch, "@Ada fix the failing sign-in test"));
     assert_eq!(outcome.unwrap(), Outcome::Sent { to: vec![ada] });
     let mine = remote.messages(launch).iter().any(|m| matches!(&m.author, Author::Person(p) if p.name == "Nino"));
     assert!(mine, "the message shows at once, without waiting for the events");
@@ -77,13 +77,15 @@ fn the_owner_manages_and_other_channels_load_when_shown() {
     assert!(remote.place().can_manage());
     let (launch, docs) = (channel(&remote, "launch"), channel(&remote, "docs"));
     remote.show(Some(launch));
-    remote.execute(Command::Send { channel: launch, text: "Morning, team.".into() }).unwrap();
+    remote.execute(Command::send(launch, "Morning, team.")).unwrap();
     assert_eq!(remote.messages(launch).len(), 1);
     // Another channel: its messages load, and only the shown channel's are kept.
-    remote.execute(Command::Send { channel: docs, text: "Docs day.".into() }).unwrap();
+    remote.execute(Command::send(docs, "Docs day.")).unwrap();
     remote.show(Some(docs));
     assert!(remote.messages(launch).is_empty());
-    assert!(remote.messages(docs).iter().any(|m| matches!(&m.body, MessageBody::User { text } if text == "Docs day.")));
+    assert!(
+        remote.messages(docs).iter().any(|m| matches!(&m.body, MessageBody::User { text, .. } if text == "Docs day."))
+    );
 
     let spec = rtveli_core::model::ChannelSpec { name: "ops".into(), topic: "On call".into(), members: vec![] };
     let Outcome::ChannelCreated(ops) = remote.execute(Command::CreateChannel { spec }).unwrap() else { panic!() };
@@ -112,11 +114,11 @@ fn posted_messages_show_at_once_and_merged_changes_match_the_server() {
     let ada = remote.agents().iter().find(|a| a.name() == "Ada").unwrap().id;
 
     let text = "@Ada fix the failing sign-in test";
-    let Posted::Pending(ticket) = remote.post(Command::Send { channel: launch, text: text.into() }) else {
+    let Posted::Pending(ticket) = remote.post(Command::send(launch, text)) else {
         panic!("a server's commands don't block")
     };
     let mine = |r: &Remote| {
-        r.messages(launch).iter().filter(|m| matches!(&m.body, MessageBody::User { text: t } if t == text)).count()
+        r.messages(launch).iter().filter(|m| matches!(&m.body, MessageBody::User { text: t, .. } if t == text)).count()
     };
     assert_eq!(mine(&remote), 1, "it shows before the server answers");
 

@@ -20,10 +20,10 @@ use std::sync::Arc;
 
 use rtveli_core::{Core, Workspace, demo, paths};
 use rtveli_remote::Link;
-use rune::{AppSpec, Tx};
+use rune::{AppSpec, KeyEvent, Tx};
 use tracing_subscriber::EnvFilter;
 
-use crate::app::{App, MCP_FLAG, Places};
+use crate::app::{App, MCP_FLAG, Notifier, Places};
 
 /// Rune's flags for headless runs (snapshots, layout dumps). Those must not touch real data.
 const HEADLESS_FLAGS: &[&str] =
@@ -50,6 +50,14 @@ fn init() -> App {
     if headless() {
         return App::new(preview_core());
     }
+    let mut app = open();
+    let on = app.places.as_ref().is_some_and(Places::notifications);
+    app.notifier = if on { Notifier::System } else { Notifier::Off };
+    app
+}
+
+/// The workspace to show: the server connected to last (or named), else this computer's.
+fn open() -> App {
     let data = if demo_mode() { paths::data_dir().join("demo") } else { paths::data_dir() };
     let places = Places::new(data, demo_mode());
     let mut problem = None;
@@ -102,6 +110,19 @@ fn poll(app: &mut App, _time: f64, _tx: &mut Tx) -> bool {
     app.poll()
 }
 
+/// Keys no control took: Cmd+K opens the palette (and closes it).
+pub(crate) fn on_key(app: &mut App, key: &KeyEvent, _tx: &mut Tx) -> bool {
+    if key.is_command('k') {
+        app.toggle_palette();
+        return true;
+    }
+    false
+}
+
+fn on_focus(app: &mut App, focused: bool, _tx: &mut Tx) {
+    app.focus_changed(focused);
+}
+
 fn main() -> ExitCode {
     match std::env::args().nth(1).as_deref() {
         Some(MCP_FLAG) => return serve_team_tools(),
@@ -112,13 +133,16 @@ fn main() -> ExitCode {
         .with_env_filter(EnvFilter::try_from_env("RTVELI_LOG").unwrap_or_else(|_| EnvFilter::new("warn")))
         .with_writer(std::io::stderr)
         .init();
-    rune::run(AppSpec::<App> {
+    rune::App::new(AppSpec::<App> {
         scenes: scenes::SCENES,
         setup: Some(setup),
         poll: Some(poll),
+        on_key: Some(on_key),
         min_size: Some((720.0, 480.0)),
         ..AppSpec::new(if demo_mode() { "Rtveli Demo" } else { "Rtveli" }, (1040.0, 700.0), init, ui::view)
-    });
+    })
+    .on_focus(on_focus)
+    .run();
     ExitCode::SUCCESS
 }
 

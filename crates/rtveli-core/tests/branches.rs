@@ -47,7 +47,7 @@ fn agent(core: &mut Core, name: &str, folder: &Path, isolated: bool) -> AgentId 
 
 fn say(core: &mut Core, agent: AgentId, text: &str) {
     let channel = core.direct_channel(agent).unwrap();
-    core.execute(Command::Send { channel, text: text.into() }).unwrap();
+    core.execute(Command::send(channel, text)).unwrap();
 }
 
 fn settle(core: &mut Core) {
@@ -269,7 +269,7 @@ fn a_review_handoff_names_the_branch_to_review() {
         other => panic!("{other:?}"),
     };
     let call = serde_json::json!({ "to": "Linus", "task": "Review my fix", "review": true });
-    core.execute(Command::Send { channel: launch, text: format!("@Ada hand it over\nmcp handoff {call}") }).unwrap();
+    core.execute(Command::send(launch, format!("@Ada hand it over\nmcp handoff {call}"))).unwrap();
     settle(&mut core);
 
     let handoff = core.messages(launch).iter().find_map(|m| match &m.body {

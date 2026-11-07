@@ -26,6 +26,7 @@ rune-kit = { git = "https://github.com/anomalyco/rune", rev = "1ad9cf69a22c86e98
 
 axum = { version = "0.8", features = ["ws"] }
 directories = "6"
+notify-rust = "4"
 getrandom = "0.4"
 jiff = "0.2"
 rusqlite = { version = "0.41", features = ["bundled"] }
@@ -35,7 +36,7 @@ serde_json = "1"
 shell-words = "1"
 tempfile = "3"
 thiserror = "2"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "signal", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "signal", "time", "fs"] }
 tower-http = { version = "0.7", features = ["trace"] }
 tracing = "0.1"
 tungstenite = { version = "0.29", features = ["rustls-tls-webpki-roots"] }

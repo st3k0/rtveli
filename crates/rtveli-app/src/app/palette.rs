@@ -1,0 +1,190 @@
+//! The palette (Cmd+K): go to a chat, an agent or a workflow by name, start something new, or
+//! find what was said, by typing. The arrow keys choose, Return goes, Escape closes.
+
+use rtveli_core::model::{AgentId, ChannelId, ChannelKind, SearchHit, Timestamp, WorkflowId};
+use rune::{TextEdit, Tx};
+
+use super::{App, Pane, focused};
+
+/// The fewest characters a search of what was said needs.
+const SEARCH_FROM: usize = 2;
+/// The most names listed above the messages.
+const NAMES: usize = 8;
+
+pub struct Palette {
+    pub query: TextEdit,
+    /// The highlighted item.
+    pub chosen: usize,
+    /// Messages that match the query, or why the search failed.
+    pub hits: Result<Vec<SearchHit>, String>,
+}
+
+/// Where an item goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Target {
+    Channel(ChannelId),
+    Agent(AgentId),
+    Workflow(WorkflowId),
+    /// A message, in its channel.
+    Message(SearchHit),
+    NewAgent,
+    NewChannel,
+    NewWorkflow,
+    Settings,
+}
+
+/// One line of the palette.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Item {
+    pub target: Target,
+    pub title: String,
+    pub detail: String,
+}
+
+impl App {
+    /// Cmd+K: open the palette, or close it.
+    pub fn toggle_palette(&mut self) {
+        if self.palette.is_some() {
+            self.close_palette();
+        } else {
+            self.composer.focused = false;
+            self.palette = Some(Palette { query: focused(""), chosen: 0, hits: Ok(Vec::new()) });
+        }
+    }
+
+    pub fn close_palette(&mut self) {
+        self.palette = None;
+        self.composer.focused = self.pane == Pane::Chat;
+    }
+
+    /// The query changed: search again, and choose the first item.
+    pub fn palette_edited(&mut self) {
+        let Some(query) = self.palette.as_ref().map(|p| p.query.text.trim().to_string()) else { return };
+        let hits = if query.chars().count() >= SEARCH_FROM {
+            self.core.search(&query).map_err(|e| e.to_string())
+        } else {
+            Ok(Vec::new())
+        };
+        if let Some(palette) = &mut self.palette {
+            palette.hits = hits;
+            palette.chosen = 0;
+        }
+    }
+
+    /// Move the highlight by `by` items, wrapping around.
+    pub fn palette_move(&mut self, by: isize) {
+        let count = self.palette_items().len();
+        if let Some(palette) = &mut self.palette
+            && count > 0
+        {
+            palette.chosen = (palette.chosen as isize + by).rem_euclid(count as isize) as usize;
+        }
+    }
+
+    /// What the palette lists for its query: with none, recent chats and things to start; else
+    /// what's named like it, then messages that say it.
+    pub fn palette_items(&self) -> Vec<Item> {
+        let Some(palette) = &self.palette else { return Vec::new() };
+        let query = palette.query.text.trim().to_lowercase();
+        let named = |name: &str| query.is_empty() || name.to_lowercase().contains(&query);
+        let mut chats: Vec<(Option<Timestamp>, Item)> = Vec::new();
+        for channel in self.core.channels() {
+            let at = self.core.preview(channel.id).map(|p| p.at);
+            match channel.kind {
+                ChannelKind::Group if named(channel.name()) => chats.push((
+                    at,
+                    Item {
+                        target: Target::Channel(channel.id),
+                        title: format!("# {}", channel.name()),
+                        detail: if channel.spec.topic.is_empty() {
+                            "Channel".into()
+                        } else {
+                            channel.spec.topic.clone()
+                        },
+                    },
+                )),
+                ChannelKind::Direct => {
+                    let Some(agent) = channel.spec.members.first().and_then(|&a| self.core.agent(a)) else { continue };
+                    if named(agent.name()) {
+                        let runs_on = self.core.active_provider(agent.id).map(|p| p.describe()).unwrap_or_default();
+                        chats.push((
+                            at,
+                            Item {
+                                target: Target::Agent(agent.id),
+                                title: agent.name().to_string(),
+                                detail: format!("Agent · {runs_on}"),
+                            },
+                        ));
+                    }
+                }
+                ChannelKind::Group => {}
+            }
+        }
+        chats.sort_by_key(|chat| std::cmp::Reverse(chat.0));
+        let mut items: Vec<Item> = chats.into_iter().map(|(_, item)| item).collect();
+        if !query.is_empty() {
+            items.extend(self.core.workflows().iter().filter(|w| named(w.name())).map(|w| Item {
+                target: Target::Workflow(w.id),
+                title: w.name().to_string(),
+                detail: "Workflow".into(),
+            }));
+        }
+        let manage = self.core.place().can_manage();
+        let actions = [
+            (Target::NewAgent, "New agent", manage),
+            (Target::NewChannel, "New channel", manage),
+            (Target::NewWorkflow, "New workflow", manage),
+            (Target::Settings, "Settings", true),
+        ];
+        items.truncate(if query.is_empty() { 6 } else { NAMES });
+        items.extend(
+            actions.into_iter().filter(|(_, title, allowed)| *allowed && named(title)).map(|(target, title, _)| Item {
+                target,
+                title: title.into(),
+                detail: "Action".into(),
+            }),
+        );
+        if let Ok(hits) = &palette.hits {
+            let now = Timestamp::now();
+            items.extend(hits.iter().map(|hit| {
+                let who = match &hit.author {
+                    rtveli_core::model::Author::Agent(a) => a.name.clone(),
+                    rtveli_core::model::Author::Person(p) => p.name.clone(),
+                    rtveli_core::model::Author::User => "You".into(),
+                    rtveli_core::model::Author::System => "Rtveli".into(),
+                };
+                let place = match self.core.channel(hit.channel) {
+                    Some(c) if c.kind == ChannelKind::Group => format!(" in #{}", c.name()),
+                    _ => String::new(),
+                };
+                Item {
+                    target: Target::Message(hit.clone()),
+                    title: hit.runs().into_iter().map(|(text, _)| text).collect(),
+                    detail: format!("{who}{place} · {}", crate::ui::time::short(hit.at, now)),
+                }
+            }));
+        }
+        items
+    }
+
+    /// Go where the chosen item (or `index`) goes, and close the palette.
+    pub fn palette_go(&mut self, index: Option<usize>, tx: &mut Tx) {
+        let Some(chosen) = index.or_else(|| self.palette.as_ref().map(|p| p.chosen)) else { return };
+        let Some(item) = self.palette_items().into_iter().nth(chosen) else { return };
+        self.close_palette();
+        match item.target {
+            Target::Channel(channel) => self.open_channel(channel),
+            Target::Agent(agent) => self.open_agent(agent),
+            Target::Workflow(workflow) => self.edit_workflow(workflow),
+            Target::NewAgent => self.new_agent(),
+            Target::NewChannel => self.new_channel(),
+            Target::NewWorkflow => self.new_workflow(),
+            Target::Settings => self.open_settings(),
+            Target::Message(hit) => {
+                self.open_channel(hit.channel);
+                self.highlight = Some(hit.message);
+                tx.scroll_center_in("messages", format!("message-{}", hit.message.0));
+            }
+        }
+    }
+}

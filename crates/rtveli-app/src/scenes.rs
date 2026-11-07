@@ -25,7 +25,18 @@ pub const SCENES: &[Scene] = &[
     ("channel-editor", channel_editor),
     ("workflow", workflow),
     ("approval", approval),
+    ("palette", palette),
 ];
+
+/// The team at work, and the palette searching what was said.
+pub fn palette(app: &mut App) {
+    team(app);
+    app.toggle_palette();
+    if let Some(palette) = &mut app.palette {
+        palette.query = rune::TextEdit::new("sign");
+    }
+    app.palette_edited();
+}
 
 /// No agents yet: the form for the first one.
 pub fn welcome(app: &mut App) {
@@ -274,7 +285,7 @@ fn event(app: &mut App, agent: AgentId, channel: ChannelId, event: SessionEvent)
 
 /// The user posts a message (preview sessions take it and do nothing).
 fn say(app: &mut App, channel: ChannelId, text: &str) {
-    if let Err(e) = app.core.execute(Command::Send { channel, text: text.into() }) {
+    if let Err(e) = app.core.execute(Command::send(channel, text)) {
         panic!("preview message: {e}");
     }
 }

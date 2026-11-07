@@ -1,0 +1,192 @@
+//! What needs the person: news they haven't read (each channel is marked read while they look at
+//! it), and notifications while the window is in the background: an agent's question, a
+//! workflow waiting for approval, and news once the agent's turn is over.
+
+use std::collections::{HashMap, HashSet};
+
+use rtveli_core::Command;
+use rtveli_core::model::{AgentId, ChannelId, ChannelKind, MessageId, RunId, RunStatus};
+
+use super::{App, Followup, Pane};
+
+/// One notification.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Alert {
+    pub title: String,
+    pub body: String,
+}
+
+/// Where notifications go.
+pub enum Notifier {
+    /// Nowhere: the person turned them off.
+    Off,
+    /// The system's notifications.
+    System,
+    /// Kept, for tests and previews.
+    Record(Vec<Alert>),
+}
+
+impl Notifier {
+    fn send(&mut self, alert: Alert) {
+        match self {
+            Notifier::Off => {}
+            Notifier::Record(sent) => sent.push(alert),
+            Notifier::System => {
+                // Showing one can block for a moment (macOS); never on the window's thread.
+                let spawned = std::thread::Builder::new().name("notify".into()).spawn(move || {
+                    let shown = notify_rust::Notification::new()
+                        .appname("Rtveli")
+                        .summary(&alert.title)
+                        .body(&alert.body)
+                        .show();
+                    if let Err(e) = shown {
+                        tracing::warn!("could not show a notification: {e}");
+                    }
+                });
+                if let Err(e) = spawned {
+                    tracing::warn!("could not show a notification: {e}");
+                }
+            }
+        }
+    }
+
+    /// What was kept, for tests.
+    #[cfg(test)]
+    pub fn sent(&self) -> &[Alert] {
+        match self {
+            Notifier::Record(sent) => sent,
+            _ => &[],
+        }
+    }
+}
+
+/// What the person has been told about, so each thing is told once.
+#[derive(Default)]
+pub struct Watch {
+    /// Whether the first look is done: what's there when a workspace opens isn't news.
+    primed: bool,
+    asked: HashSet<(ChannelId, AgentId, String)>,
+    approvals: HashSet<RunId>,
+    unread: HashMap<ChannelId, usize>,
+    /// Channels with new news, told once their agents' turns there are over.
+    pending: HashSet<ChannelId>,
+    /// The last place each channel was marked read, so it's asked once.
+    marked: HashMap<ChannelId, MessageId>,
+}
+
+impl App {
+    /// The window gained or lost focus.
+    pub fn focus_changed(&mut self, focused: bool) {
+        self.focused = focused;
+        self.mark_read();
+    }
+
+    /// The open channel is read up to its last message, while the window has focus.
+    pub(super) fn mark_read(&mut self) {
+        if !self.focused || self.pane != Pane::Chat {
+            return;
+        }
+        let Some(channel) = self.selected else { return };
+        if self.core.unread(channel) == 0 {
+            return;
+        }
+        let Some(last) = self.core.messages(channel).last().map(|m| m.id) else { return };
+        if self.watch.marked.get(&channel).is_some_and(|&marked| marked >= last) {
+            return;
+        }
+        self.watch.marked.insert(channel, last);
+        self.post(Command::MarkRead { channel, message: last }, Followup::Chat);
+    }
+
+    /// Find what's new since the last look, and tell the person while the window is in the
+    /// background.
+    pub(super) fn watch(&mut self) {
+        let mut alerts = Vec::new();
+        let mut asked = HashSet::new();
+        let mut approvals = HashSet::new();
+        for channel in self.core.channels() {
+            let id = channel.id;
+            let place = match channel.kind {
+                ChannelKind::Direct => String::new(),
+                ChannelKind::Group => format!(" in #{}", channel.name()),
+            };
+            for (agent, request) in self.core.permissions(id) {
+                let key = (id, agent, request.title.clone());
+                if !self.watch.asked.contains(&key) {
+                    alerts.push(Alert {
+                        title: format!("{} asks to", self.agent_name(agent)),
+                        body: request.title.clone(),
+                    });
+                }
+                asked.insert(key);
+            }
+
+            let unread = self.core.unread(id);
+            let before = self.watch.unread.insert(id, unread).unwrap_or(0);
+            if unread > before {
+                self.watch.pending.insert(id);
+            } else if unread == 0 {
+                self.watch.pending.remove(&id);
+            }
+            // Told once the turn is over, not each time an agent pauses (to ask, or to use a tool).
+            let working = !self.core.busy(id).is_empty();
+            if self.watch.pending.contains(&id) && !working {
+                self.watch.pending.remove(&id);
+                if let Some(preview) = self.core.preview(id) {
+                    let who = match &preview.author {
+                        rtveli_core::model::Author::Agent(a) => a.name.clone(),
+                        rtveli_core::model::Author::Person(p) => p.name.clone(),
+                        _ => "Rtveli".into(),
+                    };
+                    let more = if unread > 1 { format!(" · {unread} new") } else { String::new() };
+                    alerts.push(Alert { title: format!("{who}{place}{more}"), body: preview.text });
+                }
+            }
+        }
+        for workflow in self.core.workflows() {
+            let Some(run) = self.core.active_run(workflow.id).filter(|r| r.status == RunStatus::AwaitingApproval)
+            else {
+                continue;
+            };
+            if !self.watch.approvals.contains(&run.id) {
+                let place =
+                    self.core.channel(workflow.spec.channel).map_or_else(String::new, |c| format!(" in #{}", c.name()));
+                alerts.push(Alert {
+                    title: format!("{} needs your approval", workflow.name()),
+                    body: format!("Approve or reject it{place}."),
+                });
+            }
+            approvals.insert(run.id);
+        }
+        self.watch.asked = asked;
+        self.watch.approvals = approvals;
+        // The first look, as a workspace opens (a server's state is loaded by then), only notes
+        // what's there.
+        if !self.watch.primed {
+            self.watch.primed = true;
+            self.watch.pending.clear();
+            return;
+        }
+        if !self.focused {
+            for alert in alerts {
+                self.notifier.send(alert);
+            }
+        }
+    }
+
+    fn agent_name(&self, agent: AgentId) -> String {
+        self.core.agent(agent).map_or_else(|| "An agent".into(), |a| a.name().to_string())
+    }
+
+    /// Turn notifications on or off; on this computer, the choice is kept.
+    pub fn set_notifications(&mut self, on: bool) {
+        self.notifier = if on { Notifier::System } else { Notifier::Off };
+        if let Some(places) = &self.places {
+            places.set_notifications(on);
+        }
+    }
+
+    pub fn notifications_on(&self) -> bool {
+        !matches!(self.notifier, Notifier::Off)
+    }
+}

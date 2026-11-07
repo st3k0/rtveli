@@ -152,7 +152,7 @@ mod tests {
         let launch = core.channels().iter().find(|c| c.name() == "launch").map(|c| c.id).unwrap();
 
         let text = "@Ada fix the failing sign-in test, then get Linus to review";
-        core.execute(Command::Send { channel: launch, text: text.into() }).unwrap();
+        core.execute(Command::send(launch, text)).unwrap();
         settle(&mut core, |c| !c.any_busy() && c.messages(launch).iter().any(|m| m.author.agent() == Some(linus)));
         let said = |c: &Core, agent| -> String {
             c.messages(launch)

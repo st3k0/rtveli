@@ -19,6 +19,7 @@ const SIZE: (f32, f32) = (1040.0, 700.0);
 fn runtime(app: App) -> Runtime<App> {
     let mut rt = Runtime::new(app, ui::view, SIZE, Env::new(true, 2.0));
     rt.poll = Some(poll);
+    rt.on_key = Some(crate::on_key);
     rt.frame(0.0);
     rt
 }
@@ -410,6 +411,136 @@ fn a_message_nobody_was_mentioned_in_gets_a_hint() {
     assert_on_screen(&rt, &["send-hint"]);
 }
 
+#[test]
+fn unread_news_shows_until_you_look_and_notifies_only_in_the_background() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = open(&dir.path().join("rtveli.db"));
+    let ada = add_agent(&mut app, "Ada", fake(), dir.path());
+    let linus = add_agent(&mut app, "Linus", fake(), dir.path());
+    app.open_agent(linus);
+    let (ada_dm, linus_dm) = (app.core.direct_channel(ada).unwrap(), app.core.direct_channel(linus).unwrap());
+    let mut rt = runtime(app);
+    let titles = |app: &App| app.notifier.sent().iter().map(|a| a.title.clone()).collect::<Vec<_>>();
+
+    // You're away, looking at Linus, while Ada is asked something.
+    set(&mut rt, |app| app.focused = false);
+    rt.state.core.execute(Command::send(ada_dm, "permission please")).unwrap();
+    pump(&mut rt, Duration::from_secs(10), |app| !app.core.permissions(ada_dm).is_empty());
+    let asked = rt.state.notifier.sent().iter().find(|a| a.title == "Ada asks to").cloned();
+    assert_eq!(asked.map(|a| a.body), Some("Run `ls`".into()));
+    let allow = rt.state.core.permissions(ada_dm)[0].1.options[0].id.clone();
+    rt.state.core.execute(Command::AnswerPermission { channel: ada_dm, agent: ada, option_id: Some(allow) }).unwrap();
+    pump(&mut rt, Duration::from_secs(10), |app| !app.core.any_busy());
+    rt.frame(1.0 / 60.0);
+    let news: Vec<String> =
+        titles(&rt.state).into_iter().filter(|t| t.starts_with("Ada") && t != "Ada asks to").collect();
+    assert_eq!(news.len(), 1, "one notification once Ada finished: {:?}", titles(&rt.state));
+    assert!(rt.state.core.unread(ada_dm) > 0);
+    assert_on_screen(&rt, &[&format!("unread-{}", ada_dm.0), "rail-unread"]);
+
+    // Coming back doesn't read Ada's chat; opening it does.
+    set(&mut rt, |app| app.focus_changed(true));
+    assert!(rt.state.core.unread(ada_dm) > 0);
+    press(&mut rt, &format!("agent-{}", ada.0));
+    assert_eq!(rt.state.core.unread(ada_dm), 0);
+    assert!(rt.find(&format!("unread-{}", ada_dm.0)).is_none() && rt.find("rail-unread").is_none());
+
+    // What comes in where you're looking, while you look, is read and not notified.
+    let told = rt.state.notifier.sent().len();
+    rt.state.core.execute(Command::send(ada_dm, "and again")).unwrap();
+    pump(&mut rt, Duration::from_secs(10), |app| !app.core.any_busy());
+    rt.frame(1.0 / 60.0);
+    assert_eq!((rt.state.core.unread(ada_dm), rt.state.notifier.sent().len()), (0, told));
+    assert_eq!(rt.state.core.unread(linus_dm), 0);
+}
+
+#[test]
+fn notifications_turn_off_and_stay_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let places = Places::new(dir.path().to_path_buf(), false);
+    assert!(places.notifications(), "on unless turned off");
+    let mut app = App::with(Box::new(Core::in_memory(Arc::new(|| {})).unwrap()), Some(places));
+    app.notifier = crate::app::Notifier::System;
+    let mut rt = runtime(app);
+    press(&mut rt, "rail-settings");
+    press(&mut rt, "notifications");
+    assert!(!rt.state.notifications_on());
+    assert!(!Places::new(dir.path().to_path_buf(), false).notifications(), "kept");
+    press(&mut rt, "notifications");
+    assert!(rt.state.notifications_on() && Places::new(dir.path().to_path_buf(), false).notifications());
+}
+
+#[test]
+fn files_are_attached_shown_and_sent() {
+    let dir = tempfile::tempdir().unwrap();
+    let shot = dir.path().join("login.png");
+    std::fs::write(&shot, b"png").unwrap();
+    let mut rt = preview(scenes::chat);
+    let Some(channel) = rt.state.selected else { panic!("no channel open") };
+    assert_on_screen(&rt, &["attach"]);
+
+    set(&mut rt, |app| app.attach_files(&[shot.clone(), dir.path().to_path_buf()]));
+    assert_eq!(rt.state.error.as_deref().map(|e| e.contains("is a folder")), Some(true));
+    let id = rt.state.attaching[0].id;
+    assert_on_screen(&rt, &[&format!("attaching-{}", id.0), "send"]);
+
+    // Taken off, put back, then sent alone.
+    press(&mut rt, &format!("attaching-remove-{}", id.0));
+    assert!(rt.state.attaching.is_empty());
+    set(&mut rt, |app| app.attach_files(std::slice::from_ref(&shot)));
+    press(&mut rt, "send");
+    assert!(rt.state.attaching.is_empty(), "the composer clears");
+    let last = rt.state.core.messages(channel).iter().rev().find(|m| m.author.agent().is_none()).cloned();
+    let Some(last) = last else { panic!("nothing sent") };
+    assert_eq!(last.body.attachments().iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["login.png"]);
+    assert_on_screen(&rt, &[&format!("attachment-{}-0", last.id.0)]);
+}
+
+fn key(rt: &mut Runtime<App>, key: rune::Key, cmd: bool) {
+    rt.key(rune::KeyEvent { key, mods: rune::Mods { cmd, ..rune::Mods::default() } });
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+}
+
+#[test]
+fn the_palette_goes_to_chats_and_finds_what_was_said() {
+    let mut rt = preview(scenes::team);
+    key(&mut rt, rune::Key::Command('k'), true);
+    assert_on_screen(&rt, &["palette", "palette-input", "palette-item-0"]);
+    let titles = |app: &App| app.palette_items().into_iter().map(|i| i.title).collect::<Vec<_>>();
+    assert!(titles(&rt.state).contains(&"Settings".to_string()), "{:?}", titles(&rt.state));
+
+    // Names first; the arrows choose and Return goes.
+    key(&mut rt, rune::Key::Text("lin".into()), false);
+    assert_eq!(titles(&rt.state).first().map(String::as_str), Some("Linus"), "{:?}", titles(&rt.state));
+    key(&mut rt, rune::Key::Down, false);
+    key(&mut rt, rune::Key::Up, false);
+    key(&mut rt, rune::Key::Enter, false);
+    assert!(rt.state.palette.is_none());
+    assert_eq!(rt.state.selected_channel().map(|c| c.name()), Some("Linus"));
+
+    // What was said: the message in its channel, marked.
+    key(&mut rt, rune::Key::Command('k'), true);
+    set(&mut rt, |app| {
+        if let Some(palette) = &mut app.palette {
+            palette.query = TextEdit::new("sign-in test");
+        }
+        app.palette_edited();
+    });
+    let items = rt.state.palette_items();
+    let hit = items.iter().position(|i| matches!(i.target, crate::app::Target::Message(_)));
+    let Some(hit) = hit else { panic!("no message found: {items:?}") };
+    assert!(items[hit].title.contains("sign-in test"), "{:?}", items[hit]);
+    press(&mut rt, &format!("palette-item-{hit}"));
+    assert_eq!(rt.state.selected_channel().map(|c| c.name()), Some("launch"));
+    let marked = rt.state.highlight.unwrap_or_else(|| panic!("nothing marked"));
+    assert_on_screen(&rt, &[&format!("message-{}", marked.0)]);
+
+    key(&mut rt, rune::Key::Command('k'), true);
+    key(&mut rt, rune::Key::Escape, false);
+    assert!(rt.state.palette.is_none(), "Escape closes it");
+}
+
 /// Poll and draw frames until `done`, as the window does when an agent wakes it.
 fn pump(rt: &mut Runtime<App>, limit: Duration, done: impl Fn(&App) -> bool) {
     let start = Instant::now();
@@ -486,7 +617,7 @@ fn a_message_streams_a_reply_and_the_conversation_survives_a_restart() {
     let reopened = runtime(open(&db));
     assert_eq!(reopened.state.selected, Some(channel), "the first channel opens on start");
     let first = reopened.state.core.messages(channel).first().map(|m| m.body.clone());
-    assert_eq!(first, Some(MessageBody::User { text: prompt.into() }));
+    assert_eq!(first, Some(MessageBody::user(prompt)));
     assert!(reply(&reopened.state).is_some_and(|r| r.contains(expected)));
     assert_on_screen(&reopened, &["message-1", "message-2"]);
 }
@@ -630,7 +761,7 @@ fn branches_are_reviewed_merged_and_discarded_from_the_window() {
     let linus = isolated(&mut app, "Linus", &repo);
     for (agent, text) in [(ada, "write app.txt from Ada"), (linus, "write app.txt from Linus")] {
         let channel = app.core.direct_channel(agent).unwrap();
-        app.core.execute(Command::Send { channel, text: text.into() }).unwrap();
+        app.core.execute(Command::send(channel, text)).unwrap();
     }
     app.open_agent(ada);
     let mut rt = runtime(app);
@@ -671,6 +802,6 @@ fn branches_are_reviewed_merged_and_discarded_from_the_window() {
         .core
         .messages(channel)
         .iter()
-        .any(|m| matches!(&m.body, MessageBody::User { text } if text.contains("git rebase main")));
+        .any(|m| matches!(&m.body, MessageBody::User { text, .. } if text.contains("git rebase main")));
     assert!(asked);
 }

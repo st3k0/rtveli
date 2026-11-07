@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{AgentId, ChannelId, PersonRef, RunId, Timestamp};
+use crate::{AgentId, ChannelId, PersonId, PersonRef, RunId, Timestamp};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -14,6 +14,30 @@ pub struct Message {
     pub author: Author,
     pub at: Timestamp,
     pub body: MessageBody,
+}
+
+impl Message {
+    /// Whether it is news for `reader` (`None`: the person at this computer), the kind that
+    /// makes a channel unread and is worth a notification: what an agent or someone else said, an
+    /// error, a handoff, a workflow's request or question. Tool steps, thoughts, notes and
+    /// checkpoints aren't, and neither is what the reader wrote.
+    pub fn is_news_for(&self, reader: Option<PersonId>) -> bool {
+        let theirs = match (&self.author, reader) {
+            (Author::User, None) => true,
+            (Author::Person(person), Some(me)) => person.id == me,
+            _ => false,
+        };
+        !theirs
+            && matches!(
+                self.body,
+                MessageBody::User { .. }
+                    | MessageBody::Agent { .. }
+                    | MessageBody::Error { .. }
+                    | MessageBody::Handoff { .. }
+                    | MessageBody::WorkflowStep { .. }
+                    | MessageBody::Approval { .. }
+            )
+    }
 }
 
 /// Who an entry is from. An agent's name is kept with it, so the history still reads well after
@@ -63,8 +87,12 @@ pub struct AgentRef {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum MessageBody {
-    /// Something the user wrote.
-    User { text: String },
+    /// Something the user wrote, with the files they attached.
+    User {
+        text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<Attachment>,
+    },
     /// An agent's visible reply.
     Agent { text: String },
     /// An agent's reasoning, when the provider shares it.
@@ -92,6 +120,19 @@ pub enum MessageBody {
 }
 
 impl MessageBody {
+    /// What a person wrote, with nothing attached.
+    pub fn user(text: impl Into<String>) -> MessageBody {
+        MessageBody::User { text: text.into(), attachments: Vec::new() }
+    }
+
+    /// The files attached to it.
+    pub fn attachments(&self) -> &[Attachment] {
+        match self {
+            MessageBody::User { attachments, .. } => attachments,
+            _ => &[],
+        }
+    }
+
     /// A stable name for storage and logs.
     pub fn kind(&self) -> &'static str {
         match self {
@@ -111,7 +152,7 @@ impl MessageBody {
     /// The text of a text entry (a handoff's task); `None` for a tool call.
     pub fn text(&self) -> Option<&str> {
         match self {
-            MessageBody::User { text }
+            MessageBody::User { text, .. }
             | MessageBody::Agent { text }
             | MessageBody::Thought { text }
             | MessageBody::Notice { text }
@@ -244,7 +285,7 @@ mod tests {
     #[test]
     fn bodies_round_trip_through_json() {
         let bodies = [
-            MessageBody::User { text: "hi".into() },
+            MessageBody::user("hi"),
             MessageBody::Tool(ToolCall {
                 call_id: "t1".into(),
                 title: "Edit main.rs".into(),
@@ -271,5 +312,72 @@ mod tests {
         assert_eq!(ToolStatus::from_acp("in_progress"), ToolStatus::InProgress);
         assert_eq!(ToolStatus::from_acp("whatever"), ToolStatus::Pending);
         assert!(ToolStatus::Failed.is_finished());
+    }
+}
+
+/// A file attached to a message. Rtveli keeps a copy of its own at `path` (on the machine that
+/// runs the agents), which agents read; clients refer to it by `id`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Attachment {
+    pub id: AttachmentId,
+    pub name: String,
+    /// In bytes.
+    pub size: u64,
+    pub path: std::path::PathBuf,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct AttachmentId(pub i64);
+
+impl Attachment {
+    /// The largest file Rtveli takes, in bytes.
+    pub const MAX_SIZE: u64 = 25 * 1024 * 1024;
+
+    /// Whether it's a picture, by its name.
+    pub fn is_image(&self) -> bool {
+        let lower = self.name.to_lowercase();
+        [".png", ".jpg", ".jpeg", ".gif", ".webp"].iter().any(|ext| lower.ends_with(ext))
+    }
+
+    /// "240 KB", "3.1 MB".
+    pub fn size_label(&self) -> String {
+        match self.size {
+            s if s < 1024 => format!("{s} B"),
+            s if s < 1024 * 1024 => format!("{} KB", s.div_ceil(1024)),
+            s => format!("{:.1} MB", s as f64 / (1024.0 * 1024.0)),
+        }
+    }
+}
+
+/// A message that matched a search, with the words around the match. The matched words are
+/// between [`SearchHit::MARK`] and [`SearchHit::END`] in `snippet`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchHit {
+    pub channel: ChannelId,
+    pub message: MessageId,
+    pub author: Author,
+    pub at: Timestamp,
+    pub snippet: String,
+}
+
+impl SearchHit {
+    pub const MARK: char = '\u{2}';
+    pub const END: char = '\u{3}';
+
+    /// The snippet as runs of text, each saying whether it matched.
+    pub fn runs(&self) -> Vec<(&str, bool)> {
+        let mut runs = Vec::new();
+        for (i, part) in self.snippet.split(Self::MARK).enumerate() {
+            match part.split_once(Self::END) {
+                Some((matched, rest)) if i > 0 => {
+                    runs.push((matched, true));
+                    runs.push((rest, false));
+                }
+                _ => runs.push((part, false)),
+            }
+        }
+        runs.retain(|(text, _)| !text.is_empty());
+        runs
     }
 }

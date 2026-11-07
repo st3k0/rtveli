@@ -153,6 +153,45 @@ const MIGRATIONS: &[&str] = &[
         created_at  INTEGER NOT NULL
     ) STRICT;
     "#,
+    // 9: how far each reader has read each channel; reader 0 is the person at this computer,
+    // others are people. What's there now counts as read.
+    r#"
+    CREATE TABLE reads (
+        reader      INTEGER NOT NULL,
+        channel_id  INTEGER NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+        message_id  INTEGER NOT NULL,
+        PRIMARY KEY (reader, channel_id)
+    ) STRICT, WITHOUT ROWID;
+    INSERT INTO reads SELECT 0, channel_id, MAX(id) FROM messages GROUP BY channel_id;
+    INSERT INTO reads SELECT p.id, m.channel_id, MAX(m.id) FROM people p, messages m GROUP BY p.id, m.channel_id;
+    "#,
+    // 10: full-text search over what people and agents said, kept in step with `messages`.
+    r#"
+    CREATE VIRTUAL TABLE message_search USING fts5(text, tokenize = 'unicode61 remove_diacritics 2');
+    CREATE TRIGGER message_search_insert AFTER INSERT ON messages WHEN new.kind IN ('user', 'agent', 'error', 'handoff', 'workflow_step', 'approval') BEGIN
+        INSERT INTO message_search (rowid, text) VALUES (new.id, coalesce(json_extract(new.body, '$.text'), json_extract(new.body, '$.task'), ''));
+    END;
+    CREATE TRIGGER message_search_update AFTER UPDATE OF body ON messages BEGIN
+        DELETE FROM message_search WHERE rowid = old.id;
+        INSERT INTO message_search (rowid, text)
+            SELECT new.id, coalesce(json_extract(new.body, '$.text'), json_extract(new.body, '$.task'), '') WHERE new.kind IN ('user', 'agent', 'error', 'handoff', 'workflow_step', 'approval');
+    END;
+    CREATE TRIGGER message_search_delete AFTER DELETE ON messages BEGIN
+        DELETE FROM message_search WHERE rowid = old.id;
+    END;
+    INSERT INTO message_search (rowid, text)
+        SELECT id, coalesce(json_extract(messages.body, '$.text'), json_extract(messages.body, '$.task'), '') FROM messages WHERE kind IN ('user', 'agent', 'error', 'handoff', 'workflow_step', 'approval');
+    "#,
+    // 11: files people attached to messages; Rtveli keeps a copy of each at `path`.
+    r#"
+    CREATE TABLE attachments (
+        id          INTEGER PRIMARY KEY,
+        name        TEXT    NOT NULL,
+        size        INTEGER NOT NULL,
+        path        TEXT    NOT NULL,
+        created_at  INTEGER NOT NULL
+    ) STRICT;
+    "#,
 ];
 
 /// The schema version this build writes.

@@ -4,13 +4,14 @@
 use rtveli_core::Place;
 use rtveli_core::model::ProviderKind;
 use rune::{El, col, row, text};
-use rune_kit::{Button, ButtonVariant, Kit, Spinner, TextInput};
+use rune_kit::{Button, ButtonVariant, Kit, Spinner, Switch, TextInput};
 
 use super::{avatar, form, logos, rules, sidebar, tidy_path, tone};
 use crate::app::{App, hint, short_label};
 
 pub fn view(app: &App, k: &Kit) -> El {
-    let fields = vec![workspace(app, k), providers(app, k), permission_rules(app, k), about(app, k)];
+    let fields =
+        vec![workspace(app, k), providers(app, k), permission_rules(app, k), notifications(app, k), about(app, k)];
     form::page("settings", "Settings", fields, k)
 }
 
@@ -169,6 +170,22 @@ fn permission_rules(app: &App, k: &Kit) -> El {
         }
     }
     section("Permission rules", body, k)
+}
+
+/// Whether to be told, while the window is in the background, when an agent needs you or says
+/// something.
+fn notifications(app: &App, k: &Kit) -> El {
+    let on = app.notifications_on();
+    let switch = Switch::new(on)
+        .label("Notify me")
+        .description(
+            "While Rtveli is in the background: when an agent asks before doing something, a workflow waits \
+             for your approval, or an agent replies or fails.",
+        )
+        .on_toggle(move |s: &mut App| s.set_notifications(!on))
+        .build(k)
+        .key("notifications");
+    section("Notifications", card(k).child(switch), k)
 }
 
 /// Rtveli's version, and where it keeps this computer's workspace.

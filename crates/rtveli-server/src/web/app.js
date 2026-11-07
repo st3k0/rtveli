@@ -4,7 +4,9 @@
 "use strict";
 
 const TOKEN_KEY = "rtveli.token";
-const state = { token: null, data: null, channel: null, view: null, socket: null, timer: null, refreshing: false, again: false, section: "chats", page: null, changes: null };
+const state = { token: null, data: null, channel: null, view: null, socket: null, timer: null, refreshing: false, again: false, section: "chats", page: null, changes: null, highlight: null, reveal: null, attaching: [],
+  // The last place each channel was marked read; what the reader has been told about.
+  marked: {}, watch: { primed: false, asked: new Set(), approvals: new Set(), unread: new Map(), pending: new Set() } };
 const $ = (id) => document.getElementById(id);
 
 // Small DOM helper: el("div", { class: "x", onclick }, child, "text", …)
@@ -140,6 +142,8 @@ async function refresh() {
     if (state.offline) showError(null);
     state.offline = false;
     render();
+    watch(state.data);
+    markRead();
   } catch (e) {
     if (!state.token) return;
     if (!(e instanceof Offline)) console.error(e);
@@ -297,6 +301,8 @@ const short = (at) => (sameDay(at, Date.now()) ? clock(at) : dayLabel(at));
 
 function render() {
   const data = state.data;
+  const unread = data.channels.reduce((sum, c) => sum + (c.unread || 0), 0);
+  document.title = unread ? `(${unread}) Rtveli` : "Rtveli";
   for (const node of document.querySelectorAll(".owner-only")) node.hidden = !isOwner();
   $("stop-all").hidden = !isOwner() || !data.busy;
   $("rail-workspace").title = `${data.me.name} on ${location.host}`;
@@ -332,7 +338,11 @@ function renderRail(data) {
   for (const section of Object.keys(SECTION_TITLES)) {
     const button = $(`rail-${section}`);
     const dot = attention(data, section);
-    button.replaceChildren(...[svg(24, RAIL_ICONS[section], 22, "currentColor"), dot ? el("span", { class: `rail-dot dot ${dot}` }) : null].filter(Boolean));
+    const unread = section === "chats" ? data.channels.reduce((sum, c) => sum + (c.unread || 0), 0) : 0;
+    // Something to answer comes first; then what you haven't read; then work under way.
+    const mark = dot === "warn" || (dot && !unread) ? el("span", { class: `rail-dot dot ${dot}` })
+      : unread ? count(unread, "rail-count") : null;
+    button.replaceChildren(...[svg(24, RAIL_ICONS[section], 22, "currentColor"), mark].filter(Boolean));
     button.setAttribute("aria-current", String(state.page !== "settings" && state.section === section));
   }
   $("rail-settings").replaceChildren(svg(24, RAIL_ICONS.settings, 22, "currentColor"));
@@ -368,13 +378,17 @@ function previewLine(preview) {
   return who ? `${who}: ${preview.text}` : preview.text;
 }
 
-function rowButton(current, onclick, face, name, tag, when, line, marker) {
-  return el("li", {}, el("button", { class: "row", onclick, "aria-current": String(current) },
+// How many news messages you haven't read, as a pill: "3", or "99+".
+const count = (n, cls = "count") => el("span", { class: cls }, n > 99 ? "99+" : String(n));
+
+function rowButton(current, onclick, face, name, tag, when, line, marker, unread = 0) {
+  return el("li", {}, el("button", { class: `row${unread ? " unread" : ""}`, onclick, "aria-current": String(current) },
     face,
     el("div", { class: "lines" },
       el("div", { class: "top" }, el("span", { class: "name" }, name), tag ? el("span", { class: "tag" }, tag) : null,
         when ? el("span", { class: "when" }, when) : null),
-      el("div", { class: "line" }, el("span", {}, line), marker ? el("span", { class: `dot ${marker}` }) : null))));
+      el("div", { class: "line" }, el("span", {}, line), marker ? el("span", { class: `dot ${marker}` }) : null,
+        unread ? count(unread) : null))));
 }
 
 function renderSidebar(data) {
@@ -410,7 +424,7 @@ function channelRow(c) {
     : el("span", { class: "cluster" }, agentFace(members[0], 22), agentFace(members[1], 22));
   const marker = c.asking ? "warn" : busyIn(c).length ? "info" : null;
   return rowButton(!state.page && state.channel === c.id, () => openChannel(c.id), face, `# ${c.name}`, null,
-    c.preview ? short(c.preview.at) : null, previewLine(c.preview) || c.topic || "", marker);
+    c.preview ? short(c.preview.at) : null, previewLine(c.preview) || c.topic || "", marker, c.unread);
 }
 
 const providerTag = (kind) => (kind ? [logo(kind, 11), PROVIDER_LABELS[kind]] : null);
@@ -418,7 +432,8 @@ const providerTag = (kind) => (kind ? [logo(kind, 11), PROVIDER_LABELS[kind]] : 
 function agentRow(a) {
   const direct = channelOf(a.direct_channel);
   return rowButton(!state.page && state.channel === a.direct_channel, () => openChannel(a.direct_channel), agentFace(a.id, 32, a.status), a.name, providerTag(a.provider?.kind),
-    direct?.preview ? short(direct.preview.at) : null, previewLine(direct?.preview) || a.role || "No messages yet", busy(a.status) ? "info" : null);
+    direct?.preview ? short(direct.preview.at) : null, previewLine(direct?.preview) || a.role || "No messages yet", busy(a.status) ? "info" : null,
+    direct?.unread);
 }
 
 // An agent in the Agents list: what it runs on and how hard it thinks.
@@ -549,8 +564,92 @@ function renderSettings(data) {
     section("People", card(...people, isOwner() ? el("div", { class: "settings-row" }, el("button", { onclick: invite }, "Invite a teammate")) : null)),
     section("Providers", card(...providers)),
     section("Permission rules", card(...rules(data))),
+    section("Notifications", card(notificationsRow())),
     section("About", card(el("div", { class: "note" }, "Rtveli, served by rtveli-server."))),
   );
+}
+
+// Reading and being told. The open channel is read while this tab is in front; while it isn't,
+// the browser notifies (when allowed) of agents' questions, approvals, and news once a turn is over.
+function looking() {
+  return document.visibilityState === "visible" && document.hasFocus();
+}
+
+function markRead() {
+  const channel = channelOf(state.channel);
+  const last = state.view?.channel === state.channel ? state.view.messages.at(-1)?.id : null;
+  if (!looking() || state.page || !channel?.unread || last == null || (state.marked[channel.id] ?? -1) >= last) return;
+  state.marked[channel.id] = last;
+  api("/api/command", { method: "POST", body: JSON.stringify({ command: "mark_read", channel: channel.id, message: last }) })
+    .catch((e) => console.warn("could not mark read", e));
+}
+window.addEventListener("focus", markRead);
+document.addEventListener("visibilitychange", markRead);
+
+const NOTIFY_KEY = "rtveli-notify";
+const canNotify = () => "Notification" in window;
+const notifying = () => canNotify() && Notification.permission === "granted" && localStorage.getItem(NOTIFY_KEY) === "on";
+
+function watch(data) {
+  const w = state.watch;
+  const alerts = [];
+  const asked = new Set();
+  for (const c of data.channels) {
+    const place = c.kind === "group" ? ` in #${c.name}` : "";
+    for (const p of c.permissions) {
+      const key = `${c.id}:${p.agent}:${p.request.title}`;
+      if (!w.asked.has(key)) alerts.push({ channel: c.id, title: `${agentName(p.agent)} asks to`, body: p.request.title });
+      asked.add(key);
+    }
+    const unread = c.unread || 0;
+    if (unread > (w.unread.get(c.id) ?? 0)) w.pending.add(c.id);
+    else if (!unread) w.pending.delete(c.id);
+    w.unread.set(c.id, unread);
+    // Told once the turn is over, not each time an agent pauses.
+    if (w.pending.has(c.id) && !busyIn(c).length) {
+      w.pending.delete(c.id);
+      const a = c.preview?.author;
+      const who = a?.kind === "agent" || a?.kind === "person" ? a.name : "Rtveli";
+      alerts.push({ channel: c.id, title: `${who}${place}${unread > 1 ? ` · ${unread} new` : ""}`, body: c.preview?.text || "" });
+    }
+  }
+  const approvals = new Set();
+  for (const wf of data.workflows) {
+    if (wf.run?.status !== "awaiting_approval") continue;
+    if (!w.approvals.has(wf.run.id)) {
+      const channel = channelOf(wf.channel);
+      alerts.push({ channel: wf.channel, title: `${wf.name} needs your approval`, body: `Approve or reject it${channel ? ` in #${channel.name}` : ""}.` });
+    }
+    approvals.add(wf.run.id);
+  }
+  w.asked = asked;
+  w.approvals = approvals;
+  // The first state only notes what's there.
+  if (!w.primed) {
+    w.primed = true;
+    w.pending.clear();
+    return;
+  }
+  if (looking() || !notifying()) return;
+  for (const alert of alerts) {
+    const shown = new Notification(alert.title, { body: alert.body, tag: `rtveli-${alert.channel}` });
+    shown.onclick = () => { window.focus(); openChannel(alert.channel); shown.close(); };
+  }
+}
+
+function notificationsRow() {
+  const note = !canNotify() ? "This browser can't show notifications."
+    : Notification.permission === "denied" ? "Notifications are blocked for this site; allow them in the browser's site settings."
+    : notifying() ? "On: you're told when an agent asks, a workflow waits for approval, or an agent replies or fails, while this tab is in the background."
+    : "Off. Turn them on to be told when an agent needs you while this tab is in the background.";
+  const toggle = async () => {
+    if (notifying()) localStorage.setItem(NOTIFY_KEY, "off");
+    else if ((await Notification.requestPermission()) === "granted") localStorage.setItem(NOTIFY_KEY, "on");
+    render();
+  };
+  const button = canNotify() && Notification.permission !== "denied"
+    ? el("button", { id: "notify-toggle", onclick: toggle }, notifying() ? "Turn off" : "Turn on") : null;
+  return el("div", { class: "settings-row" }, el("div", { class: "grow note" }, note), button);
 }
 
 // Standing answers to agents' questions; owners add rules for every agent and remove any.
@@ -582,6 +681,11 @@ $("search").addEventListener("input", () => state.data && renderSidebar(state.da
 
 function openChannel(id) {
   if (!id) return;
+  if (id !== state.channel) {
+    state.highlight = null;
+    state.attaching = [];
+    drawAttaching();
+  }
   state.channel = id;
   state.page = null;
   $("hint").hidden = true;
@@ -620,6 +724,14 @@ function renderChannel(data, view) {
   nodes.push(...working(channel));
   $("messages").replaceChildren(...nodes);
   if (atBottom) scroller.scrollTop = scroller.scrollHeight;
+  // A search went to a message: show it once it's here.
+  if (state.reveal) {
+    const found = document.getElementById(`message-${state.reveal}`);
+    if (found) {
+      found.scrollIntoView({ block: "center" });
+      state.reveal = null;
+    }
+  }
 
   $("asks").replaceChildren(...channel.permissions.map((p) => el("div", { class: "ask" },
     agentFace(p.agent, 28),
@@ -669,24 +781,32 @@ function blocks(messages) {
 function block(b, channel) {
   switch (b.type) {
     case "day": return el("div", { class: "day" }, b.label);
-    case "mine": return el("div", { class: "mine" }, el("div", { class: "bubble" }, b.m.body.text), el("span", { class: "time" }, clock(b.m.at)));
-    case "event": return event(b.m);
+    case "mine": return tag(el("div", { class: "mine" }, b.m.body.text ? el("div", { class: "bubble" }, b.m.body.text) : null,
+      files(b.m.body.attachments), el("span", { class: "time" }, clock(b.m.at))), b.m);
+    case "event": return tag(event(b.m), b.m);
     default: {
       const a = b.author;
       const face = a.kind === "agent" ? agentFace(a.id, 32) : a.kind === "person" ? avatar("person", a.id, a.name, 32) : avatar("person", 0, "?", 32);
       const name = a.kind === "agent" || a.kind === "person" ? a.name : "Someone at the server";
       return el("div", { class: "turn" }, face, el("div", { class: "turn-body" },
         el("div", { class: "turn-head" }, el("span", { class: "who" }, name), el("span", { class: "time" }, clock(b.at))),
-        b.items.map((item) => (item.steps ? steps(item.steps) : entry(item.m, channel)))));
+        b.items.map((item) => (item.steps ? steps(item.steps) : tag(entry(item.m, channel), item.m)))));
     }
   }
+}
+
+// A message's element, findable by its id, and marked when a search went to it.
+function tag(node, m) {
+  node.id = `message-${m.id}`;
+  if (state.highlight === m.id) node.classList.add("marked");
+  return node;
 }
 
 function entry(m, channel) {
   const body = m.body;
   switch (body.type) {
     case "agent": return markdown(body.text, channel.streaming.includes(m.id));
-    case "user": return el("div", { class: "bubble", style: "align-self:flex-start" }, body.text);
+    case "user": return el("div", { class: "theirs" }, body.text ? el("div", { class: "bubble", style: "align-self:flex-start" }, body.text) : null, files(body.attachments));
     case "thought": return el("div", { class: "thought" }, body.text);
     case "error": return el("div", { class: "oops" }, body.text);
     case "checkpoint": return checkpoint(m);
@@ -888,13 +1008,17 @@ $("composer").addEventListener("submit", async (event) => {
   event.preventDefault();
   const text = $("text").value.trim();
   const channel = state.channel;
-  if (!text || !channel) return;
+  const attached = state.attaching;
+  if ((!text && !attached.length) || !channel) return;
   $("text").value = "";
+  state.attaching = [];
+  drawAttaching();
   $("hint").hidden = true;
   resize();
-  const outcome = await run({ command: "send", channel, text });
+  const outcome = await run({ command: "send", channel, text, attachments: attached.map((a) => a.id) });
   if (!outcome) {
     if (!$("text").value.trim() && state.channel === channel) { $("text").value = text; resize(); }
+    if (!state.attaching.length && state.channel === channel) { state.attaching = attached; drawAttaching(); }
     return;
   }
   const group = channelOf(channel)?.kind === "group";
@@ -903,6 +1027,217 @@ $("composer").addEventListener("submit", async (event) => {
     $("hint").hidden = false;
   }
 });
+// Attachments: chosen with the paper clip, dropped on the chat or pasted; uploaded at once and
+// sent with the message. Pictures show as pictures; other files download when pressed.
+async function attachFiles(list) {
+  for (const file of list) {
+    try {
+      const response = await fetch(`/api/attachments?name=${encodeURIComponent(file.name || "pasted.png")}`, {
+        method: "POST", headers: { "Authorization": `Bearer ${state.token}`, "Content-Type": "application/octet-stream" }, body: file,
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
+      state.attaching.push(body);
+      showError(null);
+    } catch (e) {
+      showError(e.message);
+    }
+  }
+  drawAttaching();
+}
+
+function drawAttaching() {
+  $("attaching").replaceChildren(...state.attaching.map((a) => chip(a, () => {
+    state.attaching = state.attaching.filter((x) => x.id !== a.id);
+    drawAttaching();
+  })));
+}
+
+const isImage = (a) => /\.(png|jpe?g|gif|webp)$/i.test(a.name);
+const sizeLabel = (n) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.ceil(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`);
+// Attachments are fetched with the sign-in header, once each.
+const blobs = new Map();
+function blobUrl(a) {
+  if (!blobs.has(a.id)) {
+    blobs.set(a.id, fetch(`/api/attachments/${a.id}`, { headers: { "Authorization": `Bearer ${state.token}` } })
+      .then((r) => (r.ok ? r.blob() : Promise.reject(new Error(`HTTP ${r.status}`)))).then((b) => URL.createObjectURL(b)));
+  }
+  return blobs.get(a.id);
+}
+
+function chip(a, remove) {
+  return el("span", { class: "chip", title: a.name },
+    el("span", { class: "chip-name" }, a.name), el("span", { class: "chip-size" }, sizeLabel(a.size)),
+    remove ? el("button", { type: "button", class: "chip-remove", "aria-label": `Remove ${a.name}`, onclick: remove }, "×") : null);
+}
+
+// A message's files: pictures as pictures, the rest as chips that download.
+function files(attachments) {
+  if (!attachments?.length) return null;
+  return el("div", { class: "files" }, attachments.map((a) => {
+    if (isImage(a)) {
+      const img = el("img", { class: "picture", alt: a.name, title: a.name });
+      blobUrl(a).then((url) => { img.src = url; }).catch(() => img.replaceWith(chip(a)));
+      return img;
+    }
+    const node = chip(a);
+    node.classList.add("download");
+    node.onclick = () => blobUrl(a).then((url) => el("a", { href: url, download: a.name }).click()).catch((e) => showError(e.message));
+    return node;
+  }));
+}
+
+$("attach").addEventListener("click", () => $("attach-input").click());
+$("attach-input").addEventListener("change", (event) => { attachFiles([...event.target.files]); event.target.value = ""; });
+$("text").addEventListener("paste", (event) => {
+  const pasted = [...(event.clipboardData?.files || [])];
+  if (pasted.length) { event.preventDefault(); attachFiles(pasted); }
+});
+for (const id of ["scroller", "chat-foot"]) {
+  $(id).addEventListener("dragover", (event) => { if (event.dataTransfer?.types.includes("Files")) event.preventDefault(); });
+  $(id).addEventListener("drop", (event) => {
+    if (!event.dataTransfer?.files.length) return;
+    event.preventDefault();
+    attachFiles([...event.dataTransfer.files]);
+  });
+}
+
+// The palette (Cmd/Ctrl+K): go to a chat, agent or workflow by name, start something, or find
+// what was said. The arrows choose, Return goes, Escape closes.
+const palette = { open: false, query: "", chosen: 0, hits: [], error: null, timer: null, node: null };
+
+function togglePalette() {
+  if (palette.open) return closePalette();
+  palette.open = true;
+  palette.query = "";
+  palette.chosen = 0;
+  palette.hits = [];
+  palette.error = null;
+  const input = el("input", { id: "palette-input", placeholder: "Go to a chat, agent or workflow, or search what was said", autocomplete: "off" });
+  input.addEventListener("input", () => {
+    palette.query = input.value;
+    palette.chosen = 0;
+    clearTimeout(palette.timer);
+    palette.timer = setTimeout(searchPalette, 150);
+    drawPalette();
+  });
+  input.addEventListener("keydown", (event) => {
+    const count = paletteItems().length;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      if (count) palette.chosen = (palette.chosen + (event.key === "ArrowDown" ? 1 : -1) + count) % count;
+      drawPalette();
+      $(`palette-item-${palette.chosen}`)?.scrollIntoView({ block: "nearest" });
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      paletteGo(palette.chosen);
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      closePalette();
+    }
+  });
+  palette.node = el("div", { id: "palette-layer", onclick: (event) => { if (event.target.id === "palette-layer") closePalette(); } },
+    el("div", { id: "palette", role: "dialog", "aria-label": "Go to or search" }, el("div", { class: "palette-field" }, input), el("ul", { id: "palette-items", role: "listbox" })));
+  document.body.append(palette.node);
+  drawPalette();
+  input.focus();
+}
+
+function closePalette() {
+  palette.open = false;
+  clearTimeout(palette.timer);
+  palette.node?.remove();
+  palette.node = null;
+}
+
+async function searchPalette() {
+  const query = palette.query.trim();
+  if (query.length < 2) {
+    palette.hits = [];
+    return drawPalette();
+  }
+  try {
+    const hits = await api(`/api/search?q=${encodeURIComponent(query)}`);
+    if (palette.query.trim() !== query) return; // a newer search is coming
+    palette.hits = hits;
+    palette.error = null;
+  } catch (e) {
+    palette.error = e.message;
+  }
+  drawPalette();
+}
+
+function paletteItems() {
+  const data = state.data;
+  const query = palette.query.trim().toLowerCase();
+  const named = (name) => !query || name.toLowerCase().includes(query);
+  const chats = data.channels.filter((c) => c.kind === "group" && named(c.name))
+    .map((c) => ({ at: c.preview?.at ?? -1, title: `# ${c.name}`, detail: c.topic || "Channel", go: () => openChannel(c.id), face: el("span", { class: "tile" }, "#") }))
+    .concat(data.agents.filter((a) => named(a.name)).map((a) => ({
+      at: channelOf(a.direct_channel)?.preview?.at ?? -1, title: a.name, detail: `Agent · ${a.runs_on}`, go: () => openChannel(a.direct_channel), face: agentFace(a.id, 24),
+    })));
+  chats.sort((x, y) => y.at - x.at);
+  let items = chats;
+  if (query) items = items.concat(data.workflows.filter((w) => named(w.name)).map((w) => ({ title: w.name, detail: "Workflow", go: () => openChannel(w.channel), face: el("span", { class: "tile" }, "✦") })));
+  items = items.slice(0, query ? 8 : 6);
+  const owner = isOwner();
+  const actions = [
+    ["New agent", owner, () => $("new-agent").click()],
+    ["New channel", owner, () => $("new-channel").click()],
+    ["Settings", true, openSettings],
+  ];
+  items = items.concat(actions.filter(([title, allowed]) => allowed && named(title))
+    .map(([title, , go]) => ({ title, detail: "Action", go, face: el("span", { class: "tile" }, "›") })));
+  return items.concat(palette.hits.map((hit) => {
+    const channel = channelOf(hit.channel);
+    const a = hit.author;
+    const who = a.kind === "agent" || a.kind === "person" ? (a.kind === "person" && a.id === data.me.id ? "You" : a.name) : a.kind === "user" ? "Someone" : "Rtveli";
+    return {
+      snippet: hit.snippet,
+      title: hit.snippet.replace(/[\u0002\u0003]/g, ""),
+      detail: `${who}${channel?.kind === "group" ? ` in #${channel.name}` : ""} · ${short(hit.at)}`,
+      face: a.kind === "agent" ? agentFace(a.id, 24) : el("span", { class: "tile" }, "“"),
+      go: () => { openChannel(hit.channel); state.highlight = hit.message; state.reveal = hit.message; },
+    };
+  }));
+}
+
+// A snippet's text, the matched words in bold.
+function snippetNodes(snippet) {
+  return snippet.split("\u0002").flatMap((part, i) => {
+    const [matched, rest] = i > 0 && part.includes("\u0003") ? part.split("\u0003") : [null, part];
+    return [matched ? el("strong", {}, matched) : null, rest].filter((x) => x);
+  });
+}
+
+function drawPalette() {
+  const list = $("palette-items");
+  if (!list) return;
+  const items = paletteItems();
+  if (palette.chosen >= items.length) palette.chosen = 0;
+  $("palette-input").setAttribute("aria-activedescendant", `palette-item-${palette.chosen}`);
+  list.replaceChildren(...(items.length ? items.map((item, i) => el("li", {
+    id: `palette-item-${i}`, role: "option", "aria-selected": String(i === palette.chosen), onclick: () => paletteGo(i),
+  }, item.face, el("div", { class: "lines" },
+    el("div", { class: "title" }, ...(item.snippet ? snippetNodes(item.snippet) : [item.title])),
+    el("div", { class: "detail" }, item.detail))))
+    : [el("li", { class: "empty-note" }, palette.error || "Nothing matches.")]));
+}
+
+function paletteGo(i) {
+  const item = paletteItems()[i];
+  if (!item) return;
+  closePalette();
+  item.go();
+}
+
+document.addEventListener("keydown", (event) => {
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k" && state.data) {
+    event.preventDefault();
+    togglePalette();
+  }
+});
+
 $("text").addEventListener("keydown", (event) => {
   if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
     event.preventDefault();

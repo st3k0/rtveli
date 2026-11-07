@@ -11,6 +11,8 @@ use rtveli_remote::{Link, Remote};
 
 /// The file that holds the server's link, token included: readable by its owner only.
 const LINK_FILE: &str = "server-link";
+/// Present when the person turned notifications off.
+const NOTIFICATIONS_OFF_FILE: &str = "notifications-off";
 
 /// The argument that makes `rtveli` the team tools' MCP server.
 pub const MCP_FLAG: &str = "--mcp";
@@ -30,6 +32,23 @@ impl Places {
     /// The data folder.
     pub fn data(&self) -> &std::path::Path {
         &self.data
+    }
+
+    /// Whether the person wants notifications (on unless turned off).
+    pub fn notifications(&self) -> bool {
+        !self.data.join(NOTIFICATIONS_OFF_FILE).exists()
+    }
+
+    pub fn set_notifications(&self, on: bool) {
+        let path = self.data.join(NOTIFICATIONS_OFF_FILE);
+        let kept = if on {
+            fs::remove_file(&path).or_else(|e| if e.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(e) })
+        } else {
+            fs::create_dir_all(&self.data).and_then(|()| fs::write(&path, ""))
+        };
+        if let Err(e) = kept {
+            tracing::warn!("could not keep the notifications choice: {e}");
+        }
     }
 
     /// The server the window was connected to last, if any.
