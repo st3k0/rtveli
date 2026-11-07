@@ -1,11 +1,12 @@
-//! The demo workspace (`rtveli --demo`): its own data folder, seeded with scripted agents,
-//! channels and workflows, so everything can be tried without spending a plan. The agents are
-//! this program itself, run as `rtveli --demo-agent`.
+//! The demo workspace (`rtveli --demo`, `rtveli-server --demo`): its own data folder, seeded with
+//! scripted agents, channels and workflows, so everything can be tried without spending a plan.
+//! The agents are the program itself, run with [`AGENT_FLAG`].
 
 use std::path::Path;
 
-use rtveli_core::model::{AgentId, AgentSpec, ChannelSpec, Provider, Schedule, Step, Weekday, WorkflowSpec};
-use rtveli_core::{Command, Core, CoreError, Outcome};
+use rtveli_model::{AgentId, AgentSpec, ChannelSpec, Provider, Schedule, Step, Weekday, WorkflowSpec};
+
+use crate::{Command, Core, CoreError, Outcome};
 
 /// The argument that runs this binary as a scripted demo agent.
 pub const AGENT_FLAG: &str = "--demo-agent";
@@ -103,7 +104,7 @@ mod tests {
         use std::time::{Duration, Instant};
 
         use rtveli_agents::test_support::{demo_agent, rtveli_mcp};
-        use rtveli_core::model::{MessageBody, RunStatus};
+        use rtveli_model::{MessageBody, RunStatus};
 
         fn settle(core: &mut Core, until: impl Fn(&Core) -> bool) {
             let start = Instant::now();

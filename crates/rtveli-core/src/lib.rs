@@ -8,6 +8,7 @@
 mod command;
 mod conversation;
 mod core;
+pub mod demo;
 pub mod paths;
 pub mod prompt;
 mod schedule;

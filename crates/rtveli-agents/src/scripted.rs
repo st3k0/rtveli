@@ -36,7 +36,7 @@ pub fn run(input: impl BufRead, output: impl Write, options: &Options) -> io::Re
     let mut agent = Agent { out: output, delay: options.delay };
     let mut lines = input.lines();
     let cwd = std::env::current_dir()?;
-    let mut state = State { mcp_servers: Vec::new(), calls: 0, model: None, name: None, others: Vec::new() };
+    let mut state = State { mcp_servers: Vec::new(), calls: 0, model: None, name: None, others: Vec::new(), turns: 0 };
 
     while let Some(line) = lines.next() {
         let Ok(msg) = serde_json::from_str::<Value>(&line?) else { continue };
@@ -134,6 +134,8 @@ struct State {
     /// Its own name and its channel mates, learned from the first prompt of the session.
     name: Option<String>,
     others: Vec<String>,
+    /// Demo turns so far, to keep tool call ids unique within the session (as ACP requires).
+    turns: usize,
 }
 
 type Lines<'a> = dyn Iterator<Item = io::Result<String>> + 'a;
@@ -178,12 +180,8 @@ fn echo_turn<W: Write>(
 
 /// What a prompt asks for, without the preamble Rtveli puts around it.
 fn request_of(prompt: &str) -> &str {
-    const MARKERS: [&str; 4] = [
-        "The user wrote, mentioning you:\n",
-        "The user's new message:\n",
-        "handed you a task:\n",
-        "asks you to do this:\n",
-    ];
+    const MARKERS: [&str; 4] =
+        [" wrote, mentioning you:\n", "The user's new message:\n", "handed you a task:\n", "asks you to do this:\n"];
     let start = MARKERS.iter().filter_map(|m| prompt.rfind(m).map(|i| i + m.len())).max();
     let request = start.map_or(prompt, |i| &prompt[i..]);
     request.split("\n\nWhen you are done").next().unwrap_or(request).trim()
@@ -212,32 +210,35 @@ fn demo_turn<W: Write>(
     prompt: &str,
 ) -> io::Result<&'static str> {
     learn(state, prompt);
+    state.turns += 1;
+    let turn = state.turns;
+    let id = |base: &str| format!("{base}-{turn}");
     let request = request_of(prompt);
     let ask = request.to_lowercase();
     let has = |words: &[&str]| words.iter().any(|w| ask.contains(w));
     let resumed = prompt.contains("Rtveli moved you") && !prompt.contains("handed you a task:");
 
     if resumed {
-        agent.tool("r1", "Read the conversation so far", "read", "completed", json!([]))?;
+        agent.tool(&id("r1"), "Read the conversation so far", "read", "completed", json!([]))?;
         agent.type_out("Picking up where the conversation stopped: the work above is done up to the last step, so I'll carry on from there.")?;
         return Ok("end_turn");
     }
     // The opening verb decides between reviewing and fixing ("Review the expiry fix" is a review).
     let verb = ask.split_whitespace().find(|w| !w.starts_with('@') && *w != "please").unwrap_or_default();
     if matches!(verb.trim_matches(|c: char| !c.is_alphanumeric()), "review" | "check" | "look") {
-        agent.tool("v1", "Read src/session.rs", "read", "completed", json!([]))?;
-        agent.tool("v2", "Run `cargo test`", "execute", "completed", json!([]))?;
+        agent.tool(&id("v1"), "Read src/session.rs", "read", "completed", json!([]))?;
+        agent.tool(&id("v2"), "Run `cargo test`", "execute", "completed", json!([]))?;
         agent.type_out("**Approved.** `expired` now uses `>=`, so a token expiring this very second is rejected, and the tests pass.\n\nOne suggestion: add a test for the exact expiry second, so this can't come back.")?;
         return Ok("end_turn");
     }
     if has(&["fix", "bug", "failing", "test", "broken"]) {
-        agent.tool("f1", "Run `cargo test sign_in`", "execute", "failed", json!([]))?;
+        agent.tool(&id("f1"), "Run `cargo test sign_in`", "execute", "failed", json!([]))?;
         let path = cwd.join("src/session.rs").to_string_lossy().into_owned();
         let diff = json!([{ "type": "diff", "path": path,
             "oldText": "fn expired(&self, now: u64) -> bool {\n    now > self.expires_at\n}\n",
             "newText": "fn expired(&self, now: u64) -> bool {\n    now >= self.expires_at\n}\n" }]);
-        agent.tool("f2", "Edit src/session.rs", "edit", "completed", diff)?;
-        agent.tool("f3", "Run `cargo test sign_in`", "execute", "completed", json!([]))?;
+        agent.tool(&id("f2"), "Edit src/session.rs", "edit", "completed", diff)?;
+        agent.tool(&id("f3"), "Run `cargo test sign_in`", "execute", "completed", json!([]))?;
         agent.type_out("Fixed. The expiry check used `>` where it needed `>=`, so a token expiring at the exact second still counted as valid. `cargo test sign_in` passes now.")?;
         // Hand the review on when asked to, or to the reviewer it names.
         let reviewer = state.others.iter().find(|o| ask.contains(&o.to_lowercase())).cloned();
@@ -272,12 +273,12 @@ fn demo_turn<W: Write>(
             )
         };
         agent.type_out(intro)?;
-        return run_with_permission(agent, lines, "d1", title, done, declined);
+        return run_with_permission(agent, lines, &id("d1"), title, done, declined);
     }
     if has(&["report", "summary", "weekly"]) {
         let report = "# Weekly report\n\n- Sign-in no longer accepts expired tokens (Ada)\n- Checkout handles empty carts (Ada)\n\
                       - Docs: new setup guide (Grace)\n\nNext week: the payment retry flow.\n";
-        agent.tool("g1", "Run `git log --since=1.week --oneline`", "execute", "completed", json!([]))?;
+        agent.tool(&id("g1"), "Run `git log --since=1.week --oneline`", "execute", "completed", json!([]))?;
         let path = cwd.join("report.md").to_string_lossy().into_owned();
         agent.tool(
             "g2",
@@ -417,7 +418,7 @@ mod tests {
 
     #[test]
     fn the_name_and_channel_mates_come_from_the_first_prompt() {
-        let mut state = State { mcp_servers: vec![], calls: 0, model: None, name: None, others: vec![] };
+        let mut state = State { mcp_servers: vec![], calls: 0, model: None, name: None, others: vec![], turns: 0 };
         learn(
             &mut state,
             "You are Ada, an AI agent working with the user and other agents in the Rtveli app.\n\nYou are in the channel #launch.\nOther agents here:\n- Linus: You review changes. (Custom command)\n- Grace (Codex)\nYou have Rtveli tools…",

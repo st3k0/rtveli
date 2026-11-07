@@ -9,7 +9,6 @@
 //!   binary so the app is one program to ship.
 
 mod app;
-mod demo;
 mod scenes;
 mod ui;
 
@@ -17,7 +16,7 @@ use std::io::{self, BufReader};
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use rtveli_core::{Core, paths};
+use rtveli_core::{Core, demo, paths};
 use rune::{AppSpec, Tx};
 use tracing_subscriber::EnvFilter;
 
