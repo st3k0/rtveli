@@ -8,6 +8,7 @@
 </head>
 <body>
   <div id="signin" class="signin" hidden>
+    <div class="logo big">R</div>
     <h1>Rtveli</h1>
     <p>Open the invite link you were given, or paste it here.</p>
     <form id="signin-form">
@@ -20,12 +21,19 @@
   <div id="app" class="app" hidden>
     <nav class="sidebar" aria-label="Channels, workflows and agents">
       <header class="sidebar-head">
-        <span class="brand">Rtveli</span>
-        <span id="me" class="me"></span>
+        <div class="logo">R</div>
+        <div class="brand">
+          <div class="brand-name">Rtveli</div>
+          <div id="place" class="brand-place"></div>
+        </div>
+        <button id="stop-all" class="ghost owner-only" hidden>Stop all</button>
       </header>
+      <div class="search">
+        <input id="search" type="search" placeholder="Search" autocomplete="off" aria-label="Search channels and agents">
+      </div>
       <div class="sidebar-list">
         <section>
-          <h2>Channels <button id="new-channel" class="ghost owner-only" title="New channel" aria-label="New channel">+</button></h2>
+          <h2>Channels <button id="new-channel" class="ghost add owner-only" title="New channel" aria-label="New channel">+</button></h2>
           <ul id="channels"></ul>
         </section>
         <section>
@@ -33,32 +41,45 @@
           <ul id="workflows"></ul>
         </section>
         <section>
-          <h2>Agents <button id="new-agent" class="ghost owner-only" title="New agent" aria-label="New agent">+</button></h2>
+          <h2>Agents <button id="new-agent" class="ghost add owner-only" title="New agent" aria-label="New agent">+</button></h2>
           <ul id="agents"></ul>
         </section>
       </div>
       <footer class="sidebar-foot">
-        <button id="invite" class="owner-only">Invite a teammate</button>
-        <button id="stop-all" class="owner-only" hidden>Stop all</button>
+        <div id="me-avatar"></div>
+        <div class="me">
+          <div id="me" class="me-name"></div>
+          <div id="me-role" class="me-role"></div>
+        </div>
+        <button id="invite" class="ghost owner-only" title="Invite a teammate">Invite</button>
       </footer>
     </nav>
 
     <main class="main">
       <header class="chat-head">
-        <div>
+        <div id="head-face"></div>
+        <div class="titles">
           <div id="title" class="title"></div>
           <div id="subtitle" class="subtitle"></div>
         </div>
         <div id="members" class="members"></div>
       </header>
       <div id="error" class="banner" role="alert" hidden></div>
-      <div id="messages" class="messages" aria-live="polite"></div>
-      <div id="asks" class="asks"></div>
-      <form id="composer" class="composer">
-        <textarea id="text" rows="1" placeholder="Message" aria-label="Message"></textarea>
-        <button id="stop" type="button" hidden>Stop</button>
-        <button id="send" type="submit" class="primary">Send</button>
-      </form>
+      <div id="scroller" class="scroller">
+        <div id="messages" class="messages column" aria-live="polite"></div>
+      </div>
+      <div class="column">
+        <div id="asks" class="asks"></div>
+        <form id="composer" class="composer">
+          <textarea id="text" rows="1" placeholder="Message" aria-label="Message"></textarea>
+          <div class="composer-bar">
+            <span id="route" class="route"></span>
+            <button id="stop" type="button" class="ghost" hidden>Stop</button>
+            <button id="send" type="submit" class="send" title="Send (Return)" aria-label="Send">&#8594;</button>
+          </div>
+        </form>
+        <p id="hint" class="send-hint" hidden></p>
+      </div>
     </main>
   </div>
 

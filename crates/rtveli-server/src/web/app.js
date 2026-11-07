@@ -179,47 +179,109 @@ async function fetchMessages(channel, held) {
 
 // Rendering
 
-const agentName = (id) => state.data.agents.find((a) => a.id === id)?.name ?? "An agent";
+const HUES = [265, 150, 45, 320, 200, 95, 15, 285];
+const hue = (seed) => HUES[((seed % HUES.length) + HUES.length) % HUES.length];
+const agentOf = (id) => state.data.agents.find((a) => a.id === id);
+const agentName = (id) => agentOf(id)?.name ?? "An agent";
 const isOwner = () => state.data?.me?.role === "owner";
 const channelOf = (id) => state.data?.channels.find((c) => c.id === id);
+const busy = (status) => status === "Working" || status === "Starting";
 // The channel's agents that are working or starting.
-const busyIn = (channel) => channel.sessions.filter((s) => s.status === "Working" || s.status === "Starting");
+const busyIn = (channel) => channel.sessions.filter((s) => busy(s.status));
 // Whether a workflow run still waits for its approval.
 const waitingRun = (run) => state.data.workflows.some((w) => w.run && w.run.id === run);
+const isMine = (m) => m.author.kind === "person" && m.author.id === state.data.me.id;
+// Step groups the reader opened or closed, against the default (open while running).
+const toggled = new Set();
+
+function avatar(kind, id, name, size, status) {
+  const node = el("span", {
+    class: `avatar${kind === "person" ? " person" : ""}`,
+    style: `width:${size}px;height:${size}px;font-size:${Math.round(size * 0.46)}px;background:oklch(64% 0.13 ${hue(kind === "person" ? id * 7 + 3 : id)})`,
+    "aria-hidden": "true",
+  }, ((name || "?").match(/[\p{L}\p{N}]/u)?.[0] || "?").toUpperCase());
+  if (status) node.append(el("span", { class: `badge ${status}` }));
+  return node;
+}
+const agentFace = (id, size, status) => avatar("agent", id, agentName(id), size, status);
+
+// Times in this browser's time zone.
+const clock = (at) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateString();
+function dayLabel(at) {
+  const now = Date.now();
+  if (sameDay(at, now)) return "Today";
+  if (sameDay(at, now - 86400000)) return "Yesterday";
+  return new Date(at).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
+}
+const short = (at) => (sameDay(at, Date.now()) ? clock(at) : dayLabel(at));
 
 function render() {
   const data = state.data;
   $("me").textContent = data.me.name;
+  $("me-role").textContent = data.me.role === "owner" ? "Owner" : "Member";
+  $("me-avatar").replaceChildren(avatar("person", data.me.id, data.me.name, 26));
+  $("place").textContent = location.host;
   for (const node of document.querySelectorAll(".owner-only")) node.hidden = !isOwner();
   $("stop-all").hidden = !isOwner() || !data.busy;
   renderSidebar(data);
   renderChannel(data, state.view);
 }
 
-function renderSidebar(data) {
-  const groups = data.channels.filter((c) => c.kind === "group");
-  $("channels").replaceChildren(...(groups.length ? groups.map((c) => item(c.id, busyIn(c).length ? "running" : c.asking ? "asking" : null, `# ${c.name}`)) : [el("li", { class: "sub" }, "No channels yet.")]));
-  $("workflows").replaceChildren(...data.workflows.map((w) => {
-    const status = w.run ? (w.run.status === "awaiting_approval" ? "Waiting for approval" : "Running") : !w.enabled ? "Paused" : (w.schedule_text || "By hand");
-    return el("li", {}, el("button", { onclick: () => openChannel(w.channel), title: "Open its channel" },
-      el("span", { class: `dot ${w.run ? w.run.status : ""}` }),
-      el("span", {}, w.name, el("span", { class: "sub" }, status)),
-    ), w.run ? null : el("div", { class: "actions", style: "margin: 0 8px 6px" },
-      el("button", { onclick: () => run({ command: "run_workflow", workflow: w.id }) }, "Run now")));
-  }));
-  $("agents").replaceChildren(...data.agents.map((a) => el("li", {}, el("button", {
-    onclick: () => openChannel(a.direct_channel), "aria-current": String(state.channel === a.direct_channel),
-  }, el("span", { class: `dot ${a.status}` }), el("span", {}, a.name, el("span", { class: "sub" }, a.runs_on || ""))))));
+function previewLine(preview) {
+  if (!preview) return "";
+  const a = preview.author;
+  const who = a.kind === "agent" ? a.name : a.kind === "person" ? (a.id === state.data.me.id ? "You" : a.name) : a.kind === "user" ? "Someone" : null;
+  return who ? `${who}: ${preview.text}` : preview.text;
 }
 
-function item(id, marker, label) {
-  return el("li", {}, el("button", { onclick: () => openChannel(id), "aria-current": String(state.channel === id) },
-    marker ? el("span", { class: `dot ${marker}` }) : el("span", { class: "hash" }, ""), label));
+function rowButton(current, onclick, face, name, tag, when, line, marker) {
+  return el("li", {}, el("button", { class: "row", onclick, "aria-current": String(current) },
+    face,
+    el("div", { class: "lines" },
+      el("div", { class: "top" }, el("span", { class: "name" }, name), tag ? el("span", { class: "tag" }, tag) : null,
+        when ? el("span", { class: "when" }, when) : null),
+      el("div", { class: "line" }, el("span", {}, line), marker ? el("span", { class: `dot ${marker}` }) : null))));
 }
+
+function renderSidebar(data) {
+  const query = $("search").value.trim().toLowerCase();
+  const matches = (...texts) => !query || texts.some((t) => (t || "").toLowerCase().includes(query));
+  const note = (text) => (query ? [] : [el("li", { class: "empty-note" }, text)]);
+
+  const groups = data.channels.filter((c) => c.kind === "group" && matches(c.name, c.topic));
+  $("channels").replaceChildren(...(groups.length ? groups.map((c) => {
+    const members = c.members.slice(0, 2);
+    const face = members.length === 0 ? el("span", { class: "tile" }, "#")
+      : members.length === 1 ? agentFace(members[0], 32)
+      : el("span", { class: "cluster" }, agentFace(members[0], 22), agentFace(members[1], 22));
+    const marker = c.asking ? "warn" : busyIn(c).length ? "info" : null;
+    return rowButton(state.channel === c.id, () => openChannel(c.id), face, `# ${c.name}`, null,
+      c.preview ? short(c.preview.at) : null, previewLine(c.preview) || c.topic || "", marker);
+  }) : note("No channels yet.")));
+
+  const workflows = data.workflows.filter((w) => matches(w.name));
+  $("workflows").replaceChildren(...(workflows.length ? workflows.flatMap((w) => {
+    const status = w.run ? (w.run.status === "awaiting_approval" ? "Waiting for approval" : "Running") : !w.enabled ? "Paused" : (w.schedule_text || "By hand");
+    const marker = w.run ? (w.run.status === "awaiting_approval" ? "warn" : "info") : null;
+    const item = rowButton(false, () => openChannel(w.channel), el("span", { class: "tile" }, "✦"), w.name, null, null, status, marker);
+    return w.run ? [item] : [item, el("li", {}, el("button", { class: "run-now", onclick: () => run({ command: "run_workflow", workflow: w.id }) }, "Run now"))];
+  }) : note("Workflows run steps on a schedule.")));
+
+  const agents = data.agents.filter((a) => matches(a.name));
+  $("agents").replaceChildren(...(agents.length ? agents.map((a) => {
+    const direct = channelOf(a.direct_channel);
+    const kind = { claude_code: "Claude Code", codex: "Codex", gemini: "Gemini", ollama: "Ollama", open_ai: "OpenAI API", custom: "Custom" }[a.provider?.kind] || null;
+    return rowButton(state.channel === a.direct_channel, () => openChannel(a.direct_channel), agentFace(a.id, 32, a.status), a.name, kind,
+      direct?.preview ? short(direct.preview.at) : null, previewLine(direct?.preview) || a.role || "No messages yet", busy(a.status) ? "info" : null);
+  }) : note("No agents yet.")));
+}
+$("search").addEventListener("input", () => state.data && renderSidebar(state.data));
 
 function openChannel(id) {
   if (!id) return;
   state.channel = id;
+  $("hint").hidden = true;
   refresh();
 }
 
@@ -227,91 +289,157 @@ function renderChannel(data, view) {
   if (!view) {
     $("title").textContent = "No channel yet";
     $("subtitle").textContent = isOwner() ? "Create an agent or a channel to begin." : "The owner hasn't set anything up yet.";
-    $("messages").replaceChildren();
-    $("asks").replaceChildren();
-    $("members").replaceChildren();
+    for (const id of ["messages", "asks", "members", "head-face"]) $(id).replaceChildren();
     return;
   }
   const channel = channelOf(view.channel);
   if (!channel) return;
   const direct = channel.kind === "direct";
-  const agent = direct ? data.agents.find((a) => a.id === channel.members[0]) : null;
-  $("title").textContent = direct ? channel.name : `# ${channel.name}`;
-  $("subtitle").textContent = direct ? (agent?.runs_on || "") : (channel.topic || "No topic");
-  $("members").replaceChildren(...channel.members.map((id) => {
-    const a = data.agents.find((x) => x.id === id);
-    return el("span", {}, el("span", { class: `dot ${a?.status || ""}` }), a?.name || "?");
-  }));
-  $("text").placeholder = direct ? `Message ${channel.name}` : `Message #${channel.name}, @mention agents`;
+  const agent = direct ? agentOf(channel.members[0]) : null;
+  $("head-face").replaceChildren(direct && agent ? agentFace(agent.id, 30, agent.status) : el("span", { class: "tile" }, "#"));
+  $("title").textContent = channel.name;
+  $("subtitle").textContent = direct ? [agent?.runs_on, agent?.folder].filter(Boolean).join(" · ") : (channel.topic || "No topic");
+  const shown = channel.members.slice(0, 4);
+  $("members").replaceChildren(direct ? [] : el("span", { class: "stack", title: channel.members.map(agentName).join(", ") },
+    shown.map((id) => agentFace(id, 24, channel.sessions.find((s) => s.agent === id)?.status)),
+    channel.members.length > shown.length ? el("span", { class: "more" }, `+${channel.members.length - shown.length}`) : null));
+  $("text").placeholder = direct ? `Message ${channel.name}` : `Message #${channel.name}`;
+  $("route").textContent = direct ? `Goes to ${channel.name}.`
+    : channel.members.length === 0 ? "Nobody's here to answer yet."
+    : channel.members.length === 1 ? `Goes to ${agentName(channel.members[0])}. Type @ to reach someone else.`
+    : "Type @ and a name to ask an agent, or @all for everyone.";
 
-  const list = $("messages");
-  const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
-  const nodes = view.messages.map((m) => message(m, channel));
-  if (!nodes.length) {
-    const names = channel.members.map((id) => `@${agentName(id)}`).join(", ");
-    nodes.push(el("p", { class: "hint" }, direct ? `Ask ${channel.name} something.` : `Mention an agent to ask them: ${names}.`));
-  }
-  const busy = busyIn(channel).filter((b) => !channel.permissions.some((p) => p.agent === b.agent));
-  if (busy.length) {
-    nodes.push(el("div", { class: "busy" }, busy.map((b) => `${agentName(b.agent)} is ${b.status === "Starting" ? "starting" : "working"}…`).join("   ")));
-  }
-  list.replaceChildren(...nodes);
-  if (atBottom) list.scrollTop = list.scrollHeight;
+  const scroller = $("scroller");
+  const atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
+  const nodes = blocks(view.messages).map((b) => block(b, channel));
+  if (!view.messages.length) nodes.push(welcome(channel, agent));
+  nodes.push(...working(channel));
+  $("messages").replaceChildren(...nodes);
+  if (atBottom) scroller.scrollTop = scroller.scrollHeight;
 
-  $("asks").replaceChildren(...channel.permissions.map((p) => el("div", { class: "card" },
-    el("div", {}, el("strong", {}, `${agentName(p.agent)} asks to: `), p.request.title),
-    el("div", { class: "actions" }, p.request.options.map((option, i) => el("button", {
-      class: i === 0 && option.kind.startsWith("allow") ? "primary" : null,
-      onclick: () => run({ command: "answer_permission", channel: channel.id, agent: p.agent, option_id: option.id }),
-    }, option.name))),
-  )));
+  $("asks").replaceChildren(...channel.permissions.map((p) => el("div", { class: "ask" },
+    agentFace(p.agent, 28),
+    el("div", { style: "flex:1;min-width:0" },
+      el("div", { class: "card-label note" }, `${agentName(p.agent)} asks to`),
+      el("div", { class: "what" }, p.request.title),
+      el("div", { class: "actions" }, p.request.options.map((option, i) => el("button", {
+        class: i === 0 && option.kind.startsWith("allow") ? "primary" : null,
+        onclick: () => run({ command: "answer_permission", channel: channel.id, agent: p.agent, option_id: option.id }),
+      }, option.name)))))));
   $("stop").hidden = busyIn(channel).length === 0;
 }
 
-function who(author) {
-  if (author.kind === "agent" || author.kind === "person") return author.name;
-  if (author.kind === "user") return "Someone at the server's computer";
-  return "Rtveli";
+// The history, grouped: day lines, your bubbles, each author's turn (tool calls folded into
+// steps), and events.
+const EVENTS = ["handoff", "workflow_step", "approval"];
+const TURN_GAP = 10 * 60 * 1000;
+
+function blocks(messages) {
+  const out = [];
+  let day = null, lastAt = 0;
+  const key = (a) => `${a.kind}:${a.id ?? ""}`;
+  for (const m of messages) {
+    if (!day || !sameDay(day, m.at)) { day = m.at; out.push({ type: "day", label: dayLabel(m.at) }); }
+    if (EVENTS.includes(m.body.type) || m.author.kind === "system") out.push({ type: "event", m });
+    else if (isMine(m)) out.push({ type: "mine", m });
+    else {
+      const last = out[out.length - 1];
+      if (!(last?.type === "turn" && key(last.author) === key(m.author) && m.at - lastAt < TURN_GAP)) {
+        out.push({ type: "turn", author: m.author, at: m.at, items: [] });
+      }
+      const items = out[out.length - 1].items;
+      const tail = items[items.length - 1];
+      if (m.body.type === "tool") {
+        if (tail?.steps) tail.steps.push(m); else items.push({ steps: [m] });
+      } else items.push({ m });
+    }
+    lastAt = m.at;
+  }
+  return out;
 }
 
-function message(m, channel) {
-  const body = m.body;
-  switch (body.type) {
-    case "user":
-      return el("div", { class: "msg-user" }, el("div", { class: "label" }, m.author.id === state.data.me.id && m.author.kind === "person" ? "You" : who(m.author)), markdown(body.text));
-    case "agent":
-      return el("div", { class: "msg-agent" }, el("div", { class: "label" }, who(m.author)), markdown(body.text, channel.streaming.includes(m.id)));
-    case "thought":
-      return el("div", { class: "msg-thought" }, el("div", { class: "label" }, `${who(m.author)} is thinking`), el("div", { class: "text" }, body.text));
-    case "tool":
-      return tool(m, body);
-    case "handoff":
-      return el("div", { class: "card handoff" }, el("div", { class: "label" }, `${who(m.author)} handed a task to ${body.to.name}`), markdown(body.task));
-    case "workflow_step":
-      return el("div", { class: "card" }, el("div", { class: "label" }, `${body.workflow} → ${body.to.name}`), markdown(body.text));
-    case "approval":
-      return approval(body, body.approved == null && waitingRun(body.run));
-    case "notice":
-      return el("div", { class: "msg-notice" }, m.author.kind === "agent" ? `${m.author.name}: ${body.text}` : body.text);
-    case "error":
-      return el("div", { class: "msg-error" }, body.text);
-    default:
-      return el("div", { class: "msg-notice" }, `(${body.type})`);
+function block(b, channel) {
+  switch (b.type) {
+    case "day": return el("div", { class: "day" }, b.label);
+    case "mine": return el("div", { class: "mine" }, el("div", { class: "bubble" }, b.m.body.text), el("span", { class: "time" }, clock(b.m.at)));
+    case "event": return event(b.m);
+    default: {
+      const a = b.author;
+      const face = a.kind === "agent" ? agentFace(a.id, 32) : a.kind === "person" ? avatar("person", a.id, a.name, 32) : avatar("person", 0, "?", 32);
+      const name = a.kind === "agent" || a.kind === "person" ? a.name : "Someone at the server";
+      return el("div", { class: "turn" }, face, el("div", { class: "turn-body" },
+        el("div", { class: "turn-head" }, el("span", { class: "who" }, name), el("span", { class: "time" }, clock(b.at))),
+        b.items.map((item) => (item.steps ? steps(item.steps) : entry(item.m, channel)))));
+    }
   }
 }
 
-function tool(m, call) {
-  const title = /^mcp__([^_]+(?:_[^_]+)*)__(.+)$/.exec(call.title);
-  const row = el("div", { class: "tool" },
-    el("span", { class: `dot ${call.status}` }),
-    el("span", { class: "who" }, who(m.author)),
-    el("span", { class: "name" }, title ? `${title[2]} · ${title[1]}` : (call.title || call.kind)),
-    el("span", { class: "status" }, { pending: "pending", in_progress: "running", completed: "done", failed: "failed" }[call.status] || call.status));
-  return el("div", {}, row, (call.edits || []).map(diff));
+function entry(m, channel) {
+  const body = m.body;
+  switch (body.type) {
+    case "agent": return markdown(body.text, channel.streaming.includes(m.id));
+    case "user": return el("div", { class: "bubble", style: "align-self:flex-start" }, body.text);
+    case "thought": return el("div", { class: "thought" }, body.text);
+    case "error": return el("div", { class: "oops" }, body.text);
+    default: return el("div", { class: "note" }, body.text || "");
+  }
+}
+
+const STATUS = { pending: "pending", in_progress: "running", completed: "done", failed: "failed" };
+const toolTitle = (call) => {
+  const mcp = /^mcp__(.+?)__(.+)$/.exec(call.title || "");
+  return mcp ? `${mcp[2]} · ${mcp[1]}` : (call.title || call.kind);
+};
+const runningCall = (c) => c.status === "pending" || c.status === "in_progress";
+
+function steps(messages) {
+  const calls = messages.map((m) => m.body);
+  const first = messages[0].id;
+  const open = calls.length === 1 || (calls.some(runningCall) !== toggled.has(first));
+  const out = el("div", { class: "steps" });
+  if (calls.length > 1) {
+    const failed = calls.filter((c) => c.status === "failed").length;
+    const [state_, cls] = calls.some(runningCall) ? ["running", "running"] : failed ? [`${failed} failed`, "failed"] : ["done", ""];
+    out.append(el("button", { class: "steps-toggle", "aria-expanded": String(open), onclick: () => {
+      if (!toggled.delete(first)) toggled.add(first);
+      render();
+    } }, el("span", { class: `caret${open ? " open" : ""}` }, "›"), el("span", { class: "count" }, `${calls.length} steps`),
+    el("span", { class: "last" }, toolTitle(calls[calls.length - 1])), el("span", { class: `status ${cls}` }, state_)));
+  }
+  for (const call of calls) {
+    if (open) out.append(el("div", { class: `step${calls.length > 1 ? " inner" : ""}` },
+      el("span", { class: `dot ${call.status}` }), el("span", { class: "name" }, toolTitle(call)),
+      el("span", { class: `status ${call.status === "failed" ? "failed" : ""}` }, STATUS[call.status] || call.status)));
+    // File edits always show: they are the work.
+    for (const edit of call.edits || []) out.append(diff(edit));
+  }
+  return out;
+}
+
+function event(m) {
+  const body = m.body;
+  const by = m.author.kind === "agent" || m.author.kind === "person" ? m.author.name : m.author.kind === "user" ? "Someone" : "Rtveli";
+  switch (body.type) {
+    case "handoff":
+      return el("div", { class: "event" },
+        el("div", { class: "event-line" }, m.author.kind === "agent" ? agentFace(m.author.id, 16) : null,
+          `${by} handed a task to ${body.to.name}`, agentFace(body.to.id, 16), el("span", { class: "time" }, clock(m.at))),
+        el("div", { class: "quote" }, markdown(body.task)));
+    case "workflow_step":
+      return el("div", { class: "event" },
+        el("div", { class: "event-line" }, el("span", {}, "✦"), `${body.workflow} asked ${body.to.name}`, agentFace(body.to.id, 16)),
+        el("div", { class: "quote" }, markdown(body.text)));
+    case "approval":
+      return el("div", { class: "event" }, approval(body, body.approved == null && waitingRun(body.run)));
+    case "error":
+      return el("div", { class: "event" }, el("div", { class: "oops" }, body.text));
+    default:
+      return el("div", { class: "event" }, el("div", { class: "note" }, body.text || ""));
+  }
 }
 
 function approval(body, waiting) {
-  const card = el("div", { class: `card ${waiting ? "waiting" : ""}` }, el("div", { class: "label" }, `${body.workflow} asks you`), markdown(body.text));
+  const card = el("div", { class: `card ${waiting ? "waiting" : ""}` }, el("div", { class: "label" }, `✦ ${body.workflow} asks you`), markdown(body.text));
   if (body.approved === true) card.append(el("div", { class: "answer yes" }, "Approved"));
   else if (body.approved === false) card.append(el("div", { class: "answer no" }, "Rejected"));
   else if (waiting) card.append(el("div", { class: "actions" },
@@ -319,6 +447,33 @@ function approval(body, waiting) {
     el("button", { onclick: () => run({ command: "answer_approval", run: body.run, approve: false }) }, "Reject")));
   else card.append(el("div", { class: "answer" }, "No longer waiting"));
   return card;
+}
+
+// Agents that are busy but quiet: their avatar and a "working" bubble.
+function working(channel) {
+  return busyIn(channel)
+    .filter((s) => !s.streaming && !channel.permissions.some((p) => p.agent === s.agent))
+    .map((s) => el("div", { class: "working" }, agentFace(s.agent, 32), el("div", { class: "bubble" },
+      el("span", { class: "typing" }, el("i"), el("i"), el("i")),
+      s.status === "Starting" ? `Starting ${agentName(s.agent)}…` : `${agentName(s.agent)} is working…`,
+      s.queued ? ` · ${s.queued} more waiting` : "")));
+}
+
+// A channel with nothing in it yet: who's here, and a card per agent that starts a message.
+function welcome(channel, agent) {
+  const members = channel.members.map(agentOf).filter(Boolean);
+  const hint = channel.kind === "direct" ? `Ask ${channel.name} something.`
+    : members.length ? `Mention an agent to ask them: ${members.map((a) => `@${a.name}`).join(", ")}. They can hand work to each other here.`
+    : "No agents here yet.";
+  return el("div", { class: "welcome" },
+    el("div", { class: "heading" }, channel.kind === "direct" ? channel.name : `# ${channel.name}`),
+    el("div", { class: "hint" }, hint),
+    el("div", { class: "cards" }, members.map((a) => el("button", { class: "agent-card", type: "button", onclick: () => {
+      const text = $("text");
+      text.value = `${text.value.trimEnd()}${text.value.trim() ? " " : ""}@${a.name} `;
+      text.focus();
+      resize();
+    } }, agentFace(a.id, 32), el("strong", {}, a.name), el("span", { class: "role" }, a.role || a.runs_on || "")))));
 }
 
 // Diffs: whole texts (compared line by line) or a patch's hunks.
@@ -402,20 +557,25 @@ function inline(text) {
   return parts;
 }
 
-// Composer
+// Composer: the message clears at once; if the server refuses it, it comes back.
 
 $("composer").addEventListener("submit", async (event) => {
   event.preventDefault();
   const text = $("text").value.trim();
-  if (!text || !state.channel) return;
-  $("send").disabled = true;
-  const outcome = await run({ command: "send", channel: state.channel, text });
-  $("send").disabled = false;
-  if (outcome) {
-    $("text").value = "";
-    resize();
-    const group = channelOf(state.channel)?.kind === "group";
-    if (group && outcome.Sent && outcome.Sent.to.length === 0) showError("No agent was mentioned, so nobody will answer. Type @ and a name, or @all.");
+  const channel = state.channel;
+  if (!text || !channel) return;
+  $("text").value = "";
+  $("hint").hidden = true;
+  resize();
+  const outcome = await run({ command: "send", channel, text });
+  if (!outcome) {
+    if (!$("text").value.trim() && state.channel === channel) { $("text").value = text; resize(); }
+    return;
+  }
+  const group = channelOf(channel)?.kind === "group";
+  if (group && outcome.Sent && outcome.Sent.to.length === 0) {
+    $("hint").textContent = "No agent was mentioned, so nobody will answer. Type @ and a name, or @all.";
+    $("hint").hidden = false;
   }
 });
 $("text").addEventListener("keydown", (event) => {
