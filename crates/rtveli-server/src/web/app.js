@@ -4,7 +4,7 @@
 "use strict";
 
 const TOKEN_KEY = "rtveli.token";
-const state = { token: null, data: null, channel: null, view: null, socket: null, timer: null, refreshing: false, again: false, section: "chats", settings: false };
+const state = { token: null, data: null, channel: null, view: null, socket: null, timer: null, refreshing: false, again: false, section: "chats", page: null, changes: null };
 const $ = (id) => document.getElementById(id);
 
 // Small DOM helper: el("div", { class: "x", onclick }, child, "text", …)
@@ -291,9 +291,11 @@ function render() {
   $("rail-workspace").title = `${data.me.name} on ${location.host}`;
   renderRail(data);
   renderSidebar(data);
-  for (const id of ["chat-head", "scroller", "chat-foot"]) $(id).hidden = state.settings;
-  $("settings").hidden = !state.settings;
-  if (state.settings) renderSettings(data);
+  // A page (Settings, an agent's Changes) takes the conversation's place.
+  for (const id of ["chat-head", "scroller", "chat-foot"]) $(id).hidden = Boolean(state.page);
+  $("page").hidden = !state.page;
+  if (state.page === "settings") renderSettings(data);
+  else if (state.page === "changes") renderChanges(data);
   else renderChannel(data, state.view);
 }
 
@@ -320,10 +322,10 @@ function renderRail(data) {
     const button = $(`rail-${section}`);
     const dot = attention(data, section);
     button.replaceChildren(...[svg(24, RAIL_ICONS[section], 22, "currentColor"), dot ? el("span", { class: `rail-dot dot ${dot}` }) : null].filter(Boolean));
-    button.setAttribute("aria-current", String(!state.settings && state.section === section));
+    button.setAttribute("aria-current", String(state.page !== "settings" && state.section === section));
   }
   $("rail-settings").replaceChildren(svg(24, RAIL_ICONS.settings, 22, "currentColor"));
-  $("rail-settings").setAttribute("aria-current", String(state.settings));
+  $("rail-settings").setAttribute("aria-current", String(state.page === "settings"));
   const kinds = Object.keys(PROVIDER_LABELS).filter((kind) => data.agents.some((a) => a.provider?.kind === kind));
   $("rail-providers").replaceChildren(...kinds.map((kind) => {
     const on = data.agents.filter((a) => a.provider?.kind === kind);
@@ -336,12 +338,12 @@ function renderRail(data) {
 
 function showSection(section) {
   state.section = section;
-  state.settings = false;
+  state.page = null;
   $("search").value = "";
   render();
 }
 function openSettings() {
-  state.settings = true;
+  state.page = "settings";
   render();
 }
 for (const section of Object.keys(SECTION_TITLES)) $(`rail-${section}`).addEventListener("click", () => showSection(section));
@@ -396,7 +398,7 @@ function channelRow(c) {
     : members.length === 1 ? agentFace(members[0], 32)
     : el("span", { class: "cluster" }, agentFace(members[0], 22), agentFace(members[1], 22));
   const marker = c.asking ? "warn" : busyIn(c).length ? "info" : null;
-  return rowButton(!state.settings && state.channel === c.id, () => openChannel(c.id), face, `# ${c.name}`, null,
+  return rowButton(!state.page && state.channel === c.id, () => openChannel(c.id), face, `# ${c.name}`, null,
     c.preview ? short(c.preview.at) : null, previewLine(c.preview) || c.topic || "", marker);
 }
 
@@ -404,7 +406,7 @@ const providerTag = (kind) => (kind ? [logo(kind, 11), PROVIDER_LABELS[kind]] : 
 
 function agentRow(a) {
   const direct = channelOf(a.direct_channel);
-  return rowButton(!state.settings && state.channel === a.direct_channel, () => openChannel(a.direct_channel), agentFace(a.id, 32, a.status), a.name, providerTag(a.provider?.kind),
+  return rowButton(!state.page && state.channel === a.direct_channel, () => openChannel(a.direct_channel), agentFace(a.id, 32, a.status), a.name, providerTag(a.provider?.kind),
     direct?.preview ? short(direct.preview.at) : null, previewLine(direct?.preview) || a.role || "No messages yet", busy(a.status) ? "info" : null);
 }
 
@@ -421,7 +423,7 @@ function rosterRow(a) {
   const kind = a.provider?.kind;
   const model = a.provider?.model || "Default model";
   const effort = a.effort && ["claude_code", "codex", "gemini"].includes(kind) ? ` · ${a.effort[0].toUpperCase()}${a.effort.slice(1)}` : "";
-  return rowButton(!state.settings && state.channel === a.direct_channel, () => openChannel(a.direct_channel), agentFace(a.id, 36, a.status), a.name, providerTag(kind),
+  return rowButton(!state.page && state.channel === a.direct_channel, () => openChannel(a.direct_channel), agentFace(a.id, 36, a.status), a.name, providerTag(kind),
     null, [kind ? logo(kind, 12) : null, ` ${model}${effort}`, a.branch ? [" · ", el("code", {}, a.branch.name)] : null], busy(a.status) ? "info" : null);
 }
 
@@ -430,6 +432,86 @@ function workflowRow(w) {
   const marker = w.run ? (w.run.status === "awaiting_approval" ? "warn" : "info") : null;
   const item = rowButton(false, () => openChannel(w.channel), el("span", { class: "tile" }, svg(24, RAIL_ICONS.workflows, 16, "currentColor")), w.name, null, null, status, marker);
   return w.run ? [item] : [item, el("li", {}, el("button", { class: "run-now", onclick: () => run({ command: "run_workflow", workflow: w.id }) }, "Run now"))];
+}
+
+// An isolated agent's Changes: its branch's files, and Merge / Open a PR / Discard for owners.
+async function openChanges(agent) {
+  state.changes = { agent, files: null, error: null, conflict: false, confirm: null };
+  state.page = "changes";
+  render();
+  await loadChanges();
+}
+
+async function loadChanges() {
+  const view = state.changes;
+  if (!view) return;
+  try {
+    view.files = await api(`/api/agents/${view.agent}/changes`);
+  } catch (e) {
+    view.files = [];
+    view.error = e.message;
+  }
+  render();
+}
+
+async function branchAction(command, confirmText) {
+  const view = state.changes;
+  if (confirmText && view.confirm !== command) {
+    view.confirm = command;
+    return render();
+  }
+  view.confirm = null;
+  try {
+    await api("/api/command", { method: "POST", body: JSON.stringify({ command, agent: view.agent }) });
+    view.error = null;
+    view.conflict = false;
+  } catch (e) {
+    view.error = e.message;
+    view.conflict = e.message.startsWith("These files changed on both sides");
+  }
+  await loadChanges();
+}
+
+function askToRebase() {
+  const view = state.changes;
+  const agent = agentOf(view.agent);
+  const base = agent?.branch?.base || "main";
+  const text = `Your branch conflicts with ${base}. ${view.error} Rebase onto ${base} (\`git rebase ${base}\`), resolve the conflicts keeping both changes' intent, run the tests, and tell me when it's done.`;
+  openChannel(agent.direct_channel);
+  run({ command: "send", channel: agent.direct_channel, text });
+}
+
+function renderChanges(data) {
+  const view = state.changes;
+  const agent = agentOf(view.agent);
+  if (!agent) return;
+  const base = agent.branch?.base || "main";
+  const confirmations = {
+    discard_branch: [`Throw away all of ${agent.name}'s changes? This can't be undone.`, "Discard", "danger"],
+    open_pull_request: [`Push ${agent.name}'s branch to your remote and open a pull request on GitHub?`, "Push and open", "primary"],
+  };
+  const actions = !isOwner() ? null : view.confirm
+    ? el("div", { class: "changes-actions confirm" }, el("span", { class: "grow" }, confirmations[view.confirm][0]),
+      el("button", { class: "ghost", onclick: () => { view.confirm = null; render(); } }, "Cancel"),
+      el("button", { class: confirmations[view.confirm][2], onclick: () => branchAction(view.confirm, true) }, confirmations[view.confirm][1]))
+    : el("div", { class: "changes-actions" },
+      el("button", { class: "primary", onclick: () => branchAction("merge_branch") }, `Merge into ${base}`),
+      el("button", { onclick: () => branchAction("open_pull_request", true) }, "Open a pull request"),
+      el("span", { class: "grow" }),
+      el("button", { class: "ghost", onclick: () => branchAction("discard_branch", true) }, "Discard"));
+  const files = view.files === null ? el("p", { class: "note" }, "Reading the branch…")
+    : view.files.length ? view.files.map(diff)
+    : el("p", { class: "note" }, `No changes yet. What ${agent.name} changes on its branch shows here.`);
+  $("page").replaceChildren(...[
+    el("div", { class: "changes-head" }, agentFace(agent.id, 28),
+      el("div", { class: "grow" }, el("h2", {}, `${agent.name}'s changes`), el("div", { class: "note" }, agent.branch ? `${agent.branch.name} → ${base}` : "")),
+      agent.branch ? branchPill(agent.branch) : null,
+      el("button", { class: "ghost", onclick: () => openChannel(agent.direct_channel) }, "Back")),
+    actions,
+    view.error ? el("div", { class: "changes-error" }, el("span", { class: "grow" }, view.error),
+      view.conflict && isOwner() ? el("button", { onclick: askToRebase }, `Ask ${agent.name} to rebase`) : null) : null,
+    el("div", { class: "changes-files" }, files),
+  ].filter(Boolean));
 }
 
 // Settings: the workspace and who you are, its people (owners invite), the providers, and Rtveli.
@@ -449,7 +531,7 @@ function renderSettings(data) {
     return el("div", { class: "settings-row" }, el("span", { class: "tile" }, logo(kind, 18)),
       el("div", { class: "grow" }, el("strong", {}, PROVIDER_LABELS[kind]), el("div", { class: "note" }, on.length ? on.join(", ") : "No agents")), right);
   });
-  $("settings").replaceChildren(
+  $("page").replaceChildren(
     el("h2", {}, "Settings"),
     section("Workspace", card(el("div", { class: "settings-row" }, el("span", { class: "logo" }, "R"),
       el("div", { class: "grow" }, el("strong", {}, location.host), el("div", { class: "note" }, `You're ${data.me.name}, ${data.me.role === "owner" ? "an owner" : "a member"}. Agents run on this server's plans.`))))),
@@ -464,7 +546,7 @@ $("search").addEventListener("input", () => state.data && renderSidebar(state.da
 function openChannel(id) {
   if (!id) return;
   state.channel = id;
-  state.settings = false;
+  state.page = null;
   $("hint").hidden = true;
   refresh();
 }
@@ -483,7 +565,7 @@ function renderChannel(data, view) {
   $("head-face").replaceChildren(direct && agent ? agentFace(agent.id, 30, agent.status) : el("span", { class: "tile" }, "#"));
   $("title").textContent = channel.name;
   $("subtitle").textContent = direct ? [agent?.runs_on, agent?.folder].filter(Boolean).join(" · ") : (channel.topic || "No topic");
-  $("head-branch").replaceChildren(...(direct && agent?.branch ? [branchPill(agent.branch)] : []));
+  $("head-branch").replaceChildren(...(direct && agent?.branch ? [el("button", { class: "pill-button", title: `Review ${agent.name}'s changes`, onclick: () => openChanges(agent.id) }, branchPill(agent.branch))] : []));
   const shown = channel.members.slice(0, 4);
   $("members").replaceChildren(...(direct ? [] : [el("span", { class: "stack", title: channel.members.map(agentName).join(", ") },
     shown.map((id) => agentFace(id, 24, channel.sessions.find((s) => s.agent === id)?.status)),

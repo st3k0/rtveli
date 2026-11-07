@@ -59,7 +59,10 @@ cargo run -p rtveli-app
 - **Agents on branches of their own.** An agent whose folder is a git repository works on its own
   branch (`rtveli/ada`), in a copy of its own, so several agents can change one repository at once
   without touching each other's files or yours. The chat header shows its branch and what it
-  changed (`rtveli/ada +12 −3`). Turn it off under More options on the agent's page.
+  changed (`rtveli/ada +12 −3`); press it to review the changes file by file, then **Merge** them
+  into your branch, **Open a pull request** (with your signed-in `gh`), or **Discard** them. When
+  two agents changed the same lines, Rtveli says which files and offers to ask the agent to rebase.
+  Turn branches off under More options on the agent's page.
 - **Moving and falling back.** Change an agent's provider in its settings, even while it works: its
   sessions stop, and the work it was doing starts again on the new provider, with the conversation so
   far. With a fallback set, an agent whose plan hits its limit moves there by itself and carries on.

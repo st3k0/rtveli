@@ -124,6 +124,16 @@ input, textarea, select {
 dialog label.check { display: flex; gap: 8px; align-items: center; font-weight: 600; }
 dialog label.check input { width: auto; }
 
+.pill-button { background: none; border: none; padding: 0; }
+.changes-head { display: flex; gap: 12px; align-items: center; margin-bottom: 14px; }
+.changes-head h2 { margin: 0; font-size: 17px; }
+.changes-actions { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; }
+.changes-actions .grow, .changes-error .grow { flex: 1; }
+.changes-actions.confirm { padding: 10px 12px; border: 1px solid var(--warn); border-radius: var(--radius); background: var(--tone); }
+button.danger { background: var(--bad); color: #fff; border-color: transparent; }
+.changes-error { display: flex; gap: 10px; align-items: center; color: var(--bad); margin-bottom: 12px; }
+.changes-files { display: flex; flex-direction: column; gap: 10px; }
+
 /* Settings */
 .settings { flex: 1; overflow-y: auto; padding-top: 24px; padding-bottom: 24px; }
 .settings h2 { font-size: 18px; margin: 0 0 16px; }

@@ -15,10 +15,12 @@ use rune::TextEdit;
 use crate::ui::diff::DiffLines;
 
 mod agent;
+mod changes;
 mod places;
 mod workflow;
 
 pub use agent::{AgentEditor, Picker, ProviderFields, TEMPLATES, Which, hint, short_label};
+pub use changes::{BranchAction, ChangesView};
 pub use places::{MCP_FLAG, Places};
 pub use workflow::{StepKind, WorkflowEditor};
 
@@ -33,6 +35,8 @@ pub enum Pane {
     Connect,
     /// The workspace, its providers, and Rtveli itself.
     Settings,
+    /// What an isolated agent's branch changed: review, merge, discard, open a PR.
+    Changes,
 }
 
 /// What the list beside the rail shows.
@@ -58,6 +62,8 @@ pub struct App {
     pub selected: Option<ChannelId>,
     pub pane: Pane,
     pub section: Section,
+    /// The Changes pane's agent and what it shows.
+    pub changes: Option<ChangesView>,
     pub agent_editor: AgentEditor,
     pub channel_editor: ChannelEditor,
     pub workflow_editor: WorkflowEditor,
@@ -107,6 +113,7 @@ impl App {
             selected: None,
             pane: Pane::Chat,
             section: Section::default(),
+            changes: None,
             agent_editor: AgentEditor::default(),
             channel_editor: ChannelEditor::default(),
             workflow_editor: WorkflowEditor::default(),

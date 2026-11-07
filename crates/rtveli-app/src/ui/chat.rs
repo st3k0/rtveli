@@ -53,7 +53,12 @@ fn direct_header(app: &App, channel: &Channel, k: &Kit) -> El {
         .child(avatar::agent_with_status(app, id, status, 30.0, k.c.bg_base, k))
         .child(titles(agent.name(), &subtitle, k));
     if let Some(branch) = app.core.branch_of(id) {
-        bar = bar.child(branch_pill(&branch, k));
+        let pill = branch_pill(&branch, k)
+            .role("button")
+            .label(format!("Review {}'s changes", agent.name()))
+            .focusable(true)
+            .on_press(move |s: &mut App| s.open_changes(id));
+        bar = bar.child(k.interactive(pill));
     }
     if let Some(usage) = app.core.usage(agent.id, channel.id) {
         bar = bar.child(text(usage_label(usage)).key("usage").font(k.ty.small).color(k.c.text_muted));

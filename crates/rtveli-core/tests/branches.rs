@@ -146,3 +146,65 @@ fn a_repository_without_commits_lets_the_agent_work_in_its_folder() {
     });
     assert!(said, "the channel says why");
 }
+
+#[test]
+fn a_branch_is_reviewed_merged_or_discarded_and_a_conflict_is_explained() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = repo(dir.path());
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = agent(&mut core, "Ada", &root, true);
+    let linus = agent(&mut core, "Linus", &root, true);
+    say(&mut core, ada, "write app.txt from Ada\nwrite ada.txt new");
+    say(&mut core, linus, "write app.txt from Linus");
+    settle(&mut core);
+
+    let files: Vec<String> = core.changes(ada).unwrap().into_iter().map(|e| e.path).collect();
+    assert_eq!(files, ["ada.txt", "app.txt"]);
+
+    // Ada's work goes into main; her branch starts again from there.
+    core.execute(Command::MergeBranch { agent: ada }).unwrap();
+    assert_eq!(std::fs::read_to_string(root.join("app.txt")).unwrap(), "from Ada\n");
+    assert_eq!(git(&root, &["log", "-1", "--format=%s"]), "Merge Ada's work (rtveli/ada)");
+    assert_eq!(core.branch_changes(ada).unwrap().files, 0);
+    assert!(core.changes(ada).unwrap().is_empty());
+
+    // Linus changed the same line: the merge is undone and the error says where.
+    let error = core.execute(Command::MergeBranch { agent: linus }).unwrap_err().to_string();
+    assert_eq!(error, "These files changed on both sides: app.txt.");
+    assert_eq!(git(&root, &["status", "--porcelain", "--untracked-files=no"]), "", "your checkout is left clean");
+
+    // Discarding takes Linus back to where he forked.
+    core.execute(Command::DiscardBranch { agent: linus }).unwrap();
+    assert_eq!(core.branch_changes(linus).unwrap().files, 0);
+    let linus_tree = core.branch(linus).unwrap().worktree.clone();
+    assert_eq!(std::fs::read_to_string(linus_tree.join("app.txt")).unwrap(), "one\n");
+
+    // No remote, no pull request; and an agent without a branch has nothing to merge.
+    let error = core.execute(Command::OpenPullRequest { agent: ada }).unwrap_err().to_string();
+    assert_eq!(error, "The repository has no remote to push to.");
+    let plain = agent(&mut core, "Plain", &root, false);
+    let error = core.execute(Command::MergeBranch { agent: plain }).unwrap_err().to_string();
+    assert_eq!(error, "Plain doesn't work on a branch of its own.");
+}
+
+#[test]
+fn merging_waits_for_a_clean_checkout_on_the_base_branch() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = repo(dir.path());
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = agent(&mut core, "Ada", &root, true);
+    say(&mut core, ada, "write notes.txt hello");
+    settle(&mut core);
+
+    std::fs::write(root.join("app.txt"), "your own edit\n").unwrap();
+    let error = core.execute(Command::MergeBranch { agent: ada }).unwrap_err().to_string();
+    assert!(error.starts_with("Your checkout has changes that aren't committed"), "{error}");
+    git(&root, &["checkout", "-q", "--", "app.txt"]);
+
+    git(&root, &["checkout", "-q", "-b", "other"]);
+    let error = core.execute(Command::MergeBranch { agent: ada }).unwrap_err().to_string();
+    assert_eq!(error, "Your checkout is on other, not main. Switch it to main, then merge.");
+    git(&root, &["checkout", "-q", "main"]);
+    core.execute(Command::MergeBranch { agent: ada }).unwrap();
+    assert_eq!(std::fs::read_to_string(root.join("notes.txt")).unwrap(), "hello\n");
+}

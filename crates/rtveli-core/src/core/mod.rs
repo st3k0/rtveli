@@ -307,6 +307,9 @@ impl Core {
             }
             Command::AnswerApproval { run, approve } => self.answer_approval(run, approve).map(done),
             Command::LoadModels { provider } => self.load_models(provider),
+            Command::MergeBranch { agent } => self.merge_branch(agent).map(done),
+            Command::DiscardBranch { agent } => self.discard_branch(agent).map(done),
+            Command::OpenPullRequest { agent } => self.open_pull_request(agent).map(done),
         }
     }
 

@@ -178,3 +178,19 @@ fn changes_bump_the_version_and_reads_do_not() {
         assert!(next(&mut versions).await.unwrap() > first);
     });
 }
+
+#[test]
+fn members_review_branches_but_only_owners_merge_them() {
+    let server = server();
+    let (_, state) = server.get(&server.owner, "/api/state");
+    let ada = ids(&state, "agents", "Ada");
+    // The demo team isn't isolated: the route answers with why there's nothing to show.
+    let (status, body) = server.get(&server.nino, &format!("/api/agents/{ada}/changes"));
+    assert_eq!((status, body["error"].as_str()), (400, Some("Ada doesn't work on a branch of its own.")));
+    for command in ["merge_branch", "discard_branch", "open_pull_request"] {
+        let (status, _) = server.command(&server.nino, json!({ "command": command, "agent": ada }));
+        assert_eq!(status, 403, "{command}");
+    }
+    let (status, body) = server.command(&server.owner, json!({ "command": "merge_branch", "agent": ada }));
+    assert_eq!((status, body["error"].as_str()), (400, Some("Ada doesn't work on a branch of its own.")));
+}

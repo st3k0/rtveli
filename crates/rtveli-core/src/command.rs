@@ -42,6 +42,19 @@ pub enum Command {
     DeleteChannel {
         channel: ChannelId,
     },
+    /// Merge an isolated agent's branch into the branch it forked from, in your checkout. Its
+    /// uncommitted work is committed first; afterwards its branch starts again from the merge.
+    MergeBranch {
+        agent: AgentId,
+    },
+    /// Throw an isolated agent's changes away: its branch goes back to where it forked.
+    DiscardBranch {
+        agent: AgentId,
+    },
+    /// Push an isolated agent's branch and open a pull request for it with the GitHub CLI.
+    OpenPullRequest {
+        agent: AgentId,
+    },
     /// Ask a provider which models it offers, before any agent has run on it. The answer shows
     /// in `models` once it comes.
     LoadModels {
@@ -127,6 +140,10 @@ pub enum CoreError {
     WorkflowBusy { name: String },
     #[error("That run isn't waiting for an answer any more.")]
     NoSuchRun,
+    #[error(transparent)]
+    Git(#[from] crate::git::GitError),
+    #[error("{name} doesn't work on a branch of its own.")]
+    NoBranch { name: String },
     /// A remote workspace's server refused the command, or couldn't be reached; the message is
     /// its own.
     #[error("{0}")]

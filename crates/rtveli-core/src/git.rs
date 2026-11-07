@@ -14,6 +14,16 @@ pub enum GitError {
     NoCommits(PathBuf),
     #[error("git {command} failed: {message}")]
     Failed { command: String, message: String },
+    #[error("These files changed on both sides: {}.", .0.join(", "))]
+    Conflict(Vec<String>),
+    #[error("Your checkout has changes that aren't committed. Commit or stash them, then merge.")]
+    Dirty,
+    #[error("Your checkout is on {current}, not {base}. Switch it to {base}, then merge.")]
+    WrongBranch { current: String, base: String },
+    #[error("The repository has no remote to push to.")]
+    NoRemote,
+    #[error("Opening a pull request needs the GitHub CLI, signed in (`gh auth login`): {0}")]
+    Gh(String),
 }
 
 /// A git repository, by its top folder.
@@ -101,6 +111,106 @@ impl Repo {
     }
 }
 
+impl Repo {
+    /// Whether the checkout has uncommitted changes to tracked files (new files don't count).
+    pub fn is_clean(&self) -> Result<bool, GitError> {
+        Ok(self.run(&["status", "--porcelain", "--untracked-files=no"])?.is_empty())
+    }
+
+    /// Merge `branch` into the checked-out branch with a merge commit. A conflict is undone and
+    /// reported with the files on both sides.
+    pub fn merge(&self, branch: &str, message: &str) -> Result<(), GitError> {
+        match self.run(&["merge", "--no-ff", "--no-edit", "-m", message, branch]) {
+            Ok(_) => Ok(()),
+            Err(e) => {
+                let files = self.run(&["diff", "--name-only", "--diff-filter=U"]).unwrap_or_default();
+                if files.is_empty() {
+                    return Err(e);
+                }
+                let _ = self.run(&["merge", "--abort"]);
+                Err(GitError::Conflict(files.lines().map(String::from).collect()))
+            }
+        }
+    }
+
+    pub fn has_remote(&self) -> bool {
+        self.run(&["remote"]).is_ok_and(|r| !r.is_empty())
+    }
+}
+
+/// Commit everything in the worktree at `dir`, new files too. `false` when there was nothing.
+pub fn commit_all(dir: &Path, message: &str) -> Result<bool, GitError> {
+    git(dir, &["add", "-A"])?;
+    if git(dir, &["diff", "--cached", "--name-only"])?.is_empty() {
+        return Ok(false);
+    }
+    git(dir, &["commit", "-q", "--no-verify", "-m", message])?;
+    Ok(true)
+}
+
+/// Make the worktree at `dir` exactly `commit`: edits and new files go.
+pub fn reset_to(dir: &Path, commit: &str) -> Result<(), GitError> {
+    git(dir, &["reset", "-q", "--hard", commit])?;
+    git(dir, &["clean", "-q", "-fd"])?;
+    Ok(())
+}
+
+/// The commit the worktree at `dir` is on.
+pub fn head_of(dir: &Path) -> Result<String, GitError> {
+    git(dir, &["rev-parse", "HEAD"])
+}
+
+/// What the worktree at `dir` changed since `base`, file by file, as unified diffs. New files are
+/// included (marked as intended to add, which commits nothing).
+pub fn patch_since(dir: &Path, base: &str) -> Result<Vec<(String, String)>, GitError> {
+    git(dir, &["add", "--intent-to-add", "--all"])?;
+    let patch = git(dir, &["diff", "--no-color", "--no-ext-diff", base])?;
+    Ok(split_patch(&patch))
+}
+
+/// A whole diff, split per file: (path, that file's hunks). Git's per-file header lines (`index`,
+/// `new file mode`, `---`/`+++`) are left out: the path says which file, and the hunks what changed.
+fn split_patch(patch: &str) -> Vec<(String, String)> {
+    let mut files: Vec<(String, String, bool)> = Vec::new();
+    for line in patch.lines() {
+        if let Some(rest) = line.strip_prefix("diff --git ") {
+            let path = rest.rsplit_once(" b/").map_or(rest, |(_, b)| b).to_string();
+            files.push((path, String::new(), false));
+            continue;
+        }
+        let Some((_, body, in_hunks)) = files.last_mut() else { continue };
+        if line.starts_with("@@") {
+            *in_hunks = true;
+        }
+        if *in_hunks {
+            body.push_str(line);
+            body.push('\n');
+        } else if line.starts_with("Binary files") {
+            body.push_str("Binary file changed\n");
+        }
+    }
+    files.into_iter().map(|(path, body, _)| (path, body)).collect()
+}
+
+/// Push `branch` from the worktree at `dir` to `origin`, and open a pull request into `base` with
+/// the GitHub CLI. The pull request's address.
+pub fn open_pull_request(dir: &Path, branch: &str, base: &str) -> Result<String, GitError> {
+    git(dir, &["push", "-q", "-u", "origin", branch])?;
+    let output = Command::new("gh")
+        .current_dir(dir)
+        .args(["pr", "create", "--fill", "--head", branch, "--base", base])
+        .output()
+        .map_err(|e| GitError::Gh(e.to_string()))?;
+    let out = String::from_utf8_lossy(&output.stdout);
+    if !output.status.success() {
+        let err = String::from_utf8_lossy(&output.stderr);
+        return Err(GitError::Gh(
+            err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("it failed").trim().into(),
+        ));
+    }
+    Ok(out.lines().rev().find(|l| l.starts_with("http")).unwrap_or(out.trim()).to_string())
+}
+
 /// What the worktree at `dir` changed since `base`: commits, uncommitted edits and new files.
 pub fn changes_since(dir: &Path, base: &str) -> Result<DiffStat, GitError> {
     let mut stat = DiffStat::default();
@@ -182,6 +292,40 @@ mod tests {
         assert!(!tree.exists() && repo.branch_exists("rtveli/ada"));
         repo.add_worktree(&tree, "rtveli/ada", &base).unwrap();
         assert_eq!(std::fs::read_to_string(tree.join("new.txt")).unwrap(), "a\nb\nc\n");
+    }
+
+    #[test]
+    fn a_branch_merges_and_a_conflict_is_undone() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = repo(dir.path());
+        let base = repo.head().unwrap();
+        let (ada, linus) = (dir.path().join("ada"), dir.path().join("linus"));
+        repo.add_worktree(&ada, "rtveli/ada", &base).unwrap();
+        repo.add_worktree(&linus, "rtveli/linus", &base).unwrap();
+        std::fs::write(ada.join("app.txt"), "one\nfrom Ada\n").unwrap();
+        std::fs::write(ada.join("new.txt"), "new\n").unwrap();
+        std::fs::write(linus.join("app.txt"), "one\nfrom Linus\n").unwrap();
+
+        let patch = patch_since(&ada, &base).unwrap();
+        let files: Vec<&str> = patch.iter().map(|(p, _)| p.as_str()).collect();
+        assert_eq!(files, ["app.txt", "new.txt"], "new files are in the diff");
+        assert!(patch[0].1.starts_with("@@"), "only hunks, no git headers: {}", patch[0].1);
+        assert!(patch[1].1.contains("+new"));
+        assert!(commit_all(&ada, "Ada's work").unwrap());
+        assert!(!commit_all(&ada, "nothing").unwrap(), "nothing left to commit");
+        assert!(commit_all(&linus, "Linus's work").unwrap());
+
+        repo.merge("rtveli/ada", "Merge Ada's work").unwrap();
+        assert_eq!(std::fs::read_to_string(repo.root.join("app.txt")).unwrap(), "one\nfrom Ada\n");
+        match repo.merge("rtveli/linus", "Merge Linus's work") {
+            Err(GitError::Conflict(files)) => assert_eq!(files, ["app.txt"]),
+            other => panic!("expected a conflict, got {other:?}"),
+        }
+        assert!(repo.is_clean().unwrap(), "the conflicted merge is undone");
+
+        reset_to(&linus, &base).unwrap();
+        assert_eq!(std::fs::read_to_string(linus.join("app.txt")).unwrap(), "one\n");
+        assert!(!repo.has_remote());
     }
 
     #[test]

@@ -254,6 +254,15 @@ repository never touch each other's files or the user's checkout.
   they do in a terminal. A repository without commits can't be branched from: the agent works in
   its folder, and the channel says why.
 - **Deleting an agent** removes its worktree; its branch stays in the repository.
+- **Review.** `Core::changes` gives the branch's files as unified diffs against where it forked
+  (`git diff <base>` in the worktree, new files marked intend-to-add so they show; git's per-file
+  headers left out). On a server it's `GET /api/agents/{id}/changes`, which members may read.
+- **Merge, discard, pull request** (`MergeBranch`, `DiscardBranch`, `OpenPullRequest`, owner-only
+  on a server). Each needs the agent idle. Merging commits the agent's work, then merges it with a
+  merge commit into your checkout, which must be on the base branch with nothing uncommitted; a
+  conflict is undone and named, and the client offers to ask the agent to rebase. After a merge
+  the agent's branch starts again from the merge. Discarding resets the branch to where it forked.
+  A pull request pushes the branch to `origin` and opens it with your signed-in GitHub CLI.
 
 ## Storage
 

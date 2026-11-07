@@ -4,11 +4,12 @@
 
 use std::path::{Path, PathBuf};
 
-use rtveli_model::{Agent, AgentId, Author, Branch, ChannelId, MessageBody};
+use rtveli_model::{Agent, AgentId, Author, Branch, ChannelId, FileEdit, MessageBody};
 use sha2::{Digest, Sha256};
 
 use super::Core;
-use crate::git::{DiffStat, GitError, Repo, changes_since};
+use crate::command::CoreError;
+use crate::git::{self, DiffStat, GitError, Repo, changes_since};
 
 impl Core {
     /// The agent's branch, while it has one.
@@ -74,6 +75,98 @@ impl Core {
         let tree = branch.worktree.clone();
         self.branches.insert(agent.id, (branch, stat));
         Ok(tree)
+    }
+
+    /// What the agent's branch changed since it forked, file by file.
+    pub fn changes(&self, agent: AgentId) -> Result<Vec<FileEdit>, CoreError> {
+        let branch = self.branch_or_err(agent)?;
+        let files = git::patch_since(&branch.worktree, &branch.base_commit)?;
+        Ok(files.into_iter().map(|(path, diff)| FileEdit::patch(path, diff)).collect())
+    }
+
+    /// Merge the agent's work into the branch it forked from, in your checkout, and start its
+    /// branch again from there.
+    pub(super) fn merge_branch(&mut self, agent: AgentId) -> Result<(), CoreError> {
+        let mut branch = self.idle_branch(agent)?;
+        let repo = Repo { root: branch.repo.clone() };
+        let current = repo.current_branch()?;
+        if current != branch.base_branch {
+            return Err(GitError::WrongBranch { current, base: branch.base_branch.clone() }.into());
+        }
+        if !repo.is_clean()? {
+            return Err(GitError::Dirty.into());
+        }
+        let name = self.agent_name(agent);
+        git::commit_all(&branch.worktree, &format!("{name}'s work"))?;
+        if repo.ahead(&branch.base_branch, &branch.name)? == 0 {
+            self.say(agent, format!("Nothing to merge: {name}'s branch has no changes."));
+            return Ok(());
+        }
+        repo.merge(&branch.name, &format!("Merge {name}'s work ({})", branch.name))?;
+        branch.base_commit = repo.head()?;
+        git::reset_to(&branch.worktree, &branch.base_commit)?;
+        self.keep_branch(branch.clone());
+        self.say(agent, format!("Merged {name}'s work into {}.", branch.base_branch));
+        Ok(())
+    }
+
+    /// Throw the agent's changes away: back to where its branch forked.
+    pub(super) fn discard_branch(&mut self, agent: AgentId) -> Result<(), CoreError> {
+        let branch = self.idle_branch(agent)?;
+        git::reset_to(&branch.worktree, &branch.base_commit)?;
+        let name = self.agent_name(agent);
+        self.keep_branch(branch);
+        self.say(agent, format!("Discarded {name}'s changes."));
+        Ok(())
+    }
+
+    /// Commit the agent's work, push its branch and open a pull request for it.
+    pub(super) fn open_pull_request(&mut self, agent: AgentId) -> Result<(), CoreError> {
+        let branch = self.idle_branch(agent)?;
+        if !(Repo { root: branch.repo.clone() }).has_remote() {
+            return Err(GitError::NoRemote.into());
+        }
+        let name = self.agent_name(agent);
+        git::commit_all(&branch.worktree, &format!("{name}'s work"))?;
+        let url = git::open_pull_request(&branch.worktree, &branch.name, &branch.base_branch)?;
+        self.refresh_branch(agent);
+        self.say(agent, format!("Opened a pull request for {name}'s work: {url}"));
+        Ok(())
+    }
+
+    fn branch_or_err(&self, agent: AgentId) -> Result<&Branch, CoreError> {
+        self.branch(agent).ok_or_else(|| CoreError::NoBranch { name: self.agent_name(agent) })
+    }
+
+    /// The agent's branch, when the agent isn't working: its worktree may not change under it.
+    fn idle_branch(&self, agent: AgentId) -> Result<Branch, CoreError> {
+        let branch = self.branch_or_err(agent)?.clone();
+        if self.agent_status(agent).is_busy() {
+            return Err(CoreError::Busy { name: self.agent_name(agent) });
+        }
+        Ok(branch)
+    }
+
+    fn agent_name(&self, agent: AgentId) -> String {
+        self.agent(agent).map_or_else(|| "The agent".to_string(), |a| a.name().to_string())
+    }
+
+    /// Store a branch that moved, and recount what it changed.
+    fn keep_branch(&mut self, branch: Branch) {
+        if let Err(e) = self.store.save_branch(&branch) {
+            tracing::error!(agent = %branch.agent, "could not store the branch: {e}");
+        }
+        let agent = branch.agent;
+        self.branches.insert(agent, (branch, DiffStat::default()));
+        self.refresh_branch(agent);
+    }
+
+    /// A note from Rtveli in the agent's direct channel.
+    fn say(&mut self, agent: AgentId, text: String) {
+        let Some(channel) = self.direct_channel(agent) else { return };
+        if let Some(conversation) = self.conversations.get_mut(&channel) {
+            let _ = conversation.push(&self.store, Author::System, MessageBody::Notice { text });
+        }
     }
 
     /// Recount what the agent's branch has changed (after a turn).

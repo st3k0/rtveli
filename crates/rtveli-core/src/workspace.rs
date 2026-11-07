@@ -94,6 +94,10 @@ pub trait Workspace {
         None
     }
 
+    /// What an isolated agent's branch changed since it forked, file by file. On a server this
+    /// asks it, and waits.
+    fn changes(&mut self, agent: AgentId) -> Result<Vec<rtveli_model::FileEdit>, CoreError>;
+
     /// The workflow's run that is under way or waiting for approval, if any.
     fn active_run(&self, workflow: WorkflowId) -> Option<&Run>;
     /// The workflow's latest run, active or over.
@@ -227,6 +231,9 @@ impl Workspace for Core {
     }
     fn loading_models(&self, kind: ProviderKind) -> bool {
         Core::loading_models(self, kind)
+    }
+    fn changes(&mut self, agent: AgentId) -> Result<Vec<rtveli_model::FileEdit>, CoreError> {
+        Core::changes(self, agent)
     }
     fn branch_of(&self, agent: AgentId) -> Option<BranchState> {
         let branch = Core::branch(self, agent)?;
