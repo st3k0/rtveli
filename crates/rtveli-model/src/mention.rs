@@ -27,6 +27,17 @@ pub fn mentions(text: &str) -> Vec<String> {
             prev = Some(n);
             chars.next();
         }
+        // `@src/main.rs` and `@notes.md` name files, not agents.
+        let rest = &text[end..];
+        let mut after = rest.chars();
+        let path = match after.next() {
+            Some('/') => true,
+            Some('.') => after.next().is_some_and(char::is_alphanumeric),
+            _ => false,
+        };
+        if path {
+            continue;
+        }
         // A trailing `-` or `_` is punctuation ("@Ada-"), not part of the handle.
         let handle = text[start..end].trim_end_matches(['-', '_']);
         if !found.iter().any(|f| f.to_lowercase() == handle.to_lowercase()) {
@@ -36,9 +47,39 @@ pub fn mentions(text: &str) -> Vec<String> {
     found
 }
 
+/// The files a message names with `@`: a path with a `/` or an extension (`@src/main.rs`,
+/// `@notes.md`), in the order written, each once. Trailing punctuation isn't part of it.
+pub fn file_mentions(text: &str) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for (i, _) in text.match_indices('@') {
+        if text[..i].chars().next_back().is_some_and(|p| !p.is_whitespace() && !"([{\"'`".contains(p)) {
+            continue;
+        }
+        let word: &str = text[i + 1..].split(char::is_whitespace).next().unwrap_or_default();
+        let path = word.trim_end_matches(|c: char| ",;:!?)]}\"'`".contains(c) || c == '.');
+        let named =
+            path.contains('/') || path.rsplit_once('.').is_some_and(|(stem, ext)| !stem.is_empty() && !ext.is_empty());
+        if named && !path.contains("..") && !path.starts_with('/') && !found.iter().any(|f| f == path) {
+            found.push(path.to_string());
+        }
+    }
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn files_are_paths_after_an_at_sign() {
+        assert_eq!(
+            file_mentions("@Ada look at @src/session.rs, and (@notes.md). Also @README."),
+            ["src/session.rs", "notes.md"]
+        );
+        assert_eq!(file_mentions("see @docs/ and mail ada@example.com"), ["docs/"]);
+        assert!(file_mentions("@../secrets.txt @/etc/passwd @Ada").is_empty(), "inside the folder only");
+        assert_eq!(mentions("@Ada read @Ada.md and @src/x.rs"), ["Ada"], "paths aren't agents");
+    }
 
     #[test]
     fn mentions_are_handles_after_an_at_sign() {

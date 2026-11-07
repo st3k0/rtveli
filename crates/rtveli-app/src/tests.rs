@@ -471,6 +471,35 @@ fn notifications_turn_off_and_stay_off() {
 }
 
 #[test]
+fn an_at_sign_suggests_agents_and_files() {
+    let mut rt = preview(scenes::team);
+    let Some(channel) = rt.state.selected else { panic!("no channel open") };
+    let ada = rt.state.core.agents()[0].spec.folder.clone();
+    std::fs::create_dir_all(ada.join("src")).unwrap();
+    std::fs::write(ada.join("src/session.rs"), "").unwrap();
+    let said = rt.state.core.messages(channel).len();
+    let shown = |app: &App| app.suggestions().into_iter().map(|s| s.text().to_string()).collect::<Vec<_>>();
+
+    key(&mut rt, rune::Key::Text("@".into()), false);
+    assert_eq!(shown(&rt.state), ["Ada", "Linus", "all"]);
+    assert_on_screen(&rt, &["suggestions", "suggest-0"]);
+    key(&mut rt, rune::Key::Text("li".into()), false);
+    key(&mut rt, rune::Key::Enter, false);
+    assert_eq!(rt.state.composer.text, "@Linus ", "Return chose; it didn't send");
+    assert_eq!(rt.state.core.messages(channel).len(), said);
+
+    key(&mut rt, rune::Key::Text("@sess".into()), false);
+    // The preview's folders are shared with other previews: other files may be there too.
+    assert_eq!(shown(&rt.state).first().map(String::as_str), Some("src/session.rs"));
+    key(&mut rt, rune::Key::Tab, false);
+    assert_eq!(rt.state.composer.text, "@Linus @src/session.rs ");
+
+    key(&mut rt, rune::Key::Text("@".into()), false);
+    key(&mut rt, rune::Key::Escape, false);
+    assert!(rt.state.suggestions().is_empty() && rt.find("suggestions").is_none(), "Escape closes it");
+}
+
+#[test]
 fn files_are_attached_shown_and_sent() {
     let dir = tempfile::tempdir().unwrap();
     let shot = dir.path().join("login.png");

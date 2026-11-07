@@ -352,3 +352,10 @@ dialog .checks input { width: auto; }
 .chip-remove { border: none; background: none; padding: 0 4px; color: var(--muted); cursor: pointer; font-size: 15px; line-height: 1; }
 .picture { max-width: 280px; max-height: 220px; border-radius: 10px; border: 1px solid var(--border); object-fit: cover; background: var(--tone); min-width: 60px; min-height: 40px; }
 button.attach { padding: 4px 8px; font-size: 15px; }
+
+/* @ suggestions */
+.suggestions { list-style: none; margin: 0 0 6px; padding: 4px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); box-shadow: 0 8px 24px rgb(0 0 0 / 0.18); }
+.suggestions li { display: flex; gap: 8px; align-items: center; padding: 5px 8px; border-radius: 8px; cursor: pointer; }
+.suggestions li[aria-selected="true"], .suggestions li:hover { background: var(--tone); }
+.suggestions .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.suggestions .glyph { width: 20px; text-align: center; color: var(--muted); }

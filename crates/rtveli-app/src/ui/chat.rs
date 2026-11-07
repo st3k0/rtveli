@@ -8,7 +8,7 @@ use rune_kit::glyphs::ARROW_RIGHT;
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit};
 
 use super::{avatar, header_bar, message, separator, status_color, status_label};
-use crate::app::App;
+use crate::app::{App, Suggestion};
 
 /// The widest the conversation gets.
 const COLUMN: f32 = 820.0;
@@ -321,7 +321,7 @@ fn route_hint(app: &App, channel: &Channel) -> String {
                 Some(agent) => format!("Goes to {}. Type @ to reach someone else.", agent.name()),
                 None => String::new(),
             },
-            _ => "Type @ and a name to ask an agent, or @all for everyone.".into(),
+            _ => "Type @ to ask an agent (@all for everyone) or to name a file.".into(),
         },
     }
 }
@@ -337,6 +337,7 @@ fn composer(app: &App, channel: &Channel, k: &Kit) -> El {
         .color(k.c.text_base)
         .placeholder(placeholder, k.c.text_faint)
         .on_edit(|s: &mut App| &mut s.composer)
+        .on_input_key(|s: &mut App, key, _| s.suggest_key(key))
         .on_submit(|s: &mut App, _| s.submit());
     let empty = app.composer.text.trim().is_empty() && app.attaching.is_empty();
     let mut actions = row()
@@ -370,6 +371,9 @@ fn composer(app: &App, channel: &Channel, k: &Kit) -> El {
             .key("send"),
     );
     let mut out = col().w_full().pb(16.0).gap(6.0);
+    if let Some(list) = suggestions(app, k) {
+        out = out.child(list);
+    }
     if let Some(hint) = &app.hint {
         out = out.child(text(hint.clone()).key("send-hint").font(k.ty.small).color(k.c.warning.fg).px(4.0));
     }
@@ -388,6 +392,51 @@ fn composer(app: &App, channel: &Channel, k: &Kit) -> El {
             .child(field)
             .child(actions),
     )
+}
+
+/// After an `@`: the agents and files it could be, the chosen one marked.
+fn suggestions(app: &App, k: &Kit) -> Option<El> {
+    let items = app.suggestions();
+    if items.is_empty() {
+        return None;
+    }
+    let chosen = app.suggest.chosen.min(items.len() - 1);
+    let mut list = col()
+        .key("suggestions")
+        .role("listbox")
+        .w_full()
+        .padding(4.0)
+        .gap(1.0)
+        .radius(12.0)
+        .fill(k.c.layer_01)
+        .border(1.0, k.c.border_weak);
+    for (i, item) in items.iter().enumerate() {
+        let (face, label, detail) = match item {
+            Suggestion::Agent(agent, name) => (avatar::agent(app, *agent, 20.0), name.clone(), "Agent"),
+            Suggestion::All => {
+                (rune::icon(&super::icons::AGENTS, 16.0).color(k.c.text_muted), "all".into(), "Everyone here")
+            }
+            Suggestion::File(path) => {
+                (rune::icon(&rune_kit::glyphs::FILE, 14.0).color(k.c.text_muted), path.clone(), "File")
+            }
+        };
+        let line = row()
+            .key(format!("suggest-{i}"))
+            .role("option")
+            .label(label.clone())
+            .w_full()
+            .px(8.0)
+            .py(5.0)
+            .gap(8.0)
+            .radius(8.0)
+            .center_y()
+            .child(row().size(20.0, 20.0).center().child(face))
+            .child(text(label).font(k.ty.ui).color(k.c.text_base).truncate().grow(1.0).shrink())
+            .child(text(detail).font(k.ty.small).color(k.c.text_faint))
+            .on_press(move |s: &mut App| s.accept_suggestion(i));
+        list = list.child(if i == chosen { line.fill(super::tone(k, 0.08)) } else { k.interactive(line) });
+    }
+    Some(list)
 }
 
 /// The files attached to the message being written, each with a way to take it off.

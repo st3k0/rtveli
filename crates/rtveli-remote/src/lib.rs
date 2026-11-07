@@ -270,6 +270,10 @@ impl Workspace for Remote {
         Ok(attachment)
     }
 
+    fn files(&mut self, channel: ChannelId) -> Result<Vec<String>, CoreError> {
+        self.http.get(&format!("/api/channels/{}/files", channel.0)).map_err(|e| CoreError::Remote(e.to_string()))
+    }
+
     fn search(&mut self, query: &str) -> Result<Vec<rtveli_core::model::SearchHit>, CoreError> {
         self.http.get_with("/api/search", "q", query).map_err(|e| CoreError::Remote(e.to_string()))
     }

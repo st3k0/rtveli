@@ -3,6 +3,7 @@
 
 mod attachments;
 mod branches;
+mod files;
 mod models;
 mod people;
 mod providers;

@@ -99,6 +99,10 @@ pub trait Workspace {
         &[]
     }
 
+    /// The files people can mention with `@` in the channel: those in its agents' folders,
+    /// relative to them. On a server this asks it, and waits.
+    fn files(&mut self, channel: ChannelId) -> Result<Vec<String>, CoreError>;
+
     /// Keep a copy of a file to attach to a message ([`Command::Send`]'s `attachments`). On a
     /// server this uploads it, and waits.
     fn attach(&mut self, name: &str, bytes: &[u8]) -> Result<rtveli_model::Attachment, CoreError>;
@@ -264,6 +268,9 @@ impl Workspace for Core {
     }
     fn attach(&mut self, name: &str, bytes: &[u8]) -> Result<rtveli_model::Attachment, CoreError> {
         Core::attach(self, name, bytes)
+    }
+    fn files(&mut self, channel: ChannelId) -> Result<Vec<String>, CoreError> {
+        Core::files(self, channel)
     }
     fn branch_of(&self, agent: AgentId) -> Option<BranchState> {
         let branch = Core::branch(self, agent)?;

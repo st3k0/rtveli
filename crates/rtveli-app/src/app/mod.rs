@@ -21,6 +21,7 @@ mod files;
 mod palette;
 mod places;
 mod rules;
+mod suggest;
 mod workflow;
 
 pub use agent::{AgentEditor, Picker, ProviderFields, TEMPLATES, Which, hint, short_label};
@@ -30,6 +31,8 @@ pub use changes::{BranchAction, ChangesView};
 pub use palette::{Item, Palette, Target};
 pub use places::{MCP_FLAG, Places};
 pub use rules::RuleForm;
+use suggest::Suggest;
+pub use suggest::Suggestion;
 pub use workflow::{StepKind, WorkflowEditor};
 
 /// What the main pane shows.
@@ -79,6 +82,8 @@ pub struct App {
     pub workflow_editor: WorkflowEditor,
     pub rule_form: RuleForm,
     pub composer: TextEdit,
+    /// The `@` list while writing.
+    pub suggest: Suggest,
     /// Files attached to the message being written.
     pub attaching: Vec<rtveli_core::model::Attachment>,
     /// The sidebar's search: it lists only what matches.
@@ -142,6 +147,7 @@ impl App {
             rule_form: RuleForm::default(),
             composer: focused(""),
             attaching: Vec::new(),
+            suggest: Suggest::default(),
             search: TextEdit::default(),
             toggled: HashSet::new(),
             error: None,

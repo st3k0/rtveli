@@ -715,7 +715,7 @@ function renderChannel(data, view) {
   $("route").textContent = direct ? `Goes to ${channel.name}.`
     : channel.members.length === 0 ? "Nobody's here to answer yet."
     : channel.members.length === 1 ? `Goes to ${agentName(channel.members[0])}. Type @ to reach someone else.`
-    : "Type @ and a name to ask an agent, or @all for everyone.";
+    : "Type @ to ask an agent (@all for everyone) or to name a file.";
 
   const scroller = $("scroller");
   const atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
@@ -1239,11 +1239,113 @@ document.addEventListener("keydown", (event) => {
 });
 
 $("text").addEventListener("keydown", (event) => {
+  if (suggestKey(event)) return;
   if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
     event.preventDefault();
     $("composer").requestSubmit();
   }
 });
+
+// After an `@`: the channel's agents and the files in their folders. The arrows choose, Tab or
+// Return puts it in, Escape closes the list. Files are fetched again each time an @ is typed.
+const suggest = { chosen: 0, closed: null, files: null };
+
+function mentionAt() {
+  const text = $("text").value;
+  const before = text.slice(0, $("text").selectionStart);
+  const at = before.lastIndexOf("@");
+  if (at < 0) return null;
+  const typed = before.slice(at + 1);
+  const prev = before[at - 1];
+  return (!prev || /[\s([{]/.test(prev)) && !/\s/.test(typed) ? { at, typed } : null;
+}
+
+function fileRank(path, query) {
+  const lower = path.toLowerCase();
+  const name = lower.split("/").pop();
+  if (name.startsWith(query)) return 0;
+  if (name.includes(query)) return 1;
+  if (lower.includes(query)) return 2;
+  let i = 0;
+  for (const c of lower) if (c === query[i]) i++;
+  return i === query.length ? 3 : null;
+}
+
+function suggestions() {
+  const m = mentionAt();
+  const channel = channelOf(state.channel);
+  if (!m || !channel || suggest.closed === m.at) return [];
+  const query = m.typed.toLowerCase();
+  const out = [];
+  if (channel.kind === "group") {
+    for (const id of channel.members) {
+      const name = agentName(id);
+      if (name.toLowerCase().startsWith(query)) out.push({ text: name, detail: "Agent", face: agentFace(id, 20) });
+    }
+    if (channel.members.length > 1 && "all".startsWith(query)) out.push({ text: "all", detail: "Everyone here" });
+  }
+  if (query && suggest.files?.channel === channel.id) {
+    out.push(...suggest.files.list.map((path) => ({ path, rank: fileRank(path, query) })).filter((f) => f.rank !== null)
+      .sort((a, b) => a.rank - b.rank || a.path.length - b.path.length).slice(0, 8)
+      .map((f) => ({ text: f.path, detail: "File" })));
+  }
+  return out.slice(0, 8);
+}
+
+function drawSuggestions() {
+  const items = suggestions();
+  const list = $("suggestions");
+  list.hidden = !items.length;
+  if (suggest.chosen >= items.length) suggest.chosen = 0;
+  list.replaceChildren(...items.map((item, i) => el("li", {
+    role: "option", "aria-selected": String(i === suggest.chosen),
+    onmousedown: (event) => { event.preventDefault(); acceptSuggestion(i); },
+  }, item.face || el("span", { class: "glyph" }, item.detail === "File" ? "▤" : "@"), el("span", { class: "grow" }, item.text), el("span", { class: "note" }, item.detail))));
+}
+
+function acceptSuggestion(i) {
+  const item = suggestions()[i];
+  const m = mentionAt();
+  if (!item || !m) return;
+  const text = $("text").value;
+  const rest = text.slice(m.at + 1 + m.typed.length).trimStart();
+  const head = `${text.slice(0, m.at)}@${item.text} `;
+  $("text").value = head + rest;
+  $("text").setSelectionRange(head.length, head.length);
+  suggest.chosen = 0;
+  drawSuggestions();
+  resize();
+}
+
+function suggestKey(event) {
+  const count = suggestions().length;
+  if (!count || event.isComposing) return false;
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") suggest.chosen = (suggest.chosen + (event.key === "ArrowDown" ? 1 : count - 1)) % count;
+  else if (event.key === "Tab" || (event.key === "Enter" && !event.shiftKey)) acceptSuggestion(suggest.chosen);
+  else if (event.key === "Escape") suggest.closed = mentionAt()?.at ?? null;
+  else return false;
+  event.preventDefault();
+  drawSuggestions();
+  return true;
+}
+
+async function loadFiles() {
+  const channel = state.channel;
+  try {
+    suggest.files = { channel, list: await api(`/api/channels/${channel}/files`) };
+  } catch (e) {
+    console.warn("could not list the files", e);
+  }
+  drawSuggestions();
+}
+
+$("text").addEventListener("input", (event) => {
+  suggest.chosen = 0;
+  if (event.data?.includes("@")) loadFiles();
+  drawSuggestions();
+});
+$("text").addEventListener("click", drawSuggestions);
+$("text").addEventListener("blur", () => { $("suggestions").hidden = true; });
 const resize = () => { $("text").style.height = "auto"; $("text").style.height = `${$("text").scrollHeight}px`; };
 $("text").addEventListener("input", resize);
 $("stop").addEventListener("click", () => run({ command: "cancel", channel: state.channel }));
