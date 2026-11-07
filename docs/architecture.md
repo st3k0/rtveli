@@ -173,12 +173,18 @@ client of it like the window.
   because clients read when the version moves and would otherwise read forever.
 - **The API** (`api.rs`) is small and typed: `GET /api/state` answers a `Snapshot` (agents with
   their status, channels with each member's session and the pending questions, workflows with their
-  runs, people, who you are), `GET /api/channels/{id}` a channel's latest 300 messages,
+  runs, people, who you are, and each channel's latest entry as one line), `GET /api/channels/{id}` a
+  channel's latest 300 messages, or with `?epoch=…&since=…` only those added or changed since,
   `POST /api/command` takes a serialized `Command`, the same enum the window uses, `/api/people` is
   the owner's, and `GET /api/events` is a WebSocket that sends the version and pings every 25
   seconds so proxies keep it open. Clients refetch what they show when the version moves, so there is
   no event protocol to keep in step with the core. `Snapshot` lives in `rtveli-core`
   (`workspace.rs`), next to the trait it feeds.
+- **Only what changed.** Each conversation stamps every new or changed entry (streamed text, a tool
+  call's status, an answered approval) with its next revision. A client keeps the revision it has
+  and the core's epoch (random per run); asking with both brings only newer entries, merged by id
+  (`ChannelMessages::merge_into`). A new epoch means the server restarted, and the client starts over
+  with the latest messages.
 - **People and tokens.** A person has a name, a role (owner or member) and a token: 256 random bits,
   sent as `Authorization: Bearer`, or `?token=` for the WebSocket, which browsers can't give headers.
   Only its SHA-256 is stored. Invite links carry the token in the URL's fragment, which browsers
@@ -207,11 +213,17 @@ client of it like the window.
 - **Reads** answer from a mirror of the latest `Snapshot` and the shown channel's messages, so
   drawing never waits on the network.
 - **Two threads** keep the mirror fresh. One listens on `/api/events` (reconnecting every 2 seconds
-  when it drops) and marks the state stale; the other fetches when it's stale, at most every 150 ms,
+  when it drops) and marks the state stale; the other fetches when it's stale (only the shown channel's changes), at most every 150 ms,
   and hands the result to the window's thread through `poll`. Changes during a fetch make one more
   fetch, not one each, so a streaming agent costs a few fetches a second.
-- **Commands** wait for the server's answer, then fetch at once, so reads reflect them (a new
-  agent's channel opens straight away). A refusal comes back in the server's words.
+- **Chat commands don't wait.** Sending, answering questions and approvals, and stopping go through
+  `Workspace::post`: a third thread sends them in order, and each answer comes back through `poll`
+  and `Workspace::answers` with its ticket. A message you send shows at once, until the server's
+  copy replaces it; if the server refuses it, its text goes back in the composer. Locally `post` just
+  runs the command.
+- **Commands whose results the window reads straight away** (a new agent, whose channel opens)
+  wait for the server's answer through `execute`, then fetch at once. A refusal comes back in the
+  server's words.
 - **Its tests** run against `demo_server()`: a member works with the team, the owner manages, bad
   links and revoked tokens are refused; the app's tests connect the window, work, and disconnect.
 
@@ -263,5 +275,6 @@ marked dirty and written in one transaction per poll.
   tested once; the price is that the trait is the read surface of `Core`, kept in step by hand.
 - **The server refetches instead of streaming events.** A version number over the WebSocket, then
   plain GETs, means a client that missed something just catches up, and the API is the accessors the
-  window already uses. A channel's view is a few hundred messages, cheap to send again.
+  window already uses. Messages come as only what changed since the client's revision, so a
+  streaming agent costs a few small fetches a second.
 - **Rune is pinned to one commit.** It is pre-release. `rune` and `rune-kit` move together, on purpose.
