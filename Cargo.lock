@@ -3150,6 +3150,7 @@ dependencies = [
  "rtveli-agents",
  "rtveli-core",
  "rtveli-hub",
+ "rtveli-server",
  "serde",
  "serde_json",
  "tempfile",

@@ -14,9 +14,6 @@
 //! The first start creates the owner and prints their link. Agents run on this machine, on the
 //! plans signed in here (`claude`, `codex`).
 
-mod api;
-mod engine;
-
 use std::io::{self, BufReader};
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -26,7 +23,7 @@ use rtveli_core::model::Role;
 use rtveli_core::{Core, demo, paths};
 use tracing_subscriber::EnvFilter;
 
-use crate::engine::Engine;
+use rtveli_server::{Engine, api};
 
 const DEFAULT_LISTEN: &str = "127.0.0.1:7420";
 const MCP_FLAG: &str = "--mcp";
@@ -241,4 +238,17 @@ fn serve_demo_agent() -> ExitCode {
 }
 
 #[cfg(test)]
-mod tests;
+mod tests {
+    use super::{Task, parse};
+
+    #[test]
+    fn arguments_choose_what_a_start_does() {
+        let args = |line: &str| parse(&line.split_whitespace().map(String::from).collect::<Vec<_>>());
+        assert_eq!(args("").unwrap().task, Task::Serve);
+        assert_eq!(args("--data /srv invite Nino").unwrap().task, Task::Invite("Nino".into()));
+        assert_eq!(args("link Mirian --data /srv").unwrap().task, Task::Link("Mirian".into()));
+        assert!(args("invite").unwrap_err().contains("needs a name"));
+        let demo = args("--data /srv --demo --listen 0.0.0.0:80").unwrap();
+        assert_eq!((demo.data, demo.listen.port()), (std::path::PathBuf::from("/srv/demo"), 80));
+    }
+}
