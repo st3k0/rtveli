@@ -77,7 +77,7 @@ fn every_scene_lays_out_its_parts() {
     );
     assert_on_screen(
         &preview(scenes::model_picker),
-        &["model-picker", "provider-0", "model-search", "model-default", "model-1", "agent-effort"],
+        &["model-picker", "provider-claude_code", "model-search", "model-default", "model-1", "agent-effort"],
     );
     assert_on_screen(
         &preview(scenes::channel_editor),
@@ -210,7 +210,7 @@ fn an_ollama_agent_needs_a_model() {
     let mut rt = preview(scenes::welcome);
     set(&mut rt, |app| app.agent_editor.name = TextEdit::new("Llama"));
     press(&mut rt, "agent-model-button");
-    press(&mut rt, "provider-3");
+    press(&mut rt, "provider-ollama");
     press(&mut rt, "model-search");
     set(&mut rt, |app| {
         if let Some(picker) = &mut app.agent_editor.picker {
@@ -362,8 +362,8 @@ fn the_rail_switches_the_list_and_shows_providers_and_settings() {
     let mut rt = preview(scenes::team);
     assert_on_screen(&rt, &["rail", "rail-chats", "rail-agents", "rail-workflows", "rail-settings"]);
     // Ada runs on Claude Code and Linus on Codex: their providers sit on the rail.
-    assert_on_screen(&rt, &["rail-provider-0", "rail-provider-1"]);
-    assert!(rt.find("rail-provider-2").is_none(), "nobody runs on Gemini");
+    assert_on_screen(&rt, &["rail-provider-claude_code", "rail-provider-codex"]);
+    assert!(rt.find("rail-provider-gemini").is_none(), "nobody runs on Gemini");
     assert_on_screen(&rt, &["channel-3", "agent-1"]);
 
     press(&mut rt, "rail-agents");
@@ -374,9 +374,12 @@ fn the_rail_switches_the_list_and_shows_providers_and_settings() {
 
     press(&mut rt, "rail-workflows");
     assert_on_screen(&rt, &["new-workflow"]);
-    press(&mut rt, "rail-provider-1");
+    press(&mut rt, "rail-provider-codex");
     assert_eq!(rt.state.pane, Pane::Settings);
-    assert_on_screen(&rt, &["provider-row-0", "provider-row-5", "provider-load-1"]);
+    assert_on_screen(
+        &rt,
+        &["provider-row-claude_code", "provider-row-cline", "provider-row-custom", "provider-load-codex"],
+    );
     press(&mut rt, "rail-chats");
     assert_eq!(rt.state.pane, Pane::Chat);
 }

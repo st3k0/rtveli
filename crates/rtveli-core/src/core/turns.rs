@@ -335,7 +335,7 @@ impl Core {
                 if let (Some(team), Some(token)) = (&mut self.team, &token) {
                     team.tokens.remove(token);
                 }
-                return Err(CoreError::Io(e.to_string()));
+                return Err(super::start_error(provider.kind(), &e));
             }
         };
         tracing::info!(agent = %key.agent, channel = %key.channel, provider = %provider.describe(), "session starting");

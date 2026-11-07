@@ -276,7 +276,7 @@ impl App {
 #[derive(Default)]
 pub struct ProviderFields {
     pub kind: ProviderKind,
-    /// Optional for Claude Code, Codex and Gemini (the provider's default); needed for chat models.
+    /// Optional for agent programs (the provider's default); needed for chat models.
     pub model: TextEdit,
     pub command: TextEdit,
     pub base_url: TextEdit,
@@ -301,17 +301,17 @@ impl ProviderFields {
     pub fn provider(&self) -> Provider {
         let text = |edit: &TextEdit| edit.text.trim().to_string();
         let optional = |edit: &TextEdit| Some(text(edit)).filter(|t| !t.is_empty());
+        if let Some(program) = Provider::program(self.kind, optional(&self.model)) {
+            return program;
+        }
         match self.kind {
-            ProviderKind::ClaudeCode => Provider::ClaudeCode { model: optional(&self.model) },
-            ProviderKind::Codex => Provider::Codex { model: optional(&self.model) },
-            ProviderKind::Gemini => Provider::Gemini { model: optional(&self.model) },
             ProviderKind::Ollama => Provider::Ollama { model: text(&self.model) },
             ProviderKind::OpenAi => Provider::OpenAi {
                 base_url: text(&self.base_url),
                 model: text(&self.model),
                 api_key_env: optional(&self.api_key_env),
             },
-            ProviderKind::Custom => Provider::Custom { command: text(&self.command) },
+            _ => Provider::Custom { command: text(&self.command) },
         }
     }
 
@@ -346,6 +346,14 @@ pub fn hint(kind: ProviderKind) -> &'static str {
         ProviderKind::Gemini => {
             "Runs the Gemini CLI on your Google login or API key. The first start asks you to sign in."
         }
+        ProviderKind::OpenCode => {
+            "Runs your installed `opencode` on the providers you signed in to with `opencode auth login`."
+        }
+        ProviderKind::Cursor => {
+            "Runs your installed Cursor CLI on your Cursor plan. Sign in once with `cursor-agent login`."
+        }
+        ProviderKind::Grok => "Runs your installed Grok Build on your xAI plan. Sign in once by running `grok`.",
+        ProviderKind::Cline => "Runs your installed Cline CLI on the account you set up with `cline auth`.",
         ProviderKind::Ollama => {
             "A local model, free and private. Chat only: it can't read files, run commands or hand off work."
         }

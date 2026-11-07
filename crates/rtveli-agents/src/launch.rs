@@ -8,6 +8,12 @@ pub const CLAUDE_ACP_PACKAGE: &str = "@agentclientprotocol/claude-agent-acp@0.10
 pub const GEMINI_CLI_PACKAGE: &str = "@google/gemini-cli@0.67.0";
 /// Codex runs as the user's own `codex` program, in app-server mode.
 pub const CODEX_PROGRAM: &str = "codex";
+/// These run as the user's own installed programs, with their own sign-in and settings.
+pub const OPENCODE_PROGRAM: &str = "opencode";
+/// Cursor's installer also adds it as `agent`; `cursor-agent` can't be another program's.
+pub const CURSOR_PROGRAM: &str = "cursor-agent";
+pub const GROK_PROGRAM: &str = "grok";
+pub const CLINE_PROGRAM: &str = "cline";
 /// Where Ollama listens unless `OLLAMA_HOST` says otherwise.
 pub const OLLAMA_DEFAULT_URL: &str = "http://localhost:11434";
 
@@ -100,6 +106,10 @@ impl Launch {
         match provider {
             Provider::ClaudeCode { model } => Ok(acp("npx", &["-y", CLAUDE_ACP_PACKAGE], model)),
             Provider::Gemini { model } => Ok(acp("npx", &["-y", GEMINI_CLI_PACKAGE, "--acp"], model)),
+            Provider::OpenCode { model } => Ok(acp(OPENCODE_PROGRAM, &["acp"], model)),
+            Provider::Cursor { model } => Ok(acp(CURSOR_PROGRAM, &["acp"], model)),
+            Provider::Grok { model } => Ok(acp(GROK_PROGRAM, &["agent", "stdio"], model)),
+            Provider::Cline { model } => Ok(acp(CLINE_PROGRAM, &["--acp"], model)),
             Provider::Codex { model } => Ok(Launch::Codex(CodexLaunch {
                 program: CODEX_PROGRAM.into(),
                 cwd,
@@ -190,6 +200,19 @@ mod tests {
         assert!(
             matches!(codex, Launch::Codex(c) if c.program == CODEX_PROGRAM && c.model.as_deref() == Some("gpt-6-luna"))
         );
+    }
+
+    #[test]
+    fn installed_programs_run_in_acp_mode() {
+        let run = |provider: Provider| {
+            let launch = acp(Launch::for_provider(&provider, "/w").unwrap());
+            (launch.program, launch.args.join(" "), launch.model)
+        };
+        let grok = Some("grok-4.7".to_string());
+        assert_eq!(run(Provider::OpenCode { model: None }), ("opencode".into(), "acp".into(), None));
+        assert_eq!(run(Provider::Cursor { model: None }), ("cursor-agent".into(), "acp".into(), None));
+        assert_eq!(run(Provider::Grok { model: grok.clone() }), ("grok".into(), "agent stdio".into(), grok));
+        assert_eq!(run(Provider::Cline { model: None }), ("cline".into(), "--acp".into(), None));
     }
 
     #[test]

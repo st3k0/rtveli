@@ -36,6 +36,27 @@ pub enum Provider {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         model: Option<String>,
     },
+    /// OpenCode in ACP mode (`opencode acp`), on the providers signed in with `opencode auth login`.
+    #[serde(rename = "opencode")]
+    OpenCode {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+    },
+    /// Cursor's CLI agent in ACP mode (`cursor-agent acp`), on the user's Cursor login.
+    Cursor {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+    },
+    /// xAI's Grok Build over ACP (`grok agent stdio`), on the user's grok.com login.
+    Grok {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+    },
+    /// Cline's CLI in ACP mode (`cline --acp`), on the account set up with `cline auth`.
+    Cline {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+    },
     /// Any other ACP agent program, as a command line (`program arg ...`).
     Custom { command: String },
     /// A local model served by Ollama (`OLLAMA_HOST`, default `http://localhost:11434`). Chat only:
@@ -65,16 +86,25 @@ pub enum ProviderKind {
     ClaudeCode,
     Codex,
     Gemini,
+    #[serde(rename = "opencode")]
+    OpenCode,
+    Cursor,
+    Grok,
+    Cline,
     Ollama,
     OpenAi,
     Custom,
 }
 
 impl ProviderKind {
-    pub const ALL: [ProviderKind; 6] = [
+    pub const ALL: [ProviderKind; 10] = [
         ProviderKind::ClaudeCode,
         ProviderKind::Codex,
         ProviderKind::Gemini,
+        ProviderKind::OpenCode,
+        ProviderKind::Cursor,
+        ProviderKind::Grok,
+        ProviderKind::Cline,
         ProviderKind::Ollama,
         ProviderKind::OpenAi,
         ProviderKind::Custom,
@@ -82,7 +112,46 @@ impl ProviderKind {
 
     /// Whether you can choose how hard its agents think.
     pub fn has_effort(self) -> bool {
-        matches!(self, ProviderKind::ClaudeCode | ProviderKind::Codex | ProviderKind::Gemini)
+        matches!(self, ProviderKind::ClaudeCode | ProviderKind::Codex | ProviderKind::Gemini | ProviderKind::Grok)
+    }
+
+    /// Whether it is a known agent program: it picks a default model, says which models it offers,
+    /// and can be asked for them before any agent runs on it.
+    pub fn is_program(self) -> bool {
+        Provider::program(self, None).is_some()
+    }
+
+    /// How to install and sign in to the program, for when it isn't found.
+    pub fn install_hint(self) -> Option<&'static str> {
+        Some(match self {
+            ProviderKind::Codex => "Install it with `npm i -g @openai/codex`, then run `codex login`.",
+            ProviderKind::OpenCode => {
+                "Install it with `curl -fsSL https://opencode.ai/install | bash`, then run `opencode auth login`."
+            }
+            ProviderKind::Cursor => {
+                "Install it with `curl https://cursor.com/install -fsS | bash`, then run `cursor-agent login`."
+            }
+            ProviderKind::Grok => "Install Grok Build from x.ai, then run `grok` once to sign in.",
+            ProviderKind::Cline => "Install it with `npm i -g cline`, then run `cline auth`.",
+            ProviderKind::ClaudeCode | ProviderKind::Gemini => "It runs through `npx`: install Node.js.",
+            ProviderKind::Ollama | ProviderKind::OpenAi | ProviderKind::Custom => return None,
+        })
+    }
+
+    /// Its name in JSON and in keys: `claude_code`, `opencode`.
+    pub fn id(self) -> &'static str {
+        match self {
+            ProviderKind::ClaudeCode => "claude_code",
+            ProviderKind::Codex => "codex",
+            ProviderKind::Gemini => "gemini",
+            ProviderKind::OpenCode => "opencode",
+            ProviderKind::Cursor => "cursor",
+            ProviderKind::Grok => "grok",
+            ProviderKind::Cline => "cline",
+            ProviderKind::Ollama => "ollama",
+            ProviderKind::OpenAi => "open_ai",
+            ProviderKind::Custom => "custom",
+        }
     }
 
     pub fn label(self) -> &'static str {
@@ -90,6 +159,10 @@ impl ProviderKind {
             ProviderKind::ClaudeCode => "Claude Code",
             ProviderKind::Codex => "Codex",
             ProviderKind::Gemini => "Gemini",
+            ProviderKind::OpenCode => "OpenCode",
+            ProviderKind::Cursor => "Cursor",
+            ProviderKind::Grok => "Grok",
+            ProviderKind::Cline => "Cline",
             ProviderKind::Ollama => "Ollama",
             ProviderKind::OpenAi => "OpenAI-compatible",
             ProviderKind::Custom => "Custom command",
@@ -107,11 +180,30 @@ pub struct ModelOption {
 }
 
 impl Provider {
+    /// A known agent program of this kind, on `model` (`None`: its default). `None` for chat APIs
+    /// and custom commands, which need more than a model.
+    pub fn program(kind: ProviderKind, model: Option<String>) -> Option<Provider> {
+        Some(match kind {
+            ProviderKind::ClaudeCode => Provider::ClaudeCode { model },
+            ProviderKind::Codex => Provider::Codex { model },
+            ProviderKind::Gemini => Provider::Gemini { model },
+            ProviderKind::OpenCode => Provider::OpenCode { model },
+            ProviderKind::Cursor => Provider::Cursor { model },
+            ProviderKind::Grok => Provider::Grok { model },
+            ProviderKind::Cline => Provider::Cline { model },
+            ProviderKind::Ollama | ProviderKind::OpenAi | ProviderKind::Custom => return None,
+        })
+    }
+
     pub fn kind(&self) -> ProviderKind {
         match self {
             Provider::ClaudeCode { .. } => ProviderKind::ClaudeCode,
             Provider::Codex { .. } => ProviderKind::Codex,
             Provider::Gemini { .. } => ProviderKind::Gemini,
+            Provider::OpenCode { .. } => ProviderKind::OpenCode,
+            Provider::Cursor { .. } => ProviderKind::Cursor,
+            Provider::Grok { .. } => ProviderKind::Grok,
+            Provider::Cline { .. } => ProviderKind::Cline,
             Provider::Custom { .. } => ProviderKind::Custom,
             Provider::Ollama { .. } => ProviderKind::Ollama,
             Provider::OpenAi { .. } => ProviderKind::OpenAi,
@@ -125,7 +217,13 @@ impl Provider {
     /// The chosen model, if any.
     pub fn model(&self) -> Option<&str> {
         match self {
-            Provider::ClaudeCode { model } | Provider::Codex { model } | Provider::Gemini { model } => model.as_deref(),
+            Provider::ClaudeCode { model }
+            | Provider::Codex { model }
+            | Provider::Gemini { model }
+            | Provider::OpenCode { model }
+            | Provider::Cursor { model }
+            | Provider::Grok { model }
+            | Provider::Cline { model } => model.as_deref(),
             Provider::Ollama { model } | Provider::OpenAi { model, .. } => Some(model),
             Provider::Custom { .. } => None,
         }
@@ -337,5 +435,23 @@ mod tests {
         assert_eq!(serde_json::to_string(&luna).unwrap(), r#"{"kind":"codex","model":"gpt-6-luna"}"#);
         assert_eq!(luna.describe(), "Codex (gpt-6-luna)");
         assert_eq!(Provider::default().describe(), "Claude Code");
+    }
+
+    #[test]
+    fn agent_programs_are_built_from_their_kind_and_named_plainly() {
+        let programs: Vec<ProviderKind> = ProviderKind::ALL.into_iter().filter(|k| k.is_program()).collect();
+        assert_eq!(programs.len(), 7);
+        for kind in programs {
+            let provider = Provider::program(kind, Some("m".into())).unwrap();
+            assert_eq!((provider.kind(), provider.model()), (kind, Some("m")));
+            assert!(provider.has_tools() && kind.install_hint().is_some(), "{kind:?}");
+            let json = serde_json::to_value(provider).unwrap();
+            assert_eq!(json["kind"], serde_json::to_value(kind).unwrap());
+        }
+        for kind in ProviderKind::ALL {
+            assert_eq!(serde_json::to_value(kind).unwrap(), kind.id(), "the id is the JSON name");
+        }
+        assert_eq!(Provider::program(ProviderKind::Ollama, Some("m".into())), None);
+        assert!(ProviderKind::Grok.has_effort() && !ProviderKind::OpenCode.has_effort());
     }
 }

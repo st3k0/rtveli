@@ -167,9 +167,8 @@ fn provider(app: &App, kind: ProviderKind, k: &Kit) -> El {
     };
     let names: Vec<&str> = on_it.iter().map(|a| a.name()).collect();
     let help = format!("{} · {} · {state}", short_label(kind), names.join(", "));
-    let i = ProviderKind::ALL.iter().position(|&p| p == kind).unwrap_or(0);
     row()
-        .key(format!("rail-provider-{i}"))
+        .key(format!("rail-provider-{}", kind.id()))
         .role("button")
         .label(help.clone())
         .help(help)

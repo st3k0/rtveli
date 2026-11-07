@@ -6,6 +6,7 @@
 //! cargo run -p rtveli-agents --bin agent_probe                          # Claude Code
 //! cargo run -p rtveli-agents --bin agent_probe -- --codex --model gpt-6-luna "Say hi."
 //! cargo run -p rtveli-agents --bin agent_probe -- --gemini "Say hi."
+//! cargo run -p rtveli-agents --bin agent_probe -- --grok      # also --opencode, --cursor, --cline
 //! cargo run -p rtveli-agents --bin agent_probe -- --ollama llama3.2 "Say hi."
 //! cargo run -p rtveli-agents --bin agent_probe -- --command "my-agent --acp"
 //! ```
@@ -30,6 +31,10 @@ fn main() -> ExitCode {
         match arg.as_str() {
             "--codex" => provider = Provider::Codex { model: None },
             "--gemini" => provider = Provider::Gemini { model: None },
+            "--opencode" => provider = Provider::OpenCode { model: None },
+            "--cursor" => provider = Provider::Cursor { model: None },
+            "--grok" => provider = Provider::Grok { model: None },
+            "--cline" => provider = Provider::Cline { model: None },
             "--model" => model = args.next(),
             "--command" => provider = Provider::Custom { command: args.next().unwrap_or_default() },
             "--ollama" => provider = Provider::Ollama { model: args.next().unwrap_or_default() },
@@ -37,13 +42,8 @@ fn main() -> ExitCode {
         }
     }
 
-    if let Some(model) = model {
-        provider = match provider {
-            Provider::ClaudeCode { .. } => Provider::ClaudeCode { model: Some(model) },
-            Provider::Codex { .. } => Provider::Codex { model: Some(model) },
-            Provider::Gemini { .. } => Provider::Gemini { model: Some(model) },
-            other => other,
-        };
+    if let Some(program) = model.and_then(|model| Provider::program(provider.kind(), Some(model))) {
+        provider = program;
     }
     let dir = std::env::temp_dir().join("rtveli-probe");
     if let Err(e) = std::fs::create_dir_all(&dir) {
