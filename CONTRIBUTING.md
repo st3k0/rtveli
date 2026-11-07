@@ -44,7 +44,8 @@ CI runs the same three. Real-agent checks are opt-in; see the README.
   `ui::message::blocks` (days, your messages, each author's turn with its steps, events), and the
   web client mirrors it in `blocks()`: change both together. Agents' avatars are drawn from their
   `Look` in `ui::avatar` and in `app.js` (`SHAPES`, `SWATCHES`, `lookForId`): change both together,
-  so an agent looks the same in both clients. Fills that must show
+  so an agent looks the same in both clients. The rail's
+  icons (`ui::icons`, `RAIL_ICONS` in `app.js`) are shared the same way. Fills that must show
   on the background in light and dark use `ui::tone`, not `surface_raised`.
 - **Chat actions post, forms execute.** Something a person does in a conversation goes through
   `App::post` and `Workspace::post`, so a server never makes the window wait; use `execute` only when

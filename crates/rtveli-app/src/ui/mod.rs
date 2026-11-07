@@ -8,9 +8,12 @@ pub mod chat;
 mod connect;
 pub mod diff;
 mod form;
+mod icons;
 pub mod logos;
 mod message;
 mod model_picker;
+mod rail;
+mod settings;
 mod sidebar;
 pub mod time;
 mod workflow_editor;
@@ -37,6 +40,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
         .w_full()
         .h_full()
         .fill(k.c.bg_base)
+        .child(rail::view(app, k))
         .child(sidebar::view(app, k))
         .child(el().w(1.0).h_full().fill(k.c.border_weak))
         .child(main_pane(app, k));
@@ -51,6 +55,7 @@ fn main_pane(app: &App, k: &Kit) -> El {
         (Pane::ChannelEditor, _) => channel_editor::view(app, k),
         (Pane::WorkflowEditor, _) => workflow_editor::view(app, k),
         (Pane::Connect, _) => connect::view(app, k),
+        (Pane::Settings, _) => settings::view(app, k),
         (Pane::AgentEditor | Pane::Chat, _) => agent_editor::view(app, k),
     };
     let mut pane = col().key("main").grow(1.0).min_w(0.0).h_full();

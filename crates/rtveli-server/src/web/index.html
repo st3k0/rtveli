@@ -19,44 +19,35 @@
   </div>
 
   <div id="app" class="app" hidden>
-    <nav class="sidebar" aria-label="Channels, workflows and agents">
+    <nav class="rail" aria-label="Sections">
+      <button id="rail-workspace" class="rail-workspace" title="Settings"><span class="logo">R</span></button>
+      <span class="rail-rule"></span>
+      <button id="rail-chats" class="rail-button" data-section="chats" title="Chats" aria-label="Chats"></button>
+      <button id="rail-agents" class="rail-button" data-section="agents" title="Agents" aria-label="Agents"></button>
+      <button id="rail-workflows" class="rail-button" data-section="workflows" title="Workflows" aria-label="Workflows"></button>
+      <span class="rail-space"></span>
+      <div id="rail-providers" class="rail-providers"></div>
+      <span class="rail-rule"></span>
+      <button id="rail-settings" class="rail-button" title="Settings" aria-label="Settings"></button>
+    </nav>
+
+    <nav class="sidebar" aria-label="Chats, agents and workflows">
       <header class="sidebar-head">
-        <div class="logo">R</div>
-        <div class="brand">
-          <div class="brand-name">Rtveli</div>
-          <div id="place" class="brand-place"></div>
-        </div>
+        <div id="list-title" class="list-title">Chats</div>
         <button id="stop-all" class="ghost owner-only" hidden>Stop all</button>
+        <button id="new-channel" class="ghost icon owner-only" title="New channel" aria-label="New channel">#</button>
+        <button id="new-agent" class="ghost icon owner-only" title="New agent" aria-label="New agent">+</button>
       </header>
       <div class="search">
-        <input id="search" type="search" placeholder="Search" autocomplete="off" aria-label="Search channels and agents">
+        <input id="search" type="search" placeholder="Search" autocomplete="off" aria-label="Search">
       </div>
       <div class="sidebar-list">
-        <section>
-          <h2>Channels <button id="new-channel" class="ghost add owner-only" title="New channel" aria-label="New channel">+</button></h2>
-          <ul id="channels"></ul>
-        </section>
-        <section>
-          <h2>Workflows</h2>
-          <ul id="workflows"></ul>
-        </section>
-        <section>
-          <h2>Agents <button id="new-agent" class="ghost add owner-only" title="New agent" aria-label="New agent">+</button></h2>
-          <ul id="agents"></ul>
-        </section>
+        <ul id="list"></ul>
       </div>
-      <footer class="sidebar-foot">
-        <div id="me-avatar"></div>
-        <div class="me">
-          <div id="me" class="me-name"></div>
-          <div id="me-role" class="me-role"></div>
-        </div>
-        <button id="invite" class="ghost owner-only" title="Invite a teammate">Invite</button>
-      </footer>
     </nav>
 
     <main class="main">
-      <header class="chat-head">
+      <header id="chat-head" class="chat-head">
         <div id="head-face"></div>
         <div class="titles">
           <div id="title" class="title"></div>
@@ -65,10 +56,11 @@
         <div id="members" class="members"></div>
       </header>
       <div id="error" class="banner" role="alert" hidden></div>
+      <div id="settings" class="settings column" hidden></div>
       <div id="scroller" class="scroller">
         <div id="messages" class="messages column" aria-live="polite"></div>
       </div>
-      <div class="column">
+      <div id="chat-foot" class="column">
         <div id="asks" class="asks"></div>
         <form id="composer" class="composer">
           <textarea id="text" rows="1" placeholder="Message" aria-label="Message"></textarea>

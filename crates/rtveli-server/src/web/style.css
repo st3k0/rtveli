@@ -1,6 +1,7 @@
 :root {
   --bg: #ffffff;
   --side: #f2f2f3;
+  --rail: #e8e8eb;
   --tone: #f4f4f5;
   --bubble: #ececee;
   --weak: #f6f6f7;
@@ -25,6 +26,7 @@
   :root {
     --bg: #18181b;
     --side: #131316;
+    --rail: #0e0e11;
     --tone: #202024;
     --bubble: #2c2c31;
     --weak: #1e1e22;
@@ -98,9 +100,37 @@ input, textarea, select {
 
 .app { display: flex; height: 100%; }
 
+/* Rail: the workspace, sections, providers, settings */
+.rail { width: 68px; flex: none; background: var(--rail); border-right: 1px solid var(--border); display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 14px 0; }
+.rail-workspace { background: none; border: none; padding: 0; }
+.rail-workspace .logo { width: 36px; height: 36px; border-radius: 11px; font-size: 17px; }
+.rail-rule { width: 28px; height: 1px; background: var(--border); margin: 4px 0; }
+.rail-space { flex: 1; }
+.rail-button { position: relative; width: 44px; height: 44px; border-radius: 12px; border: none; background: none; color: var(--muted); display: flex; align-items: center; justify-content: center; padding: 0; }
+.rail-button:hover { background: var(--tone); filter: none; }
+.rail-button[aria-current="true"] { background: var(--bubble); color: var(--text); }
+.rail-dot { position: absolute; top: 9px; right: 9px; width: 9px; height: 9px; box-shadow: 0 0 0 2px var(--rail); }
+.dot.ok { background: var(--ok); }
+.rail-providers { display: flex; flex-direction: column; gap: 8px; align-items: center; }
+.rail-provider { width: 40px; height: 40px; border-radius: 50%; padding: 0; display: flex; align-items: center; justify-content: center; background: none; border: 2px solid var(--ok); color: var(--text); }
+.rail-provider.info { border-color: var(--info); }
+.rail-provider.warn { border-color: var(--warn); }
+
+/* Settings */
+.settings { flex: 1; overflow-y: auto; padding-top: 24px; padding-bottom: 24px; }
+.settings h2 { font-size: 18px; margin: 0 0 16px; }
+.settings h3 { font-size: 12.5px; color: var(--muted); font-weight: 600; margin: 18px 0 8px; }
+.settings-card { border: 1px solid var(--border); border-radius: var(--radius); background: var(--tone); }
+.settings-row { display: flex; gap: 12px; align-items: center; padding: 12px 14px; }
+.settings-row + .settings-row { border-top: 1px solid var(--border); }
+.settings-row .grow { flex: 1; min-width: 0; }
+.settings-row .tile { width: 32px; height: 32px; }
+
 /* Sidebar */
 .sidebar { width: 272px; flex: none; background: var(--side); border-right: 1px solid var(--border); display: flex; flex-direction: column; }
 .sidebar-head { padding: 14px 14px 10px; display: flex; align-items: center; gap: 10px; }
+.list-title { flex: 1; font-weight: 600; font-size: 14px; }
+button.ghost.icon { font-size: 16px; padding: 2px 8px; }
 .brand { flex: 1; min-width: 0; }
 .brand-name { font-weight: 600; font-size: 14px; }
 .brand-place { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -249,6 +279,9 @@ dialog .checks input { width: auto; }
 
 @media (max-width: 720px) {
   .app { flex-direction: column; }
+  .rail { width: auto; flex-direction: row; padding: 8px 12px; border-right: none; border-bottom: 1px solid var(--border); }
+  .rail-providers { flex-direction: row; }
+  .rail-rule { display: none; }
   .sidebar { width: auto; max-height: 42vh; border-right: none; border-bottom: 1px solid var(--border); }
   .column { padding: 0 12px; }
   .chat-head { padding: 8px 12px; }

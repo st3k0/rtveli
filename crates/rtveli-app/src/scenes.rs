@@ -20,6 +20,8 @@ pub const SCENES: &[Scene] = &[
     ("team", team),
     ("agent-editor", agent_editor),
     ("model-picker", model_picker),
+    ("agents", agents),
+    ("settings", settings),
     ("channel-editor", channel_editor),
     ("workflow", workflow),
     ("approval", approval),
@@ -139,6 +141,18 @@ pub fn model_picker(app: &mut App) {
     app.agent_editor.provider.model = rune::TextEdit::new("sonnet");
     app.set_effort(Some(rtveli_core::model::Effort::High));
     app.open_picker(crate::app::Which::Main);
+}
+
+/// The Agents list: what each agent runs on.
+pub fn agents(app: &mut App) {
+    team(app);
+    app.show_section(crate::app::Section::Agents);
+}
+
+/// Settings, with the team's providers.
+pub fn settings(app: &mut App) {
+    team(app);
+    app.open_settings();
 }
 
 /// Editing #launch.

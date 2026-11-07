@@ -41,6 +41,10 @@ to sign in on its first start. For local models, run [Ollama](https://ollama.com
 cargo run -p rtveli-app
 ```
 
+- **The rail** down the left switches the list between Chats (channels and agents' direct
+  messages, the latest first), Agents (what each runs on) and Workflows. Below them sit the
+  providers your agents run on, ringed green when ready, blue while working, amber when a plan ran
+  out, and Settings: the workspace, every provider with its models, and where your data lives.
 - **Agents** each have a direct channel. Message one there, or add several to a **channel** and mention
   them: `@Ada fix the sign-in test, then hand the review to Linus`. `@all` asks everyone.
 - **Team tools.** Claude Code, Codex and other ACP agents get four tools: `handoff`, `post_message`,
