@@ -152,8 +152,9 @@ client of it like the window.
 
 - **One thread owns `Core`.** As in the window, one thread uses `Core`: the engine thread (`engine.rs`) owns it,
   runs jobs that axum handlers send it (a closure and a oneshot for the answer), and calls `poll()`
-  when agents wake it or every 5 seconds. After each job or poll that changed something it bumps a
-  version on a broadcast channel.
+  when agents wake it or every 5 seconds. `Engine::change` jobs, and polls that took in agents'
+  news, bump a version on a broadcast channel; `Engine::read` jobs never do, because clients read
+  when the version moves and would otherwise read forever.
 - **The API** (`api.rs`) is small: `GET /api/state` (agents, channels, workflows, people, who you
   are), `GET /api/channels/{id}` (messages, waiting questions, queue), `POST /api/command` (a
   serialized `Command`, the same enum the window uses), `/api/people` for the owner, and

@@ -29,7 +29,9 @@ CI runs the same three. Real-agent checks are opt-in; see the README.
   nothing queries them.
 - **Tests.** Name a test for the behaviour it checks (`names_are_unique_ignoring_case`). Prefer the fake
   agent or `Core::apply_event` over mocks. UI tests press real buttons in the headless runtime.
-- **Server.** Handlers send work to the engine thread with `Engine::with`; they never hold `Core`.
+- **Server.** Handlers send work to the engine thread with `Engine::read` or `Engine::change`; they
+  never hold `Core`. Use `read` for anything that doesn't change the core: clients refetch whenever
+  a `change` runs.
   A new command is allowed for members only if it is in `members_may`; the default is owner-only.
   The web client builds the page with DOM calls (`el(...)`), never `innerHTML`.
 - **UI.** Views read `&App` and wire handlers to `App` actions; they never change state themselves. Give

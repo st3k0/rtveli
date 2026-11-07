@@ -78,7 +78,7 @@ impl FromRequestParts<Engine> for Me {
         let Some(token) = header.or(query).filter(|t| !t.trim().is_empty()) else {
             return Err(ApiError(StatusCode::UNAUTHORIZED, "Sign in with your invite link.".into()));
         };
-        let person = engine.with(move |core| core.person_for_token(&token)).await.map_err(|_| gone())?;
+        let person = engine.read(move |core| core.person_for_token(&token)).await.map_err(|_| gone())?;
         match person {
             Ok(Some(person)) => Ok(Me(person)),
             Ok(None) => Err(ApiError(StatusCode::UNAUTHORIZED, "This link no longer works. Ask for a new one.".into())),
@@ -108,11 +108,11 @@ fn members_may(command: &Command) -> bool {
 }
 
 async fn state(State(engine): State<Engine>, Me(me): Me) -> Result<Json<Value>, ApiError> {
-    engine.with(move |core| Json(snapshot(core, &me))).await.map_err(|_| gone())
+    engine.read(move |core| Json(snapshot(core, &me))).await.map_err(|_| gone())
 }
 
 async fn channel(State(engine): State<Engine>, Me(_): Me, Path(id): Path<i64>) -> Result<Json<Value>, ApiError> {
-    let view = engine.with(move |core| channel_view(core, ChannelId(id))).await.map_err(|_| gone())?;
+    let view = engine.read(move |core| channel_view(core, ChannelId(id))).await.map_err(|_| gone())?;
     view.map(Json).ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "No such channel.".into()))
 }
 
@@ -125,7 +125,7 @@ async fn command(
         owner_only(&me)?;
     }
     let result =
-        engine.with(move |core| core.execute_as(Author::Person(me.as_ref()), command)).await.map_err(|_| gone())?;
+        engine.change(move |core| core.execute_as(Author::Person(me.as_ref()), command)).await.map_err(|_| gone())?;
     match result {
         Ok(outcome) => Ok(Json(json!({ "ok": true, "outcome": outcome }))),
         Err(e) => Err(ApiError(StatusCode::BAD_REQUEST, e.to_string())),
@@ -133,7 +133,7 @@ async fn command(
 }
 
 async fn people(State(engine): State<Engine>, Me(_): Me) -> Result<Json<Value>, ApiError> {
-    let people = engine.with(|core| core.people()).await.map_err(|_| gone())?;
+    let people = engine.read(|core| core.people()).await.map_err(|_| gone())?;
     people.map(|p| Json(json!(p))).map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }
 
@@ -145,7 +145,7 @@ struct Invite {
 /// Invite someone: they get a token, shown only in this answer.
 async fn invite(State(engine): State<Engine>, Me(me): Me, Json(invite): Json<Invite>) -> Result<Json<Value>, ApiError> {
     owner_only(&me)?;
-    let result = engine.with(move |core| core.invite(&invite.name, Role::Member)).await.map_err(|_| gone())?;
+    let result = engine.change(move |core| core.invite(&invite.name, Role::Member)).await.map_err(|_| gone())?;
     match result {
         Ok((person, token)) => Ok(Json(json!({ "person": person, "token": token }))),
         Err(e) => Err(ApiError(StatusCode::BAD_REQUEST, e.to_string())),
@@ -157,7 +157,7 @@ async fn remove_person(State(engine): State<Engine>, Me(me): Me, Path(id): Path<
     if me.id == PersonId(id) {
         return Err(ApiError(StatusCode::BAD_REQUEST, "You can't remove yourself.".into()));
     }
-    let result = engine.with(move |core| core.remove_person(PersonId(id))).await.map_err(|_| gone())?;
+    let result = engine.change(move |core| core.remove_person(PersonId(id))).await.map_err(|_| gone())?;
     result.map(|()| Json(json!({ "ok": true }))).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))
 }
 

@@ -174,17 +174,24 @@ fn the_web_client_is_served() {
     assert!(script.contains("/api/events"));
 }
 
+/// The next version, if one comes soon.
+async fn next(versions: &mut tokio::sync::broadcast::Receiver<u64>) -> Option<u64> {
+    tokio::time::timeout(Duration::from_millis(300), versions.recv()).await.ok().and_then(Result::ok)
+}
+
 #[test]
-fn every_change_bumps_the_version() {
+fn changes_bump_the_version_and_reads_do_not() {
     let engine = Engine::start(|wake| Core::in_memory(wake).map_err(|e| e.to_string())).unwrap();
     let mut versions = engine.subscribe();
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     runtime.block_on(async {
-        engine.with(|core| core.invite("Mirian", Role::Owner).map(|_| ())).await.unwrap().unwrap();
-        let first = tokio::time::timeout(Duration::from_secs(5), versions.recv()).await.unwrap().unwrap();
-        engine.with(|core| core.invite("Nino", Role::Member).map(|_| ())).await.unwrap().unwrap();
-        let second = tokio::time::timeout(Duration::from_secs(5), versions.recv()).await.unwrap().unwrap();
-        assert!(second > first);
+        engine.change(|core| core.invite("Mirian", Role::Owner).map(|_| ())).await.unwrap().unwrap();
+        let first = next(&mut versions).await.unwrap();
+        // Clients read when the version moves; reads moving it would loop them forever.
+        engine.read(|core| core.people().map(|p| p.len())).await.unwrap().unwrap();
+        assert_eq!(next(&mut versions).await, None);
+        engine.change(|core| core.invite("Nino", Role::Member).map(|_| ())).await.unwrap().unwrap();
+        assert!(next(&mut versions).await.unwrap() > first);
     });
 }
 
