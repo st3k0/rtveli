@@ -17,8 +17,9 @@ const MESSAGE_CHARS: usize = 1_500;
 /// Why the turn starts.
 #[derive(Clone, Copy, Debug)]
 pub enum Trigger<'a> {
-    /// The user wrote to the agent (in its direct channel, or mentioning it).
-    Message(&'a str),
+    /// A person wrote to the agent (in its direct channel, or mentioning it); `from` names them on
+    /// a shared workspace.
+    Message { text: &'a str, from: Option<&'a str> },
     /// Another agent handed it a task.
     Handoff { from: &'a str, task: &'a str },
     /// Interrupted work starts again (on another provider); the text says why.
@@ -56,7 +57,7 @@ impl Prompt<'_> {
         if direct
             && instructions.is_empty()
             && lines.is_empty()
-            && let Trigger::Message(text) = self.trigger
+            && let Trigger::Message { text, .. } = self.trigger
         {
             return text.to_string();
         }
@@ -127,14 +128,16 @@ impl Prompt<'_> {
     fn trigger_text(&self) -> String {
         let direct = self.channel.kind == ChannelKind::Direct;
         match self.trigger {
-            Trigger::Message(text) if direct => {
+            Trigger::Message { text, .. } if direct => {
                 if self.fresh {
                     format!("The user's new message:\n{text}")
                 } else {
                     text.to_string()
                 }
             }
-            Trigger::Message(text) => format!("The user wrote, mentioning you:\n{text}"),
+            Trigger::Message { text, from } => {
+                format!("{} wrote, mentioning you:\n{text}", from.unwrap_or("The user"))
+            }
             Trigger::Handoff { from, task } => {
                 format!(
                     "{from} handed you a task:\n{task}\n\nWhen you are done, reply in the channel with what you did."
@@ -156,6 +159,7 @@ impl Prompt<'_> {
 pub(crate) fn history_line(message: &Message, reader: &Agent) -> Option<String> {
     let who = match &message.author {
         Author::User => "User".to_string(),
+        Author::Person(person) => person.name.clone(),
         Author::Agent(agent) if agent.id == reader.id => reader.name().to_string(),
         Author::Agent(agent) => agent.name.clone(),
         Author::System => "Rtveli".to_string(),
@@ -233,7 +237,7 @@ mod tests {
             team_tools: true,
             fresh: true,
             history: &[],
-            trigger: Trigger::Message("Fix the test"),
+            trigger: Trigger::Message { text: "Fix the test", from: None },
         };
         assert_eq!(prompt.render(), "Fix the test");
         assert_eq!(Prompt { fresh: false, ..prompt }.render(), "Fix the test");
@@ -264,7 +268,7 @@ mod tests {
             team_tools: false,
             fresh: true,
             history: &history,
-            trigger: Trigger::Message("Fix it"),
+            trigger: Trigger::Message { text: "Fix it", from: None },
         };
         let expected = "You are Ada, an AI agent working for the user in the Rtveli app.\n\
             \nYour instructions:\nYou fix bugs. Be brief.\n\
@@ -295,7 +299,7 @@ mod tests {
             team_tools: true,
             fresh: true,
             history: &history,
-            trigger: Trigger::Message("@Ada fix the sign-in test"),
+            trigger: Trigger::Message { text: "@Ada fix the sign-in test", from: None },
         };
         let text = prompt.render();
         assert!(text.starts_with("You are Ada, an AI agent working with the user and other agents in the Rtveli app."));
@@ -361,7 +365,7 @@ mod tests {
             team_tools: false,
             fresh: true,
             history: &history,
-            trigger: Trigger::Message("next"),
+            trigger: Trigger::Message { text: "next", from: None },
         };
         let text = prompt.render();
         assert!(text.contains("(10 earlier messages left out)"));

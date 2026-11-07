@@ -1,7 +1,7 @@
 use rtveli_agents::LaunchError;
 use rtveli_model::{
-    AgentId, AgentSpec, ChannelError, ChannelId, ChannelSpec, Provider, RunId, SpecError, WorkflowError, WorkflowId,
-    WorkflowSpec,
+    AgentId, AgentSpec, ChannelError, ChannelId, ChannelSpec, PersonError, Provider, RunId, SpecError, WorkflowError,
+    WorkflowId, WorkflowSpec,
 };
 use rtveli_store::StoreError;
 use serde::{Deserialize, Serialize};
@@ -104,6 +104,8 @@ pub enum CoreError {
     Channel(#[from] ChannelError),
     #[error(transparent)]
     Workflow(#[from] WorkflowError),
+    #[error(transparent)]
+    Person(#[from] PersonError),
     #[error(transparent)]
     Store(#[from] StoreError),
     #[error("Could not read the agent's command: {0}")]

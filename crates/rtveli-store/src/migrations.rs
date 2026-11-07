@@ -114,6 +114,16 @@ const MIGRATIONS: &[&str] = &[
 
     CREATE INDEX workflow_runs_by_workflow ON workflow_runs(workflow_id, id);
     "#,
+    // 5: people who use the workspace through the server. Tokens are stored as hashes only.
+    r#"
+    CREATE TABLE people (
+        id         INTEGER PRIMARY KEY,
+        name       TEXT    NOT NULL UNIQUE COLLATE NOCASE,
+        role       TEXT    NOT NULL CHECK (role IN ('owner', 'member')),
+        token_hash TEXT    NOT NULL UNIQUE,
+        created_at INTEGER NOT NULL
+    ) STRICT;
+    "#,
 ];
 
 /// The schema version this build writes.

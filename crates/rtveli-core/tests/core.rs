@@ -616,3 +616,45 @@ fn workflows_only_ask_agents_in_their_channel_and_stop_with_it() {
     settle(&mut core);
     assert_eq!(status_of(&core, report), Some(RunStatus::Cancelled));
 }
+
+// People (shared workspaces)
+
+#[test]
+fn people_write_as_themselves_and_agents_know_who_wrote() {
+    use rtveli_core::model::{Author, Role};
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let (mirian, owner_token) = core.invite("Mirian", Role::Owner).unwrap();
+    let (nino, nino_token) = core.invite("Nino", Role::Member).unwrap();
+    assert_eq!(owner_token.len(), 64, "256 random bits, as hex");
+    assert_eq!(core.person_for_token(&nino_token).unwrap(), Some(nino.clone()));
+    assert_eq!(core.person_for_token("not a token").unwrap(), None);
+    assert!(matches!(core.invite("nino", Role::Member), Err(CoreError::Store(StoreError::PersonNameTaken(_)))));
+
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let linus = create(&mut core, spec("Linus", dir.path(), ""));
+    let launch = group(&mut core, "launch", &[ada, linus]);
+    let say = |core: &mut Core, who: &rtveli_core::model::Person, text: &str| {
+        core.execute_as(Author::Person(who.as_ref()), Command::Send { channel: launch, text: text.into() }).unwrap();
+    };
+    say(&mut core, &nino, "@Ada can you check the build?");
+    settle(&mut core);
+    say(&mut core, &mirian, "@Ada and the docs too");
+    settle(&mut core);
+
+    let authors: Vec<Option<&str>> =
+        core.messages(launch).iter().filter(|m| m.author.is_person()).map(|m| m.author.person_name()).collect();
+    assert_eq!(authors, [Some("Nino"), Some("Mirian")]);
+    let replies = replies(&core, launch, ada);
+    assert!(replies[0].ends_with("Nino wrote, mentioning you:\n@Ada can you check the build?"), "{}", replies[0]);
+    assert!(replies[1].ends_with("Mirian wrote, mentioning you:\n@Ada and the docs too"));
+    // A new session replays the channel with everyone's name.
+    say(&mut core, &mirian, "@Linus catch up, please");
+    settle(&mut core);
+    let linus_first = self::replies(&core, launch, linus).pop().unwrap_or_default();
+    assert!(linus_first.contains("Nino: @Ada can you check the build?\nAda: You said:"), "{linus_first}");
+
+    let fresh = core.renew_token(nino.id).unwrap();
+    assert_eq!(core.person_for_token(&nino_token).unwrap(), None, "the old token stops working");
+    assert_eq!(core.person_for_token(&fresh).unwrap().map(|p| p.name), Some("Nino".into()));
+}

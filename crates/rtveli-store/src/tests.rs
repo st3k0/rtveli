@@ -228,3 +228,20 @@ fn runs_are_saved_and_active_ones_found_again() {
     store.delete_channel(launch).unwrap();
     assert!(store.workflows().unwrap().is_empty() && store.active_runs().unwrap().is_empty());
 }
+
+#[test]
+fn people_are_found_by_token_and_tokens_can_change() {
+    use rtveli_model::Role;
+    let store = Store::open_in_memory().unwrap();
+    let owner = store.create_person("Mirian", Role::Owner, "hash-1").unwrap();
+    let nino = store.create_person("Nino", Role::Member, "hash-2").unwrap();
+    assert!(matches!(store.create_person("nino", Role::Member, "hash-3"), Err(StoreError::PersonNameTaken(_))));
+    assert_eq!(store.people().unwrap(), [owner.clone(), nino.clone()]);
+    assert_eq!(store.person_by_token("hash-2").unwrap(), Some(nino.clone()));
+    assert_eq!(store.person_by_token("nope").unwrap(), None);
+
+    store.set_token(nino.id, "hash-4").unwrap();
+    assert_eq!(store.person_by_token("hash-2").unwrap(), None, "the old token stops working");
+    store.delete_person(nino.id).unwrap();
+    assert_eq!(store.person_by_token("hash-4").unwrap(), None);
+}
