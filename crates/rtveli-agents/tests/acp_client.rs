@@ -11,7 +11,7 @@ use rtveli_agents::{AcpLaunch, Launch, Session, SessionCommand, SessionEvent, sp
 use rtveli_model::{PermissionRequest, ToolStatus};
 
 fn launch(program: impl Into<String>, cwd: impl Into<std::path::PathBuf>) -> Launch {
-    Launch::Acp(AcpLaunch { program: program.into(), args: vec![], cwd: cwd.into(), mcp_servers: vec![] })
+    Launch::Acp(AcpLaunch { program: program.into(), args: vec![], cwd: cwd.into(), mcp_servers: vec![], model: None })
 }
 
 fn start() -> Session {
@@ -118,6 +118,48 @@ fn refusing_or_cancelling_stops_the_tool_call() {
     let req = ask_permission(&session);
     session.send(SessionCommand::Permission { request_id: req.request_id, option_id: None });
     assert_eq!(turn(&session).last(), Some(&SessionEvent::TurnEnded { stop_reason: "cancelled".into() }));
+}
+
+fn start_with(model: Option<&str>, args: &[&str]) -> Session {
+    let launch = Launch::Acp(AcpLaunch {
+        program: env!("CARGO_BIN_EXE_fake_agent").into(),
+        args: args.iter().map(|a| (*a).to_string()).collect(),
+        cwd: std::env::temp_dir(),
+        mcp_servers: vec![],
+        model: model.map(String::from),
+    });
+    spawn(&launch, Arc::new(|| {})).unwrap_or_else(|e| panic!("spawn: {e}"))
+}
+
+#[test]
+fn the_chosen_model_is_selected_and_the_offered_ones_reported() {
+    let session = start_with(Some("fake-2"), &[]);
+    let ready = wait_for(&session, |e| matches!(e, SessionEvent::Ready { .. }));
+    let models = ready.iter().find_map(|e| if let SessionEvent::Models(m) = e { Some(m.clone()) } else { None });
+    assert_eq!(
+        models.map(|m| m.into_iter().map(|o| o.id).collect::<Vec<_>>()),
+        Some(vec!["fake-1".into(), "fake-2".into()])
+    );
+    session.send(SessionCommand::Prompt("hi".into()));
+    assert_eq!(reply_text(&turn(&session)), "You said: hi [fake-2]");
+
+    let unknown = start_with(Some("fake-9"), &[]);
+    let ready = wait_for(&unknown, |e| matches!(e, SessionEvent::Ready { .. }));
+    assert!(ready.iter().any(
+        |e| matches!(e, SessionEvent::Error(m) if m.contains("no model called fake-9") && m.contains("fake-1, fake-2"))
+    ));
+}
+
+#[test]
+fn a_plan_out_of_credit_is_a_limit_not_an_error() {
+    let session = start_with(None, &["--limited"]);
+    session.send(SessionCommand::Prompt("hi".into()));
+    let events = turn(&session);
+    assert!(
+        events.contains(&SessionEvent::LimitReached("Claude AI usage limit reached|1794063600".into())),
+        "{events:?}"
+    );
+    assert_eq!(events.last(), Some(&SessionEvent::TurnEnded { stop_reason: "error".into() }));
 }
 
 #[test]

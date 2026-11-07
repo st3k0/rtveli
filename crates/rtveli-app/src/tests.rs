@@ -9,7 +9,9 @@ use rtveli_core::model::{AgentId, AgentSpec, ChannelKind, ChannelSpec, MessageBo
 use rtveli_core::{Command, Core, Outcome};
 use rune::{Env, Runtime, TextEdit};
 
-use crate::app::{App, Pane, ProviderChoice};
+use rtveli_core::model::ProviderKind;
+
+use crate::app::{App, Pane};
 use crate::{poll, scenes, ui};
 
 const SIZE: (f32, f32) = (1040.0, 700.0);
@@ -35,6 +37,11 @@ fn set(rt: &mut Runtime<App>, change: impl FnOnce(&mut App)) {
 }
 
 fn press(rt: &mut Runtime<App>, key: &str) {
+    // Scroll it into view first, as a person would: long forms scroll.
+    rt.accessibility_action(key, rune::accesskit::Action::ScrollIntoView, None);
+    for _ in 0..30 {
+        rt.frame(1.0 / 60.0);
+    }
     let Some((x, y)) = rt.find(key) else { panic!("no `{key}` on screen") };
     // Hover first, as a real pointer does: some controls only take a press under the pointer.
     rt.pointer_move(x, y);
@@ -123,14 +130,48 @@ fn an_ollama_agent_needs_a_model() {
     let mut rt = preview(scenes::welcome);
     set(&mut rt, |app| {
         app.agent_editor.name = TextEdit::new("Llama");
-        app.agent_editor.provider = ProviderChoice::Ollama;
+        app.agent_editor.provider.kind = ProviderKind::Ollama;
     });
     assert_on_screen(&rt, &["agent-model"]);
     press(&mut rt, "agent-save");
-    assert_eq!(rt.state.agent_editor.error.as_deref(), Some("Enter the Ollama model to use, such as llama3.2."));
-    set(&mut rt, |app| app.agent_editor.model = TextEdit::new("gemma4:e4b"));
+    assert_eq!(rt.state.agent_editor.error.as_deref(), Some("Enter the model to use, such as llama3.2."));
+    set(&mut rt, |app| app.agent_editor.provider.model = TextEdit::new("gemma4:e4b"));
     press(&mut rt, "agent-save");
     assert_eq!(rt.state.core.agents()[0].spec.provider, Provider::Ollama { model: "gemma4:e4b".into() });
+}
+
+#[test]
+fn the_form_sets_a_model_and_a_fallback() {
+    let mut rt = preview(scenes::agent_editor);
+    assert_on_screen(&rt, &["agent-model", "fallback-model"]);
+    set(&mut rt, |app| app.agent_editor.provider.model = TextEdit::new("haiku"));
+    press(&mut rt, "agent-save");
+    let ada = rt.state.core.agent(AgentId(1)).map(|a| a.spec.clone()).unwrap_or_else(|| panic!("no Ada"));
+    assert_eq!(ada.provider, Provider::ClaudeCode { model: Some("haiku".into()) });
+    assert_eq!(ada.fallback, Some(Provider::Codex { model: Some("gpt-6-luna".into()) }));
+}
+
+#[test]
+fn an_openai_compatible_agent_asks_for_its_address_and_key_variable() {
+    let mut rt = preview(scenes::welcome);
+    set(&mut rt, |app| {
+        app.agent_editor.name = TextEdit::new("Router");
+        app.agent_editor.provider.kind = ProviderKind::OpenAi;
+        app.agent_editor.provider.model = TextEdit::new("openai/gpt-x");
+        app.agent_editor.provider.base_url = TextEdit::new("https://openrouter.ai/api/v1");
+        app.agent_editor.provider.api_key_env = TextEdit::new("OPENROUTER_API_KEY");
+    });
+    assert_on_screen(&rt, &["agent-base-url", "agent-api-key-env"]);
+    press(&mut rt, "agent-save");
+    let provider = rt.state.core.agents().first().map(|a| a.spec.provider.clone());
+    assert_eq!(
+        provider,
+        Some(Provider::OpenAi {
+            base_url: "https://openrouter.ai/api/v1".into(),
+            model: "openai/gpt-x".into(),
+            api_key_env: Some("OPENROUTER_API_KEY".into()),
+        })
+    );
 }
 
 #[test]
@@ -195,7 +236,13 @@ fn open(db: &Path) -> App {
 }
 
 fn add_agent(app: &mut App, name: &str, provider: Provider, folder: &Path) -> AgentId {
-    let spec = AgentSpec { name: name.into(), instructions: String::new(), provider, folder: folder.join(name) };
+    let spec = AgentSpec {
+        name: name.into(),
+        instructions: String::new(),
+        provider,
+        folder: folder.join(name),
+        fallback: None,
+    };
     match app.core.execute(Command::CreateAgent { spec }) {
         Ok(Outcome::AgentCreated(id)) => id,
         other => panic!("create: {other:?}"),
@@ -214,7 +261,7 @@ fn fake() -> Provider {
 fn a_message_streams_a_reply_and_the_conversation_survives_a_restart() {
     let claude = std::env::var("RTVELI_E2E_AGENT").as_deref() == Ok("claude");
     let (provider, prompt, expected, limit) = if claude {
-        (Provider::ClaudeCode, "Reply with exactly: Rtveli works.", "Rtveli works", Duration::from_secs(180))
+        (Provider::default(), "Reply with exactly: Rtveli works.", "Rtveli works", Duration::from_secs(180))
     } else {
         (fake(), "hello from the window", "You said: hello from the window", Duration::from_secs(10))
     };

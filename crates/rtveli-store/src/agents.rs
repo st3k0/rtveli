@@ -5,7 +5,7 @@ use rusqlite::{OptionalExtension, Row, params};
 
 use crate::{Result, Store, StoreError, unique_or};
 
-const COLUMNS: &str = "id, name, instructions, provider, folder";
+const COLUMNS: &str = "id, name, instructions, provider, folder, fallback";
 
 impl Store {
     /// Every agent, in the order they were created.
@@ -29,10 +29,17 @@ impl Store {
         let now = Timestamp::now().0;
         let tx = self.conn.transaction()?;
         tx.prepare_cached(
-            "INSERT INTO agents (name, instructions, provider, folder, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+            "INSERT INTO agents (name, instructions, provider, folder, fallback, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
         )?
-        .execute(params![spec.name, spec.instructions, provider_json(&spec.provider)?, folder_text(&spec.folder), now])
+        .execute(params![
+            spec.name,
+            spec.instructions,
+            provider_json(&spec.provider)?,
+            folder_text(&spec.folder),
+            fallback_json(spec.fallback.as_ref())?,
+            now
+        ])
         .map_err(|e| unique_or(e, || StoreError::NameTaken(spec.name.clone())))?;
         let id = tx.last_insert_rowid();
         tx.prepare_cached(
@@ -52,8 +59,8 @@ impl Store {
         let tx = self.conn.transaction()?;
         let changed = tx
             .prepare_cached(
-                "UPDATE agents SET name = ?2, instructions = ?3, provider = ?4, folder = ?5, updated_at = ?6
-                 WHERE id = ?1",
+                "UPDATE agents SET name = ?2, instructions = ?3, provider = ?4, folder = ?5, fallback = ?6,
+                 updated_at = ?7 WHERE id = ?1",
             )?
             .execute(params![
                 id.0,
@@ -61,6 +68,7 @@ impl Store {
                 spec.instructions,
                 provider_json(&spec.provider)?,
                 folder_text(&spec.folder),
+                fallback_json(spec.fallback.as_ref())?,
                 now
             ])
             .map_err(|e| unique_or(e, || StoreError::NameTaken(spec.name.clone())))?;
@@ -94,6 +102,10 @@ fn provider_json(provider: &Provider) -> Result<String> {
     Ok(serde_json::to_string(provider)?)
 }
 
+fn fallback_json(fallback: Option<&Provider>) -> Result<Option<String>> {
+    fallback.map(provider_json).transpose()
+}
+
 /// A row read as plain columns; JSON is decoded after, so its errors stay ours, not SQLite's.
 struct AgentRow {
     id: i64,
@@ -101,6 +113,7 @@ struct AgentRow {
     instructions: String,
     provider: String,
     folder: String,
+    fallback: Option<String>,
 }
 
 impl AgentRow {
@@ -111,6 +124,7 @@ impl AgentRow {
             instructions: row.get(2)?,
             provider: row.get(3)?,
             folder: row.get(4)?,
+            fallback: row.get(5)?,
         })
     }
 
@@ -122,6 +136,7 @@ impl AgentRow {
                 instructions: self.instructions,
                 provider: serde_json::from_str(&self.provider)?,
                 folder: PathBuf::from(self.folder),
+                fallback: self.fallback.map(|f| serde_json::from_str(&f)).transpose()?,
             },
         })
     }

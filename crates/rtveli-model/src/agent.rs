@@ -16,35 +16,147 @@ impl fmt::Display for AgentId {
     }
 }
 
-/// How an agent's AI runs: an agent program spoken to over ACP, or a model behind an HTTP API.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// How an agent's AI runs: an agent program (spoken to over ACP, or Codex's own protocol), or a
+/// model behind an HTTP API. `model: None` means the provider's own default.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Provider {
     /// Claude Code through its ACP adapter, on the user's own Claude login.
-    #[default]
-    ClaudeCode,
-    /// OpenAI Codex through its ACP adapter, on the user's own ChatGPT or API login.
-    Codex,
+    ClaudeCode {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+    },
+    /// OpenAI Codex, through the user's installed `codex` (its app server), login and settings.
+    Codex {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+    },
+    /// Google's Gemini CLI in ACP mode, on the user's own Google login or API key.
+    Gemini {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+    },
     /// Any other ACP agent program, as a command line (`program arg ...`).
     Custom { command: String },
     /// A local model served by Ollama (`OLLAMA_HOST`, default `http://localhost:11434`). Chat only:
     /// it has no tools, so it reads no files and cannot hand off.
     Ollama { model: String },
+    /// Any OpenAI-compatible chat API (OpenAI, OpenRouter, LM Studio, vLLM…). Chat only. The API
+    /// key is read from the environment variable `api_key_env`, never stored.
+    OpenAi {
+        base_url: String,
+        model: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        api_key_env: Option<String>,
+    },
+}
+
+impl Default for Provider {
+    fn default() -> Provider {
+        Provider::ClaudeCode { model: None }
+    }
+}
+
+/// The kinds of provider, for pickers and for grouping what a provider offers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProviderKind {
+    #[default]
+    ClaudeCode,
+    Codex,
+    Gemini,
+    Ollama,
+    OpenAi,
+    Custom,
+}
+
+impl ProviderKind {
+    pub const ALL: [ProviderKind; 6] = [
+        ProviderKind::ClaudeCode,
+        ProviderKind::Codex,
+        ProviderKind::Gemini,
+        ProviderKind::Ollama,
+        ProviderKind::OpenAi,
+        ProviderKind::Custom,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ProviderKind::ClaudeCode => "Claude Code",
+            ProviderKind::Codex => "Codex",
+            ProviderKind::Gemini => "Gemini",
+            ProviderKind::Ollama => "Ollama",
+            ProviderKind::OpenAi => "OpenAI-compatible",
+            ProviderKind::Custom => "Custom command",
+        }
+    }
+}
+
+/// A model a provider offers, as its session reports it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelOption {
+    /// What to put in [`Provider`]'s `model` ("gpt-6-luna").
+    pub id: String,
+    /// What to show ("GPT-6-Luna").
+    pub name: String,
 }
 
 impl Provider {
-    pub fn label(&self) -> &'static str {
+    pub fn kind(&self) -> ProviderKind {
         match self {
-            Provider::ClaudeCode => "Claude Code",
-            Provider::Codex => "Codex",
-            Provider::Custom { .. } => "Custom command",
-            Provider::Ollama { .. } => "Ollama",
+            Provider::ClaudeCode { .. } => ProviderKind::ClaudeCode,
+            Provider::Codex { .. } => ProviderKind::Codex,
+            Provider::Gemini { .. } => ProviderKind::Gemini,
+            Provider::Custom { .. } => ProviderKind::Custom,
+            Provider::Ollama { .. } => ProviderKind::Ollama,
+            Provider::OpenAi { .. } => ProviderKind::OpenAi,
         }
     }
 
-    /// Whether the agent runs as an ACP program, with its own tools and Rtveli's team tools.
-    pub fn is_acp(&self) -> bool {
-        !matches!(self, Provider::Ollama { .. })
+    pub fn label(&self) -> &'static str {
+        self.kind().label()
+    }
+
+    /// The chosen model, if any.
+    pub fn model(&self) -> Option<&str> {
+        match self {
+            Provider::ClaudeCode { model } | Provider::Codex { model } | Provider::Gemini { model } => model.as_deref(),
+            Provider::Ollama { model } | Provider::OpenAi { model, .. } => Some(model),
+            Provider::Custom { .. } => None,
+        }
+    }
+
+    /// "Codex (gpt-6-luna)", or just the label when the provider picks the model.
+    pub fn describe(&self) -> String {
+        match self.model() {
+            Some(model) => format!("{} ({model})", self.label()),
+            None => self.label().to_string(),
+        }
+    }
+
+    /// Whether the agent has tools: reads and changes files, runs commands, and gets Rtveli's
+    /// team tools. Chat-only providers don't.
+    pub fn has_tools(&self) -> bool {
+        !matches!(self, Provider::Ollama { .. } | Provider::OpenAi { .. })
+    }
+
+    fn validate(&self) -> Result<(), SpecError> {
+        let blank = |s: &str| s.trim().is_empty();
+        match self {
+            Provider::Custom { command } if blank(command) => Err(SpecError::CommandEmpty),
+            Provider::Ollama { model } | Provider::OpenAi { model, .. } if blank(model) => Err(SpecError::ModelEmpty),
+            Provider::OpenAi { base_url, .. }
+                if !(base_url.starts_with("http://") || base_url.starts_with("https://")) =>
+            {
+                Err(SpecError::UrlInvalid)
+            }
+            Provider::OpenAi { api_key_env: Some(var), .. }
+                if var.is_empty() || !var.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') =>
+            {
+                Err(SpecError::EnvVarInvalid)
+            }
+            _ => Ok(()),
+        }
     }
 }
 
@@ -58,6 +170,9 @@ pub struct AgentSpec {
     pub provider: Provider,
     /// The folder the agent works in. Created when missing.
     pub folder: PathBuf,
+    /// Where the agent carries on when its provider's plan hits a limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback: Option<Provider>,
 }
 
 impl AgentSpec {
@@ -77,10 +192,12 @@ impl AgentSpec {
         if !starts_with_letter || !chars.all(|c| c.is_alphanumeric() || c == '-' || c == '_') {
             return Err(SpecError::NameInvalid);
         }
-        match &self.provider {
-            Provider::Custom { command } if command.trim().is_empty() => return Err(SpecError::CommandEmpty),
-            Provider::Ollama { model } if model.trim().is_empty() => return Err(SpecError::ModelEmpty),
-            _ => {}
+        self.provider.validate()?;
+        if let Some(fallback) = &self.fallback {
+            fallback.validate()?;
+            if *fallback == self.provider {
+                return Err(SpecError::FallbackSame);
+            }
         }
         if !self.folder.is_absolute() {
             return Err(SpecError::FolderNotAbsolute);
@@ -99,8 +216,14 @@ pub enum SpecError {
     NameInvalid,
     #[error("Enter the command that starts the agent program.")]
     CommandEmpty,
-    #[error("Enter the Ollama model to use, such as llama3.2.")]
+    #[error("Enter the model to use, such as llama3.2.")]
     ModelEmpty,
+    #[error("Enter the API's address, starting with http:// or https://.")]
+    UrlInvalid,
+    #[error("Name the environment variable that holds the API key, like OPENAI_API_KEY.")]
+    EnvVarInvalid,
+    #[error("The fallback must differ from the main provider.")]
+    FallbackSame,
     #[error("Choose a full folder path, such as /Users/you/projects/app.")]
     FolderNotAbsolute,
 }
@@ -154,9 +277,32 @@ mod tests {
     }
 
     #[test]
+    fn openai_endpoints_and_fallbacks_are_checked() {
+        let api = |base_url: &str, key: Option<&str>| Provider::OpenAi {
+            base_url: base_url.into(),
+            model: "gpt-x".into(),
+            api_key_env: key.map(String::from),
+        };
+        let with = |provider| AgentSpec { provider, ..spec("Ada") };
+        assert_eq!(with(api("https://api.example.com/v1", Some("EXAMPLE_KEY"))).validate(), Ok(()));
+        assert_eq!(with(api("api.example.com", None)).validate(), Err(SpecError::UrlInvalid));
+        assert_eq!(with(api("http://localhost:1234/v1", Some("sk-123"))).validate(), Err(SpecError::EnvVarInvalid));
+
+        let same = AgentSpec { fallback: Some(Provider::default()), ..spec("Ada") };
+        assert_eq!(same.validate(), Err(SpecError::FallbackSame));
+        let codex = AgentSpec { fallback: Some(Provider::Codex { model: Some("gpt-6-luna".into()) }), ..spec("Ada") };
+        assert_eq!(codex.validate(), Ok(()));
+    }
+
+    #[test]
     fn providers_serialize_with_a_kind_tag() {
         let json = serde_json::to_string(&Provider::Custom { command: "my-agent --acp".into() }).unwrap();
         assert_eq!(json, r#"{"kind":"custom","command":"my-agent --acp"}"#);
-        assert_eq!(serde_json::from_str::<Provider>(r#"{"kind":"codex"}"#).unwrap(), Provider::Codex);
+        // M1 and M2 stored presets without a model; they read back as "the provider's default".
+        assert_eq!(serde_json::from_str::<Provider>(r#"{"kind":"codex"}"#).unwrap(), Provider::Codex { model: None });
+        let luna = Provider::Codex { model: Some("gpt-6-luna".into()) };
+        assert_eq!(serde_json::to_string(&luna).unwrap(), r#"{"kind":"codex","model":"gpt-6-luna"}"#);
+        assert_eq!(luna.describe(), "Codex (gpt-6-luna)");
+        assert_eq!(Provider::default().describe(), "Claude Code");
     }
 }

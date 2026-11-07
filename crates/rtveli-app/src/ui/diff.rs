@@ -1,4 +1,5 @@
-//! A compact inline diff for one file edit, computed with the kit's Myers diff.
+//! A compact inline diff for one file edit: computed with the kit's Myers diff from whole texts,
+//! or read from the unified-diff hunks an agent reported (Codex).
 
 use std::path::Path;
 use std::rc::Rc;
@@ -25,21 +26,28 @@ pub struct DiffLines {
 
 impl DiffLines {
     pub fn of(edit: &FileEdit) -> DiffLines {
-        let diff = FileDiff::from_texts(edit.path.clone(), edit.old_text.as_deref().unwrap_or(""), &edit.new_text);
+        let hunks: Vec<Vec<(LineKind, String)>> = match &edit.diff {
+            Some(patch) => patch_hunks(patch),
+            None => FileDiff::from_texts(edit.path.clone(), edit.old_text.as_deref().unwrap_or(""), &edit.new_text)
+                .hunks
+                .iter()
+                .map(|hunk| hunk.lines.iter().map(|line| (line.kind, line.text.clone())).collect())
+                .collect(),
+        };
         let mut out = DiffLines::default();
         let mut shown = 0;
-        for (h, hunk) in diff.hunks.iter().enumerate() {
+        for (h, hunk) in hunks.into_iter().enumerate() {
             if h > 0 && shown < MAX_LINES {
                 out.lines.push((LineKind::Context, "⋯".into()));
             }
-            for line in &hunk.lines {
-                match line.kind {
+            for (kind, text) in hunk {
+                match kind {
                     LineKind::Added => out.added += 1,
                     LineKind::Removed => out.removed += 1,
                     LineKind::Context => {}
                 }
                 if shown < MAX_LINES {
-                    out.lines.push((line.kind, line.text.clone()));
+                    out.lines.push((kind, text));
                     shown += 1;
                 } else {
                     out.hidden += 1;
@@ -50,13 +58,41 @@ impl DiffLines {
     }
 }
 
+/// The lines of unified-diff hunks (`@@ … @@`, then ` `, `+` and `-` lines), one list per hunk.
+/// File headers and `\ No newline` markers are skipped.
+fn patch_hunks(patch: &str) -> Vec<Vec<(LineKind, String)>> {
+    let mut hunks: Vec<Vec<(LineKind, String)>> = Vec::new();
+    for line in patch.lines() {
+        if line.starts_with("@@") {
+            hunks.push(Vec::new());
+            continue;
+        }
+        if line.starts_with("+++") || line.starts_with("---") || line.starts_with('\\') {
+            continue;
+        }
+        let (kind, rest) = match line.chars().next() {
+            Some('+') => (LineKind::Added, &line[1..]),
+            Some('-') => (LineKind::Removed, &line[1..]),
+            Some(' ') => (LineKind::Context, &line[1..]),
+            _ => (LineKind::Context, line),
+        };
+        if hunks.is_empty() {
+            hunks.push(Vec::new());
+        }
+        if let Some(hunk) = hunks.last_mut() {
+            hunk.push((kind, rest.to_string()));
+        }
+    }
+    hunks
+}
+
 /// The diff for edit `index` of `message`, from the app's cache.
 fn lines(app: &App, message: MessageId, index: usize, edit: &FileEdit) -> Rc<DiffLines> {
     let key = DiffKey {
         message,
         edit: index,
         old_len: edit.old_text.as_ref().map_or(0, String::len),
-        new_len: edit.new_text.len(),
+        new_len: edit.new_text.len() + edit.diff.as_ref().map_or(0, String::len),
     };
     app.diffs.borrow_mut().entry(key).or_insert_with(|| Rc::new(DiffLines::of(edit))).clone()
 }
@@ -119,6 +155,7 @@ mod tests {
     #[test]
     fn counts_and_lines_of_an_edit() {
         let edit = FileEdit {
+            diff: None,
             path: "/w/a.txt".into(),
             old_text: Some("one\ntwo\n".into()),
             new_text: "one\n2\nthree\n".into(),
@@ -130,9 +167,19 @@ mod tests {
     }
 
     #[test]
+    fn patches_read_as_hunks() {
+        let patch = "--- a/calc.py\n+++ b/calc.py\n@@ -1,3 +1,3 @@\n def average(n):\n-    return sum(n) / len(n) - 1\n+    return sum(n) / len(n)\n@@ -9 +9,2 @@\n+# end\n\\ No newline at end of file\n";
+        let diff = DiffLines::of(&FileEdit::patch("/w/calc.py", patch));
+        assert_eq!((diff.added, diff.removed), (2, 1));
+        assert_eq!(diff.lines[0], (LineKind::Context, "def average(n):".to_string()));
+        assert!(diff.lines.contains(&(LineKind::Context, "⋯".into())), "hunks are separated");
+        assert!(diff.lines.contains(&(LineKind::Added, "# end".into())));
+    }
+
+    #[test]
     fn long_diffs_are_cut_with_a_count() {
         let new_text: String = (0..100).map(|i| format!("line {i}\n")).collect();
-        let diff = DiffLines::of(&FileEdit { path: "/w/b.txt".into(), old_text: None, new_text });
+        let diff = DiffLines::of(&FileEdit::texts("/w/b.txt", None, new_text));
         assert_eq!((diff.added, diff.lines.len(), diff.hidden), (100, MAX_LINES, 60));
     }
 }

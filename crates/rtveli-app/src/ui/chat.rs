@@ -39,7 +39,7 @@ fn direct_header(app: &App, channel: &Channel, k: &Kit) -> El {
     let id = agent.id;
     let mut bar = header_bar("chat-header").child(titles(
         agent.name(),
-        &format!("{} · {}", agent.spec.provider.label(), agent.spec.folder.display()),
+        &format!("{} · {}", provider_line(app, agent.id), agent.spec.folder.display()),
         k,
     ));
     if let Some(usage) = app.core.usage(agent.id, channel.id) {
@@ -113,7 +113,7 @@ fn messages(app: &App, channel: &Channel, k: &Kit) -> El {
             let waiting = app.core.queued(agent.id, channel.id);
             let more = if waiting > 0 { format!(" ({waiting} more waiting)") } else { String::new() };
             Some(match status {
-                Status::Starting => format!("Starting {} for {}…{more}", agent.spec.provider.label(), agent.name()),
+                Status::Starting => format!("Starting {} for {}…{more}", provider_line(app, agent.id), agent.name()),
                 _ => format!("{} is working…{more}", agent.name()),
             })
         })
@@ -225,6 +225,12 @@ fn composer(app: &App, channel: &Channel, k: &Kit) -> El {
             composer.child(text(hint.clone()).key("send-hint").font(k.ty.small).color(k.c.warning.fg).px(20.0).pt(6.0));
     }
     composer.child(bar)
+}
+
+/// The provider the agent runs on now, marked when it is the fallback.
+pub fn provider_line(app: &App, agent: rtveli_core::model::AgentId) -> String {
+    let provider = app.core.active_provider(agent).map(|p| p.describe()).unwrap_or_default();
+    if app.core.on_fallback(agent) { format!("{provider}, fallback") } else { provider }
 }
 
 fn usage_label(usage: Usage) -> String {

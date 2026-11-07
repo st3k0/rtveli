@@ -76,7 +76,7 @@ fn edits_of(call: &Value) -> Vec<FileEdit> {
         .iter()
         .filter(|c| c.get("type").and_then(Value::as_str) == Some("diff"))
         .filter_map(|c| {
-            Some(FileEdit { path: str_of(c, "path")?, old_text: str_of(c, "oldText"), new_text: str_of(c, "newText")? })
+            Some(FileEdit::texts(str_of(c, "path")?, c.get("oldText").and_then(Value::as_str), str_of(c, "newText")?))
         })
         .collect()
 }
@@ -135,10 +135,7 @@ mod tests {
         let Some(SessionEvent::ToolCall(call)) = parse_update(&call) else { panic!("not a tool call") };
         assert_eq!(
             call.edits,
-            [
-                FileEdit { path: "/w/lib.rs".into(), old_text: Some("a\n".into()), new_text: "b\n".into() },
-                FileEdit { path: "/w/new.rs".into(), old_text: None, new_text: "fn f() {}\n".into() },
-            ]
+            [FileEdit::texts("/w/lib.rs", Some("a\n"), "b\n"), FileEdit::texts("/w/new.rs", None, "fn f() {}\n"),]
         );
     }
 

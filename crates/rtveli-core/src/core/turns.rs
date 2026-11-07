@@ -60,19 +60,23 @@ pub(crate) enum Work {
     Message { id: MessageId, text: String },
     /// Another agent handed over a task, in message `id`. `depth` counts handoffs in the chain.
     Handoff { id: MessageId, from: String, task: String, depth: u8 },
+    /// Interrupted work starts again on another provider; `reason` tells the agent why.
+    Resume { reason: String, depth: u8 },
 }
 
 impl Work {
-    fn message(&self) -> MessageId {
+    /// The message that asked for this work, which the prompt shows as its trigger.
+    fn message(&self) -> Option<MessageId> {
         match self {
-            Work::Message { id, .. } | Work::Handoff { id, .. } => *id,
+            Work::Message { id, .. } | Work::Handoff { id, .. } => Some(*id),
+            Work::Resume { .. } => None,
         }
     }
 
     fn depth(&self) -> u8 {
         match self {
             Work::Message { .. } => 0,
-            Work::Handoff { depth, .. } => *depth,
+            Work::Handoff { depth, .. } | Work::Resume { depth, .. } => *depth,
         }
     }
 }
@@ -101,6 +105,8 @@ pub(crate) struct Live {
     pub(super) depth: u8,
     /// This session's team tools token.
     token: Option<String>,
+    /// The provider's limit message, when this turn hit the plan's limit.
+    limit: Option<String>,
 }
 
 impl Live {
@@ -115,7 +121,12 @@ impl Live {
             seen: None,
             depth: 0,
             token: None,
+            limit: None,
         }
+    }
+
+    pub(super) fn is_working(&self) -> bool {
+        self.working
     }
 
     pub(super) fn status(&self) -> Status {
@@ -237,13 +248,14 @@ impl Core {
         let history: Vec<Message> = self
             .messages(key.channel)
             .iter()
-            .filter(|m| m.id != trigger_id)
+            .filter(|m| Some(m.id) != trigger_id)
             .filter(|m| live.fresh || unseen(m))
             .cloned()
             .collect();
         let trigger = match work {
             Work::Message { text, .. } => Trigger::Message(text),
             Work::Handoff { from, task, .. } => Trigger::Handoff { from, task },
+            Work::Resume { reason, .. } => Trigger::Resume(reason),
         };
         let prompt = Prompt {
             agent,
@@ -259,11 +271,12 @@ impl Core {
 
     fn start_session(&mut self, key: SessionKey) -> Result<(), CoreError> {
         let agent = self.agent(key.agent).cloned().ok_or(StoreError::NoSuchAgent(key.agent))?;
+        let provider = self.provider_of(&agent).clone();
         ensure_folder(&agent.spec.folder)?;
-        let mut launch = Launch::for_provider(&agent.spec.provider, &agent.spec.folder)?;
+        let mut launch = Launch::for_provider(&provider, &agent.spec.folder)?;
         let mut token = None;
         if let Some(team) = &mut self.team
-            && agent.spec.provider.is_acp()
+            && provider.has_tools()
         {
             let new = rtveli_hub::new_token().map_err(|e| CoreError::Io(e.to_string()))?;
             launch = launch.with_mcp_server(team.server(&new));
@@ -279,7 +292,7 @@ impl Core {
                 return Err(CoreError::Io(e.to_string()));
             }
         };
-        tracing::info!(agent = %key.agent, channel = %key.channel, provider = agent.spec.provider.label(), "session starting");
+        tracing::info!(agent = %key.agent, channel = %key.channel, provider = %provider.describe(), "session starting");
         if let Some(conversation) = self.conversations.get_mut(&key.channel) {
             conversation.end_session(key.agent);
         }
@@ -355,10 +368,18 @@ impl Core {
             }
         }
         for key in finished {
-            self.start_next(key);
+            self.after_turn(key);
         }
         self.flush();
         changed
+    }
+
+    /// A turn ended: fall back if it hit the plan's limit, else start the next waiting turn.
+    fn after_turn(&mut self, key: SessionKey) {
+        match self.live.get_mut(&key).and_then(|l| l.limit.take()) {
+            Some(limit) => self.fall_back(key, &limit),
+            None => self.start_next(key),
+        }
     }
 
     /// Apply an agent event as if the agent's session in `channel` had reported it, and store
@@ -369,7 +390,7 @@ impl Core {
         self.live.entry(key).or_insert_with(Live::new);
         self.apply(key, event)?;
         if ends_turn {
-            self.start_next(key);
+            self.after_turn(key);
         }
         self.flush();
         Ok(())
@@ -395,6 +416,7 @@ impl Core {
     fn apply(&mut self, key: SessionKey, event: SessionEvent) -> Result<(), StoreError> {
         let agent = self.agent_ref(key.agent);
         let team_tools = self.team.is_some();
+        let kind = self.agent(key.agent).map(|a| self.provider_of(a).kind());
         let (Some(live), Some(conversation)) = (self.live.get_mut(&key), self.conversations.get_mut(&key.channel))
         else {
             return Ok(());
@@ -443,6 +465,18 @@ impl Core {
                 if let Some(note) = turn_note(&stop_reason) {
                     conversation.push(store, by_agent(), MessageBody::Notice { text: note.into() })?;
                 }
+            }
+            SessionEvent::Models(models) => {
+                if let Some(kind) = kind {
+                    self.models.insert(kind, models);
+                }
+            }
+            SessionEvent::Notice(text) => {
+                conversation.push(store, by_agent(), MessageBody::Notice { text })?;
+            }
+            SessionEvent::LimitReached(text) => {
+                live.limit = Some(text.clone());
+                conversation.push(store, by_agent(), MessageBody::Error { text })?;
             }
             SessionEvent::Error(text) => {
                 conversation.push(store, by_agent(), MessageBody::Error { text })?;

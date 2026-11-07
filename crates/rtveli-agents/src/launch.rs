@@ -4,8 +4,10 @@ use rtveli_model::Provider;
 
 /// Claude Code's ACP adapter. Pinned, so an adapter release never changes behaviour silently.
 pub const CLAUDE_ACP_PACKAGE: &str = "@agentclientprotocol/claude-agent-acp@0.101.0";
-/// Codex's ACP adapter, pinned for the same reason.
-pub const CODEX_ACP_PACKAGE: &str = "@zed-industries/codex-acp@0.16.0";
+/// The Gemini CLI, which speaks ACP itself with `--acp`. Pinned for the same reason.
+pub const GEMINI_CLI_PACKAGE: &str = "@google/gemini-cli@0.67.0";
+/// Codex runs as the user's own `codex` program, in app-server mode.
+pub const CODEX_PROGRAM: &str = "codex";
 /// Where Ollama listens unless `OLLAMA_HOST` says otherwise.
 pub const OLLAMA_DEFAULT_URL: &str = "http://localhost:11434";
 
@@ -14,8 +16,10 @@ pub const OLLAMA_DEFAULT_URL: &str = "http://localhost:11434";
 pub enum Launch {
     /// An agent program spoken to over ACP.
     Acp(AcpLaunch),
-    /// A model behind Ollama's HTTP API.
-    Ollama(OllamaLaunch),
+    /// The user's `codex`, spoken to over its app-server protocol.
+    Codex(CodexLaunch),
+    /// A model behind an HTTP chat API.
+    Http(HttpLaunch),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,6 +30,16 @@ pub struct AcpLaunch {
     pub cwd: PathBuf,
     /// MCP servers the agent should connect to for this session.
     pub mcp_servers: Vec<McpServer>,
+    /// The model to select, through the session's `model` config option.
+    pub model: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CodexLaunch {
+    pub program: String,
+    pub cwd: PathBuf,
+    pub mcp_servers: Vec<McpServer>,
+    pub model: Option<String>,
 }
 
 /// An MCP server the agent starts itself, over stdio.
@@ -39,10 +53,22 @@ pub struct McpServer {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct OllamaLaunch {
-    /// The server, such as `http://localhost:11434`.
+pub struct HttpLaunch {
+    pub api: HttpApi,
+    /// The server, such as `http://localhost:11434` or `https://api.openai.com/v1`.
     pub base_url: String,
     pub model: String,
+    /// The environment variable holding the API key, if the API needs one.
+    pub api_key_env: Option<String>,
+}
+
+/// Which HTTP chat API a server speaks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HttpApi {
+    /// Ollama's `/api/chat`, newline-delimited JSON.
+    Ollama,
+    /// OpenAI's `/chat/completions`, server-sent events.
+    OpenAi,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -57,32 +83,50 @@ impl Launch {
     /// How to run `provider`, working in `cwd`.
     pub fn for_provider(provider: &Provider, cwd: impl Into<PathBuf>) -> Result<Launch, LaunchError> {
         let cwd = cwd.into();
-        let npx = |package: &str| {
+        let acp = |program: &str, args: &[&str], model: &Option<String>| {
             Launch::Acp(AcpLaunch {
-                program: "npx".into(),
-                args: vec!["-y".into(), package.into()],
+                program: program.into(),
+                args: args.iter().map(|a| (*a).to_string()).collect(),
                 cwd: cwd.clone(),
                 mcp_servers: Vec::new(),
+                model: model.clone(),
             })
         };
         match provider {
-            Provider::ClaudeCode => Ok(npx(CLAUDE_ACP_PACKAGE)),
-            Provider::Codex => Ok(npx(CODEX_ACP_PACKAGE)),
+            Provider::ClaudeCode { model } => Ok(acp("npx", &["-y", CLAUDE_ACP_PACKAGE], model)),
+            Provider::Gemini { model } => Ok(acp("npx", &["-y", GEMINI_CLI_PACKAGE, "--acp"], model)),
+            Provider::Codex { model } => Ok(Launch::Codex(CodexLaunch {
+                program: CODEX_PROGRAM.into(),
+                cwd,
+                mcp_servers: Vec::new(),
+                model: model.clone(),
+            })),
             Provider::Custom { command } => {
                 let mut words = shell_words::split(command).map_err(|_| LaunchError::BadQuoting)?.into_iter();
                 let program = words.next().ok_or(LaunchError::EmptyCommand)?;
-                Ok(Launch::Acp(AcpLaunch { program, args: words.collect(), cwd, mcp_servers: Vec::new() }))
+                Ok(Launch::Acp(AcpLaunch { program, args: words.collect(), cwd, mcp_servers: Vec::new(), model: None }))
             }
-            Provider::Ollama { model } => {
-                Ok(Launch::Ollama(OllamaLaunch { base_url: ollama_url(), model: model.clone() }))
-            }
+            Provider::Ollama { model } => Ok(Launch::Http(HttpLaunch {
+                api: HttpApi::Ollama,
+                base_url: ollama_url(),
+                model: model.clone(),
+                api_key_env: None,
+            })),
+            Provider::OpenAi { base_url, model, api_key_env } => Ok(Launch::Http(HttpLaunch {
+                api: HttpApi::OpenAi,
+                base_url: base_url.trim_end_matches('/').to_string(),
+                model: model.clone(),
+                api_key_env: api_key_env.clone(),
+            })),
         }
     }
 
-    /// Give the session an MCP server. Providers without tools (Ollama) ignore it.
+    /// Give the session an MCP server. Chat-only providers ignore it.
     pub fn with_mcp_server(mut self, server: McpServer) -> Launch {
-        if let Launch::Acp(acp) = &mut self {
-            acp.mcp_servers.push(server);
+        match &mut self {
+            Launch::Acp(acp) => acp.mcp_servers.push(server),
+            Launch::Codex(codex) => codex.mcp_servers.push(server),
+            Launch::Http(_) => {}
         }
         self
     }
@@ -104,16 +148,25 @@ mod tests {
     fn acp(launch: Launch) -> AcpLaunch {
         match launch {
             Launch::Acp(acp) => acp,
-            Launch::Ollama(o) => panic!("not an ACP launch: {o:?}"),
+            other => panic!("not an ACP launch: {other:?}"),
         }
     }
 
     #[test]
-    fn presets_run_their_pinned_adapter_through_npx() {
-        let launch = acp(Launch::for_provider(&Provider::ClaudeCode, "/w").unwrap());
-        assert_eq!(launch.program, "npx");
-        assert_eq!(launch.args, ["-y", CLAUDE_ACP_PACKAGE]);
-        assert_eq!(launch.cwd, PathBuf::from("/w"));
+    fn presets_run_their_pinned_programs_with_the_chosen_model() {
+        let claude = acp(Launch::for_provider(&Provider::default(), "/w").unwrap());
+        assert_eq!(claude.program, "npx");
+        assert_eq!(claude.args, ["-y", CLAUDE_ACP_PACKAGE]);
+        assert_eq!((claude.cwd, claude.model), (PathBuf::from("/w"), None));
+
+        let gemini = acp(Launch::for_provider(&Provider::Gemini { model: Some("gemini-3-pro".into()) }, "/w").unwrap());
+        assert_eq!(gemini.args.last().map(String::as_str), Some("--acp"));
+        assert_eq!(gemini.model.as_deref(), Some("gemini-3-pro"));
+
+        let codex = Launch::for_provider(&Provider::Codex { model: Some("gpt-6-luna".into()) }, "/w").unwrap();
+        assert!(
+            matches!(codex, Launch::Codex(c) if c.program == CODEX_PROGRAM && c.model.as_deref() == Some("gpt-6-luna"))
+        );
     }
 
     #[test]
@@ -129,11 +182,27 @@ mod tests {
     }
 
     #[test]
-    fn mcp_servers_go_to_acp_sessions_only() {
-        let server = McpServer { name: "rtveli".into(), command: "/bin/hub".into(), args: vec![], env: vec![] };
-        let claude = Launch::for_provider(&Provider::ClaudeCode, "/w").unwrap().with_mcp_server(server.clone());
-        assert_eq!(acp(claude).mcp_servers, std::slice::from_ref(&server));
+    fn http_providers_speak_their_api() {
+        let openai = Provider::OpenAi {
+            base_url: "https://api.example.com/v1/".into(),
+            model: "gpt-x".into(),
+            api_key_env: Some("EXAMPLE_KEY".into()),
+        };
+        let Launch::Http(http) = Launch::for_provider(&openai, "/w").unwrap() else { panic!("not HTTP") };
+        assert_eq!((http.api, http.base_url.as_str()), (HttpApi::OpenAi, "https://api.example.com/v1"));
         let ollama = Launch::for_provider(&Provider::Ollama { model: "llama3.2".into() }, "/w").unwrap();
-        assert!(matches!(ollama.with_mcp_server(server), Launch::Ollama(o) if o.model == "llama3.2"));
+        assert!(matches!(ollama, Launch::Http(h) if h.api == HttpApi::Ollama && h.model == "llama3.2"));
+    }
+
+    #[test]
+    fn mcp_servers_go_to_agents_with_tools_only() {
+        let server = McpServer { name: "rtveli".into(), command: "/bin/hub".into(), args: vec![], env: vec![] };
+        let claude = Launch::for_provider(&Provider::default(), "/w").unwrap().with_mcp_server(server.clone());
+        assert_eq!(acp(claude).mcp_servers, std::slice::from_ref(&server));
+        let codex =
+            Launch::for_provider(&Provider::Codex { model: None }, "/w").unwrap().with_mcp_server(server.clone());
+        assert!(matches!(codex, Launch::Codex(c) if c.mcp_servers.len() == 1));
+        let ollama = Launch::for_provider(&Provider::Ollama { model: "x".into() }, "/w").unwrap();
+        assert!(matches!(ollama.with_mcp_server(server), Launch::Http(_)));
     }
 }

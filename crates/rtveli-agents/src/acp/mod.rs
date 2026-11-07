@@ -1,107 +1,49 @@
 //! A client for the Agent Client Protocol (ACP, protocol version 1): JSON-RPC 2.0 over the agent
 //! program's stdin and stdout, one JSON message per line. Spec: <https://agentclientprotocol.com>.
 //!
-//! Three threads per session: a reader (stdout → events and replies), a stderr logger (kept to
-//! explain crashes) and a driver (handshake, then commands → requests). Nothing here blocks the
-//! caller: events queue on the [`Session`] and `wake` tells the caller to drain them.
-//!
-//! [`Session`]: crate::Session
+//! The program runs under [`Program`] (reader and stderr threads); a driver thread does the
+//! handshake (signing in if the agent asks), opens the session, selects the model, and then turns
+//! commands into requests. Nothing here blocks the caller.
 
-mod conn;
 mod parse;
 
-use std::collections::VecDeque;
-use std::io::{self, BufRead, BufReader};
-use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::io;
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
-use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
-use std::time::Duration;
 
+use rtveli_model::ModelOption;
 use serde_json::{Value, json};
 
-use self::conn::{Conn, wait};
 pub use self::parse::{parse_permission, parse_update};
+use crate::limits::is_limit_error;
+use crate::process::Program;
+use crate::rpc::{Conn, wait};
 use crate::session::Emit;
 use crate::{AcpLaunch, McpServer, Session, SessionCommand, SessionEvent, Wake};
 
 pub const PROTOCOL_VERSION: u64 = 1;
 
-/// How many of the agent's last stderr lines to keep for explaining a crash.
-const STDERR_TAIL: usize = 20;
-
-/// Start the agent program and open a session in `launch.cwd`. Events arrive on the session;
-/// `wake` runs after each one.
+/// Start the agent program and open a session in `launch.cwd`.
 pub(crate) fn spawn(launch: &AcpLaunch, wake: Wake) -> io::Result<Session> {
-    let cwd = launch
-        .cwd
-        .canonicalize()
-        .map_err(|e| io::Error::new(e.kind(), format!("the folder {} is not usable: {e}", launch.cwd.display())))?;
-    let mut child = Command::new(&launch.program)
-        .args(&launch.args)
-        .current_dir(&cwd)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| io::Error::new(e.kind(), format!("could not start `{}`: {e}", launch.program)))?;
-    let stdin = child.stdin.take().ok_or_else(|| io::Error::other("agent has no stdin"))?;
-    let stdout = child.stdout.take().ok_or_else(|| io::Error::other("agent has no stdout"))?;
-    let stderr = child.stderr.take().ok_or_else(|| io::Error::other("agent has no stderr"))?;
-    tracing::info!(program = %launch.program, cwd = %cwd.display(), "agent started");
-    let child = Arc::new(Mutex::new(child));
-
-    let conn = Arc::new(Conn::new(stdin));
     let (event_tx, events) = mpsc::channel();
     let emit = Emit::new(event_tx, wake);
     let (commands, command_rx) = mpsc::channel();
-    let stderr_tail = Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_TAIL)));
+    let program = Program::start(&launch.program, &launch.args, &launch.cwd, &emit, dispatch)?;
+    let setup = Setup {
+        cwd: program.cwd.clone(),
+        mcp_servers: launch.mcp_servers.iter().map(mcp_server_json).collect(),
+        model: launch.model.clone(),
+    };
+    let conn = program.conn.clone();
+    thread::Builder::new().name("acp-driver".into()).spawn(move || drive(&conn, &emit, &setup, &command_rx))?;
+    Ok(Session::new(events, commands, program.killer()))
+}
 
-    {
-        let tail = stderr_tail.clone();
-        thread::Builder::new().name("acp-stderr".into()).spawn(move || {
-            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                tracing::debug!(target: "rtveli_agents::agent_stderr", "{line}");
-                let mut tail = lock(&tail);
-                if tail.len() == STDERR_TAIL {
-                    tail.pop_front();
-                }
-                tail.push_back(line);
-            }
-        })?;
-    }
-    {
-        let (conn, emit, child) = (conn.clone(), emit.clone(), child.clone());
-        thread::Builder::new().name("acp-reader".into()).spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                // Adapters may print non-JSON noise; only JSON lines are protocol messages.
-                if let Ok(msg) = serde_json::from_str::<Value>(line.trim()) {
-                    dispatch(&conn, &emit, &msg);
-                }
-            }
-            conn.fail_pending("the agent program stopped");
-            let code = exit_code(&child);
-            tracing::info!(?code, "agent exited");
-            if code != Some(0) {
-                let tail: Vec<String> = lock(&stderr_tail).iter().cloned().collect();
-                if !tail.is_empty() {
-                    emit.send(SessionEvent::Error(tail.join("\n")));
-                }
-            }
-            emit.send(SessionEvent::Exited(code));
-        })?;
-    }
-    {
-        let (conn, emit) = (conn.clone(), emit.clone());
-        let servers = launch.mcp_servers.iter().map(mcp_server_json).collect();
-        thread::Builder::new()
-            .name("acp-driver".into())
-            .spawn(move || drive(&conn, &emit, &cwd, servers, &command_rx))?;
-    }
-    Ok(Session::new(events, commands, move || {
-        let _ = lock(&child).kill();
-    }))
+struct Setup {
+    cwd: std::path::PathBuf,
+    mcp_servers: Vec<Value>,
+    model: Option<String>,
 }
 
 /// An MCP server as ACP's `session/new` takes it (stdio transport).
@@ -115,7 +57,7 @@ fn mcp_server_json(server: &McpServer) -> Value {
 }
 
 /// Handshake, open a session, then turn commands into requests until the session is dropped.
-fn drive(conn: &Arc<Conn>, emit: &Emit, cwd: &Path, mcp_servers: Vec<Value>, commands: &Receiver<SessionCommand>) {
+fn drive(conn: &Arc<Conn>, emit: &Emit, setup: &Setup, commands: &Receiver<SessionCommand>) {
     emit.send(SessionEvent::Starting);
     let init = json!({
         "protocolVersion": PROTOCOL_VERSION,
@@ -123,18 +65,18 @@ fn drive(conn: &Arc<Conn>, emit: &Emit, cwd: &Path, mcp_servers: Vec<Value>, com
         "clientCapabilities": { "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false },
         "clientInfo": { "name": "rtveli", "version": env!("CARGO_PKG_VERSION") },
     });
-    if let Err(e) = wait(conn.request("initialize", init)) {
-        emit.send(SessionEvent::Error(format!("The agent did not start: {e}")));
-        return;
-    }
-    let new_session = json!({ "cwd": cwd.to_string_lossy(), "mcpServers": mcp_servers });
-    let session_id = match wait(conn.request("session/new", new_session)) {
-        Ok(r) => match r.get("sessionId").and_then(Value::as_str) {
-            Some(id) => id.to_string(),
-            None => return emit.send(SessionEvent::Error("The agent opened no session.".into())),
-        },
+    let auth_methods = match wait(conn.request("initialize", init)) {
+        Ok(reply) => reply.get("authMethods").and_then(Value::as_array).cloned().unwrap_or_default(),
+        Err(e) => return emit.send(SessionEvent::Error(format!("The agent did not start: {e}"))),
+    };
+    let reply = match open_session(conn, emit, setup, &auth_methods) {
+        Ok(reply) => reply,
         Err(e) => return emit.send(SessionEvent::Error(format!("Could not open a session: {e}"))),
     };
+    let Some(session_id) = reply.get("sessionId").and_then(Value::as_str).map(String::from) else {
+        return emit.send(SessionEvent::Error("The agent opened no session.".into()));
+    };
+    choose_model(conn, emit, &session_id, &reply, setup.model.as_deref());
     emit.send(SessionEvent::Ready { session_id: session_id.clone() });
 
     for command in commands {
@@ -151,7 +93,11 @@ fn drive(conn: &Arc<Conn>, emit: &Emit, cwd: &Path, mcp_servers: Vec<Value>, com
                         emit.send(SessionEvent::TurnEnded { stop_reason: stop.into() });
                     }
                     Err(e) => {
-                        emit.send(SessionEvent::Error(e));
+                        emit.send(if is_limit_error(&e) {
+                            SessionEvent::LimitReached(e)
+                        } else {
+                            SessionEvent::Error(e)
+                        });
                         emit.send(SessionEvent::TurnEnded { stop_reason: "error".into() });
                     }
                 });
@@ -172,6 +118,73 @@ fn drive(conn: &Arc<Conn>, emit: &Emit, cwd: &Path, mcp_servers: Vec<Value>, com
             }
         }
     }
+}
+
+/// `session/new`; if the agent wants a sign-in first, sign in with its first method (the user
+/// finishes it, often in a browser) and try once more.
+fn open_session(conn: &Conn, emit: &Emit, setup: &Setup, auth_methods: &[Value]) -> Result<Value, String> {
+    let request = || json!({ "cwd": setup.cwd.to_string_lossy(), "mcpServers": setup.mcp_servers });
+    match wait(conn.request("session/new", request())) {
+        Err(e) if needs_sign_in(&e) && !auth_methods.is_empty() => {
+            let method = &auth_methods[0];
+            let id = method.get("id").and_then(Value::as_str).unwrap_or_default();
+            let name = method.get("name").and_then(Value::as_str).unwrap_or(id);
+            emit.send(SessionEvent::Notice(format!(
+                "The agent needs you to sign in ({name}). Finish it in the window or browser tab that opens."
+            )));
+            wait(conn.request("authenticate", json!({ "methodId": id })))
+                .map_err(|e| format!("Sign-in failed: {e}"))?;
+            wait(conn.request("session/new", request()))
+        }
+        other => other,
+    }
+}
+
+fn needs_sign_in(error: &str) -> bool {
+    let error = error.to_lowercase();
+    ["auth", "sign in", "log in", "login", "api key", "credentials"].iter().any(|w| error.contains(w))
+}
+
+/// Report the models the session offers, and select `wanted` through the `model` config option.
+fn choose_model(conn: &Conn, emit: &Emit, session_id: &str, reply: &Value, wanted: Option<&str>) {
+    let option = reply
+        .get("configOptions")
+        .and_then(Value::as_array)
+        .and_then(|options| options.iter().find(|o| o.get("category").and_then(Value::as_str) == Some("model")));
+    let (config_id, models) = match option {
+        Some(option) => {
+            (option.get("id").and_then(Value::as_str).unwrap_or("model").to_string(), model_options(option))
+        }
+        None => ("model".into(), Vec::new()),
+    };
+    if !models.is_empty() {
+        emit.send(SessionEvent::Models(models.clone()));
+    }
+    let Some(wanted) = wanted else { return };
+    if !models.is_empty() && !models.iter().any(|m| m.id == wanted) {
+        let known: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
+        emit.send(SessionEvent::Error(format!(
+            "This agent has no model called {wanted}, so it uses its default. It offers: {}.",
+            known.join(", ")
+        )));
+        return;
+    }
+    let params = json!({ "sessionId": session_id, "configId": config_id, "value": wanted });
+    if let Err(e) = wait(conn.request("session/set_config_option", params)) {
+        emit.send(SessionEvent::Error(format!("Could not switch to the model {wanted}: {e}")));
+    }
+}
+
+fn model_options(option: &Value) -> Vec<ModelOption> {
+    let options = option.get("options").and_then(Value::as_array).cloned().unwrap_or_default();
+    options
+        .iter()
+        .filter_map(|o| {
+            let id = o.get("value").and_then(Value::as_str)?.to_string();
+            let name = o.get("name").and_then(Value::as_str).unwrap_or(&id).to_string();
+            Some(ModelOption { id, name })
+        })
+        .collect()
 }
 
 /// One message from the agent: a request to us, a notification, or a reply to our request.
@@ -197,19 +210,27 @@ fn dispatch(conn: &Conn, emit: &Emit, msg: &Value) {
     }
 }
 
-/// The child's exit code once stdout closed; gives up after about two seconds.
-fn exit_code(child: &Mutex<Child>) -> Option<i32> {
-    for _ in 0..40 {
-        match lock(child).try_wait() {
-            Ok(Some(status)) => return status.code(),
-            Ok(None) => thread::sleep(Duration::from_millis(50)),
-            Err(_) => return None,
-        }
-    }
-    None
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-/// Lock a mutex even if a thread panicked while holding it: the data here stays consistent.
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    #[test]
+    fn model_options_come_from_the_sessions_config() {
+        let option = json!({ "id": "model", "category": "model", "currentValue": "opus", "options": [
+            { "value": "opus", "name": "Opus 5.5" }, { "value": "haiku" } ] });
+        assert_eq!(
+            model_options(&option),
+            [
+                ModelOption { id: "opus".into(), name: "Opus 5.5".into() },
+                ModelOption { id: "haiku".into(), name: "haiku".into() }
+            ]
+        );
+    }
+
+    #[test]
+    fn sign_in_errors_are_recognised() {
+        assert!(needs_sign_in("Gemini API key is missing or not configured."));
+        assert!(needs_sign_in("Authentication required"));
+        assert!(!needs_sign_in("No such directory"));
+    }
 }

@@ -10,7 +10,7 @@ mod message;
 mod permission;
 mod time;
 
-pub use agent::{Agent, AgentId, AgentSpec, Provider, SpecError};
+pub use agent::{Agent, AgentId, AgentSpec, ModelOption, Provider, ProviderKind, SpecError};
 pub use channel::{Channel, ChannelError, ChannelId, ChannelKind, ChannelSpec};
 pub use mention::{MENTION_ALL, mentions};
 pub use message::{AgentRef, Author, FileEdit, Message, MessageBody, MessageId, ToolCall, ToolStatus};

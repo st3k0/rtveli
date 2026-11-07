@@ -11,8 +11,9 @@ fn spec(name: &str) -> AgentSpec {
     AgentSpec {
         name: name.into(),
         instructions: "Fix bugs.".into(),
-        provider: Provider::Codex,
+        provider: Provider::Codex { model: None },
         folder: PathBuf::from("/work/ada"),
+        fallback: None,
     }
 }
 
@@ -31,7 +32,12 @@ fn agents_are_created_listed_updated_and_deleted() {
     let linus = store.create_agent(&spec("Linus")).unwrap();
     assert_eq!(store.agents().unwrap(), [ada.clone(), linus.clone()]);
 
-    let renamed = AgentSpec { name: "Grace".into(), provider: Provider::ClaudeCode, ..ada.spec.clone() };
+    let renamed = AgentSpec {
+        name: "Grace".into(),
+        provider: Provider::default(),
+        fallback: Some(Provider::Codex { model: Some("gpt-6-luna".into()) }),
+        ..ada.spec.clone()
+    };
     store.update_agent(ada.id, &renamed).unwrap();
     assert_eq!(store.agent(ada.id).unwrap().spec, renamed);
 

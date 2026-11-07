@@ -3,7 +3,7 @@
 
 mod agent_editor;
 mod channel_editor;
-mod chat;
+pub mod chat;
 pub mod diff;
 mod form;
 mod message;

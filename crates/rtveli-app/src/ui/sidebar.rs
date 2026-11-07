@@ -93,7 +93,7 @@ fn agent_row(app: &App, agent: &Agent, k: &Kit) -> El {
         .grow(1.0)
         .shrink()
         .child(text(agent.name().to_string()).font(k.ty.ui_medium).color(k.c.text_base).truncate())
-        .child(text(agent.spec.provider.label()).font(k.ty.small).color(k.c.text_muted).truncate());
+        .child(text(super::chat::provider_line(app, id)).font(k.ty.small).color(k.c.text_muted).truncate());
     let color = if status == Status::Idle { k.c.text_faint } else { status_color(status, k) };
     item(format!("agent-{}", id.0), agent.name(), app, channel, k)
         .child(dot(color, 8.0))

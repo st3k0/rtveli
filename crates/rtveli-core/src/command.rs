@@ -1,5 +1,5 @@
 use rtveli_agents::LaunchError;
-use rtveli_model::{AgentId, AgentSpec, ChannelError, ChannelId, ChannelSpec, SpecError};
+use rtveli_model::{AgentId, AgentSpec, ChannelError, ChannelId, ChannelSpec, Provider, SpecError};
 use rtveli_store::StoreError;
 use serde::{Deserialize, Serialize};
 
@@ -12,10 +12,16 @@ pub enum Command {
     CreateAgent {
         spec: AgentSpec,
     },
-    /// Change an agent. Its running sessions end; the next message starts new ones.
+    /// Change an agent. A new provider takes over at once, even mid-task; other changes wait
+    /// until the agent isn't busy, and its next message starts new sessions.
     UpdateAgent {
         agent: AgentId,
         spec: AgentSpec,
+    },
+    /// Move an agent to another provider now. Work it is doing carries on there.
+    SwitchProvider {
+        agent: AgentId,
+        provider: Provider,
     },
     /// Delete an agent and its direct channel. What it said in group channels stays.
     DeleteAgent {

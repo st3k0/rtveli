@@ -86,6 +86,10 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE messages_v2 RENAME TO messages;
     CREATE INDEX messages_by_channel ON messages(channel_id, id);
     "#,
+    // 3: where an agent carries on when its provider's plan hits a limit.
+    r#"
+    ALTER TABLE agents ADD COLUMN fallback TEXT;   -- JSON rtveli_model::Provider, or NULL
+    "#,
 ];
 
 /// The schema version this build writes.

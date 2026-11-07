@@ -1,19 +1,28 @@
-//! Provider adapters: start an agent program and talk to it.
+//! Provider adapters: start an agent session and talk to it.
 //!
-//! Two kinds of provider sit behind one [`Session`] with the same [`SessionEvent`]s and
-//! [`SessionCommand`]s: ACP agent programs (Claude Code and Codex through their adapters, or any
-//! other ACP agent), in [`acp`], and Ollama's HTTP chat API, in `ollama`.
+//! Three kinds of provider sit behind one [`Session`] with the same [`SessionEvent`]s and
+//! [`SessionCommand`]s:
+//! - ACP agent programs ([`acp`]): Claude Code through its adapter, the Gemini CLI, or any ACP
+//!   agent as a custom command;
+//! - Codex, through its own app-server protocol (`codex`);
+//! - chat models behind an HTTP API (`http`): Ollama and OpenAI-compatible servers.
 
 pub mod acp;
+mod codex;
 mod event;
+mod http;
 mod launch;
-mod ollama;
+mod limits;
+mod process;
+mod rpc;
 mod session;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 
 pub use event::{SessionCommand, SessionEvent, ToolCallUpdate};
 pub use launch::{
-    AcpLaunch, CLAUDE_ACP_PACKAGE, CODEX_ACP_PACKAGE, Launch, LaunchError, McpServer, OLLAMA_DEFAULT_URL, OllamaLaunch,
+    AcpLaunch, CLAUDE_ACP_PACKAGE, CODEX_PROGRAM, CodexLaunch, GEMINI_CLI_PACKAGE, HttpApi, HttpLaunch, Launch,
+    LaunchError, McpServer, OLLAMA_DEFAULT_URL,
 };
+pub use limits::is_limit_error;
 pub use session::{Session, Wake, spawn};

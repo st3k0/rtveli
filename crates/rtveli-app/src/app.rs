@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use rtveli_core::model::{
-    Agent, AgentId, AgentSpec, Channel, ChannelId, ChannelKind, ChannelSpec, MessageId, Provider,
+    Agent, AgentId, AgentSpec, Channel, ChannelId, ChannelKind, ChannelSpec, MessageId, Provider, ProviderKind,
 };
 use rtveli_core::{Command, Core, Outcome, paths};
 use rune::TextEdit;
@@ -269,9 +269,10 @@ pub struct AgentEditor {
     pub agent: Option<AgentId>,
     pub name: TextEdit,
     pub instructions: TextEdit,
-    pub provider: ProviderChoice,
-    pub command: TextEdit,
-    pub model: TextEdit,
+    pub provider: ProviderFields,
+    /// Whether the agent has a fallback provider, and which.
+    pub has_fallback: bool,
+    pub fallback: ProviderFields,
     pub folder: TextEdit,
     /// Until the user types a folder, a new agent's folder follows its name.
     pub folder_edited: bool,
@@ -284,24 +285,23 @@ impl AgentEditor {
         AgentEditor {
             name: focused(""),
             folder: TextEdit::new(paths::default_agent_folder("").to_string_lossy()),
+            fallback: ProviderFields { kind: ProviderKind::Codex, ..ProviderFields::default() },
             ..AgentEditor::default()
         }
     }
 
     fn for_agent(agent: &Agent) -> AgentEditor {
         let spec = &agent.spec;
-        let (command, model) = match &spec.provider {
-            Provider::Custom { command } => (command.as_str(), ""),
-            Provider::Ollama { model } => ("", model.as_str()),
-            _ => ("", ""),
-        };
         AgentEditor {
             agent: Some(agent.id),
             name: focused(&spec.name),
             instructions: TextEdit::new(&spec.instructions),
-            provider: ProviderChoice::of(&spec.provider),
-            command: TextEdit::new(command),
-            model: TextEdit::new(model),
+            provider: ProviderFields::of(&spec.provider),
+            has_fallback: spec.fallback.is_some(),
+            fallback: spec.fallback.as_ref().map_or_else(
+                || ProviderFields { kind: ProviderKind::Codex, ..ProviderFields::default() },
+                ProviderFields::of,
+            ),
             folder: TextEdit::new(spec.folder.to_string_lossy()),
             folder_edited: true,
             ..AgentEditor::default()
@@ -319,62 +319,97 @@ impl AgentEditor {
         AgentSpec {
             name: self.name.text.clone(),
             instructions: self.instructions.text.clone(),
-            provider: self.provider.provider(&self.command.text, &self.model.text),
+            provider: self.provider.provider(),
             folder: PathBuf::from(expand_home(self.folder.text.trim())),
+            fallback: self.has_fallback.then(|| self.fallback.provider()),
         }
     }
 }
 
-/// The provider picker's choice.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum ProviderChoice {
-    #[default]
-    ClaudeCode,
-    Codex,
-    Ollama,
-    Custom,
+/// Which provider fields of the agent form: the main provider or the fallback.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Which {
+    Main,
+    Fallback,
 }
 
-impl ProviderChoice {
-    pub const ALL: [ProviderChoice; 4] =
-        [ProviderChoice::ClaudeCode, ProviderChoice::Codex, ProviderChoice::Ollama, ProviderChoice::Custom];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            ProviderChoice::ClaudeCode => "Claude Code",
-            ProviderChoice::Codex => "Codex",
-            ProviderChoice::Ollama => "Ollama",
-            ProviderChoice::Custom => "Custom",
+impl App {
+    pub fn provider_fields(&mut self, which: Which) -> &mut ProviderFields {
+        match which {
+            Which::Main => &mut self.agent_editor.provider,
+            Which::Fallback => &mut self.agent_editor.fallback,
         }
     }
+}
 
-    pub fn hint(self) -> &'static str {
-        match self {
-            ProviderChoice::ClaudeCode => "Runs on your own Claude plan. Sign in once with `claude` in a terminal.",
-            ProviderChoice::Codex => "Runs on your own ChatGPT plan or OpenAI key. Sign in once with `codex`.",
-            ProviderChoice::Ollama => {
-                "A local model, free and private. Chat only: it can't read files, run commands or hand off work."
-            }
-            ProviderChoice::Custom => "Any program that speaks the Agent Client Protocol (ACP) on stdin and stdout.",
-        }
-    }
+/// The fields that pick a provider. Only those its kind uses count.
+#[derive(Default)]
+pub struct ProviderFields {
+    pub kind: ProviderKind,
+    /// Optional for Claude Code, Codex and Gemini (the provider's default); needed for chat models.
+    pub model: TextEdit,
+    pub command: TextEdit,
+    pub base_url: TextEdit,
+    pub api_key_env: TextEdit,
+}
 
-    fn of(provider: &Provider) -> ProviderChoice {
+impl ProviderFields {
+    fn of(provider: &Provider) -> ProviderFields {
+        let mut fields = ProviderFields { kind: provider.kind(), ..ProviderFields::default() };
+        fields.model = TextEdit::new(provider.model().unwrap_or_default());
         match provider {
-            Provider::ClaudeCode => ProviderChoice::ClaudeCode,
-            Provider::Codex => ProviderChoice::Codex,
-            Provider::Ollama { .. } => ProviderChoice::Ollama,
-            Provider::Custom { .. } => ProviderChoice::Custom,
+            Provider::Custom { command } => fields.command = TextEdit::new(command.as_str()),
+            Provider::OpenAi { base_url, api_key_env, .. } => {
+                fields.base_url = TextEdit::new(base_url.as_str());
+                fields.api_key_env = TextEdit::new(api_key_env.as_deref().unwrap_or_default());
+            }
+            _ => {}
         }
+        fields
     }
 
-    fn provider(self, command: &str, model: &str) -> Provider {
-        match self {
-            ProviderChoice::ClaudeCode => Provider::ClaudeCode,
-            ProviderChoice::Codex => Provider::Codex,
-            ProviderChoice::Ollama => Provider::Ollama { model: model.trim().to_string() },
-            ProviderChoice::Custom => Provider::Custom { command: command.trim().to_string() },
+    pub fn provider(&self) -> Provider {
+        let text = |edit: &TextEdit| edit.text.trim().to_string();
+        let optional = |edit: &TextEdit| Some(text(edit)).filter(|t| !t.is_empty());
+        match self.kind {
+            ProviderKind::ClaudeCode => Provider::ClaudeCode { model: optional(&self.model) },
+            ProviderKind::Codex => Provider::Codex { model: optional(&self.model) },
+            ProviderKind::Gemini => Provider::Gemini { model: optional(&self.model) },
+            ProviderKind::Ollama => Provider::Ollama { model: text(&self.model) },
+            ProviderKind::OpenAi => Provider::OpenAi {
+                base_url: text(&self.base_url),
+                model: text(&self.model),
+                api_key_env: optional(&self.api_key_env),
+            },
+            ProviderKind::Custom => Provider::Custom { command: text(&self.command) },
         }
+    }
+}
+
+/// The provider picker's short labels.
+pub fn short_label(kind: ProviderKind) -> &'static str {
+    match kind {
+        ProviderKind::OpenAi => "OpenAI API",
+        ProviderKind::Custom => "Custom",
+        other => other.label(),
+    }
+}
+
+/// A line about what a provider needs and can do.
+pub fn hint(kind: ProviderKind) -> &'static str {
+    match kind {
+        ProviderKind::ClaudeCode => "Runs on your own Claude plan. Sign in once with `claude` in a terminal.",
+        ProviderKind::Codex => "Runs your installed `codex` on its own login and settings. Sign in once with `codex`.",
+        ProviderKind::Gemini => {
+            "Runs the Gemini CLI on your Google login or API key. The first start asks you to sign in."
+        }
+        ProviderKind::Ollama => {
+            "A local model, free and private. Chat only: it can't read files, run commands or hand off work."
+        }
+        ProviderKind::OpenAi => {
+            "Any OpenAI-compatible API: OpenAI, OpenRouter, LM Studio, vLLM. Chat only, like Ollama."
+        }
+        ProviderKind::Custom => "Any program that speaks the Agent Client Protocol (ACP) on stdin and stdout.",
     }
 }
 

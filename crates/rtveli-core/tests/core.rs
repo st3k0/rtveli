@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use rtveli_agents::test_support::{fake_agent, rtveli_mcp};
-use rtveli_core::model::{AgentId, AgentSpec, ChannelId, ChannelSpec, MessageBody, Provider, ToolStatus};
+use rtveli_core::model::{AgentId, AgentSpec, ChannelId, ChannelSpec, MessageBody, Provider, ProviderKind, ToolStatus};
 use rtveli_core::{Command, Core, CoreError, MAX_HANDOFF_DEPTH, Outcome, Status};
 use rtveli_store::StoreError;
 use serde_json::json;
@@ -18,9 +18,20 @@ fn spec(name: &str, folder: &Path, instructions: &str) -> AgentSpec {
     AgentSpec {
         name: name.into(),
         instructions: instructions.into(),
-        provider: Provider::Custom { command: format!("\"{}\"", fake_agent().display()) },
+        provider: fake(&[]),
         folder: folder.join(name),
+        fallback: None,
     }
+}
+
+/// The fake agent, with arguments (`--limited`: every turn hits a plan limit).
+fn fake(args: &[&str]) -> Provider {
+    let mut command = format!("\"{}\"", fake_agent().display());
+    for arg in args {
+        command.push(' ');
+        command.push_str(arg);
+    }
+    Provider::Custom { command }
 }
 
 fn create(core: &mut Core, spec: AgentSpec) -> AgentId {
@@ -384,4 +395,82 @@ fn handoff_chains_stop_at_the_depth_limit() {
     assert_eq!(handoffs, usize::from(MAX_HANDOFF_DEPTH));
     let refused = replies(&core, launch, ada).join("");
     assert!(refused.contains("This work has been handed on 4 times already"), "{refused}");
+}
+
+// Providers
+
+#[test]
+fn an_agent_moved_mid_task_carries_on_with_the_new_provider() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let channel = dm(&core, ada);
+    send(&mut core, channel, "fix the build [slow]");
+    assert!(core.status(ada, channel).is_busy());
+
+    // Other changes wait while Ada works; a new provider doesn't.
+    let renamed = core.execute(Command::UpdateAgent { agent: ada, spec: spec("Grace", dir.path(), "") });
+    assert!(matches!(renamed, Err(CoreError::Busy { .. })));
+    let other = fake(&["--other"]);
+    core.execute(Command::SwitchProvider { agent: ada, provider: other.clone() }).unwrap();
+    assert_eq!(core.active_provider(ada), Some(&other));
+    settle(&mut core);
+
+    let notes: Vec<String> = core.messages(channel).iter().filter_map(|m| m.body.text().map(String::from)).collect();
+    assert!(notes.contains(&"Ada moved from Custom command to Custom command.".to_string()), "{notes:?}");
+    let resumed = replies(&core, channel, ada).pop().unwrap_or_default();
+    assert!(resumed.contains("Rtveli moved you from Custom command to Custom command in the middle of this task."));
+    assert!(resumed.contains("User: fix the build [slow]") && resumed.contains("Carry on with the task"), "{resumed}");
+}
+
+#[test]
+fn a_plan_limit_moves_the_agent_to_its_fallback() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let limited =
+        AgentSpec { provider: fake(&["--limited"]), fallback: Some(fake(&[])), ..spec("Ada", dir.path(), "") };
+    let ada = create(&mut core, limited);
+    let channel = dm(&core, ada);
+    send(&mut core, channel, "fix the build");
+    settle(&mut core);
+
+    assert!(core.on_fallback(ada));
+    assert_eq!(core.active_provider(ada), Some(&fake(&[])));
+    let bodies: Vec<&MessageBody> = core.messages(channel).iter().map(|m| &m.body).collect();
+    assert!(bodies.contains(&&MessageBody::Error { text: "Claude AI usage limit reached|1794063600".into() }));
+    let note = "Ada's Custom command plan hit its limit, so Ada carries on with Custom command.";
+    assert!(bodies.contains(&&MessageBody::Notice { text: note.into() }), "{bodies:?}");
+    let resumed = replies(&core, channel, ada).pop().unwrap_or_default();
+    assert!(resumed.contains("plan hit its limit, so Rtveli moved you") && resumed.contains("User: fix the build"));
+
+    // Choosing a provider by hand ends the fallback.
+    core.execute(Command::SwitchProvider { agent: ada, provider: fake(&["--other"]) }).unwrap();
+    assert!(!core.on_fallback(ada));
+}
+
+#[test]
+fn a_plan_limit_without_a_fallback_says_how_to_set_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, AgentSpec { provider: fake(&["--limited"]), ..spec("Ada", dir.path(), "") });
+    let channel = dm(&core, ada);
+    send(&mut core, channel, "one");
+    send(&mut core, channel, "two");
+    settle(&mut core);
+    assert_eq!(core.queued(ada, channel), 0, "waiting work is dropped, not retried against the limit");
+    let last = core.messages(channel).last().and_then(|m| m.body.text()).unwrap_or_default().to_string();
+    assert!(last.contains("Give Ada a fallback provider"), "{last}");
+}
+
+#[test]
+fn sessions_report_the_models_their_provider_offers() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    assert!(core.models(ProviderKind::Custom).is_empty());
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let channel = dm(&core, ada);
+    send(&mut core, channel, "hi");
+    settle(&mut core);
+    let ids: Vec<&str> = core.models(ProviderKind::Custom).iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, ["fake-1", "fake-2"]);
 }

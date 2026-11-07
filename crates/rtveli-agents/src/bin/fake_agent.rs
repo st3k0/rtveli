@@ -3,7 +3,10 @@
 //! - a prompt mentioning "edit" reports an edit to `notes.txt`, with its diff;
 //! - a line starting `mcp <tool> <json arguments>` (not indented) calls that tool on the session's first MCP server,
 //!   after asking permission the way Claude Code does, and says what the tool answered;
-//! - a prompt containing `[slow]` takes 300 ms longer to finish.
+//! - a prompt containing `[slow]` takes 300 ms longer to finish;
+//! - it offers the models `fake-1` (default) and `fake-2`; once one is chosen, replies end with
+//!   `[model]`;
+//! - started with `--limited`, every turn fails the way a plan out of credit does.
 //!
 //! Use it as an agent with the custom command `target/debug/fake_agent`.
 //! `FAKE_AGENT_DELAY_MS=40` slows the chunks down so streaming is visible.
@@ -50,6 +53,8 @@ fn main() -> io::Result<()> {
     let cwd = std::env::current_dir()?;
     let mut mcp_servers = Vec::new();
     let mut calls = 0;
+    let mut model: Option<String> = None;
+    let limited = std::env::args().any(|a| a == "--limited");
     eprintln!("fake agent ready");
 
     while let Some(line) = lines.next() {
@@ -61,10 +66,22 @@ fn main() -> io::Result<()> {
             }
             Some("session/new") => {
                 mcp_servers = msg.pointer("/params/mcpServers").and_then(Value::as_array).cloned().unwrap_or_default();
-                agent.reply(&id, json!({ "sessionId": SESSION }))?;
+                agent.reply(&id, json!({ "sessionId": SESSION, "configOptions": [{
+                    "id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "fake-1",
+                    "options": [{ "value": "fake-1", "name": "Fake One" }, { "value": "fake-2", "name": "Fake Two" }] }] }))?;
+            }
+            Some("session/set_config_option") => {
+                model = msg.pointer("/params/value").and_then(Value::as_str).map(String::from);
+                agent.reply(&id, json!({ "configOptions": [] }))?;
             }
             Some("session/prompt") => {
                 let text = msg.pointer("/params/prompt/0/text").and_then(Value::as_str).unwrap_or("").to_string();
+                if limited {
+                    agent.say("Working on it.")?;
+                    agent.send(&json!({ "jsonrpc": "2.0", "id": id, "error": {
+                        "code": -32000, "message": "Claude AI usage limit reached|1794063600" } }))?;
+                    continue;
+                }
                 agent.say("You said: ")?;
                 agent.say(&text)?;
                 if text.contains("edit") {
@@ -86,6 +103,9 @@ fn main() -> io::Result<()> {
                         None => "no MCP server".into(),
                     };
                     agent.say(&format!(" Tool said: {answer}"))?;
+                }
+                if let Some(model) = &model {
+                    agent.say(&format!(" [{model}]"))?;
                 }
                 if text.contains("[slow]") {
                     std::thread::sleep(Duration::from_millis(300));

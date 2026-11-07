@@ -21,6 +21,8 @@ pub enum Trigger<'a> {
     Message(&'a str),
     /// Another agent handed it a task.
     Handoff { from: &'a str, task: &'a str },
+    /// Interrupted work starts again (on another provider); the text says why.
+    Resume(&'a str),
 }
 
 /// Everything a turn's prompt is built from.
@@ -136,6 +138,10 @@ impl Prompt<'_> {
                     "{from} handed you a task:\n{task}\n\nWhen you are done, reply in the channel with what you did."
                 )
             }
+            Trigger::Resume(reason) => format!(
+                "{reason}\nCarry on with the task from where the conversation above stops. Check what is already \
+                 done before doing it again."
+            ),
         }
     }
 }
@@ -257,7 +263,10 @@ mod tests {
     fn a_fresh_group_session_learns_the_channel_its_members_and_the_tools() {
         let ada = agent(1, "Ada", "You fix failing tests.\nBe brief.");
         let linus = Agent {
-            spec: AgentSpec { provider: Provider::Codex, ..agent(2, "Linus", "You review changes.").spec },
+            spec: AgentSpec {
+                provider: Provider::Codex { model: None },
+                ..agent(2, "Linus", "You review changes.").spec
+            },
             ..agent(2, "Linus", "")
         };
         let launch = channel(ChannelKind::Group, "launch", "Ship v2");

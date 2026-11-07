@@ -1,4 +1,4 @@
-use rtveli_model::{FileEdit, PermissionRequest, RequestId, ToolCall, ToolStatus};
+use rtveli_model::{FileEdit, ModelOption, PermissionRequest, RequestId, ToolCall, ToolStatus};
 
 /// Something that happened in an agent session, in the order the agent reported it.
 #[derive(Clone, Debug, PartialEq)]
@@ -23,6 +23,13 @@ pub enum SessionEvent {
     Usage { used: u64, size: u64 },
     /// The prompt turn finished (`end_turn`, `cancelled`, `max_tokens`, `refusal`, `error`...).
     TurnEnded { stop_reason: String },
+    /// The models this session's provider offers.
+    Models(Vec<ModelOption>),
+    /// Something the user should know that isn't an error ("Sign in to Gemini in your browser").
+    Notice(String),
+    /// The provider's plan or key hit a limit; the text is the provider's own message. The turn
+    /// ends too.
+    LimitReached(String),
     /// Something went wrong; the text is meant for the user.
     Error(String),
     /// The agent program exited.

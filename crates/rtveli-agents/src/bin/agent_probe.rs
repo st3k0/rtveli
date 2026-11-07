@@ -1,11 +1,13 @@
-//! Smoke test against a real agent (any provider): start it, send one prompt, print every event until the turn
-//! ends. Permission requests are refused, so the probe never runs anything on your machine.
+//! Smoke test against a real agent, any provider: start it, send one prompt, print every event
+//! until the turn ends. Permission requests are refused, so the probe never runs anything on
+//! your machine.
 //!
 //! ```sh
-//! cargo run -p rtveli-agents --bin acp_probe                       # Claude Code
-//! cargo run -p rtveli-agents --bin acp_probe -- --codex "Say hi."   # Codex
-//! cargo run -p rtveli-agents --bin acp_probe -- --command "my-agent --acp"
-//! cargo run -p rtveli-agents --bin acp_probe -- --ollama llama3.2 "Say hi."
+//! cargo run -p rtveli-agents --bin agent_probe                          # Claude Code
+//! cargo run -p rtveli-agents --bin agent_probe -- --codex --model gpt-6-luna "Say hi."
+//! cargo run -p rtveli-agents --bin agent_probe -- --gemini "Say hi."
+//! cargo run -p rtveli-agents --bin agent_probe -- --ollama llama3.2 "Say hi."
+//! cargo run -p rtveli-agents --bin agent_probe -- --command "my-agent --acp"
 //! ```
 //!
 //! The agent works in an empty temporary folder.
@@ -20,18 +22,29 @@ use rtveli_model::Provider;
 const DEADLINE: Duration = Duration::from_secs(300);
 
 fn main() -> ExitCode {
-    let mut provider = Provider::ClaudeCode;
+    let mut provider = Provider::default();
+    let mut model = None;
     let mut prompt = "Reply with exactly: Rtveli works.".to_string();
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--codex" => provider = Provider::Codex,
+            "--codex" => provider = Provider::Codex { model: None },
+            "--gemini" => provider = Provider::Gemini { model: None },
+            "--model" => model = args.next(),
             "--command" => provider = Provider::Custom { command: args.next().unwrap_or_default() },
             "--ollama" => provider = Provider::Ollama { model: args.next().unwrap_or_default() },
             _ => prompt = arg,
         }
     }
 
+    if let Some(model) = model {
+        provider = match provider {
+            Provider::ClaudeCode { .. } => Provider::ClaudeCode { model: Some(model) },
+            Provider::Codex { .. } => Provider::Codex { model: Some(model) },
+            Provider::Gemini { .. } => Provider::Gemini { model: Some(model) },
+            other => other,
+        };
+    }
     let dir = std::env::temp_dir().join("rtveli-probe");
     if let Err(e) = std::fs::create_dir_all(&dir) {
         eprintln!("could not create {}: {e}", dir.display());
@@ -44,9 +57,9 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match &launch {
-        Launch::Acp(acp) => println!("agent: {} {}", acp.program, acp.args.join(" ")),
-        Launch::Ollama(ollama) => println!("agent: Ollama {} at {}", ollama.model, ollama.base_url),
+    println!("agent: {}", provider.describe());
+    if let Launch::Acp(acp) = &launch {
+        println!("program: {} {}", acp.program, acp.args.join(" "));
     }
     let session = match spawn(&launch, Arc::new(|| {})) {
         Ok(session) => session,

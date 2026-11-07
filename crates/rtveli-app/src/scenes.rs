@@ -130,8 +130,21 @@ pub fn channel_editor(app: &mut App) {
 }
 
 fn team_of_two(app: &mut App) -> (AgentId, AgentId) {
-    let ada = add_agent(app, "Ada", Provider::ClaudeCode, "You fix failing tests. Explain the cause first.");
-    let linus = add_agent(app, "Linus", Provider::Codex, "You review changes before they ship.");
+    let ada = add_agent(app, "Ada", Provider::default(), "You fix failing tests. Explain the cause first.");
+    // Ada carries on with Codex when her Claude plan runs out.
+    if let Some(agent) = app.core.agent(ada) {
+        let spec =
+            AgentSpec { fallback: Some(Provider::Codex { model: Some("gpt-6-luna".into()) }), ..agent.spec.clone() };
+        if let Err(e) = app.core.execute(Command::UpdateAgent { agent: ada, spec }) {
+            panic!("preview fallback: {e}");
+        }
+    }
+    let linus = add_agent(
+        app,
+        "Linus",
+        Provider::Codex { model: Some("gpt-6-luna".into()) },
+        "You review changes before they ship.",
+    );
     (ada, linus)
 }
 
@@ -141,6 +154,7 @@ fn add_agent(app: &mut App, name: &str, provider: Provider, instructions: &str) 
         instructions: instructions.into(),
         provider,
         folder: std::env::temp_dir().join("rtveli-preview").join(name),
+        fallback: None,
     };
     match app.core.execute(Command::CreateAgent { spec }) {
         Ok(Outcome::AgentCreated(id)) => id,
@@ -170,11 +184,11 @@ fn tool(id: &str, title: &str, kind: &str, status: ToolStatus, edits: Vec<FileEd
 }
 
 fn expiry_fix(folder: &std::path::Path) -> FileEdit {
-    FileEdit {
-        path: folder.join("src/session.rs").to_string_lossy().into_owned(),
-        old_text: Some("fn expired(&self, now: u64) -> bool {\n    now > self.expires_at\n}\n".into()),
-        new_text: "fn expired(&self, now: u64) -> bool {\n    now >= self.expires_at\n}\n".into(),
-    }
+    FileEdit::texts(
+        folder.join("src/session.rs").to_string_lossy(),
+        Some("fn expired(&self, now: u64) -> bool {\n    now > self.expires_at\n}\n"),
+        "fn expired(&self, now: u64) -> bool {\n    now >= self.expires_at\n}\n",
+    )
 }
 
 fn option(id: &str, name: &str, kind: PermissionKind) -> PermissionOption {

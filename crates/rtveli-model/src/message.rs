@@ -139,13 +139,29 @@ impl ToolStatus {
     }
 }
 
-/// One file's change: the whole old and new text, as ACP reports it. `old_text` is `None` for a
-/// new file.
+/// One file's change: the whole old and new text, as ACP reports it (`old_text` is `None` for a
+/// new file), or a patch.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileEdit {
     pub path: String,
     pub old_text: Option<String>,
     pub new_text: String,
+    /// The change as unified-diff hunks, when the agent reports a patch rather than whole texts
+    /// (Codex). Then `old_text` is `None` and `new_text` empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff: Option<String>,
+}
+
+impl FileEdit {
+    /// A change given as whole texts; `old` is `None` for a new file.
+    pub fn texts(path: impl Into<String>, old: Option<&str>, new: impl Into<String>) -> FileEdit {
+        FileEdit { path: path.into(), old_text: old.map(String::from), new_text: new.into(), diff: None }
+    }
+
+    /// A change given as unified-diff hunks.
+    pub fn patch(path: impl Into<String>, diff: impl Into<String>) -> FileEdit {
+        FileEdit { path: path.into(), old_text: None, new_text: String::new(), diff: Some(diff.into()) }
+    }
 }
 
 #[cfg(test)]
@@ -161,7 +177,7 @@ mod tests {
                 title: "Edit main.rs".into(),
                 kind: "edit".into(),
                 status: ToolStatus::Completed,
-                edits: vec![FileEdit { path: "/p/main.rs".into(), old_text: None, new_text: "fn main() {}".into() }],
+                edits: vec![FileEdit::texts("/p/main.rs", None, "fn main() {}")],
             }),
             MessageBody::Handoff { to: AgentRef { id: AgentId(2), name: "Linus".into() }, task: "Review it".into() },
             MessageBody::Error { text: "boom".into() },

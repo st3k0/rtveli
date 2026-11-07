@@ -1,17 +1,18 @@
 //! [`Core`]: agents, channels, their sessions and history. This file holds the state, reading,
 //! and agent and channel changes; `turns` runs agent sessions; `team` serves the team tools.
 
+mod providers;
 mod team;
 mod turns;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use rtveli_agents::Wake;
 use rtveli_model::{
-    Agent, AgentId, AgentSpec, Channel, ChannelId, ChannelKind, ChannelSpec, Message, MessageId, PermissionRequest,
-    Provider,
+    Agent, AgentId, AgentSpec, Channel, ChannelId, ChannelKind, ChannelSpec, Message, MessageId, ModelOption,
+    PermissionRequest, Provider, ProviderKind,
 };
 use rtveli_store::{Store, StoreError};
 
@@ -35,6 +36,10 @@ pub struct Core {
     live: HashMap<SessionKey, Live>,
     queue: HashMap<SessionKey, VecDeque<Work>>,
     team: Option<Team>,
+    /// Agents running on their fallback provider, after their plan hit a limit.
+    on_fallback: HashSet<AgentId>,
+    /// The models each kind of provider offered in its latest session.
+    models: HashMap<ProviderKind, Vec<ModelOption>>,
     wake: Arc<Mutex<Wake>>,
 }
 
@@ -63,6 +68,8 @@ impl Core {
             live: HashMap::new(),
             queue: HashMap::new(),
             team: None,
+            on_fallback: HashSet::new(),
+            models: HashMap::new(),
             wake: Arc::new(Mutex::new(wake)),
         };
         core.reload_channels()?;
@@ -178,6 +185,15 @@ impl Core {
         match command {
             Command::CreateAgent { spec } => self.create_agent(&spec).map(Outcome::AgentCreated),
             Command::UpdateAgent { agent, spec } => self.update_agent(agent, &spec).map(done),
+            Command::SwitchProvider { agent, provider } => {
+                let mut spec = self.agent(agent).ok_or(StoreError::NoSuchAgent(agent))?.spec.clone();
+                if spec.fallback.as_ref() == Some(&provider) {
+                    // The old fallback is now the provider; there is nothing left to fall back to.
+                    spec.fallback = None;
+                }
+                spec.provider = provider;
+                self.update_agent(agent, &spec).map(done)
+            }
             Command::DeleteAgent { agent } => self.delete_agent(agent).map(done),
             Command::CreateChannel { spec } => self.create_channel(&spec).map(Outcome::ChannelCreated),
             Command::UpdateChannel { channel, spec } => self.update_channel(channel, &spec).map(done),
@@ -209,21 +225,33 @@ impl Core {
         Ok(id)
     }
 
+    /// Change an agent. A new provider takes over at once, even mid-task: the agent carries on
+    /// there. Other changes (name, instructions, folder) wait until the agent isn't busy.
     fn update_agent(&mut self, id: AgentId, spec: &AgentSpec) -> Result<(), CoreError> {
         let spec = normalized_agent(spec);
         spec.validate()?;
-        let name = self.agent(id).ok_or(StoreError::NoSuchAgent(id))?.spec.name.clone();
-        if self.agent_status(id).is_busy() {
-            return Err(CoreError::Busy { name });
+        let current = self.agent(id).ok_or(StoreError::NoSuchAgent(id))?.spec.clone();
+        let busy = self.agent_status(id).is_busy();
+        let same_but_providers =
+            current.name == spec.name && current.instructions == spec.instructions && current.folder == spec.folder;
+        if busy && !same_but_providers {
+            return Err(CoreError::Busy { name: current.name });
         }
         ensure_folder(&spec.folder)?;
         let updated = self.store.update_agent(id, &spec)?;
-        // Instructions, provider and folder are fixed for a session's life: start afresh.
-        self.end_sessions_where(|k| k.agent == id);
         if let Some(agent) = self.agents.iter_mut().find(|a| a.id == id) {
             *agent = updated;
         }
         self.reload_channels()?;
+        if current.provider != spec.provider {
+            self.provider_changed(id, &current.provider);
+        } else if !busy {
+            // Instructions and folder are fixed for a session's life: start afresh.
+            self.end_sessions_where(|k| k.agent == id);
+        }
+        if current.fallback != spec.fallback && !busy {
+            self.on_fallback.remove(&id);
+        }
         Ok(())
     }
 
@@ -301,12 +329,25 @@ fn normalized_agent(spec: &AgentSpec) -> AgentSpec {
     AgentSpec {
         name: spec.name.trim().to_string(),
         instructions: spec.instructions.trim().to_string(),
-        provider: match &spec.provider {
-            Provider::Custom { command } => Provider::Custom { command: command.trim().into() },
-            Provider::Ollama { model } => Provider::Ollama { model: model.trim().into() },
-            other => other.clone(),
-        },
+        provider: normalized_provider(&spec.provider),
         folder: spec.folder.clone(),
+        fallback: spec.fallback.as_ref().map(normalized_provider),
+    }
+}
+
+/// Trim a provider's text fields; an empty model means the provider's default.
+fn normalized_provider(provider: &Provider) -> Provider {
+    let trim = |s: &str| s.trim().to_string();
+    let optional = |m: &Option<String>| m.as_deref().map(str::trim).filter(|m| !m.is_empty()).map(String::from);
+    match provider {
+        Provider::ClaudeCode { model } => Provider::ClaudeCode { model: optional(model) },
+        Provider::Codex { model } => Provider::Codex { model: optional(model) },
+        Provider::Gemini { model } => Provider::Gemini { model: optional(model) },
+        Provider::Custom { command } => Provider::Custom { command: trim(command) },
+        Provider::Ollama { model } => Provider::Ollama { model: trim(model) },
+        Provider::OpenAi { base_url, model, api_key_env } => {
+            Provider::OpenAi { base_url: trim(base_url), model: trim(model), api_key_env: optional(api_key_env) }
+        }
     }
 }
 

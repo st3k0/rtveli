@@ -1,0 +1,105 @@
+//! Which provider each agent runs on, and moving agents between providers: by hand, even in the
+//! middle of a task, or automatically to the agent's fallback when its plan hits a limit.
+//!
+//! Moving ends the agent's sessions. Work it was doing goes back to the front of its queue as a
+//! [`Work::Resume`], and the new session's first prompt carries the stored history, so the agent
+//! carries on where it stopped.
+
+use rtveli_model::{Agent, AgentId, Author, MessageBody, ModelOption, Provider, ProviderKind};
+
+use super::Core;
+use super::turns::{SessionKey, Work};
+
+impl Core {
+    /// The provider the agent runs on now: its own, or its fallback after a limit.
+    pub fn active_provider(&self, agent: AgentId) -> Option<&Provider> {
+        self.agent(agent).map(|a| self.provider_of(a))
+    }
+
+    /// Whether the agent moved to its fallback because its plan hit a limit.
+    pub fn on_fallback(&self, agent: AgentId) -> bool {
+        self.on_fallback.contains(&agent)
+    }
+
+    /// The models a kind of provider offered in its latest session (empty until one has run).
+    pub fn models(&self, kind: ProviderKind) -> &[ModelOption] {
+        self.models.get(&kind).map_or(&[], Vec::as_slice)
+    }
+
+    pub(super) fn provider_of<'a>(&self, agent: &'a Agent) -> &'a Provider {
+        match &agent.spec.fallback {
+            Some(fallback) if self.on_fallback.contains(&agent.id) => fallback,
+            _ => &agent.spec.provider,
+        }
+    }
+
+    /// The agent's provider changed (from `from`): stop its sessions and carry on with what it
+    /// was doing on the new one.
+    pub(super) fn provider_changed(&mut self, agent: AgentId, from: &Provider) {
+        self.on_fallback.remove(&agent);
+        let Some(to) = self.active_provider(agent).map(Provider::describe) else { return };
+        let name = self.agent_ref(agent).name;
+        let reason = format!("Rtveli moved you from {} to {to} in the middle of this task.", from.describe());
+        let note = format!("{name} moved from {} to {to}.", from.describe());
+        self.restart(agent, &reason, &note, None);
+    }
+
+    /// A turn in `key` hit the provider's plan limit: carry on with the agent's fallback, or
+    /// say how to set one up.
+    pub(super) fn fall_back(&mut self, key: SessionKey, limit: &str) {
+        let Some(agent) = self.agent(key.agent).cloned() else { return };
+        let name = agent.name().to_string();
+        let current = self.provider_of(&agent).describe();
+        tracing::info!(agent = %agent.id, provider = %current, limit, "plan limit reached");
+        match &agent.spec.fallback {
+            Some(fallback) if !self.on_fallback.contains(&agent.id) => {
+                self.on_fallback.insert(agent.id);
+                let reason = format!(
+                    "Your {current} plan hit its limit, so Rtveli moved you to {} to carry on.",
+                    fallback.describe()
+                );
+                let note = format!(
+                    "{name}'s {current} plan hit its limit, so {name} carries on with {}.",
+                    fallback.describe()
+                );
+                self.restart(agent.id, &reason, &note, Some(key));
+            }
+            _ => {
+                self.queue.remove(&key);
+                let text = format!(
+                    "{name}'s {current} plan hit its limit, so {name} stopped. Give {name} a fallback provider in \
+                     the agent's settings, and Rtveli will carry on there next time."
+                );
+                self.note(key.channel, text);
+            }
+        }
+    }
+
+    /// End the agent's sessions and start its interrupted work again, first in line, with
+    /// `reason` for the agent and `note` for the channel. `ended` is a turn that already ended
+    /// but should run again (the one that hit a limit).
+    fn restart(&mut self, agent: AgentId, reason: &str, note: &str, ended: Option<SessionKey>) {
+        let mut again: Vec<(SessionKey, u8)> =
+            self.live.iter().filter(|(k, l)| k.agent == agent && l.is_working()).map(|(k, l)| (*k, l.depth)).collect();
+        if let Some(key) = ended {
+            let depth = self.live.get(&key).map_or(0, |l| l.depth);
+            again.push((key, depth));
+        }
+        self.end_sessions_where(|k| k.agent == agent);
+        for &(key, depth) in &again {
+            self.note(key.channel, note.to_string());
+            self.queue.entry(key).or_default().push_front(Work::Resume { reason: reason.to_string(), depth });
+        }
+        for (key, _) in again {
+            self.start_next(key);
+        }
+    }
+
+    fn note(&mut self, channel: rtveli_model::ChannelId, text: String) {
+        if let Some(conversation) = self.conversations.get_mut(&channel)
+            && let Err(e) = conversation.push(&self.store, Author::System, MessageBody::Notice { text })
+        {
+            tracing::error!("could not store a notice: {e}");
+        }
+    }
+}

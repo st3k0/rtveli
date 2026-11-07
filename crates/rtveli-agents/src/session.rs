@@ -52,7 +52,8 @@ impl Drop for Session {
 pub fn spawn(launch: &Launch, wake: Wake) -> std::io::Result<Session> {
     match launch {
         Launch::Acp(acp) => crate::acp::spawn(acp, wake),
-        Launch::Ollama(ollama) => crate::ollama::spawn(ollama, wake),
+        Launch::Codex(codex) => crate::codex::spawn(codex, wake),
+        Launch::Http(http) => crate::http::spawn(http, wake),
     }
 }
 

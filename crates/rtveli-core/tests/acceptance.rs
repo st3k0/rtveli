@@ -43,8 +43,9 @@ fn agent(core: &mut Core, name: &str, instructions: &str, folder: &Path) -> Agen
     let spec = AgentSpec {
         name: name.into(),
         instructions: instructions.into(),
-        provider: Provider::ClaudeCode,
+        provider: Provider::default(),
         folder: folder.into(),
+        fallback: None,
     };
     let Ok(Outcome::AgentCreated(id)) = core.execute(Command::CreateAgent { spec }) else { panic!("create {name}") };
     id
@@ -149,5 +150,53 @@ fn m2_ada_hands_the_review_to_linus_who_finishes_it_alone() {
     assert!(
         messages.iter().filter(|m| m.author.agent().is_none()).all(|m| matches!(m.body, MessageBody::User { .. })),
         "the user wrote only the first message"
+    );
+}
+
+const STATS: &str = "def total(numbers):\n    return sum(numbers) + 1\n";
+const STATS_TEST: &str = "import unittest\nfrom stats import total\n\n\nclass TotalTest(unittest.TestCase):\n    def test_total(self):\n        self.assertEqual(total([1, 2, 3]), 6)\n\n\nif __name__ == \"__main__\":\n    unittest.main()\n";
+
+#[test]
+#[ignore = "needs signed-in Claude Code and Codex, and uses your plans"]
+fn m3_ada_moves_from_claude_code_to_codex_mid_task_and_carries_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = broken_repo(dir.path());
+    std::fs::write(repo.join("stats.py"), STATS).unwrap();
+    std::fs::write(repo.join("test_stats.py"), STATS_TEST).unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = agent(&mut core, "Ada", ADA, &repo);
+    let channel = core.direct_channel(ada).unwrap();
+    let text = "Two tests fail here: test_calc.py and test_stats.py. Fix calc.py first and run its test, then \
+                fix stats.py and run all the tests.";
+    core.execute(Command::Send { channel, text: text.into() }).unwrap();
+
+    // Wait for Claude Code to be under way, then move Ada to Codex.
+    let start = Instant::now();
+    while !core.messages(channel).iter().any(|m| matches!(m.body, MessageBody::Tool(_))) {
+        assert!(start.elapsed() < Duration::from_secs(300), "Claude Code never started on the task");
+        core.poll();
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let codex = Provider::Codex { model: std::env::var("RTVELI_E2E_CODEX_MODEL").ok() };
+    eprintln!("moving Ada to {} after {:?}", codex.describe(), start.elapsed());
+    core.execute(Command::SwitchProvider { agent: ada, provider: codex.clone() }).unwrap();
+    run(&mut core, channel);
+
+    assert_eq!(core.active_provider(ada), Some(&codex));
+    assert!(tests_pass(&repo), "both bugs are fixed");
+    let messages = core.messages(channel);
+    let moved = messages
+        .iter()
+        .position(|m| m.body.text().is_some_and(|t| t.starts_with("Ada moved from Claude Code to Codex")))
+        .unwrap_or_else(|| panic!("no move notice"));
+    let after = &messages[moved..];
+    // Codex itself fixed code after the move: a stopped Claude Code must not have finished the job.
+    let codex_edited = after.iter().any(|m| {
+        m.author.agent() == Some(ada) && matches!(&m.body, MessageBody::Tool(call) if call.title.starts_with("Edit"))
+    });
+    assert!(codex_edited, "Codex made no edit after the move");
+    assert!(
+        after.iter().any(|m| m.author.agent() == Some(ada) && matches!(m.body, MessageBody::Agent { .. })),
+        "Codex replied"
     );
 }
