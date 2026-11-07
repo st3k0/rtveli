@@ -295,6 +295,19 @@ repository never touch each other's files or the user's checkout.
   system notifications (`notify-rust`, off a background thread; off in Settings, kept as a file in
   the data folder); the web client uses the browser's, once the person turns them on.
 
+## Search and the palette
+
+- **The index.** `message_search` is an FTS5 table (`unicode61`, diacritics folded) of what people
+  and agents said: user and agent messages, errors, handoffs' tasks, workflow steps and approvals.
+  Triggers on `messages` keep it in step, streamed edits included; the migration that made it
+  indexed what was there. `Store::search` turns the words typed into quoted prefixes, all required
+  (so FTS5's own syntax is just words), ranks by `bm25` then recency, and returns `SearchHit`s
+  whose snippet marks the matched words with `\u{2}` and `\u{3}` (`SearchHit::runs`).
+- **Asking.** `Workspace::search`; on a server `GET /api/search?q=`, for anyone signed in.
+- **The palette** is the client's: names come from the state it has (chats by latest activity,
+  then workflows and actions), messages from the search, from two characters typed. Choosing a
+  message opens its channel, marks it and scrolls it into view when it's among the messages held.
+
 ## Permission rules
 
 A rule (`PermissionRule`: an agent or every agent, a pattern on the request's title, allow or

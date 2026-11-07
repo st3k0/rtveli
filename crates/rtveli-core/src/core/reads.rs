@@ -1,10 +1,14 @@
-//! What each reader hasn't read yet: the news ([`Message::is_news_for`]) after their place in
-//! each channel. The reader is a person on a server, or `None`: the person at this computer.
+//! Reading: what each reader hasn't read yet (the news, [`Message::is_news_for`], after their
+//! place in each channel; the reader is a person on a server, or `None`: the person at this
+//! computer), and searching what was said.
 
 use rtveli_model::{Author, ChannelId, Message, MessageId, PersonId};
 
 use super::Core;
 use crate::CoreError;
+
+/// The most search results a search gives.
+pub const SEARCH_LIMIT: usize = 50;
 
 impl Core {
     /// How many news messages `reader` hasn't read in `channel`, among those held in memory.
@@ -15,6 +19,11 @@ impl Core {
             .filter(|m| read.is_none_or(|read| m.id > read))
             .filter(|m: &&Message| m.is_news_for(reader))
             .count()
+    }
+
+    /// Messages that have every word of `query`, best match first (at most [`SEARCH_LIMIT`]).
+    pub fn search(&self, query: &str) -> Result<Vec<rtveli_model::SearchHit>, CoreError> {
+        Ok(self.store.search(query, SEARCH_LIMIT)?)
     }
 
     /// Who the command being run is for, as a reader.

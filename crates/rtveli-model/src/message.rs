@@ -297,3 +297,35 @@ mod tests {
         assert!(ToolStatus::Failed.is_finished());
     }
 }
+
+/// A message that matched a search, with the words around the match. The matched words are
+/// between [`SearchHit::MARK`] and [`SearchHit::END`] in `snippet`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchHit {
+    pub channel: ChannelId,
+    pub message: MessageId,
+    pub author: Author,
+    pub at: Timestamp,
+    pub snippet: String,
+}
+
+impl SearchHit {
+    pub const MARK: char = '\u{2}';
+    pub const END: char = '\u{3}';
+
+    /// The snippet as runs of text, each saying whether it matched.
+    pub fn runs(&self) -> Vec<(&str, bool)> {
+        let mut runs = Vec::new();
+        for (i, part) in self.snippet.split(Self::MARK).enumerate() {
+            match part.split_once(Self::END) {
+                Some((matched, rest)) if i > 0 => {
+                    runs.push((matched, true));
+                    runs.push((rest, false));
+                }
+                _ => runs.push((part, false)),
+            }
+        }
+        runs.retain(|(text, _)| !text.is_empty());
+        runs
+    }
+}

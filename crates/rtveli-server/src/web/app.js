@@ -4,7 +4,7 @@
 "use strict";
 
 const TOKEN_KEY = "rtveli.token";
-const state = { token: null, data: null, channel: null, view: null, socket: null, timer: null, refreshing: false, again: false, section: "chats", page: null, changes: null,
+const state = { token: null, data: null, channel: null, view: null, socket: null, timer: null, refreshing: false, again: false, section: "chats", page: null, changes: null, highlight: null, reveal: null,
   // The last place each channel was marked read; what the reader has been told about.
   marked: {}, watch: { primed: false, asked: new Set(), approvals: new Set(), unread: new Map(), pending: new Set() } };
 const $ = (id) => document.getElementById(id);
@@ -681,6 +681,7 @@ $("search").addEventListener("input", () => state.data && renderSidebar(state.da
 
 function openChannel(id) {
   if (!id) return;
+  if (id !== state.channel) state.highlight = null;
   state.channel = id;
   state.page = null;
   $("hint").hidden = true;
@@ -719,6 +720,14 @@ function renderChannel(data, view) {
   nodes.push(...working(channel));
   $("messages").replaceChildren(...nodes);
   if (atBottom) scroller.scrollTop = scroller.scrollHeight;
+  // A search went to a message: show it once it's here.
+  if (state.reveal) {
+    const found = document.getElementById(`message-${state.reveal}`);
+    if (found) {
+      found.scrollIntoView({ block: "center" });
+      state.reveal = null;
+    }
+  }
 
   $("asks").replaceChildren(...channel.permissions.map((p) => el("div", { class: "ask" },
     agentFace(p.agent, 28),
@@ -768,17 +777,24 @@ function blocks(messages) {
 function block(b, channel) {
   switch (b.type) {
     case "day": return el("div", { class: "day" }, b.label);
-    case "mine": return el("div", { class: "mine" }, el("div", { class: "bubble" }, b.m.body.text), el("span", { class: "time" }, clock(b.m.at)));
-    case "event": return event(b.m);
+    case "mine": return tag(el("div", { class: "mine" }, el("div", { class: "bubble" }, b.m.body.text), el("span", { class: "time" }, clock(b.m.at))), b.m);
+    case "event": return tag(event(b.m), b.m);
     default: {
       const a = b.author;
       const face = a.kind === "agent" ? agentFace(a.id, 32) : a.kind === "person" ? avatar("person", a.id, a.name, 32) : avatar("person", 0, "?", 32);
       const name = a.kind === "agent" || a.kind === "person" ? a.name : "Someone at the server";
       return el("div", { class: "turn" }, face, el("div", { class: "turn-body" },
         el("div", { class: "turn-head" }, el("span", { class: "who" }, name), el("span", { class: "time" }, clock(b.at))),
-        b.items.map((item) => (item.steps ? steps(item.steps) : entry(item.m, channel)))));
+        b.items.map((item) => (item.steps ? steps(item.steps) : tag(entry(item.m, channel), item.m)))));
     }
   }
+}
+
+// A message's element, findable by its id, and marked when a search went to it.
+function tag(node, m) {
+  node.id = `message-${m.id}`;
+  if (state.highlight === m.id) node.classList.add("marked");
+  return node;
 }
 
 function entry(m, channel) {
@@ -1002,6 +1018,142 @@ $("composer").addEventListener("submit", async (event) => {
     $("hint").hidden = false;
   }
 });
+// The palette (Cmd/Ctrl+K): go to a chat, agent or workflow by name, start something, or find
+// what was said. The arrows choose, Return goes, Escape closes.
+const palette = { open: false, query: "", chosen: 0, hits: [], error: null, timer: null, node: null };
+
+function togglePalette() {
+  if (palette.open) return closePalette();
+  palette.open = true;
+  palette.query = "";
+  palette.chosen = 0;
+  palette.hits = [];
+  palette.error = null;
+  const input = el("input", { id: "palette-input", placeholder: "Go to a chat, agent or workflow, or search what was said", autocomplete: "off" });
+  input.addEventListener("input", () => {
+    palette.query = input.value;
+    palette.chosen = 0;
+    clearTimeout(palette.timer);
+    palette.timer = setTimeout(searchPalette, 150);
+    drawPalette();
+  });
+  input.addEventListener("keydown", (event) => {
+    const count = paletteItems().length;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      if (count) palette.chosen = (palette.chosen + (event.key === "ArrowDown" ? 1 : -1) + count) % count;
+      drawPalette();
+      $(`palette-item-${palette.chosen}`)?.scrollIntoView({ block: "nearest" });
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      paletteGo(palette.chosen);
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      closePalette();
+    }
+  });
+  palette.node = el("div", { id: "palette-layer", onclick: (event) => { if (event.target.id === "palette-layer") closePalette(); } },
+    el("div", { id: "palette", role: "dialog", "aria-label": "Go to or search" }, el("div", { class: "palette-field" }, input), el("ul", { id: "palette-items", role: "listbox" })));
+  document.body.append(palette.node);
+  drawPalette();
+  input.focus();
+}
+
+function closePalette() {
+  palette.open = false;
+  clearTimeout(palette.timer);
+  palette.node?.remove();
+  palette.node = null;
+}
+
+async function searchPalette() {
+  const query = palette.query.trim();
+  if (query.length < 2) {
+    palette.hits = [];
+    return drawPalette();
+  }
+  try {
+    const hits = await api(`/api/search?q=${encodeURIComponent(query)}`);
+    if (palette.query.trim() !== query) return; // a newer search is coming
+    palette.hits = hits;
+    palette.error = null;
+  } catch (e) {
+    palette.error = e.message;
+  }
+  drawPalette();
+}
+
+function paletteItems() {
+  const data = state.data;
+  const query = palette.query.trim().toLowerCase();
+  const named = (name) => !query || name.toLowerCase().includes(query);
+  const chats = data.channels.filter((c) => c.kind === "group" && named(c.name))
+    .map((c) => ({ at: c.preview?.at ?? -1, title: `# ${c.name}`, detail: c.topic || "Channel", go: () => openChannel(c.id), face: el("span", { class: "tile" }, "#") }))
+    .concat(data.agents.filter((a) => named(a.name)).map((a) => ({
+      at: channelOf(a.direct_channel)?.preview?.at ?? -1, title: a.name, detail: `Agent · ${a.runs_on}`, go: () => openChannel(a.direct_channel), face: agentFace(a.id, 24),
+    })));
+  chats.sort((x, y) => y.at - x.at);
+  let items = chats;
+  if (query) items = items.concat(data.workflows.filter((w) => named(w.name)).map((w) => ({ title: w.name, detail: "Workflow", go: () => openChannel(w.channel), face: el("span", { class: "tile" }, "✦") })));
+  items = items.slice(0, query ? 8 : 6);
+  const owner = isOwner();
+  const actions = [
+    ["New agent", owner, () => $("new-agent").click()],
+    ["New channel", owner, () => $("new-channel").click()],
+    ["Settings", true, openSettings],
+  ];
+  items = items.concat(actions.filter(([title, allowed]) => allowed && named(title))
+    .map(([title, , go]) => ({ title, detail: "Action", go, face: el("span", { class: "tile" }, "›") })));
+  return items.concat(palette.hits.map((hit) => {
+    const channel = channelOf(hit.channel);
+    const a = hit.author;
+    const who = a.kind === "agent" || a.kind === "person" ? (a.kind === "person" && a.id === data.me.id ? "You" : a.name) : a.kind === "user" ? "Someone" : "Rtveli";
+    return {
+      snippet: hit.snippet,
+      title: hit.snippet.replace(/[\u0002\u0003]/g, ""),
+      detail: `${who}${channel?.kind === "group" ? ` in #${channel.name}` : ""} · ${short(hit.at)}`,
+      face: a.kind === "agent" ? agentFace(a.id, 24) : el("span", { class: "tile" }, "“"),
+      go: () => { openChannel(hit.channel); state.highlight = hit.message; state.reveal = hit.message; },
+    };
+  }));
+}
+
+// A snippet's text, the matched words in bold.
+function snippetNodes(snippet) {
+  return snippet.split("\u0002").flatMap((part, i) => {
+    const [matched, rest] = i > 0 && part.includes("\u0003") ? part.split("\u0003") : [null, part];
+    return [matched ? el("strong", {}, matched) : null, rest].filter((x) => x);
+  });
+}
+
+function drawPalette() {
+  const list = $("palette-items");
+  if (!list) return;
+  const items = paletteItems();
+  if (palette.chosen >= items.length) palette.chosen = 0;
+  $("palette-input").setAttribute("aria-activedescendant", `palette-item-${palette.chosen}`);
+  list.replaceChildren(...(items.length ? items.map((item, i) => el("li", {
+    id: `palette-item-${i}`, role: "option", "aria-selected": String(i === palette.chosen), onclick: () => paletteGo(i),
+  }, item.face, el("div", { class: "lines" },
+    el("div", { class: "title" }, ...(item.snippet ? snippetNodes(item.snippet) : [item.title])),
+    el("div", { class: "detail" }, item.detail))))
+    : [el("li", { class: "empty-note" }, palette.error || "Nothing matches.")]));
+}
+
+function paletteGo(i) {
+  const item = paletteItems()[i];
+  if (!item) return;
+  closePalette();
+  item.go();
+}
+
+document.addEventListener("keydown", (event) => {
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k" && state.data) {
+    event.preventDefault();
+    togglePalette();
+  }
+});
+
 $("text").addEventListener("keydown", (event) => {
   if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
     event.preventDefault();

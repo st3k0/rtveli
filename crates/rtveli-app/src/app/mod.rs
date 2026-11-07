@@ -17,14 +17,16 @@ use crate::ui::diff::DiffLines;
 mod agent;
 mod attention;
 mod changes;
+mod palette;
 mod places;
 mod rules;
 mod workflow;
 
 pub use agent::{AgentEditor, Picker, ProviderFields, TEMPLATES, Which, hint, short_label};
-use attention::Watch;
 pub use attention::Notifier;
+use attention::Watch;
 pub use changes::{BranchAction, ChangesView};
+pub use palette::{Item, Palette, Target};
 pub use places::{MCP_FLAG, Places};
 pub use rules::RuleForm;
 pub use workflow::{StepKind, WorkflowEditor};
@@ -92,6 +94,10 @@ pub struct App {
     pub focused: bool,
     pub notifier: Notifier,
     watch: Watch,
+    /// The palette (Cmd+K), while open.
+    pub palette: Option<Palette>,
+    /// The message a search went to, marked until another channel opens.
+    pub highlight: Option<MessageId>,
 }
 
 /// What a posted command's answer means for the window.
@@ -141,6 +147,8 @@ impl App {
             focused: true,
             notifier: Notifier::Record(Vec::new()),
             watch: Watch::default(),
+            palette: None,
+            highlight: None,
         };
         app.start();
         app
@@ -160,6 +168,9 @@ impl App {
 
     /// Show `channel`, and tell the workspace (a server's fetches its messages).
     fn select(&mut self, channel: Option<ChannelId>) {
+        if self.selected != channel {
+            self.highlight = None;
+        }
         self.selected = channel;
         self.core.show(channel);
         self.mark_read();

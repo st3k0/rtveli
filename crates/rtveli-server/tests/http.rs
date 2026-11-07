@@ -236,3 +236,24 @@ fn each_person_reads_for_themselves() {
     assert_eq!(server.command(&server.nino, read).0, 200, "members mark their own reading");
     assert_eq!((unread(&server.owner), unread(&server.nino)), (1, 0));
 }
+
+#[test]
+fn anyone_signed_in_searches_what_was_said() {
+    let server = server();
+    let (_, state) = server.get(&server.owner, "/api/state");
+    let ada = state["agents"].as_array().unwrap().iter().find(|a| a["name"] == "Ada").unwrap()["direct_channel"]
+        .as_i64()
+        .unwrap();
+    let text = "please look at the token expiry";
+    assert_eq!(server.command(&server.owner, json!({ "command": "send", "channel": ada, "text": text })).0, 200);
+    let (status, hits) = server.get(&server.nino, "/api/search?q=token%20EXP");
+    assert_eq!(status, 200);
+    let hits = hits.as_array().unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!((hits[0]["channel"].as_i64(), hits[0]["author"]["kind"].as_str()), (Some(ada), Some("person")));
+    assert!(hits[0]["snippet"].as_str().unwrap().contains("\u{2}token\u{3}"));
+    assert_eq!(
+        http().get(format!("{}/api/search?q=x", server.url)).call().map(|r| r.status().as_u16()).unwrap_or(401),
+        401
+    );
+}

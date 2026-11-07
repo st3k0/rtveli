@@ -39,6 +39,7 @@ pub fn router(engine: Engine) -> Router {
         .route("/api/state", get(state))
         .route("/api/channels/{id}", get(channel))
         .route("/api/agents/{id}/changes", get(changes))
+        .route("/api/search", get(search))
         .route("/api/command", post(command))
         .route("/api/people", get(people).post(invite))
         .route("/api/people/{id}", delete(remove_person))
@@ -148,6 +149,21 @@ async fn changes(
 ) -> Result<Json<Vec<rtveli_core::model::FileEdit>>, ApiError> {
     let changes = engine.read(move |core| core.changes(rtveli_core::model::AgentId(id))).await.map_err(|_| gone())?;
     changes.map(Json).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))
+}
+
+#[derive(serde::Deserialize)]
+struct SearchQuery {
+    q: String,
+}
+
+/// What was said that matches `q`, for anyone signed in.
+async fn search(
+    State(engine): State<Engine>,
+    Me(_): Me,
+    axum::extract::Query(query): axum::extract::Query<SearchQuery>,
+) -> Result<Json<Vec<rtveli_core::model::SearchHit>>, ApiError> {
+    let hits = engine.read(move |core| core.search(&query.q)).await.map_err(|_| gone())?;
+    hits.map(Json).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))
 }
 
 async fn command(

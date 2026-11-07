@@ -11,6 +11,7 @@ mod migrations;
 mod people;
 mod reads;
 mod rules;
+mod search;
 mod workflows;
 
 use std::path::Path;

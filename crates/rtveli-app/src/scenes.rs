@@ -25,7 +25,18 @@ pub const SCENES: &[Scene] = &[
     ("channel-editor", channel_editor),
     ("workflow", workflow),
     ("approval", approval),
+    ("palette", palette),
 ];
+
+/// The team at work, and the palette searching what was said.
+pub fn palette(app: &mut App) {
+    team(app);
+    app.toggle_palette();
+    if let Some(palette) = &mut app.palette {
+        palette.query = rune::TextEdit::new("sign");
+    }
+    app.palette_edited();
+}
 
 /// No agents yet: the form for the first one.
 pub fn welcome(app: &mut App) {

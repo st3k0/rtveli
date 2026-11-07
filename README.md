@@ -79,6 +79,9 @@ cargo run -p rtveli-app
   for your approval, or an agent replies or fails (once its turn is over). Turn notifications off in
   Settings; on the web, turn them on there and allow them in the browser. On a server, each person
   reads for themselves.
+- **The palette (Cmd+K, or Ctrl+K off macOS).** Go to a chat, agent or workflow by typing
+  its name, start a new agent or channel, open Settings, or find what was said in any chat: the
+  matched words are in bold, and choosing a message opens its chat there, marked.
 - **Moving and falling back.** Change an agent's provider in its settings, even while it works: its
   sessions stop, and the work it was doing starts again on the new provider, with the conversation so
   far. With a fallback set, an agent whose plan hits its limit moves there by itself and carries on.

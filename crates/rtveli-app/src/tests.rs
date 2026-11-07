@@ -19,6 +19,7 @@ const SIZE: (f32, f32) = (1040.0, 700.0);
 fn runtime(app: App) -> Runtime<App> {
     let mut rt = Runtime::new(app, ui::view, SIZE, Env::new(true, 2.0));
     rt.poll = Some(poll);
+    rt.on_key = Some(crate::on_key);
     rt.frame(0.0);
     rt
 }
@@ -467,6 +468,51 @@ fn notifications_turn_off_and_stay_off() {
     assert!(!Places::new(dir.path().to_path_buf(), false).notifications(), "kept");
     press(&mut rt, "notifications");
     assert!(rt.state.notifications_on() && Places::new(dir.path().to_path_buf(), false).notifications());
+}
+
+fn key(rt: &mut Runtime<App>, key: rune::Key, cmd: bool) {
+    rt.key(rune::KeyEvent { key, mods: rune::Mods { cmd, ..rune::Mods::default() } });
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+}
+
+#[test]
+fn the_palette_goes_to_chats_and_finds_what_was_said() {
+    let mut rt = preview(scenes::team);
+    key(&mut rt, rune::Key::Command('k'), true);
+    assert_on_screen(&rt, &["palette", "palette-input", "palette-item-0"]);
+    let titles = |app: &App| app.palette_items().into_iter().map(|i| i.title).collect::<Vec<_>>();
+    assert!(titles(&rt.state).contains(&"Settings".to_string()), "{:?}", titles(&rt.state));
+
+    // Names first; the arrows choose and Return goes.
+    key(&mut rt, rune::Key::Text("lin".into()), false);
+    assert_eq!(titles(&rt.state).first().map(String::as_str), Some("Linus"), "{:?}", titles(&rt.state));
+    key(&mut rt, rune::Key::Down, false);
+    key(&mut rt, rune::Key::Up, false);
+    key(&mut rt, rune::Key::Enter, false);
+    assert!(rt.state.palette.is_none());
+    assert_eq!(rt.state.selected_channel().map(|c| c.name()), Some("Linus"));
+
+    // What was said: the message in its channel, marked.
+    key(&mut rt, rune::Key::Command('k'), true);
+    set(&mut rt, |app| {
+        if let Some(palette) = &mut app.palette {
+            palette.query = TextEdit::new("sign-in test");
+        }
+        app.palette_edited();
+    });
+    let items = rt.state.palette_items();
+    let hit = items.iter().position(|i| matches!(i.target, crate::app::Target::Message(_)));
+    let Some(hit) = hit else { panic!("no message found: {items:?}") };
+    assert!(items[hit].title.contains("sign-in test"), "{:?}", items[hit]);
+    press(&mut rt, &format!("palette-item-{hit}"));
+    assert_eq!(rt.state.selected_channel().map(|c| c.name()), Some("launch"));
+    let marked = rt.state.highlight.unwrap_or_else(|| panic!("nothing marked"));
+    assert_on_screen(&rt, &[&format!("message-{}", marked.0)]);
+
+    key(&mut rt, rune::Key::Command('k'), true);
+    key(&mut rt, rune::Key::Escape, false);
+    assert!(rt.state.palette.is_none(), "Escape closes it");
 }
 
 /// Poll and draw frames until `done`, as the window does when an agent wakes it.

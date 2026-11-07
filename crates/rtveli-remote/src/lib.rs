@@ -258,6 +258,10 @@ impl Workspace for Remote {
         self.http.get(&format!("/api/agents/{}/changes", agent.0)).map_err(|e| CoreError::Remote(e.to_string()))
     }
 
+    fn search(&mut self, query: &str) -> Result<Vec<rtveli_core::model::SearchHit>, CoreError> {
+        self.http.get_with("/api/search", "q", query).map_err(|e| CoreError::Remote(e.to_string()))
+    }
+
     fn unread(&self, channel: ChannelId) -> usize {
         self.state.snapshot.channels.iter().find(|c| c.channel.id == channel).map_or(0, |c| c.unread)
     }

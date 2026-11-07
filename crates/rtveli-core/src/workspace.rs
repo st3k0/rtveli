@@ -99,6 +99,10 @@ pub trait Workspace {
         &[]
     }
 
+    /// Messages that have every word of `query`, best match first. On a server this asks it,
+    /// and waits.
+    fn search(&mut self, query: &str) -> Result<Vec<rtveli_model::SearchHit>, CoreError>;
+
     /// How many news messages the client's person hasn't read in the channel.
     fn unread(&self, _channel: ChannelId) -> usize {
         0
@@ -250,6 +254,9 @@ impl Workspace for Core {
     }
     fn unread(&self, channel: ChannelId) -> usize {
         Core::unread_for(self, None, channel)
+    }
+    fn search(&mut self, query: &str) -> Result<Vec<rtveli_model::SearchHit>, CoreError> {
+        Core::search(self, query)
     }
     fn branch_of(&self, agent: AgentId) -> Option<BranchState> {
         let branch = Core::branch(self, agent)?;

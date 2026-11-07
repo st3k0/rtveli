@@ -13,6 +13,7 @@ mod icons;
 pub mod logos;
 mod message;
 mod model_picker;
+mod palette;
 mod rail;
 mod rules;
 mod settings;
@@ -47,7 +48,8 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
         .child(el().w(1.0).h_full().fill(k.c.border_weak))
         .child(main_pane(app, k));
     // Popovers draw over everything: the model picker, while the agent page has it open.
-    let overlays = if app.pane == Pane::AgentEditor { agent_editor::overlays(app, k) } else { Vec::new() };
+    let mut overlays = if app.pane == Pane::AgentEditor { agent_editor::overlays(app, k) } else { Vec::new() };
+    overlays.extend(palette::overlays(app, k));
     rune_kit::root(base, overlays)
 }
 

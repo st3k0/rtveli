@@ -108,9 +108,18 @@ pub fn blocks(history: &[Message], me: Option<PersonId>, now: Timestamp) -> Vec<
 pub fn view(app: &App, channel: &Channel, block: &Block<'_>, k: &Kit) -> El {
     match block {
         Block::Day(day) => day_line(day, k),
-        Block::Mine(message) => mine(message, k),
+        Block::Mine(message) => marked(app, message, mine(message, k), k),
         Block::Turn { author, at, items } => turn(app, channel, author, *at, items, k),
-        Block::Event(message) => event(app, message, k),
+        Block::Event(message) => marked(app, message, event(app, message, k), k),
+    }
+}
+
+/// The message a search went to stands out until another channel opens.
+fn marked(app: &App, message: &Message, view: El, k: &Kit) -> El {
+    if app.highlight == Some(message.id) {
+        view.fill(k.c.warning.bg).radius(k.radius.md).outline(1.0, 3.0, k.c.warning.fg)
+    } else {
+        view
     }
 }
 
@@ -172,6 +181,11 @@ fn turn(app: &App, channel: &Channel, author: &Author, at: Timestamp, items: &[I
 }
 
 fn entry(app: &App, channel: &Channel, message: &Message, k: &Kit) -> El {
+    let view = entry_body(app, channel, message, k);
+    marked(app, message, view, k)
+}
+
+fn entry_body(app: &App, channel: &Channel, message: &Message, k: &Kit) -> El {
     let key = format!("message-{}", message.id.0);
     match &message.body {
         MessageBody::Agent { text: said } => col().key(key).w_full().child(

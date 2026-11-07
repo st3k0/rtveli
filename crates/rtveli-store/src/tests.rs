@@ -90,6 +90,30 @@ fn an_isolated_agents_branch_is_kept_and_goes_with_it() {
 }
 
 #[test]
+fn search_finds_what_was_said_as_it_changes() {
+    let mut store = Store::open_in_memory().unwrap();
+    let ada = store.create_agent(&spec("Ada")).unwrap();
+    let direct = store.direct_channel(ada.id).unwrap();
+    store.append_message(direct, Author::User, MessageBody::User { text: "Fix the sign-in test".into() }).unwrap();
+    let mut reply = store.append_message(direct, ada_ref(ada.id), MessageBody::Agent { text: "On it".into() }).unwrap();
+    store.append_message(direct, Author::System, MessageBody::Notice { text: "sign-in notice".into() }).unwrap();
+
+    let hits = store.search("sign", 10).unwrap();
+    assert_eq!(hits.len(), 1, "notes aren't searched; words match by their start");
+    assert_eq!(hits[0].runs(), [("Fix the ", false), ("sign", true), ("-in test", false)]);
+    assert!(store.search("expiry", 10).unwrap().is_empty());
+
+    // A streamed reply is found by what it says now.
+    reply.body = MessageBody::Agent { text: "On it: the expiry check was off by one".into() };
+    store.update_messages([&reply]).unwrap();
+    let hits = store.search("EXPIRY check", 10).unwrap();
+    assert_eq!((hits.len(), hits[0].message, &hits[0].author), (1, reply.id, &ada_ref(ada.id)));
+
+    store.delete_agent(ada.id).unwrap();
+    assert!(store.search("expiry", 10).unwrap().is_empty(), "gone with its channel");
+}
+
+#[test]
 fn reads_only_move_forward_and_a_newcomer_has_read_everything() {
     let mut store = Store::open_in_memory().unwrap();
     let ada = store.create_agent(&spec("Ada")).unwrap();
