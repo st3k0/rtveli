@@ -76,7 +76,10 @@ impl Core {
                 .ok_or(format!("Give `{name}`."))
         };
         match tool {
-            tools::HANDOFF => self.handoff(key, text("to")?, text("task")?),
+            tools::HANDOFF => {
+                let review = args.get("review").and_then(Value::as_bool).unwrap_or(false);
+                self.handoff(key, text("to")?, text("task")?, review)
+            }
             tools::POST_MESSAGE => self.post_message(key, text("text")?),
             tools::READ_CHANNEL => Ok(self.read_channel(key, args.get("limit").and_then(Value::as_u64).unwrap_or(20))),
             tools::LIST_MEMBERS => Ok(self.list_members(key)),
@@ -84,7 +87,7 @@ impl Core {
         }
     }
 
-    fn handoff(&mut self, key: SessionKey, to: &str, task: &str) -> Result<String, String> {
+    fn handoff(&mut self, key: SessionKey, to: &str, task: &str, review: bool) -> Result<String, String> {
         let channel = self.channel(key.channel).cloned().ok_or("This channel no longer exists.")?;
         let here = format!("#{}", channel.name());
         if channel.kind == ChannelKind::Direct {
@@ -126,8 +129,15 @@ impl Core {
         recent.push_back(now);
 
         let from = self.agent_ref(key.agent);
+        // Handing changes over for review: the task says where they are.
+        let (branch, note) = match review.then(|| self.review_note(key.agent)).flatten() {
+            Some((branch, note)) => (Some(branch), note),
+            None => (None, String::new()),
+        };
+        let task = format!("{task}{note}");
+        let task = task.as_str();
         let conversation = self.conversations.get_mut(&key.channel).ok_or("This channel no longer exists.")?;
-        let body = MessageBody::Handoff { to: target.clone(), task: task.to_string() };
+        let body = MessageBody::Handoff { to: target.clone(), task: task.to_string(), branch };
         let id = conversation.push(&self.store, Author::Agent(from.clone()), body).map_err(|e| e.to_string())?.id;
         let target_key = SessionKey { agent: target.id, channel: key.channel };
         let busy = self.status(target.id, key.channel).is_busy();

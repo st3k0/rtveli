@@ -16,6 +16,7 @@ fn spec(name: &str) -> AgentSpec {
         fallback: None,
         effort: None,
         look: None,
+        isolated: false,
     }
 }
 
@@ -63,6 +64,44 @@ fn an_agents_look_and_effort_are_kept() {
     store.update_agent(linus.id, &styled).unwrap();
     assert_eq!(store.agent(linus.id).unwrap().spec.effort, Some(Effort::Low));
     assert_eq!(store.agent(plain.id).unwrap().spec.look, None);
+}
+
+#[test]
+fn an_isolated_agents_branch_is_kept_and_goes_with_it() {
+    use rtveli_model::Branch;
+    let mut store = Store::open_in_memory().unwrap();
+    let mut spec = spec("Ada");
+    spec.isolated = true;
+    let ada = store.create_agent(&spec).unwrap();
+    assert!(store.agent(ada.id).unwrap().spec.isolated);
+    assert_eq!(store.branch(ada.id).unwrap(), None);
+    let branch = Branch {
+        agent: ada.id,
+        repo: PathBuf::from("/work/app"),
+        name: "rtveli/ada".into(),
+        base_branch: "main".into(),
+        base_commit: "abc123".into(),
+        worktree: PathBuf::from("/data/worktrees/app/ada"),
+    };
+    store.save_branch(&branch).unwrap();
+    assert_eq!(store.branch(ada.id).unwrap(), Some(branch));
+    store.delete_agent(ada.id).unwrap();
+    assert_eq!(store.branch(ada.id).unwrap(), None, "a deleted agent's branch record goes with it");
+}
+
+#[test]
+fn permission_rules_are_kept_replaced_and_go_with_their_agent() {
+    let mut store = Store::open_in_memory().unwrap();
+    let ada = store.create_agent(&spec("Ada")).unwrap();
+    store.add_rule(Some(ada.id), "Run `cargo test*", true).unwrap();
+    let everyone = store.add_rule(None, "Run `rm*", false).unwrap();
+    store.add_rule(Some(ada.id), "Run `cargo test*", false).unwrap();
+    let rules = store.rules().unwrap();
+    assert_eq!(rules.len(), 2, "the same agent and pattern replace the old rule");
+    assert!(rules.iter().any(|r| r.agent == Some(ada.id) && !r.allow));
+    store.remove_rule(everyone.id).unwrap();
+    store.delete_agent(ada.id).unwrap();
+    assert!(store.rules().unwrap().is_empty(), "an agent's rules go with it");
 }
 
 #[test]

@@ -5,7 +5,7 @@ use rusqlite::{OptionalExtension, Row, params};
 
 use crate::{Result, Store, StoreError, unique_or};
 
-const COLUMNS: &str = "id, name, instructions, provider, folder, fallback, look, effort";
+const COLUMNS: &str = "id, name, instructions, provider, folder, fallback, look, effort, isolated";
 
 impl Store {
     /// Every agent, in the order they were created.
@@ -29,8 +29,9 @@ impl Store {
         let now = Timestamp::now().0;
         let tx = self.conn.transaction()?;
         tx.prepare_cached(
-            "INSERT INTO agents (name, instructions, provider, folder, fallback, look, effort, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)",
+            "INSERT INTO agents
+             (name, instructions, provider, folder, fallback, look, effort, isolated, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)",
         )?
         .execute(params![
             spec.name,
@@ -40,6 +41,7 @@ impl Store {
             fallback_json(spec.fallback.as_ref())?,
             optional_json(spec.look.as_ref())?,
             optional_json(spec.effort.as_ref())?,
+            spec.isolated,
             now
         ])
         .map_err(|e| unique_or(e, || StoreError::NameTaken(spec.name.clone())))?;
@@ -62,7 +64,7 @@ impl Store {
         let changed = tx
             .prepare_cached(
                 "UPDATE agents SET name = ?2, instructions = ?3, provider = ?4, folder = ?5, fallback = ?6,
-                 look = ?7, effort = ?8, updated_at = ?9 WHERE id = ?1",
+                 look = ?7, effort = ?8, isolated = ?9, updated_at = ?10 WHERE id = ?1",
             )?
             .execute(params![
                 id.0,
@@ -73,6 +75,7 @@ impl Store {
                 fallback_json(spec.fallback.as_ref())?,
                 optional_json(spec.look.as_ref())?,
                 optional_json(spec.effort.as_ref())?,
+                spec.isolated,
                 now
             ])
             .map_err(|e| unique_or(e, || StoreError::NameTaken(spec.name.clone())))?;
@@ -124,6 +127,7 @@ struct AgentRow {
     fallback: Option<String>,
     look: Option<String>,
     effort: Option<String>,
+    isolated: bool,
 }
 
 impl AgentRow {
@@ -137,6 +141,7 @@ impl AgentRow {
             fallback: row.get(5)?,
             look: row.get(6)?,
             effort: row.get(7)?,
+            isolated: row.get(8)?,
         })
     }
 
@@ -151,6 +156,7 @@ impl AgentRow {
                 fallback: self.fallback.map(|f| serde_json::from_str(&f)).transpose()?,
                 look: self.look.map(|l| serde_json::from_str(&l)).transpose()?,
                 effort: self.effort.map(|e| serde_json::from_str(&e)).transpose()?,
+                isolated: self.isolated,
             },
         })
     }

@@ -1,0 +1,289 @@
+//! Isolated agents in a real git repository, with the scripted agent writing real files.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::path::Path;
+use std::process::Command as Process;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use rtveli_agents::test_support::{fake_agent, rtveli_mcp};
+use rtveli_core::model::{AgentId, AgentSpec, ChannelSpec, MessageBody, Provider};
+use rtveli_core::{Command, Core, Outcome};
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Process::new("git").arg("-C").arg(dir).args(args).output().unwrap();
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// A repository with one commit: `app.txt`.
+fn repo(dir: &Path) -> std::path::PathBuf {
+    let root = dir.join("app");
+    std::fs::create_dir_all(&root).unwrap();
+    git(&root, &["init", "-q", "-b", "main"]);
+    git(&root, &["config", "user.email", "test@example.com"]);
+    git(&root, &["config", "user.name", "Test"]);
+    git(&root, &["config", "commit.gpgsign", "false"]);
+    std::fs::write(root.join("app.txt"), "one\n").unwrap();
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-q", "-m", "first"]);
+    root
+}
+
+fn agent(core: &mut Core, name: &str, folder: &Path, isolated: bool) -> AgentId {
+    let spec = AgentSpec {
+        name: name.into(),
+        provider: Provider::Custom { command: format!("\"{}\"", fake_agent().display()) },
+        folder: folder.to_path_buf(),
+        isolated,
+        ..AgentSpec::default()
+    };
+    match core.execute(Command::CreateAgent { spec }).unwrap() {
+        Outcome::AgentCreated(id) => id,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn say(core: &mut Core, agent: AgentId, text: &str) {
+    let channel = core.direct_channel(agent).unwrap();
+    core.execute(Command::Send { channel, text: text.into() }).unwrap();
+}
+
+fn settle(core: &mut Core) {
+    let start = Instant::now();
+    loop {
+        core.poll();
+        if !core.any_busy() {
+            return;
+        }
+        assert!(start.elapsed() < Duration::from_secs(20), "timed out");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn two_isolated_agents_change_one_repo_without_touching_each_other() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = repo(dir.path());
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = agent(&mut core, "Ada", &root, true);
+    let linus = agent(&mut core, "Linus", &root, true);
+
+    say(&mut core, ada, "write app.txt from Ada");
+    say(&mut core, linus, "write app.txt from Linus");
+    settle(&mut core);
+
+    // Each wrote the same file, in a worktree of its own; your checkout is untouched.
+    assert_eq!(std::fs::read_to_string(root.join("app.txt")).unwrap(), "one\n");
+    let (ada_branch, linus_branch) = (core.branch(ada).unwrap().clone(), core.branch(linus).unwrap().clone());
+    assert_eq!((ada_branch.name.as_str(), linus_branch.name.as_str()), ("rtveli/ada", "rtveli/linus"));
+    assert_eq!(ada_branch.base_branch, "main");
+    assert_eq!(std::fs::read_to_string(ada_branch.worktree.join("app.txt")).unwrap(), "from Ada\n");
+    assert_eq!(std::fs::read_to_string(linus_branch.worktree.join("app.txt")).unwrap(), "from Linus\n");
+    assert!(!ada_branch.worktree.starts_with(&root), "worktrees live outside the repository");
+
+    let changes = core.branch_changes(ada).unwrap();
+    assert_eq!((changes.files, changes.insertions, changes.deletions), (1, 1, 1));
+    let snapshot = core.snapshot();
+    let state = snapshot.agents.iter().find(|a| a.agent.id == ada).unwrap();
+    assert_eq!(state.branch.as_ref().map(|b| (b.name.as_str(), b.changes.files)), Some(("rtveli/ada", 1)));
+}
+
+#[test]
+fn an_agent_that_isnt_isolated_works_in_its_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = repo(dir.path());
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = agent(&mut core, "Ada", &root, false);
+    say(&mut core, ada, "write app.txt changed");
+    settle(&mut core);
+    assert_eq!(std::fs::read_to_string(root.join("app.txt")).unwrap(), "changed\n");
+    assert!(core.branch(ada).is_none());
+}
+
+#[test]
+fn a_branch_outlives_a_restart_and_its_worktree_goes_with_the_agent() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = repo(dir.path());
+    let db = dir.path().join("data").join("rtveli.db");
+    let tree = {
+        let mut core = Core::open(&db, Arc::new(|| {})).unwrap();
+        let ada = agent(&mut core, "Ada", &root, true);
+        say(&mut core, ada, "write notes.txt hello");
+        settle(&mut core);
+        let tree = core.branch(ada).unwrap().worktree.clone();
+        assert!(tree.starts_with(dir.path().join("data").join("worktrees")), "worktrees go in the data folder");
+        tree
+    };
+    let mut core = Core::open(&db, Arc::new(|| {})).unwrap();
+    let ada = core.agents()[0].id;
+    assert_eq!(core.branch_changes(ada).map(|c| c.files), Some(1), "read back from the last run");
+
+    core.execute(Command::DeleteAgent { agent: ada }).unwrap();
+    assert!(!tree.exists(), "the worktree goes");
+    assert_eq!(
+        git(&root, &["branch", "--list", "rtveli/ada"]).trim_start_matches("* ").trim(),
+        "rtveli/ada",
+        "the branch stays"
+    );
+}
+
+#[test]
+fn a_repository_without_commits_lets_the_agent_work_in_its_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("empty");
+    std::fs::create_dir_all(&root).unwrap();
+    git(&root, &["init", "-q"]);
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = agent(&mut core, "Ada", &root, true);
+    say(&mut core, ada, "write notes.txt hello");
+    settle(&mut core);
+    assert_eq!(std::fs::read_to_string(root.join("notes.txt")).unwrap(), "hello\n");
+    let channel = core.direct_channel(ada).unwrap();
+    let said = core.messages(channel).iter().any(|m| {
+        matches!(&m.body, MessageBody::Notice { text } if text.contains("not on a branch of its own") && text.contains("no commits"))
+    });
+    assert!(said, "the channel says why");
+}
+
+#[test]
+fn a_branch_is_reviewed_merged_or_discarded_and_a_conflict_is_explained() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = repo(dir.path());
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = agent(&mut core, "Ada", &root, true);
+    let linus = agent(&mut core, "Linus", &root, true);
+    say(&mut core, ada, "write app.txt from Ada\nwrite ada.txt new");
+    say(&mut core, linus, "write app.txt from Linus");
+    settle(&mut core);
+
+    let files: Vec<String> = core.changes(ada).unwrap().into_iter().map(|e| e.path).collect();
+    assert_eq!(files, ["ada.txt", "app.txt"]);
+
+    // Ada's work goes into main; her branch starts again from there.
+    core.execute(Command::MergeBranch { agent: ada }).unwrap();
+    assert_eq!(std::fs::read_to_string(root.join("app.txt")).unwrap(), "from Ada\n");
+    assert_eq!(git(&root, &["log", "-1", "--format=%s"]), "Merge Ada's work (rtveli/ada)");
+    assert_eq!(core.branch_changes(ada).unwrap().files, 0);
+    assert!(core.changes(ada).unwrap().is_empty());
+
+    // Linus changed the same line: the merge is undone and the error says where.
+    let error = core.execute(Command::MergeBranch { agent: linus }).unwrap_err().to_string();
+    assert_eq!(error, "These files changed on both sides: app.txt.");
+    assert_eq!(git(&root, &["status", "--porcelain", "--untracked-files=no"]), "", "your checkout is left clean");
+
+    // Discarding takes Linus back to where he forked.
+    core.execute(Command::DiscardBranch { agent: linus }).unwrap();
+    assert_eq!(core.branch_changes(linus).unwrap().files, 0);
+    let linus_tree = core.branch(linus).unwrap().worktree.clone();
+    assert_eq!(std::fs::read_to_string(linus_tree.join("app.txt")).unwrap(), "one\n");
+
+    // No remote, no pull request; and an agent without a branch has nothing to merge.
+    let error = core.execute(Command::OpenPullRequest { agent: ada }).unwrap_err().to_string();
+    assert_eq!(error, "The repository has no remote to push to.");
+    let plain = agent(&mut core, "Plain", &root, false);
+    let error = core.execute(Command::MergeBranch { agent: plain }).unwrap_err().to_string();
+    assert_eq!(error, "Plain doesn't work on a branch of its own.");
+}
+
+#[test]
+fn merging_waits_for_a_clean_checkout_on_the_base_branch() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = repo(dir.path());
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = agent(&mut core, "Ada", &root, true);
+    say(&mut core, ada, "write notes.txt hello");
+    settle(&mut core);
+
+    std::fs::write(root.join("app.txt"), "your own edit\n").unwrap();
+    let error = core.execute(Command::MergeBranch { agent: ada }).unwrap_err().to_string();
+    assert!(error.starts_with("Your checkout has changes that aren't committed"), "{error}");
+    git(&root, &["checkout", "-q", "--", "app.txt"]);
+
+    git(&root, &["checkout", "-q", "-b", "other"]);
+    let error = core.execute(Command::MergeBranch { agent: ada }).unwrap_err().to_string();
+    assert_eq!(error, "Your checkout is on other, not main. Switch it to main, then merge.");
+    git(&root, &["checkout", "-q", "main"]);
+    core.execute(Command::MergeBranch { agent: ada }).unwrap();
+    assert_eq!(std::fs::read_to_string(root.join("notes.txt")).unwrap(), "hello\n");
+}
+
+fn checkpoints(core: &Core, agent: AgentId) -> Vec<(String, u32)> {
+    let channel = core.direct_channel(agent).unwrap();
+    core.messages(channel)
+        .iter()
+        .filter_map(|m| match &m.body {
+            MessageBody::Checkpoint { commit, files, .. } => Some((commit.clone(), *files)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn each_turn_leaves_a_checkpoint_that_the_branch_can_go_back_to() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = repo(dir.path());
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = agent(&mut core, "Ada", &root, true);
+    say(&mut core, ada, "write a.txt one");
+    settle(&mut core);
+    say(&mut core, ada, "write b.txt two\nwrite app.txt changed");
+    settle(&mut core);
+    say(&mut core, ada, "just talking");
+    settle(&mut core);
+
+    let points = checkpoints(&core, ada);
+    assert_eq!(points.iter().map(|p| p.1).collect::<Vec<_>>(), [1, 2], "a turn that changed nothing leaves none");
+    let tree = core.branch(ada).unwrap().worktree.clone();
+    assert_eq!(git(&tree, &["log", "-1", "--format=%s"]), "checkpoint: write b.txt two");
+
+    core.execute(Command::RestoreCheckpoint { agent: ada, commit: points[0].0.clone() }).unwrap();
+    assert!(tree.join("a.txt").exists() && !tree.join("b.txt").exists());
+    assert_eq!(std::fs::read_to_string(tree.join("app.txt")).unwrap(), "one\n");
+    assert_eq!(core.branch_changes(ada).unwrap().files, 1);
+    let channel = core.direct_channel(ada).unwrap();
+    let short: String = points[0].0.chars().take(7).collect();
+    let said = core.messages(channel).last().map(|m| m.body.clone());
+    assert_eq!(said, Some(MessageBody::Notice { text: format!("Took Ada's branch back to checkpoint {short}.") }));
+
+    // What came after is gone from the branch, so it can't be restored.
+    let error = core.execute(Command::RestoreCheckpoint { agent: ada, commit: points[1].0.clone() }).unwrap_err();
+    assert!(error.to_string().contains("isn't on rtveli/ada any more"), "{error}");
+    assert_eq!(std::fs::read_to_string(root.join("app.txt")).unwrap(), "one\n", "your checkout is untouched");
+}
+
+#[test]
+fn a_review_handoff_names_the_branch_to_review() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = repo(dir.path());
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    core.enable_team_tools(rtveli_mcp(), vec![]).unwrap();
+    let ada = agent(&mut core, "Ada", &root, true);
+    let linus = agent(&mut core, "Linus", &root, false);
+    say(&mut core, ada, "write fix.txt done");
+    settle(&mut core);
+    let spec = ChannelSpec { name: "launch".into(), members: vec![ada, linus], ..ChannelSpec::default() };
+    let launch = match core.execute(Command::CreateChannel { spec }).unwrap() {
+        Outcome::ChannelCreated(id) => id,
+        other => panic!("{other:?}"),
+    };
+    let call = serde_json::json!({ "to": "Linus", "task": "Review my fix", "review": true });
+    core.execute(Command::Send { channel: launch, text: format!("@Ada hand it over\nmcp handoff {call}") }).unwrap();
+    settle(&mut core);
+
+    let handoff = core.messages(launch).iter().find_map(|m| match &m.body {
+        MessageBody::Handoff { task, branch, .. } => Some((task.clone(), branch.clone())),
+        _ => None,
+    });
+    let (task, branch) = handoff.expect("a handoff");
+    assert_eq!(branch.as_deref(), Some("rtveli/ada"));
+    assert!(task.starts_with("Review my fix") && task.contains("git diff main...rtveli/ada"), "{task}");
+    let linus_heard = core
+        .messages(launch)
+        .iter()
+        .filter(|m| m.author.agent() == Some(linus))
+        .filter_map(|m| if let MessageBody::Agent { text } = &m.body { Some(text.clone()) } else { None })
+        .collect::<String>();
+    assert!(linus_heard.contains("git diff main...rtveli/ada"), "{linus_heard}");
+}

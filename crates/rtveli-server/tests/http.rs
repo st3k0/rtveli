@@ -178,3 +178,36 @@ fn changes_bump_the_version_and_reads_do_not() {
         assert!(next(&mut versions).await.unwrap() > first);
     });
 }
+
+#[test]
+fn members_review_branches_but_only_owners_merge_them() {
+    let server = server();
+    let (_, state) = server.get(&server.owner, "/api/state");
+    let ada = ids(&state, "agents", "Ada");
+    // The demo team isn't isolated: the route answers with why there's nothing to show.
+    let (status, body) = server.get(&server.nino, &format!("/api/agents/{ada}/changes"));
+    assert_eq!((status, body["error"].as_str()), (400, Some("Ada doesn't work on a branch of its own.")));
+    for command in ["merge_branch", "discard_branch", "open_pull_request"] {
+        let (status, _) = server.command(&server.nino, json!({ "command": command, "agent": ada }));
+        assert_eq!(status, 403, "{command}");
+    }
+    let (status, body) = server.command(&server.owner, json!({ "command": "merge_branch", "agent": ada }));
+    assert_eq!((status, body["error"].as_str()), (400, Some("Ada doesn't work on a branch of its own.")));
+}
+
+#[test]
+fn only_owners_set_permission_rules_and_everyone_sees_them() {
+    let server = server();
+    let (_, state) = server.get(&server.owner, "/api/state");
+    let ada = ids(&state, "agents", "Ada");
+    let rule = json!({ "command": "add_permission_rule", "agent": ada, "pattern": "Run `cargo test*", "allow": true });
+    assert_eq!(server.command(&server.nino, rule.clone()).0, 403);
+    assert_eq!(server.command(&server.owner, rule).0, 200);
+    let (_, state) = server.get(&server.nino, "/api/state");
+    let rules = state["rules"].as_array().unwrap();
+    assert_eq!(rules.len(), 1);
+    assert_eq!((rules[0]["agent"].as_i64(), rules[0]["pattern"].as_str()), (Some(ada), Some("Run `cargo test*")));
+    let remove = json!({ "command": "remove_permission_rule", "rule": rules[0]["id"] });
+    assert_eq!(server.command(&server.nino, remove.clone()).0, 403);
+    assert_eq!(server.command(&server.owner, remove).0, 200);
+}

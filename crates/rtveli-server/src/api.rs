@@ -38,6 +38,7 @@ pub fn router(engine: Engine) -> Router {
         .route("/style.css", get(|| async { file("text/css; charset=utf-8", include_str!("web/style.css")) }))
         .route("/api/state", get(state))
         .route("/api/channels/{id}", get(channel))
+        .route("/api/agents/{id}/changes", get(changes))
         .route("/api/command", post(command))
         .route("/api/people", get(people).post(invite))
         .route("/api/people/{id}", delete(remove_person))
@@ -135,6 +136,16 @@ async fn channel(
     let seen = seen.epoch.zip(seen.since).map(|(epoch, rev)| Seen { epoch, rev });
     let messages = engine.read(move |core| core.channel_messages(ChannelId(id), seen, CHANNEL_MESSAGES)).await;
     messages.map_err(|_| gone())?.map(Json).ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "No such channel.".into()))
+}
+
+/// What an isolated agent's branch changed, file by file. Anyone may look; only owners merge.
+async fn changes(
+    State(engine): State<Engine>,
+    Me(_): Me,
+    Path(id): Path<i64>,
+) -> Result<Json<Vec<rtveli_core::model::FileEdit>>, ApiError> {
+    let changes = engine.read(move |core| core.changes(rtveli_core::model::AgentId(id))).await.map_err(|_| gone())?;
+    changes.map(Json).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))
 }
 
 async fn command(

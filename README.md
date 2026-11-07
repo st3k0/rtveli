@@ -56,6 +56,20 @@ cargo run -p rtveli-app
   Make an agent on one page: a shape and colour for its avatar, a name, what it helps with, and its
   model in a picker that lists each provider (by its logo) and the models it offers, with how hard it
   thinks (effort). Suggestions fill the form in for common jobs: fixer, reviewer, writer, tester…
+- **Agents on branches of their own.** An agent whose folder is a git repository works on its own
+  branch (`rtveli/ada`), in a copy of its own, so several agents can change one repository at once
+  without touching each other's files or yours. The chat header shows its branch and what it
+  changed (`rtveli/ada +12 −3`); press it to review the changes file by file, then **Merge** them
+  into your branch, **Open a pull request** (with your signed-in `gh`), or **Discard** them. When
+  two agents changed the same lines, Rtveli says which files and offers to ask the agent to rebase.
+  Turn branches off under More options on the agent's page.
+- **Checkpoints and review handoffs.** After each turn that changed files, Rtveli saves a checkpoint
+  on the agent's branch and shows it in the chat; **Restore to here** takes the branch back. An agent
+  that hands work over for review (`review: true`) hands over its branch too: the reviewer is told
+  where it is and how to read it, and the handoff shows "with rtveli/ada".
+- **Permission rules.** Press **Always allow for Ada** when Ada asks, and Rtveli says yes to that for
+  her from then on. Settings lists the rules, removes them, and adds rules for every agent with `*`
+  for anything (``Run `cargo test*``), allowing or refusing.
 - **Moving and falling back.** Change an agent's provider in its settings, even while it works: its
   sessions stop, and the work it was doing starts again on the new provider, with the conversation so
   far. With a fallback set, an agent whose plan hits its limit moves there by itself and carries on.

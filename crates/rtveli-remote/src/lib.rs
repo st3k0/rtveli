@@ -254,6 +254,18 @@ impl Workspace for Remote {
         self.state.snapshot.loading_models.contains(&kind)
     }
 
+    fn changes(&mut self, agent: AgentId) -> Result<Vec<rtveli_core::model::FileEdit>, CoreError> {
+        self.http.get(&format!("/api/agents/{}/changes", agent.0)).map_err(|e| CoreError::Remote(e.to_string()))
+    }
+
+    fn rules(&self) -> &[rtveli_core::model::PermissionRule] {
+        &self.state.snapshot.rules
+    }
+
+    fn branch_of(&self, agent: AgentId) -> Option<rtveli_core::BranchState> {
+        self.state.snapshot.agents.iter().find(|a| a.agent.id == agent)?.branch.clone()
+    }
+
     fn active_run(&self, workflow: WorkflowId) -> Option<&Run> {
         self.state.workflow(workflow)?.run.as_ref()
     }

@@ -184,6 +184,23 @@ pub struct AgentSpec {
     /// Its avatar; `None`: one picked from its id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub look: Option<crate::Look>,
+    /// Work on a branch of its own, in its own worktree, when its folder is in a git repository.
+    #[serde(default)]
+    pub isolated: bool,
+}
+
+/// An isolated agent's branch: where it forked, and the worktree it works in.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Branch {
+    pub agent: AgentId,
+    /// The repository's top folder.
+    pub repo: PathBuf,
+    /// `rtveli/ada`
+    pub name: String,
+    /// The branch it forked from (`main`), and the commit it forked at.
+    pub base_branch: String,
+    pub base_commit: String,
+    pub worktree: PathBuf,
 }
 
 impl AgentSpec {

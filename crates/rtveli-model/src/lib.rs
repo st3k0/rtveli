@@ -13,12 +13,12 @@ mod person;
 mod time;
 mod workflow;
 
-pub use agent::{Agent, AgentId, AgentSpec, ModelOption, Provider, ProviderKind, SpecError};
+pub use agent::{Agent, AgentId, AgentSpec, Branch, ModelOption, Provider, ProviderKind, SpecError};
 pub use channel::{Channel, ChannelError, ChannelId, ChannelKind, ChannelSpec};
 pub use look::{Effort, Look, Shape, Swatch};
 pub use mention::{MENTION_ALL, mentions};
 pub use message::{AgentRef, Author, FileEdit, Message, MessageBody, MessageId, ToolCall, ToolStatus};
-pub use permission::{PermissionKind, PermissionOption, PermissionRequest, RequestId};
+pub use permission::{PermissionKind, PermissionOption, PermissionRequest, PermissionRule, RequestId, RuleId};
 pub use person::{MAX_PERSON_NAME_LEN, Person, PersonError, PersonId, PersonRef, Role, validate_person_name};
 pub use time::Timestamp;
 pub use workflow::{

@@ -8,7 +8,7 @@ use rtveli_core::Place;
 use rtveli_core::model::{ProviderKind, Shape, Swatch};
 use rune::{El, FileDialogOptions, ScrollSpec, col, icon, row, spacer, text};
 use rune_kit::glyphs::{CARET_RIGHT, CHEVRON_DOWN};
-use rune_kit::{Button, ButtonVariant, Kit, TextArea, TextInput};
+use rune_kit::{Button, ButtonVariant, Checkbox, Kit, TextArea, TextInput};
 
 use super::{avatar, form, header_bar, logos, model_picker, separator, tone};
 use crate::app::{App, TEMPLATES, Which};
@@ -54,6 +54,17 @@ pub fn view(app: &App, k: &Kit) -> El {
     form = form.child(actions(app, editing.map(|a| a.name()), k));
 
     let mut body = col().w_full().padding(28.0).gap(40.0).items_center().child(form);
+    if let Some(agent) = editing {
+        body = body.child(
+            col()
+                .key("agent-rules")
+                .w_full()
+                .max_w(WIDTH)
+                .gap(10.0)
+                .child(text("Permission rules").font(k.ty.small_medium).color(k.c.text_muted))
+                .child(super::rules::list(app, Some(agent.id), k)),
+        );
+    }
     if editing.is_none() {
         body = body.child(suggestions(k));
     }
@@ -252,7 +263,8 @@ fn more(app: &App, k: &Kit) -> El {
     } else {
         "no fallback".to_string()
     };
-    let summary = format!("Works in {} · {fallback}", super::tidy_path(Path::new(editor.folder.text.trim())));
+    let isolated = if editor.isolated { " on its own branch" } else { "" };
+    let summary = format!("Works in {}{isolated} · {fallback}", super::tidy_path(Path::new(editor.folder.text.trim())));
     let toggle = row()
         .key("agent-more")
         .role("button")
@@ -275,6 +287,18 @@ fn more(app: &App, k: &Kit) -> El {
                 folder_picker(app, k),
                 k,
             ))
+            .child(
+                Checkbox::new(editor.isolated)
+                    .label("Work on a branch of its own")
+                    .description(
+                        "When the folder is in a git repository, the agent works on its own branch (rtveli/name), \
+                         in a copy of its own. Agents in one repository never touch each other's files or yours, \
+                         and you merge each one's work when it's ready.",
+                    )
+                    .on_toggle(App::toggle_isolated)
+                    .build(k)
+                    .key("agent-isolated"),
+            )
             .child(model_button(app, Which::Fallback, k))
             .child(
                 text("If the main provider's plan runs out, the agent carries on here, where it stopped.")

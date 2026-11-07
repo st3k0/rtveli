@@ -71,8 +71,16 @@ pub enum MessageBody {
     Thought { text: String },
     /// A tool an agent ran: reading a file, running a command, editing.
     Tool(ToolCall),
-    /// The author handed a task to another agent in the channel.
-    Handoff { to: AgentRef, task: String },
+    /// The author handed a task to another agent in the channel; `branch` when it handed its
+    /// changes over for review.
+    Handoff {
+        to: AgentRef,
+        task: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        branch: Option<String>,
+    },
+    /// An isolated agent's turn left changes, saved as a commit on its branch.
+    Checkpoint { commit: String, files: u32, insertions: u32, deletions: u32 },
     /// A workflow's step for an agent.
     WorkflowStep { workflow: String, run: RunId, to: AgentRef, text: String },
     /// A workflow waits for the user's approval; `approved` is filled in when they answer.
@@ -92,6 +100,7 @@ impl MessageBody {
             MessageBody::Thought { .. } => "thought",
             MessageBody::Tool(_) => "tool",
             MessageBody::Handoff { .. } => "handoff",
+            MessageBody::Checkpoint { .. } => "checkpoint",
             MessageBody::WorkflowStep { .. } => "workflow_step",
             MessageBody::Approval { .. } => "approval",
             MessageBody::Notice { .. } => "notice",
@@ -110,7 +119,7 @@ impl MessageBody {
             | MessageBody::Handoff { task: text, .. }
             | MessageBody::WorkflowStep { text, .. }
             | MessageBody::Approval { text, .. } => Some(text),
-            MessageBody::Tool(_) => None,
+            MessageBody::Tool(_) | MessageBody::Checkpoint { .. } => None,
         }
     }
 
@@ -121,6 +130,9 @@ impl MessageBody {
             MessageBody::Tool(call) if call.title.is_empty() => call.kind.clone(),
             MessageBody::Tool(call) => call.title.clone(),
             MessageBody::Handoff { to, .. } => format!("handed a task to {}", to.name),
+            MessageBody::Checkpoint { files, .. } => {
+                format!("saved a checkpoint ({files} {})", if *files == 1 { "file" } else { "files" })
+            }
             MessageBody::WorkflowStep { workflow, to, .. } => format!("{workflow}: a step for {}", to.name),
             MessageBody::Approval { workflow, approved: None, .. } => format!("{workflow} waits for approval"),
             MessageBody::Approval { workflow, .. } => format!("{workflow}: answered"),
@@ -221,7 +233,10 @@ mod tests {
         assert_eq!(long.summary(30), "Fixed it. The expiry check wa…");
         assert_eq!(long.summary(200), "Fixed it. The expiry check was off by one, so tokens lived a second too long.");
         let to = AgentRef { id: AgentId(2), name: "Linus".into() };
-        assert_eq!(MessageBody::Handoff { to, task: "Review".into() }.summary(80), "handed a task to Linus");
+        assert_eq!(
+            MessageBody::Handoff { to, task: "Review".into(), branch: None }.summary(80),
+            "handed a task to Linus"
+        );
         let call = ToolCall { title: "Run `cargo test`".into(), kind: "execute".into(), ..ToolCall::default() };
         assert_eq!(MessageBody::Tool(call).summary(80), "Run `cargo test`");
     }
@@ -237,7 +252,12 @@ mod tests {
                 status: ToolStatus::Completed,
                 edits: vec![FileEdit::texts("/p/main.rs", None, "fn main() {}")],
             }),
-            MessageBody::Handoff { to: AgentRef { id: AgentId(2), name: "Linus".into() }, task: "Review it".into() },
+            MessageBody::Handoff {
+                to: AgentRef { id: AgentId(2), name: "Linus".into() },
+                task: "Review it".into(),
+                branch: None,
+            },
+            MessageBody::Checkpoint { commit: "abc".into(), files: 2, insertions: 3, deletions: 1 },
             MessageBody::Error { text: "boom".into() },
         ];
         for body in bodies {

@@ -195,6 +195,55 @@ fn permission_answers_reach_the_agent_and_are_noted() {
 }
 
 #[test]
+fn permission_rules_answer_questions_without_asking() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let linus = create(&mut core, spec("Linus", dir.path(), ""));
+    let (ada_dm, linus_dm) = (dm(&core, ada), dm(&core, linus));
+
+    // "Always allow" on a waiting question answers it at once, and the ones after it.
+    send(&mut core, ada_dm, "permission please");
+    wait_until(&mut core, |c| !c.permissions(ada_dm).is_empty());
+    let title = core.permissions(ada_dm)[0].1.title.clone();
+    core.execute(Command::AddPermissionRule { agent: Some(ada), pattern: title, allow: true }).unwrap();
+    assert!(core.permissions(ada_dm).is_empty());
+    settle(&mut core);
+    send(&mut core, ada_dm, "permission again");
+    settle(&mut core);
+    let notes = |core: &Core, channel| -> Vec<String> {
+        core.messages(channel)
+            .iter()
+            .filter_map(|m| match &m.body {
+                MessageBody::Notice { text } if text.contains("by your rule") => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(notes(&core, ada_dm), ["Allowed by your rule: Run `ls`"; 2]);
+    assert!(replies(&core, ada_dm, ada).iter().filter(|r| r.ends_with("Ran it.")).count() == 2);
+
+    // Ada's rule isn't Linus's; a rule for everyone that refuses is.
+    send(&mut core, linus_dm, "permission please");
+    wait_until(&mut core, |c| !c.permissions(linus_dm).is_empty());
+    core.execute(Command::Cancel { channel: linus_dm }).unwrap();
+    core.execute(Command::AddPermissionRule { agent: None, pattern: "Run `*".into(), allow: false }).unwrap();
+    send(&mut core, linus_dm, "permission please");
+    settle(&mut core);
+    assert_eq!(notes(&core, linus_dm), ["Refused by your rule: Run `ls`"]);
+    assert!(replies(&core, linus_dm, linus).last().is_some_and(|r| r.ends_with("Skipped it.")));
+    // Ada's own rule still comes first for her.
+    assert_eq!(core.rule_for(ada, "Run `ls`").map(|r| r.allow), Some(true));
+
+    let everyone = core.rules().iter().find(|r| r.agent.is_none()).unwrap().id;
+    core.execute(Command::RemovePermissionRule { rule: everyone }).unwrap();
+    assert_eq!(core.rules().len(), 1);
+    let error =
+        core.execute(Command::AddPermissionRule { agent: None, pattern: "  ".into(), allow: true }).unwrap_err();
+    assert!(error.to_string().starts_with("Write what the rule answers"));
+}
+
+#[test]
 fn stop_cancels_the_turn_its_question_and_the_waiting_work() {
     let dir = tempfile::tempdir().unwrap();
     let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
@@ -338,7 +387,7 @@ fn an_agent_hands_work_to_another_through_the_team_tools() {
     assert!(ada_says.contains("handoff gives a task to another agent here"), "Ada was told about the tools");
     assert!(ada_says.contains("Tool said: Handed to Linus."), "{ada_says}");
     let handoff = core.messages(launch).iter().find_map(|m| match &m.body {
-        MessageBody::Handoff { to, task } => Some((m.author.agent(), to.id, task.clone())),
+        MessageBody::Handoff { to, task, .. } => Some((m.author.agent(), to.id, task.clone())),
         _ => None,
     });
     assert_eq!(handoff, Some((Some(ada), linus, "Review the notes".into())));

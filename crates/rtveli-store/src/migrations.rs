@@ -129,6 +129,30 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE agents ADD COLUMN look TEXT;     -- JSON rtveli_model::Look, or NULL for one from the id
     ALTER TABLE agents ADD COLUMN effort TEXT;   -- JSON rtveli_model::Effort, or NULL for the provider's
     "#,
+    // 7: agents that work on a branch of their own, and those branches.
+    r#"
+    ALTER TABLE agents ADD COLUMN isolated INTEGER NOT NULL DEFAULT 0;
+
+    CREATE TABLE branches (
+        agent_id     INTEGER PRIMARY KEY REFERENCES agents(id) ON DELETE CASCADE,
+        repo         TEXT    NOT NULL,          -- the repository's top folder
+        branch       TEXT    NOT NULL,          -- rtveli/ada
+        base_branch  TEXT    NOT NULL,
+        base_commit  TEXT    NOT NULL,
+        worktree     TEXT    NOT NULL,
+        created_at   INTEGER NOT NULL
+    ) STRICT;
+    "#,
+    // 8: standing answers to agents' permission questions.
+    r#"
+    CREATE TABLE permission_rules (
+        id          INTEGER PRIMARY KEY,
+        agent_id    INTEGER REFERENCES agents(id) ON DELETE CASCADE,   -- NULL: every agent
+        pattern     TEXT    NOT NULL,
+        allow       INTEGER NOT NULL,
+        created_at  INTEGER NOT NULL
+    ) STRICT;
+    "#,
 ];
 
 /// The schema version this build writes.

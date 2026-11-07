@@ -36,6 +36,8 @@ pub struct Prompt<'a> {
     pub others: &'a [&'a Agent],
     /// Whether the agent has Rtveli's team tools in this session.
     pub team_tools: bool,
+    /// The branch of its own the agent works on, when it's isolated in a repository.
+    pub branch: Option<&'a rtveli_model::Branch>,
     /// The session's first prompt.
     pub fresh: bool,
     /// Messages to replay, oldest first: the recent conversation for a fresh session, otherwise
@@ -68,6 +70,15 @@ impl Prompt<'_> {
             let _ = writeln!(prompt, "You are {name}, an AI agent working {with} in the Rtveli app.");
             if !instructions.is_empty() {
                 let _ = write!(prompt, "\nYour instructions:\n{instructions}\n");
+            }
+            if let Some(branch) = self.branch {
+                let _ = write!(
+                    prompt,
+                    "\nYou work on the branch `{}`, in a copy of the repository of your own, forked from `{}`. \
+                     Other agents can't see your changes until the user merges your branch, so you never get \
+                     in each other's way. Don't switch branches.\n",
+                    branch.name, branch.base_branch
+                );
             }
             if !direct {
                 self.describe_channel(&mut prompt);
@@ -167,7 +178,7 @@ pub(crate) fn history_line(message: &Message, reader: &Agent) -> Option<String> 
     let line = match &message.body {
         MessageBody::User { text } | MessageBody::Agent { text } => format!("{who}: {}", clip(text)),
         MessageBody::Tool(call) => format!("[{who} used a tool: {} ({})]", call.title, call.status.label()),
-        MessageBody::Handoff { to, task } => format!("[{who} handed a task to {}: {}]", to.name, clip(task)),
+        MessageBody::Handoff { to, task, .. } => format!("[{who} handed a task to {}: {}]", to.name, clip(task)),
         MessageBody::WorkflowStep { workflow, to, text, .. } => {
             format!("[The workflow \u{201c}{workflow}\u{201d} asked {}: {}]", to.name, clip(text))
         }
@@ -179,7 +190,10 @@ pub(crate) fn history_line(message: &Message, reader: &Agent) -> Option<String> 
             };
             format!("[The workflow \u{201c}{workflow}\u{201d} asked the user: {} ({answer})]", clip(text))
         }
-        MessageBody::Thought { .. } | MessageBody::Notice { .. } | MessageBody::Error { .. } => return None,
+        MessageBody::Thought { .. }
+        | MessageBody::Notice { .. }
+        | MessageBody::Error { .. }
+        | MessageBody::Checkpoint { .. } => return None,
     };
     Some(line)
 }
@@ -235,6 +249,7 @@ mod tests {
             channel: &dm,
             others: &[],
             team_tools: true,
+            branch: None,
             fresh: true,
             history: &[],
             trigger: Trigger::Message { text: "Fix the test", from: None },
@@ -266,6 +281,7 @@ mod tests {
             channel: &dm,
             others: &[],
             team_tools: false,
+            branch: None,
             fresh: true,
             history: &history,
             trigger: Trigger::Message { text: "Fix it", from: None },
@@ -297,6 +313,7 @@ mod tests {
             channel: &launch,
             others: &[&linus],
             team_tools: true,
+            branch: None,
             fresh: true,
             history: &history,
             trigger: Trigger::Message { text: "@Ada fix the sign-in test", from: None },
@@ -325,6 +342,7 @@ mod tests {
                 MessageBody::Handoff {
                     to: AgentRef { id: AgentId(3), name: "Grace".into() },
                     task: "Update the docs".into(),
+                    branch: None,
                 },
             ),
         ];
@@ -333,6 +351,7 @@ mod tests {
             channel: &launch,
             others: &[&ada],
             team_tools: true,
+            branch: None,
             fresh: false,
             history: &unseen,
             trigger: Trigger::Handoff { from: "Ada", task: "Review src/session.rs" },
@@ -363,6 +382,7 @@ mod tests {
             channel: &dm,
             others: &[],
             team_tools: false,
+            branch: None,
             fresh: true,
             history: &history,
             trigger: Trigger::Message { text: "next", from: None },

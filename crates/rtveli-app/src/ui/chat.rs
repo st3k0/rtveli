@@ -52,6 +52,14 @@ fn direct_header(app: &App, channel: &Channel, k: &Kit) -> El {
     let mut bar = header_bar("chat-header")
         .child(avatar::agent_with_status(app, id, status, 30.0, k.c.bg_base, k))
         .child(titles(agent.name(), &subtitle, k));
+    if let Some(branch) = app.core.branch_of(id) {
+        let pill = branch_pill(&branch, k)
+            .role("button")
+            .label(format!("Review {}'s changes", agent.name()))
+            .focusable(true)
+            .on_press(move |s: &mut App| s.open_changes(id));
+        bar = bar.child(k.interactive(pill));
+    }
     if let Some(usage) = app.core.usage(agent.id, channel.id) {
         bar = bar.child(text(usage_label(usage)).key("usage").font(k.ty.small).color(k.c.text_muted));
     }
@@ -95,6 +103,27 @@ fn group_header(app: &App, channel: &Channel, k: &Kit) -> El {
     bar.child(
         Button::new("Edit").variant(ButtonVariant::GhostMuted).on_press(App::edit_channel).build(k).key("edit-channel"),
     )
+}
+
+/// An isolated agent's branch and what it changed: `rtveli/ada  +12 −3`.
+pub fn branch_pill(branch: &rtveli_core::BranchState, k: &Kit) -> El {
+    let changes = branch.changes;
+    let mut pill = row()
+        .key("branch")
+        .help(format!("{} files changed since it forked from {}", changes.files, branch.base))
+        .gap(6.0)
+        .center_y()
+        .px(8.0)
+        .py(3.0)
+        .radius(10.0)
+        .fill(super::tone(k, 0.06))
+        .child(text(branch.name.clone()).font(k.ty.mono).color(k.c.text_muted));
+    if changes.files > 0 {
+        pill = pill
+            .child(text(format!("+{}", changes.insertions)).font(k.ty.small).color(k.c.success.fg))
+            .child(text(format!("\u{2212}{}", changes.deletions)).font(k.ty.small).color(k.c.danger.fg));
+    }
+    pill
 }
 
 fn titles(title: &str, subtitle: &str, k: &Kit) -> El {
@@ -244,6 +273,17 @@ fn permission(app: &App, agent: &Agent, request: &PermissionRequest, k: &Kit) ->
                 .on_press(move |s: &mut App| s.answer(id, Some(option_id.clone())))
                 .build(k)
                 .key(format!("perm-{}-{}", id.0, option.id)),
+        );
+    }
+    if app.core.place().can_manage() {
+        let title = request.title.clone();
+        buttons = buttons.child(
+            Button::new(format!("Always allow for {}", agent.name()))
+                .variant(ButtonVariant::GhostMuted)
+                .help("Saves a rule: Rtveli says yes to this for it from now on, in every session.")
+                .on_press(move |s: &mut App| s.always_allow(id, title.clone()))
+                .build(k)
+                .key(format!("perm-{}-rule", id.0)),
         );
     }
     row()

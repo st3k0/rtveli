@@ -234,6 +234,54 @@ client of it like the window.
 - **Its tests** run against `demo_server()`: a member works with the team, the owner manages, bad
   links and revoked tokens are refused; the app's tests connect the window, work, and disconnect.
 
+## Agents on branches of their own
+
+An agent whose folder is in a git repository can be *isolated* (`AgentSpec.isolated`, on by default
+for new agents): it works on a branch of its own, in a worktree of its own, so agents in one
+repository never touch each other's files or the user's checkout.
+
+- **Where.** The first time an isolated agent starts a session, the core (`core/branches.rs`) makes
+  the branch `rtveli/<agent>` from the repository's current branch, in a worktree under the data
+  folder (`<data>/worktrees/<repo>-<hash>/<agent>`), outside the repository so it never shows in
+  `git status`. The session's working folder is the worktree (or the matching folder inside it,
+  when the agent's folder is inside the repository). The branch is stored (`branches`) and reused
+  across restarts.
+- **The agent knows.** Its first prompt names its branch and the one it forked from, and asks it
+  not to switch branches.
+- **What changed.** After each turn the core counts what the branch changed since it forked
+  (committed, uncommitted and new files: `git::changes_since`), for the snapshot and the header.
+- **Git, as is.** `git.rs` runs the user's own `git`, so config, hooks and credentials behave as
+  they do in a terminal. A repository without commits can't be branched from: the agent works in
+  its folder, and the channel says why.
+- **Deleting an agent** removes its worktree; its branch stays in the repository.
+- **Review.** `Core::changes` gives the branch's files as unified diffs against where it forked
+  (`git diff <base>` in the worktree, new files marked intend-to-add so they show; git's per-file
+  headers left out). On a server it's `GET /api/agents/{id}/changes`, which members may read.
+- **Merge, discard, pull request** (`MergeBranch`, `DiscardBranch`, `OpenPullRequest`, owner-only
+  on a server). Each needs the agent idle. Merging commits the agent's work, then merges it with a
+  merge commit into your checkout, which must be on the base branch with nothing uncommitted; a
+  conflict is undone and named, and the client offers to ask the agent to rebase. After a merge
+  the agent's branch starts again from the merge. Discarding resets the branch to where it forked.
+  A pull request pushes the branch to `origin` and opens it with your signed-in GitHub CLI.
+- **Checkpoints.** When a turn ends with changes in the worktree, the core commits them
+  ("checkpoint: <first line of the request>") and posts a `MessageBody::Checkpoint` with the
+  commit and its counts. Prompts leave checkpoints out. `RestoreCheckpoint` resets the worktree to
+  one, while the agent is idle, and only if the commit is still on the branch.
+- **Review handoffs.** The `handoff` tool takes `review: true`. The core then commits what the
+  sender left uncommitted, adds to the task where its branch is and how to diff it, and records the
+  branch on the `Handoff` message.
+
+## Permission rules
+
+A rule (`PermissionRule`: an agent or every agent, a pattern on the request's title, allow or
+refuse) answers matching permission questions without asking. `*` matches any run of characters.
+The core keeps the rules in memory (`core/rules.rs`) and checks them in the same place it approves
+its own team tools: the `PermissionRequest` arm of `core/turns.rs`. The agent's own rules come before
+rules for everyone, and within either a refusing rule wins. The answer is the agent's "once" option
+of that kind, and the channel notes it ("Allowed by your rule: …"). Adding a rule answers the
+questions waiting now that it matches, so "Always allow" on a card also answers that card. Rules
+are owner-only on a server and come to clients in the snapshot.
+
 ## Storage
 
 One SQLite file, WAL mode, foreign keys on. Migrations are SQL strings applied in order and tracked in
@@ -248,6 +296,8 @@ One SQLite file, WAL mode, foreign keys on. Migrations are SQL strings applied i
 | `workflows` | name, channel (deleted with it), definition (JSON: schedule, steps, paused), last fired |
 | `workflow_runs` | workflow, trigger (schedule or by hand), status, step, start and end |
 | `people` | name (unique, case-insensitive), role (owner or member), the token's SHA-256 |
+| `branches` | an isolated agent's branch: repository, name, base branch and commit, worktree (deleted with the agent) |
+| `permission_rules` | an agent (or NULL: every agent), a title pattern, allow or refuse (deleted with the agent) |
 
 Messages keep their author's name, so what a deleted agent said in a group channel still reads well.
 

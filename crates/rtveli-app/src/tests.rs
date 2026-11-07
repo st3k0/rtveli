@@ -68,7 +68,7 @@ fn every_scene_lays_out_its_parts() {
     );
     assert_on_screen(
         &preview(scenes::permission),
-        &["permission-1", "perm-1-allow", "perm-1-always", "perm-1-reject", "stop", "stop-all"],
+        &["permission-1", "perm-1-allow", "perm-1-always", "perm-1-reject", "perm-1-rule", "stop", "stop-all"],
     );
     assert_on_screen(&preview(scenes::team), &["channel-3", "members", "edit-channel", "steps-toggle-2", "diff-2-0"]);
     assert_on_screen(
@@ -142,6 +142,30 @@ fn answering_a_permission_clears_the_card_and_notes_the_answer() {
     assert!(rt.find("permission-1").is_none());
     let last = rt.state.core.messages(channel).last().map(|m| m.body.clone());
     assert_eq!(last, Some(MessageBody::Notice { text: "Allow once: Run `cargo test`".into() }));
+}
+
+#[test]
+fn always_allow_saves_a_rule_that_settings_lists_and_removes() {
+    let mut rt = preview(scenes::permission);
+    let Some(channel) = rt.state.selected else { panic!("no channel open") };
+    press(&mut rt, "perm-1-rule");
+    assert!(rt.state.core.permissions(channel).is_empty(), "the waiting question is answered");
+    let last = rt.state.core.messages(channel).last().map(|m| m.body.clone());
+    assert_eq!(last, Some(MessageBody::Notice { text: "Allowed by your rule: Run `cargo test`".into() }));
+    let rule = rt.state.core.rules()[0].clone();
+    assert_eq!((rule.agent, rule.pattern.as_str(), rule.allow), (Some(AgentId(1)), "Run `cargo test`", true));
+
+    press(&mut rt, "rail-settings");
+    assert_on_screen(&rt, &[&format!("rule-{}", rule.id.0), "rule-pattern", "rule-allow"]);
+    press(&mut rt, "rule-allow");
+    assert!(rt.state.rule_form.error.as_deref().is_some_and(|e| e.starts_with("Write what the rule answers")));
+    set(&mut rt, |app| app.rule_form.pattern = TextEdit::new("Run `rm*"));
+    press(&mut rt, "rule-refuse");
+    assert_eq!(rt.state.rule_form.error, None);
+    assert_eq!(rt.state.core.rules().len(), 2);
+    press(&mut rt, &format!("rule-remove-{}", rule.id.0));
+    let left: Vec<_> = rt.state.core.rules().iter().map(|r| (r.agent, r.allow)).collect();
+    assert_eq!(left, [(None, false)]);
 }
 
 #[test]
@@ -538,4 +562,112 @@ fn the_window_connects_to_a_server_and_back() {
     assert!(places.saved_link().is_none());
     press(&mut rt, "rail-settings");
     assert_on_screen(&rt, &["open-connect"]);
+}
+
+/// A git repository with one commit (`app.txt`), in `dir`.
+fn git_repo(dir: &Path) -> std::path::PathBuf {
+    let repo = dir.join("app");
+    std::fs::create_dir_all(&repo).unwrap();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git").arg("-C").arg(&repo).args(args).output().unwrap();
+        assert!(out.status.success(), "git {args:?}");
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["config", "user.email", "test@example.com"]);
+    git(&["config", "user.name", "Test"]);
+    git(&["config", "commit.gpgsign", "false"]);
+    std::fs::write(repo.join("app.txt"), "one\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "first"]);
+    repo
+}
+
+/// An isolated fake agent working in `repo`.
+fn isolated(app: &mut App, name: &str, repo: &Path) -> AgentId {
+    let spec = AgentSpec {
+        name: name.into(),
+        provider: fake(),
+        folder: repo.to_path_buf(),
+        isolated: true,
+        ..AgentSpec::default()
+    };
+    match app.core.execute(Command::CreateAgent { spec }) {
+        Ok(Outcome::AgentCreated(id)) => id,
+        other => panic!("create: {other:?}"),
+    }
+}
+
+/// An agent on a branch of its own: what it writes lands on its branch, and the chat says so.
+#[test]
+fn an_isolated_agents_branch_shows_in_its_chat() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = git_repo(dir.path());
+    let mut app = App::new(Core::in_memory(Arc::new(|| {})).unwrap());
+    let ada = isolated(&mut app, "Ada", &repo);
+    app.open_agent(ada);
+    let mut rt = runtime(app);
+    set(&mut rt, |app| app.composer = TextEdit::new("write app.txt changed"));
+    press(&mut rt, "send");
+    pump(&mut rt, Duration::from_secs(20), |app| !app.core.any_busy());
+
+    let branch = rt.state.core.branch_of(ada).unwrap();
+    assert_eq!((branch.name.as_str(), branch.base.as_str(), branch.changes.files), ("rtveli/ada", "main", 1));
+    assert_eq!(std::fs::read_to_string(repo.join("app.txt")).unwrap(), "one\n", "your checkout is untouched");
+    assert_on_screen(&rt, &["branch"]);
+}
+
+/// Reviewing branches: open the changes from the chat, merge one, meet a conflict on the other
+/// and offer a rebase, and discard (which asks first).
+#[test]
+fn branches_are_reviewed_merged_and_discarded_from_the_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = git_repo(dir.path());
+    let mut app = App::new(Core::in_memory(Arc::new(|| {})).unwrap());
+    let ada = isolated(&mut app, "Ada", &repo);
+    let linus = isolated(&mut app, "Linus", &repo);
+    for (agent, text) in [(ada, "write app.txt from Ada"), (linus, "write app.txt from Linus")] {
+        let channel = app.core.direct_channel(agent).unwrap();
+        app.core.execute(Command::Send { channel, text: text.into() }).unwrap();
+    }
+    app.open_agent(ada);
+    let mut rt = runtime(app);
+    pump(&mut rt, Duration::from_secs(20), |app| !app.core.any_busy());
+
+    press(&mut rt, "branch");
+    assert_eq!(rt.state.pane, Pane::Changes);
+    let first_diff = format!("diff-{}-0", i64::MIN + ada.0);
+    assert_on_screen(&rt, &["changes", &first_diff, "changes-merge", "changes-pr", "changes-discard"]);
+    press(&mut rt, "changes-merge");
+    assert_eq!(std::fs::read_to_string(repo.join("app.txt")).unwrap(), "from Ada\n");
+    assert_on_screen(&rt, &["changes-empty"]);
+
+    set(&mut rt, |app| app.open_changes(linus));
+    press(&mut rt, "changes-merge");
+    assert!(rt.state.changes.as_ref().unwrap().conflict);
+    assert_on_screen(&rt, &["changes-error", "changes-rebase"]);
+
+    press(&mut rt, "changes-discard");
+    assert_on_screen(&rt, &["changes-confirm", "changes-cancel"]);
+    assert_eq!(rt.state.core.branch_of(linus).unwrap().changes.files, 1, "nothing goes before the second press");
+    press(&mut rt, "changes-confirm-yes");
+    assert_eq!(rt.state.core.branch_of(linus).unwrap().changes.files, 0);
+
+    // Asking to rebase posts the request in Linus's chat.
+    set(&mut rt, |app| app.open_changes(linus));
+    set(&mut rt, |app| {
+        if let Some(view) = &mut app.changes {
+            view.error = Some("These files changed on both sides: app.txt.".into());
+            view.conflict = true;
+        }
+    });
+    press(&mut rt, "changes-rebase");
+    let channel = rt.state.core.direct_channel(linus).unwrap();
+    assert_eq!(rt.state.selected, Some(channel));
+    let asked = rt
+        .state
+        .core
+        .messages(channel)
+        .iter()
+        .any(|m| matches!(&m.body, MessageBody::User { text } if text.contains("git rebase main")));
+    assert!(asked);
 }

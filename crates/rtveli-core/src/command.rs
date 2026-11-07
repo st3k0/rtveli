@@ -1,7 +1,7 @@
 use rtveli_agents::LaunchError;
 use rtveli_model::{
-    AgentId, AgentSpec, ChannelError, ChannelId, ChannelSpec, PersonError, Provider, ProviderKind, RunId, SpecError,
-    WorkflowError, WorkflowId, WorkflowSpec,
+    AgentId, AgentSpec, ChannelError, ChannelId, ChannelSpec, PersonError, Provider, ProviderKind, RuleId, RunId,
+    SpecError, WorkflowError, WorkflowId, WorkflowSpec,
 };
 use rtveli_store::StoreError;
 use serde::{Deserialize, Serialize};
@@ -41,6 +41,35 @@ pub enum Command {
     /// Delete a group channel and its history.
     DeleteChannel {
         channel: ChannelId,
+    },
+    /// Merge an isolated agent's branch into the branch it forked from, in your checkout. Its
+    /// uncommitted work is committed first; afterwards its branch starts again from the merge.
+    MergeBranch {
+        agent: AgentId,
+    },
+    /// Throw an isolated agent's changes away: its branch goes back to where it forked.
+    DiscardBranch {
+        agent: AgentId,
+    },
+    /// Take an isolated agent's branch back to a checkpoint. What came after it goes.
+    RestoreCheckpoint {
+        agent: AgentId,
+        commit: String,
+    },
+    /// Push an isolated agent's branch and open a pull request for it with the GitHub CLI.
+    OpenPullRequest {
+        agent: AgentId,
+    },
+    /// Answer agents' permission questions whose title matches `pattern` (`*` matches anything)
+    /// without asking: for one agent, or every agent (`agent: None`). Questions waiting now that
+    /// match are answered at once. A rule for the same agent and pattern is replaced.
+    AddPermissionRule {
+        agent: Option<AgentId>,
+        pattern: String,
+        allow: bool,
+    },
+    RemovePermissionRule {
+        rule: RuleId,
     },
     /// Ask a provider which models it offers, before any agent has run on it. The answer shows
     /// in `models` once it comes.
@@ -127,6 +156,12 @@ pub enum CoreError {
     WorkflowBusy { name: String },
     #[error("That run isn't waiting for an answer any more.")]
     NoSuchRun,
+    #[error(transparent)]
+    Git(#[from] crate::git::GitError),
+    #[error("Write what the rule answers, like Run `cargo test*. It can be up to {max} characters.", max = rtveli_model::PermissionRule::MAX_PATTERN)]
+    BadRule,
+    #[error("{name} doesn't work on a branch of its own.")]
+    NoBranch { name: String },
     /// A remote workspace's server refused the command, or couldn't be reached; the message is
     /// its own.
     #[error("{0}")]
