@@ -2,7 +2,7 @@
 //! provider's models (searchable, or typed) on the right, and how hard the agent thinks below.
 
 use rtveli_core::model::{Effort, ProviderKind};
-use rune::{El, col, el, icon, row, text};
+use rune::{El, ScrollSpec, col, el, icon, row, text};
 use rune_kit::glyphs::{CHECK_SMALL, SEARCH};
 use rune_kit::{Kit, Placement, SegmentedControl, Spinner, TextInput, popover, scrim};
 
@@ -10,8 +10,9 @@ use super::{logos, tone};
 use crate::app::{App, Picker, Which, hint, short_label};
 
 /// The providers a fallback can be: those that need nothing but a model.
-const FALLBACKS: [ProviderKind; 4] =
-    [ProviderKind::ClaudeCode, ProviderKind::Codex, ProviderKind::Gemini, ProviderKind::Ollama];
+fn fallbacks() -> Vec<ProviderKind> {
+    ProviderKind::ALL.into_iter().filter(|k| k.is_program() || *k == ProviderKind::Ollama).collect()
+}
 
 /// A scrim that closes the picker when you press outside it, and the picker beside its button.
 pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
@@ -25,24 +26,23 @@ pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
 }
 
 fn panel(app: &App, picker: &Picker, k: &Kit) -> El {
-    let kinds: &[ProviderKind] = match picker.which {
-        Which::Main => &ProviderKind::ALL,
-        Which::Fallback => &FALLBACKS,
+    let kinds = match picker.which {
+        Which::Main => ProviderKind::ALL.to_vec(),
+        Which::Fallback => fallbacks(),
     };
-    let mut rail = col().w(56.0).h_full().py(10.0).gap(6.0).items_center();
-    for &kind in kinds {
-        let i = ProviderKind::ALL.iter().position(|&p| p == kind).unwrap_or(0);
+    let mut rail = col().w(56.0).py(10.0).gap(4.0).items_center();
+    for kind in kinds {
         let chosen = kind == picker.tab;
         let tab = row()
-            .key(format!("provider-{i}"))
+            .key(format!("provider-{}", kind.id()))
             .role("button")
             .label(short_label(kind))
             .help(short_label(kind))
             .focusable(true)
-            .size(40.0, 40.0)
-            .radius(11.0)
+            .size(34.0, 34.0)
+            .radius(10.0)
             .center()
-            .child(logos::logo(kind, 20.0, k))
+            .child(logos::logo(kind, 18.0, k))
             .on_press(move |s: &mut App| s.picker_tab(kind));
         rail = rail.child(if chosen { tab.fill(tone(k, 0.1)) } else { k.interactive(tab) });
     }
@@ -73,7 +73,7 @@ fn panel(app: &App, picker: &Picker, k: &Kit) -> El {
         .w(460.0)
         .h(440.0)
         .clip_rounded(14.0)
-        .child(rail)
+        .child(rail.scroll(ScrollSpec { stick_bottom: false }).h_full().min_h(0.0))
         .child(el().w(1.0).h_full().fill(k.c.border_weak))
         .child(main)
 }
@@ -114,7 +114,7 @@ fn list(app: &App, picker: &Picker, k: &Kit) -> El {
     if picker.which == Which::Fallback {
         out = out.child(choice("model-none", "No fallback", None, !editor.has_fallback, App::choose_no_fallback, k));
     }
-    let has_default = matches!(picker.tab, ProviderKind::ClaudeCode | ProviderKind::Codex | ProviderKind::Gemini);
+    let has_default = picker.tab.is_program();
     if has_default && query.is_empty() {
         let chosen = current && model.is_empty();
         out = out.child(choice("model-default", "Default", Some("default"), chosen, |s| s.choose_model(None), k));

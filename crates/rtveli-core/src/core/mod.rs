@@ -453,15 +453,26 @@ fn normalized_agent(spec: &AgentSpec) -> AgentSpec {
 fn normalized_provider(provider: &Provider) -> Provider {
     let trim = |s: &str| s.trim().to_string();
     let optional = |m: &Option<String>| m.as_deref().map(str::trim).filter(|m| !m.is_empty()).map(String::from);
+    if let Some(program) = Provider::program(provider.kind(), optional(&provider.model().map(String::from))) {
+        return program;
+    }
     match provider {
-        Provider::ClaudeCode { model } => Provider::ClaudeCode { model: optional(model) },
-        Provider::Codex { model } => Provider::Codex { model: optional(model) },
-        Provider::Gemini { model } => Provider::Gemini { model: optional(model) },
         Provider::Custom { command } => Provider::Custom { command: trim(command) },
         Provider::Ollama { model } => Provider::Ollama { model: trim(model) },
         Provider::OpenAi { base_url, model, api_key_env } => {
             Provider::OpenAi { base_url: trim(base_url), model: trim(model), api_key_env: optional(api_key_env) }
         }
+        program => program.clone(),
+    }
+}
+
+/// Why an agent program didn't start, saying how to install it when it isn't there.
+fn start_error(kind: rtveli_model::ProviderKind, e: &std::io::Error) -> CoreError {
+    match kind.install_hint() {
+        Some(hint) if e.kind() == std::io::ErrorKind::NotFound => {
+            CoreError::Io(format!("{} isn't installed on this computer. {hint}", kind.label()))
+        }
+        _ => CoreError::Io(format!("Could not start {}: {e}", kind.label())),
     }
 }
 
@@ -481,5 +492,26 @@ fn new_epoch() -> u64 {
     match getrandom::fill(&mut bytes) {
         Ok(()) => u64::from_le_bytes(bytes),
         Err(_) => u64::try_from(rtveli_model::Timestamp::now().0).unwrap_or_default(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rtveli_model::ProviderKind;
+
+    use super::start_error;
+
+    #[test]
+    fn a_missing_program_says_how_to_install_it() {
+        let missing = std::io::Error::from(std::io::ErrorKind::NotFound);
+        assert_eq!(
+            start_error(ProviderKind::Cursor, &missing).to_string(),
+            "Cursor isn't installed on this computer. Install it with `curl https://cursor.com/install -fsS | bash`, \
+             then run `cursor-agent login`."
+        );
+        let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        assert!(start_error(ProviderKind::Grok, &denied).to_string().starts_with("Could not start Grok: "));
+        let custom = start_error(ProviderKind::Custom, &missing).to_string();
+        assert!(custom.starts_with("Could not start Custom command"), "{custom}");
     }
 }

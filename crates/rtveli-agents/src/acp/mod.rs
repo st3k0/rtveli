@@ -190,8 +190,8 @@ fn choose_effort(conn: &Conn, emit: &Emit, session_id: &str, reply: &Value, effo
     }
 }
 
-/// The session's `thought_level` option and the value that means `effort`: one named for it, or
-/// for Max the highest there is.
+/// The session's `thought_level` option and the value that means `effort`: the one named exactly
+/// for it, else one whose name has the word, or for Max the highest there is (in any order).
 fn effort_choice(reply: &Value, effort: Effort) -> Option<(String, String)> {
     let option = reply.get("configOptions")?.as_array()?.iter().find(|o| {
         o.get("category").and_then(Value::as_str) == Some("thought_level")
@@ -209,13 +209,33 @@ fn effort_choice(reply: &Value, effort: Effort) -> Option<(String, String)> {
         })
         .collect();
     let word = effort.label().to_lowercase();
-    let named = values.iter().find(|(value, name)| value.to_lowercase() == word || name.contains(&word));
+    let exact = values.iter().find(|(value, name)| value.to_lowercase() == word || *name == word);
+    // "xhigh" has "high" in it: a level only says High when it isn't a higher one.
+    let named = exact.or_else(|| values.iter().find(|(_, name)| name.contains(&word) && level(name) == level(&word)));
     let chosen = match (named, effort) {
         (Some((value, _)), _) => value.clone(),
-        (None, Effort::Max) => values.last()?.0.clone(),
+        (None, Effort::Max) => values.iter().max_by_key(|(_, name)| level(name))?.0.clone(),
         (None, _) => return None,
     };
     Some((config_id, chosen))
+}
+
+/// How high a thought level's name says it is, for ordering levels an agent lists in any order.
+fn level(name: &str) -> u8 {
+    let name = name.to_lowercase();
+    if name.contains("max") {
+        5
+    } else if name.contains("xhigh") || name.contains("extra") {
+        4
+    } else if name.contains("high") {
+        3
+    } else if name.contains("medium") || name.contains("med") {
+        2
+    } else if name.contains("low") || name.contains("minimal") {
+        1
+    } else {
+        0
+    }
 }
 
 fn model_options(option: &Value) -> Vec<ModelOption> {
@@ -269,6 +289,20 @@ mod tests {
         assert_eq!(effort_choice(&reply, Effort::High), Some(("effort".into(), "hi".into())));
         assert_eq!(effort_choice(&reply, Effort::Max), Some(("effort".into(), "hi".into())), "the highest there is");
         assert_eq!(effort_choice(&json!({ "configOptions": [] }), Effort::Low), None);
+    }
+
+    #[test]
+    fn effort_reads_levels_listed_highest_first() {
+        // As Grok Build lists them.
+        let reply = json!({ "configOptions": [
+            { "id": "reasoning_effort", "category": "thought_level", "options": [
+                { "value": "xhigh" }, { "value": "high" }, { "value": "medium" }, { "value": "low" },
+            ] },
+        ] });
+        let pick = |effort| effort_choice(&reply, effort).map(|(_, value)| value);
+        assert_eq!(pick(Effort::High).as_deref(), Some("high"), "not xhigh");
+        assert_eq!(pick(Effort::Max).as_deref(), Some("xhigh"), "the highest, wherever it is");
+        assert_eq!(pick(Effort::Low).as_deref(), Some("low"));
     }
 
     #[test]

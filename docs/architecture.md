@@ -20,7 +20,8 @@ rtveli-store rtveli-agents rtveli-hub
   phone clients.
 - **store** owns the SQLite file. It is the source of truth for agents, channels and history.
 - **agents** runs agent sessions behind one `Session` type: ACP agent programs (Claude Code through its
-  pinned adapter, the Gemini CLI, or any ACP program as a custom command), Codex through its own
+  pinned adapter, the Gemini CLI, OpenCode, Cursor, Grok Build, Cline, or any ACP program as a custom
+  command), Codex through its own
   app-server protocol, and HTTP chat APIs (Ollama, OpenAI-compatible).
 - **hub** gives agents Rtveli's team tools: an MCP server they start themselves, which relays each call
   to the core.
@@ -110,6 +111,10 @@ Other tools' permission prompts still go to the user. Ollama sessions have no to
 | --- | --- | --- |
 | Claude Code | ACP, through `@agentclientprotocol/claude-agent-acp` (pinned, via `npx`) | yes |
 | Gemini | ACP, the Gemini CLI's own `--acp` mode (pinned, via `npx`) | yes |
+| OpenCode | ACP, `opencode acp`, on the user's installed `opencode` | yes |
+| Cursor | ACP, `cursor-agent acp` (not `agent acp`: that name can be another CLI's, Grok Build's among them) | yes |
+| Grok | ACP, `grok agent stdio`, on the user's installed Grok Build; effort through its `thought_level` option | yes |
+| Cline | ACP, `cline --acp`, on the user's installed `cline` | yes |
 | Custom | ACP, any program the user names | yes |
 | Codex | Codex's app-server protocol, on the user's installed `codex` | yes |
 | Ollama | `/api/chat`, newline-delimited JSON | no |
@@ -337,7 +342,12 @@ marked dirty and written in one transaction per poll.
 - **Agents' looks are names, not pictures.** `Look` is a shape and a colour by name; the desktop
   app (`ui/avatar.rs`) and the web client (`app.js`) each draw them, from the same shape paths and
   colour values. An agent without one gets `Look::for_id`, the same everywhere.
-- **Providers' marks come from Simple Icons.** The Claude, OpenAI, Gemini and Ollama paths are Simple
-  Icons 16.36.0 (CC0), in `ui/logos.rs` and `app.js`; the marks are their owners' trademarks and only
-  name their products. The API and command marks are Rtveli's own.
+- **Providers' marks come from Simple Icons.** The Claude, OpenAI, Gemini, Ollama, OpenCode, Cursor and
+  Cline paths are Simple Icons 16.36.0 (CC0), in `ui/logos.rs` and `app.js`; the marks are their owners'
+  trademarks and only name their products. Simple Icons has no xAI mark, so Grok gets a plain G. The G,
+  API and command marks are Rtveli's own.
+- **Known agent programs are one list.** `Provider::program(kind, model)` builds any of them, and
+  `ProviderKind::is_program`, `has_effort` and `install_hint` say what each offers; pickers, Settings
+  and model probes read those instead of naming providers. Keys use `ProviderKind::id` (`provider-grok`),
+  so adding a provider moves no other's key.
 - **Rune is pinned to one commit.** It is pre-release. `rune` and `rune-kit` move together, on purpose.

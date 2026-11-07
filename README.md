@@ -35,7 +35,9 @@ Release workflow. To make an agent real, switch its provider in its settings.
 
 You need Rust (rustup installs the pinned toolchain on first build) and Node.js, for `npx`. Agents run on
 your own plans: sign in once with `claude` (Claude Code) or `codex` (Codex) in a terminal; Gemini asks you
-to sign in on its first start. For local models, run [Ollama](https://ollama.com) and pull a model.
+to sign in on its first start. OpenCode, Cursor, Grok and Cline run your own installed CLIs (`opencode`,
+`cursor-agent`, `grok`, `cline`), signed in as they are in a terminal; if one isn't installed, Rtveli
+says how to install it. For local models, run [Ollama](https://ollama.com) and pull a model.
 
 ```sh
 cargo run -p rtveli-app
@@ -51,7 +53,8 @@ cargo run -p rtveli-app
   `read_channel` and `list_members`. Rtveli approves these itself and limits handoff chains (4 deep, 20
   an hour per channel). Everything else an agent asks to do still comes to you.
 - **Providers:** Claude Code, Codex (your installed `codex`, through its own app-server protocol), Gemini
-  (the Gemini CLI), any ACP agent program as a custom command, and chat-only models: Ollama, or any
+  (the Gemini CLI), OpenCode, Cursor, Grok Build and Cline (each in its own ACP mode), any ACP agent
+  program as a custom command, and chat-only models: Ollama, or any
   OpenAI-compatible API (OpenAI, OpenRouter, LM Studio…), with the key read from an environment variable.
   Make an agent on one page: a shape and colour for its avatar, a name, what it helps with, and its
   model in a picker that lists each provider (by its logo) and the models it offers, with how hard it
@@ -163,6 +166,8 @@ How the pieces fit, and why: [docs/architecture.md](docs/architecture.md). Conve
 
 - **Codex and your plan.** Codex uses the model in `~/.codex/config.toml` unless the agent names one. If
   your plan doesn't allow that model, turns fail with a message saying so: pick one the picker lists.
-- **Gemini** is wired up but not yet tried with a real sign-in.
+- **Gemini** is wired up but not yet tried with a real sign-in. **Cursor** and **Cline** follow their
+  documented ACP modes (`cursor-agent acp`, `cline --acp`) but haven't been tried with a real sign-in;
+  OpenCode and Grok Build have.
 - Only tested on macOS so far. The server's Docker image and systemd unit are written but not yet
   tried on a real Linux machine.

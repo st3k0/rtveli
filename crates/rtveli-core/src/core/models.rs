@@ -19,17 +19,11 @@ impl Core {
         if !self.models(kind).is_empty() || self.probes.contains_key(&kind) {
             return Ok(Outcome::Done);
         }
-        let provider = match kind {
-            ProviderKind::ClaudeCode => Provider::ClaudeCode { model: None },
-            ProviderKind::Codex => Provider::Codex { model: None },
-            ProviderKind::Gemini => Provider::Gemini { model: None },
-            ProviderKind::Ollama | ProviderKind::OpenAi | ProviderKind::Custom => return Ok(Outcome::Done),
-        };
+        let Some(provider) = Provider::program(kind, None) else { return Ok(Outcome::Done) };
         let folder = std::env::temp_dir().join("rtveli-models");
         std::fs::create_dir_all(&folder).map_err(|e| CoreError::Io(format!("{}: {e}", folder.display())))?;
         let launch = Launch::for_provider(&provider, &folder)?;
-        let session = rtveli_agents::spawn(&launch, self.waker())
-            .map_err(|e| CoreError::Io(format!("Could not start {}: {e}", kind.label())))?;
+        let session = rtveli_agents::spawn(&launch, self.waker()).map_err(|e| super::start_error(kind, &e))?;
         tracing::info!(provider = kind.label(), "asking for models");
         self.probes.insert(kind, session);
         Ok(Outcome::Done)

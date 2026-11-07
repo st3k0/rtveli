@@ -81,7 +81,7 @@ fn providers(app: &App, k: &Kit) -> El {
             .collect();
         let used = if agents.is_empty() { "No agents".to_string() } else { agents.join(", ") };
         let models = app.core.models(kind).iter().filter(|m| m.id != "default").count();
-        let listable = matches!(kind, ProviderKind::ClaudeCode | ProviderKind::Codex | ProviderKind::Gemini);
+        let listable = kind.is_program();
         let models_el = if app.core.loading_models(kind) {
             row()
                 .gap(6.0)
@@ -96,13 +96,13 @@ fn providers(app: &App, k: &Kit) -> El {
                     .variant(ButtonVariant::GhostMuted)
                     .on_press(move |s: &mut App| s.load_models(kind))
                     .build(k)
-                    .key(format!("provider-load-{i}")),
+                    .key(format!("provider-load-{}", kind.id())),
             )
         } else {
             row()
         };
         let line = row()
-            .key(format!("provider-row-{i}"))
+            .key(format!("provider-row-{}", kind.id()))
             .w_full()
             .px(14.0)
             .py(12.0)
