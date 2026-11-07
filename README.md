@@ -56,6 +56,10 @@ cargo run -p rtveli-app
   Make an agent on one page: a shape and colour for its avatar, a name, what it helps with, and its
   model in a picker that lists each provider (by its logo) and the models it offers, with how hard it
   thinks (effort). Suggestions fill the form in for common jobs: fixer, reviewer, writer, tester…
+- **Agents on branches of their own.** An agent whose folder is a git repository works on its own
+  branch (`rtveli/ada`), in a copy of its own, so several agents can change one repository at once
+  without touching each other's files or yours. The chat header shows its branch and what it
+  changed (`rtveli/ada +12 −3`). Turn it off under More options on the agent's page.
 - **Moving and falling back.** Change an agent's provider in its settings, even while it works: its
   sessions stop, and the work it was doing starts again on the new provider, with the conversation so
   far. With a fallback set, an agent whose plan hits its limit moves there by itself and carries on.

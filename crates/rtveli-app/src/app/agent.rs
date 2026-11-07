@@ -27,6 +27,8 @@ pub struct AgentEditor {
     /// Until the user types a folder, a new agent's folder follows its name, in this folder.
     pub folder_edited: bool,
     folder_base: PathBuf,
+    /// Work on a branch of its own, when the folder is in a git repository.
+    pub isolated: bool,
     /// The folder and fallback show.
     pub more: bool,
     /// The model picker, while it's open.
@@ -59,6 +61,8 @@ impl AgentEditor {
             folder: TextEdit::new(paths::agent_folder_in(&folder_base, "").to_string_lossy()),
             folder_base,
             fallback: ProviderFields { kind: ProviderKind::Codex, ..ProviderFields::default() },
+            // Agents in one repository stay out of each other's way unless you say otherwise.
+            isolated: true,
             ..AgentEditor::default()
         }
     }
@@ -80,6 +84,7 @@ impl AgentEditor {
             folder: TextEdit::new(spec.folder.to_string_lossy()),
             folder_edited: true,
             folder_base,
+            isolated: spec.isolated,
             ..AgentEditor::default()
         }
     }
@@ -104,6 +109,7 @@ impl AgentEditor {
             // Only providers that take one keep an effort.
             effort: self.effort.filter(|_| self.provider.kind.has_effort()),
             look: Some(self.look),
+            isolated: self.isolated,
         }
     }
 
@@ -177,6 +183,10 @@ impl App {
 
     pub fn set_shape(&mut self, shape: Shape) {
         self.agent_editor.look.shape = shape;
+    }
+
+    pub fn toggle_isolated(&mut self) {
+        self.agent_editor.isolated = !self.agent_editor.isolated;
     }
 
     pub fn toggle_more(&mut self) {

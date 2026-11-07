@@ -240,6 +240,7 @@ fn add_agent(app: &mut App, name: &str, provider: Provider, instructions: &str) 
     let spec = AgentSpec {
         look,
         effort: None,
+        isolated: false,
         name: name.into(),
         instructions: instructions.into(),
         provider,

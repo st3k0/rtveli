@@ -539,3 +539,42 @@ fn the_window_connects_to_a_server_and_back() {
     press(&mut rt, "rail-settings");
     assert_on_screen(&rt, &["open-connect"]);
 }
+
+/// An agent on a branch of its own: what it writes lands on its branch, and the chat says so.
+#[test]
+fn an_isolated_agents_branch_shows_in_its_chat() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("app");
+    std::fs::create_dir_all(&repo).unwrap();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git").arg("-C").arg(&repo).args(args).output().unwrap();
+        assert!(out.status.success(), "git {args:?}");
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["config", "user.email", "test@example.com"]);
+    git(&["config", "user.name", "Test"]);
+    git(&["config", "commit.gpgsign", "false"]);
+    std::fs::write(repo.join("app.txt"), "one\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "first"]);
+
+    let mut app = App::new(Core::in_memory(Arc::new(|| {})).unwrap());
+    let spec = AgentSpec {
+        name: "Ada".into(),
+        provider: fake(),
+        folder: repo.clone(),
+        isolated: true,
+        ..AgentSpec::default()
+    };
+    let Ok(Outcome::AgentCreated(ada)) = app.core.execute(Command::CreateAgent { spec }) else { panic!("create") };
+    app.open_agent(ada);
+    let mut rt = runtime(app);
+    set(&mut rt, |app| app.composer = TextEdit::new("write app.txt changed"));
+    press(&mut rt, "send");
+    pump(&mut rt, Duration::from_secs(20), |app| !app.core.any_busy());
+
+    let branch = rt.state.core.branch_of(ada).unwrap();
+    assert_eq!((branch.name.as_str(), branch.base.as_str(), branch.changes.files), ("rtveli/ada", "main", 1));
+    assert_eq!(std::fs::read_to_string(repo.join("app.txt")).unwrap(), "one\n", "your checkout is untouched");
+    assert_on_screen(&rt, &["branch"]);
+}

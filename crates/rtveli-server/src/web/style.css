@@ -116,6 +116,14 @@ input, textarea, select {
 .rail-provider.info { border-color: var(--info); }
 .rail-provider.warn { border-color: var(--warn); }
 
+/* An isolated agent's branch */
+.branch { display: inline-flex; gap: 6px; align-items: center; padding: 3px 8px; border-radius: 10px; background: var(--tone); font-size: 12px; white-space: nowrap; }
+.branch code { color: var(--muted); }
+.branch .plus { color: var(--ok); }
+.branch .minus { color: var(--bad); }
+dialog label.check { display: flex; gap: 8px; align-items: center; font-weight: 600; }
+dialog label.check input { width: auto; }
+
 /* Settings */
 .settings { flex: 1; overflow-y: auto; padding-top: 24px; padding-bottom: 24px; }
 .settings h2 { font-size: 18px; margin: 0 0 16px; }

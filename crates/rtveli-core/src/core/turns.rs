@@ -286,6 +286,7 @@ impl Core {
             channel,
             others: &others,
             team_tools: live.token.is_some(),
+            branch: self.branches.get(&agent.id).map(|(branch, _)| branch),
             fresh: live.fresh,
             history: &history,
             trigger,
@@ -297,7 +298,9 @@ impl Core {
         let agent = self.agent(key.agent).cloned().ok_or(StoreError::NoSuchAgent(key.agent))?;
         let provider = self.provider_of(&agent).clone();
         ensure_folder(&agent.spec.folder)?;
-        let mut launch = Launch::for_provider(&provider, &agent.spec.folder)?.with_effort(agent.spec.effort);
+        let place = self.workplace(&agent, key.channel);
+        ensure_folder(&place)?;
+        let mut launch = Launch::for_provider(&provider, &place)?.with_effort(agent.spec.effort);
         let mut token = None;
         if let Some(team) = &mut self.team
             && provider.has_tools()
@@ -406,6 +409,7 @@ impl Core {
     /// A turn ended: fall back if it hit the plan's limit; else move its workflow run on, if it
     /// was a step, and start the next waiting turn.
     fn after_turn(&mut self, key: SessionKey) {
+        self.refresh_branch(key.agent);
         let Some(live) = self.live.get_mut(&key) else { return };
         let (limit, run, stop) = (live.limit.take(), live.run.take(), live.last_stop.take());
         if let Some(limit) = limit {

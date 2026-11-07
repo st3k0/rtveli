@@ -1,6 +1,7 @@
 //! [`Core`]: agents, channels, their sessions and history. This file holds the state, reading,
 //! and agent and channel changes; `turns` runs agent sessions; `team` serves the team tools.
 
+mod branches;
 mod models;
 mod people;
 mod providers;
@@ -46,6 +47,10 @@ pub struct Core {
     on_fallback: HashSet<AgentId>,
     /// The models each kind of provider offered in its latest session.
     models: HashMap<ProviderKind, Vec<ModelOption>>,
+    /// Where isolated agents' worktrees go.
+    worktrees: PathBuf,
+    /// Isolated agents' branches, with what each has changed as of its last turn.
+    branches: HashMap<AgentId, (rtveli_model::Branch, crate::git::DiffStat)>,
     /// Sessions asking a provider for its models ([`Core::load_models`]).
     probes: HashMap<ProviderKind, rtveli_agents::Session>,
     workflows: Vec<Workflow>,
@@ -81,16 +86,21 @@ impl Core {
             std::fs::create_dir_all(dir)
                 .map_err(|e| CoreError::Io(format!("Could not create {}: {e}", dir.display())))?;
         }
-        Core::with_store(Store::open(path)?, wake)
+        let worktrees = path.parent().map_or_else(|| PathBuf::from("worktrees"), |dir| dir.join("worktrees"));
+        Core::with_store(Store::open(path)?, wake, worktrees)
     }
 
-    /// A core on a throwaway in-memory database, for tests and previews.
+    /// A core on a throwaway in-memory database, for tests and previews. Isolated agents' worktrees
+    /// go in a folder of its own under the system's temporary folder.
     pub fn in_memory(wake: Wake) -> Result<Core, CoreError> {
-        Core::with_store(Store::open_in_memory()?, wake)
+        let worktrees = std::env::temp_dir().join(format!("rtveli-worktrees-{:x}", new_epoch()));
+        Core::with_store(Store::open_in_memory()?, wake, worktrees)
     }
 
-    fn with_store(store: Store, wake: Wake) -> Result<Core, CoreError> {
+    fn with_store(store: Store, wake: Wake, worktrees: PathBuf) -> Result<Core, CoreError> {
         let mut core = Core {
+            worktrees,
+            branches: HashMap::new(),
             agents: store.agents()?,
             store,
             channels: Vec::new(),
@@ -111,6 +121,7 @@ impl Core {
             wake: Arc::new(Mutex::new(wake)),
         };
         core.reload_channels()?;
+        core.load_branches();
         core.workflows = core.store.workflows()?;
         core.restore_runs()?;
         core.flush();
@@ -344,6 +355,7 @@ impl Core {
     fn delete_agent(&mut self, id: AgentId) -> Result<(), CoreError> {
         self.end_sessions_where(|k| k.agent == id);
         self.queue.retain(|k, _| k.agent != id);
+        self.drop_worktree(id);
         self.store.delete_agent(id)?;
         self.agents.retain(|a| a.id != id);
         self.reload_channels()?;
@@ -423,6 +435,7 @@ fn normalized_agent(spec: &AgentSpec) -> AgentSpec {
         fallback: spec.fallback.as_ref().map(normalized_provider),
         effort: spec.effort,
         look: spec.look,
+        isolated: spec.isolated,
     }
 }
 

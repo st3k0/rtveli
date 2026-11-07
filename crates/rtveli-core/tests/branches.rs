@@ -1,0 +1,148 @@
+//! Isolated agents in a real git repository, with the scripted agent writing real files.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::path::Path;
+use std::process::Command as Process;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use rtveli_agents::test_support::fake_agent;
+use rtveli_core::model::{AgentId, AgentSpec, MessageBody, Provider};
+use rtveli_core::{Command, Core, Outcome};
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Process::new("git").arg("-C").arg(dir).args(args).output().unwrap();
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// A repository with one commit: `app.txt`.
+fn repo(dir: &Path) -> std::path::PathBuf {
+    let root = dir.join("app");
+    std::fs::create_dir_all(&root).unwrap();
+    git(&root, &["init", "-q", "-b", "main"]);
+    git(&root, &["config", "user.email", "test@example.com"]);
+    git(&root, &["config", "user.name", "Test"]);
+    git(&root, &["config", "commit.gpgsign", "false"]);
+    std::fs::write(root.join("app.txt"), "one\n").unwrap();
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-q", "-m", "first"]);
+    root
+}
+
+fn agent(core: &mut Core, name: &str, folder: &Path, isolated: bool) -> AgentId {
+    let spec = AgentSpec {
+        name: name.into(),
+        provider: Provider::Custom { command: format!("\"{}\"", fake_agent().display()) },
+        folder: folder.to_path_buf(),
+        isolated,
+        ..AgentSpec::default()
+    };
+    match core.execute(Command::CreateAgent { spec }).unwrap() {
+        Outcome::AgentCreated(id) => id,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn say(core: &mut Core, agent: AgentId, text: &str) {
+    let channel = core.direct_channel(agent).unwrap();
+    core.execute(Command::Send { channel, text: text.into() }).unwrap();
+}
+
+fn settle(core: &mut Core) {
+    let start = Instant::now();
+    loop {
+        core.poll();
+        if !core.any_busy() {
+            return;
+        }
+        assert!(start.elapsed() < Duration::from_secs(20), "timed out");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn two_isolated_agents_change_one_repo_without_touching_each_other() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = repo(dir.path());
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = agent(&mut core, "Ada", &root, true);
+    let linus = agent(&mut core, "Linus", &root, true);
+
+    say(&mut core, ada, "write app.txt from Ada");
+    say(&mut core, linus, "write app.txt from Linus");
+    settle(&mut core);
+
+    // Each wrote the same file, in a worktree of its own; your checkout is untouched.
+    assert_eq!(std::fs::read_to_string(root.join("app.txt")).unwrap(), "one\n");
+    let (ada_branch, linus_branch) = (core.branch(ada).unwrap().clone(), core.branch(linus).unwrap().clone());
+    assert_eq!((ada_branch.name.as_str(), linus_branch.name.as_str()), ("rtveli/ada", "rtveli/linus"));
+    assert_eq!(ada_branch.base_branch, "main");
+    assert_eq!(std::fs::read_to_string(ada_branch.worktree.join("app.txt")).unwrap(), "from Ada\n");
+    assert_eq!(std::fs::read_to_string(linus_branch.worktree.join("app.txt")).unwrap(), "from Linus\n");
+    assert!(!ada_branch.worktree.starts_with(&root), "worktrees live outside the repository");
+
+    let changes = core.branch_changes(ada).unwrap();
+    assert_eq!((changes.files, changes.insertions, changes.deletions), (1, 1, 1));
+    let snapshot = core.snapshot();
+    let state = snapshot.agents.iter().find(|a| a.agent.id == ada).unwrap();
+    assert_eq!(state.branch.as_ref().map(|b| (b.name.as_str(), b.changes.files)), Some(("rtveli/ada", 1)));
+}
+
+#[test]
+fn an_agent_that_isnt_isolated_works_in_its_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = repo(dir.path());
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = agent(&mut core, "Ada", &root, false);
+    say(&mut core, ada, "write app.txt changed");
+    settle(&mut core);
+    assert_eq!(std::fs::read_to_string(root.join("app.txt")).unwrap(), "changed\n");
+    assert!(core.branch(ada).is_none());
+}
+
+#[test]
+fn a_branch_outlives_a_restart_and_its_worktree_goes_with_the_agent() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = repo(dir.path());
+    let db = dir.path().join("data").join("rtveli.db");
+    let tree = {
+        let mut core = Core::open(&db, Arc::new(|| {})).unwrap();
+        let ada = agent(&mut core, "Ada", &root, true);
+        say(&mut core, ada, "write notes.txt hello");
+        settle(&mut core);
+        let tree = core.branch(ada).unwrap().worktree.clone();
+        assert!(tree.starts_with(dir.path().join("data").join("worktrees")), "worktrees go in the data folder");
+        tree
+    };
+    let mut core = Core::open(&db, Arc::new(|| {})).unwrap();
+    let ada = core.agents()[0].id;
+    assert_eq!(core.branch_changes(ada).map(|c| c.files), Some(1), "read back from the last run");
+
+    core.execute(Command::DeleteAgent { agent: ada }).unwrap();
+    assert!(!tree.exists(), "the worktree goes");
+    assert_eq!(
+        git(&root, &["branch", "--list", "rtveli/ada"]).trim_start_matches("* ").trim(),
+        "rtveli/ada",
+        "the branch stays"
+    );
+}
+
+#[test]
+fn a_repository_without_commits_lets_the_agent_work_in_its_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("empty");
+    std::fs::create_dir_all(&root).unwrap();
+    git(&root, &["init", "-q"]);
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = agent(&mut core, "Ada", &root, true);
+    say(&mut core, ada, "write notes.txt hello");
+    settle(&mut core);
+    assert_eq!(std::fs::read_to_string(root.join("notes.txt")).unwrap(), "hello\n");
+    let channel = core.direct_channel(ada).unwrap();
+    let said = core.messages(channel).iter().any(|m| {
+        matches!(&m.body, MessageBody::Notice { text } if text.contains("not on a branch of its own") && text.contains("no commits"))
+    });
+    assert!(said, "the channel says why");
+}

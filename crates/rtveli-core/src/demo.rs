@@ -28,6 +28,7 @@ pub fn seed(core: &mut Core, program: &Path, folder: &Path) -> Result<(), CoreEr
             fallback: None,
             effort: None,
             look: Some(look),
+            isolated: false,
         };
         match core.execute(Command::CreateAgent { spec })? {
             Outcome::AgentCreated(id) => Ok(id),

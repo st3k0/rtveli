@@ -8,7 +8,7 @@ use rtveli_core::Place;
 use rtveli_core::model::{ProviderKind, Shape, Swatch};
 use rune::{El, FileDialogOptions, ScrollSpec, col, icon, row, spacer, text};
 use rune_kit::glyphs::{CARET_RIGHT, CHEVRON_DOWN};
-use rune_kit::{Button, ButtonVariant, Kit, TextArea, TextInput};
+use rune_kit::{Button, ButtonVariant, Checkbox, Kit, TextArea, TextInput};
 
 use super::{avatar, form, header_bar, logos, model_picker, separator, tone};
 use crate::app::{App, TEMPLATES, Which};
@@ -252,7 +252,8 @@ fn more(app: &App, k: &Kit) -> El {
     } else {
         "no fallback".to_string()
     };
-    let summary = format!("Works in {} · {fallback}", super::tidy_path(Path::new(editor.folder.text.trim())));
+    let isolated = if editor.isolated { " on its own branch" } else { "" };
+    let summary = format!("Works in {}{isolated} · {fallback}", super::tidy_path(Path::new(editor.folder.text.trim())));
     let toggle = row()
         .key("agent-more")
         .role("button")
@@ -275,6 +276,18 @@ fn more(app: &App, k: &Kit) -> El {
                 folder_picker(app, k),
                 k,
             ))
+            .child(
+                Checkbox::new(editor.isolated)
+                    .label("Work on a branch of its own")
+                    .description(
+                        "When the folder is in a git repository, the agent works on its own branch (rtveli/name), \
+                         in a copy of its own. Agents in one repository never touch each other's files or yours, \
+                         and you merge each one's work when it's ready.",
+                    )
+                    .on_toggle(App::toggle_isolated)
+                    .build(k)
+                    .key("agent-isolated"),
+            )
             .child(model_button(app, Which::Fallback, k))
             .child(
                 text("If the main provider's plan runs out, the agent carries on here, where it stopped.")

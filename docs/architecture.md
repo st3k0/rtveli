@@ -234,6 +234,27 @@ client of it like the window.
 - **Its tests** run against `demo_server()`: a member works with the team, the owner manages, bad
   links and revoked tokens are refused; the app's tests connect the window, work, and disconnect.
 
+## Agents on branches of their own
+
+An agent whose folder is in a git repository can be *isolated* (`AgentSpec.isolated`, on by default
+for new agents): it works on a branch of its own, in a worktree of its own, so agents in one
+repository never touch each other's files or the user's checkout.
+
+- **Where.** The first time an isolated agent starts a session, the core (`core/branches.rs`) makes
+  the branch `rtveli/<agent>` from the repository's current branch, in a worktree under the data
+  folder (`<data>/worktrees/<repo>-<hash>/<agent>`), outside the repository so it never shows in
+  `git status`. The session's working folder is the worktree (or the matching folder inside it,
+  when the agent's folder is inside the repository). The branch is stored (`branches`) and reused
+  across restarts.
+- **The agent knows.** Its first prompt names its branch and the one it forked from, and asks it
+  not to switch branches.
+- **What changed.** After each turn the core counts what the branch changed since it forked
+  (committed, uncommitted and new files: `git::changes_since`), for the snapshot and the header.
+- **Git, as is.** `git.rs` runs the user's own `git`, so config, hooks and credentials behave as
+  they do in a terminal. A repository without commits can't be branched from: the agent works in
+  its folder, and the channel says why.
+- **Deleting an agent** removes its worktree; its branch stays in the repository.
+
 ## Storage
 
 One SQLite file, WAL mode, foreign keys on. Migrations are SQL strings applied in order and tracked in
@@ -248,6 +269,7 @@ One SQLite file, WAL mode, foreign keys on. Migrations are SQL strings applied i
 | `workflows` | name, channel (deleted with it), definition (JSON: schedule, steps, paused), last fired |
 | `workflow_runs` | workflow, trigger (schedule or by hand), status, step, start and end |
 | `people` | name (unique, case-insensitive), role (owner or member), the token's SHA-256 |
+| `branches` | an isolated agent's branch: repository, name, base branch and commit, worktree (deleted with the agent) |
 
 Messages keep their author's name, so what a deleted agent said in a group channel still reads well.
 

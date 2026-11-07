@@ -89,6 +89,11 @@ pub trait Workspace {
         false
     }
 
+    /// The branch of its own an isolated agent works on, and what it has changed.
+    fn branch_of(&self, _agent: AgentId) -> Option<BranchState> {
+        None
+    }
+
     /// The workflow's run that is under way or waiting for approval, if any.
     fn active_run(&self, workflow: WorkflowId) -> Option<&Run>;
     /// The workflow's latest run, active or over.
@@ -223,6 +228,14 @@ impl Workspace for Core {
     fn loading_models(&self, kind: ProviderKind) -> bool {
         Core::loading_models(self, kind)
     }
+    fn branch_of(&self, agent: AgentId) -> Option<BranchState> {
+        let branch = Core::branch(self, agent)?;
+        Some(BranchState {
+            name: branch.name.clone(),
+            base: branch.base_branch.clone(),
+            changes: Core::branch_changes(self, agent).unwrap_or_default(),
+        })
+    }
     fn active_run(&self, workflow: WorkflowId) -> Option<&Run> {
         Core::active_run(self, workflow)
     }
@@ -286,6 +299,19 @@ pub struct AgentState {
     pub direct_channel: Option<ChannelId>,
     /// Its avatar: the one chosen, or the one its id gives, so clients needn't work it out.
     pub face: rtveli_model::Look,
+    /// Its branch, when it works on one of its own.
+    pub branch: Option<BranchState>,
+}
+
+/// An isolated agent's branch, as clients show it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BranchState {
+    /// `rtveli/ada`
+    pub name: String,
+    /// The branch it forked from.
+    pub base: String,
+    /// What it has changed since, as of its last turn.
+    pub changes: crate::git::DiffStat,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -410,6 +436,7 @@ impl Core {
                 status: Core::agent_status(self, agent.id),
                 direct_channel: Workspace::direct_channel(self, agent.id),
                 face: agent.look(),
+                branch: Workspace::branch_of(self, agent.id),
                 agent: agent.clone(),
             })
             .collect();

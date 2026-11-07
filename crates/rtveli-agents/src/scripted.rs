@@ -4,7 +4,7 @@
 //!
 //! Two personas:
 //! - [`Persona::Echo`] for tests: it echoes the prompt, and keywords trigger behaviours
-//!   ("permission", "edit", `mcp <tool> <json>` lines, `[slow]`).
+//!   ("permission", "edit", `write <file> <text>` and `mcp <tool> <json>` lines, `[slow]`).
 //! - [`Persona::Demo`] for trying Rtveli without spending a plan: it answers like a teammate
 //!   (fixes a bug, reviews, writes a report, asks before deploying, hands work on).
 
@@ -156,6 +156,18 @@ fn echo_turn<W: Write>(
         agent.update(json!({ "sessionUpdate": "tool_call", "toolCallId": "e1", "title": "Edit notes.txt",
             "kind": "edit", "status": "completed",
             "content": [{ "type": "diff", "path": path, "oldText": "one\ntwo\n", "newText": "one\n2\nthree\n" }] }))?;
+    }
+    // `write <file> <text>`: really write the file, where the agent works, and report it.
+    for (i, line) in text.lines().filter_map(|l| l.strip_prefix("write ")).enumerate() {
+        let (file, content) = line.split_once(' ').unwrap_or((line, ""));
+        let path = cwd.join(file);
+        std::fs::write(&path, format!("{content}\n"))?;
+        let path = path.to_string_lossy().into_owned();
+        agent.update(
+            json!({ "sessionUpdate": "tool_call", "toolCallId": format!("w{i}"), "title": format!("Edit {file}"),
+            "kind": "edit", "status": "completed",
+            "content": [{ "type": "diff", "path": path, "oldText": null, "newText": format!("{content}\n") }] }),
+        )?;
     }
     let mut stop = "end_turn";
     if text.contains("permission") {

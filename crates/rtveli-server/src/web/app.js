@@ -409,12 +409,20 @@ function agentRow(a) {
 }
 
 // An agent in the Agents list: what it runs on and how hard it thinks.
+// An isolated agent's branch and what it changed: "rtveli/ada  +12 −3".
+function branchPill(branch) {
+  const c = branch.changes;
+  return el("span", { class: "branch", title: `${c.files} files changed since it forked from ${branch.base}` },
+    el("code", {}, branch.name),
+    c.files ? [el("span", { class: "plus" }, `+${c.insertions}`), el("span", { class: "minus" }, `−${c.deletions}`)] : null);
+}
+
 function rosterRow(a) {
   const kind = a.provider?.kind;
   const model = a.provider?.model || "Default model";
   const effort = a.effort && ["claude_code", "codex", "gemini"].includes(kind) ? ` · ${a.effort[0].toUpperCase()}${a.effort.slice(1)}` : "";
   return rowButton(!state.settings && state.channel === a.direct_channel, () => openChannel(a.direct_channel), agentFace(a.id, 36, a.status), a.name, providerTag(kind),
-    null, [kind ? logo(kind, 12) : null, ` ${model}${effort}`], busy(a.status) ? "info" : null);
+    null, [kind ? logo(kind, 12) : null, ` ${model}${effort}`, a.branch ? [" · ", el("code", {}, a.branch.name)] : null], busy(a.status) ? "info" : null);
 }
 
 function workflowRow(w) {
@@ -475,6 +483,7 @@ function renderChannel(data, view) {
   $("head-face").replaceChildren(direct && agent ? agentFace(agent.id, 30, agent.status) : el("span", { class: "tile" }, "#"));
   $("title").textContent = channel.name;
   $("subtitle").textContent = direct ? [agent?.runs_on, agent?.folder].filter(Boolean).join(" · ") : (channel.topic || "No topic");
+  $("head-branch").replaceChildren(...(direct && agent?.branch ? [branchPill(agent.branch)] : []));
   const shown = channel.members.slice(0, 4);
   $("members").replaceChildren(...(direct ? [] : [el("span", { class: "stack", title: channel.members.map(agentName).join(", ") },
     shown.map((id) => agentFace(id, 24, channel.sessions.find((s) => s.agent === id)?.status)),
@@ -834,6 +843,7 @@ $("new-agent").addEventListener("click", () => {
   redraw();
   const command = el("input", { id: "agent-command", placeholder: "my-agent --acp" });
   const folder = el("input", { id: "agent-folder", placeholder: `${state.data.agents_folder}/ada` });
+  const isolated = el("input", { id: "agent-isolated", type: "checkbox", checked: true });
   // Until someone types a folder, it follows the name, like the desktop app's form.
   let folderTyped = false;
   folder.addEventListener("input", () => { folderTyped = true; });
@@ -849,13 +859,15 @@ $("new-agent").addEventListener("click", () => {
     ...field("Effort", effort, "How hard it thinks, for Claude Code, Codex and Gemini."),
     ...field("Command", command, "For a custom ACP program only."),
     ...field("Folder", folder, "A full path on the server, where it works."),
+    el("label", { class: "check" }, isolated, " Work on a branch of its own"),
+    el("p", { class: "help" }, "When the folder is in a git repository, the agent works on its own branch, in a copy of its own, so agents never touch each other's files. You merge its work when it's ready."),
   ], "Create", async () => {
     const k = kind.value;
     const provider = k === "custom" ? { kind: k, command: command.value }
       : k === "ollama" ? { kind: k, model: model.value }
       : model.value.trim() ? { kind: k, model: model.value.trim() } : { kind: k };
     const chosen = ["claude_code", "codex", "gemini"].includes(k) && effort.value !== "default" ? effort.value : null;
-    const spec = { name: name.value, instructions: instructions.value, provider, folder: folder.value, fallback: null, effort: chosen, look: { ...look } };
+    const spec = { name: name.value, instructions: instructions.value, provider, folder: folder.value, fallback: null, effort: chosen, look: { ...look }, isolated: isolated.checked };
     const answer = await api("/api/command", { method: "POST", body: JSON.stringify({ command: "create_agent", spec }) });
     refresh();
     return Boolean(answer.ok);

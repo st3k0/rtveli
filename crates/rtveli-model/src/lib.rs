@@ -13,7 +13,7 @@ mod person;
 mod time;
 mod workflow;
 
-pub use agent::{Agent, AgentId, AgentSpec, ModelOption, Provider, ProviderKind, SpecError};
+pub use agent::{Agent, AgentId, AgentSpec, Branch, ModelOption, Provider, ProviderKind, SpecError};
 pub use channel::{Channel, ChannelError, ChannelId, ChannelKind, ChannelSpec};
 pub use look::{Effort, Look, Shape, Swatch};
 pub use mention::{MENTION_ALL, mentions};
