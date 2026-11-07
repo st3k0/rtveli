@@ -149,7 +149,7 @@ fn mine(message: &Message, k: &Kit) -> El {
 /// An agent's (or someone else's) entries under their avatar and name.
 fn turn(app: &App, channel: &Channel, author: &Author, at: Timestamp, items: &[Item<'_>], k: &Kit) -> El {
     let (face, name) = match author {
-        Author::Agent(agent) => (avatar::agent(agent.id, &agent.name, 32.0, k), agent.name.clone()),
+        Author::Agent(agent) => (avatar::agent(app, agent.id, 32.0), agent.name.clone()),
         Author::Person(person) => (avatar::person(person.id, &person.name, 32.0, k), person.name.clone()),
         // On a server, the server's own computer: nobody you know.
         Author::User => (avatar::you(32.0, k), "Someone at the server".to_string()),
@@ -324,13 +324,13 @@ fn event(app: &App, message: &Message, k: &Kit) -> El {
                 row()
                     .gap(6.0)
                     .center_y()
-                    .children(message.author.agent().map(|a| avatar::agent(a, &by, 16.0, k)))
+                    .children(message.author.agent().map(|a| avatar::agent(app, a, 16.0)))
                     .child(
                         text(format!("{by} handed a task to {}", to.name))
                             .font(k.ty.small_medium)
                             .color(k.c.text_muted),
                     )
-                    .child(avatar::agent(to.id, &to.name, 16.0, k))
+                    .child(avatar::agent(app, to.id, 16.0))
                     .child(text(time::clock(message.at)).font(k.ty.text_xsmall).color(k.c.text_faint)),
             ))
             .child(quote(Markdown::new(task.clone()).selectable(true).build(k), k)),
@@ -344,7 +344,7 @@ fn event(app: &App, message: &Message, k: &Kit) -> El {
                     .center_y()
                     .child(rune::icon(&SPARKLE, 12.0).color(k.c.text_muted))
                     .child(text(format!("{workflow} asked {}", to.name)).font(k.ty.small_medium).color(k.c.text_muted))
-                    .child(avatar::agent(to.id, &to.name, 16.0, k)),
+                    .child(avatar::agent(app, to.id, 16.0)),
             ))
             .child(quote(Markdown::new(step.clone()).selectable(true).build(k), k)),
         MessageBody::Approval { workflow, run, text: question, approved } => {

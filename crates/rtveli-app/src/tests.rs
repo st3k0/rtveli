@@ -5,11 +5,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use rtveli_agents::test_support::{fake_agent, rtveli_mcp};
-use rtveli_core::model::{AgentId, AgentSpec, ChannelKind, ChannelSpec, MessageBody, Provider};
+use rtveli_core::model::{
+    AgentId, AgentSpec, ChannelKind, ChannelSpec, Effort, Look, MessageBody, Provider, ProviderKind, Shape, Swatch,
+};
 use rtveli_core::{Command, Core, Outcome};
 use rune::{Env, Runtime, TextEdit};
-
-use rtveli_core::model::ProviderKind;
 
 use crate::app::{App, Pane, Places};
 use crate::{poll, scenes, ui};
@@ -71,7 +71,14 @@ fn every_scene_lays_out_its_parts() {
         &["permission-1", "perm-1-allow", "perm-1-always", "perm-1-reject", "stop", "stop-all"],
     );
     assert_on_screen(&preview(scenes::team), &["channel-3", "members", "edit-channel", "steps-toggle-2", "diff-2-0"]);
-    assert_on_screen(&preview(scenes::agent_editor), &["agent-name", "agent-provider", "agent-folder", "agent-delete"]);
+    assert_on_screen(
+        &preview(scenes::agent_editor),
+        &["agent-avatar", "agent-colors", "agent-shapes", "agent-name", "agent-model-button", "agent-delete"],
+    );
+    assert_on_screen(
+        &preview(scenes::model_picker),
+        &["model-picker", "provider-0", "model-search", "model-default", "model-1", "agent-effort"],
+    );
     assert_on_screen(
         &preview(scenes::channel_editor),
         &["channel-name", "channel-topic", "member-1", "member-2", "channel-delete"],
@@ -165,6 +172,7 @@ fn the_agent_form_creates_an_agent_and_opens_its_direct_channel() {
 #[test]
 fn choose_opens_a_folder_picker() {
     let mut rt = preview(scenes::welcome);
+    press(&mut rt, "agent-more");
     press(&mut rt, "agent-choose-folder");
     let asked = rt.file_dialog().map(|(kind, options)| (kind, options.title.clone()));
     assert_eq!(asked, Some((rune::FileDialogKind::Folder, "Choose the agent's folder".to_string())));
@@ -173,11 +181,18 @@ fn choose_opens_a_folder_picker() {
 #[test]
 fn an_ollama_agent_needs_a_model() {
     let mut rt = preview(scenes::welcome);
+    set(&mut rt, |app| app.agent_editor.name = TextEdit::new("Llama"));
+    press(&mut rt, "agent-model-button");
+    press(&mut rt, "provider-3");
+    press(&mut rt, "model-search");
     set(&mut rt, |app| {
-        app.agent_editor.name = TextEdit::new("Llama");
-        app.agent_editor.provider.kind = ProviderKind::Ollama;
+        if let Some(picker) = &mut app.agent_editor.picker {
+            picker.search = TextEdit::new("gemma4:e4b");
+        }
     });
-    assert_on_screen(&rt, &["agent-model"]);
+    press(&mut rt, "model-use");
+    assert!(rt.state.agent_editor.picker.is_none(), "choosing closes the picker");
+    set(&mut rt, |app| app.agent_editor.provider.model = TextEdit::new(""));
     press(&mut rt, "agent-save");
     assert_eq!(rt.state.agent_editor.error.as_deref(), Some("Enter the model to use, such as llama3.2."));
     set(&mut rt, |app| app.agent_editor.provider.model = TextEdit::new("gemma4:e4b"));
@@ -186,9 +201,46 @@ fn an_ollama_agent_needs_a_model() {
 }
 
 #[test]
+fn the_picker_chooses_a_model_and_an_effort() {
+    let mut rt = preview(scenes::model_picker);
+    press(&mut rt, "model-0");
+    assert!(rt.state.agent_editor.picker.is_none());
+    assert_eq!(rt.state.agent_editor.provider.model.text, "opus");
+    press(&mut rt, "agent-save");
+    let ada = rt.state.core.agent(AgentId(1)).map(|a| a.spec.clone()).unwrap_or_else(|| panic!("no Ada"));
+    assert_eq!(ada.provider, Provider::ClaudeCode { model: Some("opus".into()) });
+    assert_eq!(ada.effort, Some(Effort::High));
+    // Back to the default model; pressing outside the picker closes it.
+    press(&mut rt, "edit-agent");
+    press(&mut rt, "agent-model-button");
+    press(&mut rt, "model-default");
+    assert_eq!(rt.state.agent_editor.provider.model.text, "");
+    press(&mut rt, "agent-model-button");
+    press(&mut rt, "picker-scrim");
+    assert!(rt.state.agent_editor.picker.is_none());
+}
+
+#[test]
+fn an_agent_gets_the_look_chosen_or_suggested() {
+    let mut rt = preview(scenes::welcome);
+    press(&mut rt, "template-1");
+    assert_eq!(rt.state.agent_editor.name.text, "Reviewer");
+    assert!(rt.state.agent_editor.folder.text.ends_with("Reviewer"));
+    press(&mut rt, "template-2");
+    assert_eq!(rt.state.agent_editor.name.text, "Writer", "a suggestion's name gives way to the next");
+    press(&mut rt, "color-3");
+    press(&mut rt, "shape-6");
+    set(&mut rt, |app| app.set_folder(std::env::temp_dir().join("rtveli-ui-look").join("Writer")));
+    press(&mut rt, "agent-save");
+    let look = rt.state.core.agents()[0].spec.look;
+    assert_eq!(look, Some(Look { shape: Shape::Gem, color: Swatch::Amber }));
+}
+
+#[test]
 fn the_form_sets_a_model_and_a_fallback() {
     let mut rt = preview(scenes::agent_editor);
-    assert_on_screen(&rt, &["agent-model", "fallback-model"]);
+    press(&mut rt, "agent-more");
+    assert_on_screen(&rt, &["agent-model-button", "agent-fallback-button", "agent-folder"]);
     set(&mut rt, |app| app.agent_editor.provider.model = TextEdit::new("haiku"));
     press(&mut rt, "agent-save");
     let ada = rt.state.core.agent(AgentId(1)).map(|a| a.spec.clone()).unwrap_or_else(|| panic!("no Ada"));

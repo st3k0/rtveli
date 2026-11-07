@@ -1,20 +1,20 @@
-//! The agent form: create, edit or delete an agent.
+//! The agent page: the agent as it will look (shape and colour), its name, what it helps with,
+//! its model and effort (in a picker), and, under More options, its folder and fallback. A new
+//! agent's page offers suggestions to start from.
 
 use std::path::{Path, PathBuf};
 
 use rtveli_core::Place;
-use rtveli_core::model::ProviderKind;
-use rune::{El, FileDialogOptions, col, row};
-use rune_kit::{Button, ButtonVariant, Kit, SegmentedControl, TextArea, TextInput};
+use rtveli_core::model::{ProviderKind, Shape, Swatch};
+use rune::{El, FileDialogOptions, ScrollSpec, col, icon, row, spacer, text};
+use rune_kit::glyphs::{CARET_RIGHT, CHEVRON_DOWN};
+use rune_kit::{Button, ButtonVariant, Kit, TextArea, TextInput};
 
-use super::form::{self, Delete};
-use crate::app::{App, ProviderFields, Which, hint, short_label};
+use super::{avatar, form, header_bar, logos, model_picker, separator, tone};
+use crate::app::{App, TEMPLATES, Which};
 
-/// The providers an agent can fall back to: the ones that need no more than a model.
-const FALLBACKS: [ProviderKind; 4] =
-    [ProviderKind::ClaudeCode, ProviderKind::Codex, ProviderKind::Gemini, ProviderKind::Ollama];
-/// How many of a provider's models are offered as suggestions.
-const SUGGESTED_MODELS: usize = 8;
+/// The form's width.
+const WIDTH: f32 = 520.0;
 
 pub fn view(app: &App, k: &Kit) -> El {
     let editor = &app.agent_editor;
@@ -24,192 +24,272 @@ pub fn view(app: &App, k: &Kit) -> El {
         None if app.core.agents().is_empty() => "Create your first agent".to_string(),
         None => "New agent".to_string(),
     };
+    let mut header = header_bar("agent-editor-header")
+        .child(avatar::look(editor.look, 22.0))
+        .child(text(title).font(k.ty.ui_medium).color(k.c.text_base))
+        .child(spacer());
+    if !app.core.agents().is_empty() {
+        header = header.child(
+            Button::new("Cancel")
+                .variant(ButtonVariant::GhostMuted)
+                .on_press(App::close_editor)
+                .build(k)
+                .key("agent-cancel"),
+        );
+    }
 
+    let mut form = col()
+        .key("agent-form")
+        .w_full()
+        .max_w(WIDTH)
+        .gap(18.0)
+        .items_center()
+        .child(avatar::look(editor.look, 88.0).key("agent-avatar").mb(4.0))
+        .child(colors(app, k))
+        .child(shapes(app, k))
+        .child(fields(app, k));
+    if let Some(error) = &editor.error {
+        form = form.child(form::error("agent-error", error, k));
+    }
+    form = form.child(actions(app, editing.map(|a| a.name()), k));
+
+    let mut body = col().w_full().padding(28.0).gap(40.0).items_center().child(form);
+    if editing.is_none() {
+        body = body.child(suggestions(k));
+    }
+    col()
+        .key("agent-editor")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .child(header)
+        .child(separator(k))
+        .child(body.scroll(ScrollSpec { stick_bottom: false }).grow(1.0).min_h(0.0))
+}
+
+/// The agent's colour: a bright row and a deep one.
+fn colors(app: &App, k: &Kit) -> El {
+    let chosen = app.agent_editor.look.color;
+    let mut rows = col().key("agent-colors").gap(10.0).items_center();
+    for line in Swatch::ALL.chunks(9) {
+        let mut out = row().gap(10.0);
+        for &swatch in line {
+            let i = Swatch::ALL.iter().position(|&s| s == swatch).unwrap_or(0);
+            let dot = rune::el().size(22.0, 22.0).radius(11.0).fill(avatar::swatch_color(swatch));
+            let ring = row()
+                .key(format!("color-{i}"))
+                .role("button")
+                .label(swatch.label())
+                .focusable(true)
+                .size(30.0, 30.0)
+                .radius(15.0)
+                .center()
+                .border(2.0, if swatch == chosen { k.c.border_focus } else { rune::Color::TRANSPARENT })
+                .child(dot)
+                .on_press(move |s: &mut App| s.set_color(swatch));
+            out = out.child(ring);
+        }
+        rows = rows.child(out);
+    }
+    rows
+}
+
+/// The agent's shape, each drawn in the chosen colour.
+fn shapes(app: &App, k: &Kit) -> El {
+    let look = app.agent_editor.look;
+    let mut out = row().key("agent-shapes").gap(4.0).flex_wrap().justify_center();
+    for (i, &shape) in Shape::ALL.iter().enumerate() {
+        let chosen = shape == look.shape;
+        let tile = row()
+            .key(format!("shape-{i}"))
+            .role("button")
+            .label(shape.label())
+            .focusable(true)
+            .size(38.0, 38.0)
+            .radius(11.0)
+            .center()
+            .border(2.0, if chosen { k.c.border_focus } else { rune::Color::TRANSPARENT })
+            .child(avatar::look(rtveli_core::model::Look { shape, color: look.color }, 26.0))
+            .on_press(move |s: &mut App| s.set_shape(shape));
+        out = out.child(if chosen { tile.fill(tone(k, 0.06)) } else { k.interactive(tile) });
+    }
+    out
+}
+
+fn fields(app: &App, k: &Kit) -> El {
+    let editor = &app.agent_editor;
     let name = TextInput::new(&editor.name)
         .placeholder("Ada")
-        .label("Name")
         .width(None)
         .on_edit(|s: &mut App| &mut s.agent_editor.name)
         .on_change(|s: &mut App, _| s.agent_editor.name_changed())
         .build(k)
         .key("agent-name");
     let instructions = TextArea::new(&editor.instructions)
-        .placeholder(
-            "What this agent does and how. For example: You fix failing tests. Explain the cause before changing code.",
-        )
-        .label("Instructions")
+        .placeholder("Fix failing tests, review changes, keep the docs current… The first line is its role.")
         .width(None)
-        .rows(5)
+        .rows(3)
         .on_edit(|s: &mut App| &mut s.agent_editor.instructions)
         .build(k)
         .key("agent-instructions");
-
-    let mut fields = vec![
-        form::field("Name", "A short handle, like a username. Mention it with @ in channels.", name, k),
-        form::field(
-            "Instructions",
-            "Sent at the start of every session. The first line is the agent's role.",
-            instructions,
-            k,
-        ),
-    ];
-    fields.extend(provider_fields(app, Which::Main, k));
-    fields.extend(fallback_fields(app, k));
-    fields.push(form::field(
-        "Folder",
-        "The agent reads and changes files here. Created if missing.",
-        folder_picker(app, k),
-        k,
-    ));
-    if let Some(error) = &editor.error {
-        fields.push(form::error("agent-error", error, k));
-    }
-    let delete = editing.map(|agent| Delete {
-        question: format!("Delete {} and its direct messages?", agent.name()),
-        label: "Delete agent",
-        confirming: editor.confirm_delete,
-        press: App::delete_agent,
-    });
-    let save = if editing.is_some() { "Save" } else { "Create agent" };
-    fields.push(form::actions("agent", save, App::save_agent, !app.core.agents().is_empty(), delete, k));
-    form::page("agent-editor", &title, fields, k)
+    let mut out = col()
+        .w_full()
+        .gap(16.0)
+        .child(labelled("Name", "A short handle; mention it with @ in channels.", name, k))
+        .child(labelled("What should this agent help with?", "", instructions, k))
+        .child(model_button(app, Which::Main, k));
+    out = out.children(provider_extras(app, Which::Main, k));
+    out.child(more(app, k))
 }
 
-fn fields_of(app: &App, which: Which) -> &ProviderFields {
-    match which {
-        Which::Main => &app.agent_editor.provider,
-        Which::Fallback => &app.agent_editor.fallback,
-    }
-}
-
-/// The provider picker and the fields its kind needs.
-fn provider_fields(app: &App, which: Which, k: &Kit) -> Vec<El> {
-    let fields = fields_of(app, which);
-    let mut out = Vec::new();
-    if which == Which::Main {
-        let labels: Vec<&str> = ProviderKind::ALL.iter().map(|&kind| short_label(kind)).collect();
-        let chosen = ProviderKind::ALL.iter().position(|&kind| kind == fields.kind);
-        let picker = SegmentedControl::new(&labels, chosen)
-            .label("Provider")
-            .fit()
-            .on_pick(|s: &mut App, i: usize, _| {
-                if let Some(&kind) = ProviderKind::ALL.get(i) {
-                    s.agent_editor.provider.kind = kind;
-                }
-            })
-            .build(k)
-            .key("agent-provider");
-        out.push(form::field("Provider", hint(fields.kind), picker, k));
-    }
-    let prefix = match which {
-        Which::Main => "agent",
-        Which::Fallback => "fallback",
-    };
-    let input = |key: &str,
-                 label: &str,
-                 placeholder: &str,
-                 edit: fn(&mut ProviderFields) -> &mut rune::TextEdit,
-                 value: &rune::TextEdit| {
-        TextInput::new(value)
-            .placeholder(placeholder.to_string())
-            .label(label.to_string())
-            .width(None)
-            .on_edit(move |s: &mut App| edit(s.provider_fields(which)))
-            .build(k)
-            .key(format!("{prefix}-{key}"))
-    };
-    match fields.kind {
-        ProviderKind::Custom => {
-            let command = input("command", "Command", "my-agent --acp", |f| &mut f.command, &fields.command);
-            out.push(form::field(
-                "Command",
-                "The program and its arguments, as you would type them in a terminal.",
-                command,
-                k,
-            ));
-        }
-        kind => {
-            let (placeholder, help) = match kind {
-                ProviderKind::Ollama => ("llama3.2", "A model you have pulled, as `ollama list` shows it."),
-                ProviderKind::OpenAi => ("gpt-4.1-mini", "The model's id, as the API names it."),
-                _ => ("The provider's default", "Leave empty for the provider's default."),
-            };
-            let model = input("model", "Model", placeholder, |f| &mut f.model, &fields.model);
-            let mut column = col().w_full().gap(8.0).child(model);
-            if let Some(suggestions) = suggestions(app, which, kind, prefix, k) {
-                column = column.child(suggestions);
-            }
-            out.push(form::field("Model", help, column, k));
-        }
-    }
-    if fields.kind == ProviderKind::OpenAi {
-        let url = input("base-url", "API address", "https://api.openai.com/v1", |f| &mut f.base_url, &fields.base_url);
-        out.push(form::field("API address", "Where the API lives, up to /v1.", url, k));
-        let key =
-            input("api-key-env", "API key variable", "OPENAI_API_KEY", |f| &mut f.api_key_env, &fields.api_key_env);
-        out.push(form::field(
-            "API key variable",
-            "The environment variable that holds your key. Rtveli reads it there and never stores the key.",
-            key,
-            k,
-        ));
+fn labelled(label: &str, help: &str, control: El, k: &Kit) -> El {
+    let mut out = col()
+        .w_full()
+        .gap(6.0)
+        .child(text(label.to_string()).font(k.ty.small_medium).color(k.c.text_muted))
+        .child(control);
+    if !help.is_empty() {
+        out = out.child(text(help.to_string()).font(k.ty.small).color(k.c.text_faint).wrap().w_full());
     }
     out
 }
 
-/// The models the provider offered in its last session, as buttons that fill in the field.
-fn suggestions(app: &App, which: Which, kind: ProviderKind, prefix: &str, k: &Kit) -> Option<El> {
-    let models = app.core.models(kind);
-    if models.is_empty() {
-        return None;
+/// The row that shows the provider, model and effort, and opens the picker.
+fn model_button(app: &App, which: Which, k: &Kit) -> El {
+    let editor = &app.agent_editor;
+    let fields = editor.fields(which);
+    let (label, key) = match which {
+        Which::Main => ("Model", "agent-model-button"),
+        Which::Fallback => ("Fallback", "agent-fallback-button"),
+    };
+    let mut value = row().gap(8.0).center_y().shrink();
+    if which == Which::Fallback && !editor.has_fallback {
+        value = value.child(text("None").font(k.ty.ui).color(k.c.text_muted));
+    } else {
+        let models = app.core.models(fields.kind);
+        value = value
+            .child(logos::logo(fields.kind, 16.0, k))
+            .child(text(fields.model_label(models)).font(k.ty.ui_medium).color(k.c.text_base).truncate().shrink());
+        if which == Which::Main
+            && fields.kind.has_effort()
+            && let Some(effort) = editor.effort
+        {
+            value = value.child(text(format!("· {}", effort.label())).font(k.ty.ui).color(k.c.text_muted));
+        }
     }
-    let mut buttons = row().key(format!("{prefix}-models")).w_full().gap(6.0).wrap();
-    for (i, model) in models.iter().take(SUGGESTED_MODELS).enumerate() {
-        let id = model.id.clone();
-        buttons = buttons.child(
-            Button::new(model.name.clone())
-                .variant(ButtonVariant::GhostMuted)
-                .on_press(move |s: &mut App| s.provider_fields(which).model = rune::TextEdit::new(id.as_str()))
-                .build(k)
-                .key(format!("{prefix}-model-{i}")),
-        );
-    }
-    Some(buttons)
+    let open = editor.picker.as_ref().is_some_and(|p| p.which == which);
+    let button = row()
+        .key(key)
+        .role("button")
+        .label(format!("{label}: choose"))
+        .focusable(true)
+        .w_full()
+        .h(48.0)
+        .px(14.0)
+        .gap(8.0)
+        .center_y()
+        .radius(12.0)
+        .fill(tone(k, 0.025))
+        .border(1.0, if open { k.c.border_focus } else { k.c.border_weak })
+        .child(text(label).font(k.ty.ui).color(k.c.text_muted))
+        .child(spacer())
+        .child(value)
+        .child(icon(&CHEVRON_DOWN, 12.0).color(k.c.text_muted))
+        .on_press(move |s: &mut App| s.open_picker(which));
+    k.interactive(button)
 }
 
-/// Where the agent carries on when its provider's plan hits a limit.
-fn fallback_fields(app: &App, k: &Kit) -> Vec<El> {
+/// What a provider needs beyond a model: a command, or an API's address and key.
+fn provider_extras(app: &App, which: Which, k: &Kit) -> Vec<El> {
     let editor = &app.agent_editor;
-    let mut labels = vec!["None"];
-    labels.extend(FALLBACKS.iter().map(|&kind| short_label(kind)));
-    let chosen = if editor.has_fallback {
-        FALLBACKS.iter().position(|&k| k == editor.fallback.kind).map(|i| i + 1)
-    } else {
-        Some(0)
+    if which == Which::Fallback && !editor.has_fallback {
+        return Vec::new();
+    }
+    let fields = editor.fields(which);
+    let prefix = match which {
+        Which::Main => "agent",
+        Which::Fallback => "fallback",
     };
-    let picker = SegmentedControl::new(&labels, chosen)
-        .label("Fallback")
-        .fit()
-        .on_pick(|s: &mut App, i: usize, _| match i.checked_sub(1).and_then(|i| FALLBACKS.get(i)) {
-            Some(&kind) => {
-                s.agent_editor.has_fallback = true;
-                s.agent_editor.fallback.kind = kind;
-            }
-            None => s.agent_editor.has_fallback = false,
-        })
-        .build(k)
-        .key("agent-fallback");
-    let help = "If the provider's plan hits its limit, the agent carries on here, where it stopped.";
-    let mut out = vec![form::field("Fallback", help, picker, k)];
-    if editor.has_fallback {
-        out.extend(provider_fields(app, Which::Fallback, k));
+    let input =
+        |key: &str, placeholder: &str, edit: fn(&mut crate::app::ProviderFields) -> &mut rune::TextEdit, value| {
+            TextInput::new(value)
+                .placeholder(placeholder.to_string())
+                .width(None)
+                .on_edit(move |s: &mut App| edit(s.provider_fields(which)))
+                .build(k)
+                .key(format!("{prefix}-{key}"))
+        };
+    match fields.kind {
+        ProviderKind::Custom => vec![labelled(
+            "Command",
+            "The program and its arguments, as you'd type them in a terminal. It speaks ACP.",
+            input("command", "my-agent --acp", |f| &mut f.command, &fields.command),
+            k,
+        )],
+        ProviderKind::OpenAi => vec![
+            labelled(
+                "API address",
+                "Where the API lives, up to /v1.",
+                input("base-url", "https://api.openai.com/v1", |f| &mut f.base_url, &fields.base_url),
+                k,
+            ),
+            labelled(
+                "API key variable",
+                "The environment variable that holds your key. Rtveli reads it there and never stores it.",
+                input("api-key-env", "OPENAI_API_KEY", |f| &mut f.api_key_env, &fields.api_key_env),
+                k,
+            ),
+        ],
+        _ => Vec::new(),
+    }
+}
+
+/// The folder and the fallback, folded under one line that says what they are.
+fn more(app: &App, k: &Kit) -> El {
+    let editor = &app.agent_editor;
+    let fallback = if editor.has_fallback {
+        format!("falls back to {}", crate::app::short_label(editor.fallback.kind))
+    } else {
+        "no fallback".to_string()
+    };
+    let summary = format!("Works in {} · {fallback}", super::tidy_path(Path::new(editor.folder.text.trim())));
+    let toggle = row()
+        .key("agent-more")
+        .role("button")
+        .label("More options")
+        .focusable(true)
+        .w_full()
+        .gap(8.0)
+        .py(4.0)
+        .center_y()
+        .child(icon(if editor.more { &CHEVRON_DOWN } else { &CARET_RIGHT }, 12.0).color(k.c.text_muted))
+        .child(text("More options").font(k.ty.small_medium).color(k.c.text_muted))
+        .child(text(summary).font(k.ty.small).color(k.c.text_faint).truncate().shrink())
+        .on_press(App::toggle_more);
+    let mut out = col().w_full().gap(14.0).child(toggle);
+    if editor.more {
+        out = out
+            .child(labelled(
+                "Folder",
+                "The agent reads and changes files here. Created if missing.",
+                folder_picker(app, k),
+                k,
+            ))
+            .child(model_button(app, Which::Fallback, k))
+            .child(
+                text("If the main provider's plan runs out, the agent carries on here, where it stopped.")
+                    .font(k.ty.small)
+                    .color(k.c.text_faint)
+                    .wrap()
+                    .w_full(),
+            )
+            .children(provider_extras(app, Which::Fallback, k));
     }
     out
 }
 
 fn folder_picker(app: &App, k: &Kit) -> El {
     let folder = TextInput::new(&app.agent_editor.folder)
-        .label("Folder")
         .width(None)
         .on_edit(|s: &mut App| &mut s.agent_editor.folder)
         .on_change(|s: &mut App, _| s.agent_editor.folder_edited = true)
@@ -234,4 +314,78 @@ fn folder_picker(app: &App, k: &Kit) -> El {
     let field = row().w_full().gap(8.0).center_y().child(col().grow(1.0).shrink().child(folder));
     // The folder is on the machine the agent runs on; this computer's can only be browsed here.
     if app.core.place() == Place::Here { field.child(choose) } else { field }
+}
+
+/// Create (or Save), and for an agent that exists, Delete.
+fn actions(app: &App, editing: Option<&str>, k: &Kit) -> El {
+    let editor = &app.agent_editor;
+    let save = Button::new(if editing.is_some() { "Save" } else { "Create agent" })
+        .variant(ButtonVariant::Submit)
+        .on_press(App::save_agent)
+        .build(k)
+        .key("agent-save");
+    let mut out = col().w_full().gap(10.0).items_center().pt(6.0).child(save);
+    if let Some(name) = editing {
+        out = out.child(if editor.confirm_delete {
+            row()
+                .gap(10.0)
+                .center_y()
+                .child(text(format!("Delete {name} and its direct messages?")).font(k.ty.ui).color(k.c.danger.fg))
+                .child(
+                    Button::new("Delete")
+                        .variant(ButtonVariant::Danger)
+                        .on_press(App::delete_agent)
+                        .build(k)
+                        .key("agent-confirm-delete"),
+                )
+        } else {
+            Button::new("Delete agent")
+                .variant(ButtonVariant::GhostMuted)
+                .on_press(App::delete_agent)
+                .build(k)
+                .key("agent-delete")
+        });
+    }
+    out
+}
+
+/// Ready-made agents to start from: pressing one fills in the form.
+fn suggestions(k: &Kit) -> El {
+    let mut cards = row().w_full().gap(12.0).flex_wrap().justify_center();
+    for (i, template) in TEMPLATES.iter().enumerate() {
+        let card = row()
+            .key(format!("template-{i}"))
+            .role("button")
+            .label(format!("Start from {}", template.name))
+            .focusable(true)
+            .w(260.0)
+            .padding(14.0)
+            .gap(12.0)
+            .center_y()
+            .radius(14.0)
+            .border(1.0, k.c.border_weak)
+            .child(avatar::look(template.look, 40.0))
+            .child(
+                col()
+                    .gap(2.0)
+                    .grow(1.0)
+                    .shrink()
+                    .child(text(template.name).font(k.ty.ui_medium).color(k.c.text_base))
+                    .child(text(template.about).font(k.ty.small).color(k.c.text_muted).wrap().w_full()),
+            )
+            .on_press(move |s: &mut App| s.take_template(i));
+        cards = cards.child(k.interactive(card));
+    }
+    col()
+        .key("agent-suggestions")
+        .w_full()
+        .max_w(820.0)
+        .gap(12.0)
+        .child(text("Suggestions").font(k.ty.small_medium).color(k.c.text_muted))
+        .child(cards)
+}
+
+/// The picker over the page while it's open.
+pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
+    model_picker::overlays(app, k)
 }

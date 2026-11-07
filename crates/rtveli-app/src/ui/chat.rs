@@ -24,7 +24,7 @@ pub fn view(app: &App, channel: &Channel, k: &Kit) -> El {
         .child(conversation(app, channel, k));
     for (agent, request) in app.core.permissions(channel.id) {
         if let Some(agent) = app.core.agent(agent) {
-            pane = pane.child(column(permission(agent, request, k)));
+            pane = pane.child(column(permission(app, agent, request, k)));
         }
     }
     pane.child(column(composer(app, channel, k)))
@@ -50,7 +50,7 @@ fn direct_header(app: &App, channel: &Channel, k: &Kit) -> El {
     let id = agent.id;
     let subtitle = format!("{} · {}", provider_line(app, agent.id), super::tidy_path(&agent.spec.folder));
     let mut bar = header_bar("chat-header")
-        .child(avatar::agent_with_status(id, agent.name(), status, 30.0, k.c.bg_base, k))
+        .child(avatar::agent_with_status(app, id, status, 30.0, k.c.bg_base, k))
         .child(titles(agent.name(), &subtitle, k));
     if let Some(usage) = app.core.usage(agent.id, channel.id) {
         bar = bar.child(text(usage_label(usage)).key("usage").font(k.ty.small).color(k.c.text_muted));
@@ -74,10 +74,10 @@ fn group_header(app: &App, channel: &Channel, k: &Kit) -> El {
     let faces = members
         .iter()
         .take(4)
-        .map(|a| avatar::agent_with_status(a.id, a.name(), app.core.status(a.id, channel.id), 24.0, k.c.bg_base, k))
+        .map(|a| avatar::agent_with_status(app, a.id, app.core.status(a.id, channel.id), 24.0, k.c.bg_base, k))
         .collect();
     let names: Vec<&str> = members.iter().map(|a| a.name()).collect();
-    let stack = avatar::stack(faces, members.len(), 24.0, k.c.bg_base, k).key("members").help(names.join(", "));
+    let stack = avatar::stack(faces, members.len(), 24.0, k).key("members").help(names.join(", "));
     let bar = header_bar("chat-header")
         .child(
             row()
@@ -151,7 +151,7 @@ fn working(app: &App, channel: &Channel, k: &Kit) -> El {
             _ => format!("{} is working…{more}", agent.name()),
         };
         out = out.child(
-            row().gap(12.0).center_y().child(avatar::agent(agent.id, agent.name(), 32.0, k)).child(
+            row().gap(12.0).center_y().child(avatar::agent(app, agent.id, 32.0)).child(
                 row()
                     .gap(8.0)
                     .center_y()
@@ -208,7 +208,7 @@ fn empty_state(app: &App, channel: &Channel, k: &Kit) -> El {
             .gap(8.0)
             .radius(k.radius.lg)
             .border(1.0, k.c.border_weak)
-            .child(avatar::agent(id, agent.name(), 32.0, k))
+            .child(avatar::agent(app, id, 32.0))
             .child(text(agent.name().to_string()).font(k.ty.ui_medium).color(k.c.text_base))
             .child(
                 text(if role.is_empty() { provider_line(app, id) } else { role.to_string() })
@@ -231,7 +231,7 @@ fn empty_state(app: &App, channel: &Channel, k: &Kit) -> El {
         .child(cards.pt(14.0))
 }
 
-fn permission(agent: &Agent, request: &PermissionRequest, k: &Kit) -> El {
+fn permission(app: &App, agent: &Agent, request: &PermissionRequest, k: &Kit) -> El {
     let id = agent.id;
     let mut buttons = row().key(format!("permission-buttons-{}", id.0)).gap(8.0).flex_wrap();
     let first_allow = request.options.iter().position(|o| o.kind.allows());
@@ -255,7 +255,7 @@ fn permission(agent: &Agent, request: &PermissionRequest, k: &Kit) -> El {
         .radius(k.radius.lg)
         .fill(super::tone(k, 0.05))
         .border(1.0, k.c.warning.fg)
-        .child(avatar::agent(id, agent.name(), 28.0, k))
+        .child(avatar::agent(app, id, 28.0))
         .child(
             col()
                 .gap(8.0)
