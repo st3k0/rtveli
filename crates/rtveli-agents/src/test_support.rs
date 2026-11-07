@@ -10,6 +10,11 @@ pub fn fake_agent() -> PathBuf {
     workspace_binary("rtveli-agents", "fake_agent")
 }
 
+/// The scripted demo agent (`src/bin/demo_agent.rs`), built on first use.
+pub fn demo_agent() -> PathBuf {
+    workspace_binary("rtveli-agents", "demo_agent")
+}
+
 /// The team-tools MCP server (`rtveli-hub`'s `rtveli-mcp`), built on first use.
 pub fn rtveli_mcp() -> PathBuf {
     workspace_binary("rtveli-hub", "rtveli-mcp")

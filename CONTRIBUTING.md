@@ -14,7 +14,8 @@ CI runs the same three. Real-agent checks are opt-in; see the README.
 
 - **Crate boundaries.** Dependencies point app → core → {store, agents, hub} → model. The app never
   imports `rtveli-store` or `rtveli-agents`; it goes through `rtveli-core`, which re-exports the model as
-  `rtveli_core::model`. (It uses `rtveli-hub` only to serve `rtveli --mcp`.)
+  `rtveli_core::model`. (It uses `rtveli-hub` only to serve `rtveli --mcp`, and `rtveli-agents` only to
+  serve `rtveli --demo-agent`.)
 - **Agent-facing text.** Prompts and team tool answers are read by models. Keep them short, specific and
   self-contained, and test their exact wording where it matters.
 - **State changes go through `Command`.** Add a variant rather than a new public method that mutates

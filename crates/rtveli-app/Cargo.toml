@@ -12,6 +12,7 @@ name = "rtveli"
 path = "src/main.rs"
 
 [dependencies]
+rtveli-agents.workspace = true
 rtveli-core.workspace = true
 rtveli-hub.workspace = true
 rune.workspace = true

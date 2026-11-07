@@ -3,10 +3,13 @@
 //! - `cargo run -p rtveli-app` opens the app on your data (`RTVELI_DATA_DIR` picks another place).
 //! - `cargo run -p rtveli-app -- --snap shot.png --scene chat` renders a preview scene headless.
 //! - `RTVELI_LOG=debug` logs what the agents and core do, to stderr.
+//! - `cargo run -p rtveli-app -- --demo` opens a separate demo workspace with scripted agents,
+//!   channels and workflows (`RTVELI_DEMO=1` works too). Those agents are `rtveli --demo-agent`.
 //! - `rtveli --mcp` is the team tools' MCP server, which agents start themselves. It lives in this
 //!   binary so the app is one program to ship.
 
 mod app;
+mod demo;
 mod scenes;
 mod ui;
 
@@ -31,15 +34,29 @@ fn headless() -> bool {
     std::env::args().any(|a| HEADLESS_FLAGS.contains(&a.as_str()))
 }
 
+/// Whether this is the demo workspace.
+fn demo_mode() -> bool {
+    std::env::args().any(|a| a == "--demo") || std::env::var("RTVELI_DEMO").as_deref() == Ok("1")
+}
+
 fn init() -> App {
     let noop = Arc::new(|| {});
     if headless() {
         return App::new(preview_core());
     }
-    let path = paths::data_dir().join(paths::DATABASE_FILE);
+    let data = if demo_mode() { paths::data_dir().join("demo") } else { paths::data_dir() };
+    let path = data.join(paths::DATABASE_FILE);
     match Core::open(&path, noop) {
         Ok(mut core) => {
-            let error = enable_team_tools(&mut core).err();
+            let mut error = enable_team_tools(&mut core).err();
+            if demo_mode() {
+                let seeded = std::env::current_exe()
+                    .map_err(|e| e.to_string())
+                    .and_then(|exe| demo::seed(&mut core, &exe, &data.join("agents")).map_err(|e| e.to_string()));
+                if let Err(e) = seeded {
+                    error = Some(format!("Could not set up the demo: {e}"));
+                }
+            }
             let mut app = App::new(core);
             app.error = error;
             app
@@ -79,8 +96,10 @@ fn poll(app: &mut App, _time: f64, _tx: &mut Tx) -> bool {
 }
 
 fn main() -> ExitCode {
-    if std::env::args().nth(1).as_deref() == Some(MCP_FLAG) {
-        return serve_team_tools();
+    match std::env::args().nth(1).as_deref() {
+        Some(MCP_FLAG) => return serve_team_tools(),
+        Some(demo::AGENT_FLAG) => return serve_demo_agent(),
+        _ => {}
     }
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::try_from_env("RTVELI_LOG").unwrap_or_else(|_| EnvFilter::new("warn")))
@@ -91,9 +110,23 @@ fn main() -> ExitCode {
         setup: Some(setup),
         poll: Some(poll),
         min_size: Some((720.0, 480.0)),
-        ..AppSpec::new("Rtveli", (1040.0, 700.0), init, ui::view)
+        ..AppSpec::new(if demo_mode() { "Rtveli Demo" } else { "Rtveli" }, (1040.0, 700.0), init, ui::view)
     });
     ExitCode::SUCCESS
+}
+
+/// `rtveli --demo-agent`: a scripted agent that answers like a teammate, over ACP on stdin and
+/// stdout.
+fn serve_demo_agent() -> ExitCode {
+    use rtveli_agents::scripted::{self, Options, Persona};
+    let options = Options { persona: Persona::Demo, delay: std::time::Duration::from_millis(35), limited: false };
+    match scripted::run(BufReader::new(io::stdin().lock()), io::stdout().lock(), &options) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("rtveli --demo-agent: {e}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 /// `rtveli --mcp`: speak MCP on stdin and stdout for an agent, relaying to the window's hub.

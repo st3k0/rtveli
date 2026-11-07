@@ -1,0 +1,461 @@
+//! A scripted ACP agent, for tests, previews and the demo workspace. It speaks real ACP, streams,
+//! reports tool calls with diffs, asks permission, and calls MCP tools (so it hands off through
+//! Rtveli's team tools for real), but thinks nothing: what it says is scripted.
+//!
+//! Two personas:
+//! - [`Persona::Echo`] for tests: it echoes the prompt, and keywords trigger behaviours
+//!   ("permission", "edit", `mcp <tool> <json>` lines, `[slow]`).
+//! - [`Persona::Demo`] for trying Rtveli without spending a plan: it answers like a teammate
+//!   (fixes a bug, reviews, writes a report, asks before deploying, hands work on).
+
+use std::io::{self, BufRead, BufReader, Write};
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+const SESSION: &str = "scripted-1";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Persona {
+    Echo,
+    Demo,
+}
+
+#[derive(Clone, Debug)]
+pub struct Options {
+    pub persona: Persona,
+    /// A pause after each streamed chunk, so streaming is visible.
+    pub delay: Duration,
+    /// Every turn fails the way a plan out of credit does.
+    pub limited: bool,
+}
+
+/// Serve ACP on `input`/`output` until `input` closes.
+pub fn run(input: impl BufRead, output: impl Write, options: &Options) -> io::Result<()> {
+    let mut agent = Agent { out: output, delay: options.delay };
+    let mut lines = input.lines();
+    let cwd = std::env::current_dir()?;
+    let mut state = State { mcp_servers: Vec::new(), calls: 0, model: None, name: None, others: Vec::new() };
+
+    while let Some(line) = lines.next() {
+        let Ok(msg) = serde_json::from_str::<Value>(&line?) else { continue };
+        let id = msg.get("id").cloned().unwrap_or(Value::Null);
+        match msg.get("method").and_then(Value::as_str) {
+            Some("initialize") => {
+                agent.reply(&id, json!({ "protocolVersion": 1, "agentCapabilities": {}, "authMethods": [] }))?;
+            }
+            Some("session/new") => {
+                state.mcp_servers =
+                    msg.pointer("/params/mcpServers").and_then(Value::as_array).cloned().unwrap_or_default();
+                agent.reply(&id, json!({ "sessionId": SESSION, "configOptions": [{
+                    "id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "fake-1",
+                    "options": [{ "value": "fake-1", "name": "Fake One" }, { "value": "fake-2", "name": "Fake Two" }] }] }))?;
+            }
+            Some("session/set_config_option") => {
+                state.model = msg.pointer("/params/value").and_then(Value::as_str).map(String::from);
+                agent.reply(&id, json!({ "configOptions": [] }))?;
+            }
+            Some("session/prompt") => {
+                let text = msg.pointer("/params/prompt/0/text").and_then(Value::as_str).unwrap_or("").to_string();
+                if options.limited {
+                    agent.say("Working on it.")?;
+                    agent.send(&json!({ "jsonrpc": "2.0", "id": id, "error": {
+                        "code": -32000, "message": "Claude AI usage limit reached|1794063600" } }))?;
+                    continue;
+                }
+                let stop = match options.persona {
+                    Persona::Echo => echo_turn(&mut agent, &mut lines, &mut state, &cwd, &text)?,
+                    Persona::Demo => demo_turn(&mut agent, &mut lines, &mut state, &cwd, &text)?,
+                };
+                agent.reply(&id, json!({ "stopReason": stop }))?;
+            }
+            Some(_) if !id.is_null() => agent.send(
+                &json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": "unknown method" } }),
+            )?,
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+struct Agent<W: Write> {
+    out: W,
+    delay: Duration,
+}
+
+impl<W: Write> Agent<W> {
+    fn send(&mut self, msg: &Value) -> io::Result<()> {
+        writeln!(self.out, "{msg}")?;
+        self.out.flush()
+    }
+
+    fn reply(&mut self, id: &Value, result: Value) -> io::Result<()> {
+        self.send(&json!({ "jsonrpc": "2.0", "id": id, "result": result }))
+    }
+
+    fn update(&mut self, update: Value) -> io::Result<()> {
+        self.send(&json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": SESSION, "update": update } }))
+    }
+
+    fn say(&mut self, text: &str) -> io::Result<()> {
+        self.update(json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": text } }))?;
+        std::thread::sleep(self.delay);
+        Ok(())
+    }
+
+    /// Stream `text` word by word, as a model would.
+    fn type_out(&mut self, text: &str) -> io::Result<()> {
+        let mut rest = text;
+        while !rest.is_empty() {
+            let end = rest.char_indices().skip(1).find(|&(_, c)| c == ' ' || c == '\n').map_or(rest.len(), |(i, _)| i);
+            self.say(&rest[..end])?;
+            rest = &rest[end..];
+        }
+        Ok(())
+    }
+
+    fn tool(&mut self, id: &str, title: &str, kind: &str, status: &str, content: Value) -> io::Result<()> {
+        self.update(json!({ "sessionUpdate": "tool_call", "toolCallId": id, "title": title, "kind": kind,
+            "status": status, "content": content }))?;
+        std::thread::sleep(self.delay * 4);
+        Ok(())
+    }
+
+    fn tool_done(&mut self, id: &str, status: &str) -> io::Result<()> {
+        self.update(json!({ "sessionUpdate": "tool_call_update", "toolCallId": id, "status": status }))
+    }
+}
+
+struct State {
+    mcp_servers: Vec<Value>,
+    calls: usize,
+    model: Option<String>,
+    /// Its own name and its channel mates, learned from the first prompt of the session.
+    name: Option<String>,
+    others: Vec<String>,
+}
+
+type Lines<'a> = dyn Iterator<Item = io::Result<String>> + 'a;
+
+// Echo: the test persona
+
+fn echo_turn<W: Write>(
+    agent: &mut Agent<W>,
+    lines: &mut Lines<'_>,
+    state: &mut State,
+    cwd: &std::path::Path,
+    text: &str,
+) -> io::Result<&'static str> {
+    agent.say("You said: ")?;
+    agent.say(text)?;
+    if text.contains("edit") {
+        let path = cwd.join("notes.txt").to_string_lossy().into_owned();
+        agent.update(json!({ "sessionUpdate": "tool_call", "toolCallId": "e1", "title": "Edit notes.txt",
+            "kind": "edit", "status": "completed",
+            "content": [{ "type": "diff", "path": path, "oldText": "one\ntwo\n", "newText": "one\n2\nthree\n" }] }))?;
+    }
+    let mut stop = "end_turn";
+    if text.contains("permission") {
+        stop = run_with_permission(agent, lines, "t1", "Run `ls`", " Ran it.", " Skipped it.")?;
+    }
+    for line in text.lines().filter_map(|l| l.strip_prefix("mcp ")) {
+        let (tool, arguments) = line.split_once(' ').unwrap_or((line, "{}"));
+        let arguments = serde_json::from_str(arguments).unwrap_or_else(|_| json!({}));
+        let answer = call_tool(agent, lines, state, tool, arguments)?;
+        agent.say(&format!(" Tool said: {answer}"))?;
+    }
+    if let Some(model) = &state.model {
+        agent.say(&format!(" [{model}]"))?;
+    }
+    if text.contains("[slow]") {
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    Ok(stop)
+}
+
+// Demo: the teammate persona
+
+/// What a prompt asks for, without the preamble Rtveli puts around it.
+fn request_of(prompt: &str) -> &str {
+    const MARKERS: [&str; 4] = [
+        "The user wrote, mentioning you:\n",
+        "The user's new message:\n",
+        "handed you a task:\n",
+        "asks you to do this:\n",
+    ];
+    let start = MARKERS.iter().filter_map(|m| prompt.rfind(m).map(|i| i + m.len())).max();
+    let request = start.map_or(prompt, |i| &prompt[i..]);
+    request.split("\n\nWhen you are done").next().unwrap_or(request).trim()
+}
+
+/// Learn the agent's name and channel mates from a session's first prompt.
+fn learn(state: &mut State, prompt: &str) {
+    if let Some(rest) = prompt.strip_prefix("You are ") {
+        state.name = rest.split(',').next().map(String::from);
+    }
+    if let Some(start) = prompt.find("Other agents here:\n") {
+        state.others = prompt[start..]
+            .lines()
+            .skip(1)
+            .map_while(|l| l.strip_prefix("- "))
+            .filter_map(|l| l.split([':', ' ']).next().map(String::from))
+            .collect();
+    }
+}
+
+fn demo_turn<W: Write>(
+    agent: &mut Agent<W>,
+    lines: &mut Lines<'_>,
+    state: &mut State,
+    cwd: &std::path::Path,
+    prompt: &str,
+) -> io::Result<&'static str> {
+    learn(state, prompt);
+    let request = request_of(prompt);
+    let ask = request.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| ask.contains(w));
+    let resumed = prompt.contains("Rtveli moved you") && !prompt.contains("handed you a task:");
+
+    if resumed {
+        agent.tool("r1", "Read the conversation so far", "read", "completed", json!([]))?;
+        agent.type_out("Picking up where the conversation stopped: the work above is done up to the last step, so I'll carry on from there.")?;
+        return Ok("end_turn");
+    }
+    // The opening verb decides between reviewing and fixing ("Review the expiry fix" is a review).
+    let verb = ask.split_whitespace().find(|w| !w.starts_with('@') && *w != "please").unwrap_or_default();
+    if matches!(verb.trim_matches(|c: char| !c.is_alphanumeric()), "review" | "check" | "look") {
+        agent.tool("v1", "Read src/session.rs", "read", "completed", json!([]))?;
+        agent.tool("v2", "Run `cargo test`", "execute", "completed", json!([]))?;
+        agent.type_out("**Approved.** `expired` now uses `>=`, so a token expiring this very second is rejected, and the tests pass.\n\nOne suggestion: add a test for the exact expiry second, so this can't come back.")?;
+        return Ok("end_turn");
+    }
+    if has(&["fix", "bug", "failing", "test", "broken"]) {
+        agent.tool("f1", "Run `cargo test sign_in`", "execute", "failed", json!([]))?;
+        let path = cwd.join("src/session.rs").to_string_lossy().into_owned();
+        let diff = json!([{ "type": "diff", "path": path,
+            "oldText": "fn expired(&self, now: u64) -> bool {\n    now > self.expires_at\n}\n",
+            "newText": "fn expired(&self, now: u64) -> bool {\n    now >= self.expires_at\n}\n" }]);
+        agent.tool("f2", "Edit src/session.rs", "edit", "completed", diff)?;
+        agent.tool("f3", "Run `cargo test sign_in`", "execute", "completed", json!([]))?;
+        agent.type_out("Fixed. The expiry check used `>` where it needed `>=`, so a token expiring at the exact second still counted as valid. `cargo test sign_in` passes now.")?;
+        // Hand the review on when asked to, or to the reviewer it names.
+        let reviewer = state.others.iter().find(|o| ask.contains(&o.to_lowercase())).cloned();
+        if let Some(reviewer) = reviewer.or_else(|| has(&["review"]).then(|| state.others.first().cloned()).flatten()) {
+            agent.say("\n\n")?;
+            let task = "Review the expiry fix in `src/session.rs` (`>` became `>=`). Run the tests and reply with your verdict.";
+            let answer = call_tool(agent, lines, state, "handoff", json!({ "to": reviewer, "task": task }))?;
+            if answer.starts_with("Handed") {
+                agent.type_out(&format!("I've handed the review to {reviewer}."))?;
+            } else {
+                agent.type_out(&format!("I couldn't hand the review to {reviewer}: {answer}"))?;
+            }
+        }
+        return Ok("end_turn");
+    }
+    if matches!(verb.trim_matches(|c: char| !c.is_alphanumeric()), "deploy" | "ship" | "release" | "publish" | "commit")
+        || has(&["deploy"])
+    {
+        let (intro, title, done, declined) = if has(&["report"]) {
+            (
+                "I'll publish it. That posts to the team wiki, so I'm asking first.\n\n",
+                "Run `./scripts/publish-report.sh report.md`",
+                "Published the weekly report to the team wiki.",
+                "Fine, I didn't publish it.",
+            )
+        } else {
+            (
+                "I'll ship it. That runs the deploy script, so I'm asking first.\n\n",
+                "Run `./scripts/deploy.sh production`",
+                "Deployed **v2.0.1** to production. Health checks are green.",
+                "Fine, I didn't deploy. Say the word when you're ready.",
+            )
+        };
+        agent.type_out(intro)?;
+        return run_with_permission(agent, lines, "d1", title, done, declined);
+    }
+    if has(&["report", "summary", "weekly"]) {
+        let report = "# Weekly report\n\n- Sign-in no longer accepts expired tokens (Ada)\n- Checkout handles empty carts (Ada)\n\
+                      - Docs: new setup guide (Grace)\n\nNext week: the payment retry flow.\n";
+        agent.tool("g1", "Run `git log --since=1.week --oneline`", "execute", "completed", json!([]))?;
+        let path = cwd.join("report.md").to_string_lossy().into_owned();
+        agent.tool(
+            "g2",
+            "Edit report.md",
+            "edit",
+            "completed",
+            json!([{ "type": "diff", "path": path, "newText": report }]),
+        )?;
+        agent.type_out("The weekly report is in `report.md`:\n\n- **3 changes** shipped: the sign-in fix, empty carts in checkout, and the setup guide.\n- Next up: the payment retry flow.")?;
+        return Ok("end_turn");
+    }
+    let me = state.name.clone().unwrap_or_else(|| "a demo agent".into());
+    agent.type_out(&format!(
+        "Sure. Here's how I'd go about it:\n\n1. Look at what's there now.\n2. Make the smallest change that does it.\n3. Check it, and tell you what changed.\n\n_I'm {me}, a scripted demo agent, so I only pretend. Try asking me to fix a bug, review a change, write the weekly report, or deploy. To do it for real, switch me to Claude Code, Codex or another provider in my settings._"
+    ))?;
+    Ok("end_turn")
+}
+
+// Shared
+
+/// Report a command, ask before running it, and say how it went. Returns the stop reason.
+fn run_with_permission<W: Write>(
+    agent: &mut Agent<W>,
+    lines: &mut Lines<'_>,
+    call: &str,
+    title: &str,
+    done: &str,
+    declined: &str,
+) -> io::Result<&'static str> {
+    agent.update(json!({ "sessionUpdate": "tool_call", "toolCallId": call, "title": title, "kind": "execute", "status": "pending" }))?;
+    let answer = ask(agent, lines, &format!("perm-{call}"), json!({ "toolCallId": call, "title": title }))?;
+    let (status, words, stop) = match answer.as_deref() {
+        Some("allow") => ("completed", done, "end_turn"),
+        Some(_) => ("failed", declined, "end_turn"),
+        None => ("failed", "", "cancelled"),
+    };
+    agent.tool_done(call, status)?;
+    if !words.is_empty() {
+        agent.type_out(words)?;
+    }
+    Ok(stop)
+}
+
+/// Ask permission for `tool_call` and wait: `Some(option id)`, or `None` once cancelled.
+fn ask<W: Write>(
+    agent: &mut Agent<W>,
+    lines: &mut Lines<'_>,
+    request_id: &str,
+    tool_call: Value,
+) -> io::Result<Option<String>> {
+    agent.send(&json!({ "jsonrpc": "2.0", "id": request_id, "method": "session/request_permission", "params": {
+        "sessionId": SESSION,
+        "toolCall": tool_call,
+        "options": [
+            { "optionId": "allow", "name": "Allow once", "kind": "allow_once" },
+            { "optionId": "reject", "name": "Reject", "kind": "reject_once" } ] } }))?;
+    for line in &mut *lines {
+        let Ok(reply) = serde_json::from_str::<Value>(&line?) else { continue };
+        if reply.get("id") == Some(&json!(request_id)) {
+            return Ok(reply.pointer("/result/outcome/optionId").and_then(Value::as_str).map(String::from));
+        }
+        if reply.get("method").and_then(Value::as_str) == Some("session/cancel") {
+            return Ok(None);
+        }
+    }
+    Ok(None)
+}
+
+/// Call `tool` on the session's first MCP server (stdio), the way a real agent would: report the
+/// call, ask permission (naming the server in `_meta`, as Claude Code does), start the server,
+/// handshake, call, and return the tool's text.
+fn call_tool<W: Write>(
+    agent: &mut Agent<W>,
+    lines: &mut Lines<'_>,
+    state: &mut State,
+    tool: &str,
+    arguments: Value,
+) -> io::Result<String> {
+    let Some(server) = state.mcp_servers.first().cloned() else { return Ok("no MCP server".into()) };
+    state.calls += 1;
+    let server_name = server["name"].as_str().unwrap_or("server");
+    let call_id = format!("mcp-{}", state.calls);
+    let title = format!("mcp__{server_name}__{tool}");
+    agent.update(json!({ "sessionUpdate": "tool_call", "toolCallId": call_id, "title": title, "kind": "other", "status": "pending" }))?;
+    let meta = json!({ "claudeCode": { "toolName": title, "mcpServer": { "name": server_name, "source": "client" } } });
+    let answer =
+        ask(agent, lines, &format!("perm-{call_id}"), json!({ "toolCallId": call_id, "title": title, "_meta": meta }))?;
+    if answer.as_deref() != Some("allow") {
+        agent.tool_done(&call_id, "failed")?;
+        return Ok("not allowed".into());
+    }
+
+    let mut command = Command::new(server["command"].as_str().unwrap_or_default());
+    command.args(server["args"].as_array().into_iter().flatten().filter_map(Value::as_str));
+    for var in server["env"].as_array().into_iter().flatten() {
+        command.env(var["name"].as_str().unwrap_or_default(), var["value"].as_str().unwrap_or_default());
+    }
+    let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
+    let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+        return Ok("could not talk to the server".into());
+    };
+    for msg in [
+        json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "scripted", "version": "0" } } }),
+        json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+        json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": tool, "arguments": arguments } }),
+    ] {
+        writeln!(stdin, "{msg}")?;
+    }
+    stdin.flush()?;
+    let mut result = Value::Null;
+    for line in BufReader::new(stdout).lines() {
+        let Ok(reply) = serde_json::from_str::<Value>(&line?) else { continue };
+        if reply["id"] == json!(2) {
+            result = reply["result"].clone();
+            break;
+        }
+    }
+    drop(stdin);
+    let _ = child.wait();
+    let failed = result["isError"].as_bool().unwrap_or(true);
+    agent.tool_done(&call_id, if failed { "failed" } else { "completed" })?;
+    Ok(result.pointer("/content/0/text").and_then(Value::as_str).unwrap_or("(no answer)").to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_request_is_found_inside_rtveli_prompts() {
+        assert_eq!(request_of("Fix the build"), "Fix the build");
+        let mention = "You are Ada, an AI agent…\n\nThe user wrote, mentioning you:\n@Ada fix the sign-in test";
+        assert_eq!(request_of(mention), "@Ada fix the sign-in test");
+        let handoff = "New in #launch…\n\nAda handed you a task:\nReview it.\n\nWhen you are done, reply in the channel with what you did.";
+        assert_eq!(request_of(handoff), "Review it.");
+    }
+
+    #[test]
+    fn the_name_and_channel_mates_come_from_the_first_prompt() {
+        let mut state = State { mcp_servers: vec![], calls: 0, model: None, name: None, others: vec![] };
+        learn(
+            &mut state,
+            "You are Ada, an AI agent working with the user and other agents in the Rtveli app.\n\nYou are in the channel #launch.\nOther agents here:\n- Linus: You review changes. (Custom command)\n- Grace (Codex)\nYou have Rtveli tools…",
+        );
+        assert_eq!(state.name.as_deref(), Some("Ada"));
+        assert_eq!(state.others, ["Linus", "Grace"]);
+    }
+
+    fn demo(prompt: &str) -> String {
+        let input = format!(
+            "{}\n{}\n{}\n",
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }),
+            json!({ "jsonrpc": "2.0", "id": 2, "method": "session/new", "params": { "cwd": "/w", "mcpServers": [] } }),
+            json!({ "jsonrpc": "2.0", "id": 3, "method": "session/prompt", "params": { "sessionId": SESSION, "prompt": [{ "type": "text", "text": prompt }] } }),
+        );
+        let mut output = Vec::new();
+        run(input.as_bytes(), &mut output, &Options { persona: Persona::Demo, delay: Duration::ZERO, limited: false })
+            .unwrap();
+        // The tool calls' titles, then the reply as one text.
+        let messages: Vec<Value> =
+            String::from_utf8(output).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        let titles: Vec<&str> = messages.iter().filter_map(|m| m.pointer("/params/update/title")?.as_str()).collect();
+        let reply: String =
+            messages.iter().filter_map(|m| m.pointer("/params/update/content/text")?.as_str()).collect();
+        format!("{}\n{reply}", titles.join("\n"))
+    }
+
+    #[test]
+    fn the_demo_persona_acts_on_what_is_asked() {
+        let fix = demo("Fix the failing sign-in test");
+        assert!(fix.contains("Edit src/session.rs") && fix.contains("Fixed."), "{fix}");
+        let report = demo("Write this week's report");
+        assert!(report.contains("Edit report.md") && report.contains("weekly report"));
+        let review = demo("Review the expiry fix in `src/session.rs`.");
+        assert!(review.contains("Approved.") && !review.contains("Edit src/session.rs"), "{review}");
+        let mentioned = demo("@Linus please review the change");
+        assert!(mentioned.contains("Approved."));
+        let other = demo("What's the weather?");
+        assert!(other.contains("scripted demo agent"));
+    }
+}

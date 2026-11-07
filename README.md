@@ -14,6 +14,19 @@ waiting approvals survive a restart.
 
 ![Ada hands the review to Linus in #launch](docs/shots/team.png)
 
+## Try the demo
+
+```sh
+cargo run -p rtveli-app -- --demo
+```
+
+A separate demo workspace (your own agents and history are untouched) with three scripted agents
+(Ada fixes bugs, Linus reviews, Grace writes the docs and the weekly report), two channels and two
+workflows. The agents only pretend, so nothing spends a plan, but everything around them is real:
+streaming, tool calls with diffs, permission prompts, handoffs through the team tools, workflow runs
+and approvals. Try `@Ada fix the failing sign-in test, then get Linus to review` in #launch, or run the
+Release workflow. To make an agent real, switch its provider in its settings.
+
 ## Run it
 
 You need Rust (rustup installs the pinned toolchain on first build) and Node.js, for `npx`. Agents run on

@@ -15,6 +15,7 @@ mod launch;
 mod limits;
 mod process;
 mod rpc;
+pub mod scripted;
 mod session;
 #[cfg(feature = "test-support")]
 pub mod test_support;
