@@ -6,6 +6,7 @@
 mod agent;
 mod channel;
 mod look;
+mod memory;
 mod mention;
 mod message;
 mod permission;
@@ -16,6 +17,7 @@ mod workflow;
 pub use agent::{Agent, AgentId, AgentSpec, Branch, ModelOption, Provider, ProviderKind, SpecError};
 pub use channel::{Channel, ChannelError, ChannelId, ChannelKind, ChannelSpec};
 pub use look::{Effort, Look, Shape, Swatch};
+pub use memory::{Memory, MemoryError, MemoryId, memory_text};
 pub use mention::{MENTION_ALL, file_mentions, mentions};
 pub use message::{
     AgentRef, Attachment, AttachmentId, Author, FileEdit, Message, MessageBody, MessageId, SearchHit, ToolCall,

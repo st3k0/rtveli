@@ -18,6 +18,7 @@ mod agent;
 mod attention;
 mod changes;
 mod files;
+mod memory;
 mod palette;
 mod places;
 mod rules;
@@ -28,6 +29,7 @@ pub use agent::{AgentEditor, Picker, ProviderFields, TEMPLATES, Which, hint, sho
 pub use attention::Notifier;
 use attention::Watch;
 pub use changes::{BranchAction, ChangesView};
+pub use memory::MemoryForm;
 pub use palette::{Item, Palette, Target};
 pub use places::{MCP_FLAG, Places};
 pub use rules::RuleForm;
@@ -81,6 +83,7 @@ pub struct App {
     pub channel_editor: ChannelEditor,
     pub workflow_editor: WorkflowEditor,
     pub rule_form: RuleForm,
+    pub memory_form: MemoryForm,
     pub composer: TextEdit,
     /// The `@` list while writing.
     pub suggest: Suggest,
@@ -145,6 +148,7 @@ impl App {
             channel_editor: ChannelEditor::default(),
             workflow_editor: WorkflowEditor::default(),
             rule_form: RuleForm::default(),
+            memory_form: MemoryForm::default(),
             composer: focused(""),
             attaching: Vec::new(),
             suggest: Suggest::default(),

@@ -316,7 +316,7 @@ dialog .checks input { width: auto; }
 .verdict.no { color: var(--bad); }
 .settings-row .pattern { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .tile.everyone { width: 22px; height: 22px; border-radius: 50%; background: var(--tone); border: 1px dashed var(--border); }
-#rule-pattern { flex: 1; min-width: 0; }
+#rule-pattern, #memory-text { flex: 1; min-width: 0; }
 
 /* Unread news */
 .count { flex: none; min-width: 18px; height: 18px; padding: 0 6px; border-radius: 9px; background: var(--info); color: #fff; font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; }
@@ -359,3 +359,4 @@ button.attach { padding: 4px 8px; font-size: 15px; }
 .suggestions li[aria-selected="true"], .suggestions li:hover { background: var(--tone); }
 .suggestions .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .suggestions .glyph { width: 20px; text-align: center; color: var(--muted); }
+#memory-agent { flex: none; width: auto; max-width: 160px; }

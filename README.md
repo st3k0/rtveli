@@ -73,6 +73,10 @@ cargo run -p rtveli-app
 - **Permission rules.** Press **Always allow for Ada** when Ada asks, and Rtveli says yes to that for
   her from then on. Settings lists the rules, removes them, and adds rules for every agent with `*`
   for anything (``Run `cargo test*``), allowing or refusing.
+- **Memory.** Agents keep facts for their next sessions with a `remember` tool (how to run the
+  tests, your preferences, decisions made), their own or the whole team's, and the chat says what
+  they kept. Each session starts with what the agent and the team remember. See, add and forget
+  notes on the agent's page and in Settings.
 - **Unread and notifications.** Chats you haven't read show how many new messages they have, and so
   does the rail (and, on the web, the tab's title); a chat is read as you look at it. While Rtveli
   is in the background it notifies you when an agent asks before doing something, a workflow waits

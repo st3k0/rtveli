@@ -83,6 +83,10 @@ impl Core {
             tools::POST_MESSAGE => self.post_message(key, text("text")?),
             tools::READ_CHANNEL => Ok(self.read_channel(key, args.get("limit").and_then(Value::as_u64).unwrap_or(20))),
             tools::LIST_MEMBERS => Ok(self.list_members(key)),
+            tools::REMEMBER => {
+                let team = args.get("team").and_then(Value::as_bool).unwrap_or(false);
+                self.remember_by_agent(key, text("note")?, team)
+            }
             other => Err(format!("There is no tool called {other}.")),
         }
     }
@@ -150,6 +154,22 @@ impl Core {
         self.start_next(target_key);
         let when = if busy { "They are busy, so it waits until they finish." } else { "They are starting on it." };
         Ok(format!("Handed to {}. {when} They will reply in {here}; you don't need to wait for them.", target.name))
+    }
+
+    /// An agent keeps a note; the channel says so, so people know what it will remember.
+    fn remember_by_agent(&mut self, key: SessionKey, note: &str, team: bool) -> Result<String, String> {
+        let memory = self.remember((!team).then_some(key.agent), note).map_err(|e| e.to_string())?;
+        let name = self.agent_name(key.agent);
+        let text = if team {
+            format!("{name} noted for the team: {}", memory.text)
+        } else {
+            format!("{name} will remember: {}", memory.text)
+        };
+        let author = Author::Agent(self.agent_ref(key.agent));
+        if let Some(conversation) = self.conversations.get_mut(&key.channel) {
+            conversation.push(&self.store, author, MessageBody::Notice { text }).map_err(|e| e.to_string())?;
+        }
+        Ok(if team { "Noted for the whole team.".into() } else { "Noted. Your next sessions start with it.".into() })
     }
 
     fn post_message(&mut self, key: SessionKey, text: &str) -> Result<String, String> {

@@ -105,7 +105,10 @@ mod tests {
         assert_eq!(replies[0]["result"]["serverInfo"]["name"], SERVER_NAME);
         let names: Vec<&str> =
             replies[1]["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, [tools::HANDOFF, tools::POST_MESSAGE, tools::READ_CHANNEL, tools::LIST_MEMBERS]);
+        assert_eq!(
+            names,
+            [tools::HANDOFF, tools::POST_MESSAGE, tools::READ_CHANNEL, tools::REMEMBER, tools::LIST_MEMBERS]
+        );
         assert_eq!(replies[2]["error"]["code"], -32601);
     }
 

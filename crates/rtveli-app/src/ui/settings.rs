@@ -10,8 +10,14 @@ use super::{avatar, form, logos, rules, sidebar, tidy_path, tone};
 use crate::app::{App, hint, short_label};
 
 pub fn view(app: &App, k: &Kit) -> El {
-    let fields =
-        vec![workspace(app, k), providers(app, k), permission_rules(app, k), notifications(app, k), about(app, k)];
+    let fields = vec![
+        workspace(app, k),
+        providers(app, k),
+        section("Team memory", card(k).child(super::memory::view(app, None, k)), k),
+        permission_rules(app, k),
+        notifications(app, k),
+        about(app, k),
+    ];
     form::page("settings", "Settings", fields, k)
 }
 

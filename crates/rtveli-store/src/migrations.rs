@@ -192,6 +192,15 @@ const MIGRATIONS: &[&str] = &[
         created_at  INTEGER NOT NULL
     ) STRICT;
     "#,
+    // 12: what agents remember across sessions: an agent's notes, or (agent_id NULL) the team's.
+    r#"
+    CREATE TABLE memories (
+        id          INTEGER PRIMARY KEY,
+        agent_id    INTEGER REFERENCES agents(id) ON DELETE CASCADE,
+        text        TEXT    NOT NULL,
+        created_at  INTEGER NOT NULL
+    ) STRICT;
+    "#,
 ];
 
 /// The schema version this build writes.

@@ -223,7 +223,7 @@ impl Core {
         Ok(branch)
     }
 
-    fn agent_name(&self, agent: AgentId) -> String {
+    pub(super) fn agent_name(&self, agent: AgentId) -> String {
         self.agent(agent).map_or_else(|| "The agent".to_string(), |a| a.name().to_string())
     }
 

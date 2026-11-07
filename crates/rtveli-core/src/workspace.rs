@@ -99,6 +99,11 @@ pub trait Workspace {
         &[]
     }
 
+    /// What agents remember, oldest first: each agent's notes and (`agent: None`) the team's.
+    fn memories(&self) -> &[rtveli_model::Memory] {
+        &[]
+    }
+
     /// The files people can mention with `@` in the channel: those in its agents' folders,
     /// relative to them. On a server this asks it, and waits.
     fn files(&mut self, channel: ChannelId) -> Result<Vec<String>, CoreError>;
@@ -260,6 +265,9 @@ impl Workspace for Core {
     fn rules(&self) -> &[rtveli_model::PermissionRule] {
         Core::rules(self)
     }
+    fn memories(&self) -> &[rtveli_model::Memory] {
+        Core::memories(self)
+    }
     fn unread(&self, channel: ChannelId) -> usize {
         Core::unread_for(self, None, channel)
     }
@@ -327,6 +335,9 @@ pub struct Snapshot {
     /// Standing answers to permission questions.
     #[serde(default)]
     pub rules: Vec<rtveli_model::PermissionRule>,
+    /// What agents remember.
+    #[serde(default)]
+    pub memories: Vec<rtveli_model::Memory>,
     /// Where new agents' folders go by default, on the server.
     pub agents_folder: PathBuf,
     /// Whether anything runs or waits anywhere.
@@ -524,6 +535,7 @@ impl Core {
             models,
             loading_models: ProviderKind::ALL.into_iter().filter(|&k| Core::loading_models(self, k)).collect(),
             rules: Core::rules(self).to_vec(),
+            memories: Core::memories(self).to_vec(),
             agents_folder: paths::agents_folder(),
             busy: Core::any_busy(self),
         }

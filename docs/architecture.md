@@ -276,6 +276,18 @@ repository never touch each other's files or the user's checkout.
   sender left uncommitted, adds to the task where its branch is and how to diff it, and records the
   branch on the `Handoff` message.
 
+## Memory
+
+- **Notes.** A `Memory` is one short fact (up to 500 characters, kept on one line), an agent's or
+  (`agent: None`) the team's; each keeps at most 100. The store keeps them (`memories`, deleted
+  with their agent); the snapshot carries them.
+- **Agents remember.** The `remember` team tool keeps a note for the calling agent, or with
+  `team: true` for everyone, and posts a notice in the channel saying what was kept.
+- **People curate.** `Remember` and `Forget` (owner-only on a server) add and remove notes, on the
+  agent's page and in Settings.
+- **Sessions start with them.** A fresh session's prompt lists what the agent remembers, then what
+  the team does. Notes don't change a session already running; its next one has them.
+
 ## Unread and notifications
 
 - **What's news.** `Message::is_news_for(reader)` says which messages make a channel unread: what an
@@ -364,6 +376,7 @@ One SQLite file, WAL mode, foreign keys on. Migrations are SQL strings applied i
 | `branches` | an isolated agent's branch: repository, name, base branch and commit, worktree (deleted with the agent) |
 | `permission_rules` | an agent (or NULL: every agent), a title pattern, allow or refuse (deleted with the agent) |
 | `attachments` | files attached to messages: name, size, and where Rtveli kept its copy |
+| `memories` | what agents remember: an agent's notes, or (NULL agent) the team's (deleted with the agent) |
 | `reads` | each reader's last-read message per channel; reader 0 is the person at this computer (deleted with the channel) |
 
 Messages keep their author's name, so what a deleted agent said in a group channel still reads well.

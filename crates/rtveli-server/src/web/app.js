@@ -563,6 +563,7 @@ function renderSettings(data) {
       el("div", { class: "grow" }, el("strong", {}, location.host), el("div", { class: "note" }, `You're ${data.me.name}, ${data.me.role === "owner" ? "an owner" : "a member"}. Agents run on this server's plans.`))))),
     section("People", card(...people, isOwner() ? el("div", { class: "settings-row" }, el("button", { onclick: invite }, "Invite a teammate")) : null)),
     section("Providers", card(...providers)),
+    section("Memory", card(...memories(data))),
     section("Permission rules", card(...rules(data))),
     section("Notifications", card(notificationsRow())),
     section("About", card(el("div", { class: "note" }, "Rtveli, served by rtveli-server."))),
@@ -650,6 +651,31 @@ function notificationsRow() {
   const button = canNotify() && Notification.permission !== "denied"
     ? el("button", { id: "notify-toggle", onclick: toggle }, notifying() ? "Turn off" : "Turn on") : null;
   return el("div", { class: "settings-row" }, el("div", { class: "grow note" }, note), button);
+}
+
+// What agents remember: the team's notes, then each agent's. Agents add their own with their
+// remember tool; owners add and forget them here.
+function memories(data) {
+  const notes = data.memories || [];
+  const rows = notes.map((m) => {
+    const agent = m.agent == null ? null : agentOf(m.agent);
+    return el("div", { class: "settings-row" },
+      agent ? agentFace(agent.id, 22) : el("span", { class: "tile everyone" }),
+      el("div", { class: "grow" }, el("strong", {}, agent ? agent.name : "Team"), el("div", {}, m.text)),
+      isOwner() ? el("button", { class: "ghost", onclick: () => run({ command: "forget", memory: m.id }) }, "Forget") : null);
+  });
+  const out = [el("div", { class: "settings-row note" }, "Each session starts with what the agent and the team remember. Agents keep facts here with their remember tool.")];
+  out.push(...(rows.length ? rows : [el("div", { class: "settings-row note" }, "Nothing yet.")]));
+  if (isOwner()) {
+    const whose = el("select", { id: "memory-agent" }, el("option", { value: "" }, "Team"), data.agents.map((a) => el("option", { value: a.id }, a.name)));
+    const text = el("input", { id: "memory-text", placeholder: "We ship on Fridays", class: "grow" });
+    const add = async () => {
+      if (await run({ command: "remember", agent: whose.value ? Number(whose.value) : null, text: text.value })) text.value = "";
+    };
+    text.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); add(); } });
+    out.push(el("div", { class: "settings-row" }, whose, text, el("button", { class: "primary", onclick: add }, "Remember")));
+  }
+  return out;
 }
 
 // Standing answers to agents' questions; owners add rules for every agent and remove any.

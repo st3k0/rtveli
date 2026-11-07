@@ -471,6 +471,29 @@ fn notifications_turn_off_and_stay_off() {
 }
 
 #[test]
+fn people_add_and_forget_what_agents_remember() {
+    let mut rt = preview(scenes::agent_editor);
+    assert_on_screen(&rt, &["agent-memory", "memory-text", "memory-add"]);
+    let ada = rt.state.agent_editor.agent.unwrap_or_else(|| panic!("no agent open"));
+    set(&mut rt, |app| app.memory_form.text = TextEdit::new("Tests run with cargo test"));
+    press(&mut rt, "memory-add");
+    let note = rt.state.core.memories()[0].clone();
+    assert_eq!((note.agent, note.text.as_str()), (Some(ada), "Tests run with cargo test"));
+    assert_on_screen(&rt, &[&format!("memory-{}", note.id.0)]);
+
+    press(&mut rt, "rail-settings");
+    assert_on_screen(&rt, &["team-memory"]);
+    assert!(rt.find(&format!("memory-{}", note.id.0)).is_none(), "Ada's notes aren't the team's");
+    press(&mut rt, "memory-add");
+    assert_eq!(rt.state.memory_form.error.as_deref(), Some("Write what to remember."));
+    set(&mut rt, |app| app.memory_form.text = TextEdit::new("We ship on Fridays"));
+    press(&mut rt, "memory-add");
+    let team = rt.state.core.memories().iter().find(|m| m.agent.is_none()).cloned().unwrap_or_else(|| panic!("none"));
+    press(&mut rt, &format!("memory-forget-{}", team.id.0));
+    assert_eq!(rt.state.core.memories().len(), 1);
+}
+
+#[test]
 fn an_at_sign_suggests_agents_and_files() {
     let mut rt = preview(scenes::team);
     let Some(channel) = rt.state.selected else { panic!("no channel open") };

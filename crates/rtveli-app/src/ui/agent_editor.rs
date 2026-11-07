@@ -61,7 +61,9 @@ pub fn view(app: &App, k: &Kit) -> El {
                 .w_full()
                 .max_w(WIDTH)
                 .gap(10.0)
-                .child(text("Permission rules").font(k.ty.small_medium).color(k.c.text_muted))
+                .child(text("What it remembers").font(k.ty.small_medium).color(k.c.text_muted))
+                .child(super::memory::view(app, Some(agent.id), k))
+                .child(text("Permission rules").font(k.ty.small_medium).color(k.c.text_muted).pt(14.0))
                 .child(super::rules::list(app, Some(agent.id), k)),
         );
     }

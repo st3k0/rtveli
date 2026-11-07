@@ -90,6 +90,18 @@ fn an_isolated_agents_branch_is_kept_and_goes_with_it() {
 }
 
 #[test]
+fn memories_are_kept_forgotten_and_go_with_their_agent() {
+    let mut store = Store::open_in_memory().unwrap();
+    let ada = store.create_agent(&spec("Ada")).unwrap();
+    let mine = store.add_memory(Some(ada.id), "Tests run with cargo test").unwrap();
+    let team = store.add_memory(None, "We ship on Fridays").unwrap();
+    assert_eq!(store.memories().unwrap(), [mine.clone(), team.clone()]);
+    store.forget(team.id).unwrap();
+    store.delete_agent(ada.id).unwrap();
+    assert!(store.memories().unwrap().is_empty());
+}
+
+#[test]
 fn search_finds_what_was_said_as_it_changes() {
     let mut store = Store::open_in_memory().unwrap();
     let ada = store.create_agent(&spec("Ada")).unwrap();

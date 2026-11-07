@@ -11,6 +11,7 @@ pub mod diff;
 mod form;
 mod icons;
 pub mod logos;
+mod memory;
 mod message;
 mod model_picker;
 mod palette;

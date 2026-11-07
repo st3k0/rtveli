@@ -476,6 +476,39 @@ fn an_agent_hands_work_to_another_through_the_team_tools() {
 }
 
 #[test]
+fn agents_remember_through_the_tool_and_start_sessions_with_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = with_team_tools();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let channel = dm(&core, ada);
+    let mine = json!({ "note": "Tests run with  cargo test" });
+    let team = json!({ "note": "We ship on Fridays", "team": true });
+    send(&mut core, channel, &format!("note these\nmcp remember {mine}\nmcp remember {team}"));
+    settle(&mut core);
+    let notes: Vec<(Option<AgentId>, String)> = core.memories().iter().map(|m| (m.agent, m.text.clone())).collect();
+    assert_eq!(notes, [(Some(ada), "Tests run with cargo test".into()), (None, "We ship on Fridays".into())]);
+    let said: Vec<&MessageBody> = core.messages(channel).iter().map(|m| &m.body).collect();
+    assert!(said.contains(&&MessageBody::Notice { text: "Ada will remember: Tests run with cargo test".into() }));
+
+    // A new session starts with both.
+    let spec = AgentSpec { instructions: "Be brief.".into(), ..core.agent(ada).unwrap().spec.clone() };
+    core.execute(Command::UpdateAgent { agent: ada, spec }).unwrap();
+    send(&mut core, channel, "hello again");
+    settle(&mut core);
+    let heard = replies(&core, channel, ada).pop().unwrap_or_default();
+    assert!(heard.contains("What you remember from earlier sessions:\n- Tests run with cargo test"), "{heard}");
+    assert!(heard.contains("What your team remembers:\n- We ship on Fridays"), "{heard}");
+
+    // People forget, and add their own; notes are kept short.
+    let team_note = core.memories()[1].id;
+    core.execute(Command::Forget { memory: team_note }).unwrap();
+    core.execute(Command::Remember { agent: None, text: "Use British spelling".into() }).unwrap();
+    assert_eq!(core.memories().len(), 2);
+    let error = core.execute(Command::Remember { agent: Some(ada), text: "x".repeat(501) }).unwrap_err();
+    assert!(error.to_string().starts_with("Keep it to 500 characters"), "{error}");
+}
+
+#[test]
 fn team_tools_refuse_what_they_should() {
     let dir = tempfile::tempdir().unwrap();
     let mut core = with_team_tools();

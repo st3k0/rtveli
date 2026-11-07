@@ -4,6 +4,7 @@
 mod attachments;
 mod branches;
 mod files;
+mod memory;
 mod models;
 mod people;
 mod providers;
@@ -59,6 +60,8 @@ pub struct Core {
     branches: HashMap<AgentId, (rtveli_model::Branch, crate::git::DiffStat)>,
     /// Standing answers to permission questions, oldest first.
     rules: Vec<rtveli_model::PermissionRule>,
+    /// What agents remember, oldest first.
+    memories: Vec<rtveli_model::Memory>,
     /// How far each reader (`None`: the person at this computer) has read each channel.
     reads: HashMap<(Option<rtveli_model::PersonId>, ChannelId), rtveli_model::MessageId>,
     /// Sessions asking a provider for its models ([`Core::load_models`]).
@@ -114,6 +117,7 @@ impl Core {
             attachments: files.join("attachments"),
             branches: HashMap::new(),
             rules: store.rules()?,
+            memories: store.memories()?,
             reads: store.reads()?.into_iter().map(|(reader, channel, message)| ((reader, channel), message)).collect(),
             agents: store.agents()?,
             store,
@@ -328,6 +332,8 @@ impl Core {
             Command::AddPermissionRule { agent, pattern, allow } => self.add_rule(agent, &pattern, allow).map(done),
             Command::RemovePermissionRule { rule } => self.remove_rule(rule).map(done),
             Command::MarkRead { channel, message } => self.mark_read(channel, message).map(done),
+            Command::Remember { agent, text } => self.remember(agent, &text).map(|_| Outcome::Done),
+            Command::Forget { memory } => self.forget(memory).map(done),
         }
     }
 

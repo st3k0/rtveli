@@ -310,10 +310,12 @@ impl Core {
             Work::Resume { reason, .. } => Trigger::Resume(reason),
             Work::Workflow { workflow, text, .. } => Trigger::Workflow { workflow, text },
         };
+        let memory = self.memory_of(agent.id);
         let prompt = Prompt {
             agent,
             channel,
             others: &others,
+            memory: &memory,
             team_tools: live.token.is_some(),
             branch: self.branches.get(&agent.id).map(|(branch, _)| branch),
             fresh: live.fresh,
