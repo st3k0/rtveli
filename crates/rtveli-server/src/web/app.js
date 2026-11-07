@@ -353,8 +353,21 @@ function renderRail(data) {
     const fallback = on.some((a) => a.on_fallback);
     const working = on.some((a) => busy(a.status));
     const [ring, how] = fallback ? ["warn", "its plan ran out; agents moved to their fallback"] : working ? ["info", "working"] : ["ok", "ready"];
-    return el("button", { class: `rail-provider ${ring}`, title: `${PROVIDER_LABELS[kind]} · ${on.map((a) => a.name).join(", ")} · ${how}`, onclick: openSettings }, logo(kind, 18));
+    const usage = planText(kind);
+    const title = `${PROVIDER_LABELS[kind]} · ${on.map((a) => a.name).join(", ")} · ${how}${usage ? `\nPlan used: ${usage}` : ""}`;
+    const used = planUsed(kind);
+    // Inside the ring: how much of the plan is used, where the provider says.
+    const arc = used == null ? null : el("span", { class: "usage", style: `--used:${Math.round(used)}%` });
+    return el("button", { class: `rail-provider ${ring}`, title, onclick: openSettings }, ...[arc, logo(kind, 18)].filter(Boolean));
   }));
+}
+
+// How much of a provider's plan is used, as its sessions last said.
+const planWindows = (kind) => (state.data.plan_usage || []).find((u) => u.kind === kind)?.windows || [];
+const planUsed = (kind) => { const w = planWindows(kind); return w.length ? Math.max(...w.map((x) => x.used_percent)) : null; };
+function planText(kind) {
+  const windows = planWindows(kind);
+  return windows.length ? windows.map((w) => `${w.label} ${Math.round(w.used_percent)}%${w.resets_at ? ` (until ${new Date(w.resets_at).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })})` : ""}`).join(" · ") : null;
 }
 
 function showSection(section) {
@@ -555,7 +568,8 @@ function renderSettings(data) {
       : models ? el("span", { class: "note" }, `${models} models`)
       : listable && isOwner() ? el("button", { class: "ghost", onclick: () => run({ command: "load_models", provider: kind }) }, "List models") : null;
     return el("div", { class: "settings-row" }, el("span", { class: "tile" }, logo(kind, 18)),
-      el("div", { class: "grow" }, el("strong", {}, PROVIDER_LABELS[kind]), el("div", { class: "note" }, on.length ? on.join(", ") : "No agents")), right);
+      el("div", { class: "grow" }, el("strong", {}, PROVIDER_LABELS[kind]), el("div", { class: "note" }, on.length ? on.join(", ") : "No agents"),
+        planText(kind) ? el("div", { class: "plan-used" }, `Plan used: ${planText(kind)}`) : null), right);
   });
   $("page").replaceChildren(
     el("h2", {}, "Settings"),

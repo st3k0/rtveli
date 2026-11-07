@@ -15,7 +15,7 @@ mod skill;
 mod time;
 mod workflow;
 
-pub use agent::{Agent, AgentId, AgentSpec, Branch, ModelOption, Provider, ProviderKind, SpecError};
+pub use agent::{Agent, AgentId, AgentSpec, Branch, ModelOption, Provider, ProviderKind, SpecError, UsageWindow};
 pub use channel::{Channel, ChannelError, ChannelId, ChannelKind, ChannelSpec};
 pub use look::{Effort, Look, Shape, Swatch};
 pub use memory::{Memory, MemoryError, MemoryId, memory_text};

@@ -100,6 +100,13 @@ fn drive(conn: &Arc<Conn>, emit: &Emit, turn: &Mutex<Turn>, thread_start: Value,
     if let Err(e) = conn.notify("initialized", Value::Null) {
         return emit.send(SessionEvent::Error(format!("Codex did not start: {e}")));
     }
+    // How much of the plan is used; later changes come as notifications.
+    if let Ok(read) = wait(conn.request("account/rateLimits/read", Value::Null)) {
+        let windows = crate::plan_usage::from_codex(read.get("rateLimits").unwrap_or(&Value::Null));
+        if !windows.is_empty() {
+            emit.send(SessionEvent::PlanUsage(windows));
+        }
+    }
     if let Ok(list) = wait(conn.request("model/list", json!({}))) {
         let models = model_options(&list);
         if !models.is_empty() {
@@ -237,6 +244,10 @@ fn notification(method: &str, params: &Value, turn: &Mutex<Turn>) -> Vec<Session
             let steps = params.get("plan").and_then(Value::as_array).cloned().unwrap_or_default();
             let steps: Vec<String> = steps.iter().filter_map(|s| s.get("step")?.as_str().map(String::from)).collect();
             if steps.is_empty() { Vec::new() } else { vec![SessionEvent::Plan(steps)] }
+        }
+        "account/rateLimits/updated" => {
+            let windows = crate::plan_usage::from_codex(params.get("rateLimits").unwrap_or(&Value::Null));
+            if windows.is_empty() { Vec::new() } else { vec![SessionEvent::PlanUsage(windows)] }
         }
         "thread/tokenUsage/updated" => {
             let used = params.pointer("/tokenUsage/last/totalTokens").and_then(Value::as_u64);

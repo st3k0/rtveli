@@ -178,7 +178,22 @@ fn provider(app: &App, kind: ProviderKind, k: &Kit) -> El {
         (k.c.success.fg, "ready")
     };
     let names: Vec<&str> = on_it.iter().map(|a| a.name()).collect();
-    let help = format!("{} · {} · {state}", short_label(kind), names.join(", "));
+    let mut help = format!("{} · {} · {state}", short_label(kind), names.join(", "));
+    if let Some(usage) = super::plan_usage_text(app, kind) {
+        help.push_str(&format!("\nPlan used: {usage}"));
+    }
+    let mut face = el().size(34.0, 34.0);
+    // Inside the ring: how much of the plan is used, where the provider says.
+    if let Some(used) = super::plan_used(app, kind) {
+        face = face.child(
+            rune_kit::ProgressCircle::new(used)
+                .size(34.0)
+                .build(k)
+                .absolute(0.0, 0.0)
+                .key(format!("rail-usage-{}", kind.id())),
+        );
+    }
+    face = face.child(row().size(34.0, 34.0).absolute(0.0, 0.0).center().child(logos::logo(kind, 18.0, k)));
     row()
         .key(format!("rail-provider-{}", kind.id()))
         .role("button")
@@ -189,6 +204,6 @@ fn provider(app: &App, kind: ProviderKind, k: &Kit) -> El {
         .radius(20.0)
         .center()
         .border(2.0, ring)
-        .child(logos::logo(kind, 18.0, k))
+        .child(face)
         .on_press(App::open_settings)
 }

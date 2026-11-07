@@ -51,6 +51,8 @@ pub struct Core {
     team: Option<Team>,
     /// Agents running on their fallback provider, after their plan hit a limit.
     on_fallback: HashSet<AgentId>,
+    /// How much of each provider's plan is used, as its sessions last said.
+    plan_usage: HashMap<ProviderKind, Vec<rtveli_model::UsageWindow>>,
     /// The models each kind of provider offered in its latest session.
     models: HashMap<ProviderKind, Vec<ModelOption>>,
     /// Where isolated agents' worktrees go.
@@ -132,6 +134,7 @@ impl Core {
             team: None,
             on_fallback: HashSet::new(),
             models: HashMap::new(),
+            plan_usage: HashMap::new(),
             probes: HashMap::new(),
             workflows: Vec::new(),
             runs: Vec::new(),

@@ -558,6 +558,11 @@ impl Core {
                     self.models.insert(kind, models);
                 }
             }
+            SessionEvent::PlanUsage(windows) => {
+                if let Some(kind) = kind {
+                    rtveli_model::UsageWindow::merge(self.plan_usage.entry(kind).or_default(), windows);
+                }
+            }
             SessionEvent::Notice(text) => {
                 conversation.push(store, by_agent(), MessageBody::Notice { text })?;
             }

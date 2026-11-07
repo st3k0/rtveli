@@ -123,6 +123,14 @@ pub fn team(app: &mut App) {
 
     event(app, ada, launch, SessionEvent::Ready { session_id: "preview".into() });
     event(app, linus, launch, SessionEvent::Ready { session_id: "preview".into() });
+    // How much of each plan is used, as Claude Code and Codex report it.
+    let window = |label: &str, used_percent: f32| rtveli_core::model::UsageWindow {
+        label: label.into(),
+        used_percent,
+        resets_at: None,
+    };
+    event(app, ada, launch, SessionEvent::PlanUsage(vec![window("5-hour", 62.0)]));
+    event(app, linus, launch, SessionEvent::PlanUsage(vec![window("5-hour", 18.0), window("Weekly", 41.0)]));
     say(app, launch, "@Ada the sign-in test fails. Fix it, then get Linus to review.");
     event(
         app,

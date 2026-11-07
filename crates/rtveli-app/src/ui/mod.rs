@@ -123,6 +123,28 @@ pub fn status_label(status: Status) -> &'static str {
     }
 }
 
+/// How much of a provider's plan is used, in a line: "5-hour 42% (until Mon 14:00) · Weekly 7%".
+/// `None` until the provider has said.
+pub fn plan_usage_text(app: &App, kind: rtveli_core::model::ProviderKind) -> Option<String> {
+    let windows = app.core.plan_usage(kind);
+    if windows.is_empty() {
+        return None;
+    }
+    let parts: Vec<String> = windows
+        .iter()
+        .map(|w| {
+            let until = w.resets_at.map(|at| format!(" (until {})", app.core.local_time(at))).unwrap_or_default();
+            format!("{} {:.0}%{until}", w.label, w.used_percent)
+        })
+        .collect();
+    Some(parts.join(" · "))
+}
+
+/// The most of a provider's plan any window has used, 0 to 1.
+pub fn plan_used(app: &App, kind: rtveli_core::model::ProviderKind) -> Option<f32> {
+    app.core.plan_usage(kind).iter().map(|w| w.used_percent / 100.0).reduce(f32::max)
+}
+
 pub fn dot(color: Color, size: f32) -> El {
     el().size(size, size).radius(size / 2.0).fill(color)
 }

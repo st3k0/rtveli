@@ -538,6 +538,25 @@ fn a_message_starting_with_a_skill_gives_agents_its_instructions() {
 }
 
 #[test]
+fn plan_usage_is_kept_per_provider_window_by_window() {
+    use rtveli_agents::SessionEvent;
+    use rtveli_core::model::UsageWindow;
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let channel = dm(&core, ada);
+    let window = |label: &str, used_percent: f32| UsageWindow { label: label.into(), used_percent, resets_at: None };
+    core.apply_event(ada, channel, SessionEvent::PlanUsage(vec![window("5-hour", 10.0), window("Weekly", 3.0)]))
+        .unwrap();
+    core.apply_event(ada, channel, SessionEvent::PlanUsage(vec![window("5-hour", 55.0)])).unwrap();
+    let kind = ProviderKind::Custom;
+    let shown: Vec<(&str, f32)> = core.plan_usage(kind).iter().map(|w| (w.label.as_str(), w.used_percent)).collect();
+    assert_eq!(shown, [("5-hour", 55.0), ("Weekly", 3.0)], "a window is replaced; the others stay");
+    let snapshot = core.snapshot();
+    assert_eq!(snapshot.plan_usage.iter().map(|u| u.kind).collect::<Vec<_>>(), [kind]);
+}
+
+#[test]
 fn team_tools_refuse_what_they_should() {
     let dir = tempfile::tempdir().unwrap();
     let mut core = with_team_tools();

@@ -276,6 +276,19 @@ repository never touch each other's files or the user's checkout.
   sender left uncommitted, adds to the task where its branch is and how to diff it, and records the
   branch on the `Handoff` message.
 
+## Plan usage
+
+- **What providers say.** Codex answers `account/rateLimits/read` (asked as each session starts,
+  model probes included) and sends `account/rateLimits/updated`; Claude Code's adapter passes the
+  SDK's rate-limit events on in a usage update's `_meta["_claude/rateLimit"]`. `plan_usage.rs`
+  turns both into `UsageWindow`s (a label from the window's length or kind, the percent used, when
+  it resets) and the session emits `SessionEvent::PlanUsage`.
+- **Kept per provider.** The core merges windows by label (updates are sparse) per provider kind,
+  for the snapshot (`plan_usage`) and `Workspace::plan_usage`. Nothing is stored: it's as fresh as
+  the provider's last word since the core started.
+- **Shown** as a ring of the fullest window inside each provider's mark on the rail (desktop:
+  rune-kit's `ProgressCircle`; web: a masked conic gradient), and as text in Settings.
+
 ## Skills
 
 - **What they are.** A `Skill` is a name (a slug: `fix-tests`), a line on what it's for and

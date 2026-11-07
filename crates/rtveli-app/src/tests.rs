@@ -494,6 +494,19 @@ fn people_add_and_forget_what_agents_remember() {
 }
 
 #[test]
+fn plan_usage_shows_on_the_rail_and_in_settings() {
+    let mut rt = preview(scenes::team);
+    assert_on_screen(&rt, &["rail-usage-claude_code", "rail-usage-codex"]);
+    press(&mut rt, "rail-settings");
+    assert_on_screen(&rt, &["provider-usage-claude_code", "provider-usage-codex"]);
+    assert!(rt.find("provider-usage-gemini").is_none(), "nothing said, nothing shown");
+    assert_eq!(
+        crate::ui::plan_usage_text(&rt.state, rtveli_core::model::ProviderKind::Codex).as_deref(),
+        Some("5-hour 18% · Weekly 41%")
+    );
+}
+
+#[test]
 fn skills_are_written_in_settings_and_suggested_after_a_slash() {
     let mut rt = preview(scenes::chat);
     let shown = |app: &App| app.suggestions().into_iter().map(|s| s.text().to_string()).collect::<Vec<_>>();

@@ -8,6 +8,11 @@ use super::Core;
 use crate::command::{CoreError, Outcome};
 
 impl Core {
+    /// How much of the provider's plan is used, as its sessions last said (empty until one does).
+    pub fn plan_usage(&self, kind: ProviderKind) -> &[rtveli_model::UsageWindow] {
+        self.plan_usage.get(&kind).map_or(&[], Vec::as_slice)
+    }
+
     /// Whether the provider's models are being asked for.
     pub fn loading_models(&self, kind: ProviderKind) -> bool {
         self.probes.contains_key(&kind)
@@ -40,6 +45,11 @@ impl Core {
                     SessionEvent::Models(models) => {
                         self.models.insert(kind, models);
                         true
+                    }
+                    SessionEvent::PlanUsage(windows) => {
+                        rtveli_model::UsageWindow::merge(self.plan_usage.entry(kind).or_default(), windows);
+                        changed = true;
+                        false
                     }
                     SessionEvent::Ready { .. } | SessionEvent::Exited(_) => true,
                     SessionEvent::Error(e) => {

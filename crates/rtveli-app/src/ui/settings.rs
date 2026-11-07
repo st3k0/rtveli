@@ -129,7 +129,15 @@ fn providers(app: &App, k: &Kit) -> El {
                             .child(text(short_label(kind)).font(k.ty.ui_medium).color(k.c.text_base))
                             .child(text(used).font(k.ty.small).color(k.c.text_faint).truncate().shrink()),
                     )
-                    .child(text(hint(kind)).font(k.ty.small).color(k.c.text_muted).wrap().w_full()),
+                    .child(text(hint(kind)).font(k.ty.small).color(k.c.text_muted).wrap().w_full())
+                    .children(super::plan_usage_text(app, kind).map(|usage| {
+                        text(format!("Plan used: {usage}"))
+                            .key(format!("provider-usage-{}", kind.id()))
+                            .font(k.ty.small_medium)
+                            .color(k.c.text_base)
+                            .wrap()
+                            .w_full()
+                    })),
             )
             .child(models_el);
         body = body.child(line);

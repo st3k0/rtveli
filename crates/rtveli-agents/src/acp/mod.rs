@@ -267,6 +267,12 @@ fn dispatch(conn: &Conn, emit: &Emit, msg: &Value) {
             if let Some(event) = msg.pointer("/params/update").and_then(parse_update) {
                 emit.send(event);
             }
+            // Claude Code passes its plan's rate-limit events on with its usage updates.
+            if let Some(window) =
+                msg.pointer("/params/update/_meta/_claude~1rateLimit").and_then(crate::plan_usage::from_claude)
+            {
+                emit.send(SessionEvent::PlanUsage(vec![window]));
+            }
         }
         (None, Some(id)) => conn.resolve(id, msg),
         _ => {}

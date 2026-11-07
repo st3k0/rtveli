@@ -73,6 +73,9 @@ cargo run -p rtveli-app
 - **Permission rules.** Press **Always allow for Ada** when Ada asks, and Rtveli says yes to that for
   her from then on. Settings lists the rules, removes them, and adds rules for every agent with `*`
   for anything (``Run `cargo test*``), allowing or refusing.
+- **Plan usage.** How much of your Claude Code and Codex plans is used, window by window (the five
+  hours, the week, the month) with when each starts again, as the providers report it: a ring
+  around each provider on the rail, and the numbers in Settings.
 - **Skills.** Start a message with `/review src/session.rs` and the agents it goes to follow the
   skill's instructions, with the rest as what it's for. Typing `/` lists them. Three come with
   Rtveli (`/review`, `/fix-tests`, `/explain`); write your own in Settings.

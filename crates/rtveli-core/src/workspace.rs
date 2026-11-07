@@ -89,6 +89,11 @@ pub trait Workspace {
         false
     }
 
+    /// How much of the provider's plan is used, window by window, as its sessions last said.
+    fn plan_usage(&self, _kind: ProviderKind) -> &[rtveli_model::UsageWindow] {
+        &[]
+    }
+
     /// The branch of its own an isolated agent works on, and what it has changed.
     fn branch_of(&self, _agent: AgentId) -> Option<BranchState> {
         None
@@ -264,6 +269,9 @@ impl Workspace for Core {
     fn loading_models(&self, kind: ProviderKind) -> bool {
         Core::loading_models(self, kind)
     }
+    fn plan_usage(&self, kind: ProviderKind) -> &[rtveli_model::UsageWindow] {
+        Core::plan_usage(self, kind)
+    }
     fn changes(&mut self, agent: AgentId) -> Result<Vec<rtveli_model::FileEdit>, CoreError> {
         Core::changes(self, agent)
     }
@@ -337,6 +345,9 @@ pub struct Snapshot {
     pub workflows: Vec<WorkflowState>,
     /// The models each kind of provider offered.
     pub models: Vec<ProviderModels>,
+    /// How much of each provider's plan is used, where providers say.
+    #[serde(default)]
+    pub plan_usage: Vec<ProviderUsage>,
     /// Providers being asked for their models.
     #[serde(default)]
     pub loading_models: Vec<ProviderKind>,
@@ -456,6 +467,13 @@ pub struct ProviderModels {
     pub models: Vec<ModelOption>,
 }
 
+/// How much of a provider's plan is used.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProviderUsage {
+    pub kind: ProviderKind,
+    pub windows: Vec<rtveli_model::UsageWindow>,
+}
+
 /// One channel's messages, oldest first: its latest, or those that changed since a revision.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ChannelMessages {
@@ -536,8 +554,14 @@ impl Core {
             .map(|&kind| ProviderModels { kind, models: Core::models(self, kind).to_vec() })
             .filter(|m| !m.models.is_empty())
             .collect();
+        let plan_usage = ProviderKind::ALL
+            .iter()
+            .map(|&kind| ProviderUsage { kind, windows: Core::plan_usage(self, kind).to_vec() })
+            .filter(|u| !u.windows.is_empty())
+            .collect();
         Snapshot {
             me: None,
+            plan_usage,
             people: self.people().unwrap_or_default(),
             agents,
             channels,
