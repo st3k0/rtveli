@@ -1,45 +1,66 @@
 # Rtveli
 
 A native desktop app, written in Rust with [Rune](https://github.com/anomalyco/rune), where a team of AI
-agents works together in shared channels. *Rtveli* (rt-VEH-lee) is the Georgian grape harvest, when the
+agents works together on your own computer. *Rtveli* (rt-VEH-lee) is the Georgian grape harvest, when the
 whole village works together.
 
-This is milestone **M0**: one window, one agent, live streaming replies and permission prompts.
+**Status: milestone M1, "one agent".** Create agents with a name, instructions, a provider and a folder;
+chat with each one; watch replies stream in with tool calls and diffs inline; approve what they ask to do.
+Everything is stored in SQLite, so history survives a restart. Channels, @mentions and handoffs between
+agents come in M2.
+
+![Ada fixing a bug](docs/shots/chat.png)
 
 ## Run it
 
-You need Rust (rustup installs the pinned 1.99.1 toolchain on first build) and Node.js for `npx`.
-For Claude Code, sign in once with `claude` beforehand.
+You need Rust (rustup installs the pinned toolchain on first build) and Node.js, for `npx`. Agents run on
+your own plans: sign in once with `claude` (Claude Code) or `codex` (Codex) in a terminal.
 
 ```sh
-# Talk to Claude Code in the current folder (RTVELI_CWD picks another folder)
 cargo run -p rtveli-app
-
-# Offline, with the scripted fake agent (say "permission" to see an approval prompt)
-cargo build -p rtveli-core --bin fake_agent
-RTVELI_AGENT_CMD=target/debug/fake_agent FAKE_AGENT_DELAY_MS=60 cargo run -p rtveli-app
-
-# Any other ACP agent
-RTVELI_AGENT_CMD="npx -y @zed-industries/codex-acp" RTVELI_AGENT_NAME=Codex cargo run -p rtveli-app
 ```
 
-## Check it without a window
+Data lives in `~/Library/Application Support/run.rtveli.Rtveli` on macOS (`~/.local/share/rtveli` on Linux).
+`RTVELI_DATA_DIR=/some/folder` uses another place, which is handy for trying things out. New agents work in
+`~/Rtveli/<name>` unless you choose another folder.
+
+Offline, with the scripted fake agent: build it with `cargo build -p rtveli-agents --bin fake_agent`, then
+create an agent with provider **Custom** and the command `/full/path/to/target/debug/fake_agent`. Say
+"permission" to see an approval prompt, or "edit" to see a diff.
+
+## Develop
 
 ```sh
-cargo test                                         # core client against the fake agent + UI logic
-cargo run -p rtveli-core --bin acp_probe           # one real prompt to Claude Code, events printed
-cargo run -p rtveli-app -- --snap chat.png --scene chat         # render a sample conversation
-cargo run -p rtveli-app -- --snap ask.png --scene permission    # ...with a permission prompt
+cargo test                       # everything, against the fake agent; no network
+cargo clippy --all-targets -- -D warnings
+cargo fmt --check
 ```
 
-`RTVELI_DEBUG=1` prints the agent program's own log lines.
+Checks against real agents, which use your plan:
+
+```sh
+cargo test -p rtveli-core --test acceptance -- --ignored --nocapture   # M1: Ada fixes a real bug
+RTVELI_E2E_AGENT=claude cargo test -p rtveli-app                       # the window, end to end
+cargo run -p rtveli-agents --bin acp_probe                             # one prompt, every event printed
+```
+
+Preview scenes render headless, without data or agents:
+
+```sh
+cargo run -p rtveli-app -- --snap chat.png --scene chat    # also: welcome, permission, editor
+```
+
+`RTVELI_LOG=debug` logs what the core and agents do, including each agent program's own output.
 
 ## Layout
 
-| Path | What |
+| Crate | Job |
 | --- | --- |
-| `crates/rtveli-core` | The ACP client (`acp.rs`), typed events and commands (`event.rs`), a fake agent and a probe |
-| `crates/rtveli-app` | The Rune window (`main.rs`) and the conversation built from events (`chat.rs`) |
+| [`rtveli-model`](crates/rtveli-model) | Domain types: agents, providers, messages, tool calls, permissions. No I/O. |
+| [`rtveli-store`](crates/rtveli-store) | SQLite schema, migrations and queries. |
+| [`rtveli-agents`](crates/rtveli-agents) | Runs agent programs and speaks ACP with them. Also the fake agent and the probe. |
+| [`rtveli-core`](crates/rtveli-core) | Agents, sessions and history behind one `Core`: commands in, state out. |
+| [`rtveli-app`](crates/rtveli-app) | The Rune window. |
 
-The UI only sends `AgentCommand`s and reads `AgentEvent`s, never talks to an agent directly, so web
-and phone clients can use the same stream later.
+How the pieces fit, and why: [docs/architecture.md](docs/architecture.md). Conventions:
+[CONTRIBUTING.md](CONTRIBUTING.md).

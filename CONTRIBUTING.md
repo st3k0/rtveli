@@ -1,0 +1,31 @@
+# Contributing
+
+## Before you push
+
+```sh
+cargo fmt
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+CI runs the same three. Real-agent checks are opt-in; see the README.
+
+## Conventions
+
+- **Crate boundaries.** Dependencies point app → core → {store, agents} → model. The app never imports
+  `rtveli-store` or `rtveli-agents`; it goes through `rtveli-core` (which re-exports the model as
+  `rtveli_core::model`).
+- **State changes go through `Command`.** Add a variant rather than a new public method that mutates
+  `Core`, so remote clients get the feature too.
+- **Errors.** Library crates return typed errors (`thiserror`), with messages written for the person
+  using the app ("An agent named “Ada” already exists."). No `unwrap`/`expect` outside tests (clippy
+  warns); a panic is reserved for a broken invariant, with a message saying which.
+- **Logging.** Use `tracing`. Nothing prints to stdout or stderr from library code.
+- **Storage.** Never edit a shipped migration; add a new one. Store structured fields as JSON only when
+  nothing queries them.
+- **Tests.** Name a test for the behaviour it checks (`names_are_unique_ignoring_case`). Prefer the fake
+  agent or `Core::apply_event` over mocks. UI tests press real buttons in the headless runtime.
+- **UI.** Views read `&App` and wire handlers to `App` actions; they never change state themselves. Give
+  every control a stable `key`, because tests find controls by it.
+- **Commits.** One logical change per commit, in the imperative: "Store tool call diffs", not
+  "fixes".
