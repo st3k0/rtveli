@@ -1,6 +1,7 @@
 //! [`Core`]: agents, channels, their sessions and history. This file holds the state, reading,
 //! and agent and channel changes; `turns` runs agent sessions; `team` serves the team tools.
 
+mod people;
 mod providers;
 mod team;
 mod turns;
@@ -53,6 +54,8 @@ pub struct Core {
     tz: jiff::tz::TimeZone,
     /// Set on drop, to stop the clock thread.
     clock_stop: Arc<AtomicBool>,
+    /// Who the command being run is for ([`Core::execute_as`]); the local user otherwise.
+    actor: rtveli_model::Author,
     wake: Arc<Mutex<Wake>>,
 }
 
@@ -97,6 +100,7 @@ impl Core {
             last_runs: HashMap::new(),
             tz: jiff::tz::TimeZone::system(),
             clock_stop: Arc::new(AtomicBool::new(false)),
+            actor: rtveli_model::Author::User,
             wake: Arc::new(Mutex::new(wake)),
         };
         core.reload_channels()?;

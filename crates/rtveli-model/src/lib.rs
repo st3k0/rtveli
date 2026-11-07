@@ -8,6 +8,7 @@ mod channel;
 mod mention;
 mod message;
 mod permission;
+mod person;
 mod time;
 mod workflow;
 
@@ -16,6 +17,7 @@ pub use channel::{Channel, ChannelError, ChannelId, ChannelKind, ChannelSpec};
 pub use mention::{MENTION_ALL, mentions};
 pub use message::{AgentRef, Author, FileEdit, Message, MessageBody, MessageId, ToolCall, ToolStatus};
 pub use permission::{PermissionKind, PermissionOption, PermissionRequest, RequestId};
+pub use person::{MAX_PERSON_NAME_LEN, Person, PersonError, PersonId, PersonRef, Role, validate_person_name};
 pub use time::Timestamp;
 pub use workflow::{
     MAX_WORKFLOW_NAME_LEN, Run, RunId, RunStatus, RunTrigger, Schedule, Step, Weekday, Workflow, WorkflowError,

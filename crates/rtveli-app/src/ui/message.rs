@@ -14,6 +14,7 @@ pub fn view(app: &App, channel: &Channel, message: &Message, k: &Kit) -> El {
     let label = |s: &str| text(s.to_string()).font(k.ty.small_medium).color(k.c.text_muted);
     let author = match &message.author {
         Author::User => "You",
+        Author::Person(person) => person.name.as_str(),
         Author::Agent(agent) => agent.name.as_str(),
         Author::System => "Rtveli",
     };
@@ -25,7 +26,7 @@ pub fn view(app: &App, channel: &Channel, message: &Message, k: &Kit) -> El {
             .padding(12.0)
             .radius(k.radius.lg)
             .fill(k.c.surface_base)
-            .child(label("You"))
+            .child(label(author))
             .child(text(said.clone()).font(k.ty.body).color(k.c.text_base).wrap().w_full().selectable(true)),
         MessageBody::Agent { text: said } => col().key(key).w_full().gap(4.0).px(12.0).child(label(author)).child(
             Markdown::new(said.clone())
@@ -71,7 +72,7 @@ pub fn view(app: &App, channel: &Channel, message: &Message, k: &Kit) -> El {
         MessageBody::Notice { text: note } => {
             let shown = match &message.author {
                 Author::Agent(agent) => format!("{}: {note}", agent.name),
-                Author::User | Author::System => note.clone(),
+                Author::User | Author::Person(_) | Author::System => note.clone(),
             };
             text(shown).key(key).font(k.ty.small).color(k.c.text_muted).wrap().w_full().px(12.0)
         }

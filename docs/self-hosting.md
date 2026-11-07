@@ -1,0 +1,70 @@
+# Self-hosting Rtveli
+
+`rtveli-server` is Rtveli without a window. It runs the same core as the desktop app on a server
+(a VPS, a box under a desk), serves a web client at `/`, and keeps the workspace in one SQLite file.
+Your teammates open their invite link in a browser; the agents run on the server, on the plans
+signed in there.
+
+## With Docker
+
+```sh
+docker build -t rtveli .
+docker run -d --name rtveli --restart unless-stopped \
+  -p 127.0.0.1:7420:7420 \
+  -v rtveli-data:/data -v rtveli-home:/home/rtveli -v rtveli-work:/work \
+  rtveli rtveli-server --listen 0.0.0.0:7420 --data /data \
+    --public-url https://rtveli.example.com --owner Mirian
+docker logs rtveli                    # your owner link, printed on the first start
+docker exec -it rtveli claude         # sign Claude Code in, once
+docker exec -it rtveli codex login    # sign Codex in, once
+```
+
+The image has Node (for Claude Code's and Gemini's adapters), git, and the `claude` and `codex` CLIs.
+Three volumes keep what matters across upgrades: `/data` (the workspace), `/home/rtveli` (the agents'
+sign-ins) and `/work` (a place for the agents' folders; point new agents at `/work/<name>`).
+
+## With systemd (Debian, Ubuntu)
+
+From a checkout, with Rust, Node.js and git installed:
+
+```sh
+sh deploy/install.sh https://rtveli.example.com
+```
+
+It builds `rtveli-server`, adds a `rtveli` system user whose home is `/var/lib/rtveli`, installs
+[`deploy/rtveli.service`](../deploy/rtveli.service), starts it, and prints your owner link. Then sign
+the agents in as that user: `sudo -iu rtveli claude` and `sudo -iu rtveli codex login`. The unit
+keeps agents to `/var/lib/rtveli` (`ProtectSystem`, `ProtectHome`), so put their folders under
+`/var/lib/rtveli/work`.
+
+## HTTPS
+
+`rtveli-server` speaks plain HTTP; put it behind a reverse proxy that adds HTTPS, because invite
+links are bearer tokens. With [Caddy](https://caddyserver.com), the whole config is:
+
+```
+rtveli.example.com {
+	reverse_proxy 127.0.0.1:7420
+}
+```
+
+nginx works too; pass WebSocket upgrades for `/api/events`. Set `--public-url` to the HTTPS address
+so the links Rtveli prints point there.
+
+## People
+
+- The **first start** makes the owner (`--owner NAME`, default "Owner") and prints their link once.
+- **Invite** teammates from the web client (Invite a teammate), or on the server with
+  `rtveli-server invite NAME`. Each gets their own link; open it once, and the browser remembers it.
+- **Lost a link?** `rtveli-server link NAME` prints a new one; the old one stops working.
+- **Owners** do everything. **Members** write in channels, answer permission questions and
+  approvals, run workflows and stop work. Making or changing agents, channels and workflows is the
+  owner's, because an agent's command and folder run on the server.
+
+Only the token's SHA-256 is stored, so the database alone can't sign anyone in.
+
+## Upgrading and backups
+
+Stop the server, replace the binary (or rebuild the image), start it again. Migrations run on start;
+a database newer than the build is refused, never changed. To back up, copy `rtveli.db` from the
+data folder while the server is stopped, or use `sqlite3 rtveli.db ".backup backup.db"` while it runs.

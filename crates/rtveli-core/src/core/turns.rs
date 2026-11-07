@@ -56,8 +56,8 @@ pub(crate) struct SessionKey {
 /// A turn waiting to run.
 #[derive(Clone, Debug)]
 pub(crate) enum Work {
-    /// The user's message (`id`) addressed the agent.
-    Message { id: MessageId, text: String },
+    /// A person's message (`id`) addressed the agent; `from` names them on a shared workspace.
+    Message { id: MessageId, text: String, from: Option<String> },
     /// Another agent handed over a task, in message `id`. `depth` counts handoffs in the chain.
     Handoff { id: MessageId, from: String, task: String, depth: u8 },
     /// A workflow's step for the agent, posted as message `id`; its turn ending moves `run` on.
@@ -171,7 +171,12 @@ impl Core {
         let channel = self.channel(channel_id).cloned().ok_or(StoreError::NoSuchChannel(channel_id))?;
         let (targets, outsiders) = self.route(&channel, text);
         let conversation = self.conversations.get_mut(&channel_id).ok_or(StoreError::NoSuchChannel(channel_id))?;
-        let id = conversation.push(&self.store, Author::User, MessageBody::User { text: text.into() })?.id;
+        let author = self.actor.clone();
+        let from = match &author {
+            Author::Person(person) => Some(person.name.clone()),
+            _ => None,
+        };
+        let id = conversation.push(&self.store, author, MessageBody::User { text: text.into() })?.id;
         for name in outsiders {
             let text =
                 format!("{name} isn't in #{}. Add them in the channel's settings to ask them here.", channel.name());
@@ -179,7 +184,7 @@ impl Core {
         }
         for &agent in &targets {
             let key = SessionKey { agent, channel: channel_id };
-            self.queue.entry(key).or_default().push_back(Work::Message { id, text: text.into() });
+            self.queue.entry(key).or_default().push_back(Work::Message { id, text: text.into(), from: from.clone() });
             self.start_next(key);
         }
         Ok(Outcome::Sent { to: targets })
@@ -271,7 +276,7 @@ impl Core {
             .cloned()
             .collect();
         let trigger = match work {
-            Work::Message { text, .. } => Trigger::Message(text),
+            Work::Message { text, from, .. } => Trigger::Message { text, from: from.as_deref() },
             Work::Handoff { from, task, .. } => Trigger::Handoff { from, task },
             Work::Resume { reason, .. } => Trigger::Resume(reason),
             Work::Workflow { workflow, text, .. } => Trigger::Workflow { workflow, text },
@@ -364,7 +369,7 @@ impl Core {
         };
         live.send(SessionCommand::Permission { request_id: request.request_id, option_id });
         if let Some(conversation) = self.conversations.get_mut(&key.channel) {
-            conversation.push(&self.store, Author::User, MessageBody::Notice { text: note })?;
+            conversation.push(&self.store, self.actor.clone(), MessageBody::Notice { text: note })?;
         }
         Ok(())
     }

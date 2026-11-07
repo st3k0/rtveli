@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{AgentId, ChannelId, RunId, Timestamp};
+use crate::{AgentId, ChannelId, PersonRef, RunId, Timestamp};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -21,17 +21,34 @@ pub struct Message {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Author {
+    /// The person at this computer (the desktop app).
     User,
+    /// Someone on a shared workspace, through the server.
+    Person(PersonRef),
     Agent(AgentRef),
     /// Rtveli itself.
     System,
 }
 
 impl Author {
+    /// Whether a person wrote it (at this computer or through the server).
+    pub fn is_person(&self) -> bool {
+        matches!(self, Author::User | Author::Person(_))
+    }
+
+    /// A person's name, for what they wrote; "You" at this computer.
+    pub fn person_name(&self) -> Option<&str> {
+        match self {
+            Author::User => Some("You"),
+            Author::Person(person) => Some(&person.name),
+            Author::Agent(_) | Author::System => None,
+        }
+    }
+
     pub fn agent(&self) -> Option<AgentId> {
         match self {
             Author::Agent(agent) => Some(agent.id),
-            Author::User | Author::System => None,
+            Author::User | Author::Person(_) | Author::System => None,
         }
     }
 }

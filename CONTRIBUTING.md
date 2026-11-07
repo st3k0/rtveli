@@ -15,7 +15,8 @@ CI runs the same three. Real-agent checks are opt-in; see the README.
 - **Crate boundaries.** Dependencies point app → core → {store, agents, hub} → model. The app never
   imports `rtveli-store` or `rtveli-agents`; it goes through `rtveli-core`, which re-exports the model as
   `rtveli_core::model`. (It uses `rtveli-hub` only to serve `rtveli --mcp`, and `rtveli-agents` only to
-  serve `rtveli --demo-agent`.)
+  serve `rtveli --demo-agent`.) `rtveli-server` follows the same rule, and the two clients never
+  depend on each other.
 - **Agent-facing text.** Prompts and team tool answers are read by models. Keep them short, specific and
   self-contained, and test their exact wording where it matters.
 - **State changes go through `Command`.** Add a variant rather than a new public method that mutates
@@ -28,6 +29,9 @@ CI runs the same three. Real-agent checks are opt-in; see the README.
   nothing queries them.
 - **Tests.** Name a test for the behaviour it checks (`names_are_unique_ignoring_case`). Prefer the fake
   agent or `Core::apply_event` over mocks. UI tests press real buttons in the headless runtime.
+- **Server.** Handlers send work to the engine thread with `Engine::with`; they never hold `Core`.
+  A new command is allowed for members only if it is in `members_may`; the default is owner-only.
+  The web client builds the page with DOM calls (`el(...)`), never `innerHTML`.
 - **UI.** Views read `&App` and wire handlers to `App` actions; they never change state themselves. Give
   every control a stable `key`, because tests find controls by it. Don't wrap groups of controls in a
   kit `Field`: it takes presses to focus its one control.
