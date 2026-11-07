@@ -10,8 +10,10 @@ mod conversation;
 mod core;
 pub mod paths;
 pub mod prompt;
+mod schedule;
 
 pub use crate::command::{Command, CoreError, Outcome};
 pub use crate::core::{Core, MAX_HANDOFF_DEPTH, MAX_HANDOFFS_PER_HOUR, Status, Usage};
+pub use jiff::tz::TimeZone;
 pub use rtveli_agents::{SessionEvent, ToolCallUpdate, Wake};
 pub use rtveli_model as model;

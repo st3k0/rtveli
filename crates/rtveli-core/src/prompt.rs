@@ -23,6 +23,8 @@ pub enum Trigger<'a> {
     Handoff { from: &'a str, task: &'a str },
     /// Interrupted work starts again (on another provider); the text says why.
     Resume(&'a str),
+    /// A workflow's step for the agent.
+    Workflow { workflow: &'a str, text: &'a str },
 }
 
 /// Everything a turn's prompt is built from.
@@ -138,6 +140,10 @@ impl Prompt<'_> {
                     "{from} handed you a task:\n{task}\n\nWhen you are done, reply in the channel with what you did."
                 )
             }
+            Trigger::Workflow { workflow, text } => format!(
+                "The workflow \u{201c}{workflow}\u{201d} asks you to do this:\n{text}\n\nWhen you are done, reply in the \
+                 channel with what you did."
+            ),
             Trigger::Resume(reason) => format!(
                 "{reason}\nCarry on with the task from where the conversation above stops. Check what is already \
                  done before doing it again."
@@ -158,6 +164,17 @@ pub(crate) fn history_line(message: &Message, reader: &Agent) -> Option<String> 
         MessageBody::User { text } | MessageBody::Agent { text } => format!("{who}: {}", clip(text)),
         MessageBody::Tool(call) => format!("[{who} used a tool: {} ({})]", call.title, call.status.label()),
         MessageBody::Handoff { to, task } => format!("[{who} handed a task to {}: {}]", to.name, clip(task)),
+        MessageBody::WorkflowStep { workflow, to, text, .. } => {
+            format!("[The workflow \u{201c}{workflow}\u{201d} asked {}: {}]", to.name, clip(text))
+        }
+        MessageBody::Approval { workflow, text, approved, .. } => {
+            let answer = match approved {
+                Some(true) => "approved",
+                Some(false) => "rejected",
+                None => "waiting",
+            };
+            format!("[The workflow \u{201c}{workflow}\u{201d} asked the user: {} ({answer})]", clip(text))
+        }
         MessageBody::Thought { .. } | MessageBody::Notice { .. } | MessageBody::Error { .. } => return None,
     };
     Some(line)

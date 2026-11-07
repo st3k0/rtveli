@@ -1,5 +1,8 @@
 use rtveli_agents::LaunchError;
-use rtveli_model::{AgentId, AgentSpec, ChannelError, ChannelId, ChannelSpec, Provider, SpecError};
+use rtveli_model::{
+    AgentId, AgentSpec, ChannelError, ChannelId, ChannelSpec, Provider, RunId, SpecError, WorkflowError, WorkflowId,
+    WorkflowSpec,
+};
 use rtveli_store::StoreError;
 use serde::{Deserialize, Serialize};
 
@@ -51,11 +54,31 @@ pub enum Command {
         agent: AgentId,
         option_id: Option<String>,
     },
-    /// Stop every turn in the channel and drop the work waiting there.
+    CreateWorkflow {
+        spec: WorkflowSpec,
+    },
+    UpdateWorkflow {
+        workflow: WorkflowId,
+        spec: WorkflowSpec,
+    },
+    /// Delete a workflow and its runs (stopping one under way).
+    DeleteWorkflow {
+        workflow: WorkflowId,
+    },
+    /// Start a workflow now.
+    RunWorkflow {
+        workflow: WorkflowId,
+    },
+    /// Approve (go on to the next step) or reject (stop the run) a waiting approval step.
+    AnswerApproval {
+        run: RunId,
+        approve: bool,
+    },
+    /// Stop every turn and workflow run in the channel, and drop the work waiting there.
     Cancel {
         channel: ChannelId,
     },
-    /// Stop everything, everywhere.
+    /// Stop everything, everywhere, workflow runs included.
     StopAll,
 }
 
@@ -65,6 +88,8 @@ pub enum Outcome {
     Done,
     AgentCreated(AgentId),
     ChannelCreated(ChannelId),
+    WorkflowCreated(WorkflowId),
+    RunStarted(RunId),
     /// The message was posted and went to these agents (none: it only sits in the channel).
     Sent {
         to: Vec<AgentId>,
@@ -78,6 +103,8 @@ pub enum CoreError {
     #[error(transparent)]
     Channel(#[from] ChannelError),
     #[error(transparent)]
+    Workflow(#[from] WorkflowError),
+    #[error(transparent)]
     Store(#[from] StoreError),
     #[error("Could not read the agent's command: {0}")]
     Launch(#[from] LaunchError),
@@ -87,4 +114,10 @@ pub enum CoreError {
     Busy { name: String },
     #[error("Type a message first.")]
     EmptyMessage,
+    #[error("{agent} isn't in #{channel}. Add {agent} to the channel, or pick an agent who is.")]
+    NotInChannel { agent: String, channel: String },
+    #[error("\u{201c}{name}\u{201d} is already running. Wait for it to finish, or stop it.")]
+    WorkflowBusy { name: String },
+    #[error("That run isn't waiting for an answer any more.")]
+    NoSuchRun,
 }

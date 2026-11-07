@@ -4,15 +4,19 @@
 mod providers;
 mod team;
 mod turns;
+mod workflows;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::time::Duration;
 
 use rtveli_agents::Wake;
 use rtveli_model::{
     Agent, AgentId, AgentSpec, Channel, ChannelId, ChannelKind, ChannelSpec, Message, MessageId, ModelOption,
-    PermissionRequest, Provider, ProviderKind,
+    PermissionRequest, Provider, ProviderKind, Run, RunTrigger, Workflow, WorkflowId,
 };
 use rtveli_store::{Store, StoreError};
 
@@ -40,7 +44,25 @@ pub struct Core {
     on_fallback: HashSet<AgentId>,
     /// The models each kind of provider offered in its latest session.
     models: HashMap<ProviderKind, Vec<ModelOption>>,
+    workflows: Vec<Workflow>,
+    /// Workflow runs under way or waiting for approval.
+    runs: Vec<Run>,
+    /// Each workflow's latest finished run.
+    last_runs: HashMap<WorkflowId, Run>,
+    /// Schedules are in the computer's time zone.
+    tz: jiff::tz::TimeZone,
+    /// Set on drop, to stop the clock thread.
+    clock_stop: Arc<AtomicBool>,
     wake: Arc<Mutex<Wake>>,
+}
+
+/// How often the clock wakes the client, so schedules are checked while nothing else happens.
+const CLOCK_TICK: Duration = Duration::from_secs(20);
+
+impl Drop for Core {
+    fn drop(&mut self) {
+        self.clock_stop.store(true, Ordering::Relaxed);
+    }
 }
 
 impl Core {
@@ -70,9 +92,18 @@ impl Core {
             team: None,
             on_fallback: HashSet::new(),
             models: HashMap::new(),
+            workflows: Vec::new(),
+            runs: Vec::new(),
+            last_runs: HashMap::new(),
+            tz: jiff::tz::TimeZone::system(),
+            clock_stop: Arc::new(AtomicBool::new(false)),
             wake: Arc::new(Mutex::new(wake)),
         };
         core.reload_channels()?;
+        core.workflows = core.store.workflows()?;
+        core.restore_runs()?;
+        core.flush();
+        core.start_clock();
         Ok(core)
     }
 
@@ -88,6 +119,27 @@ impl Core {
             .map_err(|e| CoreError::Io(format!("Could not start the team tools: {e}")))?;
         self.team = Some(team);
         Ok(())
+    }
+
+    /// Wake the client every [`CLOCK_TICK`] until the core is dropped.
+    fn start_clock(&self) {
+        let (stop, wake) = (self.clock_stop.clone(), self.waker());
+        let spawned = thread::Builder::new().name("rtveli-clock".into()).spawn(move || {
+            while !stop.load(Ordering::Relaxed) {
+                thread::sleep(CLOCK_TICK);
+                if !stop.load(Ordering::Relaxed) {
+                    wake();
+                }
+            }
+        });
+        if let Err(e) = spawned {
+            tracing::error!("no clock, so schedules only run when something else happens: {e}");
+        }
+    }
+
+    /// Use a time zone other than the computer's, for schedules (tests).
+    pub fn set_time_zone(&mut self, tz: jiff::tz::TimeZone) {
+        self.tz = tz;
     }
 
     /// A waker that always calls the current one.
@@ -203,13 +255,26 @@ impl Core {
                 self.answer(SessionKey { agent, channel }, option_id).map(done)
             }
             Command::Cancel { channel } => {
+                self.cancel_runs(Some(channel));
                 self.cancel_where(|k| k.channel == channel);
+                self.flush();
                 Ok(Outcome::Done)
             }
             Command::StopAll => {
+                self.cancel_runs(None);
                 self.cancel_where(|_| true);
+                self.flush();
                 Ok(Outcome::Done)
             }
+            Command::CreateWorkflow { spec } => self.create_workflow(&spec).map(Outcome::WorkflowCreated),
+            Command::UpdateWorkflow { workflow, spec } => self.update_workflow(workflow, &spec).map(done),
+            Command::DeleteWorkflow { workflow } => self.delete_workflow(workflow).map(done),
+            Command::RunWorkflow { workflow } => {
+                let run = self.start_run(workflow, RunTrigger::Manual);
+                self.flush();
+                run.map(Outcome::RunStarted)
+            }
+            Command::AnswerApproval { run, approve } => self.answer_approval(run, approve).map(done),
         }
     }
 
@@ -284,7 +349,10 @@ impl Core {
     }
 
     fn delete_channel(&mut self, id: ChannelId) -> Result<(), CoreError> {
+        self.cancel_runs(Some(id));
         self.store.delete_channel(id)?;
+        // Its workflows went with it.
+        self.workflows.retain(|w| w.spec.channel != id);
         self.end_sessions_where(|k| k.channel == id);
         self.queue.retain(|k, _| k.channel != id);
         self.reload_channels()?;

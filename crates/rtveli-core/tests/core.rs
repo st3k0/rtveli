@@ -474,3 +474,145 @@ fn sessions_report_the_models_their_provider_offers() {
     let ids: Vec<&str> = core.models(ProviderKind::Custom).iter().map(|m| m.id.as_str()).collect();
     assert_eq!(ids, ["fake-1", "fake-2"]);
 }
+
+// Workflows
+
+use rtveli_core::model::{RunStatus, Schedule, Step, Weekday, WorkflowId, WorkflowSpec};
+
+fn report_workflow(channel: ChannelId, ada: AgentId, schedule: Option<Schedule>) -> WorkflowSpec {
+    WorkflowSpec {
+        name: "Weekly report".into(),
+        channel,
+        schedule,
+        steps: vec![
+            Step::Ask { agent: ada, text: "Write this week's report.".into() },
+            Step::Approve { text: "Publish the report?".into() },
+            Step::Ask { agent: ada, text: "Publish it.".into() },
+        ],
+        enabled: true,
+    }
+}
+
+fn create_workflow(core: &mut Core, spec: WorkflowSpec) -> WorkflowId {
+    match core.execute(Command::CreateWorkflow { spec }) {
+        Ok(Outcome::WorkflowCreated(id)) => id,
+        other => panic!("workflow: {other:?}"),
+    }
+}
+
+fn status_of(core: &Core, workflow: WorkflowId) -> Option<RunStatus> {
+    core.last_run(workflow).map(|r| r.status)
+}
+
+#[test]
+fn a_workflow_runs_its_steps_and_waits_for_approval() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let launch = group(&mut core, "launch", &[ada]);
+    let report = create_workflow(&mut core, report_workflow(launch, ada, None));
+
+    let Ok(Outcome::RunStarted(run)) = core.execute(Command::RunWorkflow { workflow: report }) else { panic!("run") };
+    settle(&mut core);
+    assert_eq!(status_of(&core, report), Some(RunStatus::AwaitingApproval));
+    let first = replies(&core, launch, ada).pop().unwrap_or_default();
+    assert!(first.contains("The workflow “Weekly report” asks you to do this:\nWrite this week's report."), "{first}");
+    let again = core.execute(Command::RunWorkflow { workflow: report });
+    assert!(matches!(again, Err(CoreError::WorkflowBusy { .. })), "one run at a time");
+
+    core.execute(Command::AnswerApproval { run, approve: true }).unwrap();
+    settle(&mut core);
+    assert_eq!(status_of(&core, report), Some(RunStatus::Done));
+    let last = replies(&core, launch, ada).pop().unwrap_or_default();
+    assert!(last.contains("Publish it."), "{last}");
+    let bodies: Vec<&MessageBody> = core.messages(launch).iter().map(|m| &m.body).collect();
+    assert!(bodies.iter().any(|b| matches!(b, MessageBody::Approval { approved: Some(true), .. })));
+    assert_eq!(bodies.last(), Some(&&MessageBody::Notice { text: "Workflow “Weekly report” finished.".into() }));
+}
+
+#[test]
+fn a_rejected_approval_ends_the_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let launch = group(&mut core, "launch", &[ada]);
+    let report = create_workflow(&mut core, report_workflow(launch, ada, None));
+    let Ok(Outcome::RunStarted(run)) = core.execute(Command::RunWorkflow { workflow: report }) else { panic!("run") };
+    settle(&mut core);
+    core.execute(Command::AnswerApproval { run, approve: false }).unwrap();
+    settle(&mut core);
+    assert_eq!(status_of(&core, report), Some(RunStatus::Rejected));
+    assert_eq!(replies(&core, launch, ada).len(), 1, "the step after the approval never ran");
+    assert!(matches!(core.execute(Command::AnswerApproval { run, approve: true }), Err(CoreError::NoSuchRun)));
+}
+
+#[test]
+fn a_schedule_starts_the_run_once_and_an_approval_waits_across_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("rtveli.db");
+    let mondays = Schedule { days: vec![Weekday::Monday], hour: 9, minute: 0 };
+    let (ada, launch, report) = {
+        let mut core = open(&db);
+        core.set_time_zone(rtveli_core::TimeZone::UTC);
+        let ada = create(&mut core, spec("Ada", dir.path(), ""));
+        let launch = group(&mut core, "launch", &[ada]);
+        let report = create_workflow(&mut core, report_workflow(launch, ada, Some(mondays)));
+        let next = core.next_run_at(report).unwrap_or_else(|| panic!("no next run"));
+        assert!(!core.run_due_workflows(rtveli_core::model::Timestamp(next.0 - 60_000)), "not a minute early");
+        assert!(core.run_due_workflows(next), "starts on time");
+        assert!(!core.run_due_workflows(next), "and only once");
+        settle(&mut core);
+        assert_eq!(status_of(&core, report), Some(RunStatus::AwaitingApproval));
+        (ada, launch, report)
+    };
+
+    let mut core = open(&db);
+    let run = core.active_run(report).map(|r| r.id).unwrap_or_else(|| panic!("the approval was lost"));
+    core.execute(Command::AnswerApproval { run, approve: true }).unwrap();
+    settle(&mut core);
+    assert_eq!(status_of(&core, report), Some(RunStatus::Done));
+    assert!(replies(&core, launch, ada).last().is_some_and(|r| r.contains("Publish it.")));
+}
+
+#[test]
+fn a_step_that_fails_stops_the_run_unless_a_fallback_carries_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let stuck = create(&mut core, AgentSpec { provider: fake(&["--limited"]), ..spec("Ada", dir.path(), "") });
+    let rescued = create(
+        &mut core,
+        AgentSpec { provider: fake(&["--limited"]), fallback: Some(fake(&[])), ..spec("Grace", dir.path(), "") },
+    );
+    let launch = group(&mut core, "launch", &[stuck, rescued]);
+    let one_step = |agent| WorkflowSpec {
+        steps: vec![Step::Ask { agent, text: "Write it.".into() }],
+        ..report_workflow(launch, agent, None)
+    };
+    let failing = create_workflow(&mut core, WorkflowSpec { name: "Stuck".into(), ..one_step(stuck) });
+    let carried = create_workflow(&mut core, WorkflowSpec { name: "Rescued".into(), ..one_step(rescued) });
+    core.execute(Command::RunWorkflow { workflow: failing }).unwrap();
+    core.execute(Command::RunWorkflow { workflow: carried }).unwrap();
+    settle(&mut core);
+    assert_eq!(status_of(&core, failing), Some(RunStatus::Failed));
+    assert_eq!(status_of(&core, carried), Some(RunStatus::Done), "the run went with Grace to the fallback");
+}
+
+#[test]
+fn workflows_only_ask_agents_in_their_channel_and_stop_with_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let linus = create(&mut core, spec("Linus", dir.path(), ""));
+    let launch = group(&mut core, "launch", &[ada]);
+    let outsider = core.execute(Command::CreateWorkflow { spec: report_workflow(launch, linus, None) });
+    assert_eq!(
+        outsider.err().map(|e| e.to_string()).as_deref(),
+        Some("Linus isn't in #launch. Add Linus to the channel, or pick an agent who is.")
+    );
+
+    let report = create_workflow(&mut core, report_workflow(launch, ada, None));
+    core.execute(Command::RunWorkflow { workflow: report }).unwrap();
+    core.execute(Command::Cancel { channel: launch }).unwrap();
+    settle(&mut core);
+    assert_eq!(status_of(&core, report), Some(RunStatus::Cancelled));
+}

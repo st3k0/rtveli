@@ -39,12 +39,15 @@ pub fn field(label: &str, help: &str, control: El, k: &Kit) -> El {
 /// A labelled group of controls (checkboxes). Unlike [`field`], no `Field` wraps it: a field
 /// takes presses to focus its one control, which would swallow presses on the group's controls.
 pub fn group(label: &str, help: &str, controls: El, k: &Kit) -> El {
-    col()
+    let group = col()
         .w_full()
         .gap(8.0)
         .child(text(label.to_string()).font(k.ty.ui_medium).color(k.c.text_base))
-        .child(controls)
-        .child(text(help.to_string()).font(k.ty.small).color(k.c.text_muted).wrap().w_full())
+        .child(controls);
+    if help.is_empty() {
+        return group;
+    }
+    group.child(text(help.to_string()).font(k.ty.small).color(k.c.text_muted).wrap().w_full())
 }
 
 pub fn error(key: &str, message: &str, k: &Kit) -> El {

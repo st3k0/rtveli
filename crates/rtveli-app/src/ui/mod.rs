@@ -8,6 +8,7 @@ pub mod diff;
 mod form;
 mod message;
 mod sidebar;
+mod workflow_editor;
 
 use std::sync::OnceLock;
 
@@ -40,6 +41,7 @@ fn main_pane(app: &App, k: &Kit) -> El {
     let body = match (app.pane, app.selected_channel()) {
         (Pane::Chat, Some(channel)) => chat::view(app, channel, k),
         (Pane::ChannelEditor, _) => channel_editor::view(app, k),
+        (Pane::WorkflowEditor, _) => workflow_editor::view(app, k),
         (Pane::AgentEditor | Pane::Chat, _) => agent_editor::view(app, k),
     };
     let mut pane = col().key("main").grow(1.0).min_w(0.0).h_full();

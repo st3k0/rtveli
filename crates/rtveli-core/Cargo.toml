@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 directories.workspace = true
+jiff.workspace = true
 rtveli-agents.workspace = true
 rtveli-hub.workspace = true
 rtveli-model.workspace = true

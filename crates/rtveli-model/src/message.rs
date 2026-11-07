@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{AgentId, ChannelId, Timestamp};
+use crate::{AgentId, ChannelId, RunId, Timestamp};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -56,6 +56,10 @@ pub enum MessageBody {
     Tool(ToolCall),
     /// The author handed a task to another agent in the channel.
     Handoff { to: AgentRef, task: String },
+    /// A workflow's step for an agent.
+    WorkflowStep { workflow: String, run: RunId, to: AgentRef, text: String },
+    /// A workflow waits for the user's approval; `approved` is filled in when they answer.
+    Approval { workflow: String, run: RunId, text: String, approved: Option<bool> },
     /// A note from Rtveli ("Stopped.").
     Notice { text: String },
     /// Something went wrong ("Claude Code stopped (exit code 1)").
@@ -71,6 +75,8 @@ impl MessageBody {
             MessageBody::Thought { .. } => "thought",
             MessageBody::Tool(_) => "tool",
             MessageBody::Handoff { .. } => "handoff",
+            MessageBody::WorkflowStep { .. } => "workflow_step",
+            MessageBody::Approval { .. } => "approval",
             MessageBody::Notice { .. } => "notice",
             MessageBody::Error { .. } => "error",
         }
@@ -84,7 +90,9 @@ impl MessageBody {
             | MessageBody::Thought { text }
             | MessageBody::Notice { text }
             | MessageBody::Error { text }
-            | MessageBody::Handoff { task: text, .. } => Some(text),
+            | MessageBody::Handoff { task: text, .. }
+            | MessageBody::WorkflowStep { text, .. }
+            | MessageBody::Approval { text, .. } => Some(text),
             MessageBody::Tool(_) => None,
         }
     }

@@ -27,6 +27,13 @@ pub fn view(app: &App, k: &Kit) -> El {
     if groups.is_empty() {
         list = list.child(empty("Channels let agents work together.", k));
     }
+    list = list.child(section("Workflows", "new-workflow", App::new_workflow, k));
+    for workflow in app.core.workflows() {
+        list = list.child(workflow_row(app, workflow, k));
+    }
+    if app.core.workflows().is_empty() {
+        list = list.child(empty("Workflows run steps on a schedule.", k));
+    }
     list = list.child(section("Agents", "new-agent", App::new_agent, k));
     for agent in app.core.agents() {
         list = list.child(agent_row(app, agent, k));
@@ -82,6 +89,46 @@ fn channel_row(app: &App, channel: &Channel, k: &Kit) -> El {
         .child(marker)
         .child(text(channel.name().to_string()).font(k.ty.ui_medium).color(k.c.text_base).truncate().shrink())
         .on_press(move |s: &mut App| s.open_channel(id))
+}
+
+fn workflow_row(app: &App, workflow: &rtveli_core::model::Workflow, k: &Kit) -> El {
+    use rtveli_core::model::RunStatus;
+    let id = workflow.id;
+    let (marker, line) = match app.core.active_run(id).map(|r| r.status) {
+        Some(RunStatus::AwaitingApproval) => (k.c.warning.fg, "Waiting for your approval".to_string()),
+        Some(_) => (k.c.info.fg, "Running".to_string()),
+        None => {
+            let when = match &workflow.spec.schedule {
+                Some(_) if !workflow.spec.enabled => "Paused".to_string(),
+                Some(schedule) => schedule.describe(),
+                None => "By hand".to_string(),
+            };
+            (k.c.text_faint, when)
+        }
+    };
+    let names = col()
+        .gap(1.0)
+        .grow(1.0)
+        .shrink()
+        .child(text(workflow.name().to_string()).font(k.ty.ui_medium).color(k.c.text_base).truncate())
+        .child(text(line).font(k.ty.small).color(k.c.text_muted).truncate());
+    let selected = app.pane == Pane::WorkflowEditor && app.workflow_editor.workflow == Some(id);
+    let row = row()
+        .key(format!("workflow-{}", id.0))
+        .role("button")
+        .label(workflow.name().to_string())
+        .focusable(true)
+        .w_full()
+        .min_h(32.0)
+        .px(10.0)
+        .py(5.0)
+        .gap(10.0)
+        .center_y()
+        .radius(k.radius.md)
+        .child(dot(marker, 8.0))
+        .child(names)
+        .on_press(move |s: &mut App| s.edit_workflow(id));
+    if selected { row.fill(k.c.surface_raised) } else { k.interactive(row) }
 }
 
 fn agent_row(app: &App, agent: &Agent, k: &Kit) -> El {

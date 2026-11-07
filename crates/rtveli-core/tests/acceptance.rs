@@ -200,3 +200,86 @@ fn m3_ada_moves_from_claude_code_to_codex_mid_task_and_carries_on() {
         "Codex replied"
     );
 }
+
+fn git(repo: &Path, args: &[&str]) -> String {
+    let output = Process::new("git")
+        .args(["-c", "user.name=Rtveli Test", "-c", "user.email=test@rtveli.invalid"])
+        .args(args)
+        .current_dir(repo)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+#[test]
+#[ignore = "needs a signed-in Claude Code and uses your plan"]
+fn m4_the_weekly_report_runs_on_schedule_and_waits_for_approval() {
+    use rtveli_core::model::{RunStatus, Schedule, Step, Weekday, WorkflowSpec};
+
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("shop");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    for (file, message) in
+        [("cart.py", "Add the cart"), ("checkout.py", "Add checkout"), ("cart.py", "Fix the cart total")]
+    {
+        let mut text = std::fs::read_to_string(repo.join(file)).unwrap_or_default();
+        text.push_str(&format!("# {message}\n"));
+        std::fs::write(repo.join(file), text).unwrap();
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-q", "-m", message]);
+    }
+    let db = dir.path().join("rtveli.db");
+
+    let (report, waiting_run) = {
+        let mut core = Core::open(&db, Arc::new(|| {})).unwrap();
+        core.set_time_zone(rtveli_core::TimeZone::UTC);
+        let ada = agent(&mut core, "Ada", "You keep the team informed. Be brief.", &repo);
+        let spec = ChannelSpec { name: "team".into(), topic: "The shop".into(), members: vec![ada] };
+        let Ok(Outcome::ChannelCreated(team)) = core.execute(Command::CreateChannel { spec }) else {
+            panic!("channel")
+        };
+        let spec = WorkflowSpec {
+            name: "Weekly report".into(),
+            channel: team,
+            schedule: Some(Schedule { days: vec![Weekday::Monday], hour: 9, minute: 0 }),
+            steps: vec![
+                Step::Ask {
+                    agent: ada,
+                    text: "Write this week's report in report.md: one line per commit in the git log, then one \
+                           sentence of summary. Don't commit it."
+                        .into(),
+                },
+                Step::Approve { text: "Read report.md. Commit it?".into() },
+                Step::Ask { agent: ada, text: "Commit report.md with the message \"Weekly report\".".into() },
+            ],
+            enabled: true,
+        };
+        let Ok(Outcome::WorkflowCreated(report)) = core.execute(Command::CreateWorkflow { spec }) else {
+            panic!("workflow")
+        };
+
+        // Monday 09:00 comes: the scheduler starts it, not the user.
+        let monday = core.next_run_at(report).unwrap();
+        eprintln!("next run: {}", core.local_time(monday));
+        assert!(core.run_due_workflows(monday));
+        run(&mut core, team);
+        let waiting = core.active_run(report).cloned().unwrap_or_else(|| panic!("the run isn't waiting"));
+        assert_eq!((waiting.status, waiting.step), (RunStatus::AwaitingApproval, 1));
+        let written = std::fs::read_to_string(repo.join("report.md")).unwrap_or_default();
+        eprintln!("report.md:\n{written}");
+        assert!(written.contains("checkout"), "the report covers the week's commits");
+        assert!(!git(&repo, &["log", "--oneline"]).contains("Weekly report"), "nothing committed before approval");
+        (report, waiting.id)
+    };
+
+    // Rtveli restarts; the approval still waits. Approve it.
+    let mut core = Core::open(&db, Arc::new(|| {})).unwrap();
+    assert_eq!(core.active_run(report).map(|r| r.status), Some(RunStatus::AwaitingApproval));
+    core.execute(Command::AnswerApproval { run: waiting_run, approve: true }).unwrap();
+    let team = core.workflow(report).map(|w| w.spec.channel).unwrap();
+    run(&mut core, team);
+    assert_eq!(core.last_run(report).map(|r| r.status), Some(RunStatus::Done));
+    assert!(git(&repo, &["log", "--oneline", "-1"]).contains("Weekly report"), "committed after approval");
+}

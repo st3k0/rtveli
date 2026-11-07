@@ -9,6 +9,7 @@ mod mention;
 mod message;
 mod permission;
 mod time;
+mod workflow;
 
 pub use agent::{Agent, AgentId, AgentSpec, ModelOption, Provider, ProviderKind, SpecError};
 pub use channel::{Channel, ChannelError, ChannelId, ChannelKind, ChannelSpec};
@@ -16,3 +17,7 @@ pub use mention::{MENTION_ALL, mentions};
 pub use message::{AgentRef, Author, FileEdit, Message, MessageBody, MessageId, ToolCall, ToolStatus};
 pub use permission::{PermissionKind, PermissionOption, PermissionRequest, RequestId};
 pub use time::Timestamp;
+pub use workflow::{
+    MAX_WORKFLOW_NAME_LEN, Run, RunId, RunStatus, RunTrigger, Schedule, Step, Weekday, Workflow, WorkflowError,
+    WorkflowId, WorkflowSpec,
+};

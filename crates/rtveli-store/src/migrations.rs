@@ -90,6 +90,30 @@ const MIGRATIONS: &[&str] = &[
     r#"
     ALTER TABLE agents ADD COLUMN fallback TEXT;   -- JSON rtveli_model::Provider, or NULL
     "#,
+    // 4: workflows and their runs.
+    r#"
+    CREATE TABLE workflows (
+        id         INTEGER PRIMARY KEY,
+        name       TEXT    NOT NULL,
+        channel_id INTEGER NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+        definition TEXT    NOT NULL,          -- JSON: schedule, steps, enabled
+        last_fired INTEGER,                   -- unix ms of the last scheduled run
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+    ) STRICT;
+
+    CREATE TABLE workflow_runs (
+        id          INTEGER PRIMARY KEY,
+        workflow_id INTEGER NOT NULL REFERENCES workflows(id) ON DELETE CASCADE,
+        trigger     TEXT    NOT NULL CHECK (trigger IN ('schedule', 'manual')),
+        status      TEXT    NOT NULL,
+        step        INTEGER NOT NULL,
+        started_at  INTEGER NOT NULL,
+        finished_at INTEGER
+    ) STRICT;
+
+    CREATE INDEX workflow_runs_by_workflow ON workflow_runs(workflow_id, id);
+    "#,
 ];
 
 /// The schema version this build writes.

@@ -70,6 +70,14 @@ impl Conversation {
         Ok(&self.messages[i])
     }
 
+    /// Change the latest entry whose body matches `which`, and store it with the next flush.
+    pub(crate) fn edit_last(&mut self, which: impl Fn(&MessageBody) -> bool, change: impl FnOnce(&mut MessageBody)) {
+        if let Some(i) = self.messages.iter().rposition(|m| which(&m.body)) {
+            change(&mut self.messages[i].body);
+            self.dirty.insert(i);
+        }
+    }
+
     /// Streamed text goes on the end of the agent's current entry of the same kind, or starts one.
     pub(crate) fn stream(
         &mut self,

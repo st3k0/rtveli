@@ -5,7 +5,7 @@
 //! [`Work::Resume`], and the new session's first prompt carries the stored history, so the agent
 //! carries on where it stopped.
 
-use rtveli_model::{Agent, AgentId, Author, MessageBody, ModelOption, Provider, ProviderKind};
+use rtveli_model::{Agent, AgentId, Author, MessageBody, ModelOption, Provider, ProviderKind, RunId};
 
 use super::Core;
 use super::turns::{SessionKey, Work};
@@ -46,7 +46,7 @@ impl Core {
 
     /// A turn in `key` hit the provider's plan limit: carry on with the agent's fallback, or
     /// say how to set one up.
-    pub(super) fn fall_back(&mut self, key: SessionKey, limit: &str) {
+    pub(super) fn fall_back(&mut self, key: SessionKey, limit: &str, run: Option<RunId>) {
         let Some(agent) = self.agent(key.agent).cloned() else { return };
         let name = agent.name().to_string();
         let current = self.provider_of(&agent).describe();
@@ -62,7 +62,7 @@ impl Core {
                     "{name}'s {current} plan hit its limit, so {name} carries on with {}.",
                     fallback.describe()
                 );
-                self.restart(agent.id, &reason, &note, Some(key));
+                self.restart(agent.id, &reason, &note, Some((key, run)));
             }
             _ => {
                 self.queue.remove(&key);
@@ -71,6 +71,9 @@ impl Core {
                      the agent's settings, and Rtveli will carry on there next time."
                 );
                 self.note(key.channel, text);
+                if let Some(run) = run {
+                    self.step_done(run, false, "the plan hit its limit");
+                }
             }
         }
     }
@@ -78,24 +81,27 @@ impl Core {
     /// End the agent's sessions and start its interrupted work again, first in line, with
     /// `reason` for the agent and `note` for the channel. `ended` is a turn that already ended
     /// but should run again (the one that hit a limit).
-    fn restart(&mut self, agent: AgentId, reason: &str, note: &str, ended: Option<SessionKey>) {
-        let mut again: Vec<(SessionKey, u8)> =
-            self.live.iter().filter(|(k, l)| k.agent == agent && l.is_working()).map(|(k, l)| (*k, l.depth)).collect();
-        if let Some(key) = ended {
+    fn restart(&mut self, agent: AgentId, reason: &str, note: &str, ended: Option<(SessionKey, Option<RunId>)>) {
+        let mut again: Vec<(SessionKey, u8, Option<RunId>)> = Vec::new();
+        for (key, live) in self.live.iter_mut().filter(|(k, l)| k.agent == agent && l.is_working()) {
+            // The run goes with the work: ending the session must not fail it.
+            again.push((*key, live.depth, live.run.take()));
+        }
+        if let Some((key, run)) = ended {
             let depth = self.live.get(&key).map_or(0, |l| l.depth);
-            again.push((key, depth));
+            again.push((key, depth, run));
         }
         self.end_sessions_where(|k| k.agent == agent);
-        for &(key, depth) in &again {
+        for &(key, depth, run) in &again {
             self.note(key.channel, note.to_string());
-            self.queue.entry(key).or_default().push_front(Work::Resume { reason: reason.to_string(), depth });
+            self.queue.entry(key).or_default().push_front(Work::Resume { reason: reason.to_string(), depth, run });
         }
-        for (key, _) in again {
+        for (key, _, _) in again {
             self.start_next(key);
         }
     }
 
-    fn note(&mut self, channel: rtveli_model::ChannelId, text: String) {
+    pub(super) fn note(&mut self, channel: rtveli_model::ChannelId, text: String) {
         if let Some(conversation) = self.conversations.get_mut(&channel)
             && let Err(e) = conversation.push(&self.store, Author::System, MessageBody::Notice { text })
         {

@@ -7,7 +7,7 @@ use rtveli_agents::{Launch, Session, SessionCommand, SessionEvent};
 use rtveli_hub::SERVER_NAME;
 use rtveli_model::{
     Agent, AgentId, AgentRef, Author, Channel, ChannelId, ChannelKind, MENTION_ALL, Message, MessageBody, MessageId,
-    PermissionKind, PermissionRequest, mentions,
+    PermissionKind, PermissionRequest, RunId, mentions,
 };
 use rtveli_store::StoreError;
 use serde::Serialize;
@@ -60,22 +60,33 @@ pub(crate) enum Work {
     Message { id: MessageId, text: String },
     /// Another agent handed over a task, in message `id`. `depth` counts handoffs in the chain.
     Handoff { id: MessageId, from: String, task: String, depth: u8 },
+    /// A workflow's step for the agent, posted as message `id`; its turn ending moves `run` on.
+    Workflow { id: MessageId, run: RunId, workflow: String, text: String },
     /// Interrupted work starts again on another provider; `reason` tells the agent why.
-    Resume { reason: String, depth: u8 },
+    Resume { reason: String, depth: u8, run: Option<RunId> },
 }
 
 impl Work {
     /// The message that asked for this work, which the prompt shows as its trigger.
     fn message(&self) -> Option<MessageId> {
         match self {
-            Work::Message { id, .. } | Work::Handoff { id, .. } => Some(*id),
+            Work::Message { id, .. } | Work::Handoff { id, .. } | Work::Workflow { id, .. } => Some(*id),
             Work::Resume { .. } => None,
+        }
+    }
+
+    /// The workflow run this work is a step of.
+    pub(super) fn run(&self) -> Option<RunId> {
+        match self {
+            Work::Workflow { run, .. } => Some(*run),
+            Work::Resume { run, .. } => *run,
+            Work::Message { .. } | Work::Handoff { .. } => None,
         }
     }
 
     fn depth(&self) -> u8 {
         match self {
-            Work::Message { .. } => 0,
+            Work::Message { .. } | Work::Workflow { .. } => 0,
             Work::Handoff { depth, .. } | Work::Resume { depth, .. } => *depth,
         }
     }
@@ -107,6 +118,10 @@ pub(crate) struct Live {
     token: Option<String>,
     /// The provider's limit message, when this turn hit the plan's limit.
     limit: Option<String>,
+    /// The workflow run whose step this turn is.
+    pub(super) run: Option<RunId>,
+    /// How the last turn ended.
+    last_stop: Option<String>,
 }
 
 impl Live {
@@ -122,6 +137,8 @@ impl Live {
             depth: 0,
             token: None,
             limit: None,
+            run: None,
+            last_stop: None,
         }
     }
 
@@ -233,6 +250,7 @@ impl Core {
         live.fresh = false;
         live.working = true;
         live.depth = work.depth();
+        live.run = work.run();
         live.seen = seen;
         Ok(())
     }
@@ -256,6 +274,7 @@ impl Core {
             Work::Message { text, .. } => Trigger::Message(text),
             Work::Handoff { from, task, .. } => Trigger::Handoff { from, task },
             Work::Resume { reason, .. } => Trigger::Resume(reason),
+            Work::Workflow { workflow, text, .. } => Trigger::Workflow { workflow, text },
         };
         let prompt = Prompt {
             agent,
@@ -309,6 +328,9 @@ impl Core {
                 if let (Some(team), Some(token)) = (&mut self.team, &live.token) {
                     team.tokens.remove(token);
                 }
+                if let Some(run) = live.run.filter(|_| live.working) {
+                    self.step_done(run, false, "the agent stopped");
+                }
             }
             if let Some(conversation) = self.conversations.get_mut(&key.channel) {
                 conversation.end_session(key.agent);
@@ -353,6 +375,7 @@ impl Core {
     /// waiting turns whose agent came free. Returns whether anything changed.
     pub fn poll(&mut self) -> bool {
         let mut changed = self.serve_team_calls();
+        changed |= self.run_due_workflows(rtveli_model::Timestamp::now());
         let keys: Vec<SessionKey> = self.live.keys().copied().collect();
         let mut finished = Vec::new();
         for key in keys {
@@ -374,12 +397,21 @@ impl Core {
         changed
     }
 
-    /// A turn ended: fall back if it hit the plan's limit, else start the next waiting turn.
+    /// A turn ended: fall back if it hit the plan's limit; else move its workflow run on, if it
+    /// was a step, and start the next waiting turn.
     fn after_turn(&mut self, key: SessionKey) {
-        match self.live.get_mut(&key).and_then(|l| l.limit.take()) {
-            Some(limit) => self.fall_back(key, &limit),
-            None => self.start_next(key),
+        let Some(live) = self.live.get_mut(&key) else { return };
+        let (limit, run, stop) = (live.limit.take(), live.run.take(), live.last_stop.take());
+        if let Some(limit) = limit {
+            return self.fall_back(key, &limit, run);
         }
+        if let Some(run) = run {
+            let stop = stop.unwrap_or_default();
+            let why =
+                if stop == "cancelled" { "it was stopped".to_string() } else { format!("the turn ended with {stop}") };
+            self.step_done(run, stop == "end_turn", &why);
+        }
+        self.start_next(key);
     }
 
     /// Apply an agent event as if the agent's session in `channel` had reported it, and store
@@ -405,7 +437,7 @@ impl Core {
         Ok(())
     }
 
-    fn flush(&mut self) {
+    pub(super) fn flush(&mut self) {
         for (channel, conversation) in &mut self.conversations {
             if let Err(e) = conversation.flush(&mut self.store) {
                 tracing::error!(%channel, "could not store the conversation: {e}");
@@ -459,6 +491,7 @@ impl Core {
             }
             SessionEvent::Usage { used, size } => live.usage = Some(Usage { used, size }),
             SessionEvent::TurnEnded { stop_reason } => {
+                live.last_stop = Some(stop_reason.clone());
                 live.working = false;
                 live.permission = None;
                 conversation.end_stream(key.agent);

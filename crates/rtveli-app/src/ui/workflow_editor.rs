@@ -1,0 +1,236 @@
+//! The workflow form: name, channel, schedule and steps; save, run now, or delete.
+
+use rtveli_core::model::{ChannelKind, RunStatus, Weekday};
+use rune::{El, col, row, spacer, text};
+use rune_kit::{Button, ButtonVariant, Checkbox, Kit, SegmentedControl, TextArea, TextInput};
+
+use super::form::{self, Delete};
+use crate::app::{App, StepKind};
+
+pub fn view(app: &App, k: &Kit) -> El {
+    let editor = &app.workflow_editor;
+    let editing = editor.workflow.and_then(|id| app.core.workflow(id));
+    let title = editing.map_or_else(|| "New workflow".to_string(), |w| format!("Edit {}", w.name()));
+
+    let name = TextInput::new(&editor.name)
+        .placeholder("Weekly report")
+        .label("Name")
+        .width(None)
+        .on_edit(|s: &mut App| &mut s.workflow_editor.name)
+        .build(k)
+        .key("workflow-name");
+    let mut fields = vec![form::field("Name", "What the workflow does, in a few words.", name, k)];
+    fields.push(channel_picker(app, k));
+    fields.extend(schedule_fields(app, k));
+    fields.push(steps(app, k));
+    let paused = Checkbox::new(editor.paused)
+        .label("Paused")
+        .description("A paused workflow keeps its schedule but doesn't run on it.")
+        .on_toggle(|s: &mut App| s.workflow_editor.paused = !s.workflow_editor.paused)
+        .build(k)
+        .key("workflow-paused");
+    fields.push(paused);
+    if let Some(id) = editor.workflow {
+        fields.push(status_line(app, id, k));
+    }
+    if let Some(error) = &editor.error {
+        fields.push(form::error("workflow-error", error, k));
+    }
+    let delete = editing.map(|w| Delete {
+        question: format!("Delete \u{201c}{}\u{201d} and its runs?", w.name()),
+        label: "Delete workflow",
+        confirming: editor.confirm_delete,
+        press: App::delete_workflow,
+    });
+    let save = if editing.is_some() { "Save" } else { "Create workflow" };
+    let mut actions = form::actions("workflow", save, App::save_workflow, app.selected.is_some(), delete, k);
+    actions = row()
+        .w_full()
+        .gap(8.0)
+        .center_y()
+        .child(
+            Button::new("Run now")
+                .variant(ButtonVariant::Neutral)
+                .on_press(App::run_workflow)
+                .build(k)
+                .key("workflow-run"),
+        )
+        .child(actions.grow(1.0));
+    fields.push(actions);
+    form::page("workflow-editor", &title, fields, k)
+}
+
+fn channel_picker(app: &App, k: &Kit) -> El {
+    let groups: Vec<_> = app.core.channels().iter().filter(|c| c.kind == ChannelKind::Group).collect();
+    if groups.is_empty() {
+        let note = text("Create a channel first: workflows run in one, with its agents.")
+            .key("workflow-channel")
+            .font(k.ty.ui)
+            .color(k.c.warning.fg)
+            .wrap()
+            .w_full();
+        return form::group("Channel", "Steps are posted here, and its agents do them.", note, k);
+    }
+    let labels: Vec<String> = groups.iter().map(|c| format!("#{}", c.name())).collect();
+    let ids: Vec<_> = groups.iter().map(|c| c.id).collect();
+    let chosen = ids.iter().position(|&id| Some(id) == app.workflow_editor.channel);
+    let picker = SegmentedControl::new(&labels, chosen)
+        .label("Channel")
+        .fit()
+        .on_pick(move |s: &mut App, i: usize, _| {
+            if let Some(&channel) = ids.get(i) {
+                s.set_workflow_channel(channel);
+            }
+        })
+        .build(k)
+        .key("workflow-channel");
+    form::field("Channel", "Steps are posted here, and its agents do them.", picker, k)
+}
+
+fn schedule_fields(app: &App, k: &Kit) -> Vec<El> {
+    let editor = &app.workflow_editor;
+    let when = SegmentedControl::new(&["By hand", "On a schedule"], Some(usize::from(editor.scheduled)))
+        .label("When")
+        .fit()
+        .on_pick(|s: &mut App, i: usize, _| s.workflow_editor.scheduled = i == 1)
+        .build(k)
+        .key("workflow-when");
+    let help = "Schedules use this computer's time. A run missed by less than a day (asleep, or Rtveli closed) \
+                happens when Rtveli is next open.";
+    let mut out = vec![form::field("When", help, when, k)];
+    if editor.scheduled {
+        let mut days = row().key("workflow-days").w_full().gap(14.0).wrap();
+        for day in Weekday::ALL {
+            days = days.child(
+                Checkbox::new(editor.days.contains(&day))
+                    .label(day.short())
+                    .on_toggle(move |s: &mut App| s.toggle_day(day))
+                    .build(k)
+                    .key(format!("workflow-day-{}", day.short().to_lowercase())),
+            );
+        }
+        out.push(form::group("Days", "", days, k));
+        let time = TextInput::new(&editor.time)
+            .placeholder("09:00")
+            .label("Time")
+            .width(Some(120.0))
+            .on_edit(|s: &mut App| &mut s.workflow_editor.time)
+            .build(k)
+            .key("workflow-time");
+        out.push(form::field("Time", "24-hour, like 09:00 or 18:30.", time, k));
+    }
+    out
+}
+
+fn steps(app: &App, k: &Kit) -> El {
+    let editor = &app.workflow_editor;
+    let members: Vec<_> = editor
+        .channel
+        .and_then(|c| app.core.channel(c))
+        .map(|c| c.spec.members.iter().filter_map(|&a| app.core.agent(a)).collect())
+        .unwrap_or_default();
+    let mut list = col().key("workflow-steps").w_full().gap(14.0);
+    for (i, step) in editor.steps.iter().enumerate() {
+        let kind =
+            SegmentedControl::new(&["Ask an agent", "Approval"], Some(usize::from(step.kind == StepKind::Approve)))
+                .label("Step kind")
+                .fit()
+                .on_pick(move |s: &mut App, choice: usize, _| {
+                    if let Some(step) = s.workflow_editor.steps.get_mut(i) {
+                        step.kind = if choice == 1 { StepKind::Approve } else { StepKind::Ask };
+                    }
+                })
+                .build(k)
+                .key(format!("step-{i}-kind"));
+        let header = row()
+            .w_full()
+            .gap(10.0)
+            .center_y()
+            .child(text(format!("Step {}", i + 1)).font(k.ty.ui_medium).color(k.c.text_base))
+            .child(kind)
+            .child(spacer())
+            .child(
+                Button::new("Remove")
+                    .variant(ButtonVariant::GhostMuted)
+                    .on_press(move |s: &mut App| s.remove_step(i))
+                    .build(k)
+                    .key(format!("step-{i}-remove")),
+            );
+        let mut card =
+            col().w_full().gap(8.0).padding(12.0).radius(k.radius.lg).border(1.0, k.c.border_weak).child(header);
+        if step.kind == StepKind::Ask {
+            if members.is_empty() {
+                card = card.child(text("This channel has no agents yet.").font(k.ty.small).color(k.c.warning.fg));
+            } else {
+                let names: Vec<&str> = members.iter().map(|a| a.name()).collect();
+                let ids: Vec<_> = members.iter().map(|a| a.id).collect();
+                let chosen = ids.iter().position(|&id| Some(id) == step.agent);
+                card = card.child(
+                    SegmentedControl::new(&names, chosen)
+                        .label("Agent")
+                        .fit()
+                        .on_pick(move |s: &mut App, choice: usize, _| {
+                            if let (Some(step), Some(&agent)) = (s.workflow_editor.steps.get_mut(i), ids.get(choice)) {
+                                step.agent = Some(agent);
+                            }
+                        })
+                        .build(k)
+                        .key(format!("step-{i}-agent")),
+                );
+            }
+        }
+        let placeholder = match step.kind {
+            StepKind::Ask => "What to do. For example: Write this week's report in report.md, from the git log.",
+            StepKind::Approve => "What to check before going on. For example: Read report.md. Publish it?",
+        };
+        card = card.child(
+            TextArea::new(&step.text)
+                .placeholder(placeholder)
+                .label(format!("Step {} text", i + 1))
+                .width(None)
+                .rows(3)
+                .on_edit(move |s: &mut App| &mut s.workflow_editor.steps[i].text)
+                .build(k)
+                .key(format!("step-{i}-text")),
+        );
+        list = list.child(card);
+    }
+    let add = row()
+        .gap(8.0)
+        .child(
+            Button::new("Add a step")
+                .variant(ButtonVariant::Neutral)
+                .on_press(|s: &mut App| s.add_step(StepKind::Ask))
+                .build(k)
+                .key("add-ask-step"),
+        )
+        .child(
+            Button::new("Add an approval")
+                .variant(ButtonVariant::Neutral)
+                .on_press(|s: &mut App| s.add_step(StepKind::Approve))
+                .build(k)
+                .key("add-approval-step"),
+        );
+    list = list.child(add);
+    form::group("Steps", "Each step waits for the one before. An approval waits for you, as long as it takes.", list, k)
+}
+
+fn status_line(app: &App, workflow: rtveli_core::model::WorkflowId, k: &Kit) -> El {
+    let mut parts = Vec::new();
+    if let Some(next) = app.core.next_run_at(workflow) {
+        parts.push(format!("Next run {}", app.core.local_time(next)));
+    }
+    if let Some(run) = app.core.last_run(workflow) {
+        let state = match run.status {
+            RunStatus::Running => "running now".to_string(),
+            RunStatus::AwaitingApproval => format!("waiting for your approval (step {})", run.step + 1),
+            RunStatus::Done => "last run finished".to_string(),
+            RunStatus::Rejected => "last run rejected".to_string(),
+            RunStatus::Failed => "last run failed".to_string(),
+            RunStatus::Cancelled => "last run stopped".to_string(),
+        };
+        parts.push(state);
+    }
+    let line = if parts.is_empty() { "Not run yet.".to_string() } else { parts.join(" · ") };
+    text(line).key("workflow-status").font(k.ty.small).color(k.c.text_muted).wrap().w_full()
+}

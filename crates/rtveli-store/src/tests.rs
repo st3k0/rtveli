@@ -172,3 +172,59 @@ fn a_newer_schema_is_refused_not_damaged() {
     Connection::open(&path).unwrap().pragma_update(None, "user_version", SCHEMA_VERSION + 1).unwrap();
     assert!(matches!(Store::open(&path), Err(StoreError::NewerSchema { .. })));
 }
+
+fn weekly_report(channel: rtveli_model::ChannelId, agent: AgentId) -> rtveli_model::WorkflowSpec {
+    use rtveli_model::{Schedule, Step, Weekday, WorkflowSpec};
+    WorkflowSpec {
+        name: "Weekly report".into(),
+        channel,
+        schedule: Some(Schedule { days: vec![Weekday::Monday], hour: 9, minute: 0 }),
+        steps: vec![
+            Step::Ask { agent, text: "Write this week's report.".into() },
+            Step::Approve { text: "Publish it?".into() },
+        ],
+        enabled: true,
+    }
+}
+
+#[test]
+fn workflows_keep_their_schedule_steps_and_last_firing() {
+    use rtveli_model::Timestamp;
+    let mut store = Store::open_in_memory().unwrap();
+    let ada = store.create_agent(&spec("Ada")).unwrap().id;
+    let launch = store.create_channel(&group("launch", &[ada])).unwrap().id;
+    let workflow = store.create_workflow(&weekly_report(launch, ada)).unwrap();
+    assert_eq!(store.workflows().unwrap(), std::slice::from_ref(&workflow));
+    assert_eq!(store.last_fired(workflow.id).unwrap(), None);
+    store.set_last_fired(workflow.id, Timestamp(42)).unwrap();
+    assert_eq!(store.last_fired(workflow.id).unwrap(), Some(Timestamp(42)));
+
+    let paused = rtveli_model::WorkflowSpec { enabled: false, ..workflow.spec.clone() };
+    store.update_workflow(workflow.id, &paused).unwrap();
+    assert!(!store.workflows().unwrap()[0].spec.enabled);
+}
+
+#[test]
+fn runs_are_saved_and_active_ones_found_again() {
+    use rtveli_model::{RunStatus, RunTrigger, Timestamp};
+    let mut store = Store::open_in_memory().unwrap();
+    let ada = store.create_agent(&spec("Ada")).unwrap().id;
+    let launch = store.create_channel(&group("launch", &[ada])).unwrap().id;
+    let workflow = store.create_workflow(&weekly_report(launch, ada)).unwrap().id;
+
+    let mut first = store.create_run(workflow, RunTrigger::Schedule).unwrap();
+    first.status = RunStatus::Done;
+    first.finished_at = Some(Timestamp(7));
+    store.update_run(&first).unwrap();
+    let mut second = store.create_run(workflow, RunTrigger::Manual).unwrap();
+    second.status = RunStatus::AwaitingApproval;
+    second.step = 1;
+    store.update_run(&second).unwrap();
+
+    assert_eq!(store.active_runs().unwrap(), std::slice::from_ref(&second));
+    assert_eq!(store.latest_run(workflow).unwrap(), Some(second));
+
+    // Deleting the channel takes its workflows and their runs with it.
+    store.delete_channel(launch).unwrap();
+    assert!(store.workflows().unwrap().is_empty() && store.active_runs().unwrap().is_empty());
+}

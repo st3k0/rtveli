@@ -4,7 +4,7 @@ use std::path::Path;
 
 use rtveli_core::model::{Author, Channel, Message, MessageBody, ToolCall, ToolStatus};
 use rune::{El, col, row, spacer, text};
-use rune_kit::{Kit, Markdown};
+use rune_kit::{Button, ButtonVariant, Kit, Markdown};
 
 use super::{diff, dot};
 use crate::app::App;
@@ -56,6 +56,18 @@ pub fn view(app: &App, channel: &Channel, message: &Message, k: &Kit) -> El {
                 text(format!("{author} handed a task to {}", to.name)).font(k.ty.small_medium).color(k.c.info.fg),
             ))
             .child(Markdown::new(task.clone()).selectable(true).build(k)),
+        MessageBody::WorkflowStep { workflow, to, text: step, .. } => col()
+            .key(key)
+            .w_full()
+            .gap(6.0)
+            .padding(12.0)
+            .radius(k.radius.lg)
+            .border(1.0, k.c.border_strong)
+            .child(text(format!("{workflow} \u{2192} {}", to.name)).font(k.ty.small_medium).color(k.c.text_muted))
+            .child(Markdown::new(step.clone()).selectable(true).build(k)),
+        MessageBody::Approval { workflow, run, text: question, approved } => {
+            approval(app, &key, workflow, *run, question, *approved, k)
+        }
         MessageBody::Notice { text: note } => {
             let shown = match &message.author {
                 Author::Agent(agent) => format!("{}: {note}", agent.name),
@@ -67,6 +79,54 @@ pub fn view(app: &App, channel: &Channel, message: &Message, k: &Kit) -> El {
             text(error.clone()).key(key).font(k.ty.small).color(k.c.danger.fg).wrap().w_full().px(12.0).selectable(true)
         }
     }
+}
+
+/// A workflow's approval step: buttons while it waits, the answer once given.
+fn approval(
+    app: &App,
+    key: &str,
+    workflow: &str,
+    run: rtveli_core::model::RunId,
+    question: &str,
+    approved: Option<bool>,
+    k: &Kit,
+) -> El {
+    let waiting = approved.is_none()
+        && app.core.workflows().iter().any(|w| app.core.active_run(w.id).is_some_and(|r| r.id == run));
+    let mut card = col()
+        .key(key.to_string())
+        .w_full()
+        .gap(10.0)
+        .padding(14.0)
+        .radius(k.radius.lg)
+        .fill(k.c.surface_raised)
+        .border(1.0, if waiting { k.c.warning.fg } else { k.c.border_weak })
+        .child(text(format!("{workflow} asks you")).font(k.ty.small_medium).color(k.c.text_muted))
+        .child(Markdown::new(question.to_string()).selectable(true).build(k));
+    card = match approved {
+        Some(true) => card.child(text("Approved").font(k.ty.small_medium).color(k.c.success.fg)),
+        Some(false) => card.child(text("Rejected").font(k.ty.small_medium).color(k.c.danger.fg)),
+        None if waiting => card.child(
+            row()
+                .gap(8.0)
+                .child(
+                    Button::new("Approve")
+                        .variant(ButtonVariant::Submit)
+                        .on_press(move |s: &mut App| s.answer_approval(run, true))
+                        .build(k)
+                        .key(format!("approve-{}", run.0)),
+                )
+                .child(
+                    Button::new("Reject")
+                        .variant(ButtonVariant::Neutral)
+                        .on_press(move |s: &mut App| s.answer_approval(run, false))
+                        .build(k)
+                        .key(format!("reject-{}", run.0)),
+                ),
+        ),
+        None => card.child(text("No longer waiting").font(k.ty.small).color(k.c.text_muted)),
+    };
+    card
 }
 
 fn tool(app: &App, message: &Message, call: &ToolCall, folder: Option<&Path>, author: &str, k: &Kit) -> El {

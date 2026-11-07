@@ -7,6 +7,7 @@ mod agents;
 mod channels;
 mod messages;
 mod migrations;
+mod workflows;
 
 use std::path::Path;
 
@@ -25,6 +26,8 @@ pub enum StoreError {
     NoSuchAgent(AgentId),
     #[error("No such channel ({0}).")]
     NoSuchChannel(ChannelId),
+    #[error("No such workflow ({0}).")]
+    NoSuchWorkflow(rtveli_model::WorkflowId),
     #[error("A direct channel belongs to its agent and changes with it.")]
     DirectChannel,
     #[error("This data was written by a newer Rtveli (schema {found}; this build reads up to {supported}).")]

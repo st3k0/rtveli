@@ -79,6 +79,51 @@ fn every_scene_lays_out_its_parts() {
 }
 
 #[test]
+fn the_workflow_scenes_lay_out_their_parts() {
+    assert_on_screen(
+        &preview(scenes::workflow),
+        &[
+            "workflow-name",
+            "workflow-channel",
+            "workflow-when",
+            "workflow-day-mon",
+            "workflow-time",
+            "step-0-agent",
+            "step-1-kind",
+            "workflow-run",
+        ],
+    );
+    assert_on_screen(&preview(scenes::approval), &["workflow-1", "approve-1", "reject-1"]);
+}
+
+#[test]
+fn approving_from_the_channel_moves_the_run_on() {
+    use rtveli_core::model::RunStatus;
+    let mut rt = preview(scenes::approval);
+    let workflow = rtveli_core::model::WorkflowId(1);
+    assert_eq!(rt.state.core.active_run(workflow).map(|r| r.status), Some(RunStatus::AwaitingApproval));
+    press(&mut rt, "approve-1");
+    // The next step went to Ada's (preview) session.
+    assert_eq!(rt.state.core.active_run(workflow).map(|r| (r.status, r.step)), Some((RunStatus::Running, 2)));
+    assert!(rt.find("approve-1").is_none(), "the buttons go once answered");
+}
+
+#[test]
+fn the_workflow_form_checks_the_time_and_saves_a_schedule() {
+    use rtveli_core::model::Weekday;
+    let mut rt = preview(scenes::workflow);
+    set(&mut rt, |app| app.workflow_editor.time = TextEdit::new("9 am"));
+    press(&mut rt, "workflow-save");
+    assert_eq!(rt.state.workflow_editor.error.as_deref(), Some("Enter the time like 09:00."));
+    set(&mut rt, |app| app.workflow_editor.time = TextEdit::new("8:30"));
+    press(&mut rt, "workflow-day-fri");
+    press(&mut rt, "workflow-save");
+    assert_eq!(rt.state.workflow_editor.error, None);
+    let schedule = rt.state.core.workflows()[0].spec.schedule.clone().unwrap_or_else(|| panic!("no schedule"));
+    assert_eq!((schedule.days, schedule.hour, schedule.minute), (vec![Weekday::Monday, Weekday::Friday], 8, 30));
+}
+
+#[test]
 fn answering_a_permission_clears_the_card_and_notes_the_answer() {
     let mut rt = preview(scenes::permission);
     press(&mut rt, "perm-1-allow");

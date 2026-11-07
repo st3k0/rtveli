@@ -3,7 +3,7 @@
 
 use rtveli_core::model::{
     AgentId, AgentRef, AgentSpec, ChannelId, ChannelSpec, FileEdit, MessageBody, PermissionKind, PermissionOption,
-    PermissionRequest, Provider, RequestId, ToolCall, ToolStatus,
+    PermissionRequest, Provider, RequestId, Schedule, Step, ToolCall, ToolStatus, Weekday, WorkflowSpec,
 };
 use rtveli_core::{Command, Outcome, SessionEvent};
 
@@ -19,6 +19,8 @@ pub const SCENES: &[Scene] = &[
     ("team", team),
     ("agent-editor", agent_editor),
     ("channel-editor", channel_editor),
+    ("workflow", workflow),
+    ("approval", approval),
 ];
 
 /// No agents yet: the form for the first one.
@@ -127,6 +129,56 @@ pub fn agent_editor(app: &mut App) {
 pub fn channel_editor(app: &mut App) {
     team(app);
     app.edit_channel();
+}
+
+/// The weekly report workflow in #launch, open in its form.
+pub fn workflow(app: &mut App) {
+    launch_with_report(app);
+    if let Some(id) = app.core.workflows().first().map(|w| w.id) {
+        app.edit_workflow(id);
+    }
+}
+
+/// The weekly report ran on schedule: Ada wrote it, and it waits for the user's approval.
+pub fn approval(app: &mut App) {
+    let (launch, ada) = launch_with_report(app);
+    let Some(workflow) = app.core.workflows().first().map(|w| w.id) else { return };
+    event(app, ada, launch, SessionEvent::Ready { session_id: "preview".into() });
+    if let Err(e) = app.core.execute(Command::RunWorkflow { workflow }) {
+        panic!("preview run: {e}");
+    }
+    event(app, ada, launch, tool("w1", "Run `git log --since=1.week`", "execute", ToolStatus::Completed, vec![]));
+    event(app, ada, launch, tool("w2", "Edit report.md", "edit", ToolStatus::Completed, vec![]));
+    let reply = "The report is in `report.md`: **12 commits**, the sign-in fix shipped, and two reviews are open.";
+    event(app, ada, launch, SessionEvent::MessageChunk(reply.into()));
+    event(app, ada, launch, SessionEvent::TurnEnded { stop_reason: "end_turn".into() });
+    app.open_channel(launch);
+}
+
+fn launch_with_report(app: &mut App) -> (ChannelId, AgentId) {
+    let (ada, linus) = team_of_two(app);
+    let spec = ChannelSpec { name: "launch".into(), topic: "Ship v2 by Friday".into(), members: vec![ada, linus] };
+    let Ok(Outcome::ChannelCreated(launch)) = app.core.execute(Command::CreateChannel { spec }) else {
+        panic!("preview channel")
+    };
+    let spec = WorkflowSpec {
+        name: "Weekly report".into(),
+        channel: launch,
+        schedule: Some(Schedule { days: vec![Weekday::Monday], hour: 9, minute: 0 }),
+        steps: vec![
+            Step::Ask {
+                agent: ada,
+                text: "Write this week's report in `report.md`, from the git log and the channel.".into(),
+            },
+            Step::Approve { text: "Read `report.md`. Publish it?".into() },
+            Step::Ask { agent: ada, text: "Commit `report.md` and post a one-line summary.".into() },
+        ],
+        enabled: true,
+    };
+    if let Err(e) = app.core.execute(Command::CreateWorkflow { spec }) {
+        panic!("preview workflow: {e}");
+    }
+    (launch, ada)
 }
 
 fn team_of_two(app: &mut App) -> (AgentId, AgentId) {

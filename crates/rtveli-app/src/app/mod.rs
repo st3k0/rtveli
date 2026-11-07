@@ -15,12 +15,17 @@ use rune::TextEdit;
 
 use crate::ui::diff::DiffLines;
 
+mod workflow;
+
+pub use workflow::{StepKind, WorkflowEditor};
+
 /// What the main pane shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pane {
     Chat,
     AgentEditor,
     ChannelEditor,
+    WorkflowEditor,
 }
 
 pub struct App {
@@ -30,6 +35,7 @@ pub struct App {
     pub pane: Pane,
     pub agent_editor: AgentEditor,
     pub channel_editor: ChannelEditor,
+    pub workflow_editor: WorkflowEditor,
     pub composer: TextEdit,
     /// The last command error, shown until dismissed or replaced.
     pub error: Option<String>,
@@ -57,6 +63,7 @@ impl App {
             pane: Pane::Chat,
             agent_editor: AgentEditor::default(),
             channel_editor: ChannelEditor::default(),
+            workflow_editor: WorkflowEditor::default(),
             composer: focused(""),
             error: None,
             hint: None,
@@ -73,7 +80,7 @@ impl App {
     }
 
     /// Run a command; on failure keep its message for the window to show.
-    fn run(&mut self, command: Command) -> Option<Outcome> {
+    pub(super) fn run_command(&mut self, command: Command) -> Option<Outcome> {
         match self.core.execute(command) {
             Ok(outcome) => {
                 self.error = None;
@@ -115,7 +122,7 @@ impl App {
         if text.is_empty() {
             return;
         }
-        let Some(outcome) = self.run(Command::Send { channel, text }) else { return };
+        let Some(outcome) = self.run_command(Command::Send { channel, text }) else { return };
         self.composer = focused("");
         let group = self.selected_channel().is_some_and(|c| c.kind == ChannelKind::Group);
         self.hint = match outcome {
@@ -128,18 +135,18 @@ impl App {
 
     pub fn answer(&mut self, agent: AgentId, option_id: Option<String>) {
         if let Some(channel) = self.selected {
-            self.run(Command::AnswerPermission { channel, agent, option_id });
+            self.run_command(Command::AnswerPermission { channel, agent, option_id });
         }
     }
 
     pub fn stop(&mut self) {
         if let Some(channel) = self.selected {
-            self.run(Command::Cancel { channel });
+            self.run_command(Command::Cancel { channel });
         }
     }
 
     pub fn stop_all(&mut self) {
-        self.run(Command::StopAll);
+        self.run_command(Command::StopAll);
     }
 
     // Agents
@@ -168,6 +175,7 @@ impl App {
         }
         self.agent_editor.error = None;
         self.channel_editor.error = None;
+        self.workflow_editor.error = None;
     }
 
     pub fn save_agent(&mut self) {
