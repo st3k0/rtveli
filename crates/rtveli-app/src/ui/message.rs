@@ -458,7 +458,9 @@ mod tests {
 
     #[test]
     fn history_groups_into_days_bubbles_turns_and_events() {
-        let now = Timestamp::now().0;
+        // Noon UTC on a fixed day: the ten minutes the history spans stay on one local day in
+        // every time zone, whatever the clock says now.
+        let now = 1_781_524_800_000; // 2026-06-15T12:00:00Z
         let ada = Author::Agent(AgentRef { id: AgentId(1), name: "Ada".into() });
         let linus = AgentRef { id: AgentId(2), name: "Linus".into() };
         let tool = || MessageBody::Tool(ToolCall { title: "Run tests".into(), ..ToolCall::default() });
