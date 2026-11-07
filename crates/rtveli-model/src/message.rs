@@ -1,0 +1,148 @@
+use serde::{Deserialize, Serialize};
+
+use crate::{AgentId, Timestamp};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct MessageId(pub i64);
+
+/// One entry in an agent's conversation.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Message {
+    pub id: MessageId,
+    pub agent: AgentId,
+    pub at: Timestamp,
+    pub body: MessageBody,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum MessageBody {
+    /// Something the user wrote.
+    User { text: String },
+    /// The agent's visible reply.
+    Agent { text: String },
+    /// The agent's reasoning, when the provider shares it.
+    Thought { text: String },
+    /// A tool the agent ran: reading a file, running a command, editing.
+    Tool(ToolCall),
+    /// A note from Rtveli itself ("Turn cancelled").
+    Notice { text: String },
+    /// Something went wrong ("Claude Code stopped (exit code 1)").
+    Error { text: String },
+}
+
+impl MessageBody {
+    /// A stable name for storage and logs.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            MessageBody::User { .. } => "user",
+            MessageBody::Agent { .. } => "agent",
+            MessageBody::Thought { .. } => "thought",
+            MessageBody::Tool(_) => "tool",
+            MessageBody::Notice { .. } => "notice",
+            MessageBody::Error { .. } => "error",
+        }
+    }
+
+    /// The text of a text entry; `None` for a tool call.
+    pub fn text(&self) -> Option<&str> {
+        match self {
+            MessageBody::User { text }
+            | MessageBody::Agent { text }
+            | MessageBody::Thought { text }
+            | MessageBody::Notice { text }
+            | MessageBody::Error { text } => Some(text),
+            MessageBody::Tool(_) => None,
+        }
+    }
+}
+
+/// A tool call as the agent reported it, updated in place as it progresses.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ToolCall {
+    /// The agent's id for the call, unique within its session.
+    pub call_id: String,
+    pub title: String,
+    /// What sort of tool: `read`, `edit`, `execute`, `search`, `fetch`, `think`, `other`...
+    pub kind: String,
+    pub status: ToolStatus,
+    /// File changes the call made or proposes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub edits: Vec<FileEdit>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolStatus {
+    #[default]
+    Pending,
+    InProgress,
+    Completed,
+    Failed,
+}
+
+impl ToolStatus {
+    /// From an ACP status string; unknown values count as pending.
+    pub fn from_acp(status: &str) -> ToolStatus {
+        match status {
+            "in_progress" => ToolStatus::InProgress,
+            "completed" => ToolStatus::Completed,
+            "failed" => ToolStatus::Failed,
+            _ => ToolStatus::Pending,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ToolStatus::Pending => "pending",
+            ToolStatus::InProgress => "running",
+            ToolStatus::Completed => "done",
+            ToolStatus::Failed => "failed",
+        }
+    }
+
+    pub fn is_finished(self) -> bool {
+        matches!(self, ToolStatus::Completed | ToolStatus::Failed)
+    }
+}
+
+/// One file's change: the whole old and new text, as ACP reports it. `old_text` is `None` for a
+/// new file.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileEdit {
+    pub path: String,
+    pub old_text: Option<String>,
+    pub new_text: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bodies_round_trip_through_json() {
+        let bodies = [
+            MessageBody::User { text: "hi".into() },
+            MessageBody::Tool(ToolCall {
+                call_id: "t1".into(),
+                title: "Edit main.rs".into(),
+                kind: "edit".into(),
+                status: ToolStatus::Completed,
+                edits: vec![FileEdit { path: "/p/main.rs".into(), old_text: None, new_text: "fn main() {}".into() }],
+            }),
+            MessageBody::Error { text: "boom".into() },
+        ];
+        for body in bodies {
+            let json = serde_json::to_string(&body).unwrap();
+            assert_eq!(serde_json::from_str::<MessageBody>(&json).unwrap(), body, "{json}");
+        }
+    }
+
+    #[test]
+    fn statuses_come_from_acp_strings() {
+        assert_eq!(ToolStatus::from_acp("in_progress"), ToolStatus::InProgress);
+        assert_eq!(ToolStatus::from_acp("whatever"), ToolStatus::Pending);
+        assert!(ToolStatus::Failed.is_finished());
+    }
+}

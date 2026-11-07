@@ -1,0 +1,65 @@
+use rtveli_model::{FileEdit, PermissionRequest, RequestId, ToolCall, ToolStatus};
+
+/// Something that happened in an agent session, in the order the agent reported it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SessionEvent {
+    /// The agent program is starting (the first `npx` run may download the adapter).
+    Starting,
+    /// The session is open and ready for a prompt.
+    Ready { session_id: String },
+    /// Part of the agent's visible reply.
+    MessageChunk(String),
+    /// Part of the agent's reasoning, when the agent shares it.
+    ThoughtChunk(String),
+    /// The agent started a tool call.
+    ToolCall(ToolCall),
+    /// A tool call changed.
+    ToolCallUpdate(ToolCallUpdate),
+    /// The agent's current plan, one line per step.
+    Plan(Vec<String>),
+    /// The agent asks before doing something; answer with [`SessionCommand::Permission`].
+    PermissionRequest(PermissionRequest),
+    /// Context window use, in tokens.
+    Usage { used: u64, size: u64 },
+    /// The prompt turn finished (`end_turn`, `cancelled`, `max_tokens`, `refusal`, `error`...).
+    TurnEnded { stop_reason: String },
+    /// Something went wrong; the text is meant for the user.
+    Error(String),
+    /// The agent program exited.
+    Exited(Option<i32>),
+}
+
+/// The fields of a tool call that an update may change. `None` and empty mean unchanged.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ToolCallUpdate {
+    pub call_id: String,
+    pub title: Option<String>,
+    pub status: Option<ToolStatus>,
+    pub edits: Vec<FileEdit>,
+}
+
+impl ToolCallUpdate {
+    /// Apply this update to the call it names.
+    pub fn apply_to(&self, call: &mut ToolCall) {
+        if let Some(title) = self.title.as_ref().filter(|t| !t.is_empty()) {
+            call.title.clone_from(title);
+        }
+        if let Some(status) = self.status {
+            call.status = status;
+        }
+        if !self.edits.is_empty() {
+            call.edits.clone_from(&self.edits);
+        }
+    }
+}
+
+/// What a client asks the agent session to do.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SessionCommand {
+    /// Send a prompt. Commands sent before the session is ready wait for it.
+    Prompt(String),
+    /// Answer a permission request: `Some(option id)`, or `None` to cancel it.
+    Permission { request_id: RequestId, option_id: Option<String> },
+    /// Stop the current turn.
+    Cancel,
+}

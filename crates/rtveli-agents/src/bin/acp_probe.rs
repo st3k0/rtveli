@@ -1,66 +1,90 @@
 //! Smoke test against a real agent: start it, send one prompt, print every event until the turn
 //! ends. Permission requests are refused, so the probe never runs anything on your machine.
 //!
-//! `cargo run -p rtveli-core --bin acp_probe -- "Reply with one short sentence."`
-//! The agent works in an empty temporary folder. `RTVELI_AGENT_CMD` picks another agent.
+//! ```sh
+//! cargo run -p rtveli-agents --bin acp_probe                       # Claude Code
+//! cargo run -p rtveli-agents --bin acp_probe -- --codex "Say hi."   # Codex
+//! cargo run -p rtveli-agents --bin acp_probe -- --command "my-agent --acp"
+//! ```
+//!
+//! The agent works in an empty temporary folder.
 
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use rtveli_core::{AgentCommand, AgentConfig, AgentEvent, spawn_agent};
+use rtveli_agents::{Launch, SessionCommand, SessionEvent, spawn};
+use rtveli_model::Provider;
+
+const DEADLINE: Duration = Duration::from_secs(300);
 
 fn main() -> ExitCode {
-    let prompt = std::env::args().nth(1).unwrap_or_else(|| "Reply with exactly: Rtveli M0 works.".into());
+    let mut provider = Provider::ClaudeCode;
+    let mut prompt = "Reply with exactly: Rtveli works.".to_string();
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--codex" => provider = Provider::Codex,
+            "--command" => provider = Provider::Custom { command: args.next().unwrap_or_default() },
+            _ => prompt = arg,
+        }
+    }
+
     let dir = std::env::temp_dir().join("rtveli-probe");
     if let Err(e) = std::fs::create_dir_all(&dir) {
         eprintln!("could not create {}: {e}", dir.display());
         return ExitCode::FAILURE;
     }
-    let config = AgentConfig::from_env(&dir);
-    println!("agent: {} {}", config.program, config.args.join(" "));
-    let agent = match spawn_agent(config, Arc::new(|| {})) {
-        Ok(agent) => agent,
+    let launch = match Launch::for_provider(&provider, &dir) {
+        Ok(launch) => launch,
         Err(e) => {
             eprintln!("{e}");
             return ExitCode::FAILURE;
         }
     };
+    println!("agent: {} {}", launch.program, launch.args.join(" "));
+    let session = match spawn(&launch, Arc::new(|| {})) {
+        Ok(session) => session,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::FAILURE;
+        }
+    };
+
     let start = Instant::now();
     let mut first_chunk = None;
-    let deadline = Duration::from_secs(300);
-    while start.elapsed() < deadline {
-        let Some(event) = agent.next_event(Duration::from_millis(200)) else { continue };
+    while start.elapsed() < DEADLINE {
+        let Some(event) = session.next_event(Duration::from_millis(200)) else { continue };
         let t = start.elapsed().as_secs_f32();
         match &event {
-            AgentEvent::Ready { session_id } => {
+            SessionEvent::Ready { session_id } => {
                 println!("[{t:6.2}s] ready, session {session_id}");
                 println!("[{t:6.2}s] > {prompt}");
-                agent.send(AgentCommand::Prompt(prompt.clone()));
+                session.send(SessionCommand::Prompt(prompt.clone()));
             }
-            AgentEvent::MessageChunk(text) => {
+            SessionEvent::MessageChunk(text) => {
                 first_chunk.get_or_insert(t);
                 println!("[{t:6.2}s] chunk {text:?}");
             }
-            AgentEvent::PermissionRequest(req) => {
+            SessionEvent::PermissionRequest(req) => {
                 println!("[{t:6.2}s] permission asked: {} (refusing)", req.title);
-                let refuse = req.options.iter().find(|o| !o.allows()).map(|o| o.id.clone());
-                agent.send(AgentCommand::Permission { request_id: req.request_id.clone(), option_id: refuse });
+                let refuse = req.options.iter().find(|o| !o.kind.allows()).map(|o| o.id.clone());
+                session.send(SessionCommand::Permission { request_id: req.request_id.clone(), option_id: refuse });
             }
-            AgentEvent::TurnEnded { stop_reason } => {
+            SessionEvent::TurnEnded { stop_reason } => {
                 println!("[{t:6.2}s] turn ended: {stop_reason}");
                 if let Some(first) = first_chunk {
                     println!("first reply text after {first:.2}s");
                 }
                 return ExitCode::SUCCESS;
             }
-            AgentEvent::Exited(code) => {
+            SessionEvent::Exited(code) => {
                 println!("[{t:6.2}s] agent exited: {code:?}");
                 return ExitCode::FAILURE;
             }
             other => println!("[{t:6.2}s] {other:?}"),
         }
     }
-    eprintln!("no reply within {deadline:?}");
+    eprintln!("no reply within {DEADLINE:?}");
     ExitCode::FAILURE
 }

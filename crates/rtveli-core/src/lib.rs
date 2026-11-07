@@ -1,12 +1,17 @@
-//! Rtveli core.
+//! Rtveli's core: agents, their sessions and their history, behind one [`Core`].
 //!
-//! M0 scope: start one agent program (Claude Code through its ACP adapter, or any other ACP
-//! agent), stream its replies as [`AgentEvent`]s and accept [`AgentCommand`]s back. The UI never
-//! talks to the agent directly; it only sends commands and reads events, so a phone or web client
-//! can later use the same stream.
+//! The window (and later the web and phone clients) never talks to an agent program directly:
+//! it sends a [`Command`], reads state from the [`Core`], and calls [`Core::poll`] when woken.
+//! Every message and tool call is stored as it happens, so history survives a restart, and a new
+//! agent session is told what came before by the [`prompt`] builder.
 
-pub mod acp;
-mod event;
+mod command;
+mod conversation;
+mod core;
+pub mod paths;
+pub mod prompt;
 
-pub use acp::{AgentConfig, AgentHandle, Wake, spawn_agent};
-pub use event::{AgentCommand, AgentEvent, PermissionOption, PermissionRequest};
+pub use crate::command::{Command, CoreError, Outcome};
+pub use crate::core::{Core, Status, Usage};
+pub use rtveli_agents::{SessionEvent, ToolCallUpdate, Wake};
+pub use rtveli_model as model;

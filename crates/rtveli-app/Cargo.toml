@@ -1,18 +1,26 @@
 [package]
 name = "rtveli-app"
-description = "Rtveli desktop app (Rune UI)."
+description = "Rtveli desktop app: the Rune window."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
 
 [[bin]]
 name = "rtveli"
 path = "src/main.rs"
 
 [dependencies]
-rtveli-core = { path = "../rtveli-core" }
+rtveli-core.workspace = true
 rune.workspace = true
-serde_json.workspace = true
+rune-kit.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+rtveli-agents = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true
 
 [lints]
 workspace = true

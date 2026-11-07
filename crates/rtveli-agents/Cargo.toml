@@ -1,0 +1,25 @@
+[package]
+name = "rtveli-agents"
+description = "Rtveli provider adapters: runs agent programs and speaks the Agent Client Protocol (ACP) with them."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+rtveli-model.workspace = true
+serde_json.workspace = true
+shell-words.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# `test_support::fake_agent()`: the path of the scripted fake agent, for other crates' tests.
+test-support = []

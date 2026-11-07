@@ -1,0 +1,102 @@
+//! The window's views. Each function draws one area from `&App` and wires its controls to
+//! `App` actions; none of them change state directly.
+
+mod chat;
+pub mod diff;
+mod editor;
+mod message;
+mod sidebar;
+
+use std::sync::OnceLock;
+
+use rtveli_core::Status;
+use rune::{Color, Cx, El, col, el, row, text};
+use rune_kit::{Button, ButtonVariant, Kit};
+
+use crate::app::{App, Pane};
+
+/// The kit for the system appearance, built once per appearance.
+pub fn kit(dark: bool) -> &'static Kit {
+    static LIGHT: OnceLock<Kit> = OnceLock::new();
+    static DARK: OnceLock<Kit> = OnceLock::new();
+    if dark { DARK.get_or_init(|| Kit::neutral(true)) } else { LIGHT.get_or_init(|| Kit::neutral(false)) }
+}
+
+pub fn view(app: &App, cx: &mut Cx<App>) -> El {
+    let k = kit(cx.system_dark());
+    row()
+        .key("root")
+        .w_full()
+        .h_full()
+        .fill(k.c.bg_base)
+        .child(sidebar::view(app, k))
+        .child(el().w(1.0).h_full().fill(k.c.border_weak))
+        .child(main_pane(app, k))
+}
+
+fn main_pane(app: &App, k: &Kit) -> El {
+    let body = match (app.pane, app.selected_agent()) {
+        (Pane::Editor, _) => editor::view(app, k),
+        (Pane::Chat, Some(agent)) => chat::view(app, agent, k),
+        (Pane::Chat, None) => editor::view(app, k),
+    };
+    let mut pane = col().key("main").grow(1.0).min_w(0.0).h_full();
+    if let Some(error) = &app.error {
+        pane = pane.child(error_banner(error, k));
+    }
+    pane.child(body)
+}
+
+fn error_banner(message: &str, k: &Kit) -> El {
+    row()
+        .key("error")
+        .w_full()
+        .px(16.0)
+        .py(8.0)
+        .gap(8.0)
+        .center_y()
+        .fill(k.c.danger.bg)
+        .child(text(message.to_string()).font(k.ty.ui).color(k.c.danger.fg).wrap().grow(1.0).shrink())
+        .child(
+            Button::new("Dismiss")
+                .variant(ButtonVariant::Ghost)
+                .on_press(App::dismiss_error)
+                .build(k)
+                .key("dismiss-error"),
+        )
+}
+
+/// A status as a coloured dot and a word.
+pub fn status_color(status: Status, k: &Kit) -> Color {
+    match status {
+        Status::Idle => k.c.text_faint,
+        Status::Starting => k.c.warning.fg,
+        Status::Ready => k.c.success.fg,
+        Status::Working => k.c.info.fg,
+        Status::Stopped => k.c.danger.fg,
+    }
+}
+
+pub fn status_label(status: Status) -> &'static str {
+    match status {
+        Status::Idle => "idle",
+        Status::Starting => "starting",
+        Status::Ready => "ready",
+        Status::Working => "working",
+        Status::Stopped => "stopped",
+    }
+}
+
+pub fn dot(color: Color, size: f32) -> El {
+    el().size(size, size).radius(size / 2.0).fill(color)
+}
+
+/// A pane header that drags the window. On macOS the window buttons sit over the left end of
+/// the sidebar's header, under a transparent titlebar, so the sidebar keeps that end clear.
+pub fn header_bar(key: &str) -> El {
+    row().key(key.to_string()).w_full().h(52.0).px(16.0).gap(10.0).center_y().window_drag()
+}
+
+pub fn separator(k: &Kit) -> El {
+    el().w_full().h(1.0).fill(k.c.border_weak)
+}

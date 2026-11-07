@@ -1,0 +1,16 @@
+[package]
+name = "rtveli-model"
+description = "Rtveli domain types: agents, providers, messages, tool calls. No I/O."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

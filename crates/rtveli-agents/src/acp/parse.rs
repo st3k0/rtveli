@@ -1,0 +1,153 @@
+//! ACP JSON → typed events. Lenient by design: a field we can't read is skipped, never fatal,
+//! because adapters differ in what they send.
+
+use rtveli_model::{FileEdit, PermissionKind, PermissionOption, PermissionRequest, RequestId, ToolCall, ToolStatus};
+use serde_json::Value;
+
+use crate::{SessionEvent, ToolCallUpdate};
+
+/// One `session/update` payload as an event; `None` for updates Rtveli doesn't use yet.
+pub fn parse_update(update: &Value) -> Option<SessionEvent> {
+    match update.get("sessionUpdate")?.as_str()? {
+        "agent_message_chunk" => text_of(update.get("content")?).map(SessionEvent::MessageChunk),
+        "agent_thought_chunk" => text_of(update.get("content")?).map(SessionEvent::ThoughtChunk),
+        "tool_call" => Some(SessionEvent::ToolCall(ToolCall {
+            call_id: str_of(update, "toolCallId")?,
+            title: str_of(update, "title").unwrap_or_default(),
+            kind: str_of(update, "kind").unwrap_or_else(|| "other".into()),
+            status: str_of(update, "status").map_or(ToolStatus::Pending, |s| ToolStatus::from_acp(&s)),
+            edits: edits_of(update),
+        })),
+        "tool_call_update" => Some(SessionEvent::ToolCallUpdate(ToolCallUpdate {
+            call_id: str_of(update, "toolCallId")?,
+            title: str_of(update, "title"),
+            status: str_of(update, "status").map(|s| ToolStatus::from_acp(&s)),
+            edits: edits_of(update),
+        })),
+        "plan" => Some(SessionEvent::Plan(
+            update.get("entries")?.as_array()?.iter().filter_map(|e| str_of(e, "content")).collect(),
+        )),
+        "usage_update" => {
+            Some(SessionEvent::Usage { used: update.get("used")?.as_u64()?, size: update.get("size")?.as_u64()? })
+        }
+        _ => None,
+    }
+}
+
+/// A `session/request_permission` request's params as a question for the user.
+pub fn parse_permission(request_id: Value, params: &Value) -> PermissionRequest {
+    let title =
+        params.get("toolCall").and_then(|t| str_of(t, "title")).unwrap_or_else(|| "The agent wants to continue".into());
+    let options = params
+        .get("options")
+        .and_then(Value::as_array)
+        .map(|opts| {
+            opts.iter()
+                .filter_map(|o| {
+                    Some(PermissionOption {
+                        id: str_of(o, "optionId")?,
+                        name: str_of(o, "name")?,
+                        kind: PermissionKind::from_acp(o.get("kind").and_then(Value::as_str).unwrap_or("")),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    PermissionRequest { request_id: RequestId(request_id), title, options }
+}
+
+/// The file edits in a tool call's `content` (`{"type": "diff", "path", "oldText", "newText"}`).
+fn edits_of(call: &Value) -> Vec<FileEdit> {
+    let Some(content) = call.get("content").and_then(Value::as_array) else { return Vec::new() };
+    content
+        .iter()
+        .filter(|c| c.get("type").and_then(Value::as_str) == Some("diff"))
+        .filter_map(|c| {
+            Some(FileEdit { path: str_of(c, "path")?, old_text: str_of(c, "oldText"), new_text: str_of(c, "newText")? })
+        })
+        .collect()
+}
+
+fn text_of(content: &Value) -> Option<String> {
+    if content.get("type")?.as_str()? != "text" {
+        return None;
+    }
+    str_of(content, "text")
+}
+
+fn str_of(v: &Value, key: &str) -> Option<String> {
+    v.get(key).and_then(Value::as_str).map(String::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn message_and_thought_chunks_carry_their_text() {
+        let chunk = json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "Hi" } });
+        assert_eq!(parse_update(&chunk), Some(SessionEvent::MessageChunk("Hi".into())));
+        let thought = json!({ "sessionUpdate": "agent_thought_chunk", "content": { "type": "text", "text": "hm" } });
+        assert_eq!(parse_update(&thought), Some(SessionEvent::ThoughtChunk("hm".into())));
+        let image = json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "image", "data": "" } });
+        assert_eq!(parse_update(&image), None);
+    }
+
+    #[test]
+    fn tool_calls_default_their_kind_and_status() {
+        let call = json!({ "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Read main.rs" });
+        let Some(SessionEvent::ToolCall(call)) = parse_update(&call) else { panic!("not a tool call") };
+        assert_eq!((call.kind.as_str(), call.status), ("other", ToolStatus::Pending));
+        let update = json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed" });
+        assert_eq!(
+            parse_update(&update),
+            Some(SessionEvent::ToolCallUpdate(ToolCallUpdate {
+                call_id: "t1".into(),
+                status: Some(ToolStatus::Completed),
+                ..ToolCallUpdate::default()
+            }))
+        );
+    }
+
+    #[test]
+    fn diffs_in_tool_content_become_file_edits() {
+        let call = json!({ "sessionUpdate": "tool_call", "toolCallId": "t2", "title": "Edit lib.rs", "kind": "edit",
+            "content": [
+                { "type": "content", "content": { "type": "text", "text": "ignored" } },
+                { "type": "diff", "path": "/w/lib.rs", "oldText": "a\n", "newText": "b\n" },
+                { "type": "diff", "path": "/w/new.rs", "newText": "fn f() {}\n" },
+            ] });
+        let Some(SessionEvent::ToolCall(call)) = parse_update(&call) else { panic!("not a tool call") };
+        assert_eq!(
+            call.edits,
+            [
+                FileEdit { path: "/w/lib.rs".into(), old_text: Some("a\n".into()), new_text: "b\n".into() },
+                FileEdit { path: "/w/new.rs".into(), old_text: None, new_text: "fn f() {}\n".into() },
+            ]
+        );
+    }
+
+    #[test]
+    fn plans_usage_and_unknown_updates() {
+        let plan = json!({ "sessionUpdate": "plan", "entries": [{ "content": "Read", "status": "pending", "priority": "high" }] });
+        assert_eq!(parse_update(&plan), Some(SessionEvent::Plan(vec!["Read".into()])));
+        let usage = json!({ "sessionUpdate": "usage_update", "used": 1200, "size": 200000 });
+        assert_eq!(parse_update(&usage), Some(SessionEvent::Usage { used: 1200, size: 200000 }));
+        assert_eq!(parse_update(&json!({ "sessionUpdate": "available_commands_update" })), None);
+    }
+
+    #[test]
+    fn permission_requests_keep_the_agents_options_in_order() {
+        let params = json!({ "toolCall": { "title": "Run `ls`" }, "options": [
+            { "optionId": "a", "name": "Allow", "kind": "allow_once" },
+            { "optionId": "r", "name": "Reject", "kind": "reject_once" },
+            { "name": "No id" },
+        ] });
+        let req = parse_permission(json!(7), &params);
+        assert_eq!(req.title, "Run `ls`");
+        assert_eq!(req.options.iter().map(|o| o.id.as_str()).collect::<Vec<_>>(), ["a", "r"]);
+        assert!(req.options[0].kind.allows() && !req.options[1].kind.allows());
+    }
+}

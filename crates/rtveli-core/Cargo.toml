@@ -1,12 +1,25 @@
 [package]
 name = "rtveli-core"
-description = "Rtveli core: talks to agent programs over the Agent Client Protocol (ACP)."
+description = "Rtveli core: agents, their sessions and history. Clients send commands and read state."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
 
 [dependencies]
-serde_json.workspace = true
+directories.workspace = true
+rtveli-agents.workspace = true
+rtveli-model.workspace = true
+rtveli-store.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+rtveli-agents = { workspace = true, features = ["test-support"] }
+rtveli-store.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true
