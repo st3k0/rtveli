@@ -1,0 +1,18 @@
+[package]
+name = "rtveli-app"
+description = "Rtveli desktop app (Rune UI)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "rtveli"
+path = "src/main.rs"
+
+[dependencies]
+rtveli-core = { path = "../rtveli-core" }
+rune.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

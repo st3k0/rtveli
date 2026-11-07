@@ -1,0 +1,12 @@
+[package]
+name = "rtveli-core"
+description = "Rtveli core: talks to agent programs over the Agent Client Protocol (ACP)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true
