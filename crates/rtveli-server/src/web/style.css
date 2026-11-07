@@ -63,6 +63,19 @@ input, textarea, select {
   color: #fff; font-weight: 650; border-radius: 30%; line-height: 1;
 }
 .avatar.person { border-radius: 50%; }
+.avatar.look { background: none; border-radius: 0; }
+.avatar.look svg { position: absolute; inset: 0; }
+.avatar.look .eye { position: absolute; border-radius: 999px; }
+.stack .avatar.look, .cluster .avatar.look { box-shadow: none; }
+.row .tag { display: inline-flex; gap: 4px; align-items: center; }
+.picker-colors, .picker-shapes { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin: 6px auto; }
+.picker-colors { max-width: 310px; }
+.picker-shapes { max-width: 290px; }
+.swatch { width: 26px; height: 26px; border-radius: 50%; padding: 0; border: 2px solid transparent; outline: 2px solid transparent; }
+.swatch[aria-pressed="true"] { outline-color: var(--accent); outline-offset: 2px; }
+.shape-choice { width: 40px; height: 40px; padding: 0; display: flex; align-items: center; justify-content: center; border-radius: 10px; background: none; border: 2px solid transparent; }
+.shape-choice[aria-pressed="true"] { border-color: var(--accent); background: var(--tone); }
+.look-preview { display: flex; justify-content: center; margin: 4px 0 8px; }
 .avatar .badge {
   position: absolute; right: -2px; bottom: -2px; width: 36%; height: 36%; min-width: 8px; min-height: 8px;
   border-radius: 50%; border: 2px solid var(--ring, var(--bg)); background: var(--faint);
