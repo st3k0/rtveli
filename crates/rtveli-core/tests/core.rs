@@ -1593,3 +1593,70 @@ fn an_edit_changes_the_message_and_the_agents_hear_of_it() {
     assert_eq!(theirs.unwrap_err().to_string(), "You can only change what you wrote.");
     assert_eq!(edit(&mut core, first, "  ").unwrap_err().to_string(), "Type a message first.");
 }
+
+/// A backup copies the database while it's open, and the attached files; a backup folder opens
+/// as the workspace it was. A folder with something in it isn't written over.
+#[test]
+fn a_backup_holds_the_workspace_and_its_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let mut core = Core::open(&data.join(rtveli_core::paths::DATABASE_FILE), Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let channel = dm(&core, ada);
+    let shot = core.attach("login.png", b"\x89PNG fake").unwrap();
+    core.execute(Command::Send { channel, text: "see this".into(), attachments: vec![shot.id], reply_to: None })
+        .unwrap();
+    settle(&mut core);
+
+    let folder = dir.path().join("backup");
+    let made = core.backup(&folder).unwrap();
+    assert_eq!((made.files, made.bytes), (1, 9));
+    assert!(folder.join("README.txt").exists() && rtveli_core::backup::is_backup(&folder));
+    let error = core.backup(&folder).unwrap_err().to_string();
+    assert!(error.ends_with("isn't empty: choose a new folder for the backup."), "{error}");
+
+    let copy = Core::open(&folder.join(rtveli_core::paths::DATABASE_FILE), Arc::new(|| {})).unwrap();
+    let ada_again = copy.agents().iter().find(|a| a.name() == "Ada").unwrap().id;
+    let said: Vec<&str> =
+        copy.messages(copy.direct_channel(ada_again).unwrap()).iter().filter_map(|m| m.body.text()).collect();
+    assert!(said.contains(&"see this"), "{said:?}");
+    let kept = std::fs::read_dir(folder.join("attachments")).unwrap().count();
+    assert_eq!(kept, 1);
+}
+
+/// A chat exports as Markdown: a title, the day, who wrote what and when, edits and replies
+/// marked, files named, and the steps agents took as single lines.
+#[test]
+fn a_chat_exports_as_markdown() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let channel = dm(&core, ada);
+    send(&mut core, channel, "permission please");
+    wait_until(&mut core, |c| !c.permissions(channel).is_empty());
+    let allow = core.permissions(channel)[0].1.options.iter().find(|o| o.kind.allows()).map(|o| o.id.clone());
+    core.execute(Command::AnswerPermission { channel, agent: ada, option_id: allow }).unwrap();
+    settle(&mut core);
+    let first = core.messages(channel).iter().find(|m| m.author.is_person()).unwrap().id;
+    core.execute(Command::EditMessage { channel, message: first, text: "permission please, now".into() }).unwrap();
+    let answer = core.messages(channel).iter().rfind(|m| m.author.agent() == Some(ada)).unwrap().id;
+    core.execute(Command::Send { channel, text: "thanks".into(), attachments: vec![], reply_to: Some(answer) })
+        .unwrap();
+    // The quote says "permission" again, so the scripted agent asks again.
+    wait_until(&mut core, |c| !c.permissions(channel).is_empty() || !c.any_busy());
+    if let Some((_, request)) = core.permissions(channel).first() {
+        let allow = request.options.iter().find(|o| o.kind.allows()).map(|o| o.id.clone());
+        core.execute(Command::AnswerPermission { channel, agent: ada, option_id: allow }).unwrap();
+    }
+    settle(&mut core);
+
+    let text = core.export_chat(channel).unwrap();
+    assert!(text.starts_with("# Chat with Ada\n\n"), "{text}");
+    assert!(text.contains("Exported from Rtveli on "));
+    assert!(text.lines().any(|l| l.starts_with("## ")), "a day heading: {text}");
+    assert!(text.lines().any(|l| l.starts_with("**You** · ") && l.ends_with(" (edited)")), "{text}");
+    assert!(text.contains("permission please, now"));
+    assert!(text.contains("- *Ada: Run `ls` (done)*"), "{text}");
+    assert!(text.contains("*Allow once: Run `ls`*"));
+    assert!(text.contains("> Replying to Ada: Ran it."), "{text}");
+}

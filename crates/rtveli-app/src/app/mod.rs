@@ -18,6 +18,7 @@ use crate::ui::diff::DiffLines;
 mod activity;
 mod agent;
 mod attention;
+mod backup;
 mod changes;
 mod chat;
 mod files;
@@ -39,6 +40,7 @@ pub use activity::ActivityView;
 pub use agent::{AgentEditor, Picker, ProviderFields, TEMPLATES, Which, hint, short_label};
 pub use attention::Notifier;
 use attention::Watch;
+pub use backup::BackupView;
 pub use changes::{BranchAction, ChangesView};
 pub use chat::{AGENT_LINK, MessageMenu, Opener, Said, THUMBNAIL_WIDTH};
 pub use keys::{ChatRef, SHORTCUTS};
@@ -177,6 +179,7 @@ pub struct App {
     /// Settings → Usage: the report, fetched when it opens, and the price form.
     pub usage: UsageView,
     pub activity: ActivityView,
+    pub backup: BackupView,
     /// Answers being written to agents' questions, by question.
     pub answers: HashMap<MessageId, TextEdit>,
     pub memory_form: MemoryForm,
@@ -299,6 +302,7 @@ impl App {
             hooks: Hooks::default(),
             usage: UsageView::default(),
             activity: ActivityView::default(),
+            backup: BackupView::default(),
             answers: HashMap::new(),
             memory_form: MemoryForm::default(),
             skill_form: SkillForm::default(),

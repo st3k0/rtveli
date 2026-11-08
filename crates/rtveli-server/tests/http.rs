@@ -617,3 +617,29 @@ fn people_edit_their_own_messages_only() {
     assert_eq!(message["body"]["text"], "Nino's note, fixed");
     assert!(message["body"]["edited"].is_i64());
 }
+
+/// Anyone signed in exports a chat as Markdown.
+#[test]
+fn a_chat_exports_as_markdown_for_anyone() {
+    let server = server();
+    let (_, state) = server.get(&server.owner, "/api/state");
+    let docs = ids(&state, "channels", "docs");
+    server.command(
+        &server.nino,
+        json!({ "command": "send", "channel": docs, "text": "@Grace the weekly report, please" }),
+    );
+    server.wait(docs, |_, view| {
+        view["messages"].as_array().is_some_and(|m| m.iter().any(|m| m["author"]["kind"] == "agent"))
+    });
+    let mut response = http()
+        .get(format!("{}/api/channels/{docs}/export", server.url))
+        .header("Authorization", format!("Bearer {}", server.nino))
+        .call()
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 200);
+    assert!(response.headers().get("content-type").unwrap().to_str().unwrap().starts_with("text/markdown"));
+    let text = response.body_mut().read_to_string().unwrap();
+    assert!(text.starts_with("# #docs\n"), "{text}");
+    assert!(text.contains("**Nino** · ") && text.contains("@Grace the weekly report, please"), "{text}");
+    assert_eq!(server.get(&server.nino, "/api/channels/999/export").0, 404);
+}

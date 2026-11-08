@@ -6,6 +6,7 @@
 //! Every message and tool call is stored as it happens, so history survives a restart, and a new
 //! agent session is told what came before by the [`prompt`] builder.
 
+pub mod backup;
 mod command;
 mod conversation;
 mod core;

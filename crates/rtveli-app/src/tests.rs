@@ -1362,6 +1362,69 @@ fn the_window_connects_to_a_server_and_back() {
     assert_on_screen(&rt, &["open-connect"]);
 }
 
+/// Export chat, in the details: it asks where, then saves the chat as Markdown.
+#[test]
+fn a_chat_is_saved_as_markdown() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rt = preview(scenes::team);
+    press(&mut rt, "export-chat");
+    let asked = rt.file_dialog().map(|(kind, options)| (kind, options.file_name.clone()));
+    assert_eq!(asked, Some((rune::FileDialogKind::Save, Some("launch.md".to_string()))));
+    let path = dir.path().join("launch.md");
+    set(&mut rt, |app| app.save_chat(&path));
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.starts_with("# #launch\n\nShip v2 by Friday\n"), "{text}");
+    assert!(text.contains("**Ada** · "), "{text}");
+}
+
+/// Settings → Workspace backs this computer's workspace up, and restores a backup (which asks
+/// first), setting what was there aside.
+#[test]
+fn a_backup_is_made_and_restored_from_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let places = Places::new(dir.path().join("data"), false);
+    let (here, _) = places.open_here(Arc::new(|| {})).unwrap();
+    let mut app = App::with(Box::new(here), Some(places.clone()));
+    let spec = |name: &str| AgentSpec {
+        name: name.into(),
+        provider: fake(),
+        folder: dir.path().join(name),
+        ..AgentSpec::default()
+    };
+    app.core.execute(Command::CreateAgent { spec: spec("Ada") }).unwrap();
+    let mut rt = runtime(app);
+    press(&mut rt, "rail-settings");
+    press(&mut rt, "settings-tab-workspace");
+    assert_on_screen(&rt, &["backups", "backup-make", "backup-restore"]);
+    press(&mut rt, "backup-make");
+    assert_eq!(rt.file_dialog().map(|(kind, _)| kind), Some(rune::FileDialogKind::Folder));
+    let backups = dir.path().join("backups");
+    set(&mut rt, |app| app.back_up_into(&backups));
+    assert_eq!(rt.state.backup.error, None);
+    assert!(rt.find("backup-done").is_some(), "{:?}", rt.state.backup.done);
+    let made = std::fs::read_dir(&backups).unwrap().next().unwrap().unwrap().path();
+    assert!(made.file_name().unwrap().to_string_lossy().starts_with("Rtveli backup "));
+
+    // Something added after the backup goes away when it's restored, and is kept aside.
+    set(&mut rt, |app| {
+        app.core.execute(Command::CreateAgent { spec: spec("Later") }).unwrap();
+    });
+    set(&mut rt, |app| app.pick_backup(dir.path().to_path_buf()));
+    assert!(rt.state.backup.error.as_deref().is_some_and(|e| e.contains("isn't a Rtveli backup")));
+    set(&mut rt, |app| app.pick_backup(made.clone()));
+    assert_on_screen(&rt, &["backup-confirm", "backup-cancel"]);
+    assert_eq!(rt.state.core.agents().len(), 2, "nothing changes before the second press");
+    press(&mut rt, "backup-confirm-yes");
+    let names: Vec<String> = rt.state.core.agents().iter().map(|a| a.name().to_string()).collect();
+    assert_eq!(names, ["Ada"]);
+    let aside = std::fs::read_dir(places.data())
+        .unwrap()
+        .filter_map(Result::ok)
+        .find(|e| e.file_name().to_string_lossy().starts_with("before-restore-"));
+    assert!(aside.is_some_and(|e| e.path().join("rtveli.db").exists()), "what was there is kept");
+    assert_on_screen(&rt, &["backup-done"]);
+}
+
 /// Settings on a server you own: its people, an invite whose link copies and signs them in,
 /// and removing them (which asks first). Members see the people but can't change them, and their
 /// list follows the owner's changes.

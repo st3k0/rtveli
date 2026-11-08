@@ -75,6 +75,12 @@ impl Store {
         Store::init(conn)
     }
 
+    /// Write a consistent copy of the database to `path`, which mustn't exist yet, while it's open.
+    pub fn backup_to(&self, path: &Path) -> Result<()> {
+        self.conn.execute("VACUUM INTO ?1", [path.to_string_lossy()])?;
+        Ok(())
+    }
+
     /// A throwaway database, for tests and previews.
     pub fn open_in_memory() -> Result<Store> {
         Store::init(Connection::open_in_memory()?)

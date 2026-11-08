@@ -71,17 +71,17 @@ fn agent_parts(app: &App, agent: &Agent, channel: &Channel, k: &Kit) -> Vec<El> 
     {
         card = card.child(fact(&icons::INFO, format!("Plan used: {plan}"), k).key("details-plan"));
     }
+    let mut buttons = row().gap(8.0).flex_wrap();
     if manage {
-        card = card.child(
-            row().child(
-                Button::new("Edit agent")
-                    .variant(ButtonVariant::Neutral)
-                    .on_press(move |s: &mut App| s.edit_agent(id))
-                    .build(k)
-                    .key("edit-agent"),
-            ),
+        buttons = buttons.child(
+            Button::new("Edit agent")
+                .variant(ButtonVariant::Neutral)
+                .on_press(move |s: &mut App| s.edit_agent(id))
+                .build(k)
+                .key("edit-agent"),
         );
     }
+    card = card.child(buttons.child(export_button(k)));
     let mut parts = vec![card];
 
     if let Some(branch) = app.core.branch_of(id) {
@@ -142,17 +142,17 @@ fn channel_parts(app: &App, channel: &Channel, k: &Kit) -> Vec<El> {
                 .child(text(channel.name().to_string()).font(k.ty.ui_medium).color(k.c.text_base).truncate().shrink()),
         )
         .child(text(topic).font(k.ty.small).color(k.c.text_muted).wrap().w_full());
+    let mut buttons = row().gap(8.0).flex_wrap();
     if manage {
-        card = card.child(
-            row().child(
-                Button::new("Edit channel")
-                    .variant(ButtonVariant::Neutral)
-                    .on_press(App::edit_channel)
-                    .build(k)
-                    .key("edit-channel"),
-            ),
+        buttons = buttons.child(
+            Button::new("Edit channel")
+                .variant(ButtonVariant::Neutral)
+                .on_press(App::edit_channel)
+                .build(k)
+                .key("edit-channel"),
         );
     }
+    card = card.child(buttons.child(export_button(k)));
     let mut parts = vec![card];
 
     let members: Vec<&Agent> = channel.spec.members.iter().filter_map(|&a| app.core.agent(a)).collect();
@@ -288,4 +288,13 @@ fn link_row(key: String, face: El, name: &str, press: impl Fn(&mut App) + 'stati
         .child(text(name.to_string()).font(k.ty.ui).color(k.c.text_base).truncate().grow(1.0).shrink())
         .on_press(press);
     k.interactive(row)
+}
+
+/// Save the open chat as Markdown.
+fn export_button(k: &Kit) -> El {
+    Button::new("Export chat…")
+        .variant(ButtonVariant::GhostMuted)
+        .on_press_tx(App::export_chat)
+        .build(k)
+        .key("export-chat")
 }

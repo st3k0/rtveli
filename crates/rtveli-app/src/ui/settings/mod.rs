@@ -163,7 +163,81 @@ fn workspace(app: &App, k: &Kit) -> El {
             )
         }
     };
-    section("Workspace", body, k)
+    let mut out = col().w_full().gap(24.0).child(section("Workspace", body, k));
+    if matches!(place, Place::Here) {
+        out = out.child(section("Backups", backups(app, k), k));
+    }
+    out
+}
+
+/// Back up this computer's workspace, or restore one (which asks first).
+fn backups(app: &App, k: &Kit) -> El {
+    let view = &app.backup;
+    let mut body = card(k)
+        .key("backups")
+        .child(
+            text(
+                "A backup is a folder with your chats, agents, tasks and settings, and the files attached to \
+                 messages. Agents' folders and branches stay in your repositories.",
+            )
+            .font(k.ty.small)
+            .color(k.c.text_muted)
+            .wrap()
+            .w_full(),
+        )
+        .child(
+            row()
+                .gap(8.0)
+                .child(Button::new("Back up…").on_press_tx(App::choose_backup_place).build(k).key("backup-make"))
+                .children(app.places.is_some().then(|| {
+                    Button::new("Restore from a backup…")
+                        .variant(ButtonVariant::Neutral)
+                        .on_press_tx(App::choose_backup_to_restore)
+                        .build(k)
+                        .key("backup-restore")
+                })),
+        );
+    if let Some(folder) = &view.restoring {
+        body = body.child(
+            row()
+                .key("backup-confirm")
+                .w_full()
+                .gap(8.0)
+                .center_y()
+                .child(
+                    text(format!(
+                        "Restore {}? Your agents stop, and what's here now is set aside in the data folder.",
+                        tidy_path(folder)
+                    ))
+                    .font(k.ty.small)
+                    .color(k.c.warning.fg)
+                    .wrap()
+                    .grow(1.0)
+                    .shrink(),
+                )
+                .child(
+                    Button::new("Cancel")
+                        .variant(ButtonVariant::GhostMuted)
+                        .on_press(App::cancel_restore)
+                        .build(k)
+                        .key("backup-cancel"),
+                )
+                .child(
+                    Button::new("Restore")
+                        .variant(ButtonVariant::Danger)
+                        .on_press(App::restore_backup)
+                        .build(k)
+                        .key("backup-confirm-yes"),
+                ),
+        );
+    }
+    if let Some(done) = &view.done {
+        body = body.child(text(done.clone()).key("backup-done").font(k.ty.small).color(k.c.success.fg).wrap().w_full());
+    }
+    if let Some(error) = &view.error {
+        body = body.child(form::error("backup-error", error, k));
+    }
+    body
 }
 
 /// Each provider: what it is, which agents run on it, and the models it offers.

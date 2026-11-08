@@ -7,6 +7,7 @@ mod branches;
 mod budgets;
 mod checks;
 mod edits;
+mod export;
 mod files;
 mod hooks;
 mod memory;
@@ -149,7 +150,7 @@ impl Core {
     fn with_store(store: Store, wake: Wake, files: &Path) -> Result<Core, CoreError> {
         let mut core = Core {
             worktrees: files.join("worktrees"),
-            attachments: files.join("attachments"),
+            attachments: files.join(crate::paths::ATTACHMENTS_FOLDER),
             branches: HashMap::new(),
             heads: HashMap::new(),
             reviews: HashMap::new(),
@@ -194,6 +195,12 @@ impl Core {
         core.flush();
         core.start_clock();
         Ok(core)
+    }
+
+    /// Back the workspace up into `folder` (new, or empty): the database, copied consistently while
+    /// it's open, and the attached files.
+    pub fn backup(&self, folder: &Path) -> Result<crate::backup::BackupMade, CoreError> {
+        crate::backup::backup_store(&self.store, &self.attachments, folder)
     }
 
     /// Replace the waker: a window only has one once it is open. Running sessions use it too.

@@ -542,6 +542,20 @@ nothing, and logging never fails what it records. The latest 20,000 entries are 
 `model::activity_csv` writes them as CSV, oldest first, in UTC, with cells that start like a formula
 quoted so spreadsheets don't run them; the web client writes the same CSV in the browser.
 
+## Backups and exports
+
+- **Backups** (`backup.rs`) are a folder: the database written with `VACUUM INTO` (consistent while
+  it's open; the server's `backup` command opens only the database, so nothing of the workspace
+  starts beside the running server), the `attachments/` folder, and a README. Agents' folders
+  and worktrees aren't in it: they're their repositories'.
+- **Restoring** (desktop) swaps the core for an in-memory one so nothing holds the database, moves
+  the data folder's database (with its `-wal`/`-shm`) and attachments into
+  `before-restore-<stamp>/`, copies the backup in (putting things back if that fails), and opens
+  the workspace again.
+- **Exporting a chat** (`core/export.rs`, `GET /api/channels/{id}/export`) writes all its messages,
+  not just those held, as Markdown: a heading per day and per speaker, edits and replies marked,
+  attachments named, tool steps on one line each, thoughts left out.
+
 ## Rate limits
 
 `limits.rs` puts a token bucket in front of the API: per token for `/api` (2,400 a minute, bursts of

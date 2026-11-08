@@ -79,5 +79,9 @@ Only the token's SHA-256 is stored, so the database alone can't sign anyone in.
 ## Upgrading and backups
 
 Stop the server, replace the binary (or rebuild the image), start it again. Migrations run on start;
-a database newer than the build is refused, never changed. To back up, copy `rtveli.db` from the
-data folder while the server is stopped, or use `sqlite3 rtveli.db ".backup backup.db"` while it runs.
+a database newer than the build is refused, never changed.
+
+To back up, run `rtveli-server --data DIR backup /backups/rtveli-2026-11-09` (a new folder), while the
+server runs or not: it copies the database consistently and the attached files, with a README on
+restoring. To restore, stop the server, put that folder's `rtveli.db` and `attachments/` in the data
+folder (keeping the old ones elsewhere), and start it.
