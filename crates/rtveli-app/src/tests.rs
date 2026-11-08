@@ -1295,3 +1295,29 @@ fn branches_are_reviewed_merged_and_discarded_from_the_window() {
         .any(|m| matches!(&m.body, MessageBody::User { text, .. } if text.contains("git rebase main")));
     assert!(asked);
 }
+
+/// A page scrolls to its very end, margin included: the Providers list's last row comes up
+/// clear of the window's bottom edge, not flush against it (or cut off, with nothing to scroll).
+#[test]
+fn settings_scroll_to_their_end_margin_and_all() {
+    let mut app = App::new(Core::in_memory(Arc::new(|| {})).unwrap());
+    scenes::team(&mut app);
+    app.open_settings_tab(crate::app::SettingsTab::Providers);
+    let height = 600.0;
+    let mut rt = Runtime::new(app, ui::view, (1240.0, height), Env::new(true, 2.0));
+    rt.poll = Some(poll);
+    rt.frame(0.0);
+    let (x, y) = rt.find("settings-page-providers-form").unwrap();
+    rt.pointer_move(x, y);
+    for _ in 0..20 {
+        rt.wheel_xy(x, y, 0.0, -200.0);
+        rt.frame(1.0 / 60.0);
+    }
+    for _ in 0..10 {
+        rt.frame(1.0 / 60.0);
+    }
+    let last = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("provider-row-custom")).unwrap().rect;
+    let bottom = last[1] + last[3];
+    assert!(bottom <= height - 20.0, "the last row ends at {bottom}, in a {height} window");
+    assert_eq!(rt.scroll_at_bottom("settings-page-providers-form"), Some(true));
+}

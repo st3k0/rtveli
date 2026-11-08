@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use rtveli_core::Place;
 use rtveli_core::model::{ProviderKind, Shape, Swatch};
-use rune::{El, FileDialogOptions, ScrollSpec, col, icon, row, spacer, text};
+use rune::{El, FileDialogOptions, col, icon, row, spacer, text};
 use rune_kit::glyphs::{CARET_RIGHT, CHEVRON_DOWN};
 use rune_kit::{Button, ButtonVariant, Checkbox, Kit, TextArea, TextInput};
 
@@ -77,7 +77,7 @@ pub fn view(app: &App, k: &Kit) -> El {
         .min_h(0.0)
         .child(header)
         .child(separator(k))
-        .child(body.scroll(ScrollSpec { stick_bottom: false }).grow(1.0).min_h(0.0))
+        .child(super::scrolling(body))
 }
 
 /// The agent's colour: a bright row and a deep one.

@@ -2,7 +2,7 @@
 //! branch their work is on), and what can happen to it next. A form above writes a task.
 
 use rtveli_core::model::{ChannelKind, Task, TaskStatus};
-use rune::{El, ScrollSpec, col, row, spacer, text};
+use rune::{El, col, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, Kit, TextArea, TextInput};
 
 use super::{avatar, chat, form, header_bar, separator, tone};
@@ -82,7 +82,7 @@ pub fn view(app: &App, k: &Kit) -> El {
         .min_h(0.0)
         .child(header)
         .child(separator(k))
-        .child(body.scroll(ScrollSpec { stick_bottom: false }).grow(1.0).min_h(0.0))
+        .child(super::scrolling(body))
 }
 
 fn card(app: &App, task: &Task, k: &Kit) -> El {

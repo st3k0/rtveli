@@ -8,7 +8,7 @@ mod people;
 
 use rtveli_core::Place;
 use rtveli_core::model::ProviderKind;
-use rune::{El, ScrollSpec, col, icon, row, text};
+use rune::{El, col, icon, row, text};
 use rune_kit::{Button, ButtonVariant, Kit, Spinner, TextInput};
 
 use super::{avatar, form, header_bar, icons, logos, rules, sidebar, tidy_path, tone};
@@ -103,7 +103,7 @@ pub fn nav(app: &App, k: &Kit) -> El {
                 .child(text("Settings").font(k.ty.ui_medium).color(k.c.text_base).grow(1.0))
                 .child(super::panes::left_toggle(app, k)),
         )
-        .child(list.scroll(ScrollSpec { stick_bottom: false }).grow(1.0).min_h(0.0))
+        .child(super::scrolling(list))
 }
 
 pub(super) fn section(title: &str, body: El, k: &Kit) -> El {

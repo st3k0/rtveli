@@ -30,7 +30,7 @@ mod workflow_editor;
 use std::sync::OnceLock;
 
 use rtveli_core::{Place, Status};
-use rune::{Color, Cx, El, col, el, row, text};
+use rune::{Color, Cx, El, ScrollSpec, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 
 use crate::app::{App, Pane, TextSize};
@@ -219,6 +219,13 @@ pub fn header_bar(key: &str) -> El {
 /// light and dark alike (`amount` 0.04 for a box, 0.09 for a bubble).
 pub fn tone(k: &Kit, amount: f32) -> Color {
     k.c.bg_base.mix(k.c.text_base, amount)
+}
+
+/// `content`, scrolling in the space left to it. Padding goes on `content`, never on the
+/// scroller: a scroller doesn't count its own bottom padding, so the end of a page would sit
+/// flush against the window, cut off, with nothing left to scroll.
+pub fn scrolling(content: El) -> El {
+    col().w_full().child(content).scroll(ScrollSpec { stick_bottom: false }).grow(1.0).min_h(0.0)
 }
 
 /// A path as people read it: the home folder as `~`.
