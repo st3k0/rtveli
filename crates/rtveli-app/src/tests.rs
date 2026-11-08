@@ -6,7 +6,8 @@ use std::time::{Duration, Instant};
 
 use rtveli_agents::test_support::{fake_agent, rtveli_mcp};
 use rtveli_core::model::{
-    AgentId, AgentSpec, ChannelKind, ChannelSpec, Effort, Look, MessageBody, Provider, ProviderKind, Shape, Swatch,
+    AgentId, AgentSpec, Attachment, ChannelKind, ChannelSpec, Effort, Look, MessageBody, Provider, ProviderKind, Shape,
+    Swatch,
 };
 use rtveli_core::{Command, Core, Outcome};
 use rune::{Env, Runtime, TextEdit};
@@ -1559,4 +1560,97 @@ fn search_goes_to_messages_from_long_ago() {
     assert!(rt.state.core.messages(docs).iter().any(|m| m.id == marked), "brought back to it");
     assert!(rt.state.core.messages(docs).len() < 300 + 200, "in one reach, not every page");
     assert!(visible(&rt, &format!("message-{}", marked.0)), "and it shows");
+}
+
+/// A message with a picture and a file. `send` puts them in the open chat.
+fn send_files(
+    rt: &mut Runtime<App>,
+    send: impl FnOnce(&mut App) -> (Attachment, Attachment),
+) -> (Attachment, Attachment) {
+    let sent = send(&mut rt.state);
+    for _ in 0..10 {
+        rt.frame(1.0 / 60.0);
+    }
+    sent
+}
+
+/// What a picture attachment holds: a real PNG.
+fn png() -> Vec<u8> {
+    std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/shots/chat.png")).unwrap()
+}
+
+fn attach_and_send(app: &mut App) -> (Attachment, Attachment) {
+    let channel = app.selected.unwrap();
+    let picture = app.core.attach("login.png", &png()).unwrap();
+    let notes = app.core.attach("notes.txt", b"ship it").unwrap();
+    let attachments = vec![picture.id, notes.id];
+    app.core.execute(Command::Send { channel, text: "here".into(), attachments }).unwrap();
+    (picture, notes)
+}
+
+/// The attachment element of the last message holding `attachment`.
+fn attachment_key(rt: &Runtime<App>, attachment: &Attachment) -> String {
+    let channel = rt.state.selected.unwrap();
+    let message = rt
+        .state
+        .core
+        .messages(channel)
+        .iter()
+        .rev()
+        .find(|m| m.body.attachments().iter().any(|a| a.id == attachment.id));
+    let message = message.unwrap_or_else(|| panic!("no message with {}", attachment.name));
+    let i = message.body.attachments().iter().position(|a| a.id == attachment.id).unwrap();
+    format!("attachment-{}-{i}", message.id.0)
+}
+
+fn opened(rt: &Runtime<App>) -> Vec<std::path::PathBuf> {
+    let crate::app::Opener::Record(opened) = &rt.state.opener else { panic!("opened for real") };
+    opened.clone()
+}
+
+/// On this computer: a picture shows as itself and a file as a chip, and each opens in its app.
+#[test]
+fn attachments_show_and_open_here() {
+    let mut rt = preview(scenes::chat);
+    let (picture, notes) = send_files(&mut rt, attach_and_send);
+    let thumb = attachment_key(&rt, &picture);
+    pump(&mut rt, Duration::from_secs(10), |app| app.thumbnail(&picture).is_some());
+    assert!(visible(&rt, &thumb));
+    let (w, _) = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(thumb.as_str()))
+        .map(|e| (e.rect[2], e.rect[3]))
+        .unwrap();
+    assert_eq!(w, crate::app::THUMBNAIL_WIDTH, "a picture, not a chip");
+
+    let chip = attachment_key(&rt, &notes);
+    press(&mut rt, &thumb);
+    press(&mut rt, &chip);
+    assert_eq!(opened(&rt), vec![picture.path.clone(), notes.path.clone()]);
+}
+
+/// On a server: the picture comes here in the background and shows; opening a file brings it here
+/// first. The server's own paths are never opened.
+#[test]
+fn attachments_from_a_server_come_here_to_show_and_open() {
+    let server = rtveli_server::test_support::demo_server();
+    let mut app = App::new(connect(&server, &server.owner));
+    let docs = app.core.channels().iter().find(|c| c.name() == "docs").map(|c| c.id).unwrap();
+    app.open_channel(docs);
+    let mut rt = runtime(app);
+    let (picture, notes) = send_files(&mut rt, attach_and_send);
+    pump(&mut rt, Duration::from_secs(20), |app| {
+        app.core.messages(docs).iter().any(|m| m.body.attachments().len() == 2)
+    });
+    pump(&mut rt, Duration::from_secs(20), |app| app.thumbnail(&picture).is_some());
+    let thumb = attachment_key(&rt, &picture);
+    assert!(visible(&rt, &thumb));
+
+    let chip = attachment_key(&rt, &notes);
+    press(&mut rt, &chip);
+    let opened = opened(&rt);
+    assert_eq!(opened.len(), 1);
+    assert_ne!(opened[0], notes.path, "a copy here, not the server's file");
+    assert_eq!(std::fs::read(&opened[0]).unwrap(), b"ship it");
 }

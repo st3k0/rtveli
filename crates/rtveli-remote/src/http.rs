@@ -80,6 +80,27 @@ impl Http {
         self.read::<Answer>(request.send_json(command)).map(|a| a.outcome)
     }
 
+    /// `GET path` as bytes, up to `limit` of them: a file.
+    pub fn get_bytes(&self, path: &str, limit: u64) -> Result<Vec<u8>, RemoteError> {
+        let unreachable = |reason: String| RemoteError::Unreachable { server: self.link.host().to_string(), reason };
+        let request = self.agent.get(format!("{}{path}", self.link.server)).header("Authorization", self.bearer());
+        let mut response = request.call().map_err(|e| unreachable(e.to_string()))?;
+        let status = response.status();
+        if status.is_success() {
+            return response
+                .body_mut()
+                .with_config()
+                .limit(limit)
+                .read_to_vec()
+                .map_err(|e| unreachable(e.to_string()));
+        }
+        let body: serde_json::Value = response.body_mut().read_json().unwrap_or_default();
+        match body["error"].as_str() {
+            Some(error) => Err(RemoteError::Refused(error.to_string())),
+            None => Err(unreachable(format!("it answered {status}"))),
+        }
+    }
+
     fn bearer(&self) -> String {
         format!("Bearer {}", self.link.token)
     }

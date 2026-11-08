@@ -386,7 +386,13 @@ repository never touch each other's files or the user's checkout.
   pictures this way).
 - **People see them.** `GET /api/attachments/{id}` serves a kept file to anyone signed in, pictures
   inline and the rest as downloads, with `nosniff`. The web client fetches them with its header
-  and shows pictures; the desktop app shows each file's kind, name and size.
+  and shows pictures. The desktop app shows pictures too (decoded off the window's thread by an
+  `ImageCache`), other files as chips, and opens any of them in its app. It reaches a file through
+  `Workspace::attachment_local`, `fetch_attachment` and `attachment_file`: this computer's core
+  has every file already; `rtveli-remote` downloads each once into its own folder under the
+  temporary folder (a picture in the background, waking the window; a file to open, at once),
+  named by id and the server's random folder for it. A server's own path is never used here,
+  even when the server runs on the same computer.
 
 ## Naming files with `@`
 

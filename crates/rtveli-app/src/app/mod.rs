@@ -35,7 +35,7 @@ pub use agent::{AgentEditor, Picker, ProviderFields, TEMPLATES, Which, hint, sho
 pub use attention::Notifier;
 use attention::Watch;
 pub use changes::{BranchAction, ChangesView};
-pub use chat::{AGENT_LINK, MessageMenu, Opener, Said};
+pub use chat::{AGENT_LINK, MessageMenu, Opener, Said, THUMBNAIL_WIDTH};
 pub use memory::MemoryForm;
 pub use palette::{Item, Palette, Target};
 pub use people::{HOOK_COPIED, Hooks, INVITE_COPIED, People, Secret};
@@ -216,6 +216,9 @@ pub struct App {
     pub seen: usize,
     /// Where files people open go.
     pub opener: Opener,
+    /// Pictures decode here, off the window's thread; attachments' thumbnails, by attachment.
+    images: RefCell<Option<rune::ImageCache>>,
+    thumbnails: RefCell<HashMap<rtveli_core::model::AttachmentId, rune::Image>>,
     /// How the window looks and behaves on this computer.
     pub prefs: Prefs,
 }
@@ -299,6 +302,8 @@ impl App {
             at_bottom: true,
             seen: 0,
             opener: Opener::Record(Vec::new()),
+            images: RefCell::default(),
+            thumbnails: RefCell::default(),
         };
         if let Some(places) = &app.places {
             app.prefs = places.prefs();

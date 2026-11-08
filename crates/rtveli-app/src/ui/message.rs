@@ -284,23 +284,42 @@ pub fn attachment_chip(attachment: &Attachment, k: &Kit) -> El {
         .fill(super::tone(k, 0.06))
         .border(1.0, k.c.border_weak)
         .label(format!("{} ({})", attachment.name, attachment.size_label()))
-        .help(attachment.path.display().to_string())
         .child(rune::icon(glyph, 14.0).color(k.c.text_muted))
         .child(text(attachment.name.clone()).font(k.ty.small_medium).color(k.c.text_base).truncate().max_w(220.0))
         .child(text(attachment.size_label()).font(k.ty.small).color(k.c.text_faint).pr(4.0))
 }
 
 /// A message's attachments, as chips.
-fn attachments(message: &Message, k: &Kit) -> Option<El> {
+/// A message's attachments: pictures as pictures, other files as chips. Each opens in its app.
+fn attachments(app: &App, message: &Message, k: &Kit) -> Option<El> {
     let files = message.body.attachments();
     if files.is_empty() {
         return None;
     }
-    let mut chips = row().gap(6.0).flex_wrap();
+    // Chips keep their own height beside a picture.
+    let mut out = row().gap(6.0).flex_wrap().items_start();
     for (i, file) in files.iter().enumerate() {
-        chips = chips.child(attachment_chip(file, k).key(format!("attachment-{}-{i}", message.id.0)));
+        let opened = file.clone();
+        let shown = match app.thumbnail(file) {
+            Some(pixels) => el()
+                .w(crate::app::THUMBNAIL_WIDTH)
+                .h(crate::app::THUMBNAIL_WIDTH * 0.62)
+                .radius(10.0)
+                .border(1.0, k.c.border_weak)
+                .pixels_fit(&pixels, rune::SurfaceFit::Fill)
+                .label(format!("{} ({})", file.name, file.size_label()))
+                .help(format!("Open {}", file.name)),
+            None => attachment_chip(file, k).help(format!("Open {}", file.name)),
+        };
+        let button = shown
+            .key(format!("attachment-{}-{i}", message.id.0))
+            .role("button")
+            .focusable(true)
+            .cursor(rune::Cursor::Pointer)
+            .on_press(move |s: &mut App| s.open_attachment(&opened));
+        out = out.child(k.interactive(button));
     }
-    Some(chips)
+    Some(out)
 }
 
 /// Your message: a bubble on the right, its time under it.
@@ -319,7 +338,7 @@ fn mine(app: &App, message: &Message, k: &Kit) -> El {
                 .child(text(said).font(k.ty.body).color(k.c.text_base).wrap().selectable(true)),
         );
     }
-    if let Some(files) = attachments(message, k) {
+    if let Some(files) = attachments(app, message, k) {
         out = out.child(row().max_w(BUBBLE_WIDTH).justify_end().child(files));
     }
     out.child(
@@ -372,7 +391,7 @@ fn entry_body(app: &App, channel: &Channel, message: &Message, k: &Kit) -> El {
                 out =
                     out.child(text(said.clone()).font(k.ty.body).color(k.c.text_base).wrap().w_full().selectable(true));
             }
-            match attachments(message, k) {
+            match attachments(app, message, k) {
                 Some(files) => out.child(files),
                 None => out,
             }

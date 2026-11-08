@@ -152,6 +152,21 @@ pub trait Workspace {
     /// relative to them. On a server this asks it, and waits.
     fn files(&mut self, channel: ChannelId) -> Result<Vec<String>, CoreError>;
 
+    /// A copy of the attachment on this computer, if one is here now: to show a picture.
+    fn attachment_local(&self, attachment: &rtveli_model::Attachment) -> Option<PathBuf> {
+        attachment.path.is_file().then(|| attachment.path.clone())
+    }
+
+    /// Start getting a copy of the attachment here, waking the window when it's in. Nothing to do
+    /// for a file kept on this computer.
+    fn fetch_attachment(&self, _attachment: &rtveli_model::Attachment) {}
+
+    /// A copy of the attachment here, to open: on a server this downloads it, and waits.
+    fn attachment_file(&mut self, attachment: &rtveli_model::Attachment) -> Result<PathBuf, CoreError> {
+        self.attachment_local(attachment)
+            .ok_or_else(|| CoreError::Io(format!("{} isn't on this computer any more.", attachment.name)))
+    }
+
     /// Keep a copy of a file to attach to a message ([`Command::Send`]'s `attachments`). On a
     /// server this uploads it, and waits.
     fn attach(&mut self, name: &str, bytes: &[u8]) -> Result<rtveli_model::Attachment, CoreError>;
