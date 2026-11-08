@@ -472,3 +472,44 @@ fn owners_check_a_providers_sign_in_and_everyone_sees_it() {
     assert!(["ready", "signed_out", "missing", "unclear"].contains(&found["state"].as_str().unwrap()));
     assert!(!found["detail"].as_str().unwrap().is_empty());
 }
+
+/// What the web's agent form sends: every part of an agent changes at once, and owners delete
+/// agents and channels; members can't.
+#[test]
+fn owners_edit_and_delete_agents_and_channels_as_the_web_sends_them() {
+    let server = server();
+    let (_, state) = server.get(&server.owner, "/api/state");
+    let ada = ids(&state, "agents", "Ada");
+    let folder = state["agents"].as_array().unwrap().iter().find(|a| a["id"] == ada).unwrap()["folder"].clone();
+    let spec = json!({
+        "name": "Ada", "instructions": "You fix failing tests.",
+        "provider": { "kind": "open_ai", "base_url": "https://api.example.com/v1", "model": "gpt-5", "api_key_env": "EXAMPLE_KEY" },
+        "folder": folder, "fallback": { "kind": "codex", "model": "gpt-6-luna" }, "effort": null,
+        "look": { "shape": "triangle", "color": "teal" }, "isolated": true,
+        "mcp_servers": [{ "name": "docs", "source": "https://mcp.example.com/docs" }], "needs_review": true,
+    });
+    let update = json!({ "command": "update_agent", "agent": ada, "spec": spec });
+    assert_eq!(server.command(&server.nino, update.clone()).0, 403, "members don't change agents");
+    let (status, answer) = server.command(&server.owner, update);
+    assert_eq!(status, 200, "{answer}");
+    let (_, state) = server.get(&server.owner, "/api/state");
+    let agent = state["agents"].as_array().unwrap().iter().find(|a| a["id"] == ada).unwrap();
+    assert_eq!(agent["provider"]["kind"], "open_ai");
+    assert_eq!(agent["provider"]["api_key_env"], "EXAMPLE_KEY");
+    assert_eq!(agent["fallback"]["model"], "gpt-6-luna");
+    assert_eq!(agent["mcp_servers"][0]["name"], "docs");
+    assert_eq!(agent["needs_review"], true);
+    assert_eq!(agent["look"]["shape"], "triangle");
+
+    let launch = ids(&state, "channels", "launch");
+    let delete = json!({ "command": "delete_channel", "channel": launch });
+    assert_eq!(server.command(&server.nino, delete.clone()).0, 403);
+    assert_eq!(server.command(&server.owner, delete).0, 200);
+    let linus = ids(&state, "agents", "Linus");
+    let delete = json!({ "command": "delete_agent", "agent": linus });
+    assert_eq!(server.command(&server.nino, delete.clone()).0, 403);
+    assert_eq!(server.command(&server.owner, delete).0, 200);
+    let (_, state) = server.get(&server.nino, "/api/state");
+    assert!(state["channels"].as_array().unwrap().iter().all(|c| c["name"] != "launch"));
+    assert!(state["agents"].as_array().unwrap().iter().all(|a| a["name"] != "Linus"));
+}

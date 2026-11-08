@@ -495,6 +495,13 @@ button.mention { background: none; border: none; padding: 0; color: var(--accent
 .check-line.ok i { background: var(--ok, #16a34a); }
 .check-line.warn i { background: var(--warn); }
 .check-line.bad i { background: var(--bad); }
+dialog .inline { display: flex; gap: 8px; align-items: center; }
+dialog .inline input { flex: 1; min-width: 0; }
+.mcp-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 6px; }
+.mcp-row { display: grid; grid-template-columns: 1fr 2fr auto; gap: 6px; align-items: center; }
+.mcp-row input { min-width: 0; }
+.danger-zone { border-top: 1px solid var(--border); margin-top: 16px; padding-top: 12px; }
+.details-card > button { display: inline-flex; gap: 6px; align-items: center; margin-top: 8px; }
 .usage-days { display: flex; align-items: flex-end; gap: 3px; width: 100%; height: 96px; }
 .usage-days .bar { flex: 1; border-radius: 2px; background: var(--accent, #4f6ef7); }
 .usage-days .bar.none { background: var(--border); }

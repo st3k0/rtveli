@@ -134,6 +134,12 @@ async function refresh() {
   state.refreshing = true;
   try {
     state.data = await api("/api/state");
+    // A just-made agent's chat opens once the state has it.
+    const made = state.opening != null && state.data.agents.find((a) => a.id === state.opening);
+    if (made) {
+      state.channel = made.direct_channel;
+      state.opening = null;
+    }
     if (!state.channel || !state.data.channels.some((c) => c.id === state.channel)) {
       state.channel = state.data.channels[0]?.id ?? null;
     }
@@ -1212,7 +1218,8 @@ function details(data, channel) {
       fact("bot", agent.runs_on || ""),
       agent.folder ? el("div", { title: agent.folder }, fact("folder-open", agent.folder.split("/").filter(Boolean).slice(-2).join("/"))) : null,
       session?.usage ? fact("brain", `Context: ${tokens(session.usage.used)} / ${tokens(session.usage.size)} tokens`) : null,
-      agent.provider && planText(agent.provider.kind) ? fact("info", `Plan used: ${planText(agent.provider.kind)}`) : null)];
+      agent.provider && planText(agent.provider.kind) ? fact("info", `Plan used: ${planText(agent.provider.kind)}`) : null,
+      isOwner() ? el("button", { id: "edit-agent", onclick: () => agentDialog(agent) }, icon("pencil", 14), "Edit agent") : null)];
     if (agent.branch) {
       out.push(part("Branch", branchPill(agent.branch),
         el("p", { class: "note" }, agent.branch.changes.files ? `${agent.branch.changes.files} files changed since it forked from ${agent.branch.base}.` : `Nothing changed since it forked from ${agent.branch.base}.`),
@@ -1226,7 +1233,8 @@ function details(data, channel) {
   }
   const out = [el("div", { class: "details-card" },
     el("div", { class: "who" }, el("span", { class: "tile big" }, icon("hash", 20)), el("strong", {}, channel.name)),
-    el("p", { class: "note" }, channel.topic || "No topic"))];
+    el("p", { class: "note" }, channel.topic || "No topic"),
+    isOwner() ? el("button", { id: "edit-channel", onclick: () => channelDialog(channel) }, icon("pencil", 14), "Edit channel") : null)];
   out.push(part("Members", ...(channel.members.length ? channel.members.map((id) => {
     const status = channel.sessions.find((s) => s.agent === id)?.status;
     const lead = channel.lead === id ? el("span", { class: "lead-badge", id: `lead-badge-${id}`, title: "Messages that mention nobody go to it." }, "Lead") : null;
@@ -2235,19 +2243,125 @@ function invite() {
   });
 }
 
-$("new-agent").addEventListener("click", () => {
-  const name = el("input", { id: "agent-name", placeholder: "Ada", autocomplete: "off" });
+// A provider, as the agent form chooses it: its kind, then what that kind needs. The model list
+// comes from what the provider said (owners can ask it with List models); any model can be typed.
+function providerPicker(prefix, provider, optional) {
+  const kinds = [...PROGRAMS, "ollama", "open_ai", "custom"];
+  const kind = el("select", { id: `${prefix}-kind` },
+    optional ? el("option", { value: "" }, "No fallback") : null,
+    kinds.map((v) => el("option", { value: v }, v === "custom" ? "Custom command" : PROVIDER_LABELS[v])));
+  kind.value = provider?.kind || (optional ? "" : "claude_code");
+  const models = el("datalist", { id: `${prefix}-models` });
+  const model = el("input", { id: `${prefix}-model`, list: `${prefix}-models`, value: provider?.model || "", autocomplete: "off" });
+  const modelHelp = el("p", { class: "help" });
+  const listModels = el("button", { type: "button", class: "ghost", id: `${prefix}-list-models`,
+    onclick: () => run({ command: "load_models", provider: kind.value }) }, "List models");
+  const baseUrl = el("input", { id: `${prefix}-base-url`, value: provider?.base_url || "", placeholder: "https://api.openai.com/v1", autocomplete: "off" });
+  const keyEnv = el("input", { id: `${prefix}-key-env`, value: provider?.api_key_env || "", placeholder: "OPENAI_API_KEY", autocomplete: "off" });
+  const command = el("input", { id: `${prefix}-command`, value: provider?.command || "", placeholder: "my-agent --acp", autocomplete: "off" });
+  const modelPart = el("div", {}, el("label", { for: model.id }, "Model"), el("div", { class: "inline" }, model, listModels), models, modelHelp);
+  const apiPart = el("div", {}, ...field("Address", baseUrl, "The API's base address, ending in /v1 for most."),
+    ...field("Key's environment variable", keyEnv, "Read on the server when the agent starts; the key itself is never stored. Empty for servers without one."));
+  const commandPart = el("div", {}, ...field("Command", command, "Any program that speaks ACP, with its arguments."));
+  const fill = () => {
+    const k = kind.value;
+    const offered = (state.data.models.find((m) => m.kind === k)?.models || []).filter((m) => m.id !== "default");
+    models.replaceChildren(...offered.map((m) => el("option", { value: m.id }, m.name)));
+    const loading = (state.data.loading_models || []).includes(k);
+    listModels.hidden = !PROGRAMS.includes(k) || offered.length > 0 || !isOwner();
+    listModels.disabled = loading;
+    listModels.textContent = loading ? "Asking…" : "List models";
+    model.placeholder = k === "ollama" ? "llama3.2" : k === "open_ai" ? "gpt-5" : "The provider's default";
+    modelHelp.textContent = k === "ollama" ? "A model pulled on the server." : k === "open_ai" ? "As the API names it."
+      : offered.length ? `${offered.length} models offered; empty uses the provider's default.` : "Empty uses the provider's default.";
+  };
+  const show = () => {
+    const k = kind.value;
+    modelPart.hidden = !k || k === "custom";
+    apiPart.hidden = k !== "open_ai";
+    commandPart.hidden = k !== "custom";
+    fill();
+  };
+  kind.addEventListener("change", () => { model.value = ""; show(); });
+  show();
+  // The list arrives after asking; keep it current while the form is open.
+  const timer = setInterval(() => (document.contains(models) ? fill() : clearInterval(timer)), 1000);
+  return {
+    kind,
+    elements: [kind, modelPart, apiPart, commandPart],
+    read() {
+      const k = kind.value;
+      if (!k) return null;
+      const m = model.value.trim();
+      if (k === "custom") return { kind: k, command: command.value.trim() };
+      if (k === "ollama") return { kind: k, model: m };
+      if (k === "open_ai") return { kind: k, base_url: baseUrl.value.trim(), model: m, api_key_env: keyEnv.value.trim() || null };
+      return m ? { kind: k, model: m } : { kind: k };
+    },
+  };
+}
+
+// An agent's own MCP servers: a name and a command line or address each.
+function mcpEditor(servers) {
+  const list = el("div", { class: "mcp-list", id: "agent-mcp" });
+  const row = (server) => {
+    const line = el("div", { class: "mcp-row" },
+      el("input", { class: "mcp-name", value: server.name, placeholder: "github", autocomplete: "off", "aria-label": "Name" }),
+      el("input", { class: "mcp-source", value: server.source, placeholder: "npx -y some-mcp-server, or https://…", autocomplete: "off", "aria-label": "Command or address" }),
+      el("button", { type: "button", class: "ghost", onclick: () => line.remove() }, "Remove"));
+    return line;
+  };
+  list.append(...servers.map(row));
+  return {
+    elements: [el("label", {}, "MCP servers"), list,
+      el("button", { type: "button", id: "agent-mcp-add", onclick: () => list.append(row({ name: "", source: "" })) }, "Add a server"),
+      el("p", { class: "help" }, "Tools of its own, next to Rtveli's: a command it starts on the server, or an address it reaches. Claude Code, Gemini, OpenCode, Cursor, Grok, Cline, Hermes and Codex take them.")],
+    read: () => [...list.querySelectorAll(".mcp-row")]
+      .map((r) => ({ name: r.querySelector(".mcp-name").value.trim(), source: r.querySelector(".mcp-source").value.trim() }))
+      .filter((s) => s.name || s.source),
+  };
+}
+
+// Deleting takes two presses, like removing a person.
+function deleteButton(id, label, asking, onDelete) {
+  const button = el("button", { type: "button", class: "ghost", id }, label);
+  let armed = false;
+  button.onclick = async () => {
+    if (!armed) {
+      armed = true;
+      button.className = "danger";
+      button.textContent = asking;
+      return;
+    }
+    try {
+      await onDelete();
+      $("dialog").close();
+    } catch (e) {
+      $("dialog-error").textContent = e.message;
+    }
+  };
+  return el("div", { class: "danger-zone" }, button);
+}
+
+// A new agent, or one to change (owners): the same form either way.
+function agentDialog(agent) {
+  const name = el("input", { id: "agent-name", placeholder: "Ada", autocomplete: "off", value: agent?.name || "" });
   const instructions = el("textarea", { id: "agent-instructions", rows: 3, placeholder: "You fix failing tests." });
-  const kind = el("select", { id: "agent-kind" },
-    [...PROGRAMS, "ollama", "custom"].map((value) => el("option", { value }, value === "custom" ? "Custom command" : PROVIDER_LABELS[value])));
-  const model = el("input", { id: "agent-model", placeholder: "The provider's default" });
+  instructions.value = agent?.instructions || "";
+  const provider = providerPicker("agent", agent?.provider, false);
   const effort = el("select", { id: "agent-effort" },
     ["default:The provider's default", "low:Low", "medium:Medium", "high:High", "max:Max"].map((o) => {
       const [value, label] = o.split(":");
       return el("option", { value }, label);
     }));
+  effort.value = agent?.effort || "default";
+  const effortPart = el("div", {}, ...field("Effort", effort, "How hard it thinks."));
+  const showEffort = () => { effortPart.hidden = !HAS_EFFORT.includes(provider.kind.value); };
+  provider.kind.addEventListener("change", showEffort);
+  showEffort();
+  const fallback = providerPicker("fallback", agent?.fallback, true);
   // The look: a shape in a colour, like the desktop app's agent page.
-  const look = lookForId((state.data.agents.reduce((m, a) => Math.max(m, a.id), 0)) + 1);
+  const look = { ...(agent?.look || lookForId(agent?.id ?? (state.data.agents.reduce((m, a) => Math.max(m, a.id), 0)) + 1)) };
   const preview = el("div", { class: "look-preview" });
   const colors = el("div", { class: "picker-colors" });
   const shapes = el("div", { class: "picker-shapes" });
@@ -2263,54 +2377,90 @@ $("new-agent").addEventListener("click", () => {
     }, lookAvatar({ shape, color: look.color }, 26))));
   };
   redraw();
-  const command = el("input", { id: "agent-command", placeholder: "my-agent --acp" });
-  const folder = el("input", { id: "agent-folder", placeholder: `${state.data.agents_folder}/ada` });
-  const isolated = el("input", { id: "agent-isolated", type: "checkbox", checked: true });
-  // Until someone types a folder, it follows the name, like the desktop app's form.
-  let folderTyped = false;
+  const folder = el("input", { id: "agent-folder", placeholder: `${state.data.agents_folder}/ada`, value: agent?.folder || "" });
+  const isolated = el("input", { id: "agent-isolated", type: "checkbox" });
+  isolated.checked = agent ? Boolean(agent.isolated) : true;
+  const review = el("input", { id: "agent-needs-review", type: "checkbox" });
+  review.checked = Boolean(agent?.needs_review);
+  const reviewPart = el("div", {}, el("label", { class: "check" }, review, " Merging needs an approved review"),
+    el("p", { class: "help" }, "Its branch merges only once a person or another agent approves it as it is."));
+  const showReview = () => { reviewPart.hidden = !isolated.checked; };
+  isolated.addEventListener("change", showReview);
+  showReview();
+  const servers = mcpEditor(agent?.mcp_servers || []);
+  // Until someone types a folder, a new agent's follows its name, like the desktop app's form.
+  let folderTyped = Boolean(agent);
   folder.addEventListener("input", () => { folderTyped = true; });
   name.addEventListener("input", () => {
     if (!folderTyped) folder.value = name.value.trim() ? `${state.data.agents_folder}/${name.value.trim()}` : "";
   });
-  dialog("New agent", [
+  dialog(agent ? `Edit ${agent.name}` : "New agent", [
     preview, colors, shapes,
     ...field("Name", name, "A short handle; mention it with @."),
     ...field("Instructions", instructions),
-    ...field("Provider", kind, "It runs on this server, on the plans signed in here."),
-    ...field("Model", model, "Needed for Ollama; optional otherwise."),
-    ...field("Effort", effort, "How hard it thinks, for Claude Code, Codex, Gemini and Grok."),
-    ...field("Command", command, "For a custom ACP program only."),
+    el("label", { for: provider.kind.id }, "Provider"), provider.kind,
+    el("p", { class: "help" }, "It runs on this server, on the plans signed in here."), ...provider.elements.slice(1),
+    effortPart,
+    el("label", { for: fallback.kind.id }, "Fallback"), fallback.kind,
+    el("p", { class: "help" }, "Where it carries on when its provider's plan hits a limit."), ...fallback.elements.slice(1),
     ...field("Folder", folder, "A full path on the server, where it works."),
     el("label", { class: "check" }, isolated, " Work on a branch of its own"),
     el("p", { class: "help" }, "When the folder is in a git repository, the agent works on its own branch, in a copy of its own, so agents never touch each other's files. You merge its work when it's ready."),
-  ], "Create", async () => {
-    const k = kind.value;
-    const provider = k === "custom" ? { kind: k, command: command.value }
-      : k === "ollama" ? { kind: k, model: model.value }
-      : model.value.trim() ? { kind: k, model: model.value.trim() } : { kind: k };
+    reviewPart,
+    ...servers.elements,
+    agent ? deleteButton("agent-delete", "Delete agent", `Delete ${agent.name} and its chat? Press again`, async () => {
+      await api("/api/command", { method: "POST", body: JSON.stringify({ command: "delete_agent", agent: agent.id }) });
+      if (state.channel === agent.direct_channel) state.channel = null;
+      refresh();
+    }) : null,
+  ], agent ? "Save" : "Create", async () => {
+    const k = provider.kind.value;
     const chosen = HAS_EFFORT.includes(k) && effort.value !== "default" ? effort.value : null;
-    const spec = { name: name.value, instructions: instructions.value, provider, folder: folder.value, fallback: null, effort: chosen, look: { ...look }, isolated: isolated.checked };
-    const answer = await api("/api/command", { method: "POST", body: JSON.stringify({ command: "create_agent", spec }) });
+    const spec = {
+      name: name.value, instructions: instructions.value, provider: provider.read(), folder: folder.value,
+      fallback: fallback.read(), effort: chosen, look: { ...look }, isolated: isolated.checked,
+      mcp_servers: servers.read(), needs_review: isolated.checked && review.checked,
+    };
+    const command = agent ? { command: "update_agent", agent: agent.id, spec } : { command: "create_agent", spec };
+    const answer = await api("/api/command", { method: "POST", body: JSON.stringify(command) });
+    if (answer.outcome?.AgentCreated != null) state.opening = answer.outcome.AgentCreated;
     refresh();
-    return Boolean(answer.ok);
+    return true;
   });
-});
+}
 
-$("new-channel").addEventListener("click", () => {
-  const name = el("input", { id: "channel-name", placeholder: "launch", autocomplete: "off" });
-  const topic = el("input", { id: "channel-topic", placeholder: "Ship v2 by Friday" });
-  const checks = el("div", { class: "checks" }, state.data.agents.map((a) =>
-    el("label", {}, el("input", { type: "checkbox", value: a.id }), a.name)));
+// A new group channel, or one to change (owners).
+function channelDialog(channel) {
+  const name = el("input", { id: "channel-name", placeholder: "launch", autocomplete: "off", value: channel?.name || "" });
+  const topic = el("input", { id: "channel-topic", placeholder: "Ship v2 by Friday", value: channel?.topic || "" });
+  const checks = el("div", { class: "checks", id: "channel-members" }, state.data.agents.map((a) => {
+    const box = el("input", { type: "checkbox", value: a.id });
+    box.checked = Boolean(channel?.members.includes(a.id));
+    return el("label", {}, box, a.name);
+  }));
   const lead = el("select", { id: "channel-lead" }, el("option", { value: "" }, "Nobody"), state.data.agents.map((a) => el("option", { value: a.id }, a.name)));
-  dialog("New channel", [...field("Name", name), ...field("Topic", topic), el("label", {}, "Agents"), checks,
-    ...field("Lead", lead, "Messages that mention nobody go to the lead, who splits bigger work into tasks for the others. It must be one of the agents above.")], "Create", async () => {
+  lead.value = channel?.lead == null ? "" : String(channel.lead);
+  dialog(channel ? `Edit #${channel.name}` : "New channel", [
+    ...field("Name", name), ...field("Topic", topic), el("label", {}, "Agents"), checks,
+    ...field("Lead", lead, "Messages that mention nobody go to the lead, who splits bigger work into tasks for the others. It must be one of the agents above."),
+    channel ? el("p", { class: "help" }, "Agents taken out stop working here; what they said stays.") : null,
+    channel ? deleteButton("channel-delete", "Delete channel", `Delete #${channel.name} and its history? Press again`, async () => {
+      await api("/api/command", { method: "POST", body: JSON.stringify({ command: "delete_channel", channel: channel.id }) });
+      if (state.channel === channel.id) state.channel = null;
+      refresh();
+    }) : null,
+  ], channel ? "Save" : "Create", async () => {
     const members = [...checks.querySelectorAll("input:checked")].map((c) => Number(c.value));
     const spec = { name: name.value, topic: topic.value, members, lead: lead.value ? Number(lead.value) : null };
-    const answer = await api("/api/command", { method: "POST", body: JSON.stringify({ command: "create_channel", spec }) });
+    const command = channel ? { command: "update_channel", channel: channel.id, spec } : { command: "create_channel", spec };
+    const answer = await api("/api/command", { method: "POST", body: JSON.stringify(command) });
     if (answer.outcome?.ChannelCreated) state.channel = answer.outcome.ChannelCreated;
     refresh();
     return true;
   });
-});
+}
+
+$("new-agent").addEventListener("click", () => agentDialog(null));
+$("new-channel").addEventListener("click", () => channelDialog(null));
 
 start();
