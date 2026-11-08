@@ -1257,3 +1257,52 @@ fn agents_ask_people_search_read_tasks_and_forget() {
             .any(|m| m.body == MessageBody::Notice { text: "Ada forgot: Tests run with cargo test".into() })
     );
 }
+
+/// An agent's own MCP servers reach its sessions next to Rtveli's: one it starts, and one at an
+/// address only when the agent can reach addresses (else it's told what it works without).
+/// Names are checked: `rtveli` is taken, and each must be different.
+#[test]
+fn an_agents_own_mcp_servers_reach_its_sessions() {
+    use rtveli_core::model::McpServerSpec;
+    let dir = tempfile::tempdir().unwrap();
+    let servers = vec![
+        McpServerSpec { name: "github".into(), source: "npx -y @modelcontextprotocol/server-github".into() },
+        McpServerSpec { name: "docs".into(), source: "https://mcp.example.com/mcp".into() },
+    ];
+    let mut core = with_team_tools();
+    let plain = AgentSpec { mcp_servers: servers.clone(), ..spec("Ada", dir.path(), "") };
+    let ada = create(&mut core, plain);
+    let reaching =
+        AgentSpec { provider: fake(&["--mcp-http"]), mcp_servers: servers.clone(), ..spec("Linus", dir.path(), "") };
+    let linus = create(&mut core, reaching);
+
+    let (ada_dm, linus_dm) = (dm(&core, ada), dm(&core, linus));
+    send(&mut core, ada_dm, "[servers]");
+    send(&mut core, linus_dm, "[servers]");
+    settle(&mut core);
+    let ada_heard = replies(&core, dm(&core, ada), ada).join("\n");
+    assert!(ada_heard.contains("Servers: rtveli, github."), "{ada_heard}");
+    let notices: Vec<String> = core
+        .messages(dm(&core, ada))
+        .iter()
+        .filter_map(|m| if let MessageBody::Notice { text } = &m.body { Some(text.clone()) } else { None })
+        .collect();
+    assert!(
+        notices.iter().any(|n| n.contains("can't reach MCP servers at an address, so it works without docs")),
+        "{notices:?}"
+    );
+    let linus_heard = replies(&core, dm(&core, linus), linus).join("\n");
+    assert!(linus_heard.contains("Servers: rtveli, github, docs (address)."), "{linus_heard}");
+
+    // Names are checked.
+    for (bad, why) in [
+        (vec![McpServerSpec { name: "rtveli".into(), source: "x".into() }], "another"),
+        (vec![servers[0].clone(), McpServerSpec { name: "GitHub".into(), source: "y".into() }], "same name"),
+        (vec![McpServerSpec { name: "my server".into(), source: "x".into() }], "letters, digits"),
+        (vec![McpServerSpec { name: "x".into(), source: " ".into() }], "command"),
+    ] {
+        let spec = AgentSpec { mcp_servers: bad, ..core.agent(ada).unwrap().spec.clone() };
+        let error = core.execute(Command::UpdateAgent { agent: ada, spec }).unwrap_err().to_string();
+        assert!(error.contains(why), "{error}");
+    }
+}

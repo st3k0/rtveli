@@ -182,6 +182,7 @@ fn serve_demo_agent() -> ExitCode {
         delay: std::time::Duration::from_millis(35),
         limited: false,
         resumable: false,
+        mcp_http: false,
     };
     match scripted::run(BufReader::new(io::stdin().lock()), io::stdout().lock(), &options) {
         Ok(()) => ExitCode::SUCCESS,

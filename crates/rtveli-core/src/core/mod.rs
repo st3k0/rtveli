@@ -569,6 +569,14 @@ fn normalized_agent(spec: &AgentSpec) -> AgentSpec {
         effort: spec.effort,
         look: spec.look,
         isolated: spec.isolated,
+        mcp_servers: spec
+            .mcp_servers
+            .iter()
+            .map(|s| rtveli_model::McpServerSpec {
+                name: s.name.trim().to_string(),
+                source: s.source.trim().to_string(),
+            })
+            .collect(),
     }
 }
 

@@ -311,6 +311,53 @@ pub struct AgentSpec {
     /// Work on a branch of its own, in its own worktree, when its folder is in a git repository.
     #[serde(default)]
     pub isolated: bool,
+    /// MCP servers of its own, next to Rtveli's team tools: for agents whose provider takes them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mcp_servers: Vec<McpServerSpec>,
+}
+
+/// An MCP server an agent connects to: a command it starts (`npx -y @modelcontextprotocol/server-github`)
+/// or an address it reaches (`https://mcp.example.com/mcp`). No environment of its own: one started
+/// by command inherits Rtveli's, so keys stay out of the agent's settings, which every client sees.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpServerSpec {
+    /// What its tools are prefixed with: letters, digits, `-` or `_`.
+    pub name: String,
+    /// The command line, or the address.
+    pub source: String,
+}
+
+impl McpServerSpec {
+    /// The name Rtveli's own team tools go by.
+    pub const RESERVED: &'static str = "rtveli";
+
+    /// Whether it's reached at an address rather than started.
+    pub fn is_address(&self) -> bool {
+        let source = self.source.trim();
+        source.starts_with("http://") || source.starts_with("https://")
+    }
+
+    /// Check one server as typed; that each has its own name is the agent's check.
+    pub fn validate(&self) -> Result<(), SpecError> {
+        let name = self.name.trim();
+        if name.is_empty()
+            || name.len() > 40
+            || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            return Err(SpecError::McpNameInvalid);
+        }
+        if name.eq_ignore_ascii_case(Self::RESERVED) {
+            return Err(SpecError::McpNameReserved);
+        }
+        let source = self.source.trim();
+        if source.is_empty() {
+            return Err(SpecError::McpSourceEmpty);
+        }
+        if self.is_address() && source.contains(char::is_whitespace) {
+            return Err(SpecError::UrlInvalid);
+        }
+        Ok(())
+    }
 }
 
 /// An isolated agent's branch: where it forked, and the worktree it works in.
@@ -354,6 +401,12 @@ impl AgentSpec {
         if !self.folder.is_absolute() {
             return Err(SpecError::FolderNotAbsolute);
         }
+        for (i, server) in self.mcp_servers.iter().enumerate() {
+            server.validate()?;
+            if self.mcp_servers[..i].iter().any(|s| s.name.trim().eq_ignore_ascii_case(server.name.trim())) {
+                return Err(SpecError::McpNameTaken);
+            }
+        }
         Ok(())
     }
 }
@@ -378,6 +431,14 @@ pub enum SpecError {
     FallbackSame,
     #[error("Choose a full folder path, such as /Users/you/projects/app.")]
     FolderNotAbsolute,
+    #[error("Name the MCP server with letters, digits, - or _, like github.")]
+    McpNameInvalid,
+    #[error("rtveli is the name of Rtveli's own tools: give the MCP server another.")]
+    McpNameReserved,
+    #[error("Two MCP servers have the same name: give each its own.")]
+    McpNameTaken,
+    #[error("Enter the command that starts the MCP server, or its address.")]
+    McpSourceEmpty,
 }
 
 /// A named AI worker with a role.

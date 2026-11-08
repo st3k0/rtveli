@@ -443,6 +443,7 @@ fn add_agent(app: &mut App, name: &str, provider: Provider, instructions: &str) 
         provider,
         folder: std::env::temp_dir().join("rtveli-preview").join(name),
         fallback: None,
+        mcp_servers: Vec::new(),
     };
     match app.core.execute(Command::CreateAgent { spec }) {
         Ok(Outcome::AgentCreated(id)) => id,

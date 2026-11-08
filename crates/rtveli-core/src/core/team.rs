@@ -44,7 +44,7 @@ impl Team {
 
     /// The MCP server entry for a session holding `token`.
     pub(super) fn server(&self, token: &str) -> McpServer {
-        McpServer {
+        McpServer::Stdio {
             name: SERVER_NAME.into(),
             command: self.program.clone(),
             args: self.args.clone(),

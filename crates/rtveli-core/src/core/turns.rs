@@ -379,6 +379,13 @@ impl Core {
         let mut launch = Launch::for_provider(&provider, &place)?
             .with_effort(agent.spec.effort)
             .with_resume(saved.as_ref().map(|s| s.session_id.clone()));
+        // Its own MCP servers, read before the team's token is handed out so a bad one fails
+        // first, and given after Rtveli's. Chat-only providers take none.
+        let own: Vec<rtveli_agents::McpServer> = if provider.has_tools() {
+            agent.spec.mcp_servers.iter().map(rtveli_agents::McpServer::from_spec).collect::<Result<_, _>>()?
+        } else {
+            Vec::new()
+        };
         let mut token = None;
         if let Some(team) = &mut self.team
             && provider.has_tools()
@@ -387,6 +394,9 @@ impl Core {
             launch = launch.with_mcp_server(team.server(&new));
             team.tokens.insert(new.clone(), key);
             token = Some(new);
+        }
+        for server in own {
+            launch = launch.with_mcp_server(server);
         }
         let session = match rtveli_agents::spawn(&launch, self.waker()) {
             Ok(session) => session,

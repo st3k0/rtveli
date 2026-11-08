@@ -62,9 +62,12 @@ pub(crate) fn spawn(launch: &CodexLaunch, wake: Wake) -> io::Result<Session> {
 fn thread_start_params(cwd: &Path, model: Option<&str>, effort: Option<Effort>, mcp_servers: &[McpServer]) -> Value {
     let servers: Map<String, Value> = mcp_servers
         .iter()
-        .map(|s| {
-            let env: Map<String, Value> = s.env.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
-            (s.name.clone(), json!({ "command": s.command.to_string_lossy(), "args": s.args, "env": env }))
+        .map(|s| match s {
+            McpServer::Stdio { name, command, args, env } => {
+                let env: Map<String, Value> = env.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
+                (name.clone(), json!({ "command": command.to_string_lossy(), "args": args, "env": env }))
+            }
+            McpServer::Http { name, url } => (name.clone(), json!({ "url": url })),
         })
         .collect();
     let mut params = json!({
@@ -493,13 +496,15 @@ mod tests {
 
     #[test]
     fn threads_get_the_folder_model_and_mcp_servers() {
-        let server = McpServer {
+        let server = McpServer::Stdio {
             name: "rtveli".into(),
             command: "/bin/rtveli".into(),
             args: vec!["--mcp".into()],
             env: vec![("RTVELI_HUB_TOKEN".into(), "t".into())],
         };
-        let params = thread_start_params(Path::new("/w"), Some("gpt-6-luna"), Some(Effort::Max), &[server]);
+        let remote = McpServer::Http { name: "docs".into(), url: "https://mcp.example.com/mcp".into() };
+        let params = thread_start_params(Path::new("/w"), Some("gpt-6-luna"), Some(Effort::Max), &[server, remote]);
+        assert_eq!(params["config"]["mcp_servers"]["docs"]["url"], "https://mcp.example.com/mcp");
         assert_eq!(params["config"]["model_reasoning_effort"], "xhigh");
         assert_eq!(params["model"], "gpt-6-luna");
         assert_eq!(params["config"]["mcp_servers"]["rtveli"]["args"], json!(["--mcp"]));

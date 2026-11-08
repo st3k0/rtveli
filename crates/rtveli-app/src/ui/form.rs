@@ -49,6 +49,16 @@ pub fn chip(key: String, label: String, chosen: bool, face: Option<El>, press: B
     if chosen { chip.fill(super::tone(k, 0.08)) } else { k.interactive(chip) }
 }
 
+/// A checkbox with what it means under it, wrapping to the width it's given. rune_kit's own
+/// description doesn't wrap, so a long one ran off the page.
+pub fn described(checkbox: El, description: &str, k: &Kit) -> El {
+    col()
+        .w_full()
+        .gap(2.0)
+        .child(checkbox)
+        .child(text(description.to_string()).font(k.ty.small).color(k.c.text_muted).wrap().w_full().pl(28.0))
+}
+
 /// A labelled control with a line of help under it.
 pub fn field(label: &str, help: &str, control: El, k: &Kit) -> El {
     col()
