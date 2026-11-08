@@ -540,3 +540,55 @@ fn a_workflows_runs_are_listed_for_anyone() {
 
     assert_eq!(server.get(&server.nino, "/api/workflows/999/runs").0, 404);
 }
+
+/// A flood of webhook posts from one address gets 429s once its burst is spent; the tasks it did
+/// make are in the activity log, which only owners read.
+#[test]
+fn a_webhook_flood_is_turned_away_and_the_log_has_what_got_through() {
+    let server = server();
+    let spec = json!({ "name": "CI", "assignee": null, "channel": null, "start": false });
+    let (_, made) = server.command(&server.owner, json!({ "command": "create_hook", "spec": spec }));
+    let token = made["outcome"]["HookCreated"]["token"].as_str().unwrap().to_string();
+    let mut answers = Vec::new();
+    let mut waits = Vec::new();
+    for i in 0..15 {
+        let response = http()
+            .post(format!("{}/api/hooks/{token}", server.url))
+            .send_json(json!({ "title": format!("Build {i} failed") }));
+        match response {
+            Ok(r) => {
+                if let Some(wait) = r.headers().get("retry-after") {
+                    waits.push(wait.to_str().unwrap().to_string());
+                }
+                answers.push(r.status().as_u16());
+            }
+            Err(ureq::Error::StatusCode(code)) => answers.push(code),
+            Err(other) => panic!("{other}"),
+        }
+    }
+    assert_eq!(answers.iter().filter(|&&c| c == 201).count(), 10, "{answers:?}");
+    assert_eq!(answers.iter().filter(|&&c| c == 429).count(), 5, "{answers:?}");
+    assert!(waits.iter().all(|w| w.parse::<u64>().is_ok_and(|s| s >= 1)), "{waits:?}");
+
+    assert_eq!(server.get(&server.nino, "/api/activity").0, 403, "members don't read the log");
+    let (status, log) = server.get(&server.owner, "/api/activity");
+    assert_eq!(status, 200);
+    let hooks: Vec<&Value> = log.as_array().unwrap().iter().filter(|a| a["kind"] == "webhook").collect();
+    assert_eq!(hooks.len(), 10);
+    assert_eq!(hooks[0]["who"], "Webhook \u{201c}CI\u{201d}");
+    assert_eq!(hooks[9]["text"], "Put task #1 on the board: Build 0 failed", "newest first");
+}
+
+/// Each token has its own budget of requests: one client running wild doesn't stop the others.
+#[test]
+fn a_token_over_its_limit_gets_429_and_others_carry_on() {
+    use rtveli_server::limits::{Rate, Rates};
+    let test = rtveli_server::test_support::demo_server_with(Rates {
+        api: Rate { per_minute: 60, burst: 5 },
+        hooks: Rate { per_minute: 30, burst: 10 },
+    });
+    let server = Server { url: test.url.clone(), owner: test.owner.clone(), nino: test.member.clone(), _server: test };
+    let codes: Vec<u16> = (0..8).map(|_| server.get(&server.nino, "/api/state").0).collect();
+    assert_eq!(codes, [200, 200, 200, 200, 200, 429, 429, 429]);
+    assert_eq!(server.get(&server.owner, "/api/state").0, 200, "the owner's token has its own");
+}

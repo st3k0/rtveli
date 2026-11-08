@@ -198,6 +198,10 @@ pub trait Workspace {
     /// it, and waits.
     fn usage_report(&mut self) -> Result<rtveli_model::UsageReport, CoreError>;
 
+    /// The activity log's latest entries, newest first (owners, on a server). On a server this
+    /// asks it, and waits.
+    fn activity(&mut self) -> Result<Vec<rtveli_model::Activity>, CoreError>;
+
     /// A workflow's latest runs, newest first. On a server this asks it, and waits.
     fn workflow_runs(&mut self, workflow: rtveli_model::WorkflowId) -> Result<Vec<rtveli_model::Run>, CoreError>;
 
@@ -337,6 +341,9 @@ impl Workspace for Core {
     }
     fn workflow_runs(&mut self, workflow: rtveli_model::WorkflowId) -> Result<Vec<rtveli_model::Run>, CoreError> {
         Core::workflow_runs(self, workflow)
+    }
+    fn activity(&mut self) -> Result<Vec<rtveli_model::Activity>, CoreError> {
+        Core::activity(self)
     }
     fn budget_hold(&self, agent: AgentId) -> Option<&str> {
         Core::budget_hold(self, agent)

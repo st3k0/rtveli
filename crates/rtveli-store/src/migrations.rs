@@ -316,6 +316,16 @@ const MIGRATIONS: &[&str] = &[
     ) STRICT;
     CREATE INDEX usage_agent_at ON usage(agent_id, at);
     "#,
+    // 22: the activity log: who answered, merged, invited, and what webhooks posted.
+    r#"
+    CREATE TABLE activity (
+        id   INTEGER PRIMARY KEY,
+        at   INTEGER NOT NULL,
+        who  TEXT    NOT NULL,
+        kind TEXT    NOT NULL,
+        text TEXT    NOT NULL
+    ) STRICT;
+    "#,
 ];
 
 /// The schema version this build writes.

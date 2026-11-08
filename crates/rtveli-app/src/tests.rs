@@ -223,6 +223,43 @@ fn the_agent_form_creates_an_agent_and_opens_its_direct_channel() {
     assert_on_screen(&rt, &["agent-1", "hint", "composer"]);
 }
 
+/// Settings → Activity lists who decided what, filters by kind, and saves what it shows as CSV.
+#[test]
+fn the_activity_page_filters_and_saves_csv() {
+    use rtveli_core::model::{ActivityKind, Role};
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    core.invite("Kim", Role::Member).unwrap();
+    let kim = core.people().unwrap()[0].id;
+    core.remove_person(kim).unwrap();
+    let mut rt = runtime(App::new(core));
+    press(&mut rt, "rail-settings");
+    press(&mut rt, "settings-tab-activity");
+    assert_on_screen(&rt, &["activity-filters", "activity-list", "activity-export", "activity-1", "activity-2"]);
+
+    press(&mut rt, "activity-kind-removal");
+    assert_eq!(rt.state.shown_activity().iter().map(|a| a.kind).collect::<Vec<_>>(), [ActivityKind::Removal]);
+    assert!(rt.find("activity-1").is_none(), "the invite is filtered out");
+    press(&mut rt, "activity-kind-merge");
+    assert_on_screen(&rt, &["activity-list"]);
+    assert!(rt.state.shown_activity().is_empty());
+    press(&mut rt, "activity-kind-all");
+
+    press(&mut rt, "activity-export");
+    let asked = rt.file_dialog().map(|(kind, options)| (kind, options.file_name.clone()));
+    assert_eq!(asked, Some((rune::FileDialogKind::Save, Some("rtveli-activity.csv".to_string()))));
+    let path = dir.path().join("log.csv");
+    set(&mut rt, |app| app.save_activity(&path));
+    let csv = std::fs::read_to_string(&path).unwrap();
+    let lines: Vec<&str> = csv.lines().collect();
+    assert_eq!(lines[0], "at,who,kind,what");
+    assert!(
+        lines[1].ends_with(",You,invite,Invited Kim as a member") && lines[2].ends_with(",You,removal,Removed Kim"),
+        "{csv}"
+    );
+    assert_on_screen(&rt, &["activity-saved"]);
+}
+
 #[test]
 fn choose_opens_a_folder_picker() {
     let mut rt = preview(scenes::welcome);
@@ -1585,7 +1622,7 @@ fn every_scroller_reaches_its_end() {
 /// without moving what you were reading, until the first message.
 #[test]
 fn scrolling_up_loads_older_messages() {
-    let server = rtveli_server::test_support::demo_server();
+    let server = rtveli_server::test_support::demo_server_with(rtveli_server::limits::Rates::unlimited());
     let mut remote = connect(&server, &server.owner);
     let docs = rtveli_core::Workspace::channels(&remote).iter().find(|c| c.name() == "docs").map(|c| c.id).unwrap();
     for i in 0..420 {
@@ -1635,7 +1672,7 @@ fn scrolling_up_loads_older_messages() {
 /// to it, and it shows, marked.
 #[test]
 fn search_goes_to_messages_from_long_ago() {
-    let server = rtveli_server::test_support::demo_server();
+    let server = rtveli_server::test_support::demo_server_with(rtveli_server::limits::Rates::unlimited());
     let mut remote = connect(&server, &server.owner);
     let docs = rtveli_core::Workspace::channels(&remote).iter().find(|c| c.name() == "docs").map(|c| c.id).unwrap();
     rtveli_core::Workspace::execute(&mut remote, Command::send(docs, "the zebra migration plan")).unwrap();

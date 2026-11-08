@@ -1,0 +1,185 @@
+//! Rate limits: a token bucket per key. The API is limited per token, generously, so a client
+//! that runs wild can't starve the others; webhooks, which anyone with the address may post to,
+//! per address.
+
+use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use axum::extract::{ConnectInfo, Request};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
+use serde_json::json;
+
+/// Above this many keys, buckets that have filled up again are dropped.
+const MAX_KEYS: usize = 10_000;
+
+/// So many requests a minute, in bursts of up to `burst`.
+#[derive(Clone, Copy, Debug)]
+pub struct Rate {
+    pub per_minute: u32,
+    pub burst: u32,
+}
+
+/// The server's limits.
+#[derive(Clone, Copy, Debug)]
+pub struct Rates {
+    /// Each person's token, across the API.
+    pub api: Rate,
+    /// Each address posting to webhooks.
+    pub hooks: Rate,
+}
+
+impl Default for Rates {
+    fn default() -> Rates {
+        // A busy web client refetches once per round trip while agents stream: a few dozen a
+        // second at most. These only stop floods.
+        Rates { api: Rate { per_minute: 2_400, burst: 200 }, hooks: Rate { per_minute: 30, burst: 10 } }
+    }
+}
+
+impl Rates {
+    /// No limit to speak of: for tests and scripts that send many requests on purpose.
+    pub fn unlimited() -> Rates {
+        let open = Rate { per_minute: u32::MAX, burst: u32::MAX };
+        Rates { api: open, hooks: open }
+    }
+}
+
+struct Bucket {
+    tokens: f64,
+    at: Instant,
+}
+
+/// Token buckets by key.
+#[derive(Clone)]
+pub struct Limiter {
+    rate: Rate,
+    buckets: Arc<Mutex<HashMap<String, Bucket>>>,
+}
+
+impl Limiter {
+    pub fn new(rate: Rate) -> Limiter {
+        Limiter { rate, buckets: Arc::new(Mutex::new(HashMap::new())) }
+    }
+
+    /// Take one from `key`'s bucket, or say how long until there's one.
+    pub fn take(&self, key: &str, now: Instant) -> Result<(), Duration> {
+        let per_second = f64::from(self.rate.per_minute) / 60.0;
+        let burst = f64::from(self.rate.burst.max(1));
+        let mut buckets = self.buckets.lock().unwrap_or_else(PoisonError::into_inner);
+        if buckets.len() >= MAX_KEYS {
+            buckets.retain(|_, b| b.tokens + now.duration_since(b.at).as_secs_f64() * per_second < burst);
+        }
+        let bucket = buckets.entry(key.to_string()).or_insert(Bucket { tokens: burst, at: now });
+        bucket.tokens = (bucket.tokens + now.duration_since(bucket.at).as_secs_f64() * per_second).min(burst);
+        bucket.at = now;
+        if bucket.tokens >= 1.0 {
+            bucket.tokens -= 1.0;
+            Ok(())
+        } else {
+            Err(Duration::from_secs_f64((1.0 - bucket.tokens) / per_second.max(f64::MIN_POSITIVE)))
+        }
+    }
+}
+
+/// The two limiters the router uses.
+#[derive(Clone)]
+pub struct Limits {
+    pub api: Limiter,
+    pub hooks: Limiter,
+}
+
+impl Limits {
+    pub fn new(rates: Rates) -> Limits {
+        Limits { api: Limiter::new(rates.api), hooks: Limiter::new(rates.hooks) }
+    }
+}
+
+/// Middleware: webhooks by address, everything else under `/api` by token.
+pub async fn limit(limits: Limits, request: Request, next: Next) -> Response {
+    let path = request.uri().path();
+    let verdict = if path.starts_with("/api/hooks/") {
+        let address = client_address(&request).map_or_else(|| "unknown".to_string(), |a| a.to_string());
+        limits.hooks.take(&address, Instant::now())
+    } else if path.starts_with("/api/") {
+        match token_of(request.headers(), request.uri().query()) {
+            Some(token) => limits.api.take(&token, Instant::now()),
+            // No token: the handler refuses it anyway.
+            None => Ok(()),
+        }
+    } else {
+        Ok(())
+    };
+    match verdict {
+        Ok(()) => next.run(request).await,
+        Err(wait) => too_many(wait),
+    }
+}
+
+fn too_many(wait: Duration) -> Response {
+    let seconds = wait.as_secs().max(1);
+    (
+        StatusCode::TOO_MANY_REQUESTS,
+        [(header::RETRY_AFTER, seconds.to_string())],
+        axum::Json(json!({ "error": format!("Too many requests. Try again in {seconds} s.") })),
+    )
+        .into_response()
+}
+
+/// Who's asking: the peer, or, when the peer is a proxy on this machine, the address it says
+/// it forwards for. A remote peer can't claim another address that way.
+fn client_address(request: &Request) -> Option<IpAddr> {
+    let peer = request.extensions().get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip())?;
+    if !peer.is_loopback() {
+        return Some(peer);
+    }
+    let forwarded = request
+        .headers()
+        .get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(',').next())
+        .and_then(|v| v.trim().parse().ok());
+    Some(forwarded.unwrap_or(peer))
+}
+
+fn token_of(headers: &HeaderMap, query: Option<&str>) -> Option<String> {
+    let header = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .map(str::trim)
+        .filter(|t| !t.is_empty());
+    let query = query.and_then(|q| q.split('&').find_map(|pair| pair.strip_prefix("token="))).filter(|t| !t.is_empty());
+    header.or(query).map(String::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bucket_lets_a_burst_through_then_refills_at_its_rate() {
+        let limiter = Limiter::new(Rate { per_minute: 60, burst: 3 });
+        let start = Instant::now();
+        for _ in 0..3 {
+            assert!(limiter.take("a", start).is_ok());
+        }
+        let wait = limiter.take("a", start).unwrap_err();
+        assert!((0.9..=1.0).contains(&wait.as_secs_f64()), "{wait:?}");
+        assert!(limiter.take("b", start).is_ok(), "each key has its own");
+        assert!(limiter.take("a", start + Duration::from_millis(1_100)).is_ok(), "one a second comes back");
+        assert!(limiter.take("a", start + Duration::from_millis(1_200)).is_err());
+    }
+
+    #[test]
+    fn tokens_come_from_the_header_or_the_query() {
+        let mut headers = HeaderMap::new();
+        assert_eq!(token_of(&headers, Some("x=1&token=abc")), Some("abc".into()));
+        headers.insert(header::AUTHORIZATION, "Bearer xyz".parse().unwrap());
+        assert_eq!(token_of(&headers, None), Some("xyz".into()));
+        assert_eq!(token_of(&HeaderMap::new(), Some("token=")), None);
+    }
+}

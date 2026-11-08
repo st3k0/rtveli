@@ -26,6 +26,7 @@ pub const SCENES: &[Scene] = &[
     ("plan", plan),
     ("settings", settings),
     ("usage", usage),
+    ("activity", activity),
     ("providers", providers),
     ("people", people),
     ("light", light),
@@ -435,6 +436,22 @@ pub fn providers(app: &mut App) {
         }
     }
     app.open_settings_tab(crate::app::SettingsTab::Providers);
+}
+
+/// Settings → Activity after some decisions: answers, a rule, a merge, a webhook task.
+pub fn activity(app: &mut App) {
+    use rtveli_core::model::{Author, HookSpec, Role};
+    team(app);
+    if let Some(core) = app.core.local() {
+        let (nino, _) = core.invite("Nino", Role::Member).unwrap_or_else(|e| panic!("preview invite: {e}"));
+        let spec = HookSpec { name: "GitHub issues".into(), assignee: None, channel: None, start: false };
+        if let Ok(rtveli_core::Outcome::HookCreated { token, .. }) = core.execute(Command::CreateHook { spec }) {
+            let issue = serde_json::json!({ "action": "opened", "issue": { "number": 41, "title": "Sign-in times out on slow networks", "body": "", "html_url": "https://github.com/acme/app/issues/41" } });
+            let _ = core.hook_task(&token, &issue);
+        }
+        let _ = core.acting_as(Author::Person(nino.as_ref()), |core| core.invite("Kim", Role::Member));
+    }
+    app.open_settings_tab(crate::app::SettingsTab::Activity);
 }
 
 /// Settings → Usage after a month of the team's work, Linus's model priced.

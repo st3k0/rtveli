@@ -444,7 +444,7 @@ function showSection(section) {
 function openSettings(tab) {
   state.page = "settings";
   if (typeof tab === "string") state.settingsTab = tab;
-  if (settingsTab() === "usage") loadUsage();
+  loadTab(settingsTab());
   // Its parts are in the list's place.
   setPane("left", true);
   render();
@@ -477,9 +477,11 @@ function rowButton(current, onclick, face, name, tag, when, line, marker, unread
 const SETTINGS_TABS = [
   ["general", "General", "palette"], ["workspace", "Workspace", "server"], ["providers", "Providers", "plug"], ["usage", "Usage", "chart-column"],
   ["skills", "Skills", "sparkles"], ["memory", "Team memory", "brain"], ["permissions", "Permissions", "shield-check"],
-  ["webhooks", "Webhooks", "webhook"], ["about", "About", "info"],
+  ["webhooks", "Webhooks", "webhook"], ["activity", "Activity", "history"], ["about", "About", "info"],
 ];
-const settingsTabs = () => SETTINGS_TABS.filter(([id]) => id !== "webhooks" || isOwner());
+const settingsTabs = () => SETTINGS_TABS.filter(([id]) => !["webhooks", "activity"].includes(id) || isOwner());
+// Parts that read from the server when they open.
+const loadTab = (id) => (id === "usage" ? loadUsage() : id === "activity" ? loadActivity() : null);
 const settingsTab = () => (settingsTabs().some(([id]) => id === state.settingsTab) ? state.settingsTab : "general");
 
 function renderSidebar(data) {
@@ -491,7 +493,7 @@ function renderSidebar(data) {
     $("new-channel").hidden = $("new-agent").hidden = $("new-workflow").hidden = true;
     $("list").replaceChildren(...settingsTabs().map(([id, title, name]) => el("li", {}, el("button", {
       class: "settings-tab", id: `settings-tab-${id}`, "aria-current": String(settingsTab() === id),
-      onclick: () => { state.settingsTab = id; if (id === "usage") loadUsage(); render(); },
+      onclick: () => { state.settingsTab = id; loadTab(id); render(); },
     }, icon(name, 16), title))));
     return;
   }
@@ -907,6 +909,60 @@ function addSpend(a, b) {
 }
 const PROVIDER_IDS = { claude_code: "Claude Code", codex: "Codex", gemini: "Gemini", opencode: "OpenCode", cursor: "Cursor", grok: "Grok", cline: "Cline", hermes: "Hermes", ollama: "Ollama", open_ai: "OpenAI API", custom: "Custom" };
 
+// Settings → Activity: who decided what, newest first, fetched when the part opens (owners).
+async function loadActivity() {
+  try {
+    state.activity = { ...(state.activity || {}), list: await api("/api/activity"), error: null };
+  } catch (e) {
+    state.activity = { ...(state.activity || {}), error: e.message };
+  }
+  if (state.page === "settings") render();
+}
+
+const ACTIVITY_KINDS = [["permission", "Permission"], ["approval", "Approval"], ["review", "Review"], ["merge", "Merge"], ["discard", "Discard"], ["pull_request", "Pull request"], ["invite", "Invite"], ["removal", "Removal"], ["webhook", "Webhook"]];
+
+// The log as CSV, oldest first, as the desktop app writes it: `at` in UTC, quoted where needed,
+// and a cell that starts like a formula kept from being read as one.
+function activityCsv(list) {
+  const field = (text) => {
+    let t = String(text);
+    if (/^[=+\-@]/.test(t)) t = `'${t}`;
+    return /[",\r\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+  };
+  const rows = [...list].sort((a, b) => a.id - b.id)
+    .map((a) => [new Date(a.at).toISOString().replace(/\.\d{3}Z$/, "Z"), a.who, a.kind, a.text].map(field).join(","));
+  return ["at,who,kind,what", ...rows].join("\n") + "\n";
+}
+
+function activityParts() {
+  const card = (...children) => el("div", { class: "settings-card" }, ...children);
+  const view = state.activity || {};
+  const shown = (view.list || []).filter((a) => !view.kind || a.kind === view.kind);
+  const pick = (kind) => { state.activity = { ...view, kind }; render(); };
+  const chips = el("div", { class: "chips", id: "activity-filters" },
+    el("button", { class: "chip", id: "activity-kind-all", "aria-pressed": String(!view.kind), onclick: () => pick(null) }, "All"),
+    ACTIVITY_KINDS.map(([id, label]) => el("button", { class: "chip", id: `activity-kind-${id}`, "aria-pressed": String(view.kind === id), onclick: () => pick(id) }, label)));
+  const save = () => {
+    const url = URL.createObjectURL(new Blob([activityCsv(shown)], { type: "text/csv" }));
+    const link = el("a", { href: url, download: "rtveli-activity.csv" });
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  const rows = view.error ? [el("div", { class: "settings-row note" }, view.error)]
+    : !view.list ? [el("div", { class: "settings-row note" }, "Reading…")]
+    : !shown.length ? [el("div", { class: "settings-row note" }, view.kind ? "Nothing of this kind yet." : "Nothing yet. Permission answers, approvals, reviews, merges, invites and webhook tasks show here, with who did each.")]
+    : shown.map((a) => el("div", { class: "settings-row activity-row", id: `activity-${a.id}` },
+      el("div", { class: "activity-when" }, el("div", {}, startedAt(a.at)), el("div", { class: "note" }, ACTIVITY_KINDS.find(([id]) => id === a.kind)?.[1] || a.kind)),
+      el("div", { class: "grow" }, el("strong", {}, a.who), el("div", { class: "note" }, a.text))));
+  return [el("section", {}, el("h3", {}, "Activity"),
+    card(el("div", { class: "settings-row" }, chips),
+      el("div", { class: "settings-row" }, el("span", { class: "grow note" }, "The latest 500, newest first. Export saves what's shown."),
+        el("button", { id: "activity-export", disabled: !shown.length, onclick: save }, "Export CSV"))),
+    card(...rows))];
+}
+
 // Settings → Usage: the last 30 days, fetched when the part opens.
 async function loadUsage() {
   try {
@@ -1133,6 +1189,7 @@ function renderSettings(data) {
     memory: () => [section("What every agent knows", card(...memories(data)))],
     permissions: () => [section("Permission rules", card(...rules(data)))],
     webhooks: () => [section("Webhooks", card(...hooks(data)))],
+    activity: () => activityParts(),
     about: () => [section("Rtveli", card(el("div", { class: "settings-row note" }, "Rtveli, served by rtveli-server. Icons from Lucide (ISC). Provider marks from Simple Icons (CC0); they are their owners' trademarks.")))],
   };
   const tab = settingsTab();

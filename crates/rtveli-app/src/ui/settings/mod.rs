@@ -3,6 +3,7 @@
 //! lives (and on a server, its people), the providers agents run on, skills, the team's memory,
 //! permission rules, a server's webhooks, and Rtveli itself.
 
+mod activity;
 mod general;
 mod people;
 mod usage;
@@ -31,6 +32,7 @@ pub fn view(app: &App, k: &Kit) -> El {
         }
         SettingsTab::Permissions => vec![permission_rules(app, k)],
         SettingsTab::Webhooks => vec![people::webhooks(app, k)],
+        SettingsTab::Activity => activity::view(app, k),
         SettingsTab::About => vec![about(app, k)],
     };
     form::page(&format!("settings-page-{}", tab.id()), tab.label(), fields, k)
@@ -44,6 +46,7 @@ fn shown(app: &App) -> SettingsTab {
 fn offered(app: &App, tab: SettingsTab) -> bool {
     match tab {
         SettingsTab::Webhooks => matches!(app.core.place(), Place::Server { .. }) && app.core.place().can_manage(),
+        SettingsTab::Activity => app.core.place().can_manage(),
         _ => true,
     }
 }
@@ -51,7 +54,7 @@ fn offered(app: &App, tab: SettingsTab) -> bool {
 /// The parts of Settings, in the list's place beside the rail.
 pub fn nav(app: &App, k: &Kit) -> El {
     let current = shown(app);
-    let mut list = col().key("settings-nav").w_full().px(8.0).gap(1.0);
+    let mut list = col().key("settings-nav").w_full().px(8.0).pb(12.0).gap(1.0);
     for tab in SettingsTab::ALL.into_iter().filter(|&t| offered(app, t)) {
         let chosen = tab == current;
         let glyph = match tab {
@@ -63,6 +66,7 @@ pub fn nav(app: &App, k: &Kit) -> El {
             SettingsTab::Memory => &icons::BRAIN,
             SettingsTab::Permissions => &icons::SHIELD_CHECK,
             SettingsTab::Webhooks => &icons::WEBHOOK,
+            SettingsTab::Activity => &icons::HISTORY,
             SettingsTab::About => &icons::INFO,
         };
         let line = row()

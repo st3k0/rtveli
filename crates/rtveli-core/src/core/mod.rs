@@ -1,6 +1,7 @@
 //! [`Core`]: agents, channels, their sessions and history. This file holds the state, reading,
 //! and agent and channel changes; `turns` runs agent sessions; `team` serves the team tools.
 
+mod activity;
 mod attachments;
 mod branches;
 mod budgets;

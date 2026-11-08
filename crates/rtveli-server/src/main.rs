@@ -135,7 +135,10 @@ fn open(options: &Options, wake: rtveli_core::Wake) -> Result<(Core, Option<Stri
         demo::seed(&mut core, &program, &options.data.join("agents")).map_err(|e| e.to_string())?;
     }
     let owner_token = if core.people().map_err(|e| e.to_string())?.is_empty() {
-        let (_, token) = core.invite(&options.owner, Role::Owner).map_err(|e| e.to_string())?;
+        // The server itself, at its first start: the log says so.
+        let (_, token) = core
+            .acting_as(rtveli_core::model::Author::System, |core| core.invite(&options.owner, Role::Owner))
+            .map_err(|e| e.to_string())?;
         Some(token)
     } else {
         None
@@ -170,7 +173,7 @@ fn serve(options: Options) -> Result<(), String> {
             tokio::net::TcpListener::bind(options.listen).await.map_err(|e| format!("{}: {e}", options.listen))?;
         let app = api::router(engine).layer(tower_http::trace::TraceLayer::new_for_http());
         println!("Rtveli is at http://{}", options.listen);
-        axum::serve(listener, app)
+        axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>())
             .with_graceful_shutdown(async {
                 let _ = tokio::signal::ctrl_c().await;
             })
@@ -191,7 +194,10 @@ fn open_once(options: &Options) -> Result<Core, String> {
 /// `rtveli-server invite NAME`: add a teammate and print their link.
 fn invite(options: &Options, name: &str) -> Result<(), String> {
     let mut core = open_once(options)?;
-    let (person, token) = core.invite(name, Role::Member).map_err(|e| e.to_string())?;
+    // From the command line: the log names Rtveli, as no one signed in asked.
+    let (person, token) = core
+        .acting_as(rtveli_core::model::Author::System, |core| core.invite(name, Role::Member))
+        .map_err(|e| e.to_string())?;
     println!("{}'s link (it is shown once):\n\n  {}", person.name, link(options, &token));
     Ok(())
 }

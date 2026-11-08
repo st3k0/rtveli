@@ -6,8 +6,8 @@
 //! restarts, for the user's answer. Runs are stored as they go.
 
 use rtveli_model::{
-    AgentRef, Author, ChannelId, MessageBody, Run, RunId, RunStatus, RunTrigger, Step, Timestamp, Workflow, WorkflowId,
-    WorkflowSpec,
+    ActivityKind, AgentRef, Author, ChannelId, MessageBody, Run, RunId, RunStatus, RunTrigger, Step, Timestamp,
+    Workflow, WorkflowId, WorkflowSpec,
 };
 use rtveli_store::StoreError;
 
@@ -207,6 +207,9 @@ impl Core {
             return Err(CoreError::NoSuchRun);
         }
         let channel = self.workflow(run.workflow).map(|w| w.spec.channel);
+        let name = self.workflow(run.workflow).map_or_else(String::new, |w| w.name().to_string());
+        let verb = if approve { "Approved" } else { "Rejected" };
+        self.log(ActivityKind::Approval, format!("{verb} step {} of \u{201c}{name}\u{201d}", run.step + 1));
         if let Some(conversation) = channel.and_then(|c| self.conversations.get_mut(&c)) {
             conversation.edit_last(
                 |body| matches!(body, MessageBody::Approval { run, approved: None, .. } if *run == run_id),

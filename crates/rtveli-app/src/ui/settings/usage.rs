@@ -363,6 +363,6 @@ fn key_of(model: &str) -> String {
     model.replace('/', "-")
 }
 
-fn divided(i: usize, line: El, k: &Kit) -> El {
+pub(super) fn divided(i: usize, line: El, k: &Kit) -> El {
     if i == 0 { line } else { col().w_full().child(el().w_full().h(1.0).fill(k.c.border_weak)).child(line) }
 }

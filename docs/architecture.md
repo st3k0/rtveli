@@ -512,6 +512,26 @@ repository never touch each other's files or the user's checkout.
   switch to the agent's fallback provider: a budget limits spending whatever the provider, and a
   fallback would spend on.
 
+## Activity
+
+The core notes each decision as it's made (`core/activity.rs`, the `activity` table): a permission
+answered (by a person, or "A rule"), a workflow approval, a branch reviewed, merged, discarded or
+opened as a pull request, someone invited or removed, a task a webhook made. Who is the one acting
+(`Core::actor`, which `execute_as` and `acting_as` set: a person on a server, "You" at this
+computer, "Rtveli" for the server's own invites, the webhook by name). A failed action logs
+nothing, and logging never fails what it records. The latest 20,000 entries are kept;
+`Workspace::activity` gives the latest 500 (on a server `GET /api/activity`, owners only).
+`model::activity_csv` writes them as CSV, oldest first, in UTC, with cells that start like a formula
+quoted so spreadsheets don't run them; the web client writes the same CSV in the browser.
+
+## Rate limits
+
+`limits.rs` puts a token bucket in front of the API: per token for `/api` (2,400 a minute, bursts of
+200), per address for `/api/hooks/{token}` (30 a minute, bursts of 10). Over it, `429` with
+`Retry-After`. The address is the peer's, or, when the peer is loopback (a proxy on the same
+machine), the first in `X-Forwarded-For`. Above 10,000 keys, buckets that have filled up again are
+dropped. `router_with` takes other rates; tests use tight ones, and bulk tests `Rates::unlimited`.
+
 ## History
 
 A channel opens on its latest messages: this computer's core loads 1,000, a server sends 300.

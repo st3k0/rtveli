@@ -61,7 +61,13 @@ impl Core {
             channel: hook.spec.channel,
             source,
         };
+        let title = spec.title.clone();
         let task = self.create_task(&spec)?;
+        self.log_as(
+            &format!("Webhook \u{201c}{}\u{201d}", hook.spec.name),
+            rtveli_model::ActivityKind::Webhook,
+            format!("Put task #{} on the board: {title}", task.0),
+        );
         if hook.spec.start && hook.spec.assignee.is_some() {
             // Posted by Rtveli itself: no person asked.
             let previous = std::mem::replace(&mut self.actor, Author::System);

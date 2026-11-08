@@ -179,6 +179,14 @@ fn a_branch_is_reviewed_merged_or_discarded_and_a_conflict_is_explained() {
     let linus_tree = core.branch(linus).unwrap().worktree.clone();
     assert_eq!(std::fs::read_to_string(linus_tree.join("app.txt")).unwrap(), "one\n");
 
+    // The log has the merge and the discard, not the merge that failed.
+    let logged: Vec<String> =
+        core.activity().unwrap().into_iter().rev().map(|a| format!("{}: {}", a.who, a.text)).collect();
+    assert_eq!(
+        logged,
+        ["You: Merged Ada's branch rtveli/ada into main", "You: Discarded Linus's changes on rtveli/linus"]
+    );
+
     // No remote, no pull request; and an agent without a branch has nothing to merge.
     let error = core.execute(Command::OpenPullRequest { agent: ada }).unwrap_err().to_string();
     assert_eq!(error, "The repository has no remote to push to.");

@@ -15,6 +15,7 @@ use rune_kit::shell::PaneState;
 
 use crate::ui::diff::DiffLines;
 
+mod activity;
 mod agent;
 mod attention;
 mod changes;
@@ -34,6 +35,7 @@ mod suggest;
 mod tasks;
 mod workflow;
 
+pub use activity::ActivityView;
 pub use agent::{AgentEditor, Picker, ProviderFields, TEMPLATES, Which, hint, short_label};
 pub use attention::Notifier;
 use attention::Watch;
@@ -86,11 +88,13 @@ pub enum SettingsTab {
     Permissions,
     /// A server's webhooks, for those who manage it.
     Webhooks,
+    /// Who decided what, for those who manage the workspace.
+    Activity,
     About,
 }
 
 impl SettingsTab {
-    pub const ALL: [SettingsTab; 9] = [
+    pub const ALL: [SettingsTab; 10] = [
         SettingsTab::General,
         SettingsTab::Workspace,
         SettingsTab::Providers,
@@ -99,6 +103,7 @@ impl SettingsTab {
         SettingsTab::Memory,
         SettingsTab::Permissions,
         SettingsTab::Webhooks,
+        SettingsTab::Activity,
         SettingsTab::About,
     ];
 
@@ -112,6 +117,7 @@ impl SettingsTab {
             SettingsTab::Memory => "Team memory",
             SettingsTab::Permissions => "Permissions",
             SettingsTab::Webhooks => "Webhooks",
+            SettingsTab::Activity => "Activity",
             SettingsTab::About => "About",
         }
     }
@@ -127,6 +133,7 @@ impl SettingsTab {
             SettingsTab::Memory => "memory",
             SettingsTab::Permissions => "permissions",
             SettingsTab::Webhooks => "webhooks",
+            SettingsTab::Activity => "activity",
             SettingsTab::About => "about",
         }
     }
@@ -169,6 +176,7 @@ pub struct App {
     pub hooks: Hooks,
     /// Settings → Usage: the report, fetched when it opens, and the price form.
     pub usage: UsageView,
+    pub activity: ActivityView,
     /// Answers being written to agents' questions, by question.
     pub answers: HashMap<MessageId, TextEdit>,
     pub memory_form: MemoryForm,
@@ -286,6 +294,7 @@ impl App {
             people: People::default(),
             hooks: Hooks::default(),
             usage: UsageView::default(),
+            activity: ActivityView::default(),
             answers: HashMap::new(),
             memory_form: MemoryForm::default(),
             skill_form: SkillForm::default(),
@@ -550,6 +559,9 @@ impl App {
         self.reset_secrets();
         if tab == SettingsTab::Usage {
             self.load_usage();
+        }
+        if tab == SettingsTab::Activity && self.core.place().can_manage() {
+            self.load_activity();
         }
     }
 

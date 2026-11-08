@@ -129,6 +129,13 @@ impl Core {
             Review { approved: approve, note: note.to_string(), by: by.to_string(), commit, at: Timestamp::now() };
         self.store.add_review(agent, &review)?;
         self.reviews.insert(agent, review);
+        let whose = self.agent_name(agent);
+        let said = if approve {
+            format!("Approved {whose}'s branch {}", branch.name)
+        } else {
+            format!("Asked {whose} for changes on {}: {note}", branch.name)
+        };
+        self.log_as(by, rtveli_model::ActivityKind::Review, said);
 
         let name = self.agent_name(agent);
         let (status, text) = if approve {
@@ -200,6 +207,10 @@ impl Core {
         branch.base_commit = repo.head()?;
         git::reset_to(&branch.worktree, &branch.base_commit)?;
         self.keep_branch(branch.clone());
+        self.log(
+            rtveli_model::ActivityKind::Merge,
+            format!("Merged {name}'s branch {} into {}", branch.name, branch.base_branch),
+        );
         self.say(agent, format!("Merged {name}'s work into {}.", branch.base_branch));
         Ok(())
     }
@@ -209,6 +220,7 @@ impl Core {
         let branch = self.idle_branch(agent)?;
         git::reset_to(&branch.worktree, &branch.base_commit)?;
         let name = self.agent_name(agent);
+        self.log(rtveli_model::ActivityKind::Discard, format!("Discarded {name}'s changes on {}", branch.name));
         self.keep_branch(branch);
         self.say(agent, format!("Discarded {name}'s changes."));
         Ok(())
@@ -224,6 +236,10 @@ impl Core {
         git::commit_all(&branch.worktree, &format!("{name}'s work"))?;
         let url = git::open_pull_request(&branch.worktree, &branch.name, &branch.base_branch)?;
         self.refresh_branch(agent);
+        self.log(
+            rtveli_model::ActivityKind::PullRequest,
+            format!("Opened a pull request for {name}'s branch {}: {url}", branch.name),
+        );
         self.say(agent, format!("Opened a pull request for {name}'s work: {url}"));
         Ok(())
     }
