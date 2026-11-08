@@ -10,6 +10,12 @@ pub const REMEMBER: &str = "remember";
 pub const CREATE_TASK: &str = "create_task";
 pub const LIST_TASKS: &str = "list_tasks";
 pub const UPDATE_TASK: &str = "update_task";
+pub const GET_TASK: &str = "get_task";
+pub const ASK_PERSON: &str = "ask_person";
+pub const SEARCH_MESSAGES: &str = "search_messages";
+pub const LIST_MEMORIES: &str = "list_memories";
+pub const FORGET: &str = "forget";
+pub const READ_BRANCH: &str = "read_branch";
 
 /// The tools, as an MCP `tools/list` result's `tools`.
 pub fn definitions() -> Value {
@@ -106,6 +112,64 @@ pub fn definitions() -> Value {
             "name": LIST_MEMBERS,
             "description": "List the agents in this channel, with their roles and whether they are busy.",
             "inputSchema": { "type": "object", "properties": {} }
+        },
+        {
+            "name": GET_TASK,
+            "description": "Read one task in full: its title, status, who does it, where, and its notes.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "id": { "type": "integer", "description": "The task's number, as list_tasks shows it." } },
+                "required": ["id"]
+            }
+        },
+        {
+            "name": ASK_PERSON,
+            "description": "Ask the people in this channel something only they can decide or know: a choice between \
+                approaches, a missing detail, a go-ahead. It posts your question and returns at once; the answer \
+                comes to you later as a new message. Carry on with what doesn't depend on it, or end your turn. \
+                Don't use it for permission to run tools: Rtveli asks for those itself.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "question": { "type": "string", "description": "The question, with what they need to answer it." },
+                    "options": { "type": "array", "items": { "type": "string" },
+                        "description": "Answers to pick from, if there are a few likely ones. They can still write their own." }
+                },
+                "required": ["question"]
+            }
+        },
+        {
+            "name": SEARCH_MESSAGES,
+            "description": "Search what was said in your channels, earlier than read_channel reaches: decisions, \
+                errors, who asked for what. Every word must match; best matches first.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "query": { "type": "string", "description": "Words to find." } },
+                "required": ["query"]
+            }
+        },
+        {
+            "name": LIST_MEMORIES,
+            "description": "List what you remember and what the team does, with each note's number.",
+            "inputSchema": { "type": "object", "properties": {} }
+        },
+        {
+            "name": FORGET,
+            "description": "Forget one of your notes, or a team note, that's wrong or out of date.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "id": { "type": "integer", "description": "The note's number, as list_memories shows it." } },
+                "required": ["id"]
+            }
+        },
+        {
+            "name": READ_BRANCH,
+            "description": "Read what an agent's branch changed since it forked, as diffs: to review another \
+                agent's work, or check your own. Only for agents that work on a branch of their own.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "agent": { "type": "string", "description": "Whose branch; yours if left out." } }
+            }
         }
     ])
 }

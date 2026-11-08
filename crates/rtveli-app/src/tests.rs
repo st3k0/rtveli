@@ -1738,3 +1738,42 @@ fn usage_shows_what_turns_spent_and_prices_make_it_money() {
     let last = rt.state.core.messages(channel).last().and_then(|m| m.spent).unwrap();
     assert_eq!(last.cost_micros, Some(3_000 + 600 + 4_500), "1,000 fresh and 200 cached at $3, 300 at $15");
 }
+
+/// An agent's question shows as a card; pressing an answer marks it and the agent hears it.
+#[test]
+fn a_question_card_takes_an_answer_and_the_agent_hears_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    core.enable_team_tools(rtveli_mcp(), vec![]).unwrap();
+    let mut app = App::new(core);
+    let spec =
+        AgentSpec { name: "Ada".into(), provider: fake(), folder: dir.path().to_path_buf(), ..AgentSpec::default() };
+    let Ok(Outcome::AgentCreated(ada)) = app.core.execute(Command::CreateAgent { spec }) else { panic!("no agent") };
+    app.open_agent(ada);
+    let mut rt = runtime(app);
+    set(&mut rt, |app| {
+        app.composer = TextEdit::new(r#"mcp ask_person {"question": "Ship on Friday?", "options": ["Yes", "Not yet"]}"#)
+    });
+    press(&mut rt, "send");
+    pump(&mut rt, Duration::from_secs(20), |app| {
+        let channel = app.selected.unwrap();
+        !app.core.any_busy()
+            && app.core.messages(channel).iter().any(|m| matches!(m.body, MessageBody::Question { .. }))
+    });
+    let channel = rt.state.selected.unwrap();
+    let id =
+        rt.state.core.messages(channel).iter().find(|m| matches!(m.body, MessageBody::Question { .. })).unwrap().id;
+    assert_on_screen(&rt, &[&format!("question-{}-option-1", id.0), &format!("question-{}-text", id.0)]);
+
+    press(&mut rt, &format!("question-{}-option-1", id.0));
+    pump(&mut rt, Duration::from_secs(20), |app| {
+        !app.core.any_busy()
+            && app
+                .core
+                .messages(channel)
+                .iter()
+                .any(|m| m.body.text().is_some_and(|t| t.contains("answered your question")))
+    });
+    assert_on_screen(&rt, &[&format!("question-{}-answered", id.0)]);
+    assert!(rt.find(&format!("question-{}-option-0", id.0)).is_none(), "answered once");
+}

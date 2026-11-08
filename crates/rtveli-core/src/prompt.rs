@@ -214,6 +214,10 @@ pub(crate) fn history_line(message: &Message, reader: &Agent) -> Option<String> 
             };
             format!("[The workflow \u{201c}{workflow}\u{201d} asked the user: {} ({answer})]", clip(text))
         }
+        MessageBody::Question { text, answer, .. } => match answer {
+            Some(answer) => format!("[{who} asked: {} ({} answered: {})]", clip(text), answer.by, clip(&answer.text)),
+            None => format!("[{who} asked: {} (no answer yet)]", clip(text)),
+        },
         MessageBody::Thought { .. }
         | MessageBody::Notice { .. }
         | MessageBody::Error { .. }

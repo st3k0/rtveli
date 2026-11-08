@@ -39,6 +39,7 @@ impl Message {
                     | MessageBody::Handoff { .. }
                     | MessageBody::WorkflowStep { .. }
                     | MessageBody::Approval { .. }
+                    | MessageBody::Question { .. }
             )
     }
 }
@@ -116,6 +117,16 @@ pub enum MessageBody {
     WorkflowStep { workflow: String, run: RunId, to: AgentRef, text: String },
     /// A workflow waits for the user's approval; `approved` is filled in when they answer.
     Approval { workflow: String, run: RunId, text: String, approved: Option<bool> },
+    /// The author (an agent) asks the people here something; `answer` is filled in when someone
+    /// answers, and the agent hears it as a new message.
+    Question {
+        text: String,
+        /// Answers to pick from, if the agent offered some; any answer may be typed.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        options: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        answer: Option<Answer>,
+    },
     /// A note from Rtveli ("Stopped.").
     Notice { text: String },
     /// Something went wrong ("Claude Code stopped (exit code 1)").
@@ -147,6 +158,7 @@ impl MessageBody {
             MessageBody::Checkpoint { .. } => "checkpoint",
             MessageBody::WorkflowStep { .. } => "workflow_step",
             MessageBody::Approval { .. } => "approval",
+            MessageBody::Question { .. } => "question",
             MessageBody::Notice { .. } => "notice",
             MessageBody::Error { .. } => "error",
         }
@@ -162,7 +174,8 @@ impl MessageBody {
             | MessageBody::Error { text }
             | MessageBody::Handoff { task: text, .. }
             | MessageBody::WorkflowStep { text, .. }
-            | MessageBody::Approval { text, .. } => Some(text),
+            | MessageBody::Approval { text, .. }
+            | MessageBody::Question { text, .. } => Some(text),
             MessageBody::Tool(_) | MessageBody::Checkpoint { .. } => None,
         }
     }
@@ -180,6 +193,7 @@ impl MessageBody {
             MessageBody::WorkflowStep { workflow, to, .. } => format!("{workflow}: a step for {}", to.name),
             MessageBody::Approval { workflow, approved: None, .. } => format!("{workflow} waits for approval"),
             MessageBody::Approval { workflow, .. } => format!("{workflow}: answered"),
+            MessageBody::Question { text, answer: None, .. } => format!("asks: {text}"),
             other => other.text().unwrap_or_default().to_string(),
         };
         let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -189,6 +203,14 @@ impl MessageBody {
         let cut: String = line.chars().take(max.saturating_sub(1)).collect();
         format!("{}…", cut.trim_end())
     }
+}
+
+/// Someone's answer to an agent's question.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Answer {
+    pub text: String,
+    /// Who answered, as named then.
+    pub by: String,
 }
 
 /// A tool call as the agent reported it, updated in place as it progresses.

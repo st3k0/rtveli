@@ -81,14 +81,25 @@ A direct channel's first message with no instructions and no history goes as typ
 
 ## Team tools and handoffs
 
-Every ACP session gets an MCP server named `rtveli` (the app itself, run as `rtveli --mcp`), with four tools:
+Every ACP session (and Codex, through its `mcp_servers` setting) gets an MCP server named `rtveli`
+(the app itself, run as `rtveli --mcp`), with these tools:
 
 | Tool | Does |
 | --- | --- |
-| `handoff(to, task)` | Posts a handoff in the channel and queues the task for that agent |
+| `handoff(to, task, review?)` | Posts a handoff in the channel and queues the task for that agent |
 | `post_message(text)` | Posts an update as the agent |
 | `read_channel(limit)` | The channel's latest messages, as text |
+| `search_messages(query)` | What was said in the agent's channels that matches, best first (10) |
 | `list_members()` | Who is here, their roles, busy or free |
+| `ask_person(question, options?)` | Posts a question card and returns at once; an answer comes back as new work |
+| `create_task`, `list_tasks`, `get_task`, `update_task` | The board, as described under Tasks |
+| `remember(note, team?)`, `list_memories()`, `forget(id)` | Notes, as described under Memory |
+| `read_branch(agent?)` | An isolated agent's changes since it forked, as diffs (cut at 12,000 characters) |
+
+`ask_person` doesn't wait for the answer: a person may take minutes or days, longer than the hub
+(60 seconds) or an agent program will hold a tool call open. The card is a `MessageBody::Question`;
+`Command::AnswerQuestion` (anyone signed in) fills in its answer and queues a message for the agent
+that asked ("Nino answered your question (…): …").
 
 ```
 agent ──stdio MCP──► rtveli --mcp ──TCP 127.0.0.1, one JSON line each way──► Hub ──► Core::poll

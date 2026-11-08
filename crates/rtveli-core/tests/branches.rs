@@ -287,3 +287,32 @@ fn a_review_handoff_names_the_branch_to_review() {
         .collect::<String>();
     assert!(linus_heard.contains("git diff main...rtveli/ada"), "{linus_heard}");
 }
+
+/// Agents read a branch's changes through their team tools: another agent's, to review it, or
+/// their own; an agent without a branch is told why there's nothing to read.
+#[test]
+fn agents_read_branches_through_their_tools() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = repo(dir.path());
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    core.enable_team_tools(rtveli_mcp(), vec![]).unwrap();
+    let ada = agent(&mut core, "Ada", &root, true);
+    let plain = tempfile::tempdir().unwrap();
+    let linus = agent(&mut core, "Linus", plain.path(), false);
+    say(&mut core, ada, "write app.txt changed by Ada");
+    settle(&mut core);
+
+    say(&mut core, linus, "mcp read_branch {\"agent\": \"Ada\"}\nmcp read_branch {}");
+    settle(&mut core);
+    let channel = core.direct_channel(linus).unwrap();
+    // Tool calls split the reply into pieces: all of them, together.
+    let reply: String = core
+        .messages(channel)
+        .iter()
+        .filter_map(|m| if let MessageBody::Agent { text } = &m.body { Some(text.as_str()) } else { None })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(reply.contains("Ada's branch rtveli/ada (forked from main): 1 files changed."), "{reply}");
+    assert!(reply.contains("--- app.txt") && reply.contains("+changed by Ada"), "{reply}");
+    assert!(reply.contains("Linus doesn't work on a branch of its own"), "{reply}");
+}

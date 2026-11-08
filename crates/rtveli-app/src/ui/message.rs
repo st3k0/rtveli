@@ -441,7 +441,84 @@ fn entry_body(app: &App, channel: &Channel, message: &Message, k: &Kit) -> El {
         MessageBody::Handoff { .. } | MessageBody::WorkflowStep { .. } | MessageBody::Approval { .. } => {
             event(app, message, k)
         }
+        MessageBody::Question { text: question, options, answer } => {
+            question_card(app, channel.id, message.id, question, options, answer.as_ref(), k).key(key)
+        }
     }
+}
+
+/// An agent's question for the people here: the answers it offered, a field for any other, and
+/// once answered, who said what.
+fn question_card(
+    app: &App,
+    channel: rtveli_core::model::ChannelId,
+    id: MessageId,
+    question: &str,
+    options: &[String],
+    answer: Option<&rtveli_core::model::Answer>,
+    k: &Kit,
+) -> El {
+    let waiting = answer.is_none();
+    let mut card = col()
+        .w_full()
+        .max_w(620.0)
+        .gap(10.0)
+        .padding(14.0)
+        .radius(k.radius.lg)
+        .fill(super::tone(k, 0.05))
+        .border(1.0, if waiting { k.c.warning.fg } else { k.c.border_weak })
+        .child(
+            row()
+                .gap(6.0)
+                .center_y()
+                .child(rune::icon(&super::icons::CIRCLE_ALERT, 13.0).color(if waiting {
+                    k.c.warning.fg
+                } else {
+                    k.c.text_muted
+                }))
+                .child(text(if waiting { "Asks you" } else { "Asked" }).font(k.ty.small_medium).color(k.c.text_muted)),
+        )
+        .child(Markdown::new(question.to_string()).selectable(true).build(k));
+    let Some(answer) = answer else {
+        if !options.is_empty() {
+            let mut picks = row().gap(8.0).flex_wrap();
+            for (i, option) in options.iter().enumerate() {
+                let picked = option.clone();
+                picks = picks.child(
+                    Button::new(option.clone())
+                        .variant(ButtonVariant::Neutral)
+                        .on_press(move |s: &mut App| s.answer_question(channel, id, Some(picked.clone())))
+                        .build(k)
+                        .key(format!("question-{}-option-{i}", id.0)),
+                );
+            }
+            card = card.child(picks);
+        }
+        let draft = app.answers.get(&id).cloned().unwrap_or_default();
+        let field = rune_kit::TextInput::new(&draft)
+            .placeholder(if options.is_empty() { "Your answer" } else { "Or write your own" })
+            .width(None)
+            .on_edit(move |s: &mut App| s.answers.entry(id).or_default())
+            .on_submit(move |s: &mut App, _| s.answer_question(channel, id, None))
+            .build(k)
+            .key(format!("question-{}-text", id.0));
+        return card.child(
+            row().w_full().gap(8.0).center_y().child(row().grow(1.0).shrink().child(field)).child(
+                Button::new("Answer")
+                    .variant(ButtonVariant::Submit)
+                    .on_press(move |s: &mut App| s.answer_question(channel, id, None))
+                    .build(k)
+                    .key(format!("question-{}-answer", id.0)),
+            ),
+        );
+    };
+    card.child(
+        row()
+            .key(format!("question-{}-answered", id.0))
+            .gap(6.0)
+            .child(text(format!("{} answered:", answer.by)).font(k.ty.small_medium).color(k.c.success.fg))
+            .child(text(answer.text.clone()).font(k.ty.small).color(k.c.text_base).wrap().grow(1.0).shrink()),
+    )
 }
 
 /// A turn's changes saved on the agent's branch, with a way back to them. Restoring asks first:

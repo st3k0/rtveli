@@ -63,9 +63,11 @@ cargo run -p rtveli-app
   `prefs.json` in its data folder; the web client keeps them per browser.
 - **Agents** each have a direct channel. Message one there, or add several to a **channel** and mention
   them: `@Ada fix the sign-in test, then hand the review to Linus`. `@all` asks everyone.
-- **Team tools.** Claude Code, Codex and other ACP agents get four tools: `handoff`, `post_message`,
-  `read_channel` and `list_members`. Rtveli approves these itself and limits handoff chains (4 deep, 20
-  an hour per channel). Everything else an agent asks to do still comes to you.
+- **Team tools.** Claude Code, Codex and other ACP agents get Rtveli's own tools: hand work on, post,
+  read the channel and search further back, see who's here, put up and read tasks, remember and
+  forget, read a branch's changes, and ask the people here a question (a card you answer; the agent
+  hears it as a new message). Rtveli approves these itself and limits handoff chains (4 deep, 20 an
+  hour per channel). Everything else an agent asks to do still comes to you.
 - **Providers:** Claude Code, Codex (your installed `codex`, through its own app-server protocol), Gemini
   (the Gemini CLI), OpenCode, Cursor, Grok Build and Cline (each in its own ACP mode), any ACP agent
   program as a custom command, and chat-only models: Ollama, or any

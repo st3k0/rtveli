@@ -158,6 +158,25 @@ impl Core {
         if lines.is_empty() { "No tasks.".into() } else { lines.join("\n") }
     }
 
+    /// One task in full, for an agent: its title, status, who does it, where, and its notes.
+    pub(super) fn task_details(&self, id: TaskId) -> Result<String, String> {
+        let task = self.tasks.iter().find(|t| t.id == id).ok_or("No task has that number. Use list_tasks.")?;
+        let who = task.spec.assignee.and_then(|a| self.agent(a)).map_or("nobody yet".into(), |a| a.name().to_string());
+        let place = task
+            .spec
+            .channel
+            .and_then(|c| self.channel(c))
+            .map_or("its agent's own chat".into(), |c| format!("#{}", c.name()));
+        let mut out =
+            format!("#{} {}\nStatus: {}. Done by {who}, in {place}.", id.0, task.spec.title, task.status.label());
+        if let Some(source) = &task.spec.source {
+            out.push_str(&format!("\nFrom: {source}"));
+        }
+        let notes = task.spec.notes.trim();
+        out.push_str(&if notes.is_empty() { "\nNo notes.".to_string() } else { format!("\nNotes:\n{notes}") });
+        Ok(out)
+    }
+
     pub(super) fn update_task_by_agent(
         &mut self,
         key: super::SessionKey,

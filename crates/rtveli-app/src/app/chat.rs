@@ -87,6 +87,17 @@ impl App {
         self.menu = None;
     }
 
+    /// Answer an agent's question: an option pressed, or what was typed for it.
+    pub fn answer_question(&mut self, channel: ChannelId, message: MessageId, answer: Option<String>) {
+        let answer =
+            answer.unwrap_or_else(|| self.answers.get(&message).map(|t| t.text.trim().to_string()).unwrap_or_default());
+        if answer.is_empty() {
+            return;
+        }
+        self.answers.remove(&message);
+        self.post(Command::AnswerQuestion { channel, message, answer }, Followup::Chat);
+    }
+
     /// Start an agent that stopped mid-work again, with what it was doing.
     pub fn restart_agent(&mut self, agent: AgentId, channel: ChannelId) {
         self.post(Command::RestartAgent { agent, channel }, Followup::Chat);

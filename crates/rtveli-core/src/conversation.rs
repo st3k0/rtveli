@@ -209,6 +209,21 @@ impl Conversation {
         Ok(self.messages.len() - 1)
     }
 
+    /// Answer the question in entry `message`, if it's one still waiting: who asked, and what.
+    pub(crate) fn answer_question(
+        &mut self,
+        message: MessageId,
+        answer: rtveli_model::Answer,
+    ) -> Option<(AgentId, String)> {
+        let i = self.messages.iter().position(|m| m.id == message)?;
+        let asker = self.messages[i].author.agent()?;
+        let MessageBody::Question { text, answer: slot @ None, .. } = &mut self.messages[i].body else { return None };
+        *slot = Some(answer);
+        let question = text.clone();
+        self.touch(i);
+        Some((asker, question))
+    }
+
     /// Mark the agent's last entry after `after` with what its turn spent; that entry, if it
     /// said or did anything.
     pub(crate) fn mark_spent(
