@@ -226,6 +226,8 @@ pub enum CoreError {
     BadHook,
     #[error("No webhook has that address.")]
     NoSuchHook,
+    #[error("Only a server has people to invite. Connect to one in Settings.")]
+    NotOnAServer,
     #[error(transparent)]
     Store(#[from] StoreError),
     #[error("Could not read the agent's command: {0}")]

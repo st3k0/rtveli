@@ -73,7 +73,14 @@ pub fn view(app: &App, k: &Kit) -> El {
         }
     }
     col().key("changes-pane").w_full().grow(1.0).min_h(0.0).child(header).child(separator(k)).child(
-        row().w_full().justify_center().child(body).scroll(ScrollSpec { stick_bottom: false }).grow(1.0).min_h(0.0),
+        row()
+            .w_full()
+            .justify_center()
+            .items_start()
+            .child(body)
+            .scroll(ScrollSpec { stick_bottom: false })
+            .grow(1.0)
+            .min_h(0.0),
     )
 }
 

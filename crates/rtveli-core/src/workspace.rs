@@ -145,6 +145,23 @@ pub trait Workspace {
     /// asks it, and waits.
     fn changes(&mut self, agent: AgentId) -> Result<Vec<rtveli_model::FileEdit>, CoreError>;
 
+    /// The people on a server, owners first as it lists them. This computer has nobody else.
+    /// On a server this asks it, and waits.
+    fn team(&mut self) -> Result<Vec<Person>, CoreError> {
+        Ok(Vec::new())
+    }
+
+    /// Invite someone to a server (owners only): them, and the link that signs them in, which
+    /// is never shown again. On a server this asks it, and waits.
+    fn invite_member(&mut self, _name: &str) -> Result<(Person, String), CoreError> {
+        Err(CoreError::NotOnAServer)
+    }
+
+    /// Take someone off a server (owners only): their link stops working.
+    fn remove_member(&mut self, _person: rtveli_model::PersonId) -> Result<(), CoreError> {
+        Err(CoreError::NotOnAServer)
+    }
+
     /// The workflow's run that is under way or waiting for approval, if any.
     fn active_run(&self, workflow: WorkflowId) -> Option<&Run>;
     /// The workflow's latest run, active or over.

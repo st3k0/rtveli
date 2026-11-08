@@ -16,7 +16,7 @@ mod watch;
 
 use rtveli_core::model::{
     Agent, AgentId, Author, Channel, ChannelId, Message, MessageBody, MessageId, ModelOption, PermissionRequest,
-    Person, ProviderKind, Run, Timestamp, Workflow, WorkflowId,
+    Person, PersonId, ProviderKind, Run, Timestamp, Workflow, WorkflowId,
 };
 use rtveli_core::{
     ChannelMessages, ChannelState, Command, CoreError, Outcome, Place, Posted, Preview, Seen, SessionState, Snapshot,
@@ -280,6 +280,31 @@ impl Workspace for Remote {
 
     fn search(&mut self, query: &str) -> Result<Vec<rtveli_core::model::SearchHit>, CoreError> {
         self.http.get_with("/api/search", "q", query).map_err(|e| CoreError::Remote(e.to_string()))
+    }
+
+    fn team(&mut self) -> Result<Vec<Person>, CoreError> {
+        self.http.get("/api/people").map_err(|e| CoreError::Remote(e.to_string()))
+    }
+
+    fn invite_member(&mut self, name: &str) -> Result<(Person, String), CoreError> {
+        #[derive(serde::Deserialize)]
+        struct Invited {
+            person: Person,
+            token: String,
+        }
+        let invited: Invited = self
+            .http
+            .post_json("/api/people", &serde_json::json!({ "name": name }))
+            .map_err(|e| CoreError::Remote(e.to_string()))?;
+        let link = Link { server: self.link.server.clone(), token: invited.token };
+        Ok((invited.person, link.to_string()))
+    }
+
+    fn remove_member(&mut self, person: PersonId) -> Result<(), CoreError> {
+        self.http
+            .delete::<serde::de::IgnoredAny>(&format!("/api/people/{}", person.0))
+            .map(|_| ())
+            .map_err(|e| CoreError::Remote(e.to_string()))
     }
 
     fn unread(&self, channel: ChannelId) -> usize {

@@ -136,11 +136,13 @@ fn conversation(app: &App, channel: &Channel, k: &Kit) -> El {
         list = list.child(message::view(app, channel, block, said, k));
     }
     list = list.child(working(app, channel, k));
-    // Past what the window holds the list scrolls, following new text as it streams in.
+    // Past what the window holds the list scrolls, following new text as it streams in. The list
+    // keeps its own height (not stretched to the window's), so the scroller knows how far it goes.
     row()
         .key("conversation")
         .w_full()
         .justify_center()
+        .items_start()
         .px(20.0)
         .child(list)
         .scroll(ScrollSpec { stick_bottom: true })

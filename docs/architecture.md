@@ -187,8 +187,9 @@ client of it like the window.
   their status, channels with each member's session and the pending questions, workflows with their
   runs, people, who you are, and each channel's latest entry as one line), `GET /api/channels/{id}` a
   channel's latest 300 messages, or with `?epoch=…&since=…` only those added or changed since,
-  `POST /api/command` takes a serialized `Command`, the same enum the window uses, `/api/people` is
-  the owner's, and `GET /api/events` is a WebSocket that sends the version and pings every 25
+  `POST /api/command` takes a serialized `Command`, the same enum the window uses, `/api/people`
+  lists everyone (inviting and removing are the owner's; the desktop app reaches them through
+  `Workspace::team`, `invite_member` and `remove_member`, which this computer's `Core` doesn't offer), and `GET /api/events` is a WebSocket that sends the version and pings every 25
   seconds so proxies keep it open. Clients refetch what they show when the version moves, so there is
   no event protocol to keep in step with the core. `Snapshot` lives in `rtveli-core`
   (`workspace.rs`), next to the trait it feeds.
