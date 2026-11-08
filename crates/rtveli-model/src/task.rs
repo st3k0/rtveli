@@ -14,6 +14,10 @@ pub struct Task {
     /// The message that started it, once started: its turn ending moves the task on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<MessageId>,
+    /// The message whose turn put it up, when an agent did: the chat shows it there, as that
+    /// message's plan.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked_in: Option<MessageId>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

@@ -38,6 +38,16 @@ impl Core {
         Ok(id)
     }
 
+    /// Put a task up as an agent's turn answering `asked_in` would: for previews.
+    pub fn plan_task(&mut self, spec: &TaskSpec, asked_in: MessageId) -> Result<TaskId, CoreError> {
+        let id = self.create_task(spec)?;
+        if let Some(task) = self.tasks.iter_mut().find(|t| t.id == id) {
+            task.asked_in = Some(asked_in);
+            self.store.save_task(task)?;
+        }
+        Ok(id)
+    }
+
     pub(super) fn update_task(&mut self, id: TaskId, spec: &TaskSpec) -> Result<(), CoreError> {
         let spec = self.checked(spec)?;
         let task = self.task_mut(id)?;
@@ -135,6 +145,15 @@ impl Core {
         let spec =
             TaskSpec { title: title.into(), notes: notes.into(), assignee, channel: Some(key.channel), source: None };
         let id = self.create_task(&spec).map_err(|e| e.to_string())?;
+        // The message the agent's turn answers: the chat shows the task there, as that message's plan.
+        if let Some(asked_in) = self.live.get(&key).and_then(|l| l.origin)
+            && let Some(task) = self.tasks.iter_mut().find(|t| t.id == id)
+        {
+            task.asked_in = Some(asked_in);
+            if let Err(e) = self.store.save_task(task) {
+                tracing::warn!("could not note where a task was asked: {e}");
+            }
+        }
         let by = self.agent_name(key.agent);
         self.note(
             key.channel,

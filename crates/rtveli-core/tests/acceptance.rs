@@ -127,7 +127,12 @@ fn m2_ada_hands_the_review_to_linus_who_finishes_it_alone() {
     core.enable_team_tools(rtveli_mcp(), vec![]).unwrap();
     let ada = agent(&mut core, "Ada", ADA, &repo);
     let linus = agent(&mut core, "Linus", LINUS, &repo);
-    let spec = ChannelSpec { name: "launch".into(), topic: "Fix the calc tests".into(), members: vec![ada, linus] };
+    let spec = ChannelSpec {
+        name: "launch".into(),
+        topic: "Fix the calc tests".into(),
+        members: vec![ada, linus],
+        lead: None,
+    };
     let Ok(Outcome::ChannelCreated(launch)) = core.execute(Command::CreateChannel { spec }) else { panic!("channel") };
 
     let text = "@Ada the test in test_calc.py fails. Fix it. Once the tests pass, hand the review to Linus.";
@@ -237,7 +242,7 @@ fn m4_the_weekly_report_runs_on_schedule_and_waits_for_approval() {
         let mut core = Core::open(&db, Arc::new(|| {})).unwrap();
         core.set_time_zone(rtveli_core::TimeZone::UTC);
         let ada = agent(&mut core, "Ada", "You keep the team informed. Be brief.", &repo);
-        let spec = ChannelSpec { name: "team".into(), topic: "The shop".into(), members: vec![ada] };
+        let spec = ChannelSpec { name: "team".into(), topic: "The shop".into(), members: vec![ada], lead: None };
         let Ok(Outcome::ChannelCreated(team)) = core.execute(Command::CreateChannel { spec }) else {
             panic!("channel")
         };

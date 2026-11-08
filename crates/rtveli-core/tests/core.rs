@@ -43,7 +43,7 @@ fn create(core: &mut Core, spec: AgentSpec) -> AgentId {
 }
 
 fn group(core: &mut Core, name: &str, members: &[AgentId]) -> ChannelId {
-    let spec = ChannelSpec { name: name.into(), topic: "Ship v2".into(), members: members.to_vec() };
+    let spec = ChannelSpec { name: name.into(), topic: "Ship v2".into(), members: members.to_vec(), lead: None };
     match core.execute(Command::CreateChannel { spec }) {
         Ok(Outcome::ChannelCreated(id)) => id,
         other => panic!("channel: {other:?}"),
@@ -1305,4 +1305,50 @@ fn an_agents_own_mcp_servers_reach_its_sessions() {
         let error = core.execute(Command::UpdateAgent { agent: ada, spec }).unwrap_err().to_string();
         assert!(error.contains(why), "{error}");
     }
+}
+
+/// A channel's lead gets the messages that mention nobody, is told it leads, and the tasks it
+/// puts up are that message's plan. Without a lead such messages go to nobody; a lead must be a
+/// member.
+#[test]
+fn a_channel_lead_takes_unmentioned_messages_and_plans_them() {
+    use rtveli_core::model::ChannelSpec;
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = with_team_tools();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let linus = create(&mut core, spec("Linus", dir.path(), ""));
+    let launch = group(&mut core, "launch", &[ada, linus]);
+    assert_eq!(send(&mut core, launch, "anyone?"), [], "nobody leads yet");
+
+    let mut channel = core.channel(launch).unwrap().spec.clone();
+    channel.lead = Some(ada);
+    core.execute(Command::UpdateChannel { channel: launch, spec: channel.clone() }).unwrap();
+    let plan = r#"ship the login fix
+mcp create_task {"title": "Fix the expiry check", "assignee": "Ada"}
+mcp create_task {"title": "Review the fix", "assignee": "Linus"}"#;
+    assert_eq!(send(&mut core, launch, plan), [ada], "the lead takes it");
+    settle(&mut core);
+    let asked = core.messages(launch).iter().rev().find(|m| m.body.text() == Some(plan)).map(|m| m.id).unwrap();
+    let planned: Vec<(&str, Option<AgentId>)> = core
+        .tasks()
+        .iter()
+        .filter(|t| t.asked_in == Some(asked))
+        .map(|t| (t.spec.title.as_str(), t.spec.assignee))
+        .collect();
+    assert_eq!(planned, [("Fix the expiry check", Some(ada)), ("Review the fix", Some(linus))]);
+    let heard = replies(&core, launch, ada).join("\n");
+    assert!(
+        heard.contains("You lead this channel") && heard.contains("mentioning nobody, so it's yours to lead"),
+        "{heard}"
+    );
+
+    // Mentioning someone still goes to them.
+    assert_eq!(send(&mut core, launch, "@Linus look at this"), [linus]);
+    settle(&mut core);
+
+    // A lead must be in the channel.
+    let stranger = create(&mut core, spec("Grace", dir.path(), ""));
+    let bad = ChannelSpec { lead: Some(stranger), ..channel };
+    let error = core.execute(Command::UpdateChannel { channel: launch, spec: bad }).unwrap_err();
+    assert!(error.to_string().contains("one of the channel's agents"), "{error}");
 }

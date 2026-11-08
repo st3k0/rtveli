@@ -197,8 +197,17 @@ fn member(app: &App, agent: AgentId, channel: &Channel, k: &Kit) -> El {
     let Some(a) = app.core.agent(agent) else { return col() };
     let status = app.core.status(agent, channel.id);
     let face = avatar::agent_with_status(app, agent, status, 24.0, k.c.surface_base, k);
-    link_row(format!("member-{}", agent.0), face, a.name(), move |s: &mut App| s.open_agent(agent), k)
-        .child(text(status_label(status)).font(k.ty.small).color(k.c.text_faint))
+    let mut line = link_row(format!("member-{}", agent.0), face, a.name(), move |s: &mut App| s.open_agent(agent), k);
+    if channel.spec.lead == Some(agent) {
+        line = line.child(
+            text("Lead")
+                .key(format!("lead-badge-{}", agent.0))
+                .font(k.ty.small_medium)
+                .color(k.c.info.fg)
+                .help("Messages that mention nobody go to it."),
+        );
+    }
+    line.child(text(status_label(status)).font(k.ty.small).color(k.c.text_faint))
 }
 
 fn task_list(app: &App, tasks: &[&Task], k: &Kit) -> El {

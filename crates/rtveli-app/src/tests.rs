@@ -1081,7 +1081,7 @@ fn a_handoff_shows_up_in_the_channel() {
     let mut app = App::new(core);
     let ada = add_agent(&mut app, "Ada", fake(), dir.path());
     let linus = add_agent(&mut app, "Linus", fake(), dir.path());
-    let spec = ChannelSpec { name: "launch".into(), topic: String::new(), members: vec![ada, linus] };
+    let spec = ChannelSpec { name: "launch".into(), topic: String::new(), members: vec![ada, linus], lead: None };
     let Ok(Outcome::ChannelCreated(launch)) = app.core.execute(Command::CreateChannel { spec }) else {
         panic!("channel")
     };
@@ -1816,4 +1816,51 @@ fn an_agent_gets_mcp_servers_of_its_own_from_its_page() {
     press(&mut rt, "agent-save");
     let kept: Vec<String> = rt.state.core.agent(ada).unwrap().spec.mcp_servers.iter().map(|s| s.name.clone()).collect();
     assert_eq!(kept, ["docs"]);
+}
+
+/// Choosing a channel's lead, and the lead's plan under the message it answered: its tasks,
+/// moving as they do, each opening when pressed.
+#[test]
+fn a_channel_lead_is_chosen_and_its_plan_shows_under_the_message() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    core.enable_team_tools(rtveli_mcp(), vec![]).unwrap();
+    let mut app = App::new(core);
+    let agent = |app: &mut App, name: &str| {
+        let spec =
+            AgentSpec { name: name.into(), provider: fake(), folder: dir.path().join(name), ..AgentSpec::default() };
+        let Ok(Outcome::AgentCreated(id)) = app.core.execute(Command::CreateAgent { spec }) else { panic!("no agent") };
+        id
+    };
+    let ada = agent(&mut app, "Ada");
+    let linus = agent(&mut app, "Linus");
+    let spec = ChannelSpec { name: "launch".into(), topic: String::new(), members: vec![ada, linus], lead: None };
+    let Ok(Outcome::ChannelCreated(launch)) = app.core.execute(Command::CreateChannel { spec }) else { panic!() };
+    app.open_channel(launch);
+    let mut rt = runtime(app);
+
+    set(&mut rt, |app| app.edit_channel());
+    assert_on_screen(&rt, &["channel-lead", "lead-none"]);
+    press(&mut rt, &format!("lead-{}", ada.0));
+    press(&mut rt, "channel-save");
+    assert_eq!(rt.state.core.channel(launch).and_then(|c| c.spec.lead), Some(ada));
+    assert_on_screen(&rt, &[&format!("lead-badge-{}", ada.0)]);
+
+    set(&mut rt, |app| {
+        app.composer = TextEdit::new(
+            "ship the login fix\nmcp create_task {\"title\": \"Fix the expiry check\", \"assignee\": \"Ada\"}\nmcp create_task {\"title\": \"Review the fix\", \"assignee\": \"Linus\"}",
+        )
+    });
+    press(&mut rt, "send");
+    pump(&mut rt, Duration::from_secs(20), |app| !app.core.any_busy() && app.core.tasks().len() == 2);
+    let asked = rt.state.core.tasks()[0].asked_in.unwrap();
+    let review = rt.state.core.tasks()[1].id;
+    assert_on_screen(&rt, &[&format!("plan-{}", asked.0), &format!("plan-task-{}", review.0)]);
+
+    // The plan moves with the board.
+    set(&mut rt, |app| {
+        app.core.execute(Command::MoveTask { task: review, status: rtveli_core::model::TaskStatus::Done }).unwrap();
+    });
+    press(&mut rt, &format!("plan-task-{}", review.0));
+    assert_eq!(rt.state.task_form.editing, Some(review), "it opens");
 }

@@ -54,7 +54,7 @@ pub fn seed(core: &mut Core, program: &Path, folder: &Path) -> Result<(), CoreEr
     )?;
 
     let mut channel = |name: &str, topic: &str, members: Vec<AgentId>| -> Result<_, CoreError> {
-        let spec = ChannelSpec { name: name.into(), topic: topic.into(), members };
+        let spec = ChannelSpec { name: name.into(), topic: topic.into(), members, lead: None };
         match core.execute(Command::CreateChannel { spec })? {
             Outcome::ChannelCreated(id) => Ok(id),
             _ => unreachable!("creating a channel creates a channel"),

@@ -87,7 +87,8 @@ fn the_owner_manages_and_other_channels_load_when_shown() {
         remote.messages(docs).iter().any(|m| matches!(&m.body, MessageBody::User { text, .. } if text == "Docs day."))
     );
 
-    let spec = rtveli_core::model::ChannelSpec { name: "ops".into(), topic: "On call".into(), members: vec![] };
+    let spec =
+        rtveli_core::model::ChannelSpec { name: "ops".into(), topic: "On call".into(), members: vec![], lead: None };
     let Outcome::ChannelCreated(ops) = remote.execute(Command::CreateChannel { spec }).unwrap() else { panic!() };
     assert_eq!(remote.channel(ops).unwrap().spec.topic, "On call", "reads answer with the command's effect");
     assert!(remote.agents_folder().is_absolute());

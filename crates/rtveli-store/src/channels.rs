@@ -18,18 +18,27 @@ impl Store {
             members.entry(channel).or_default().push(AgentId(agent));
         }
         let mut stmt = self.conn.prepare_cached(
-            "SELECT id, kind, name, topic FROM channels
+            "SELECT id, kind, name, topic, lead_id FROM channels
              ORDER BY kind = 'direct', CASE WHEN kind = 'group' THEN name END, agent_id",
         )?;
         let rows = stmt.query_map([], |r| {
-            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?))
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, Option<i64>>(4)?,
+            ))
         })?;
         rows.map(|row| {
-            let (id, kind, name, topic) = row?;
+            let (id, kind, name, topic, lead) = row?;
+            let members = members.remove(&id).unwrap_or_default();
+            // A lead who left the channel no longer leads it.
+            let lead = lead.map(AgentId).filter(|l| members.contains(l));
             Ok(Channel {
                 id: ChannelId(id),
                 kind: if kind == "direct" { ChannelKind::Direct } else { ChannelKind::Group },
-                spec: ChannelSpec { name, topic, members: members.remove(&id).unwrap_or_default() },
+                spec: ChannelSpec { name, topic, members, lead },
             })
         })
         .collect()
@@ -53,9 +62,9 @@ impl Store {
         let now = Timestamp::now().0;
         let tx = self.conn.transaction()?;
         tx.prepare_cached(
-            "INSERT INTO channels (kind, name, topic, created_at, updated_at) VALUES ('group', ?1, ?2, ?3, ?3)",
+            "INSERT INTO channels (kind, name, topic, lead_id, created_at, updated_at) VALUES ('group', ?1, ?2, ?3, ?4, ?4)",
         )?
-        .execute(params![spec.name, spec.topic, now])
+        .execute(params![spec.name, spec.topic, spec.lead.map(|l| l.0), now])
         .map_err(|e| unique_or(e, || StoreError::ChannelNameTaken(spec.name.clone())))?;
         let id = ChannelId(tx.last_insert_rowid());
         set_members(&tx, id, &spec.members)?;
@@ -67,8 +76,8 @@ impl Store {
     pub fn update_channel(&mut self, id: ChannelId, spec: &ChannelSpec) -> Result<Channel> {
         self.ensure_group(id)?;
         let tx = self.conn.transaction()?;
-        tx.prepare_cached("UPDATE channels SET name = ?2, topic = ?3, updated_at = ?4 WHERE id = ?1")?
-            .execute(params![id.0, spec.name, spec.topic, Timestamp::now().0])
+        tx.prepare_cached("UPDATE channels SET name = ?2, topic = ?3, lead_id = ?4, updated_at = ?5 WHERE id = ?1")?
+            .execute(params![id.0, spec.name, spec.topic, spec.lead.map(|l| l.0), Timestamp::now().0])
             .map_err(|e| unique_or(e, || StoreError::ChannelNameTaken(spec.name.clone())))?;
         tx.prepare_cached("DELETE FROM channel_members WHERE channel_id = ?1")?.execute([id.0])?;
         set_members(&tx, id, &spec.members)?;

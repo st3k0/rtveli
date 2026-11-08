@@ -23,6 +23,7 @@ pub const SCENES: &[Scene] = &[
     ("focus", focus),
     ("steps", steps),
     ("files", files),
+    ("plan", plan),
     ("settings", settings),
     ("usage", usage),
     ("people", people),
@@ -207,7 +208,8 @@ pub fn permission(app: &mut App) {
 /// In #launch, Ada fixes the bug and hands the review to Linus, who is on it.
 pub fn team(app: &mut App) {
     let (ada, linus) = team_of_two(app);
-    let spec = ChannelSpec { name: "launch".into(), topic: "Ship v2 by Friday".into(), members: vec![ada, linus] };
+    let spec =
+        ChannelSpec { name: "launch".into(), topic: "Ship v2 by Friday".into(), members: vec![ada, linus], lead: None };
     let Ok(Outcome::ChannelCreated(launch)) = app.core.execute(Command::CreateChannel { spec }) else {
         panic!("preview channel")
     };
@@ -298,6 +300,50 @@ pub fn light(app: &mut App) {
     app.prefs.text_size = crate::app::TextSize::Large;
 }
 
+/// #launch is led by Ada: a message that mentions nobody goes to her, and her plan shows under
+/// it, one task done and one under way.
+pub fn plan(app: &mut App) {
+    use rtveli_core::model::{TaskSpec, TaskStatus};
+    let (ada, linus) = team_of_two(app);
+    let spec = ChannelSpec {
+        name: "launch".into(),
+        topic: "Ship v2 by Friday".into(),
+        members: vec![ada, linus],
+        lead: Some(ada),
+    };
+    let Ok(Outcome::ChannelCreated(launch)) = app.core.execute(Command::CreateChannel { spec }) else {
+        panic!("preview channel")
+    };
+    app.open_channel(launch);
+    // A preview session first, so the message doesn't start a real one.
+    event(app, ada, launch, SessionEvent::Ready { session_id: "preview".into(), resumed: false });
+    say(app, launch, "Ship the sign-in fix today, reviewed.");
+    let Some(asked) = app.core.messages(launch).iter().rev().find(|m| m.body.text().is_some()).map(|m| m.id) else {
+        return;
+    };
+    let reply = "Two parts: I'll fix the expiry check, and Linus reviews it before it ships.";
+    event(app, ada, launch, SessionEvent::MessageChunk(reply.into()));
+    event(app, ada, launch, SessionEvent::TurnEnded { stop_reason: "end_turn".into() });
+    let tasks = [
+        ("Fix the session expiry check", "Tokens expire a second early: `>` should be `>=`.", ada, TaskStatus::Done),
+        ("Review the expiry fix", "Check the boundary and run cargo test sign_in.", linus, TaskStatus::Doing),
+    ];
+    for (title, notes, who, status) in tasks {
+        let spec = TaskSpec {
+            title: title.into(),
+            notes: notes.into(),
+            assignee: Some(who),
+            channel: Some(launch),
+            source: None,
+        };
+        let Some(core) = app.core.local() else { return };
+        let id = core.plan_task(&spec, asked).unwrap_or_else(|e| panic!("preview task: {e}"));
+        if let Err(e) = app.core.execute(Command::MoveTask { task: id, status }) {
+            panic!("preview task: {e}");
+        }
+    }
+}
+
 /// Settings, with the team's providers.
 pub fn settings(app: &mut App) {
     team(app);
@@ -384,7 +430,8 @@ pub fn approval(app: &mut App) {
 
 fn launch_with_report(app: &mut App) -> (ChannelId, AgentId) {
     let (ada, linus) = team_of_two(app);
-    let spec = ChannelSpec { name: "launch".into(), topic: "Ship v2 by Friday".into(), members: vec![ada, linus] };
+    let spec =
+        ChannelSpec { name: "launch".into(), topic: "Ship v2 by Friday".into(), members: vec![ada, linus], lead: None };
     let Ok(Outcome::ChannelCreated(launch)) = app.core.execute(Command::CreateChannel { spec }) else {
         panic!("preview channel")
     };

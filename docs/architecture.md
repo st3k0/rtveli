@@ -60,8 +60,14 @@ Everything is a channel. Every agent has a **direct channel** with the user, cre
 it (an M1 database's conversations moved into these). **Group channels** have members.
 
 Each agent has **one session per channel** it works in, so each channel is its own context. A message in a
-direct channel goes to its agent. In a group channel it goes to the agents it mentions (`@Ada`, `@all`),
-or to the only member if there is one. Mentioning an agent who isn't a member posts a notice instead.
+direct channel goes to its agent. In a group channel it goes to the agents it mentions (`@Ada`, `@all`);
+mentioning nobody, to the channel's **lead** (`ChannelSpec.lead`, one of its members), else to the only
+member if there is one, else to nobody. Mentioning an agent who isn't a member posts a notice instead.
+
+A lead's prompt says it leads: do small things itself, split bigger ones with `create_task` (an
+assignee each) and hand them on. A task an agent puts up remembers the message its turn answered
+(`Task.asked_in`), and both clients draw those tasks under that message as its **plan**, from the
+board's data, so the plan moves as the tasks do. A lead who leaves the channel stops leading.
 
 Each (agent, channel) has a **queue**. A message or handoff for a busy agent waits, and the next one
 starts when the turn ends. Stop clears the channel's turns and queues. Stop all does that everywhere.

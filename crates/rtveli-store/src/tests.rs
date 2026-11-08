@@ -22,7 +22,7 @@ fn spec(name: &str) -> AgentSpec {
 }
 
 fn group(name: &str, members: &[AgentId]) -> ChannelSpec {
-    ChannelSpec { name: name.into(), topic: "Ship it".into(), members: members.to_vec() }
+    ChannelSpec { name: name.into(), topic: "Ship it".into(), members: members.to_vec(), lead: None }
 }
 
 fn ada_ref(id: AgentId) -> Author {

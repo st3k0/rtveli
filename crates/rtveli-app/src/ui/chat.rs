@@ -137,6 +137,9 @@ fn conversation(app: &App, channel: &Channel, k: &Kit) -> El {
     let said = message::said(app, channel, &blocks);
     for (block, said) in blocks.iter().zip(said) {
         list = list.child(message::view(app, channel, block, said, k));
+        if let Some(plan) = super::plan::view(app, &message::ids(block), k) {
+            list = list.child(plan);
+        }
     }
     list = list.child(working(app, channel, k));
     // Past what the window holds the list scrolls, following new text as it streams in. The list
@@ -334,10 +337,22 @@ fn empty_state(app: &App, channel: &Channel, k: &Kit) -> El {
         }
         ChannelKind::Group => {
             let names: Vec<String> = members.iter().map(|a| format!("@{}", a.name())).collect();
-            (
-                format!("# {}", channel.name()),
-                format!("Mention an agent to ask them: {}. They can hand work to each other here.", names.join(", ")),
-            )
+            let lead = channel.spec.lead.and_then(|l| app.core.agent(l));
+            let hint = match lead {
+                Some(lead) => format!(
+                    "Write here and {} takes it: it leads, and splits bigger work into tasks for the others. Or \
+                     mention someone: {}.",
+                    lead.name(),
+                    names.join(", ")
+                ),
+                None => {
+                    format!(
+                        "Mention an agent to ask them: {}. They can hand work to each other here.",
+                        names.join(", ")
+                    )
+                }
+            };
+            (format!("# {}", channel.name()), hint)
         }
     };
     let mut cards = row().gap(10.0).flex_wrap().justify_center();
@@ -433,6 +448,10 @@ fn route_hint(app: &App, channel: &Channel) -> String {
         },
         ChannelKind::Group => match channel.spec.members.as_slice() {
             [] => "Nobody's here to answer yet.".into(),
+            _ if channel.spec.lead.is_some() => match channel.spec.lead.and_then(|l| app.core.agent(l)) {
+                Some(lead) => format!("Goes to {}, who leads. Type @ to reach someone else.", lead.name()),
+                None => String::new(),
+            },
             [only] => match app.core.agent(*only) {
                 Some(agent) => format!("Goes to {}. Type @ to reach someone else.", agent.name()),
                 None => String::new(),
