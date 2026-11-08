@@ -54,7 +54,9 @@ cargo run -p rtveli-app
   permission rules; for a channel, its members, tasks and workflows. Drag a pane's edge to resize
   it. In a narrow window the details float over the chat.
 - **The chat answers back.** Point at a message for Copy, Quote, Reply, Ask again (an agent's
-  latest answer) and Edit (your latest message), or right-click it. A reply shows what it answers
+  latest answer) and Edit (what you wrote), or right-click it. An edit changes the message in place,
+  marked edited: work it asked for that hasn't started takes the new words, and agents that already
+  had it are told at their next turn. A reply shows what it answers
   above it (press that to go back there); in a channel, a reply that names no one goes to the agent
   it answers, who hears the quote first. Each step an agent took opens to the
   command it ran and what it printed; a failed one opens by itself. Links open, `@Name` opens that

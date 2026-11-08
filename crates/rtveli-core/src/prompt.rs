@@ -238,8 +238,9 @@ pub(crate) fn history_line(message: &Message, reader: &Agent) -> Option<String> 
         Author::System => "Rtveli".to_string(),
     };
     let line = match &message.body {
-        MessageBody::User { text, attachments, reply_to } => {
+        MessageBody::User { text, attachments, reply_to, edited } => {
             let re = reply_to.as_ref().map(|r| format!(" (replying to {})", r.author)).unwrap_or_default();
+            let re = if edited.is_some() { format!("{re} (edited)") } else { re };
             let files: Vec<String> = attachments.iter().map(|a| a.path.display().to_string()).collect();
             let files = if files.is_empty() { String::new() } else { format!(" [attached: {}]", files.join(", ")) };
             format!("{who}{re}: {}{files}", clip(text))

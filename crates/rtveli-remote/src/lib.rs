@@ -491,6 +491,7 @@ impl Workspace for Remote {
                     reply_to: reply_to
                         .and_then(|id| self.held.iter().find(|m| m.id == id))
                         .map(rtveli_core::model::Reply::to),
+                    edited: None,
                 },
                 spent: None,
             };

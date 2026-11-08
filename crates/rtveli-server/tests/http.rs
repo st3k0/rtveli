@@ -592,3 +592,28 @@ fn a_token_over_its_limit_gets_429_and_others_carry_on() {
     assert_eq!(codes, [200, 200, 200, 200, 200, 429, 429, 429]);
     assert_eq!(server.get(&server.owner, "/api/state").0, 200, "the owner's token has its own");
 }
+
+/// Members change what they wrote, not what others did.
+#[test]
+fn people_edit_their_own_messages_only() {
+    let server = server();
+    let (_, state) = server.get(&server.owner, "/api/state");
+    let docs = ids(&state, "channels", "docs");
+    let sent = |token: &str, text: &str| {
+        server.command(token, json!({ "command": "send", "channel": docs, "text": text }));
+        let (_, view) = server.get(token, &format!("/api/channels/{docs}"));
+        view["messages"].as_array().unwrap().iter().rev().find(|m| m["body"]["text"] == text).unwrap()["id"]
+            .as_i64()
+            .unwrap()
+    };
+    let owners = sent(&server.owner, "the owner's note");
+    let ninos = sent(&server.nino, "Nino's note");
+    let change = |message: i64, text: &str| json!({ "command": "edit_message", "channel": docs, "message": message, "text": text });
+    let (status, answer) = server.command(&server.nino, change(owners, "not mine"));
+    assert_eq!((status, answer["error"].as_str()), (400, Some("You can only change what you wrote.")));
+    assert_eq!(server.command(&server.nino, change(ninos, "Nino's note, fixed")).0, 200);
+    let (_, view) = server.get(&server.owner, &format!("/api/channels/{docs}"));
+    let message = view["messages"].as_array().unwrap().iter().find(|m| m["id"] == ninos).unwrap();
+    assert_eq!(message["body"]["text"], "Nino's note, fixed");
+    assert!(message["body"]["edited"].is_i64());
+}

@@ -27,7 +27,7 @@ pub struct Said {
     /// Your message that this turn answered, to ask again: only on an agent's latest turn,
     /// while it isn't working.
     pub retry: Option<String>,
-    /// Your latest message here, to change and send again.
+    /// Your message's words, to change in place.
     pub edit: Option<String>,
     /// The message a reply answers: the one with these words.
     pub reply: Option<MessageId>,
@@ -153,10 +153,35 @@ impl App {
         self.composer = focused(&draft);
     }
 
-    /// Put your message back in the composer, to change and send again.
-    pub fn edit_again(&mut self, text: &str) {
+    /// Change your message `message` in place: its bubble becomes a field with its words.
+    pub fn begin_edit(&mut self, message: MessageId, text: &str) {
         self.menu = None;
-        self.composer = focused(text);
+        self.editing = Some((message, focused(text)));
+        self.composer.focused = false;
+    }
+
+    pub fn cancel_edit(&mut self) {
+        self.editing = None;
+        self.composer.focused = true;
+    }
+
+    /// Save the change. Agents that already had the message hear of it at their next turn.
+    pub fn save_edit(&mut self) {
+        let (Some(channel), Some((message, field))) = (self.selected, &self.editing) else { return };
+        let command = Command::EditMessage { channel, message: *message, text: field.text.clone() };
+        match self.core.execute(command) {
+            Ok(_) => self.cancel_edit(),
+            Err(e) => self.error = Some(e.to_string()),
+        }
+    }
+
+    /// The field's own keys: Escape lets go of the change.
+    pub fn edit_key(&mut self, key: &KeyEvent) -> bool {
+        if key.key == Key::Escape {
+            self.cancel_edit();
+            return true;
+        }
+        false
     }
 
     pub fn open_menu(&mut self, said: Said, at: PointerPress) {

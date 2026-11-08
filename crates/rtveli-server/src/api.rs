@@ -135,6 +135,7 @@ fn members_may(command: &Command) -> bool {
     matches!(
         command,
         Command::Send { .. }
+            | Command::EditMessage { .. }
             | Command::AnswerPermission { .. }
             | Command::AnswerApproval { .. }
             | Command::Cancel { .. }

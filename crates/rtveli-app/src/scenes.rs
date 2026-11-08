@@ -17,6 +17,7 @@ pub const SCENES: &[Scene] = &[
     ("welcome", welcome),
     ("chat", chat),
     ("reply", reply),
+    ("edit", edit),
     ("permission", permission),
     ("team", team),
     ("agent-editor", agent_editor),
@@ -137,6 +138,22 @@ pub fn reply(app: &mut App) {
     }
     app.reply_to(fix);
     app.composer = rune::TextEdit::new("And the other tests?");
+}
+
+/// Ada's chat with your first message being changed in place.
+pub fn edit(app: &mut App) {
+    chat(app);
+    let Some(channel) = app.selected else { return };
+    let mine = app
+        .core
+        .messages(channel)
+        .iter()
+        .find(|m| m.author.is_person())
+        .map(|m| (m.id, m.body.text().unwrap_or_default().to_string()));
+    if let Some((id, text)) = mine {
+        app.begin_edit(id, &text);
+        app.editing = Some((id, rune::TextEdit::new("The sign-in and sign-out tests fail. Can you fix both?")));
+    }
 }
 
 /// Ada has fixed a bug in her direct channel: a tool call with its diff, and a Markdown reply.

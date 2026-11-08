@@ -6,6 +6,7 @@ mod attachments;
 mod branches;
 mod budgets;
 mod checks;
+mod edits;
 mod files;
 mod hooks;
 mod memory;
@@ -387,6 +388,7 @@ impl Core {
             Command::UpdateChannel { channel, spec } => self.update_channel(channel, &spec).map(done),
             Command::DeleteChannel { channel } => self.delete_channel(channel).map(done),
             Command::Send { channel, text, attachments, reply_to } => self.send(channel, &text, &attachments, reply_to),
+            Command::EditMessage { channel, message, text } => self.edit_message(channel, message, &text).map(done),
             Command::AnswerPermission { channel, agent, option_id } => {
                 self.answer(SessionKey { agent, channel }, option_id).map(done)
             }
