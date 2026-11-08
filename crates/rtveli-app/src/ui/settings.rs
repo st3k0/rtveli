@@ -10,8 +10,15 @@ use super::{avatar, form, logos, rules, sidebar, tidy_path, tone};
 use crate::app::{App, hint, short_label};
 
 pub fn view(app: &App, k: &Kit) -> El {
-    let fields =
-        vec![workspace(app, k), providers(app, k), permission_rules(app, k), notifications(app, k), about(app, k)];
+    let fields = vec![
+        workspace(app, k),
+        providers(app, k),
+        section("Skills", card(k).child(super::skills::view(app, k)), k),
+        section("Team memory", card(k).child(super::memory::view(app, None, k)), k),
+        permission_rules(app, k),
+        notifications(app, k),
+        about(app, k),
+    ];
     form::page("settings", "Settings", fields, k)
 }
 
@@ -122,7 +129,15 @@ fn providers(app: &App, k: &Kit) -> El {
                             .child(text(short_label(kind)).font(k.ty.ui_medium).color(k.c.text_base))
                             .child(text(used).font(k.ty.small).color(k.c.text_faint).truncate().shrink()),
                     )
-                    .child(text(hint(kind)).font(k.ty.small).color(k.c.text_muted).wrap().w_full()),
+                    .child(text(hint(kind)).font(k.ty.small).color(k.c.text_muted).wrap().w_full())
+                    .children(super::plan_usage_text(app, kind).map(|usage| {
+                        text(format!("Plan used: {usage}"))
+                            .key(format!("provider-usage-{}", kind.id()))
+                            .font(k.ty.small_medium)
+                            .color(k.c.text_base)
+                            .wrap()
+                            .w_full()
+                    })),
             )
             .child(models_el);
         body = body.child(line);

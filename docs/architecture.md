@@ -276,6 +276,56 @@ repository never touch each other's files or the user's checkout.
   sender left uncommitted, adds to the task where its branch is and how to diff it, and records the
   branch on the `Handoff` message.
 
+## Picking sessions up again
+
+- **Saved.** When a session is ready the core saves the agent's session id for that channel and
+  provider kind (`sessions`), and after each prompt the last message it was shown.
+- **Resumed.** A new session for an agent in a channel, on the same kind of provider, asks to pick
+  the saved one up: ACP `session/resume` when the agent offers it (`sessionCapabilities.resume`),
+  Codex `thread/resume`. A refusal (or an agent without it) opens a new session, as before.
+- **The first prompt waits** for the answer (`Ready { resumed }`): picked up, the agent is told only
+  what was said since the saved place (`fresh: false`); not, it gets the instructions and the
+  replayed conversation.
+- **Forgotten** when the agent's instructions, folder or isolation change, since its sessions
+  knew the old ones; a different provider kind never matches.
+
+## Plan usage
+
+- **What providers say.** Codex answers `account/rateLimits/read` (asked as each session starts,
+  model probes included) and sends `account/rateLimits/updated`; Claude Code's adapter passes the
+  SDK's rate-limit events on in a usage update's `_meta["_claude/rateLimit"]`. `plan_usage.rs`
+  turns both into `UsageWindow`s (a label from the window's length or kind, the percent used, when
+  it resets) and the session emits `SessionEvent::PlanUsage`.
+- **Kept per provider.** The core merges windows by label (updates are sparse) per provider kind,
+  for the snapshot (`plan_usage`) and `Workspace::plan_usage`. Nothing is stored: it's as fresh as
+  the provider's last word since the core started.
+- **Shown** as a ring of the fullest window inside each provider's mark on the rail (desktop:
+  rune-kit's `ProgressCircle`; web: a masked conic gradient), and as text in Settings.
+
+## Skills
+
+- **What they are.** A `Skill` is a name (a slug: `fix-tests`), a line on what it's for and
+  instructions (up to 4,000 characters), kept in `skills`; the migration that made the table added
+  `review`, `fix-tests` and `explain`. `CreateSkill`, `UpdateSkill` and `DeleteSkill` are
+  owner-only on a server; the snapshot carries the skills.
+- **Using one.** A message starting with `/name` (`skill_call`) is kept as typed; the agents it goes
+  to are asked to use the skill, with its instructions and the rest of the message as what it's
+  for. A name that isn't a skill is just text.
+- **Clients suggest** skills while the caret is in a leading `/word`, as they do agents and files
+  after an `@`.
+
+## Memory
+
+- **Notes.** A `Memory` is one short fact (up to 500 characters, kept on one line), an agent's or
+  (`agent: None`) the team's; each keeps at most 100. The store keeps them (`memories`, deleted
+  with their agent); the snapshot carries them.
+- **Agents remember.** The `remember` team tool keeps a note for the calling agent, or with
+  `team: true` for everyone, and posts a notice in the channel saying what was kept.
+- **People curate.** `Remember` and `Forget` (owner-only on a server) add and remove notes, on the
+  agent's page and in Settings.
+- **Sessions start with them.** A fresh session's prompt lists what the agent remembers, then what
+  the team does. Notes don't change a session already running; its next one has them.
+
 ## Unread and notifications
 
 - **What's news.** `Message::is_news_for(reader)` says which messages make a channel unread: what an
@@ -364,6 +414,9 @@ One SQLite file, WAL mode, foreign keys on. Migrations are SQL strings applied i
 | `branches` | an isolated agent's branch: repository, name, base branch and commit, worktree (deleted with the agent) |
 | `permission_rules` | an agent (or NULL: every agent), a title pattern, allow or refuse (deleted with the agent) |
 | `attachments` | files attached to messages: name, size, and where Rtveli kept its copy |
+| `sessions` | each agent's session per channel: provider kind, session id, last message shown (deleted with either) |
+| `skills` | instructions used with a slash: a unique name, what it's for, the instructions |
+| `memories` | what agents remember: an agent's notes, or (NULL agent) the team's (deleted with the agent) |
 | `reads` | each reader's last-read message per channel; reader 0 is the person at this computer (deleted with the channel) |
 
 Messages keep their author's name, so what a deleted agent said in a group channel still reads well.

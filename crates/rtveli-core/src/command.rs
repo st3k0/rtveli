@@ -1,7 +1,8 @@
 use rtveli_agents::LaunchError;
 use rtveli_model::{
-    AgentId, AgentSpec, AttachmentId, ChannelError, ChannelId, ChannelSpec, MessageId, PersonError, Provider,
-    ProviderKind, RuleId, RunId, SpecError, WorkflowError, WorkflowId, WorkflowSpec,
+    AgentId, AgentSpec, AttachmentId, ChannelError, ChannelId, ChannelSpec, MemoryError, MemoryId, MessageId,
+    PersonError, Provider, ProviderKind, RuleId, RunId, SkillId, SkillSpec, SpecError, WorkflowError, WorkflowId,
+    WorkflowSpec,
 };
 use rtveli_store::StoreError;
 use serde::{Deserialize, Serialize};
@@ -59,6 +60,25 @@ pub enum Command {
     /// Push an isolated agent's branch and open a pull request for it with the GitHub CLI.
     OpenPullRequest {
         agent: AgentId,
+    },
+    /// A skill: instructions used by starting a message with `/name`.
+    CreateSkill {
+        spec: SkillSpec,
+    },
+    UpdateSkill {
+        skill: SkillId,
+        spec: SkillSpec,
+    },
+    DeleteSkill {
+        skill: SkillId,
+    },
+    /// Keep a note for an agent, or the whole team (`agent: None`), for its sessions from now on.
+    Remember {
+        agent: Option<AgentId>,
+        text: String,
+    },
+    Forget {
+        memory: MemoryId,
     },
     /// The one who asks has read the channel up to `message`. Never moves back.
     MarkRead {
@@ -155,6 +175,8 @@ pub enum CoreError {
     Workflow(#[from] WorkflowError),
     #[error(transparent)]
     Person(#[from] PersonError),
+    #[error(transparent)]
+    Memory(#[from] MemoryError),
     #[error(transparent)]
     Store(#[from] StoreError),
     #[error("Could not read the agent's command: {0}")]

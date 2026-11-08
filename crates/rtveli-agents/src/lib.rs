@@ -13,6 +13,7 @@ mod event;
 mod http;
 mod launch;
 mod limits;
+mod plan_usage;
 mod process;
 mod rpc;
 pub mod scripted;

@@ -65,7 +65,7 @@ pub fn chat(app: &mut App) {
     app.open_channel(channel);
     let folder = app.core.agent(ada).map(|a| a.spec.folder.clone()).unwrap_or_default();
 
-    event(app, ada, channel, SessionEvent::Ready { session_id: "preview".into() });
+    event(app, ada, channel, SessionEvent::Ready { session_id: "preview".into(), resumed: false });
     say(app, channel, "The sign-in test fails. Can you fix it?");
     event(app, ada, channel, tool("t1", "Run `cargo test sign_in`", "execute", ToolStatus::Failed, vec![]));
     event(
@@ -121,8 +121,16 @@ pub fn team(app: &mut App) {
     app.open_channel(launch);
     let folder = app.core.agent(ada).map(|a| a.spec.folder.clone()).unwrap_or_default();
 
-    event(app, ada, launch, SessionEvent::Ready { session_id: "preview".into() });
-    event(app, linus, launch, SessionEvent::Ready { session_id: "preview".into() });
+    event(app, ada, launch, SessionEvent::Ready { session_id: "preview".into(), resumed: false });
+    event(app, linus, launch, SessionEvent::Ready { session_id: "preview".into(), resumed: false });
+    // How much of each plan is used, as Claude Code and Codex report it.
+    let window = |label: &str, used_percent: f32| rtveli_core::model::UsageWindow {
+        label: label.into(),
+        used_percent,
+        resets_at: None,
+    };
+    event(app, ada, launch, SessionEvent::PlanUsage(vec![window("5-hour", 62.0)]));
+    event(app, linus, launch, SessionEvent::PlanUsage(vec![window("5-hour", 18.0), window("Weekly", 41.0)]));
     say(app, launch, "@Ada the sign-in test fails. Fix it, then get Linus to review.");
     event(
         app,
@@ -200,7 +208,7 @@ pub fn workflow(app: &mut App) {
 pub fn approval(app: &mut App) {
     let (launch, ada) = launch_with_report(app);
     let Some(workflow) = app.core.workflows().first().map(|w| w.id) else { return };
-    event(app, ada, launch, SessionEvent::Ready { session_id: "preview".into() });
+    event(app, ada, launch, SessionEvent::Ready { session_id: "preview".into(), resumed: false });
     if let Err(e) = app.core.execute(Command::RunWorkflow { workflow }) {
         panic!("preview run: {e}");
     }

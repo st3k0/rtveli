@@ -1,5 +1,6 @@
-//! Suggestions while writing: after an `@`, the channel's agents and the files in their folders.
-//! The arrows choose, Tab or Return puts it in, Escape closes the list.
+//! Suggestions while writing: after an `@`, the channel's agents and the files in their folders;
+//! a `/` at the start, the skills. The arrows choose, Tab or Return puts it in, Escape closes the
+//! list.
 
 use rtveli_core::model::{AgentId, ChannelId, ChannelKind, MENTION_ALL};
 use rune::{Key, KeyEvent};
@@ -25,6 +26,8 @@ pub enum Suggestion {
     /// Everyone in the channel.
     All,
     File(String),
+    /// A skill, with what it's for.
+    Skill(String, String),
 }
 
 impl Suggestion {
@@ -34,13 +37,31 @@ impl Suggestion {
             Suggestion::Agent(_, name) => name,
             Suggestion::All => MENTION_ALL,
             Suggestion::File(path) => path,
+            Suggestion::Skill(name, _) => name,
         }
+    }
+
+    /// The sign it goes after.
+    fn sign(&self) -> char {
+        if matches!(self, Suggestion::Skill(..)) { '/' } else { '@' }
     }
 }
 
 impl App {
-    /// The `@` the caret is in (its byte offset), and what's typed after it.
+    /// A skill being named: `/` at the start, the caret still in its first word.
+    fn skill_at(&self) -> Option<&str> {
+        let text = &self.composer.text;
+        let before = text.get(..self.composer.focus.min(text.len()))?;
+        let typed = before.strip_prefix('/')?;
+        (!typed.contains(char::is_whitespace)).then_some(typed)
+    }
+
+    /// The sign (`@`, or the `/` of a skill) the caret is after (its byte offset), and what's
+    /// typed after it.
     fn mention_at(&self) -> Option<(usize, &str)> {
+        if let Some(typed) = self.skill_at() {
+            return Some((0, typed));
+        }
         let text = &self.composer.text;
         let caret = self.composer.focus.min(text.len());
         let before = text.get(..caret)?;
@@ -59,6 +80,16 @@ impl App {
             return Vec::new();
         }
         let query = typed.to_lowercase();
+        if self.skill_at().is_some() {
+            return self
+                .core
+                .skills()
+                .iter()
+                .filter(|s| s.spec.name.starts_with(&query))
+                .take(SHOWN)
+                .map(|s| Suggestion::Skill(s.spec.name.clone(), s.spec.description.clone()))
+                .collect();
+        }
         let mut out = Vec::new();
         if channel.kind == ChannelKind::Group {
             for agent in channel.spec.members.iter().filter_map(|&a| self.core.agent(a)) {
@@ -87,6 +118,10 @@ impl App {
     pub fn suggest_key(&mut self, key: &KeyEvent) -> bool {
         if let Key::Text(typed) = &key.key {
             self.suggest.chosen = 0;
+            // A new sign opens the list again, even where it was closed before.
+            if typed.contains(['@', '/']) {
+                self.suggest.closed = None;
+            }
             if typed.contains('@') {
                 self.load_files();
             }
@@ -113,7 +148,7 @@ impl App {
         let end = at + 1 + typed.len();
         let text = &self.composer.text;
         let rest = text[end..].trim_start();
-        let new = format!("{}@{} {rest}", &text[..at], chosen.text());
+        let new = format!("{}{}{} {rest}", &text[..at], chosen.sign(), chosen.text());
         let caret = at + 1 + chosen.text().len() + 1;
         self.composer = focused(&new);
         self.composer.anchor = caret;

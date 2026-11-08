@@ -9,7 +9,7 @@ use rtveli_model::{
     Agent, AgentId, AgentRef, Author, Channel, ChannelId, ChannelKind, MENTION_ALL, Message, MessageBody, MessageId,
     PermissionKind, PermissionRequest, RunId, mentions,
 };
-use rtveli_store::StoreError;
+use rtveli_store::{SavedSession, StoreError};
 use serde::{Deserialize, Serialize};
 
 use super::{Core, ensure_folder};
@@ -139,6 +139,9 @@ pub(crate) struct Live {
     last_stop: Option<String>,
     /// What the running turn was asked, in one line.
     pub(super) task: Option<String>,
+    /// Picking up the agent's last session: the first prompt waits until the agent says whether
+    /// it could (then it's told only what's new) or opened a new one.
+    resuming: bool,
 }
 
 impl Live {
@@ -156,6 +159,7 @@ impl Live {
             limit: None,
             run: None,
             last_stop: None,
+            resuming: false,
             task: None,
         }
     }
@@ -211,7 +215,7 @@ impl Core {
         for &agent in &targets {
             let key = SessionKey { agent, channel: channel_id };
             let files = self.agent(agent).map(|a| self.file_note(a, text)).unwrap_or_default();
-            let text = format!("{text}{note}{files}");
+            let text = format!("{}{note}{files}", self.with_skill(text));
             self.queue.entry(key).or_default().push_back(Work::Message { id, text, from: from.clone() });
             self.start_next(key);
         }
@@ -273,6 +277,11 @@ impl Core {
         if matches!(self.status(key.agent, key.channel), Status::Idle | Status::Stopped) {
             self.start_session(key)?;
         }
+        // A session being picked up again gets its prompt once the agent says whether it could.
+        if self.live.get(&key).is_some_and(|l| l.resuming) {
+            self.queue.entry(key).or_default().push_front(work);
+            return Ok(());
+        }
         let prompt = self.prompt_for(key, &work)?;
         let seen = self.conversations.get(&key.channel).and_then(Conversation::last_id);
         let name = self.agent_ref(key.agent).name;
@@ -286,6 +295,7 @@ impl Core {
         live.run = work.run();
         live.task = Some(work.summary());
         live.seen = seen;
+        self.store.session_seen(key.agent, key.channel, seen)?;
         Ok(())
     }
 
@@ -310,10 +320,12 @@ impl Core {
             Work::Resume { reason, .. } => Trigger::Resume(reason),
             Work::Workflow { workflow, text, .. } => Trigger::Workflow { workflow, text },
         };
+        let memory = self.memory_of(agent.id);
         let prompt = Prompt {
             agent,
             channel,
             others: &others,
+            memory: &memory,
             team_tools: live.token.is_some(),
             branch: self.branches.get(&agent.id).map(|(branch, _)| branch),
             fresh: live.fresh,
@@ -329,7 +341,11 @@ impl Core {
         ensure_folder(&agent.spec.folder)?;
         let place = self.workplace(&agent, key.channel);
         ensure_folder(&place)?;
-        let mut launch = Launch::for_provider(&provider, &place)?.with_effort(agent.spec.effort);
+        // The agent's last session here, on this kind of provider, to pick up again.
+        let saved = self.store.saved_session(key.agent, key.channel)?.filter(|s| s.provider == provider.kind().id());
+        let mut launch = Launch::for_provider(&provider, &place)?
+            .with_effort(agent.spec.effort)
+            .with_resume(saved.as_ref().map(|s| s.session_id.clone()));
         let mut token = None;
         if let Some(team) = &mut self.team
             && provider.has_tools()
@@ -352,7 +368,9 @@ impl Core {
         if let Some(conversation) = self.conversations.get_mut(&key.channel) {
             conversation.end_session(key.agent);
         }
-        self.live.insert(key, Live { session: Some(session), token, ..Live::new() });
+        let resuming = saved.is_some() && provider.has_tools();
+        let seen = saved.and_then(|s| s.seen).filter(|_| resuming);
+        self.live.insert(key, Live { session: Some(session), token, resuming, seen, ..Live::new() });
         Ok(())
     }
 
@@ -431,6 +449,10 @@ impl Core {
         for key in finished {
             self.after_turn(key);
         }
+        // Sessions picked up again (or not) take their waiting prompts now.
+        for key in std::mem::take(&mut self.waking) {
+            self.start_next(key);
+        }
         self.flush();
         changed
     }
@@ -501,7 +523,23 @@ impl Core {
         let by_agent = || Author::Agent(agent.clone());
         match event {
             SessionEvent::Starting => live.phase = Phase::Starting,
-            SessionEvent::Ready { .. } => live.phase = Phase::Ready,
+            SessionEvent::Ready { session_id, resumed } => {
+                live.phase = Phase::Ready;
+                if live.resuming {
+                    live.resuming = false;
+                    // Picked up: it remembers the conversation up to `seen`. Else it starts afresh.
+                    if resumed {
+                        live.fresh = false;
+                    } else {
+                        live.seen = None;
+                    }
+                    self.waking.push(key);
+                }
+                if let Some(kind) = kind {
+                    let saved = SavedSession { provider: kind.id().to_string(), session_id, seen: live.seen };
+                    store.save_session(key.agent, key.channel, &saved)?;
+                }
+            }
             SessionEvent::MessageChunk(text) => conversation.stream(store, &agent, Stream::Reply, &text)?,
             SessionEvent::ThoughtChunk(text) => conversation.stream(store, &agent, Stream::Thought, &text)?,
             SessionEvent::ToolCall(call) => conversation.tool_call(store, &agent, call)?,
@@ -554,6 +592,11 @@ impl Core {
             SessionEvent::Models(models) => {
                 if let Some(kind) = kind {
                     self.models.insert(kind, models);
+                }
+            }
+            SessionEvent::PlanUsage(windows) => {
+                if let Some(kind) = kind {
+                    rtveli_model::UsageWindow::merge(self.plan_usage.entry(kind).or_default(), windows);
                 }
             }
             SessionEvent::Notice(text) => {

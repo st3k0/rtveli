@@ -192,6 +192,44 @@ const MIGRATIONS: &[&str] = &[
         created_at  INTEGER NOT NULL
     ) STRICT;
     "#,
+    // 12: what agents remember across sessions: an agent's notes, or (agent_id NULL) the team's.
+    r#"
+    CREATE TABLE memories (
+        id          INTEGER PRIMARY KEY,
+        agent_id    INTEGER REFERENCES agents(id) ON DELETE CASCADE,
+        text        TEXT    NOT NULL,
+        created_at  INTEGER NOT NULL
+    ) STRICT;
+    "#,
+    // 13: skills, instructions used with a slash; three to start with.
+    r#"
+    CREATE TABLE skills (
+        id          INTEGER PRIMARY KEY,
+        name        TEXT    NOT NULL UNIQUE,
+        description TEXT    NOT NULL,
+        text        TEXT    NOT NULL,
+        created_at  INTEGER NOT NULL
+    ) STRICT;
+    INSERT INTO skills (name, description, text, created_at) VALUES
+        ('review', 'Review changes for bugs and risks',
+         'Review the changes named below (or, if none are named, your branch''s changes or the uncommitted ones). Look for bugs, missed cases, security problems and changes in behaviour. Run the tests. Reply with what you found, most serious first, each with where it is and how to fix it; say plainly if you found nothing.', 0),
+        ('fix-tests', 'Make the failing tests pass',
+         'Run the tests, find out why the failing ones fail, and fix the code (not the tests, unless a test is wrong; then say why). Run them again until they pass, and reply with what was wrong and what you changed.', 0),
+        ('explain', 'Explain how something works',
+         'Explain how the code named below works (or the project, if nothing is named): what it does, the main parts and how they fit, and anything surprising. Read the code first; don''t change anything.', 0);
+    "#,
+    // 14: each agent's session in each channel, to pick it up again: the provider kind it was on,
+    // the agent's own session id, and the last message it was shown.
+    r#"
+    CREATE TABLE sessions (
+        agent_id    INTEGER NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+        channel_id  INTEGER NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+        provider    TEXT    NOT NULL,
+        session_id  TEXT    NOT NULL,
+        seen        INTEGER,
+        PRIMARY KEY (agent_id, channel_id)
+    ) STRICT, WITHOUT ROWID;
+    "#,
 ];
 
 /// The schema version this build writes.

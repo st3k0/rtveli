@@ -227,7 +227,12 @@ fn serve_team_tools() -> ExitCode {
 /// `rtveli-server --demo-agent`: the demo workspace's scripted agent.
 fn serve_demo_agent() -> ExitCode {
     use rtveli_agents::scripted::{self, Options as AgentOptions, Persona};
-    let options = AgentOptions { persona: Persona::Demo, delay: std::time::Duration::from_millis(35), limited: false };
+    let options = AgentOptions {
+        persona: Persona::Demo,
+        delay: std::time::Duration::from_millis(35),
+        limited: false,
+        resumable: false,
+    };
     match scripted::run(BufReader::new(io::stdin().lock()), io::stdout().lock(), &options) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

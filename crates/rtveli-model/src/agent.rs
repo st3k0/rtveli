@@ -170,6 +170,32 @@ impl ProviderKind {
     }
 }
 
+/// How much of a plan's allowance one of its windows has used, as the provider reports it: the
+/// five hours Claude Code and Codex count in, or the week.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct UsageWindow {
+    /// "5-hour", "Weekly", "Weekly Opus".
+    pub label: String,
+    /// 0 to 100.
+    pub used_percent: f32,
+    /// When the window starts again, if the provider says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resets_at: Option<crate::Timestamp>,
+}
+
+impl UsageWindow {
+    /// Merge `new` into `windows`: a window with the same label is replaced, others are kept, as
+    /// providers report one window at a time.
+    pub fn merge(windows: &mut Vec<UsageWindow>, new: Vec<UsageWindow>) {
+        for window in new {
+            match windows.iter_mut().find(|w| w.label == window.label) {
+                Some(old) => *old = window,
+                None => windows.push(window),
+            }
+        }
+    }
+}
+
 /// A model a provider offers, as its session reports it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelOption {

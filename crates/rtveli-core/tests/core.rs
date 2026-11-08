@@ -175,6 +175,62 @@ fn history_survives_a_restart_and_seeds_the_next_session() {
 }
 
 #[test]
+fn an_agent_that_can_picks_its_session_up_again_after_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("rtveli.db");
+    let (ada, channel) = {
+        let mut core = open(&db);
+        let spec = AgentSpec { provider: fake(&["--resumable"]), ..spec("Ada", dir.path(), "You fix failing tests.") };
+        let ada = create(&mut core, spec);
+        let channel = dm(&core, ada);
+        send(&mut core, channel, "please edit the notes");
+        settle(&mut core);
+        (ada, channel)
+    };
+
+    // It remembers the conversation itself: it's only told what's new.
+    let mut core = open(&db);
+    send(&mut core, channel, "what did you do?");
+    settle(&mut core);
+    let last = replies(&core, channel, ada).pop().unwrap_or_default();
+    assert!(!last.contains("restored from Rtveli's history") && !last.contains("Your instructions"), "{last}");
+    assert!(last.contains("what did you do?"), "{last}");
+
+    // New instructions: its saved sessions knew the old ones, so it starts afresh.
+    let spec = AgentSpec { instructions: "You review changes.".into(), ..core.agent(ada).unwrap().spec.clone() };
+    core.execute(Command::UpdateAgent { agent: ada, spec }).unwrap();
+    drop(core);
+    let mut core = open(&db);
+    send(&mut core, channel, "and now?");
+    settle(&mut core);
+    let last = replies(&core, channel, ada).pop().unwrap_or_default();
+    assert!(last.contains("Your instructions:\nYou review changes."), "{last}");
+}
+
+#[test]
+fn a_resumed_agent_hears_what_was_said_since_it_last_looked() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("rtveli.db");
+    let (ada, launch) = {
+        let mut core = open(&db);
+        let ada = create(&mut core, AgentSpec { provider: fake(&["--resumable"]), ..spec("Ada", dir.path(), "") });
+        let linus = create(&mut core, spec("Linus", dir.path(), ""));
+        let launch = group(&mut core, "launch", &[ada, linus]);
+        send(&mut core, launch, "@Ada first task");
+        settle(&mut core);
+        send(&mut core, launch, "@Linus meanwhile, look at the docs");
+        settle(&mut core);
+        (ada, launch)
+    };
+    let mut core = open(&db);
+    send(&mut core, launch, "@Ada second task");
+    settle(&mut core);
+    let last = replies(&core, launch, ada).pop().unwrap_or_default();
+    // What's new starts after its own last turn: the message to Linus, not the first task again.
+    assert!(last.contains("New in #launch since your last turn:\nUser: @Linus meanwhile, look at the docs"), "{last}");
+}
+
+#[test]
 fn permission_answers_reach_the_agent_and_are_noted() {
     let dir = tempfile::tempdir().unwrap();
     let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
@@ -473,6 +529,87 @@ fn an_agent_hands_work_to_another_through_the_team_tools() {
     let linus_says = replies(&core, launch, linus).join("");
     assert!(linus_says.contains("Ada handed you a task:\nReview the notes"), "{linus_says}");
     assert!(core.permissions(launch).is_empty(), "Rtveli approves its own tools");
+}
+
+#[test]
+fn agents_remember_through_the_tool_and_start_sessions_with_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = with_team_tools();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let channel = dm(&core, ada);
+    let mine = json!({ "note": "Tests run with  cargo test" });
+    let team = json!({ "note": "We ship on Fridays", "team": true });
+    send(&mut core, channel, &format!("note these\nmcp remember {mine}\nmcp remember {team}"));
+    settle(&mut core);
+    let notes: Vec<(Option<AgentId>, String)> = core.memories().iter().map(|m| (m.agent, m.text.clone())).collect();
+    assert_eq!(notes, [(Some(ada), "Tests run with cargo test".into()), (None, "We ship on Fridays".into())]);
+    let said: Vec<&MessageBody> = core.messages(channel).iter().map(|m| &m.body).collect();
+    assert!(said.contains(&&MessageBody::Notice { text: "Ada will remember: Tests run with cargo test".into() }));
+
+    // A new session starts with both.
+    let spec = AgentSpec { instructions: "Be brief.".into(), ..core.agent(ada).unwrap().spec.clone() };
+    core.execute(Command::UpdateAgent { agent: ada, spec }).unwrap();
+    send(&mut core, channel, "hello again");
+    settle(&mut core);
+    let heard = replies(&core, channel, ada).pop().unwrap_or_default();
+    assert!(heard.contains("What you remember from earlier sessions:\n- Tests run with cargo test"), "{heard}");
+    assert!(heard.contains("What your team remembers:\n- We ship on Fridays"), "{heard}");
+
+    // People forget, and add their own; notes are kept short.
+    let team_note = core.memories()[1].id;
+    core.execute(Command::Forget { memory: team_note }).unwrap();
+    core.execute(Command::Remember { agent: None, text: "Use British spelling".into() }).unwrap();
+    assert_eq!(core.memories().len(), 2);
+    let error = core.execute(Command::Remember { agent: Some(ada), text: "x".repeat(501) }).unwrap_err();
+    assert!(error.to_string().starts_with("Keep it to 500 characters"), "{error}");
+}
+
+#[test]
+fn a_message_starting_with_a_skill_gives_agents_its_instructions() {
+    use rtveli_core::model::SkillSpec;
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let channel = dm(&core, ada);
+    send(&mut core, channel, "/review src/session.rs");
+    settle(&mut core);
+    let mine = core.messages(channel).iter().find(|m| m.author.agent().is_none()).unwrap();
+    assert_eq!(mine.body.text(), Some("/review src/session.rs"), "the chat shows what was typed");
+    let heard = replies(&core, channel, ada).join("");
+    assert!(heard.contains("Use the skill /review (Review changes for bugs and risks):"), "{heard}");
+    assert!(heard.contains("It's for: src/session.rs"), "{heard}");
+
+    // Skills are made, changed and deleted; a name that isn't one is just text.
+    let spec = SkillSpec { name: "/Deploy".into(), description: "Ship it".into(), text: "Run make deploy.".into() };
+    core.execute(Command::CreateSkill { spec }).unwrap();
+    let deploy = core.skills().iter().find(|s| s.spec.name == "deploy").unwrap().id;
+    let bad = SkillSpec { name: "ship it".into(), description: String::new(), text: "x".into() };
+    let error = core.execute(Command::UpdateSkill { skill: deploy, spec: bad }).unwrap_err().to_string();
+    assert!(error.starts_with("Name the skill with lowercase letters"), "{error}");
+    core.execute(Command::DeleteSkill { skill: deploy }).unwrap();
+    assert_eq!(core.skills().len(), 3);
+    send(&mut core, channel, "/deploy now");
+    settle(&mut core);
+    assert!(replies(&core, channel, ada).last().is_some_and(|r| !r.contains("Use the skill")));
+}
+
+#[test]
+fn plan_usage_is_kept_per_provider_window_by_window() {
+    use rtveli_agents::SessionEvent;
+    use rtveli_core::model::UsageWindow;
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let channel = dm(&core, ada);
+    let window = |label: &str, used_percent: f32| UsageWindow { label: label.into(), used_percent, resets_at: None };
+    core.apply_event(ada, channel, SessionEvent::PlanUsage(vec![window("5-hour", 10.0), window("Weekly", 3.0)]))
+        .unwrap();
+    core.apply_event(ada, channel, SessionEvent::PlanUsage(vec![window("5-hour", 55.0)])).unwrap();
+    let kind = ProviderKind::Custom;
+    let shown: Vec<(&str, f32)> = core.plan_usage(kind).iter().map(|w| (w.label.as_str(), w.used_percent)).collect();
+    assert_eq!(shown, [("5-hour", 55.0), ("Weekly", 3.0)], "a window is replaced; the others stay");
+    let snapshot = core.snapshot();
+    assert_eq!(snapshot.plan_usage.iter().map(|u| u.kind).collect::<Vec<_>>(), [kind]);
 }
 
 #[test]

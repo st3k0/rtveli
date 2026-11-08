@@ -50,9 +50,10 @@ pub(crate) fn spawn(launch: &CodexLaunch, wake: Wake) -> io::Result<Session> {
         })?;
     let thread_start = thread_start_params(&program.cwd, launch.model.as_deref(), launch.effort, &launch.mcp_servers);
     let conn = program.conn.clone();
+    let resume = launch.resume.clone();
     thread::Builder::new()
         .name("codex-driver".into())
-        .spawn(move || drive(&conn, &emit, &turn, thread_start, &command_rx))?;
+        .spawn(move || drive(&conn, &emit, &turn, thread_start, resume, &command_rx))?;
     Ok(Session::new(events, commands, program.killer()))
 }
 
@@ -91,7 +92,14 @@ fn reasoning_effort(effort: Effort) -> &'static str {
     }
 }
 
-fn drive(conn: &Arc<Conn>, emit: &Emit, turn: &Mutex<Turn>, thread_start: Value, commands: &Receiver<SessionCommand>) {
+fn drive(
+    conn: &Arc<Conn>,
+    emit: &Emit,
+    turn: &Mutex<Turn>,
+    thread_start: Value,
+    resume: Option<String>,
+    commands: &Receiver<SessionCommand>,
+) {
     emit.send(SessionEvent::Starting);
     let init = json!({ "clientInfo": { "name": "rtveli", "title": "Rtveli", "version": env!("CARGO_PKG_VERSION") } });
     if let Err(e) = wait(conn.request("initialize", init)) {
@@ -100,21 +108,44 @@ fn drive(conn: &Arc<Conn>, emit: &Emit, turn: &Mutex<Turn>, thread_start: Value,
     if let Err(e) = conn.notify("initialized", Value::Null) {
         return emit.send(SessionEvent::Error(format!("Codex did not start: {e}")));
     }
+    // How much of the plan is used; later changes come as notifications.
+    if let Ok(read) = wait(conn.request("account/rateLimits/read", Value::Null)) {
+        let windows = crate::plan_usage::from_codex(read.get("rateLimits").unwrap_or(&Value::Null));
+        if !windows.is_empty() {
+            emit.send(SessionEvent::PlanUsage(windows));
+        }
+    }
     if let Ok(list) = wait(conn.request("model/list", json!({}))) {
         let models = model_options(&list);
         if !models.is_empty() {
             emit.send(SessionEvent::Models(models));
         }
     }
-    let thread_id = match wait(conn.request("thread/start", thread_start)) {
-        Ok(reply) => match reply.pointer("/thread/id").and_then(Value::as_str) {
-            Some(id) => id.to_string(),
-            None => return emit.send(SessionEvent::Error("Codex opened no thread.".into())),
+    // The thread it had, if Codex still has it; else a new one.
+    let resumed = resume.and_then(|id| {
+        let mut params = thread_start.clone();
+        params["threadId"] = json!(id);
+        params["excludeTurns"] = json!(true);
+        match wait(conn.request("thread/resume", params)) {
+            Ok(reply) => Some(reply.pointer("/thread/id").and_then(Value::as_str).map_or(id, String::from)),
+            Err(e) => {
+                tracing::info!(thread = id, "could not resume the thread, starting a new one: {e}");
+                None
+            }
+        }
+    });
+    let (thread_id, resumed) = match resumed {
+        Some(id) => (id, true),
+        None => match wait(conn.request("thread/start", thread_start)) {
+            Ok(reply) => match reply.pointer("/thread/id").and_then(Value::as_str) {
+                Some(id) => (id.to_string(), false),
+                None => return emit.send(SessionEvent::Error("Codex opened no thread.".into())),
+            },
+            Err(e) => return emit.send(SessionEvent::Error(format!("Codex could not open a thread: {e}"))),
         },
-        Err(e) => return emit.send(SessionEvent::Error(format!("Codex could not open a thread: {e}"))),
     };
     lock(turn).thread = Some(thread_id.clone());
-    emit.send(SessionEvent::Ready { session_id: thread_id.clone() });
+    emit.send(SessionEvent::Ready { session_id: thread_id.clone(), resumed });
 
     for command in commands {
         match command {
@@ -237,6 +268,10 @@ fn notification(method: &str, params: &Value, turn: &Mutex<Turn>) -> Vec<Session
             let steps = params.get("plan").and_then(Value::as_array).cloned().unwrap_or_default();
             let steps: Vec<String> = steps.iter().filter_map(|s| s.get("step")?.as_str().map(String::from)).collect();
             if steps.is_empty() { Vec::new() } else { vec![SessionEvent::Plan(steps)] }
+        }
+        "account/rateLimits/updated" => {
+            let windows = crate::plan_usage::from_codex(params.get("rateLimits").unwrap_or(&Value::Null));
+            if windows.is_empty() { Vec::new() } else { vec![SessionEvent::PlanUsage(windows)] }
         }
         "thread/tokenUsage/updated" => {
             let used = params.pointer("/tokenUsage/last/totalTokens").and_then(Value::as_u64);

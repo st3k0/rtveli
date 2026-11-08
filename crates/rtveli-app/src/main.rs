@@ -150,7 +150,12 @@ fn main() -> ExitCode {
 /// stdout.
 fn serve_demo_agent() -> ExitCode {
     use rtveli_agents::scripted::{self, Options, Persona};
-    let options = Options { persona: Persona::Demo, delay: std::time::Duration::from_millis(35), limited: false };
+    let options = Options {
+        persona: Persona::Demo,
+        delay: std::time::Duration::from_millis(35),
+        limited: false,
+        resumable: false,
+    };
     match scripted::run(BufReader::new(io::stdin().lock()), io::stdout().lock(), &options) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

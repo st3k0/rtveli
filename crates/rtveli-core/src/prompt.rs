@@ -38,6 +38,8 @@ pub struct Prompt<'a> {
     pub team_tools: bool,
     /// The branch of its own the agent works on, when it's isolated in a repository.
     pub branch: Option<&'a rtveli_model::Branch>,
+    /// What the agent remembers, then what the team does; shown at a session's start.
+    pub memory: &'a [&'a rtveli_model::Memory],
     /// The session's first prompt.
     pub fresh: bool,
     /// Messages to replay, oldest first: the recent conversation for a fresh session, otherwise
@@ -59,6 +61,7 @@ impl Prompt<'_> {
         if direct
             && instructions.is_empty()
             && lines.is_empty()
+            && self.memory.is_empty()
             && let Trigger::Message { text, .. } = self.trigger
         {
             return text.to_string();
@@ -80,6 +83,7 @@ impl Prompt<'_> {
                     branch.name, branch.base_branch
                 );
             }
+            self.describe_memory(&mut prompt);
             if !direct {
                 self.describe_channel(&mut prompt);
             }
@@ -109,6 +113,21 @@ impl Prompt<'_> {
         prompt
     }
 
+    fn describe_memory(&self, prompt: &mut String) {
+        let (mine, team): (Vec<&&rtveli_model::Memory>, Vec<_>) = self.memory.iter().partition(|m| m.agent.is_some());
+        for (heading, notes) in
+            [("What you remember from earlier sessions:", mine), ("What your team remembers:", team)]
+        {
+            if notes.is_empty() {
+                continue;
+            }
+            let _ = write!(prompt, "\n{heading}\n");
+            for note in notes {
+                let _ = writeln!(prompt, "- {}", note.text);
+            }
+        }
+    }
+
     fn describe_channel(&self, prompt: &mut String) {
         let channel = self.channel;
         let _ = write!(prompt, "\nYou are in the channel #{}.", channel.name());
@@ -129,7 +148,8 @@ impl Prompt<'_> {
         if self.team_tools {
             prompt.push_str(
                 "You have Rtveli tools for teamwork: handoff gives a task to another agent here, post_message \
-                 posts an update, read_channel reads the latest messages and list_members shows who is here. \
+                 posts an update, read_channel reads the latest messages, list_members shows who is here and \
+                 remember keeps a fact for your next sessions. \
                  Hand off work that fits another agent's role better than yours, with a task that stands on its \
                  own. Don't hand work back and forth. Your reply at the end of each turn is posted in the channel.\n",
             );
@@ -254,6 +274,7 @@ mod tests {
             others: &[],
             team_tools: true,
             branch: None,
+            memory: &[],
             fresh: true,
             history: &[],
             trigger: Trigger::Message { text: "Fix the test", from: None },
@@ -286,6 +307,7 @@ mod tests {
             others: &[],
             team_tools: false,
             branch: None,
+            memory: &[],
             fresh: true,
             history: &history,
             trigger: Trigger::Message { text: "Fix it", from: None },
@@ -296,6 +318,35 @@ mod tests {
             User: What's broken?\n\
             [Ada used a tool: Run tests (failed)]\n\
             Ada: The sign-in test fails.\n\
+            \nThe user's new message:\nFix it";
+        assert_eq!(prompt.render(), expected);
+    }
+
+    #[test]
+    fn a_fresh_session_starts_with_what_the_agent_and_team_remember() {
+        let ada = agent(1, "Ada", "");
+        let note = |id, agent, text: &str| rtveli_model::Memory {
+            id: rtveli_model::MemoryId(id),
+            agent,
+            text: text.into(),
+            at: rtveli_model::Timestamp(0),
+        };
+        let (mine, team) = (note(1, Some(ada.id), "Tests run with cargo test"), note(2, None, "We ship on Fridays"));
+        let dm = channel(ChannelKind::Direct, "Ada", "");
+        let prompt = Prompt {
+            agent: &ada,
+            channel: &dm,
+            others: &[],
+            team_tools: false,
+            branch: None,
+            memory: &[&mine, &team],
+            fresh: true,
+            history: &[],
+            trigger: Trigger::Message { text: "Fix it", from: None },
+        };
+        let expected = "You are Ada, an AI agent working for the user in the Rtveli app.\n\
+            \nWhat you remember from earlier sessions:\n- Tests run with cargo test\n\
+            \nWhat your team remembers:\n- We ship on Fridays\n\
             \nThe user's new message:\nFix it";
         assert_eq!(prompt.render(), expected);
     }
@@ -318,6 +369,7 @@ mod tests {
             others: &[&linus],
             team_tools: true,
             branch: None,
+            memory: &[],
             fresh: true,
             history: &history,
             trigger: Trigger::Message { text: "@Ada fix the sign-in test", from: None },
@@ -356,6 +408,7 @@ mod tests {
             others: &[&ada],
             team_tools: true,
             branch: None,
+            memory: &[],
             fresh: false,
             history: &unseen,
             trigger: Trigger::Handoff { from: "Ada", task: "Review src/session.rs" },
@@ -386,6 +439,7 @@ mod tests {
             others: &[],
             team_tools: false,
             branch: None,
+            memory: &[],
             fresh: true,
             history: &history,
             trigger: Trigger::Message { text: "next", from: None },

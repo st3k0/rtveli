@@ -253,6 +253,10 @@ impl Workspace for Remote {
         self.state.snapshot.models.iter().find(|m| m.kind == kind).map_or(&[], |m| m.models.as_slice())
     }
 
+    fn plan_usage(&self, kind: ProviderKind) -> &[rtveli_core::model::UsageWindow] {
+        self.state.snapshot.plan_usage.iter().find(|u| u.kind == kind).map_or(&[], |u| u.windows.as_slice())
+    }
+
     fn loading_models(&self, kind: ProviderKind) -> bool {
         self.state.snapshot.loading_models.contains(&kind)
     }
@@ -280,6 +284,14 @@ impl Workspace for Remote {
 
     fn unread(&self, channel: ChannelId) -> usize {
         self.state.snapshot.channels.iter().find(|c| c.channel.id == channel).map_or(0, |c| c.unread)
+    }
+
+    fn skills(&self) -> &[rtveli_core::model::Skill] {
+        &self.state.snapshot.skills
+    }
+
+    fn memories(&self) -> &[rtveli_core::model::Memory] {
+        &self.state.snapshot.memories
     }
 
     fn rules(&self) -> &[rtveli_core::model::PermissionRule] {

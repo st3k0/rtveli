@@ -302,3 +302,28 @@ fn anyone_signed_in_lists_a_channels_files() {
     assert_eq!(status, 200);
     assert!(files.as_array().unwrap().iter().any(|f| f == "src/session.rs"), "{files}");
 }
+
+#[test]
+fn only_owners_change_what_agents_remember_and_everyone_sees_it() {
+    let server = server();
+    let note = json!({ "command": "remember", "agent": null, "text": "We ship on Fridays" });
+    assert_eq!(server.command(&server.nino, note.clone()).0, 403);
+    assert_eq!(server.command(&server.owner, note).0, 200);
+    let (_, state) = server.get(&server.nino, "/api/state");
+    let memories = state["memories"].as_array().unwrap();
+    assert_eq!((memories.len(), memories[0]["text"].as_str()), (1, Some("We ship on Fridays")));
+    let forget = json!({ "command": "forget", "memory": memories[0]["id"] });
+    assert_eq!(server.command(&server.nino, forget.clone()).0, 403);
+    assert_eq!(server.command(&server.owner, forget).0, 200);
+}
+
+#[test]
+fn only_owners_write_skills_and_everyone_uses_them() {
+    let server = server();
+    let spec = json!({ "name": "deploy", "description": "Ship it", "text": "Run make deploy." });
+    assert_eq!(server.command(&server.nino, json!({ "command": "create_skill", "spec": spec.clone() })).0, 403);
+    assert_eq!(server.command(&server.owner, json!({ "command": "create_skill", "spec": spec })).0, 200);
+    let (_, state) = server.get(&server.nino, "/api/state");
+    let names: Vec<&str> = state["skills"].as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["deploy", "explain", "fix-tests", "review"]);
+}

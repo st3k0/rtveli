@@ -7,7 +7,8 @@
 //! - a prompt containing `[slow]` takes 300 ms longer to finish;
 //! - it offers the models `fake-1` (default) and `fake-2`; once one is chosen, replies end with
 //!   `[model]`;
-//! - started with `--limited`, every turn fails the way a plan out of credit does.
+//! - started with `--limited`, every turn fails the way a plan out of credit does;
+//! - started with `--resumable`, it picks up any session asked for (`session/resume`).
 //!
 //! `FAKE_AGENT_DELAY_MS=40` slows the chunks down so streaming is visible.
 
@@ -22,6 +23,7 @@ fn main() -> io::Result<()> {
         persona: Persona::Echo,
         delay: Duration::from_millis(delay),
         limited: std::env::args().any(|a| a == "--limited"),
+        resumable: std::env::args().any(|a| a == "--resumable"),
     };
     eprintln!("fake agent ready");
     scripted::run(BufReader::new(io::stdin().lock()), io::stdout().lock(), &options)

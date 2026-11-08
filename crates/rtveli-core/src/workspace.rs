@@ -89,6 +89,11 @@ pub trait Workspace {
         false
     }
 
+    /// How much of the provider's plan is used, window by window, as its sessions last said.
+    fn plan_usage(&self, _kind: ProviderKind) -> &[rtveli_model::UsageWindow] {
+        &[]
+    }
+
     /// The branch of its own an isolated agent works on, and what it has changed.
     fn branch_of(&self, _agent: AgentId) -> Option<BranchState> {
         None
@@ -96,6 +101,16 @@ pub trait Workspace {
 
     /// Standing answers to permission questions, oldest first.
     fn rules(&self) -> &[rtveli_model::PermissionRule] {
+        &[]
+    }
+
+    /// What agents remember, oldest first: each agent's notes and (`agent: None`) the team's.
+    fn memories(&self) -> &[rtveli_model::Memory] {
+        &[]
+    }
+
+    /// Skills, by name: instructions used by starting a message with `/name`.
+    fn skills(&self) -> &[rtveli_model::Skill] {
         &[]
     }
 
@@ -254,11 +269,20 @@ impl Workspace for Core {
     fn loading_models(&self, kind: ProviderKind) -> bool {
         Core::loading_models(self, kind)
     }
+    fn plan_usage(&self, kind: ProviderKind) -> &[rtveli_model::UsageWindow] {
+        Core::plan_usage(self, kind)
+    }
     fn changes(&mut self, agent: AgentId) -> Result<Vec<rtveli_model::FileEdit>, CoreError> {
         Core::changes(self, agent)
     }
     fn rules(&self) -> &[rtveli_model::PermissionRule] {
         Core::rules(self)
+    }
+    fn memories(&self) -> &[rtveli_model::Memory] {
+        Core::memories(self)
+    }
+    fn skills(&self) -> &[rtveli_model::Skill] {
+        Core::skills(self)
     }
     fn unread(&self, channel: ChannelId) -> usize {
         Core::unread_for(self, None, channel)
@@ -321,12 +345,20 @@ pub struct Snapshot {
     pub workflows: Vec<WorkflowState>,
     /// The models each kind of provider offered.
     pub models: Vec<ProviderModels>,
+    /// How much of each provider's plan is used, where providers say.
+    #[serde(default)]
+    pub plan_usage: Vec<ProviderUsage>,
     /// Providers being asked for their models.
     #[serde(default)]
     pub loading_models: Vec<ProviderKind>,
     /// Standing answers to permission questions.
     #[serde(default)]
     pub rules: Vec<rtveli_model::PermissionRule>,
+    /// What agents remember.
+    #[serde(default)]
+    pub memories: Vec<rtveli_model::Memory>,
+    #[serde(default)]
+    pub skills: Vec<rtveli_model::Skill>,
     /// Where new agents' folders go by default, on the server.
     pub agents_folder: PathBuf,
     /// Whether anything runs or waits anywhere.
@@ -435,6 +467,13 @@ pub struct ProviderModels {
     pub models: Vec<ModelOption>,
 }
 
+/// How much of a provider's plan is used.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProviderUsage {
+    pub kind: ProviderKind,
+    pub windows: Vec<rtveli_model::UsageWindow>,
+}
+
 /// One channel's messages, oldest first: its latest, or those that changed since a revision.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ChannelMessages {
@@ -515,8 +554,14 @@ impl Core {
             .map(|&kind| ProviderModels { kind, models: Core::models(self, kind).to_vec() })
             .filter(|m| !m.models.is_empty())
             .collect();
+        let plan_usage = ProviderKind::ALL
+            .iter()
+            .map(|&kind| ProviderUsage { kind, windows: Core::plan_usage(self, kind).to_vec() })
+            .filter(|u| !u.windows.is_empty())
+            .collect();
         Snapshot {
             me: None,
+            plan_usage,
             people: self.people().unwrap_or_default(),
             agents,
             channels,
@@ -524,6 +569,8 @@ impl Core {
             models,
             loading_models: ProviderKind::ALL.into_iter().filter(|&k| Core::loading_models(self, k)).collect(),
             rules: Core::rules(self).to_vec(),
+            memories: Core::memories(self).to_vec(),
+            skills: Core::skills(self).to_vec(),
             agents_folder: paths::agents_folder(),
             busy: Core::any_busy(self),
         }

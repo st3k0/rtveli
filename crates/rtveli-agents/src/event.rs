@@ -5,8 +5,9 @@ use rtveli_model::{FileEdit, ModelOption, PermissionRequest, RequestId, ToolCall
 pub enum SessionEvent {
     /// The agent program is starting (the first `npx` run may download the adapter).
     Starting,
-    /// The session is open and ready for a prompt.
-    Ready { session_id: String },
+    /// The session is open and ready for a prompt: one it picked up again (`resumed`, so it
+    /// remembers the conversation) or a new one.
+    Ready { session_id: String, resumed: bool },
     /// Part of the agent's visible reply.
     MessageChunk(String),
     /// Part of the agent's reasoning, when the agent shares it.
@@ -21,6 +22,8 @@ pub enum SessionEvent {
     PermissionRequest(PermissionRequest),
     /// Context window use, in tokens.
     Usage { used: u64, size: u64 },
+    /// How much of the provider's plan is used, window by window (only those reported now).
+    PlanUsage(Vec<rtveli_model::UsageWindow>),
     /// The prompt turn finished (`end_turn`, `cancelled`, `max_tokens`, `refusal`, `error`...).
     TurnEnded { stop_reason: String },
     /// The models this session's provider offers.

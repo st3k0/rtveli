@@ -73,6 +73,20 @@ cargo run -p rtveli-app
 - **Permission rules.** Press **Always allow for Ada** when Ada asks, and Rtveli says yes to that for
   her from then on. Settings lists the rules, removes them, and adds rules for every agent with `*`
   for anything (``Run `cargo test*``), allowing or refusing.
+- **Sessions that carry on.** After Rtveli restarts, an agent picks up its own session where it
+  left off, if its provider can (Claude Code, Codex, OpenCode, Grok…), and is told only what was
+  said since; otherwise it starts afresh with the conversation replayed, as before. Changing an
+  agent's instructions or folder starts it afresh.
+- **Plan usage.** How much of your Claude Code and Codex plans is used, window by window (the five
+  hours, the week, the month) with when each starts again, as the providers report it: a ring
+  around each provider on the rail, and the numbers in Settings.
+- **Skills.** Start a message with `/review src/session.rs` and the agents it goes to follow the
+  skill's instructions, with the rest as what it's for. Typing `/` lists them. Three come with
+  Rtveli (`/review`, `/fix-tests`, `/explain`); write your own in Settings.
+- **Memory.** Agents keep facts for their next sessions with a `remember` tool (how to run the
+  tests, your preferences, decisions made), their own or the whole team's, and the chat says what
+  they kept. Each session starts with what the agent and the team remember. See, add and forget
+  notes on the agent's page and in Settings.
 - **Unread and notifications.** Chats you haven't read show how many new messages they have, and so
   does the rail (and, on the web, the tab's title); a chat is read as you look at it. While Rtveli
   is in the background it notifies you when an agent asks before doing something, a workflow waits

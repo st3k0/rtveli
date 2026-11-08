@@ -4,11 +4,13 @@
 mod attachments;
 mod branches;
 mod files;
+mod memory;
 mod models;
 mod people;
 mod providers;
 mod reads;
 mod rules;
+mod skills;
 mod team;
 mod turns;
 mod workflows;
@@ -49,6 +51,8 @@ pub struct Core {
     team: Option<Team>,
     /// Agents running on their fallback provider, after their plan hit a limit.
     on_fallback: HashSet<AgentId>,
+    /// How much of each provider's plan is used, as its sessions last said.
+    plan_usage: HashMap<ProviderKind, Vec<rtveli_model::UsageWindow>>,
     /// The models each kind of provider offered in its latest session.
     models: HashMap<ProviderKind, Vec<ModelOption>>,
     /// Where isolated agents' worktrees go.
@@ -59,8 +63,14 @@ pub struct Core {
     branches: HashMap<AgentId, (rtveli_model::Branch, crate::git::DiffStat)>,
     /// Standing answers to permission questions, oldest first.
     rules: Vec<rtveli_model::PermissionRule>,
+    /// Skills, by name.
+    skills: Vec<rtveli_model::Skill>,
+    /// What agents remember, oldest first.
+    memories: Vec<rtveli_model::Memory>,
     /// How far each reader (`None`: the person at this computer) has read each channel.
     reads: HashMap<(Option<rtveli_model::PersonId>, ChannelId), rtveli_model::MessageId>,
+    /// Sessions that just said whether they picked up their last session, to prompt now.
+    waking: Vec<SessionKey>,
     /// Sessions asking a provider for its models ([`Core::load_models`]).
     probes: HashMap<ProviderKind, rtveli_agents::Session>,
     workflows: Vec<Workflow>,
@@ -114,6 +124,8 @@ impl Core {
             attachments: files.join("attachments"),
             branches: HashMap::new(),
             rules: store.rules()?,
+            memories: store.memories()?,
+            skills: store.skills()?,
             reads: store.reads()?.into_iter().map(|(reader, channel, message)| ((reader, channel), message)).collect(),
             agents: store.agents()?,
             store,
@@ -124,6 +136,8 @@ impl Core {
             team: None,
             on_fallback: HashSet::new(),
             models: HashMap::new(),
+            plan_usage: HashMap::new(),
+            waking: Vec::new(),
             probes: HashMap::new(),
             workflows: Vec::new(),
             runs: Vec::new(),
@@ -328,6 +342,11 @@ impl Core {
             Command::AddPermissionRule { agent, pattern, allow } => self.add_rule(agent, &pattern, allow).map(done),
             Command::RemovePermissionRule { rule } => self.remove_rule(rule).map(done),
             Command::MarkRead { channel, message } => self.mark_read(channel, message).map(done),
+            Command::Remember { agent, text } => self.remember(agent, &text).map(|_| Outcome::Done),
+            Command::Forget { memory } => self.forget(memory).map(done),
+            Command::CreateSkill { spec } => self.create_skill(&spec).map(|_| Outcome::Done),
+            Command::UpdateSkill { skill, spec } => self.update_skill(skill, &spec).map(done),
+            Command::DeleteSkill { skill } => self.delete_skill(skill).map(done),
         }
     }
 
@@ -366,6 +385,13 @@ impl Core {
         } else if !busy {
             // Instructions and folder are fixed for a session's life: start afresh.
             self.end_sessions_where(|k| k.agent == id);
+        }
+        if current.instructions != spec.instructions
+            || current.folder != spec.folder
+            || current.isolated != spec.isolated
+        {
+            // Its saved sessions know the old ones: never pick them up again.
+            self.store.forget_sessions(id)?;
         }
         if current.fallback != spec.fallback && !busy {
             self.on_fallback.remove(&id);

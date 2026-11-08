@@ -1,0 +1,62 @@
+//! What agents remember, as a list with Forget, and a field to add a note.
+
+use rtveli_core::model::AgentId;
+use rune::{El, col, row, text};
+use rune_kit::{Button, ButtonVariant, Kit, TextInput};
+
+use super::form;
+use crate::app::App;
+
+/// An agent's notes (`Some`), or the team's (`None`), with a field to add one.
+pub fn view(app: &App, agent: Option<AgentId>, k: &Kit) -> El {
+    let manage = app.core.place().can_manage();
+    let notes: Vec<_> = app.core.memories().iter().filter(|m| m.agent == agent).collect();
+    let mut body = col().key(if agent.is_some() { "agent-memory" } else { "team-memory" }).w_full().gap(0.0);
+    if notes.is_empty() {
+        let note = match agent {
+            Some(_) => "Nothing yet. Agents keep facts here with their remember tool; you can add one too.",
+            None => "Nothing yet. What every agent should know: how you work, decisions made.",
+        };
+        body = body.child(text(note).key("memory-empty").font(k.ty.small).color(k.c.text_muted).wrap().w_full());
+    }
+    for (i, note) in notes.into_iter().enumerate() {
+        let id = note.id;
+        let mut line = row()
+            .key(format!("memory-{}", id.0))
+            .w_full()
+            .py(7.0)
+            .gap(10.0)
+            .center_y()
+            .child(text(note.text.clone()).font(k.ty.ui).color(k.c.text_base).wrap().grow(1.0).shrink());
+        if manage {
+            line = line.child(
+                Button::new("Forget")
+                    .variant(ButtonVariant::GhostMuted)
+                    .on_press(move |s: &mut App| s.forget(id))
+                    .build(k)
+                    .key(format!("memory-forget-{}", id.0)),
+            );
+        }
+        if i > 0 {
+            body = body.child(rune::el().w_full().h(1.0).fill(k.c.border_weak));
+        }
+        body = body.child(line);
+    }
+    if manage {
+        let field = TextInput::new(&app.memory_form.text)
+            .placeholder(if agent.is_some() { "Tests run with cargo test" } else { "We ship on Fridays" })
+            .width(None)
+            .on_edit(|s: &mut App| &mut s.memory_form.text)
+            .on_submit(move |s: &mut App, _| s.add_memory(agent))
+            .build(k)
+            .key("memory-text");
+        body =
+            body.child(row().w_full().pt(6.0).gap(8.0).center_y().child(row().grow(1.0).shrink().child(field)).child(
+                Button::new("Remember").on_press(move |s: &mut App| s.add_memory(agent)).build(k).key("memory-add"),
+            ));
+        if let Some(error) = &app.memory_form.error {
+            body = body.child(form::error("memory-error", error, k));
+        }
+    }
+    body
+}

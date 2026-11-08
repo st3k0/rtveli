@@ -6,6 +6,7 @@ pub const HANDOFF: &str = "handoff";
 pub const POST_MESSAGE: &str = "post_message";
 pub const READ_CHANNEL: &str = "read_channel";
 pub const LIST_MEMBERS: &str = "list_members";
+pub const REMEMBER: &str = "remember";
 
 /// The tools, as an MCP `tools/list` result's `tools`.
 pub fn definitions() -> Value {
@@ -44,6 +45,20 @@ pub fn definitions() -> Value {
                 "properties": {
                     "limit": { "type": "integer", "minimum": 1, "maximum": 100, "description": "How many (default 20)." }
                 }
+            }
+        },
+        {
+            "name": REMEMBER,
+            "description": "Keep a short fact for your next sessions, which start with what you remember: how \
+                to build and test this project, the user's preferences, decisions made and why. One fact per \
+                note, up to 500 characters. Don't keep what the code or the conversation already says.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "note": { "type": "string", "description": "The fact, as you'd want to read it next time." },
+                    "team": { "type": "boolean", "description": "Set it when every agent should know it, not just you." }
+                },
+                "required": ["note"]
             }
         },
         {

@@ -471,6 +471,79 @@ fn notifications_turn_off_and_stay_off() {
 }
 
 #[test]
+fn people_add_and_forget_what_agents_remember() {
+    let mut rt = preview(scenes::agent_editor);
+    assert_on_screen(&rt, &["agent-memory", "memory-text", "memory-add"]);
+    let ada = rt.state.agent_editor.agent.unwrap_or_else(|| panic!("no agent open"));
+    set(&mut rt, |app| app.memory_form.text = TextEdit::new("Tests run with cargo test"));
+    press(&mut rt, "memory-add");
+    let note = rt.state.core.memories()[0].clone();
+    assert_eq!((note.agent, note.text.as_str()), (Some(ada), "Tests run with cargo test"));
+    assert_on_screen(&rt, &[&format!("memory-{}", note.id.0)]);
+
+    press(&mut rt, "rail-settings");
+    assert_on_screen(&rt, &["team-memory"]);
+    assert!(rt.find(&format!("memory-{}", note.id.0)).is_none(), "Ada's notes aren't the team's");
+    press(&mut rt, "memory-add");
+    assert_eq!(rt.state.memory_form.error.as_deref(), Some("Write what to remember."));
+    set(&mut rt, |app| app.memory_form.text = TextEdit::new("We ship on Fridays"));
+    press(&mut rt, "memory-add");
+    let team = rt.state.core.memories().iter().find(|m| m.agent.is_none()).cloned().unwrap_or_else(|| panic!("none"));
+    press(&mut rt, &format!("memory-forget-{}", team.id.0));
+    assert_eq!(rt.state.core.memories().len(), 1);
+}
+
+#[test]
+fn plan_usage_shows_on_the_rail_and_in_settings() {
+    let mut rt = preview(scenes::team);
+    assert_on_screen(&rt, &["rail-usage-claude_code", "rail-usage-codex"]);
+    press(&mut rt, "rail-settings");
+    assert_on_screen(&rt, &["provider-usage-claude_code", "provider-usage-codex"]);
+    assert!(rt.find("provider-usage-gemini").is_none(), "nothing said, nothing shown");
+    assert_eq!(
+        crate::ui::plan_usage_text(&rt.state, rtveli_core::model::ProviderKind::Codex).as_deref(),
+        Some("5-hour 18% · Weekly 41%")
+    );
+}
+
+#[test]
+fn skills_are_written_in_settings_and_suggested_after_a_slash() {
+    let mut rt = preview(scenes::chat);
+    let shown = |app: &App| app.suggestions().into_iter().map(|s| s.text().to_string()).collect::<Vec<_>>();
+    key(&mut rt, rune::Key::Text("/".into()), false);
+    assert_eq!(shown(&rt.state), ["explain", "fix-tests", "review"]);
+    key(&mut rt, rune::Key::Text("re".into()), false);
+    key(&mut rt, rune::Key::Enter, false);
+    assert_eq!(rt.state.composer.text, "/review ", "Return chose the skill");
+
+    press(&mut rt, "rail-settings");
+    assert_on_screen(&rt, &["skills", "skill-new"]);
+    press(&mut rt, "skill-new");
+    set(&mut rt, |app| {
+        app.skill_form.name = TextEdit::new("Deploy");
+        app.skill_form.description = TextEdit::new("Ship it");
+    });
+    press(&mut rt, "skill-save");
+    assert_eq!(
+        rt.state.skill_form.error.as_deref().map(|e| e.starts_with("Write the skill's instructions")),
+        Some(true)
+    );
+    set(&mut rt, |app| app.skill_form.text = TextEdit::new("Run make deploy and report."));
+    press(&mut rt, "skill-save");
+    let deploy = rt.state.core.skills().iter().find(|s| s.spec.name == "deploy").map(|s| s.id);
+    let Some(deploy) = deploy else { panic!("not saved: {:?}", rt.state.skill_form.error) };
+    press(&mut rt, &format!("skill-edit-{}", deploy.0));
+    set(&mut rt, |app| app.skill_form.description = TextEdit::new("Ship to production"));
+    press(&mut rt, "skill-save");
+    assert_eq!(
+        rt.state.core.skills().iter().find(|s| s.id == deploy).map(|s| s.spec.description.as_str()),
+        Some("Ship to production")
+    );
+    press(&mut rt, &format!("skill-delete-{}", deploy.0));
+    assert_eq!(rt.state.core.skills().len(), 3);
+}
+
+#[test]
 fn an_at_sign_suggests_agents_and_files() {
     let mut rt = preview(scenes::team);
     let Some(channel) = rt.state.selected else { panic!("no channel open") };
@@ -497,6 +570,9 @@ fn an_at_sign_suggests_agents_and_files() {
     key(&mut rt, rune::Key::Text("@".into()), false);
     key(&mut rt, rune::Key::Escape, false);
     assert!(rt.state.suggestions().is_empty() && rt.find("suggestions").is_none(), "Escape closes it");
+    key(&mut rt, rune::Key::Backspace, false);
+    key(&mut rt, rune::Key::Text("@".into()), false);
+    assert!(!rt.state.suggestions().is_empty(), "a new @ opens it again");
 }
 
 #[test]
