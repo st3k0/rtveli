@@ -82,21 +82,23 @@ impl Core {
     /// `reason` for the agent and `note` for the channel. `ended` is a turn that already ended
     /// but should run again (the one that hit a limit).
     fn restart(&mut self, agent: AgentId, reason: &str, note: &str, ended: Option<(SessionKey, Option<RunId>)>) {
-        let mut again: Vec<(SessionKey, u8, Option<RunId>)> = Vec::new();
+        let mut again: Vec<(SessionKey, u8, Option<RunId>, Option<rtveli_model::MessageId>)> = Vec::new();
         for (key, live) in self.live.iter_mut().filter(|(k, l)| k.agent == agent && l.is_working()) {
-            // The run goes with the work: ending the session must not fail it.
-            again.push((*key, live.depth, live.run.take()));
+            // The run (and the task, by its message) goes with the work: ending the session must
+            // not fail it.
+            again.push((*key, live.depth, live.run.take(), live.origin.take()));
         }
         if let Some((key, run)) = ended {
-            let depth = self.live.get(&key).map_or(0, |l| l.depth);
-            again.push((key, depth, run));
+            let (depth, origin) = self.live.get_mut(&key).map_or((0, None), |l| (l.depth, l.origin.take()));
+            again.push((key, depth, run, origin));
         }
         self.end_sessions_where(|k| k.agent == agent);
-        for &(key, depth, run) in &again {
+        for &(key, depth, run, origin) in &again {
             self.note(key.channel, note.to_string());
-            self.queue.entry(key).or_default().push_front(Work::Resume { reason: reason.to_string(), depth, run });
+            let work = Work::Resume { reason: reason.to_string(), depth, run, origin };
+            self.queue.entry(key).or_default().push_front(work);
         }
-        for (key, _, _) in again {
+        for (key, ..) in again {
             self.start_next(key);
         }
     }

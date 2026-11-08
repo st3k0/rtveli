@@ -122,6 +122,10 @@ fn members_may(command: &Command) -> bool {
             | Command::Cancel { .. }
             | Command::RunWorkflow { .. }
             | Command::MarkRead { .. }
+            | Command::CreateTask { .. }
+            | Command::UpdateTask { .. }
+            | Command::MoveTask { .. }
+            | Command::StartTask { .. }
     )
 }
 

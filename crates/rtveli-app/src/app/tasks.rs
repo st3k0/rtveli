@@ -1,0 +1,102 @@
+//! The task board: tasks people (or agents) put up, started for an agent, moved along as the
+//! agent's turn ends and a person checks the work.
+
+use rtveli_core::Command;
+use rtveli_core::model::{AgentId, ChannelId, TaskId, TaskSpec, TaskStatus};
+use rune::TextEdit;
+
+use super::{App, Followup, Pane, Section, focused};
+
+/// The task being written: a new one, or (`editing`) one on the board.
+#[derive(Default)]
+pub struct TaskForm {
+    pub open: bool,
+    pub editing: Option<TaskId>,
+    pub title: TextEdit,
+    pub notes: TextEdit,
+    pub assignee: Option<AgentId>,
+    pub channel: Option<ChannelId>,
+    pub error: Option<String>,
+}
+
+impl App {
+    pub fn open_board(&mut self) {
+        self.section = Section::Tasks;
+        self.pane = Pane::Board;
+        self.error = None;
+    }
+
+    pub fn new_task(&mut self) {
+        self.open_board();
+        self.task_form = TaskForm { open: true, title: focused(""), ..TaskForm::default() };
+    }
+
+    pub fn edit_task(&mut self, id: TaskId) {
+        let Some(task) = self.core.tasks().iter().find(|t| t.id == id) else { return };
+        let spec = task.spec.clone();
+        self.open_board();
+        self.task_form = TaskForm {
+            open: true,
+            editing: Some(id),
+            title: focused(&spec.title),
+            notes: TextEdit::new(&spec.notes),
+            assignee: spec.assignee,
+            channel: spec.channel,
+            error: None,
+        };
+    }
+
+    pub fn choose_task_assignee(&mut self, agent: Option<AgentId>) {
+        self.task_form.assignee = agent;
+    }
+
+    pub fn choose_task_channel(&mut self, channel: Option<ChannelId>) {
+        self.task_form.channel = channel;
+    }
+
+    pub fn save_task(&mut self) {
+        let form = &self.task_form;
+        let source = form.editing.and_then(|id| self.core.tasks().iter().find(|t| t.id == id)?.spec.source.clone());
+        let spec = TaskSpec {
+            title: form.title.text.clone(),
+            notes: form.notes.text.clone(),
+            assignee: form.assignee,
+            channel: form.channel,
+            source,
+        };
+        let command = match form.editing {
+            Some(task) => Command::UpdateTask { task, spec },
+            None => Command::CreateTask { spec },
+        };
+        match self.core.execute(command) {
+            Ok(_) => self.task_form = TaskForm::default(),
+            Err(e) => self.task_form.error = Some(e.to_string()),
+        }
+    }
+
+    pub fn cancel_task(&mut self) {
+        self.task_form = TaskForm::default();
+    }
+
+    pub fn start_task(&mut self, task: TaskId) {
+        self.post(Command::StartTask { task }, Followup::Chat);
+    }
+
+    pub fn move_task(&mut self, task: TaskId, status: TaskStatus) {
+        self.post(Command::MoveTask { task, status }, Followup::Chat);
+    }
+
+    pub fn delete_task(&mut self, task: TaskId) {
+        self.post(Command::DeleteTask { task }, Followup::Chat);
+    }
+
+    /// Where the task is worked on: its channel, or its agent's direct one.
+    pub fn open_task_chat(&mut self, task: TaskId) {
+        let Some(task) = self.core.tasks().iter().find(|t| t.id == task) else { return };
+        let channel = task.spec.channel.or_else(|| task.spec.assignee.and_then(|a| self.core.direct_channel(a)));
+        if let Some(channel) = channel {
+            self.section = Section::Chats;
+            self.open_channel(channel);
+        }
+    }
+}

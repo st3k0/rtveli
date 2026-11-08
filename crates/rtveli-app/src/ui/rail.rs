@@ -30,6 +30,7 @@ pub fn view(app: &App, k: &Kit) -> El {
         (Section::Chats, &icons::CHATS, "Chats"),
         (Section::Agents, &icons::AGENTS, "Agents"),
         (Section::Workflows, &icons::WORKFLOWS, "Workflows"),
+        (Section::Tasks, &icons::TASKS, "Tasks"),
     ] {
         rail = rail.child(section_button(app, section, glyph, label, k));
     }
@@ -100,6 +101,7 @@ fn section_button(app: &App, section: Section, glyph: &'static Icon, label: &str
         Section::Chats => "rail-chats",
         Section::Agents => "rail-agents",
         Section::Workflows => "rail-workflows",
+        Section::Tasks => "rail-tasks",
     };
     button(
         key,
@@ -129,6 +131,15 @@ fn attention(app: &App, section: Section, k: &Kit) -> Option<Color> {
             if asking || approving { Some(k.c.warning.fg) } else { core.any_busy().then_some(k.c.info.fg) }
         }
         Section::Agents => core.agents().iter().any(|a| core.agent_status(a.id).is_busy()).then_some(k.c.info.fg),
+        // Work waiting for a person to check it, else work under way.
+        Section::Tasks => {
+            let tasks = core.tasks();
+            if tasks.iter().any(|t| t.status == rtveli_core::model::TaskStatus::Review) {
+                Some(k.c.warning.fg)
+            } else {
+                tasks.iter().any(|t| t.status == rtveli_core::model::TaskStatus::Doing).then_some(k.c.info.fg)
+            }
+        }
         Section::Workflows => core.workflows().iter().find_map(|w| match core.active_run(w.id)?.status {
             RunStatus::AwaitingApproval => Some(k.c.warning.fg),
             _ => Some(k.c.info.fg),

@@ -90,6 +90,23 @@ fn an_isolated_agents_branch_is_kept_and_goes_with_it() {
 }
 
 #[test]
+fn tasks_are_kept_and_lose_their_agent_when_it_goes() {
+    use rtveli_model::{TaskSpec, TaskStatus};
+    let mut store = Store::open_in_memory().unwrap();
+    let ada = store.create_agent(&spec("Ada")).unwrap();
+    let spec = TaskSpec { title: "Fix sign-in".into(), assignee: Some(ada.id), ..TaskSpec::default() };
+    let mut task = store.create_task(&spec).unwrap();
+    task.status = TaskStatus::Review;
+    store.save_task(&task).unwrap();
+    assert_eq!(store.tasks().unwrap(), [task.clone()]);
+    store.delete_agent(ada.id).unwrap();
+    let kept = &store.tasks().unwrap()[0];
+    assert_eq!((kept.spec.assignee, kept.status), (None, TaskStatus::Review), "the task stays, unassigned");
+    store.delete_task(task.id).unwrap();
+    assert!(store.tasks().unwrap().is_empty());
+}
+
+#[test]
 fn skills_start_with_three_and_names_are_unique() {
     use rtveli_model::SkillSpec;
     let store = Store::open_in_memory().unwrap();

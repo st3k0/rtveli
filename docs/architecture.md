@@ -276,6 +276,20 @@ repository never touch each other's files or the user's checkout.
   sender left uncommitted, adds to the task where its branch is and how to diff it, and records the
   branch on the `Handoff` message.
 
+## The task board
+
+- **Tasks** (`tasks`): a title, notes, an assignee (unassigned if the agent goes), a channel (the
+  assignee's direct channel when none), a source link, and a status: To do, Doing, In review, Done.
+  `CreateTask`, `UpdateTask`, `MoveTask` and `StartTask` are open to members on a server;
+  `DeleteTask` is the owner's.
+- **Starting** posts the task as the person's message in its channel (mentioning the agent in a
+  group channel), which goes to the agent like any message, and keeps that message on the task.
+- **Moving on.** Work remembers the message it answers (`Work::origin`, kept when interrupted work
+  restarts on a fallback); when that turn ends the task still Doing moves to In review, or back to
+  To do if the turn didn't finish, and the channel says so. People mark tasks Done.
+- **Agents' tools.** `create_task` (in To do, in the calling channel, optionally for a named
+  agent), `list_tasks`, and `update_task` (move it, but not to done; add a note under its name).
+
 ## Picking sessions up again
 
 - **Saved.** When a session is ready the core saves the agent's session id for that channel and
@@ -414,6 +428,7 @@ One SQLite file, WAL mode, foreign keys on. Migrations are SQL strings applied i
 | `branches` | an isolated agent's branch: repository, name, base branch and commit, worktree (deleted with the agent) |
 | `permission_rules` | an agent (or NULL: every agent), a title pattern, allow or refuse (deleted with the agent) |
 | `attachments` | files attached to messages: name, size, and where Rtveli kept its copy |
+| `tasks` | the board: title, notes, assignee and channel (set to NULL when they go), source, status, the starting message |
 | `sessions` | each agent's session per channel: provider kind, session id, last message shown (deleted with either) |
 | `skills` | instructions used with a slash: a unique name, what it's for, the instructions |
 | `memories` | what agents remember: an agent's notes, or (NULL agent) the team's (deleted with the agent) |

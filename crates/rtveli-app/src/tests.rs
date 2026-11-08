@@ -494,6 +494,45 @@ fn people_add_and_forget_what_agents_remember() {
 }
 
 #[test]
+fn tasks_are_put_up_started_finished_and_deleted_on_the_board() {
+    use rtveli_core::model::TaskStatus;
+    let mut rt = preview(scenes::team);
+    press(&mut rt, "rail-tasks");
+    assert_on_screen(&rt, &["board", "board-todo", "board-review", "board-new"]);
+    press(&mut rt, "board-new");
+    press(&mut rt, "task-save");
+    assert_eq!(rt.state.task_form.error.as_deref().map(|e| e.starts_with("Give the task a title")), Some(true));
+    let ada = rt.state.core.agents()[0].id;
+    set(&mut rt, |app| app.task_form.title = TextEdit::new("Fix sign-in"));
+    press(&mut rt, &format!("task-assignee-{}", ada.0));
+    press(&mut rt, "task-save");
+    let task = rt.state.core.tasks()[0].clone();
+    assert_eq!(
+        (task.spec.title.as_str(), task.spec.assignee, task.status),
+        ("Fix sign-in", Some(ada), TaskStatus::Todo)
+    );
+    assert_on_screen(&rt, &[&format!("task-{}", task.id.0), &format!("task-row-{}", task.id.0)]);
+
+    press(&mut rt, &format!("task-start-{}", task.id.0));
+    assert_eq!(rt.state.core.tasks()[0].status, TaskStatus::Doing);
+    let dm = rt.state.core.direct_channel(ada).unwrap_or_else(|| panic!("no channel"));
+    let posted = rt.state.core.messages(dm).last().and_then(|m| m.body.text().map(String::from));
+    assert_eq!(posted.as_deref(), Some("**Task:** Fix sign-in"), "posted in Ada's own chat");
+
+    set(&mut rt, |app| {
+        let _ = app.core.execute(rtveli_core::Command::MoveTask { task: task.id, status: TaskStatus::Review });
+    });
+    press(&mut rt, &format!("task-done-{}", task.id.0));
+    assert_eq!(rt.state.core.tasks()[0].status, TaskStatus::Done);
+    assert!(rt.find(&format!("task-row-{}", task.id.0)).is_none(), "done tasks leave the list");
+
+    press(&mut rt, &format!("task-{}", task.id.0));
+    assert_eq!(rt.state.task_form.editing, Some(task.id));
+    press(&mut rt, "task-delete");
+    assert!(rt.state.core.tasks().is_empty());
+}
+
+#[test]
 fn plan_usage_shows_on_the_rail_and_in_settings() {
     let mut rt = preview(scenes::team);
     assert_on_screen(&rt, &["rail-usage-claude_code", "rail-usage-codex"]);

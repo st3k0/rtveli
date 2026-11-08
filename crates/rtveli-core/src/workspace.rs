@@ -114,6 +114,11 @@ pub trait Workspace {
         &[]
     }
 
+    /// The task board, oldest first.
+    fn tasks(&self) -> &[rtveli_model::Task] {
+        &[]
+    }
+
     /// The files people can mention with `@` in the channel: those in its agents' folders,
     /// relative to them. On a server this asks it, and waits.
     fn files(&mut self, channel: ChannelId) -> Result<Vec<String>, CoreError>;
@@ -284,6 +289,9 @@ impl Workspace for Core {
     fn skills(&self) -> &[rtveli_model::Skill] {
         Core::skills(self)
     }
+    fn tasks(&self) -> &[rtveli_model::Task] {
+        Core::tasks(self)
+    }
     fn unread(&self, channel: ChannelId) -> usize {
         Core::unread_for(self, None, channel)
     }
@@ -359,6 +367,8 @@ pub struct Snapshot {
     pub memories: Vec<rtveli_model::Memory>,
     #[serde(default)]
     pub skills: Vec<rtveli_model::Skill>,
+    #[serde(default)]
+    pub tasks: Vec<rtveli_model::Task>,
     /// Where new agents' folders go by default, on the server.
     pub agents_folder: PathBuf,
     /// Whether anything runs or waits anywhere.
@@ -571,6 +581,7 @@ impl Core {
             rules: Core::rules(self).to_vec(),
             memories: Core::memories(self).to_vec(),
             skills: Core::skills(self).to_vec(),
+            tasks: Core::tasks(self).to_vec(),
             agents_folder: paths::agents_folder(),
             busy: Core::any_busy(self),
         }

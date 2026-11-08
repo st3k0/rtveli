@@ -17,6 +17,7 @@ mod search;
 mod sessions;
 pub use sessions::SavedSession;
 mod skills;
+mod tasks;
 mod workflows;
 
 use std::path::Path;

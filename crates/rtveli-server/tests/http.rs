@@ -327,3 +327,20 @@ fn only_owners_write_skills_and_everyone_uses_them() {
     let names: Vec<&str> = state["skills"].as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap()).collect();
     assert_eq!(names, ["deploy", "explain", "fix-tests", "review"]);
 }
+
+#[test]
+fn members_work_the_board_and_owners_delete_from_it() {
+    let server = server();
+    let (_, state) = server.get(&server.owner, "/api/state");
+    let ada = ids(&state, "agents", "Ada");
+    let spec = json!({ "title": "Fix sign-in", "notes": "", "assignee": ada, "channel": null });
+    let (status, body) = server.command(&server.nino, json!({ "command": "create_task", "spec": spec }));
+    assert_eq!(status, 200);
+    let task = body["outcome"]["TaskCreated"].clone();
+    assert_eq!(server.command(&server.nino, json!({ "command": "start_task", "task": task })).0, 200);
+    let (_, state) = server.get(&server.nino, "/api/state");
+    assert_eq!(state["tasks"][0]["status"], "doing");
+    assert_eq!(server.command(&server.nino, json!({ "command": "move_task", "task": task, "status": "done" })).0, 200);
+    assert_eq!(server.command(&server.nino, json!({ "command": "delete_task", "task": task })).0, 403);
+    assert_eq!(server.command(&server.owner, json!({ "command": "delete_task", "task": task })).0, 200);
+}

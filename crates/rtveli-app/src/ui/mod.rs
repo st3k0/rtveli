@@ -3,6 +3,7 @@
 
 mod agent_editor;
 pub mod avatar;
+mod board;
 mod changes;
 mod channel_editor;
 pub mod chat;
@@ -63,6 +64,7 @@ fn main_pane(app: &App, k: &Kit) -> El {
         (Pane::Connect, _) => connect::view(app, k),
         (Pane::Settings, _) => settings::view(app, k),
         (Pane::Changes, _) => changes::view(app, k),
+        (Pane::Board, _) => board::view(app, k),
         (Pane::AgentEditor | Pane::Chat, _) => agent_editor::view(app, k),
     };
     let mut pane = col().key("main").grow(1.0).min_w(0.0).h_full();
