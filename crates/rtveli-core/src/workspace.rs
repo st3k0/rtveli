@@ -25,6 +25,30 @@ pub trait Workspace {
     fn workflows(&self) -> &[Workflow];
     fn messages(&self, channel: ChannelId) -> &[Message];
 
+    /// Whether the channel has older messages than [`messages`](Self::messages) holds.
+    fn has_earlier(&self, _channel: ChannelId) -> bool {
+        false
+    }
+
+    /// Bring a page of the channel's older messages in front of those held; how many came. On
+    /// a server this asks it, and waits.
+    fn load_earlier(&mut self, _channel: ChannelId) -> Result<usize, CoreError> {
+        Ok(0)
+    }
+
+    /// Bring older messages in front until message `to` is held (a search hit to show); how
+    /// many came. A page at a time, unless the workspace can reach it at once.
+    fn load_earlier_to(&mut self, channel: ChannelId, to: MessageId) -> Result<usize, CoreError> {
+        let mut loaded = 0;
+        while self.messages(channel).first().is_some_and(|m| m.id > to) && self.has_earlier(channel) {
+            match self.load_earlier(channel)? {
+                0 => break,
+                n => loaded += n,
+            }
+        }
+        Ok(loaded)
+    }
+
     fn agent(&self, id: AgentId) -> Option<&Agent> {
         self.agents().iter().find(|a| a.id == id)
     }
@@ -267,6 +291,12 @@ impl Workspace for Core {
     }
     fn messages(&self, channel: ChannelId) -> &[Message] {
         Core::messages(self, channel)
+    }
+    fn has_earlier(&self, channel: ChannelId) -> bool {
+        Core::has_earlier(self, channel)
+    }
+    fn load_earlier(&mut self, channel: ChannelId) -> Result<usize, CoreError> {
+        Core::load_earlier(self, channel)
     }
     fn is_streaming(&self, channel: ChannelId, message: MessageId) -> bool {
         Core::is_streaming(self, channel, message)
@@ -528,6 +558,18 @@ pub struct ChannelMessages {
     /// only those added or changed since the client's revision, to merge by id.
     pub complete: bool,
     pub messages: Vec<Message>,
+    /// With `complete`: older messages come before these, a page at a time
+    /// ([`EarlierMessages`]).
+    #[serde(default)]
+    pub earlier: bool,
+}
+
+/// A page of a channel's messages from before the first a client has: oldest first, and
+/// whether there are more before them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EarlierMessages {
+    pub messages: Vec<Message>,
+    pub more: bool,
 }
 
 impl ChannelMessages {
@@ -664,12 +706,21 @@ impl Core {
         let messages = match seen.filter(|s| s.epoch == epoch && s.rev <= rev) {
             Some(seen) => {
                 let changed: Vec<Message> = conversation.changed_since(seen.rev).cloned().collect();
-                return Some(ChannelMessages { channel, epoch, rev, complete: false, messages: changed });
+                return Some(ChannelMessages {
+                    channel,
+                    epoch,
+                    rev,
+                    complete: false,
+                    messages: changed,
+                    earlier: false,
+                });
             }
             None => conversation.messages(),
         };
-        let latest = messages[messages.len().saturating_sub(limit)..].to_vec();
-        Some(ChannelMessages { channel, epoch, rev, complete: true, messages: latest })
+        let start = messages.len().saturating_sub(limit);
+        let earlier = start > 0 || conversation.has_earlier();
+        let latest = messages[start..].to_vec();
+        Some(ChannelMessages { channel, epoch, rev, complete: true, messages: latest, earlier })
     }
 }
 

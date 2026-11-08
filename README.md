@@ -117,6 +117,8 @@ cargo run -p rtveli-app
   web, paste a screenshot too). Rtveli keeps a copy and tells the agents the message goes to where
   to read it; agents with tools open it themselves. Up to 25 MB a file. The web shows pictures as
   pictures.
+- **All of a chat's history.** Scroll to the top and older messages come a page at a time, without
+  losing your place; a search hit from long ago brings the chat back to it.
 - **`@` for agents and files.** Type `@` and the composer lists the channel's agents (and `@all`)
   and the files in their folders; the arrows choose, Tab or Return puts it in. An agent a message
   goes to is told which files it names (`@src/session.rs`) are in its folder, to read them.

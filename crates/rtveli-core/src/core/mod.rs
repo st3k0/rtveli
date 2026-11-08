@@ -245,6 +245,44 @@ impl Core {
         self.conversations.get(&channel).map_or(&[], Conversation::messages)
     }
 
+    /// Whether the channel has older messages than those loaded.
+    pub fn has_earlier(&self, channel: ChannelId) -> bool {
+        self.conversations.get(&channel).is_some_and(Conversation::has_earlier)
+    }
+
+    /// Load a page of the channel's older messages in front of those loaded; how many came.
+    pub fn load_earlier(&mut self, channel: ChannelId) -> Result<usize, CoreError> {
+        let Some(conversation) = self.conversations.get_mut(&channel) else { return Ok(0) };
+        Ok(conversation.load_earlier(&self.store)?)
+    }
+
+    /// How many of the channel's messages are from `from` on and before `before`: how far back a
+    /// page must reach to show `from`.
+    pub fn count_messages_between(
+        &self,
+        channel: ChannelId,
+        from: MessageId,
+        before: MessageId,
+    ) -> Result<usize, CoreError> {
+        Ok(self.store.count_messages_between(channel, from, before)?)
+    }
+
+    /// Up to `limit` of the channel's messages from before `before`, oldest first, and whether
+    /// there are more: a page back for a client (the server's API).
+    pub fn messages_before(
+        &self,
+        channel: ChannelId,
+        before: MessageId,
+        limit: usize,
+    ) -> Result<(Vec<Message>, bool), CoreError> {
+        let mut page = self.store.messages_before(channel, before, limit + 1)?;
+        let more = page.len() > limit;
+        if more {
+            page.remove(0);
+        }
+        Ok((page, more))
+    }
+
     /// Whether `message` is still receiving streamed text.
     pub fn is_streaming(&self, channel: ChannelId, message: MessageId) -> bool {
         self.conversations.get(&channel).is_some_and(|c| c.is_streaming(message))

@@ -1045,3 +1045,53 @@ fn an_agents_effort_and_look_survive_an_edit() {
     );
     assert_eq!(core.snapshot().agents[0].face, agent.look());
 }
+
+/// A long channel opens on its latest 1,000 messages; older ones come a page at a time, in
+/// front, until the first, and a client can ask for any page back.
+#[test]
+fn older_messages_come_a_page_at_a_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("rtveli.db");
+    let channel = {
+        let mut core = open(&db);
+        let channel = group(&mut core, "notes", &[]);
+        for i in 0..1_150 {
+            send(&mut core, channel, &format!("note {i}"));
+        }
+        channel
+    };
+    let text = |core: &Core, i: usize| core.messages(channel)[i].body.text().unwrap_or_default().to_string();
+
+    // Going back to a message far behind what's loaded brings the pages before it.
+    let mut core = open(&db);
+    let first = core.messages(channel)[0].id;
+    let (older, _) = core.messages_before(channel, first, 1_000).unwrap();
+    let note_10 = older.iter().find(|m| m.body.text() == Some("note 10")).map(|m| m.id).unwrap();
+    assert_eq!(rtveli_core::Workspace::load_earlier_to(&mut core, channel, note_10).unwrap(), 150);
+    assert!(core.messages(channel).iter().any(|m| m.id == note_10));
+
+    let mut core = open(&db);
+    assert_eq!(core.messages(channel).len(), 1_000);
+    assert_eq!(text(&core, 0), "note 150");
+    assert!(core.has_earlier(channel));
+
+    assert_eq!(core.load_earlier(channel).unwrap(), 100);
+    assert_eq!((core.messages(channel).len(), text(&core, 0)), (1_100, "note 50".to_string()));
+    assert!(core.has_earlier(channel));
+    assert_eq!(core.load_earlier(channel).unwrap(), 50);
+    assert_eq!(text(&core, 0), "note 0");
+    assert!(!core.has_earlier(channel), "that was the first");
+    assert_eq!(core.load_earlier(channel).unwrap(), 0);
+
+    // New messages still land at the end.
+    send(&mut core, channel, "one more");
+    assert_eq!(text(&core, 1_150), "one more");
+
+    // A page for a client: before "note 100", ten, with more before them.
+    let before = core.messages(channel)[100].id;
+    let (page, more) = core.messages_before(channel, before, 10).unwrap();
+    let texts: Vec<&str> = page.iter().filter_map(|m| m.body.text()).collect();
+    assert_eq!((texts.first().copied(), texts.last().copied(), more), (Some("note 90"), Some("note 99"), true));
+    let (page, more) = core.messages_before(channel, core.messages(channel)[5].id, 10).unwrap();
+    assert_eq!((page.len(), more), (5, false));
+}

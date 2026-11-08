@@ -373,3 +373,26 @@ fn a_webhook_takes_tasks_from_anyone_with_its_address() {
         "no secret in the state"
     );
 }
+
+#[test]
+fn earlier_messages_come_in_pages_for_anyone_signed_in() {
+    let server = server();
+    let (_, state) = server.get(&server.owner, "/api/state");
+    let docs = ids(&state, "channels", "docs");
+    for i in 0..5 {
+        server.command(&server.owner, json!({ "command": "send", "channel": docs, "text": format!("note {i}") }));
+    }
+    let (_, view) = server.get(&server.owner, &format!("/api/channels/{docs}"));
+    assert_eq!(view["earlier"], false, "five messages fit");
+    let last = view["messages"].as_array().unwrap().last().unwrap()["id"].as_i64().unwrap();
+
+    let (status, page) = server.get(&server.nino, &format!("/api/channels/{docs}/earlier?before={last}&limit=2"));
+    assert_eq!(status, 200);
+    let texts: Vec<&str> =
+        page["messages"].as_array().unwrap().iter().filter_map(|m| m["body"]["text"].as_str()).collect();
+    assert_eq!((texts, page["more"].as_bool()), (vec!["note 2", "note 3"], Some(true)));
+
+    assert_eq!(server.get(&server.owner, "/api/channels/9999/earlier?before=1").0, 404);
+    let anonymous = http().get(format!("{}/api/channels/{docs}/earlier?before={last}", server.url)).call();
+    assert_eq!(anonymous.map(|r| r.status().as_u16()).unwrap_or(401), 401);
+}

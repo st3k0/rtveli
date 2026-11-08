@@ -18,6 +18,8 @@ use rtveli_store::{Store, StoreError};
 
 /// How much history is loaded for display.
 const LOADED_MESSAGES: usize = 1_000;
+/// How many older messages one page back brings.
+pub(crate) const EARLIER_PAGE: usize = 100;
 
 /// Which kind of streamed text a chunk belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,6 +41,8 @@ pub(crate) struct Conversation {
     revs: Vec<u64>,
     /// The latest revision.
     rev: u64,
+    /// Older messages are still in the store, not loaded.
+    earlier: bool,
 }
 
 impl Conversation {
@@ -46,6 +50,7 @@ impl Conversation {
         let messages = store.recent_messages(channel, LOADED_MESSAGES)?;
         Ok(Conversation {
             channel,
+            earlier: messages.len() == LOADED_MESSAGES,
             revs: vec![0; messages.len()],
             messages,
             streaming: HashMap::new(),
@@ -57,6 +62,32 @@ impl Conversation {
 
     pub(crate) fn messages(&self) -> &[Message] {
         &self.messages
+    }
+
+    /// Whether older messages are in the store, past the first one loaded.
+    pub(crate) fn has_earlier(&self) -> bool {
+        self.earlier
+    }
+
+    /// Load a page of older messages in front of those loaded; how many came. Loaded entries
+    /// move along, so the indexes kept for streaming and tool calls move with them.
+    pub(crate) fn load_earlier(&mut self, store: &Store) -> Result<usize, StoreError> {
+        let Some(first) = self.messages.first().map(|m| m.id) else {
+            self.earlier = false;
+            return Ok(0);
+        };
+        let older = store.messages_before(self.channel, first, EARLIER_PAGE)?;
+        let n = older.len();
+        self.earlier = n == EARLIER_PAGE;
+        if n == 0 {
+            return Ok(0);
+        }
+        self.messages.splice(0..0, older);
+        self.revs.splice(0..0, std::iter::repeat_n(0, n));
+        self.streaming.values_mut().for_each(|i| *i += n);
+        self.tools.values_mut().for_each(|i| *i += n);
+        self.dirty = self.dirty.iter().map(|i| i + n).collect();
+        Ok(n)
     }
 
     /// The latest revision: what a client has seen once it has every entry.

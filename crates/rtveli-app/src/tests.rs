@@ -51,6 +51,13 @@ fn press(rt: &mut Runtime<App>, key: &str) {
     rt.frame(1.0 / 60.0);
 }
 
+/// Whether the element keyed `key` shows in the window: laid out and not scrolled out of view.
+fn visible(rt: &Runtime<App>, key: &str) -> bool {
+    rt.elements()
+        .into_iter()
+        .any(|e| e.key.as_deref() == Some(key) && !e.exiting && e.visible[2] > 0.0 && e.visible[3] > 0.0)
+}
+
 fn assert_on_screen(rt: &Runtime<App>, keys: &[&str]) {
     for key in keys {
         assert!(rt.find(key).is_some(), "`{key}` is on screen");
@@ -1465,4 +1472,91 @@ fn every_scroller_reaches_its_end() {
             assert!(short.is_empty(), "{name}: {key} ends flush or cut off at its bottom, at {bottom}: {short:?}");
         }
     }
+}
+
+/// Scrolling to the top of a long chat brings its older messages in front, a page at a time,
+/// without moving what you were reading, until the first message.
+#[test]
+fn scrolling_up_loads_older_messages() {
+    let server = rtveli_server::test_support::demo_server();
+    let mut remote = connect(&server, &server.owner);
+    let docs = rtveli_core::Workspace::channels(&remote).iter().find(|c| c.name() == "docs").map(|c| c.id).unwrap();
+    for i in 0..420 {
+        rtveli_core::Workspace::execute(&mut remote, Command::send(docs, format!("note {i}"))).unwrap();
+    }
+    let mut app = App::new(remote);
+    app.open_channel(docs);
+    let mut rt = runtime(app);
+    let frames = |rt: &mut Runtime<App>| {
+        for _ in 0..20 {
+            rt.frame(1.0 / 60.0);
+        }
+    };
+    frames(&mut rt);
+    let held = |rt: &Runtime<App>| rt.state.core.messages(docs).len();
+    assert_eq!(held(&rt), 300);
+    assert!(!visible(&rt, "earlier"), "far below, at the latest");
+
+    let first = rt.state.core.messages(docs)[0].id;
+    let (x, y) = rt.find("conversation").unwrap();
+    for _ in 0..200 {
+        rt.wheel(x, y, 2_000.0);
+        rt.frame(1.0 / 60.0);
+        if held(&rt) > 300 {
+            break;
+        }
+    }
+    frames(&mut rt);
+    assert_eq!(held(&rt), 400, "reaching the top loaded a page");
+    assert!(visible(&rt, &format!("message-{}", first.0)), "what was at the top is still on screen");
+    assert!(!visible(&rt, "earlier"), "and the next page waits above it");
+
+    for _ in 0..200 {
+        rt.wheel(x, y, 2_000.0);
+        rt.frame(1.0 / 60.0);
+        if held(&rt) > 400 {
+            break;
+        }
+    }
+    frames(&mut rt);
+    assert_eq!(held(&rt), 420);
+    assert!(!rt.state.core.has_earlier(docs));
+    assert!(rt.find("earlier").is_none(), "that was the first message");
+}
+
+/// A search hit from long ago, before what the chat holds: going to it brings everything back
+/// to it, and it shows, marked.
+#[test]
+fn search_goes_to_messages_from_long_ago() {
+    let server = rtveli_server::test_support::demo_server();
+    let mut remote = connect(&server, &server.owner);
+    let docs = rtveli_core::Workspace::channels(&remote).iter().find(|c| c.name() == "docs").map(|c| c.id).unwrap();
+    rtveli_core::Workspace::execute(&mut remote, Command::send(docs, "the zebra migration plan")).unwrap();
+    for i in 0..450 {
+        rtveli_core::Workspace::execute(&mut remote, Command::send(docs, format!("note {i}"))).unwrap();
+    }
+    let mut app = App::new(remote);
+    app.open_channel(docs);
+    let mut rt = runtime(app);
+    assert_eq!(rt.state.core.messages(docs).len(), 300);
+
+    key(&mut rt, rune::Key::Command('k'), true);
+    set(&mut rt, |app| {
+        if let Some(palette) = &mut app.palette {
+            palette.query = TextEdit::new("zebra");
+        }
+        app.palette_edited();
+    });
+    let items = rt.state.palette_items();
+    let Some(hit) = items.iter().position(|i| matches!(i.target, crate::app::Target::Message(_))) else {
+        panic!("no message found: {items:?}")
+    };
+    press(&mut rt, &format!("palette-item-{hit}"));
+    for _ in 0..20 {
+        rt.frame(1.0 / 60.0);
+    }
+    let marked = rt.state.highlight.unwrap_or_else(|| panic!("nothing marked"));
+    assert!(rt.state.core.messages(docs).iter().any(|m| m.id == marked), "brought back to it");
+    assert!(rt.state.core.messages(docs).len() < 300 + 200, "in one reach, not every page");
+    assert!(visible(&rt, &format!("message-{}", marked.0)), "and it shows");
 }

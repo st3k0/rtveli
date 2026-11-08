@@ -186,7 +186,9 @@ client of it like the window.
 - **The API** (`api.rs`) is small and typed: `GET /api/state` answers a `Snapshot` (agents with
   their status, channels with each member's session and the pending questions, workflows with their
   runs, people, who you are, and each channel's latest entry as one line), `GET /api/channels/{id}` a
-  channel's latest 300 messages, or with `?epoch=…&since=…` only those added or changed since,
+  channel's latest 300 messages (and whether older ones exist), or with `?epoch=…&since=…` only
+  those added or changed since, `GET /api/channels/{id}/earlier?before=…` a page of 100 older ones
+  (with `&to=…`, reaching back to that message at once, for a search hit),
   `POST /api/command` takes a serialized `Command`, the same enum the window uses (a webhook's
   `CreateHook` answers its token once), `/api/people` invites and removes people (the owner's;
   everyone reads the people in the `Snapshot`, so the desktop app's `Workspace::team` is always
@@ -410,7 +412,17 @@ repository never touch each other's files or the user's checkout.
 - **Asking.** `Workspace::search`; on a server `GET /api/search?q=`, for anyone signed in.
 - **The palette** is the client's: names come from the state it has (chats by latest activity,
   then workflows and actions), messages from the search, from two characters typed. Choosing a
-  message opens its channel, marks it and scrolls it into view when it's among the messages held.
+  message opens its channel, brings older messages back to it if it's further back than those
+  held (`Workspace::load_earlier_to`), marks it and scrolls it into view.
+
+## History
+
+A channel opens on its latest messages: this computer's core loads 1,000, a server sends 300.
+Older ones come a page of 100 at a time (`Workspace::load_earlier`) as the reader scrolls to the
+top, in front of what's there, without moving what they were reading (`Tx::keep_on_screen` on the
+desktop, the scroll height on the web). Once a page is loaded, nothing drops off the front until
+the channel is fetched whole again. The local conversation shifts the indexes it keeps for
+streaming and tool calls along with the messages.
 
 ## Permission rules
 
