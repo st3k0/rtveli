@@ -378,6 +378,16 @@ pub fn usage(app: &mut App) {
             }
         }
     }
+    // A monthly cap with room left, and Ada's daily one nearly reached.
+    let budgets = [
+        rtveli_core::model::Budget { agent: None, limit: rtveli_core::model::Limit::Tokens(25_000_000) },
+        rtveli_core::model::Budget { agent: Some(ada), limit: rtveli_core::model::Limit::Tokens(800_000) },
+    ];
+    for budget in budgets {
+        if let Err(e) = app.core.execute(Command::SetBudget { budget }) {
+            panic!("preview budget: {e}");
+        }
+    }
     app.open_settings_tab(crate::app::SettingsTab::Usage);
 }
 

@@ -311,6 +311,9 @@ impl Core {
         if self.live.get(&key).is_some_and(|l| l.working) {
             return Ok(());
         }
+        if self.queue.get(&key).is_none_or(VecDeque::is_empty) || !self.budget_allows(key) {
+            return Ok(());
+        }
         let Some(work) = self.queue.get_mut(&key).and_then(VecDeque::pop_front) else { return Ok(()) };
         if matches!(self.status(key.agent, key.channel), Status::Idle | Status::Stopped) {
             self.start_session(key)?;
@@ -481,6 +484,7 @@ impl Core {
         let mut changed = self.serve_team_calls();
         changed |= self.poll_probes();
         changed |= self.run_due_workflows(rtveli_model::Timestamp::now());
+        changed |= self.recheck_budgets();
         let keys: Vec<SessionKey> = self.live.keys().copied().collect();
         let mut finished = Vec::new();
         for key in keys {

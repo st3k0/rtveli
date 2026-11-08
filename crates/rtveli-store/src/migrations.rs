@@ -306,6 +306,16 @@ const MIGRATIONS: &[&str] = &[
     ) STRICT;
     CREATE INDEX reviews_agent ON reviews(agent_id, id);
     "#,
+    // 21: spending caps: the workspace's monthly one (scope 'workspace') and agents' daily ones.
+    r#"
+    CREATE TABLE budgets (
+        scope    TEXT    PRIMARY KEY,
+        agent_id INTEGER REFERENCES agents(id) ON DELETE CASCADE,
+        kind     TEXT    NOT NULL,
+        amount   INTEGER NOT NULL
+    ) STRICT;
+    CREATE INDEX usage_agent_at ON usage(agent_id, at);
+    "#,
 ];
 
 /// The schema version this build writes.

@@ -93,6 +93,62 @@ impl ModelPrice {
     }
 }
 
+/// A cap on spending: the whole workspace's in a month, or one agent's in a day (in the
+/// workspace's time zone). Reached, the agent's next turns wait until the period turns over, the
+/// cap is raised, or someone lets one more through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Budget {
+    /// Whose: an agent's daily cap, or (`None`) the workspace's monthly one.
+    pub agent: Option<crate::AgentId>,
+    pub limit: Limit,
+}
+
+/// How much a budget allows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "amount", rename_all = "snake_case")]
+pub enum Limit {
+    Tokens(u64),
+    /// Millionths of a dollar. Only priced turns count toward it.
+    Dollars(u64),
+}
+
+impl Limit {
+    /// Whether `spent` reached it.
+    pub fn reached(self, spent: Spend) -> bool {
+        match self {
+            Limit::Tokens(cap) => spent.tokens.total() >= cap,
+            Limit::Dollars(cap) => spent.cost_micros.unwrap_or(0) >= cap,
+        }
+    }
+
+    /// "1M tokens", "$20.00".
+    pub fn label(self) -> String {
+        match self {
+            Limit::Tokens(n) => format!("{} tokens", count_label(n)),
+            Limit::Dollars(micros) => dollars(micros),
+        }
+    }
+
+    /// What `spent` comes to, in its unit: "640k tokens", "$12.40".
+    pub fn spent_label(self, spent: Spend) -> String {
+        match self {
+            Limit::Tokens(_) => format!("{} tokens", count_label(spent.tokens.total())),
+            Limit::Dollars(_) => dollars(spent.cost_micros.unwrap_or(0)),
+        }
+    }
+}
+
+/// A budget with what's been spent against it this period.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BudgetState {
+    #[serde(flatten)]
+    pub budget: Budget,
+    /// Its agent's name, when it's an agent's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub spent: Spend,
+}
+
 /// What was spent over the last days, for Settings → Usage.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct UsageReport {
@@ -105,6 +161,9 @@ pub struct UsageReport {
     pub total: Spend,
     /// Every price set, priced models or not.
     pub prices: Vec<ModelPrice>,
+    /// The workspace's budget first, then agents', with this period's spending.
+    #[serde(default)]
+    pub budgets: Vec<BudgetState>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

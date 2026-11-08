@@ -184,6 +184,18 @@ pub enum Command {
     Cancel {
         channel: ChannelId,
     },
+    /// Cap spending: an agent's in a day, or the workspace's in a month (owners).
+    SetBudget {
+        budget: rtveli_model::Budget,
+    },
+    /// Take a cap away: an agent's, or (`None`) the workspace's.
+    RemoveBudget {
+        agent: Option<AgentId>,
+    },
+    /// Let an agent held by a budget start one more turn.
+    ContinueOnce {
+        agent: AgentId,
+    },
     /// Price a model's tokens from now on, in dollars per million (owners).
     SetPrice {
         price: rtveli_model::ModelPrice,
@@ -253,6 +265,8 @@ pub enum CoreError {
     NoSuchHook,
     #[error("Give the model's name and prices of 0 or more dollars per million tokens.")]
     BadPrice,
+    #[error("Set a budget above zero, or remove it.")]
+    BadBudget,
     #[error("That question is gone, or someone answered it already.")]
     NoSuchQuestion,
     #[error("Type an answer first.")]

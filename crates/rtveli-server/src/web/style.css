@@ -483,6 +483,13 @@ button.mention { background: none; border: none; padding: 0; color: var(--accent
 .bubble.stopped { display: inline-flex; gap: 8px; align-items: center; background: var(--bad-bg, rgb(235 87 87 / 0.14)); color: var(--text); padding-right: 6px; }
 .bubble.stopped svg { color: var(--bad); }
 .bubble.stopped button { display: inline-flex; gap: 6px; align-items: center; padding: 4px 10px; }
+.bubble.held { display: inline-flex; gap: 8px; align-items: center; background: rgb(217 119 6 / 0.14); color: var(--text); padding-right: 6px; }
+.bubble.held svg { color: var(--warn); flex: none; }
+.bubble.held button { padding: 4px 10px; flex: none; }
+.budget-meter { height: 6px; border-radius: 3px; background: var(--border); margin-top: 6px; overflow: hidden; }
+.budget-meter > div { height: 100%; border-radius: 3px; background: var(--accent, #4f6ef7); }
+.budget-meter > div.reached { background: var(--bad); }
+.budget-reached { color: var(--bad); }
 .usage-days { display: flex; align-items: flex-end; gap: 3px; width: 100%; height: 96px; }
 .usage-days .bar { flex: 1; border-radius: 2px; background: var(--accent, #4f6ef7); }
 .usage-days .bar.none { background: var(--border); }

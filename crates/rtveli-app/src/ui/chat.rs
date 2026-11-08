@@ -280,6 +280,35 @@ fn working(app: &App, channel: &Channel, k: &Kit) -> El {
             ),
         );
     }
+    // Agents whose work waits on a budget.
+    for &agent in &channel.spec.members {
+        let waiting = app.core.queued(agent, channel.id);
+        let Some(reason) = app.core.budget_hold(agent).filter(|_| waiting > 0) else { continue };
+        let Some(agent) = app.core.agent(agent) else { continue };
+        let id = agent.id;
+        let what = if waiting == 1 { "1 thing waits.".to_string() } else { format!("{waiting} things wait.") };
+        let mut bubble = row()
+            .gap(10.0)
+            .center_y()
+            .pl(12.0)
+            .pr(6.0)
+            .py(6.0)
+            .radius(16.0)
+            .fill(k.c.warning.bg)
+            .child(rune::icon(&super::icons::CHART_COLUMN, 14.0).color(k.c.warning.fg))
+            .child(text(format!("{reason} {what}")).font(k.ty.small).color(k.c.text_base).wrap().shrink());
+        if app.core.place().can_manage() {
+            bubble = bubble.child(
+                rune_kit::Button::new("Continue once")
+                    .on_press(move |s: &mut App| s.continue_once(id))
+                    .build(k)
+                    .key(format!("continue-once-{}", id.0)),
+            );
+        }
+        out = out.child(
+            row().key(format!("held-{}", id.0)).gap(12.0).center_y().child(avatar::agent(app, id, 32.0)).child(bubble),
+        );
+    }
     // Agents that stopped mid-work twice and wait for someone to start them again.
     for &agent in &channel.spec.members {
         let waiting = app.core.queued(agent, channel.id);

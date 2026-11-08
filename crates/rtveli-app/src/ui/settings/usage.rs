@@ -22,8 +22,149 @@ pub fn view(app: &App, k: &Kit) -> Vec<El> {
         parts.push(section("By agent", shares("usage-agent", &report.agents, k), k));
         parts.push(section("By channel", shares("usage-channel", &report.channels, k), k));
     }
+    parts.push(budgets(app, k));
     parts.push(models(app, k));
     parts
+}
+
+/// The caps: each with this period's spending against it, and (owners) a form for one.
+fn budgets(app: &App, k: &Kit) -> El {
+    let Some(report) = &app.usage.report else { return col() };
+    let manage = app.core.place().can_manage();
+    let mut list = card(k).key("budgets").gap(0.0).padding(0.0);
+    for (i, state) in report.budgets.iter().enumerate() {
+        let (title, period) = match &state.name {
+            Some(name) => (name.clone(), "today"),
+            None => ("The workspace".to_string(), "this month"),
+        };
+        let limit = state.budget.limit;
+        let amount = match limit {
+            rtveli_core::model::Limit::Tokens(n) | rtveli_core::model::Limit::Dollars(n) => n.max(1),
+        };
+        let used = match limit {
+            rtveli_core::model::Limit::Tokens(_) => state.spent.tokens.total(),
+            rtveli_core::model::Limit::Dollars(_) => state.spent.cost_micros.unwrap_or(0),
+        };
+        let share = (used as f32 / amount as f32).min(1.0);
+        let reached = limit.reached(state.spent);
+        let key = state.budget.agent.map_or_else(|| "workspace".to_string(), |a| a.0.to_string());
+        // Spent against the cap: the filled part grows by its share, the rest by what's left.
+        let bar = row()
+            .w_full()
+            .h(6.0)
+            .radius(3.0)
+            .fill(k.c.border_weak)
+            .child(rune::el().grow(share).h_full().radius(3.0).fill(if reached { k.c.danger.fg } else { k.c.info.fg }))
+            .child(rune::el().grow(1.0 - share).h_full());
+        let mut line = row()
+            .key(format!("budget-{key}"))
+            .w_full()
+            .px(14.0)
+            .py(10.0)
+            .gap(12.0)
+            .center_y()
+            .child(
+                col()
+                    .grow(1.0)
+                    .shrink()
+                    .min_w(0.0)
+                    .gap(6.0)
+                    .child(
+                        row()
+                            .w_full()
+                            .gap(8.0)
+                            .center_y()
+                            .child(text(title).font(k.ty.ui_medium).color(k.c.text_base))
+                            .child(
+                                text(format!("{} of {} {period}", limit.spent_label(state.spent), limit.label()))
+                                    .font(k.ty.small)
+                                    .color(if reached { k.c.danger.fg } else { k.c.text_muted }),
+                            ),
+                    )
+                    .child(bar),
+            );
+        if manage {
+            let agent = state.budget.agent;
+            line = line.child(
+                Button::new("Remove")
+                    .variant(ButtonVariant::GhostMuted)
+                    .on_press(move |s: &mut App| s.remove_budget(agent))
+                    .build(k)
+                    .key(format!("budget-remove-{key}")),
+            );
+        }
+        list = list.child(divided(i, line, k));
+    }
+    if report.budgets.is_empty() {
+        list = list.child(row().px(14.0).py(12.0).child(text("No budgets: agents spend as they need.").font(k.ty.small).color(k.c.text_muted)));
+    }
+    let mut part = col().w_full().gap(10.0).child(list);
+    if manage {
+        part = part.child(budget_form(app, k));
+    }
+    section("Budgets", part, k)
+}
+
+/// Whose cap (the workspace this month, or an agent today), in tokens or dollars, how much.
+fn budget_form(app: &App, k: &Kit) -> El {
+    let form = &app.usage.budget;
+    let mut whose = row().gap(6.0).flex_wrap().child(form::chip(
+        "budget-scope-workspace".into(),
+        "The workspace, monthly".into(),
+        form.agent.is_none(),
+        None,
+        Box::new(|s| s.choose_budget_scope(None)),
+        k,
+    ));
+    for agent in app.core.agents() {
+        let id = agent.id;
+        whose = whose.child(form::chip(
+            format!("budget-scope-{}", id.0),
+            format!("{}, daily", agent.name()),
+            form.agent == Some(id),
+            Some(crate::ui::avatar::agent(app, id, 16.0)),
+            Box::new(move |s| s.choose_budget_scope(Some(id))),
+            k,
+        ));
+    }
+    let unit = rune_kit::SegmentedControl::new(&["Tokens", "Dollars"], Some(usize::from(form.dollars)))
+        .on_pick(|s: &mut App, i: usize, _| s.usage.budget.dollars = i == 1)
+        .build(k)
+        .key("budget-unit");
+    let amount = TextInput::new(&form.amount)
+        .placeholder(if form.dollars { "20" } else { "2M" })
+        .width(None)
+        .on_edit(|s: &mut App| &mut s.usage.budget.amount)
+        .on_submit(|s: &mut App, _| s.save_budget())
+        .build(k)
+        .key("budget-amount");
+    let mut body = card(k)
+        .key("budget-form")
+        .child(text("Set a budget").font(k.ty.small_medium).color(k.c.text_muted))
+        .child(whose)
+        .child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .center_y()
+                .child(unit)
+                .child(row().grow(1.0).shrink().child(amount))
+                .child(Button::new("Save budget").on_press(App::save_budget).build(k).key("budget-save")),
+        )
+        .child(
+            text(
+                "Reached, an agent's next turns wait (they aren't dropped) until the day or month turns over, the \
+                 budget is raised, or you let one more through. Dollars count priced turns only.",
+            )
+            .font(k.ty.small)
+            .color(k.c.text_faint)
+            .wrap()
+            .w_full(),
+        );
+    if let Some(error) = &form.error {
+        body = body.child(form::error("budget-error", error, k));
+    }
+    body
 }
 
 /// The total, then a bar a day.
