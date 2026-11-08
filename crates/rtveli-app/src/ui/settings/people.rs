@@ -153,13 +153,16 @@ pub fn webhooks(app: &App, k: &Kit) -> El {
             k,
         ));
     }
-    let start = Checkbox::new(hooks.start)
-        .label("Start them at once")
-        .description("Its agent picks each task up as it comes, instead of waiting on the board.")
-        .disabled(hooks.assignee.is_none())
-        .on_toggle(|s: &mut App| s.hooks.start = !s.hooks.start)
-        .build(k)
-        .key("hook-start");
+    let start = form::described(
+        Checkbox::new(hooks.start)
+            .label("Start them at once")
+            .disabled(hooks.assignee.is_none())
+            .on_toggle(|s: &mut App| s.hooks.start = !s.hooks.start)
+            .build(k)
+            .key("hook-start"),
+        "Its agent picks each task up as it comes, instead of waiting on the board.",
+        k,
+    );
     let mut body = card(k)
         .child(form::field("Name", "What posts to it, in a few words.", name, k))
         .child(text("Its tasks go to").font(k.ty.small_medium).color(k.c.text_muted))

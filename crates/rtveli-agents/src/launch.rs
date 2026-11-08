@@ -56,14 +56,31 @@ pub struct CodexLaunch {
     pub resume: Option<String>,
 }
 
-/// An MCP server the agent starts itself, over stdio.
+/// An MCP server for the agent: one it starts itself, over stdio, or one it reaches at an
+/// address (streamable HTTP). Its name prefixes its tools (`mcp__rtveli__handoff`).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct McpServer {
-    /// The server's name; agents prefix its tools with it (`mcp__rtveli__handoff`).
-    pub name: String,
-    pub command: PathBuf,
-    pub args: Vec<String>,
-    pub env: Vec<(String, String)>,
+pub enum McpServer {
+    Stdio { name: String, command: PathBuf, args: Vec<String>, env: Vec<(String, String)> },
+    Http { name: String, url: String },
+}
+
+impl McpServer {
+    pub fn name(&self) -> &str {
+        match self {
+            McpServer::Stdio { name, .. } | McpServer::Http { name, .. } => name,
+        }
+    }
+
+    /// An agent's own server: its address, or its command line split as a shell would.
+    pub fn from_spec(spec: &rtveli_model::McpServerSpec) -> Result<McpServer, LaunchError> {
+        let name = spec.name.trim().to_string();
+        if spec.is_address() {
+            return Ok(McpServer::Http { name, url: spec.source.trim().to_string() });
+        }
+        let mut words = shell_words::split(&spec.source).map_err(|_| LaunchError::BadQuoting)?.into_iter();
+        let command = words.next().ok_or(LaunchError::EmptyCommand)?;
+        Ok(McpServer::Stdio { name, command: PathBuf::from(command), args: words.collect(), env: Vec::new() })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -259,7 +276,7 @@ mod tests {
 
     #[test]
     fn mcp_servers_go_to_agents_with_tools_only() {
-        let server = McpServer { name: "rtveli".into(), command: "/bin/hub".into(), args: vec![], env: vec![] };
+        let server = McpServer::Stdio { name: "rtveli".into(), command: "/bin/hub".into(), args: vec![], env: vec![] };
         let claude = Launch::for_provider(&Provider::default(), "/w").unwrap().with_mcp_server(server.clone());
         assert_eq!(acp(claude).mcp_servers, std::slice::from_ref(&server));
         let codex =

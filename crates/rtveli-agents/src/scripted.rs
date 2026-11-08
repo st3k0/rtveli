@@ -32,6 +32,8 @@ pub struct Options {
     pub limited: bool,
     /// It says it can pick sessions up again (`session/resume`), and does, for any id.
     pub resumable: bool,
+    /// It says it can reach MCP servers at an address (`mcpCapabilities.http`).
+    pub mcp_http: bool,
 }
 
 /// Serve ACP on `input`/`output` until `input` closes.
@@ -46,8 +48,11 @@ pub fn run(input: impl BufRead, output: impl Write, options: &Options) -> io::Re
         let id = msg.get("id").cloned().unwrap_or(Value::Null);
         match msg.get("method").and_then(Value::as_str) {
             Some("initialize") => {
-                let capabilities =
+                let mut capabilities =
                     if options.resumable { json!({ "sessionCapabilities": { "resume": {} } }) } else { json!({}) };
+                if options.mcp_http {
+                    capabilities["mcpCapabilities"] = json!({ "http": true });
+                }
                 agent.reply(
                     &id,
                     json!({ "protocolVersion": 1, "agentCapabilities": capabilities, "authMethods": [] }),
@@ -221,6 +226,22 @@ fn echo_turn<W: Write>(
         } else if let Some(command) = line.strip_prefix("fail ") {
             agent.run(&format!("x{i}"), command, "failed", &format!("error: {command} failed"))?;
         }
+    }
+    // `[servers]`: the MCP servers this session was given, by name, an address marked.
+    if text.contains("[servers]") {
+        let names: Vec<String> = state
+            .mcp_servers
+            .iter()
+            .map(|s| {
+                let name = s.get("name").and_then(Value::as_str).unwrap_or("?");
+                if s.get("type").and_then(Value::as_str) == Some("http") {
+                    format!("{name} (address)")
+                } else {
+                    name.to_string()
+                }
+            })
+            .collect();
+        agent.say(&format!(" Servers: {}.", names.join(", ")))?;
     }
     let mut stop = "end_turn";
     if text.contains("permission") {
@@ -523,7 +544,13 @@ mod tests {
         run(
             input.as_bytes(),
             &mut output,
-            &Options { persona: Persona::Demo, delay: Duration::ZERO, limited: false, resumable: false },
+            &Options {
+                persona: Persona::Demo,
+                delay: Duration::ZERO,
+                limited: false,
+                resumable: false,
+                mcp_http: false,
+            },
         )
         .unwrap();
         // The tool calls' titles, then the reply as one text.

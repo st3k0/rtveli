@@ -1777,3 +1777,43 @@ fn a_question_card_takes_an_answer_and_the_agent_hears_it() {
     assert_on_screen(&rt, &[&format!("question-{}-answered", id.0)]);
     assert!(rt.find(&format!("question-{}-option-0", id.0)).is_none(), "answered once");
 }
+
+/// MCP servers of an agent's own, from its page: a bad one is refused, a good one kept with the
+/// agent, and removed again.
+#[test]
+fn an_agent_gets_mcp_servers_of_its_own_from_its_page() {
+    let mut rt = preview(scenes::chat);
+    let ada = rt.state.core.agents().iter().find(|a| a.name() == "Ada").map(|a| a.id).unwrap();
+    set(&mut rt, |app| app.edit_agent(ada));
+    press(&mut rt, "agent-more");
+    assert_on_screen(&rt, &["agent-mcp", "agent-mcp-name", "agent-mcp-source", "agent-mcp-add"]);
+
+    set(&mut rt, |app| {
+        app.agent_editor.mcp_name = TextEdit::new("rtveli");
+        app.agent_editor.mcp_source = TextEdit::new("npx server");
+    });
+    press(&mut rt, "agent-mcp-add");
+    assert!(rt.state.agent_editor.error.as_deref().is_some_and(|e| e.contains("another")), "rtveli is taken");
+    set(&mut rt, |app| {
+        app.agent_editor.mcp_name = TextEdit::new("github");
+        app.agent_editor.mcp_source = TextEdit::new("npx -y @modelcontextprotocol/server-github");
+    });
+    press(&mut rt, "agent-mcp-add");
+    set(&mut rt, |app| {
+        app.agent_editor.mcp_name = TextEdit::new("docs");
+        app.agent_editor.mcp_source = TextEdit::new("https://mcp.example.com/mcp");
+    });
+    press(&mut rt, "agent-mcp-add");
+    assert_eq!(rt.state.agent_editor.error, None);
+    assert_on_screen(&rt, &["agent-mcp-0", "agent-mcp-1"]);
+    press(&mut rt, "agent-save");
+    let kept: Vec<String> = rt.state.core.agent(ada).unwrap().spec.mcp_servers.iter().map(|s| s.name.clone()).collect();
+    assert_eq!(kept, ["github", "docs"]);
+
+    set(&mut rt, |app| app.edit_agent(ada));
+    assert!(rt.state.agent_editor.more, "an agent with servers opens with them showing");
+    press(&mut rt, "agent-mcp-remove-0");
+    press(&mut rt, "agent-save");
+    let kept: Vec<String> = rt.state.core.agent(ada).unwrap().spec.mcp_servers.iter().map(|s| s.name.clone()).collect();
+    assert_eq!(kept, ["docs"]);
+}

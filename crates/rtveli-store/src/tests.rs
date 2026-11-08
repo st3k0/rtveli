@@ -17,6 +17,7 @@ fn spec(name: &str) -> AgentSpec {
         effort: None,
         look: None,
         isolated: false,
+        mcp_servers: Vec::new(),
     }
 }
 

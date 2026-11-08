@@ -22,6 +22,8 @@ use crate::session::Emit;
 
 /// How many of the program's last stderr lines to keep for explaining a crash.
 const STDERR_TAIL: usize = 20;
+/// How long a crash waits for the rest of the program's stderr.
+const STDERR_DRAIN: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// A running agent program.
 pub(crate) struct Program {
@@ -62,6 +64,8 @@ impl Program {
         let child = Arc::new(Mutex::new(child));
         let conn = Arc::new(Conn::new(stdin));
         let tail = Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_TAIL)));
+        // Says when stderr has closed, so a crash's last words are in the tail before it's read.
+        let (stderr_done, stderr_closed) = std::sync::mpsc::channel::<()>();
 
         {
             let tail = tail.clone();
@@ -74,6 +78,7 @@ impl Program {
                     }
                     tail.push_back(line);
                 }
+                let _ = stderr_done.send(());
             })?;
         }
         {
@@ -89,6 +94,9 @@ impl Program {
                 let code = exit_code(&child);
                 tracing::info!(?code, "agent exited");
                 if code != Some(0) {
+                    // Its last lines may still be on their way; a child it left running can keep
+                    // stderr open, so not for long.
+                    let _ = stderr_closed.recv_timeout(STDERR_DRAIN);
                     let tail: Vec<String> = lock(&tail).iter().cloned().collect();
                     if !tail.is_empty() {
                         emit.send(SessionEvent::Error(tail.join("\n")));

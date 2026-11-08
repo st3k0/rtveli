@@ -283,6 +283,10 @@ const MIGRATIONS: &[&str] = &[
         cached REAL
     ) STRICT;
     "#,
+    // 18: an agent's own MCP servers, as JSON.
+    r#"
+    ALTER TABLE agents ADD COLUMN mcp_servers TEXT;
+    "#,
 ];
 
 /// The schema version this build writes.

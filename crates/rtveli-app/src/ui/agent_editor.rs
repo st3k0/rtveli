@@ -266,7 +266,13 @@ fn more(app: &App, k: &Kit) -> El {
         "no fallback".to_string()
     };
     let isolated = if editor.isolated { " on its own branch" } else { "" };
-    let summary = format!("Works in {}{isolated} · {fallback}", super::tidy_path(Path::new(editor.folder.text.trim())));
+    let servers = match editor.mcp.len() {
+        0 => String::new(),
+        1 => " · 1 MCP server".to_string(),
+        n => format!(" · {n} MCP servers"),
+    };
+    let summary =
+        format!("Works in {}{isolated} · {fallback}{servers}", super::tidy_path(Path::new(editor.folder.text.trim())));
     let toggle = row()
         .key("agent-more")
         .role("button")
@@ -289,18 +295,17 @@ fn more(app: &App, k: &Kit) -> El {
                 folder_picker(app, k),
                 k,
             ))
-            .child(
+            .child(form::described(
                 Checkbox::new(editor.isolated)
                     .label("Work on a branch of its own")
-                    .description(
-                        "When the folder is in a git repository, the agent works on its own branch (rtveli/name), \
-                         in a copy of its own. Agents in one repository never touch each other's files or yours, \
-                         and you merge each one's work when it's ready.",
-                    )
                     .on_toggle(App::toggle_isolated)
                     .build(k)
                     .key("agent-isolated"),
-            )
+                "When the folder is in a git repository, the agent works on its own branch (rtveli/name), in a \
+                 copy of its own. Agents in one repository never touch each other's files or yours, and you merge \
+                 each one's work when it's ready.",
+                k,
+            ))
             .child(model_button(app, Which::Fallback, k))
             .child(
                 text("If the main provider's plan runs out, the agent carries on here, where it stopped.")
@@ -309,9 +314,77 @@ fn more(app: &App, k: &Kit) -> El {
                     .wrap()
                     .w_full(),
             )
-            .children(provider_extras(app, Which::Fallback, k));
+            .children(provider_extras(app, Which::Fallback, k))
+            .child(mcp_servers(app, k));
     }
     out
+}
+
+/// The agent's own MCP servers, and a line to add one: a name, and a command or an address.
+fn mcp_servers(app: &App, k: &Kit) -> El {
+    let editor = &app.agent_editor;
+    let mut list = col().key("agent-mcp").w_full().gap(6.0);
+    for (i, server) in editor.mcp.iter().enumerate() {
+        let kind = if server.is_address() { "address" } else { "command" };
+        list = list.child(
+            row()
+                .key(format!("agent-mcp-{i}"))
+                .w_full()
+                .gap(10.0)
+                .px(10.0)
+                .py(7.0)
+                .radius(8.0)
+                .fill(super::tone(k, 0.04))
+                .border(1.0, k.c.border_weak)
+                .center_y()
+                .child(text(server.name.clone()).font(k.ty.ui_medium).color(k.c.text_base))
+                .child(text(server.source.clone()).font(k.ty.mono).color(k.c.text_muted).truncate().grow(1.0).shrink())
+                .child(text(kind).font(k.ty.small).color(k.c.text_faint))
+                .child(
+                    Button::new("Remove")
+                        .variant(ButtonVariant::GhostMuted)
+                        .on_press(move |s: &mut App| s.agent_editor.remove_mcp(i))
+                        .build(k)
+                        .key(format!("agent-mcp-remove-{i}")),
+                ),
+        );
+    }
+    let name = TextInput::new(&editor.mcp_name)
+        .placeholder("github")
+        .width(None)
+        .on_edit(|s: &mut App| &mut s.agent_editor.mcp_name)
+        .build(k)
+        .key("agent-mcp-name");
+    let source = TextInput::new(&editor.mcp_source)
+        .placeholder("npx -y @modelcontextprotocol/server-github")
+        .width(None)
+        .on_edit(|s: &mut App| &mut s.agent_editor.mcp_source)
+        .on_submit(|s: &mut App, _| s.agent_editor.add_mcp())
+        .build(k)
+        .key("agent-mcp-source");
+    list = list.child(
+        row()
+            .w_full()
+            .gap(8.0)
+            .center_y()
+            .child(row().w(140.0).child(name))
+            .child(row().grow(1.0).shrink().child(source))
+            .child(
+                Button::new("Add")
+                    .variant(ButtonVariant::Neutral)
+                    .on_press(|s: &mut App| s.agent_editor.add_mcp())
+                    .build(k)
+                    .key("agent-mcp-add"),
+            ),
+    );
+    labelled(
+        "MCP servers",
+        "Tools of its own, next to Rtveli's: a command it starts, or an address it reaches (https://…). A \
+         command gets Rtveli's environment, so keep keys there (GITHUB_TOKEN), not here. Chat-only providers \
+         take none.",
+        list,
+        k,
+    )
 }
 
 fn folder_picker(app: &App, k: &Kit) -> El {

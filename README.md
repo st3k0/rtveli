@@ -67,7 +67,8 @@ cargo run -p rtveli-app
   read the channel and search further back, see who's here, put up and read tasks, remember and
   forget, read a branch's changes, and ask the people here a question (a card you answer; the agent
   hears it as a new message). Rtveli approves these itself and limits handoff chains (4 deep, 20 an
-  hour per channel). Everything else an agent asks to do still comes to you.
+  hour per channel). Everything else an agent asks to do still comes to you. Give an agent MCP
+  servers of its own on its page (More options): a command it starts or an address it reaches.
 - **Providers:** Claude Code, Codex (your installed `codex`, through its own app-server protocol), Gemini
   (the Gemini CLI), OpenCode, Cursor, Grok Build and Cline (each in its own ACP mode), any ACP agent
   program as a custom command, and chat-only models: Ollama, or any

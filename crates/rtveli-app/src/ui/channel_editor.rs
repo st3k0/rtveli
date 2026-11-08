@@ -30,13 +30,12 @@ pub fn view(app: &App, k: &Kit) -> El {
     for agent in app.core.agents() {
         let id = agent.id;
         let role = agent.role();
-        let mut check = Checkbox::new(editor.members.contains(&id))
+        let check = Checkbox::new(editor.members.contains(&id))
             .label(agent.name())
-            .on_toggle(move |s: &mut App| s.toggle_member(id));
-        if !role.is_empty() {
-            check = check.description(role);
-        }
-        members = members.child(check.build(k).key(format!("member-{}", id.0)));
+            .on_toggle(move |s: &mut App| s.toggle_member(id))
+            .build(k)
+            .key(format!("member-{}", id.0));
+        members = members.child(if role.is_empty() { check } else { form::described(check, role, k) });
     }
     if app.core.agents().is_empty() {
         members = members.child(text("Create an agent first.").font(k.ty.small).color(k.c.text_faint));

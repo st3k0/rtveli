@@ -23,12 +23,15 @@ pub fn view(app: &App, k: &Kit) -> El {
     fields.push(channel_picker(app, k));
     fields.extend(schedule_fields(app, k));
     fields.push(steps(app, k));
-    let paused = Checkbox::new(editor.paused)
-        .label("Paused")
-        .description("A paused workflow keeps its schedule but doesn't run on it.")
-        .on_toggle(|s: &mut App| s.workflow_editor.paused = !s.workflow_editor.paused)
-        .build(k)
-        .key("workflow-paused");
+    let paused = form::described(
+        Checkbox::new(editor.paused)
+            .label("Paused")
+            .on_toggle(|s: &mut App| s.workflow_editor.paused = !s.workflow_editor.paused)
+            .build(k)
+            .key("workflow-paused"),
+        "A paused workflow keeps its schedule but doesn't run on it.",
+        k,
+    );
     fields.push(paused);
     if let Some(id) = editor.workflow {
         fields.push(status_line(app, id, k));

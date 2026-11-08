@@ -101,6 +101,15 @@ Every ACP session (and Codex, through its `mcp_servers` setting) gets an MCP ser
 `Command::AnswerQuestion` (anyone signed in) fills in its answer and queues a message for the agent
 that asked ("Nino answered your question (…): …").
 
+An agent can have MCP servers of its own too (`AgentSpec.mcp_servers`): a name and a command line
+(split as a shell would) or an address (`https://…`). They go to its sessions after `rtveli`, as
+`McpServer::Stdio` or `McpServer::Http`: ACP's `mcpServers` and Codex's `config.mcp_servers`.
+Addresses go only to ACP agents that say they reach them (`agentCapabilities.mcpCapabilities.http`);
+others are told what they work without. Names are checked (`rtveli` is taken, each its own) when
+the agent is saved, and a bad command line fails the session before its team token is handed out.
+There's deliberately no environment per server: agent specs reach every client, so a command
+inherits Rtveli's environment, where keys belong.
+
 ```
 agent ──stdio MCP──► rtveli --mcp ──TCP 127.0.0.1, one JSON line each way──► Hub ──► Core::poll
 ```

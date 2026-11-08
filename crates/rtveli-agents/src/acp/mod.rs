@@ -42,6 +42,7 @@ pub(crate) fn spawn(launch: &AcpLaunch, wake: Wake) -> io::Result<Session> {
     Ok(Session::new(events, commands, program.killer()))
 }
 
+#[derive(Clone)]
 struct Setup {
     cwd: std::path::PathBuf,
     mcp_servers: Vec<Value>,
@@ -50,14 +51,31 @@ struct Setup {
     resume: Option<String>,
 }
 
-/// An MCP server as ACP's `session/new` takes it (stdio transport).
+/// `setup` without the MCP servers reached at an address, saying which were left out.
+fn without_addresses(setup: &Setup, emit: &Emit) -> Setup {
+    let (kept, left): (Vec<Value>, Vec<Value>) =
+        setup.mcp_servers.iter().cloned().partition(|s| s.get("type").and_then(Value::as_str) != Some("http"));
+    if !left.is_empty() {
+        let names: Vec<&str> = left.iter().filter_map(|s| s.get("name").and_then(Value::as_str)).collect();
+        emit.send(SessionEvent::Notice(format!(
+            "This agent can't reach MCP servers at an address, so it works without {}. Give it a command that starts the server instead.",
+            names.join(", ")
+        )));
+    }
+    Setup { mcp_servers: kept, ..setup.clone() }
+}
+
+/// An MCP server as ACP's `session/new` takes it.
 fn mcp_server_json(server: &McpServer) -> Value {
-    json!({
-        "name": server.name,
-        "command": server.command.to_string_lossy(),
-        "args": server.args,
-        "env": server.env.iter().map(|(name, value)| json!({ "name": name, "value": value })).collect::<Vec<_>>(),
-    })
+    match server {
+        McpServer::Stdio { name, command, args, env } => json!({
+            "name": name,
+            "command": command.to_string_lossy(),
+            "args": args,
+            "env": env.iter().map(|(name, value)| json!({ "name": name, "value": value })).collect::<Vec<_>>(),
+        }),
+        McpServer::Http { name, url } => json!({ "type": "http", "name": name, "url": url, "headers": [] }),
+    }
 }
 
 /// Handshake, open a session, then turn commands into requests until the session is dropped.
@@ -69,13 +87,16 @@ fn drive(conn: &Arc<Conn>, emit: &Emit, setup: &Setup, commands: &Receiver<Sessi
         "clientCapabilities": { "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false },
         "clientInfo": { "name": "rtveli", "version": env!("CARGO_PKG_VERSION") },
     });
-    let (auth_methods, can_resume) = match wait(conn.request("initialize", init)) {
+    let (auth_methods, can_resume, reaches_addresses) = match wait(conn.request("initialize", init)) {
         Ok(reply) => (
             reply.get("authMethods").and_then(Value::as_array).cloned().unwrap_or_default(),
             reply.pointer("/agentCapabilities/sessionCapabilities/resume").is_some(),
+            reply.pointer("/agentCapabilities/mcpCapabilities/http").and_then(Value::as_bool) == Some(true),
         ),
         Err(e) => return emit.send(SessionEvent::Error(format!("The agent did not start: {e}"))),
     };
+    // Servers reached at an address only go to agents that say they can reach them.
+    let setup = &if reaches_addresses { setup.clone() } else { without_addresses(setup, emit) };
     // The session it had, if it can pick it up again; else a new one.
     let resumed = match (&setup.resume, can_resume) {
         (Some(id), true) => resume_session(conn, setup, id),

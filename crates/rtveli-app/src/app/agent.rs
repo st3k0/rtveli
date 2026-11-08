@@ -3,7 +3,9 @@
 
 use std::path::PathBuf;
 
-use rtveli_core::model::{Agent, AgentId, AgentSpec, Effort, Look, Provider, ProviderKind, Shape, Swatch};
+use rtveli_core::model::{
+    Agent, AgentId, AgentSpec, Effort, Look, McpServerSpec, Provider, ProviderKind, Shape, Swatch,
+};
 use rtveli_core::{Command, Outcome, Place, paths};
 use rune::TextEdit;
 
@@ -29,6 +31,10 @@ pub struct AgentEditor {
     folder_base: PathBuf,
     /// Work on a branch of its own, when the folder is in a git repository.
     pub isolated: bool,
+    /// Its own MCP servers, and the one being added: a name, and a command or an address.
+    pub mcp: Vec<McpServerSpec>,
+    pub mcp_name: TextEdit,
+    pub mcp_source: TextEdit,
     /// The folder and fallback show.
     pub more: bool,
     /// The model picker, while it's open.
@@ -85,6 +91,9 @@ impl AgentEditor {
             folder_edited: true,
             folder_base,
             isolated: spec.isolated,
+            mcp: spec.mcp_servers.clone(),
+            // Servers to look after show the folder's part of the form.
+            more: !spec.mcp_servers.is_empty(),
             ..AgentEditor::default()
         }
     }
@@ -110,6 +119,32 @@ impl AgentEditor {
             effort: self.effort.filter(|_| self.provider.kind.has_effort()),
             look: Some(self.look),
             isolated: self.isolated,
+            mcp_servers: self.mcp.clone(),
+        }
+    }
+
+    /// Add the server typed, checked as the agent will be; the fields clear for the next.
+    pub fn add_mcp(&mut self) {
+        let server = McpServerSpec {
+            name: self.mcp_name.text.trim().to_string(),
+            source: self.mcp_source.text.trim().to_string(),
+        };
+        let taken = self.mcp.iter().any(|s| s.name.eq_ignore_ascii_case(&server.name));
+        match server.validate() {
+            Ok(()) if taken => self.error = Some(rtveli_core::model::SpecError::McpNameTaken.to_string()),
+            Ok(()) => {
+                self.mcp.push(server);
+                self.mcp_name = TextEdit::default();
+                self.mcp_source = TextEdit::default();
+                self.error = None;
+            }
+            Err(e) => self.error = Some(e.to_string()),
+        }
+    }
+
+    pub fn remove_mcp(&mut self, i: usize) {
+        if i < self.mcp.len() {
+            self.mcp.remove(i);
         }
     }
 

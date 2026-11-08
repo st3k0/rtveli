@@ -24,6 +24,7 @@ fn main() -> io::Result<()> {
         delay: Duration::from_millis(delay),
         limited: std::env::args().any(|a| a == "--limited"),
         resumable: std::env::args().any(|a| a == "--resumable"),
+        mcp_http: std::env::args().any(|a| a == "--mcp-http"),
     };
     eprintln!("fake agent ready");
     scripted::run(BufReader::new(io::stdin().lock()), io::stdout().lock(), &options)
