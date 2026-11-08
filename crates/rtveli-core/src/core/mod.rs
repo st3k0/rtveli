@@ -4,6 +4,7 @@
 mod attachments;
 mod branches;
 mod files;
+mod hooks;
 mod memory;
 mod models;
 mod people;
@@ -68,6 +69,8 @@ pub struct Core {
     skills: Vec<rtveli_model::Skill>,
     /// The task board, oldest first.
     tasks: Vec<rtveli_model::Task>,
+    /// Webhooks that put tasks on it.
+    hooks: Vec<rtveli_model::Hook>,
     /// What agents remember, oldest first.
     memories: Vec<rtveli_model::Memory>,
     /// How far each reader (`None`: the person at this computer) has read each channel.
@@ -130,6 +133,7 @@ impl Core {
             memories: store.memories()?,
             skills: store.skills()?,
             tasks: store.tasks()?,
+            hooks: store.hooks()?,
             reads: store.reads()?.into_iter().map(|(reader, channel, message)| ((reader, channel), message)).collect(),
             agents: store.agents()?,
             store,
@@ -360,6 +364,11 @@ impl Core {
                 started.map(done)
             }
             Command::DeleteTask { task } => self.delete_task(task).map(done),
+            Command::CreateHook { spec } => {
+                self.create_hook(&spec).map(|(hook, token)| Outcome::HookCreated { hook, token })
+            }
+            Command::DeleteHook { hook } => self.delete_hook(hook).map(done),
+            Command::ImportIssues { agent } => self.import_issues(agent).map(|count| Outcome::Imported { count }),
         }
     }
 

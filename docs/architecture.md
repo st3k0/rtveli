@@ -290,6 +290,15 @@ repository never touch each other's files or the user's checkout.
 - **Agents' tools.** `create_task` (in To do, in the calling channel, optionally for a named
   agent), `list_tasks`, and `update_task` (move it, but not to done; add a note under its name).
 
+- **From outside.** `ImportIssues` runs `gh issue list` in the agent's working folder and adds
+  each open issue it doesn't have yet (by its link) as the agent's task. A webhook (`hooks`: a
+  name, an assignee and channel, whether to start) is reached at `POST /api/hooks/{token}` with no
+  other sign-in; only the token's hash is kept, and the token is shown once (`Outcome::HookCreated`).
+  `task_from_payload` reads GitHub's issue events (an opened issue) or plain JSON (`title`,
+  `notes`/`body`, `url`); anything else is accepted and ignored (202). A source already on the
+  board is that task again, so redeliveries don't duplicate. A started webhook task is posted by
+  Rtveli itself.
+
 ## Picking sessions up again
 
 - **Saved.** When a session is ready the core saves the agent's session id for that channel and
@@ -429,6 +438,7 @@ One SQLite file, WAL mode, foreign keys on. Migrations are SQL strings applied i
 | `permission_rules` | an agent (or NULL: every agent), a title pattern, allow or refuse (deleted with the agent) |
 | `attachments` | files attached to messages: name, size, and where Rtveli kept its copy |
 | `tasks` | the board: title, notes, assignee and channel (set to NULL when they go), source, status, the starting message |
+| `hooks` | webhooks: name, the token's hash, assignee and channel for their tasks, whether to start them |
 | `sessions` | each agent's session per channel: provider kind, session id, last message shown (deleted with either) |
 | `skills` | instructions used with a slash: a unique name, what it's for, the instructions |
 | `memories` | what agents remember: an agent's notes, or (NULL agent) the team's (deleted with the agent) |

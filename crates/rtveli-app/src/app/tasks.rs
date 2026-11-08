@@ -19,6 +19,14 @@ pub struct TaskForm {
     pub error: Option<String>,
 }
 
+/// The board's import of GitHub issues: choosing whose repository, then what it did.
+#[derive(Default)]
+pub struct Import {
+    pub choosing: bool,
+    /// What the last import did, or why it couldn't.
+    pub note: Option<String>,
+}
+
 impl App {
     pub fn open_board(&mut self) {
         self.section = Section::Tasks;
@@ -72,6 +80,26 @@ impl App {
             Ok(_) => self.task_form = TaskForm::default(),
             Err(e) => self.task_form.error = Some(e.to_string()),
         }
+    }
+
+    pub fn toggle_import(&mut self) {
+        self.import.choosing = !self.import.choosing;
+        self.import.note = None;
+    }
+
+    /// Put the open issues of the agent's GitHub repository on the board, for it.
+    pub fn import_issues(&mut self, agent: AgentId) {
+        self.import.choosing = false;
+        self.import.note = Some(match self.core.execute(Command::ImportIssues { agent }) {
+            Ok(rtveli_core::Outcome::Imported { count: 0 }) => {
+                "Nothing new: every open issue is on the board already.".into()
+            }
+            Ok(rtveli_core::Outcome::Imported { count }) => {
+                format!("Put {count} {} on the board.", if count == 1 { "issue" } else { "issues" })
+            }
+            Ok(_) => String::new(),
+            Err(e) => e.to_string(),
+        });
     }
 
     pub fn cancel_task(&mut self) {

@@ -12,10 +12,39 @@ pub fn view(app: &App, k: &Kit) -> El {
     let header = header_bar("board-header")
         .child(text("Board").font(k.ty.ui_medium).color(k.c.text_base))
         .child(spacer())
+        .children(app.core.place().can_manage().then(|| {
+            Button::new("Import GitHub issues")
+                .variant(ButtonVariant::GhostMuted)
+                .on_press(App::toggle_import)
+                .build(k)
+                .key("board-import")
+        }))
         .child(
             Button::new("New task").variant(ButtonVariant::Submit).on_press(App::new_task).build(k).key("board-new"),
         );
     let mut body = col().key("board").w_full().padding(20.0).gap(16.0);
+    if app.import.choosing {
+        let mut whose = row()
+            .key("import-choose")
+            .w_full()
+            .gap(6.0)
+            .flex_wrap()
+            .center_y()
+            .child(text("The open issues of the repository of").font(k.ty.small).color(k.c.text_muted));
+        for agent in app.core.agents() {
+            let id = agent.id;
+            whose = whose.child(
+                Button::new(agent.name())
+                    .on_press(move |s: &mut App| s.import_issues(id))
+                    .build(k)
+                    .key(format!("import-from-{}", id.0)),
+            );
+        }
+        body = body.child(whose);
+    }
+    if let Some(note) = &app.import.note {
+        body = body.child(text(note.clone()).key("import-note").font(k.ty.small).color(k.c.text_muted).wrap().w_full());
+    }
     if app.task_form.open {
         body = body.child(task_form(app, k));
     }

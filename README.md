@@ -76,7 +76,9 @@ cargo run -p rtveli-app
 - **A task board.** Put tasks up (a title, notes, who does it, where), start one and it's posted
   for its agent; when the agent's turn ends it moves to In review, and you mark it Done. Agents put
   tasks up too (`create_task`, to split work), list and move them. A section on the rail, with the
-  agent's branch on each card.
+  agent's branch on each card. Import a repository's open GitHub issues as tasks (with your
+  signed-in `gh`), and on a server make webhooks: point GitHub's issue events or a script at one
+  and new tasks go up, started at once if you like.
 - **Sessions that carry on.** After Rtveli restarts, an agent picks up its own session where it
   left off, if its provider can (Claude Code, Codex, OpenCode, Grok…), and is told only what was
   said since; otherwise it starts afresh with the conversation replayed, as before. Changing an

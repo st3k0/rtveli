@@ -582,7 +582,9 @@ function renderBoard(data) {
       ...(mine.length ? mine.map((t) => taskCard(t, command)) : [el("div", { class: "note" }, "Nothing here.")]));
   });
   $("page").replaceChildren(
-    el("div", { class: "board-title" }, el("h2", {}, "Board"), el("button", { class: "primary", onclick: () => taskDialog(null) }, "New task")),
+    el("div", { class: "board-title" }, el("h2", {}, "Board"), el("div", { class: "actions" },
+      isOwner() ? el("button", { onclick: importDialog }, "Import GitHub issues") : null,
+      el("button", { class: "primary", onclick: () => taskDialog(null) }, "New task"))),
     el("div", { class: "board" }, ...columns),
   );
 }
@@ -605,6 +607,53 @@ function taskCard(t, command) {
     el("div", { class: "who" }, agent ? [agentFace(agent.id, 18), agent.name, agent.branch ? branchPill(agent.branch) : null] : el("span", { class: "note" }, "Nobody yet")),
     t.source ? el("div", { class: "note clip" }, t.source) : null,
     actions.length ? el("div", { class: "actions" }, ...actions) : null);
+}
+
+// The open issues of an agent's GitHub repository, as its tasks (through the server's `gh`).
+function importDialog() {
+  const who = el("select", { id: "import-agent" }, state.data.agents.map((a) => el("option", { value: a.id }, `${a.name} (${a.folder})`)));
+  dialog("Import GitHub issues", [
+    ...field("From the repository of", who, "Its open issues become its tasks; ones already on the board are left alone."),
+  ], "Import", async () => {
+    const answer = await api("/api/command", { method: "POST", body: JSON.stringify({ command: "import_issues", agent: Number(who.value) }) });
+    refresh();
+    const count = answer.outcome?.Imported?.count ?? 0;
+    dialog("Import GitHub issues", [el("p", {}, count ? `Put ${count} ${count === 1 ? "issue" : "issues"} on the board.` : "Nothing new: every open issue is on the board already.")], "OK", null);
+    return false;
+  });
+}
+
+// Webhooks: addresses that put tasks on the board when posted to (GitHub issue events, scripts).
+function hooks(data) {
+  const out = [el("div", { class: "settings-row note" }, "Post JSON with a title (and notes, url) to a webhook's address, or point a GitHub repository's issue events at it, and the task goes on the board.")];
+  for (const h of data.hooks || []) {
+    const who = h.assignee == null ? "Nobody yet" : agentName(h.assignee);
+    out.push(el("div", { class: "settings-row" }, el("strong", {}, h.name), el("span", { class: "grow note" }, `For ${who}${h.start ? ", started at once" : ""}`),
+      el("button", { class: "ghost", onclick: () => run({ command: "delete_hook", hook: h.id }) }, "Delete")));
+  }
+  out.push(el("div", { class: "settings-row" }, el("button", { onclick: hookDialog }, "New webhook")));
+  return out;
+}
+
+function hookDialog() {
+  const name = el("input", { id: "hook-name", placeholder: "GitHub issues" });
+  const who = el("select", { id: "hook-assignee" }, el("option", { value: "" }, "Nobody yet"), state.data.agents.map((a) => el("option", { value: a.id }, a.name)));
+  const start = el("input", { id: "hook-start", type: "checkbox" });
+  dialog("New webhook", [
+    ...field("Name", name), ...field("Its tasks go to", who),
+    el("label", { class: "check" }, start, " Start them at once"),
+  ], "Make it", async () => {
+    const spec = { name: name.value, assignee: who.value ? Number(who.value) : null, channel: null, start: start.checked };
+    const answer = await api("/api/command", { method: "POST", body: JSON.stringify({ command: "create_hook", spec }) });
+    refresh();
+    const address = `${location.origin}/api/hooks/${answer.outcome.HookCreated.token}`;
+    dialog("Your webhook's address", [
+      el("p", {}, "Keep it secret: anyone with it can put tasks on the board. It isn't shown again."),
+      el("input", { readonly: true, value: address, onclick: (e) => e.target.select() }),
+      el("div", { class: "actions" }, el("button", { type: "button", onclick: () => navigator.clipboard?.writeText(address) }, "Copy")),
+    ], "OK", null);
+    return false;
+  });
 }
 
 function taskDialog(task) {
@@ -657,6 +706,7 @@ function renderSettings(data) {
     section("People", card(...people, isOwner() ? el("div", { class: "settings-row" }, el("button", { onclick: invite }, "Invite a teammate")) : null)),
     section("Providers", card(...providers)),
     section("Skills", card(...skills(data))),
+    ...(isOwner() ? [section("Webhooks", card(...hooks(data)))] : []),
     section("Memory", card(...memories(data))),
     section("Permission rules", card(...rules(data))),
     section("Notifications", card(notificationsRow())),

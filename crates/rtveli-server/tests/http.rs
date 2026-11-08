@@ -344,3 +344,32 @@ fn members_work_the_board_and_owners_delete_from_it() {
     assert_eq!(server.command(&server.nino, json!({ "command": "delete_task", "task": task })).0, 403);
     assert_eq!(server.command(&server.owner, json!({ "command": "delete_task", "task": task })).0, 200);
 }
+
+#[test]
+fn a_webhook_takes_tasks_from_anyone_with_its_address() {
+    let server = server();
+    let spec = json!({ "name": "CI", "assignee": null, "channel": null, "start": false });
+    assert_eq!(server.command(&server.nino, json!({ "command": "create_hook", "spec": spec.clone() })).0, 403);
+    let (_, made) = server.command(&server.owner, json!({ "command": "create_hook", "spec": spec }));
+    let token = made["outcome"]["HookCreated"]["token"].as_str().unwrap().to_string();
+    let post = |path: &str, body: Value| {
+        http().post(format!("{}{path}", server.url)).send_json(body).map(|r| r.status().as_u16()).unwrap_or_else(|e| {
+            match e {
+                ureq::Error::StatusCode(code) => code,
+                other => panic!("{other}"),
+            }
+        })
+    };
+    assert_eq!(
+        post(&format!("/api/hooks/{token}"), json!({ "title": "Nightly build failed", "url": "https://ci/1" })),
+        201
+    );
+    assert_eq!(post(&format!("/api/hooks/{token}"), json!({ "zen": "ping" })), 202);
+    assert_eq!(post("/api/hooks/nope", json!({ "title": "x" })), 404);
+    let (_, state) = server.get(&server.nino, "/api/state");
+    assert_eq!(state["tasks"][0]["title"], "Nightly build failed");
+    assert!(
+        state["hooks"][0].get("token").is_none() && state["hooks"][0].get("token_hash").is_none(),
+        "no secret in the state"
+    );
+}

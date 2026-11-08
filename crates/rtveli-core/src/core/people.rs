@@ -49,13 +49,13 @@ impl Core {
     }
 }
 
-fn new_token() -> Result<String, CoreError> {
+pub(super) fn new_token() -> Result<String, CoreError> {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).map_err(|e| CoreError::Io(format!("Could not make a token: {e}")))?;
     Ok(hex(&bytes))
 }
 
-fn hash(token: &str) -> String {
+pub(super) fn hash(token: &str) -> String {
     hex(&Sha256::digest(token.trim().as_bytes()))
 }
 

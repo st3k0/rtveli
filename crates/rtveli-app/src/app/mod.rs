@@ -38,7 +38,7 @@ pub use rules::RuleForm;
 pub use skills::SkillForm;
 use suggest::Suggest;
 pub use suggest::Suggestion;
-pub use tasks::TaskForm;
+pub use tasks::{Import, TaskForm};
 pub use workflow::{StepKind, WorkflowEditor};
 
 /// What the main pane shows.
@@ -94,6 +94,7 @@ pub struct App {
     pub memory_form: MemoryForm,
     pub skill_form: SkillForm,
     pub task_form: TaskForm,
+    pub import: Import,
     pub composer: TextEdit,
     /// The `@` list while writing.
     pub suggest: Suggest,
@@ -161,6 +162,7 @@ impl App {
             memory_form: MemoryForm::default(),
             skill_form: SkillForm::default(),
             task_form: TaskForm::default(),
+            import: Import::default(),
             composer: focused(""),
             attaching: Vec::new(),
             suggest: Suggest::default(),

@@ -7,6 +7,7 @@ mod agents;
 mod attachments;
 mod branches;
 mod channels;
+mod hooks;
 mod memories;
 mod messages;
 mod migrations;

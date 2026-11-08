@@ -245,6 +245,18 @@ const MIGRATIONS: &[&str] = &[
         updated_at  INTEGER NOT NULL
     ) STRICT;
     "#,
+    // 16: webhooks that put tasks on the board, each reached at a secret address (its hash kept).
+    r#"
+    CREATE TABLE hooks (
+        id          INTEGER PRIMARY KEY,
+        name        TEXT    NOT NULL,
+        token_hash  TEXT    NOT NULL UNIQUE,
+        assignee_id INTEGER REFERENCES agents(id) ON DELETE SET NULL,
+        channel_id  INTEGER REFERENCES channels(id) ON DELETE SET NULL,
+        start       INTEGER NOT NULL,
+        created_at  INTEGER NOT NULL
+    ) STRICT;
+    "#,
 ];
 
 /// The schema version this build writes.

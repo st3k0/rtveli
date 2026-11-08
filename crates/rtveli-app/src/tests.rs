@@ -533,6 +533,20 @@ fn tasks_are_put_up_started_finished_and_deleted_on_the_board() {
 }
 
 #[test]
+fn importing_issues_says_what_happened() {
+    let mut rt = preview(scenes::team);
+    press(&mut rt, "rail-tasks");
+    press(&mut rt, "board-import");
+    let ada = rt.state.core.agents()[0].id;
+    press(&mut rt, &format!("import-from-{}", ada.0));
+    // The preview's folder isn't a GitHub repository (or gh isn't there): the board says so.
+    assert_on_screen(&rt, &["import-note"]);
+    let note = rt.state.import.note.clone().unwrap_or_default();
+    assert!(note.contains("GitHub CLI"), "{note}");
+    assert!(!rt.state.import.choosing);
+}
+
+#[test]
 fn plan_usage_shows_on_the_rail_and_in_settings() {
     let mut rt = preview(scenes::team);
     assert_on_screen(&rt, &["rail-usage-claude_code", "rail-usage-codex"]);

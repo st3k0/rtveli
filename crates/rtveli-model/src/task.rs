@@ -110,9 +110,71 @@ impl TaskSpec {
     }
 }
 
+/// A webhook that puts tasks on the board: anything that can post JSON (GitHub's issue events, a
+/// script) reaches it at a secret address. Its tasks go to its agent and channel, and start at
+/// once if it says so.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hook {
+    pub id: HookId,
+    #[serde(flatten)]
+    pub spec: HookSpec,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct HookId(pub i64);
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HookSpec {
+    /// What it's for ("GitHub issues").
+    pub name: String,
+    #[serde(default)]
+    pub assignee: Option<AgentId>,
+    #[serde(default)]
+    pub channel: Option<ChannelId>,
+    /// Start its tasks at once (they need an assignee).
+    #[serde(default)]
+    pub start: bool,
+}
+
+/// What a webhook's JSON asks for, as a task: a title, notes and a link. GitHub's issue events
+/// (an opened issue); otherwise `title`, with `notes` (or `body`) and `url` (or `source`). `None`
+/// for anything else, which is ignored.
+pub fn task_from_payload(payload: &serde_json::Value) -> Option<(String, String, Option<String>)> {
+    let text = |value: &serde_json::Value, key: &str| value.get(key).and_then(|v| v.as_str()).map(str::to_string);
+    if let Some(issue) = payload.get("issue") {
+        if payload.get("action").and_then(|a| a.as_str()) != Some("opened") {
+            return None;
+        }
+        let number = issue.get("number").and_then(serde_json::Value::as_i64)?;
+        let title = format!("#{number} {}", text(issue, "title")?);
+        return Some((title, text(issue, "body").unwrap_or_default(), text(issue, "html_url")));
+    }
+    let title = text(payload, "title")?;
+    let notes = text(payload, "notes").or_else(|| text(payload, "body")).unwrap_or_default();
+    Some((title, notes, text(payload, "url").or_else(|| text(payload, "source"))))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn webhooks_read_github_issues_and_plain_json() {
+        use serde_json::json;
+        let opened = json!({ "action": "opened", "issue": { "number": 12, "title": "Sign-in fails", "body": "Since 1.4", "html_url": "https://github.com/a/b/issues/12" } });
+        assert_eq!(
+            task_from_payload(&opened),
+            Some(("#12 Sign-in fails".into(), "Since 1.4".into(), Some("https://github.com/a/b/issues/12".into())))
+        );
+        assert_eq!(task_from_payload(&json!({ "action": "closed", "issue": { "number": 12, "title": "x" } })), None);
+        let plain = json!({ "title": "Nightly build failed", "body": "See the log", "url": "https://ci/1" });
+        assert_eq!(
+            task_from_payload(&plain),
+            Some(("Nightly build failed".into(), "See the log".into(), Some("https://ci/1".into())))
+        );
+        assert_eq!(task_from_payload(&json!({ "zen": "Keep it logically awesome." })), None, "GitHub's ping");
+    }
 
     #[test]
     fn titles_are_one_line_and_statuses_read_back() {

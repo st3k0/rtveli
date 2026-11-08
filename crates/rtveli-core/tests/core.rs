@@ -673,6 +673,40 @@ fn a_started_task_goes_to_its_agent_and_moves_on_when_the_turn_ends() {
 }
 
 #[test]
+fn a_webhook_puts_tasks_on_the_board_and_starts_them_if_it_says() {
+    use rtveli_core::model::{HookSpec, TaskStatus};
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let spec = HookSpec { name: "GitHub issues".into(), assignee: Some(ada), channel: None, start: true };
+    let Outcome::HookCreated { token, .. } = core.execute(Command::CreateHook { spec }).unwrap() else {
+        panic!("no hook")
+    };
+
+    let opened = json!({ "action": "opened", "issue": { "number": 12, "title": "Sign-in fails", "body": "Since 1.4", "html_url": "https://github.com/a/b/issues/12" } });
+    let task = core.hook_task(&token, &opened).unwrap().unwrap();
+    assert_eq!(core.hook_task(&token, &opened).unwrap(), Some(task), "a delivery sent again is the same task");
+    assert_eq!(core.tasks().len(), 1);
+    let made = &core.tasks()[0];
+    assert_eq!(
+        (made.spec.title.as_str(), made.status, made.spec.assignee),
+        ("#12 Sign-in fails", TaskStatus::Doing, Some(ada))
+    );
+    let channel = dm(&core, ada);
+    let posted = core
+        .messages(channel)
+        .iter()
+        .find(|m| m.author == rtveli_core::model::Author::System)
+        .and_then(|m| m.body.text().map(String::from));
+    assert!(posted.is_some_and(|p| p.starts_with("**Task:** #12 Sign-in fails")), "posted by Rtveli");
+    settle(&mut core);
+    assert_eq!(core.tasks()[0].status, TaskStatus::Review);
+
+    assert_eq!(core.hook_task(&token, &json!({ "zen": "ping" })).unwrap(), None, "nothing asked");
+    assert_eq!(core.hook_task("not-a-token", &opened).unwrap_err().to_string(), "No webhook has that address.");
+}
+
+#[test]
 fn team_tools_refuse_what_they_should() {
     let dir = tempfile::tempdir().unwrap();
     let mut core = with_team_tools();

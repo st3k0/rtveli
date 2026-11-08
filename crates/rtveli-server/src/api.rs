@@ -40,6 +40,7 @@ pub fn router(engine: Engine) -> Router {
         .route("/api/channels/{id}", get(channel))
         .route("/api/agents/{id}/changes", get(changes))
         .route("/api/search", get(search))
+        .route("/api/hooks/{token}", post(hook))
         .route("/api/channels/{id}/files", get(files))
         .route(
             "/api/attachments",
@@ -168,6 +169,24 @@ async fn changes(
 async fn files(State(engine): State<Engine>, Me(_): Me, Path(id): Path<i64>) -> Result<Json<Vec<String>>, ApiError> {
     let files = engine.read(move |core| core.files(ChannelId(id))).await.map_err(|_| gone())?;
     files.map(Json).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))
+}
+
+/// A webhook: whoever has its address may post. A task it asks for goes on the board.
+async fn hook(
+    State(engine): State<Engine>,
+    Path(token): Path<String>,
+    Json(payload): Json<Value>,
+) -> Result<Response, ApiError> {
+    let made = engine.change(move |core| core.hook_task(&token, &payload)).await.map_err(|_| gone())?;
+    match made {
+        Ok(Some(task)) => Ok((StatusCode::CREATED, Json(json!({ "ok": true, "task": task }))).into_response()),
+        // Nothing asked for (GitHub's ping, a closed issue): fine, nothing to do.
+        Ok(None) => Ok((StatusCode::ACCEPTED, Json(json!({ "ok": true, "task": null }))).into_response()),
+        Err(rtveli_core::CoreError::NoSuchHook) => {
+            Err(ApiError(StatusCode::NOT_FOUND, "No webhook has that address.".into()))
+        }
+        Err(e) => Err(ApiError(StatusCode::BAD_REQUEST, e.to_string())),
+    }
 }
 
 #[derive(Deserialize)]

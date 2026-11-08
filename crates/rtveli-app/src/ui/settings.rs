@@ -15,6 +15,7 @@ pub fn view(app: &App, k: &Kit) -> El {
         providers(app, k),
         section("Skills", card(k).child(super::skills::view(app, k)), k),
         section("Team memory", card(k).child(super::memory::view(app, None, k)), k),
+        webhooks(app, k),
         permission_rules(app, k),
         notifications(app, k),
         about(app, k),
@@ -185,6 +186,34 @@ fn permission_rules(app: &App, k: &Kit) -> El {
         }
     }
     section("Permission rules", body, k)
+}
+
+/// A server's webhooks, which put tasks on its board. They're made in the web client, which shows
+/// a new one's secret address.
+fn webhooks(app: &App, k: &Kit) -> El {
+    if !matches!(app.core.place(), Place::Server { .. }) || !app.core.place().can_manage() {
+        return col();
+    }
+    let mut body = card(k).child(
+        text("Addresses that put tasks on the board when GitHub or a script posts to them. Make one in the web client, which shows its address once.")
+            .font(k.ty.small)
+            .color(k.c.text_muted)
+            .wrap()
+            .w_full(),
+    );
+    for hook in app.core.hooks() {
+        let who = hook.spec.assignee.and_then(|a| app.core.agent(a)).map_or("nobody yet", |a| a.name());
+        body = body.child(
+            row()
+                .key(format!("hook-{}", hook.id.0))
+                .w_full()
+                .gap(10.0)
+                .center_y()
+                .child(text(hook.spec.name.clone()).font(k.ty.ui_medium).color(k.c.text_base))
+                .child(text(format!("for {who}")).font(k.ty.small).color(k.c.text_muted).grow(1.0)),
+        );
+    }
+    section("Webhooks", body, k)
 }
 
 /// Whether to be told, while the window is in the background, when an agent needs you or says
