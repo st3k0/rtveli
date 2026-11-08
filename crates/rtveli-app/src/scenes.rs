@@ -26,6 +26,7 @@ pub const SCENES: &[Scene] = &[
     ("plan", plan),
     ("settings", settings),
     ("usage", usage),
+    ("providers", providers),
     ("people", people),
     ("light", light),
     ("channel-editor", channel_editor),
@@ -348,6 +349,59 @@ pub fn plan(app: &mut App) {
 pub fn settings(app: &mut App) {
     team(app);
     app.open_settings();
+}
+
+/// Settings → Providers after checking each program: some signed in, some not, Hermes missing.
+pub fn providers(app: &mut App) {
+    use rtveli_core::model::{CheckState, ProviderCheck, ProviderKind, Timestamp};
+    team(app);
+    let found = |kind: ProviderKind| {
+        let (state, detail, version) = match kind {
+            ProviderKind::ClaudeCode => {
+                (CheckState::Ready, "Signed in with claude.ai, on a max plan.", Some("2.1.319"))
+            }
+            ProviderKind::Codex => (CheckState::Ready, "Logged in using ChatGPT.", Some("0.167.0")),
+            ProviderKind::Gemini => (
+                CheckState::SignedOut,
+                "Not signed in. Run `npx @google/gemini-cli` once to sign in, or set GEMINI_API_KEY.",
+                Some("0.67.0"),
+            ),
+            ProviderKind::Cline => (
+                CheckState::Unclear,
+                "Its sign-in shows when an agent starts; set it up with `cline auth`.",
+                Some("2.4.1"),
+            ),
+            other => (CheckState::Missing, other.install_hint().unwrap_or_default(), None),
+        };
+        Some(ProviderCheck {
+            provider: kind,
+            state,
+            detail: detail.into(),
+            version: version.map(String::from),
+            at: Timestamp::now(),
+        })
+    };
+    let kinds = [
+        ProviderKind::ClaudeCode,
+        ProviderKind::Codex,
+        ProviderKind::Gemini,
+        ProviderKind::Cline,
+        ProviderKind::Hermes,
+    ];
+    if let Some(core) = app.core.local() {
+        core.set_checker(std::sync::Arc::new(found));
+        for provider in kinds {
+            if let Err(e) = core.execute(rtveli_core::Command::CheckProvider { provider }) {
+                panic!("preview check: {e}");
+            }
+        }
+        let start = std::time::Instant::now();
+        while kinds.iter().any(|&k| core.provider_check(k).is_none()) && start.elapsed().as_secs() < 5 {
+            core.poll();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+    app.open_settings_tab(crate::app::SettingsTab::Providers);
 }
 
 /// Settings → Usage after a month of the team's work, Linus's model priced.

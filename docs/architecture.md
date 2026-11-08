@@ -77,8 +77,11 @@ starts when the turn ends. Stop clears the channel's turns and queues. Stop all 
 Provider sessions are disposable: a restart, a crash or an edited agent all start a new one. The prompt
 builder (`rtveli_core::prompt`) makes up for it:
 
-- The **first prompt of a session** carries the agent's instructions and, in a group channel, the channel's
-  name, topic, other members and their roles, plus how the team tools work. Then come the last 30 stored
+- The **first prompt of a session** names the folder it works in (for agents with tools: not every
+  program starts from the protocol's working folder) and carries the agent's instructions and, in a
+  group channel, the channel's name, topic, other members and their roles, plus how the team tools
+  work; in a direct channel, a shorter list of them. Both say the tools come from the MCP server named
+  `rtveli`, since some programs rename it (Hermes: `editor_rtveli_…`). Then come the last 30 stored
   messages, then what this turn is for.
 - **Later prompts** carry what others said in the channel since the agent's last turn, then what the turn
   is for: the user's message, or "Ada handed you a task: …".
@@ -142,6 +145,7 @@ Other tools' permission prompts still go to the user. Ollama sessions have no to
 | Cursor | ACP, `cursor-agent acp` (not `agent acp`: that name can be another CLI's, Grok Build's among them) | yes |
 | Grok | ACP, `grok agent stdio`, on the user's installed Grok Build; effort through its `thought_level` option | yes |
 | Cline | ACP, `cline --acp`, on the user's installed `cline` | yes |
+| Hermes | ACP, `hermes acp`, on the user's installed Hermes Agent and the provider chosen with `hermes model` | yes |
 | Custom | ACP, any program the user names | yes |
 | Codex | Codex's app-server protocol, on the user's installed `codex` | yes |
 | Ollama | `/api/chat`, newline-delimited JSON | no |
@@ -156,6 +160,14 @@ itself. The native client uses the user's own `codex`, login, settings and model
   Before any agent has run on a provider, `Command::LoadModels` asks it: the core opens a session in
   a scratch folder (`core/models.rs`), keeps the list it reports, and closes it at once; no prompt is
   sent, so nothing is spent. Clients see `loading_models` meanwhile.
+- **Sign-in checks.** `Command::CheckProvider` (owners) asks a program whether it's installed and
+  signed in, the way a person would in a terminal (`rtveli_agents::checkup`): its version, then its
+  own status command where it has one, each with nothing on stdin and stopped after 20 seconds. It
+  runs on a thread of its own (`core/checks.rs`), so the window and the server never wait on it; the
+  answer (`ProviderCheck`: ready, needs setting up, not installed, or can't tell, with its version and
+  what it said) reaches clients in the snapshot's `checks`, and `checking` while it runs. What it says
+  leaves out email addresses, since on a server every member sees it. Nothing it runs signs in or
+  changes a setting.
 - **Effort.** An agent's `effort` (Low, Medium, High, Max) goes to ACP agents as the session's
   `thought_level` config option, when it has one, picking the option named for it (Max: the highest
   offered), and to Codex as `model_reasoning_effort` (Max is `xhigh`). Providers that don't offer a

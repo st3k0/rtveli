@@ -196,6 +196,14 @@ fn providers(app: &App, k: &Kit) -> El {
         } else {
             row()
         };
+        let check_button = (listable && manage).then(|| {
+            Button::new(if app.core.provider_check(kind).is_some() { "Check again" } else { "Check sign-in" })
+                .variant(ButtonVariant::GhostMuted)
+                .disabled(app.core.checking_provider(kind))
+                .on_press(move |s: &mut App| s.check_provider(kind))
+                .build(k)
+                .key(format!("provider-check-{}", kind.id()))
+        });
         let line = row()
             .key(format!("provider-row-{}", kind.id()))
             .w_full()
@@ -224,15 +232,55 @@ fn providers(app: &App, k: &Kit) -> El {
                             .color(k.c.text_base)
                             .wrap()
                             .w_full()
-                    })),
+                    }))
+                    .children(checked(app, kind, k)),
             )
-            .child(models_el);
+            .child(row().gap(4.0).center_y().children(check_button).child(models_el));
         body = body.child(line);
         if i + 1 < ProviderKind::ALL.len() {
             body = body.child(rune::el().w_full().h(1.0).fill(k.c.border_weak));
         }
     }
     section("Providers", body, k)
+}
+
+/// What checking the provider's program found: a dot for how it stands, its version, and what it
+/// said or what to do.
+fn checked(app: &App, kind: ProviderKind, k: &Kit) -> Option<El> {
+    use rtveli_core::model::CheckState;
+    if app.core.checking_provider(kind) {
+        return Some(
+            row()
+                .key(format!("provider-checking-{}", kind.id()))
+                .gap(6.0)
+                .center_y()
+                .child(Spinner::new().size(12.0).color(k.c.text_muted).build(k))
+                .child(text("Checking…").font(k.ty.small).color(k.c.text_muted)),
+        );
+    }
+    let check = app.core.provider_check(kind)?;
+    let (word, color) = match check.state {
+        CheckState::Ready => ("Ready", k.c.success.fg),
+        CheckState::SignedOut => ("Needs setting up", k.c.warning.fg),
+        CheckState::Missing => ("Not installed", k.c.danger.fg),
+        CheckState::Unclear => ("Installed", k.c.text_muted),
+    };
+    let version = check.version.as_deref().map(|v| format!(" {v}")).unwrap_or_default();
+    Some(
+        row()
+            .key(format!("provider-checked-{}", kind.id()))
+            .w_full()
+            .gap(6.0)
+            .child(rune::el().size(7.0, 7.0).radius(4.0).fill(color).mt(5.0))
+            .child(
+                text(format!("{word}{version}. {}", check.detail))
+                    .font(k.ty.small)
+                    .color(k.c.text_base)
+                    .wrap()
+                    .grow(1.0)
+                    .shrink(),
+            ),
+    )
 }
 
 /// Standing answers to agents' questions, and a form for one that answers every agent.

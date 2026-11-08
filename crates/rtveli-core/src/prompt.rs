@@ -38,6 +38,9 @@ pub struct Prompt<'a> {
     pub team_tools: bool,
     /// The branch of its own the agent works on, when it's isolated in a repository.
     pub branch: Option<&'a rtveli_model::Branch>,
+    /// The folder its session works in, for agents with tools: said outright, since not every agent
+    /// takes the protocol's working folder as where to look first.
+    pub folder: Option<&'a std::path::Path>,
     /// What the agent remembers, then what the team does; shown at a session's start.
     pub memory: &'a [&'a rtveli_model::Memory],
     /// The session's first prompt.
@@ -71,6 +74,14 @@ impl Prompt<'_> {
         if self.fresh {
             let with = if direct { "for the user" } else { "with the user and other agents" };
             let _ = writeln!(prompt, "You are {name}, an AI agent working {with} in the Rtveli app.");
+            if let Some(folder) = self.folder {
+                let _ = writeln!(
+                    prompt,
+                    "You work in the folder {}: the files you're asked about are there, and your commands \
+                     run there.",
+                    folder.display()
+                );
+            }
             if !instructions.is_empty() {
                 let _ = write!(prompt, "\nYour instructions:\n{instructions}\n");
             }
@@ -86,6 +97,14 @@ impl Prompt<'_> {
             self.describe_memory(&mut prompt);
             if !direct {
                 self.describe_channel(&mut prompt);
+            } else if self.team_tools {
+                prompt.push_str(
+                    "\nYou have Rtveli tools: remember keeps a fact for your next sessions (or, with team, for \
+                     every agent), read_channel and search_messages read what was said, create_task and the other \
+                     task tools work the board, and ask_person asks the user something only they can decide. \
+                     They come from the MCP server named rtveli; your program may show them under a longer name \
+                     with rtveli in it.\n",
+                );
             }
         }
         if !lines.is_empty() {
@@ -151,7 +170,8 @@ impl Prompt<'_> {
                  posts an update, read_channel and search_messages read what was said, list_members shows who is \
                  here, create_task and the other task tools work the board, ask_person asks the people here \
                  something only they can decide, and remember keeps a fact for your next sessions. \
-                 Hand off work that fits another agent's role better than yours, with a task that stands on its \
+                 They come from the MCP server named rtveli; your program may show them under a longer name \
+                 with rtveli in it. Hand off work that fits another agent's role better than yours, with a task that stands on its \
                  own. Don't hand work back and forth. Your reply at the end of each turn is posted in the channel.\n",
             );
             if self.leads() {
@@ -304,6 +324,7 @@ mod tests {
             fresh: true,
             history: &[],
             trigger: Trigger::Message { text: "Fix the test", from: None },
+            folder: None,
         };
         assert_eq!(prompt.render(), "Fix the test");
         assert_eq!(Prompt { fresh: false, ..prompt }.render(), "Fix the test");
@@ -337,6 +358,7 @@ mod tests {
             fresh: true,
             history: &history,
             trigger: Trigger::Message { text: "Fix it", from: None },
+            folder: None,
         };
         let expected = "You are Ada, an AI agent working for the user in the Rtveli app.\n\
             \nYour instructions:\nYou fix bugs. Be brief.\n\
@@ -346,6 +368,36 @@ mod tests {
             Ada: The sign-in test fails.\n\
             \nThe user's new message:\nFix it";
         assert_eq!(prompt.render(), expected);
+    }
+
+    #[test]
+    fn an_agent_with_tools_is_told_its_folder_once() {
+        let ada = agent(1, "Ada", "You fix bugs.");
+        let dm = channel(ChannelKind::Direct, "Ada", "");
+        let folder = std::path::Path::new("/work/calc");
+        let mut prompt = Prompt {
+            agent: &ada,
+            channel: &dm,
+            others: &[],
+            team_tools: false,
+            branch: None,
+            folder: Some(folder),
+            memory: &[],
+            fresh: true,
+            history: &[],
+            trigger: Trigger::Message { text: "Fix it", from: None },
+        };
+        let expected = "You are Ada, an AI agent working for the user in the Rtveli app.\n\
+            You work in the folder /work/calc: the files you're asked about are there, and your commands run there.\n\
+            \nYour instructions:\nYou fix bugs.\n\
+            \nThe user's new message:\nFix it";
+        assert_eq!(prompt.render(), expected);
+        prompt.team_tools = true;
+        let with_tools = prompt.render();
+        assert!(with_tools.contains("You have Rtveli tools: remember"), "{with_tools}");
+        assert!(with_tools.contains("the MCP server named rtveli"), "{with_tools}");
+        prompt.fresh = false;
+        assert_eq!(prompt.render(), "Fix it", "later turns don't repeat it");
     }
 
     #[test]
@@ -369,6 +421,7 @@ mod tests {
             fresh: true,
             history: &[],
             trigger: Trigger::Message { text: "Fix it", from: None },
+            folder: None,
         };
         let expected = "You are Ada, an AI agent working for the user in the Rtveli app.\n\
             \nWhat you remember from earlier sessions:\n- Tests run with cargo test\n\
@@ -399,6 +452,7 @@ mod tests {
             fresh: true,
             history: &history,
             trigger: Trigger::Message { text: "@Ada fix the sign-in test", from: None },
+            folder: None,
         };
         let text = prompt.render();
         assert!(text.starts_with("You are Ada, an AI agent working with the user and other agents in the Rtveli app."));
@@ -438,6 +492,7 @@ mod tests {
             fresh: false,
             history: &unseen,
             trigger: Trigger::Handoff { from: "Ada", task: "Review src/session.rs" },
+            folder: None,
         };
         let expected = "\nNew in #launch since your last turn:\n\
             Ada: Fixed the expiry check.\n\
@@ -469,6 +524,7 @@ mod tests {
             fresh: true,
             history: &history,
             trigger: Trigger::Message { text: "next", from: None },
+            folder: None,
         };
         let text = prompt.render();
         assert!(text.contains("(10 earlier messages left out)"));

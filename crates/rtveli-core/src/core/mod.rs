@@ -4,6 +4,7 @@
 mod attachments;
 mod branches;
 mod budgets;
+mod checks;
 mod files;
 mod hooks;
 mod memory;
@@ -93,6 +94,8 @@ pub struct Core {
     crashes: HashMap<SessionKey, u8>,
     /// Sessions asking a provider for its models ([`Core::load_models`]).
     probes: HashMap<ProviderKind, rtveli_agents::Session>,
+    /// Providers' programs checked for being installed and signed in.
+    checks: checks::Checks,
     workflows: Vec<Workflow>,
     /// Workflow runs under way or waiting for approval.
     runs: Vec<Run>,
@@ -167,6 +170,7 @@ impl Core {
             waking: Vec::new(),
             crashes: HashMap::new(),
             probes: HashMap::new(),
+            checks: checks::Checks::default(),
             workflows: Vec::new(),
             runs: Vec::new(),
             last_runs: HashMap::new(),
@@ -357,7 +361,8 @@ impl Core {
         let about_to_run = |key: &SessionKey| {
             !self.held.contains_key(&key.agent) && self.live.get(key).is_none_or(|l| l.status() != Status::Stopped)
         };
-        self.live.values().any(|l| l.status().is_busy()) || self.queue.iter().any(|(k, q)| !q.is_empty() && about_to_run(k))
+        self.live.values().any(|l| l.status().is_busy())
+            || self.queue.iter().any(|(k, q)| !q.is_empty() && about_to_run(k))
     }
 
     // Changing
@@ -442,6 +447,7 @@ impl Core {
                 Ok(Outcome::Done)
             }
             Command::LoadModels { provider } => self.load_models(provider),
+            Command::CheckProvider { provider } => self.check_provider(provider),
             Command::MergeBranch { agent } => self.merge_branch(agent).map(done),
             Command::ReviewBranch { agent, approve, note } => {
                 let by = match &self.actor {

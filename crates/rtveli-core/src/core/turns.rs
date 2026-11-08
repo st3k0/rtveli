@@ -363,6 +363,8 @@ impl Core {
             Work::Workflow { workflow, text, .. } => Trigger::Workflow { workflow, text },
         };
         let memory = self.memory_of(agent.id);
+        let has_tools = self.provider_of(agent).has_tools();
+        let folder = has_tools.then(|| self.place_of(agent));
         let prompt = Prompt {
             agent,
             channel,
@@ -373,6 +375,7 @@ impl Core {
             fresh: live.fresh,
             history: &history,
             trigger,
+            folder: folder.as_deref(),
         };
         Ok(prompt.render())
     }
@@ -483,6 +486,7 @@ impl Core {
     pub fn poll(&mut self) -> bool {
         let mut changed = self.serve_team_calls();
         changed |= self.poll_probes();
+        changed |= self.poll_checks();
         changed |= self.run_due_workflows(rtveli_model::Timestamp::now());
         changed |= self.recheck_budgets();
         let keys: Vec<SessionKey> = self.live.keys().copied().collect();

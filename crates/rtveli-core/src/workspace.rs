@@ -118,6 +118,16 @@ pub trait Workspace {
         &[]
     }
 
+    /// What the latest check of the provider's program found ([`Command::CheckProvider`]).
+    fn provider_check(&self, _kind: ProviderKind) -> Option<&rtveli_model::ProviderCheck> {
+        None
+    }
+
+    /// Whether the provider's program is being checked.
+    fn checking_provider(&self, _kind: ProviderKind) -> bool {
+        false
+    }
+
     /// The branch of its own an isolated agent works on, and what it has changed.
     fn branch_of(&self, _agent: AgentId) -> Option<BranchState> {
         None
@@ -361,6 +371,12 @@ impl Workspace for Core {
     fn loading_models(&self, kind: ProviderKind) -> bool {
         Core::loading_models(self, kind)
     }
+    fn provider_check(&self, kind: ProviderKind) -> Option<&rtveli_model::ProviderCheck> {
+        Core::provider_check(self, kind)
+    }
+    fn checking_provider(&self, kind: ProviderKind) -> bool {
+        Core::checking_provider(self, kind)
+    }
     fn plan_usage(&self, kind: ProviderKind) -> &[rtveli_model::UsageWindow] {
         Core::plan_usage(self, kind)
     }
@@ -451,6 +467,11 @@ pub struct Snapshot {
     /// Providers being asked for their models.
     #[serde(default)]
     pub loading_models: Vec<ProviderKind>,
+    /// What checking providers' programs found, and which are being checked.
+    #[serde(default)]
+    pub checks: Vec<rtveli_model::ProviderCheck>,
+    #[serde(default)]
+    pub checking: Vec<ProviderKind>,
     /// Standing answers to permission questions.
     #[serde(default)]
     pub rules: Vec<rtveli_model::PermissionRule>,
@@ -693,6 +714,8 @@ impl Core {
             workflows,
             models,
             loading_models: ProviderKind::ALL.into_iter().filter(|&k| Core::loading_models(self, k)).collect(),
+            checks: ProviderKind::ALL.into_iter().filter_map(|k| Core::provider_check(self, k).cloned()).collect(),
+            checking: ProviderKind::ALL.into_iter().filter(|&k| Core::checking_provider(self, k)).collect(),
             rules: Core::rules(self).to_vec(),
             memories: Core::memories(self).to_vec(),
             skills: Core::skills(self).to_vec(),

@@ -6,9 +6,10 @@
 //! cargo run -p rtveli-agents --bin agent_probe                          # Claude Code
 //! cargo run -p rtveli-agents --bin agent_probe -- --codex --model gpt-6-luna "Say hi."
 //! cargo run -p rtveli-agents --bin agent_probe -- --gemini "Say hi."
-//! cargo run -p rtveli-agents --bin agent_probe -- --grok      # also --opencode, --cursor, --cline
+//! cargo run -p rtveli-agents --bin agent_probe -- --grok      # also --opencode, --cursor, --cline, --hermes
 //! cargo run -p rtveli-agents --bin agent_probe -- --ollama llama3.2 "Say hi."
 //! cargo run -p rtveli-agents --bin agent_probe -- --command "my-agent --acp"
+//! cargo run -p rtveli-agents --bin agent_probe -- --check     # which programs are installed and signed in
 //! ```
 //!
 //! The agent works in an empty temporary folder.
@@ -27,6 +28,15 @@ fn main() -> ExitCode {
     let mut model = None;
     let mut prompt = "Reply with exactly: Rtveli works.".to_string();
     let mut args = std::env::args().skip(1);
+    if std::env::args().any(|a| a == "--check") {
+        for kind in rtveli_model::ProviderKind::ALL {
+            if let Some(check) = rtveli_agents::checkup::check(kind) {
+                let version = check.version.map(|v| format!(" {v}")).unwrap_or_default();
+                println!("{:<12} {:<10} {}{version}", kind.label(), format!("{:?}", check.state), check.detail);
+            }
+        }
+        return ExitCode::SUCCESS;
+    }
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--codex" => provider = Provider::Codex { model: None },
@@ -35,6 +45,7 @@ fn main() -> ExitCode {
             "--cursor" => provider = Provider::Cursor { model: None },
             "--grok" => provider = Provider::Grok { model: None },
             "--cline" => provider = Provider::Cline { model: None },
+            "--hermes" => provider = Provider::Hermes { model: None },
             "--model" => model = args.next(),
             "--command" => provider = Provider::Custom { command: args.next().unwrap_or_default() },
             "--ollama" => provider = Provider::Ollama { model: args.next().unwrap_or_default() },

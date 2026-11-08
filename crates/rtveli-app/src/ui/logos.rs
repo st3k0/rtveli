@@ -3,8 +3,8 @@
 //!
 //! The Claude, OpenAI, Gemini, Ollama, OpenCode, Cursor and Cline marks are the paths from Simple
 //! Icons 16.36.0 (<https://simpleicons.org>, CC0 1.0); the marks themselves are their owners'
-//! trademarks and only name their products here. Simple Icons has no xAI mark, so Grok gets a
-//! plain G. The G, API and command marks are Rtveli's own.
+//! trademarks and only name their products here. Simple Icons has no xAI or Nous Research mark, so
+//! Grok gets a plain G and Hermes a plain H. The G, H, API and command marks are Rtveli's own.
 
 use rtveli_core::model::ProviderKind;
 use rune::{Color, El, Icon, icon, oklch};
@@ -59,6 +59,13 @@ pub static GROK: Icon = Icon {
     body: r#"<path d="M18.5 7.2A7.5 7.5 0 1 0 19.5 12.5H12.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
 };
 
+/// Hermes Agent: a plain H.
+pub static HERMES: Icon = Icon {
+    name: "provider-hermes",
+    view: 24.0,
+    body: r#"<path d="M6.5 4.5V19.5M17.5 4.5V19.5M6.5 12H17.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+
 /// Any OpenAI-compatible API: a plug.
 pub static API: Icon = Icon {
     name: "provider-api",
@@ -83,6 +90,7 @@ pub fn mark(kind: ProviderKind) -> &'static Icon {
         ProviderKind::Cursor => &CURSOR,
         ProviderKind::Grok => &GROK,
         ProviderKind::Cline => &CLINE,
+        ProviderKind::Hermes => &HERMES,
         ProviderKind::Ollama => &OLLAMA,
         ProviderKind::OpenAi => &API,
         ProviderKind::Custom => &COMMAND,

@@ -843,6 +843,36 @@ fn plan_usage_shows_on_the_rail_and_in_settings() {
     );
 }
 
+/// Settings → Providers checks a program's sign-in without holding up the window, then says what
+/// it found; Hermes is listed with the rest.
+#[test]
+fn a_provider_check_shows_what_it_found() {
+    use rtveli_core::model::{CheckState, ProviderCheck, ProviderKind, Timestamp};
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    core.set_checker(Arc::new(|kind| {
+        std::thread::sleep(Duration::from_millis(100));
+        Some(ProviderCheck {
+            provider: kind,
+            state: CheckState::Ready,
+            detail: "Signed in with claude.ai, on a team plan.".into(),
+            version: Some("2.1.319".into()),
+            at: Timestamp::now(),
+        })
+    }));
+    let mut rt = runtime(App::new(core));
+    press(&mut rt, "rail-settings");
+    press(&mut rt, "settings-tab-providers");
+    assert!(rt.find("provider-row-hermes").is_some(), "Hermes is a provider");
+    assert!(rt.find("provider-check-ollama").is_none(), "Ollama isn't a program to check");
+    press(&mut rt, "provider-check-claude_code");
+    rt.frame(1.0 / 60.0);
+    assert_on_screen(&rt, &["provider-checking-claude_code"]);
+    pump(&mut rt, Duration::from_secs(5), |app| app.core.provider_check(ProviderKind::ClaudeCode).is_some());
+    rt.frame(1.0 / 60.0);
+    assert_on_screen(&rt, &["provider-checked-claude_code"]);
+    assert!(rt.find("provider-checking-claude_code").is_none());
+}
+
 #[test]
 fn skills_are_written_in_settings_and_suggested_after_a_slash() {
     let mut rt = preview(scenes::chat);

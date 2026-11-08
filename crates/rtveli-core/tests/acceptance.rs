@@ -289,3 +289,37 @@ fn m4_the_weekly_report_runs_on_schedule_and_waits_for_approval() {
     assert_eq!(core.last_run(report).map(|r| r.status), Some(RunStatus::Done));
     assert!(git(&repo, &["log", "--oneline", "-1"]).contains("Weekly report"), "committed after approval");
 }
+
+/// Hermes Agent over ACP, with Rtveli's team tools: it fixes the bug, saves a memory for the team,
+/// and its turn's tokens are counted.
+#[test]
+#[ignore = "needs Hermes Agent with its ACP support and a provider chosen with `hermes model`"]
+fn hermes_fixes_a_real_bug_with_the_team_tools() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = broken_repo(dir.path());
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    core.enable_team_tools(rtveli_mcp(), vec![]).unwrap();
+    let spec = AgentSpec {
+        name: "Hermes".into(),
+        instructions: ADA.into(),
+        provider: Provider::Hermes { model: None },
+        folder: repo.clone(),
+        ..AgentSpec::default()
+    };
+    let Ok(Outcome::AgentCreated(hermes)) = core.execute(Command::CreateAgent { spec }) else { panic!("create") };
+    let channel = core.direct_channel(hermes).unwrap();
+    let text = "The test in test_calc.py fails. Find the bug and fix it, then run the tests to check. Then save \
+                a one-line team memory about what the bug was with Rtveli's remember tool, so the other agents \
+                see it.";
+    core.execute(Command::send(channel, text)).unwrap();
+    run(&mut core, channel);
+
+    assert!(tests_pass(&repo), "the bug is fixed");
+    assert_eq!(std::fs::read_to_string(repo.join("test_calc.py")).unwrap(), TEST, "the test is untouched");
+    let messages = core.messages(channel);
+    assert!(messages.iter().any(|m| m.author.agent() == Some(hermes) && matches!(m.body, MessageBody::Agent { .. })));
+    let spent = messages.iter().filter_map(|m| m.spent).map(|s| s.tokens.total()).sum::<u64>();
+    eprintln!("tokens: {spent}, memories: {:?}", core.memories().iter().map(|m| &m.text).collect::<Vec<_>>());
+    assert!(spent > 0, "its tokens are counted");
+    assert!(!core.memories().is_empty(), "it used a team tool");
+}

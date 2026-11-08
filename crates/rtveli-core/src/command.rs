@@ -139,6 +139,11 @@ pub enum Command {
     LoadModels {
         provider: ProviderKind,
     },
+    /// Check whether a provider's program is installed and signed in (owners). The answer shows
+    /// in `provider_check` once it comes.
+    CheckProvider {
+        provider: ProviderKind,
+    },
     /// Post the user's message. In a direct channel it goes to the agent; in a group channel to
     /// the agents it mentions (`@Ada`, `@all`), or to the only agent there is.
     Send {

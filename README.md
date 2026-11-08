@@ -35,9 +35,11 @@ Release workflow. To make an agent real, switch its provider in its settings.
 
 You need Rust (rustup installs the pinned toolchain on first build) and Node.js, for `npx`. Agents run on
 your own plans: sign in once with `claude` (Claude Code) or `codex` (Codex) in a terminal; Gemini asks you
-to sign in on its first start. OpenCode, Cursor, Grok and Cline run your own installed CLIs (`opencode`,
-`cursor-agent`, `grok`, `cline`), signed in as they are in a terminal; if one isn't installed, Rtveli
-says how to install it. For local models, run [Ollama](https://ollama.com) and pull a model.
+to sign in on its first start. OpenCode, Cursor, Grok, Cline and Hermes run your own installed CLIs
+(`opencode`, `cursor-agent`, `grok`, `cline`, `hermes`), signed in as they are in a terminal; if one
+isn't installed, Rtveli says how to install it. Settings → Providers → Check sign-in tells you which
+are installed and signed in, without starting an agent. For local models, run
+[Ollama](https://ollama.com) and pull a model.
 
 ```sh
 cargo run -p rtveli-app
@@ -70,7 +72,8 @@ cargo run -p rtveli-app
   hour per channel). Everything else an agent asks to do still comes to you. Give an agent MCP
   servers of its own on its page (More options): a command it starts or an address it reaches.
 - **Providers:** Claude Code, Codex (your installed `codex`, through its own app-server protocol), Gemini
-  (the Gemini CLI), OpenCode, Cursor, Grok Build and Cline (each in its own ACP mode), any ACP agent
+  (the Gemini CLI), OpenCode, Cursor, Grok Build, Cline and Nous Research's Hermes Agent (each in its
+  own ACP mode), any ACP agent
   program as a custom command, and chat-only models: Ollama, or any
   OpenAI-compatible API (OpenAI, OpenRouter, LM Studio…), with the key read from an environment variable.
   Make an agent on one page: a shape and colour for its avatar, a name, what it helps with, and its
@@ -241,6 +244,13 @@ How the pieces fit, and why: [docs/architecture.md](docs/architecture.md). Conve
   your plan doesn't allow that model, turns fail with a message saying so: pick one the picker lists.
 - **Gemini** is wired up but not yet tried with a real sign-in. **Cursor** and **Cline** follow their
   documented ACP modes (`cursor-agent acp`, `cline --acp`) but haven't been tried with a real sign-in;
-  OpenCode and Grok Build have.
+  OpenCode, Grok Build and Hermes have.
+- **Hermes** needs its ACP support added once (its ACP guide says how). Its code tool (`browser_exec`)
+  runs in Hermes' own folder, not the agent's, and it keeps MCP tools out of sight until it looks them
+  up, so it can wander before it finds Rtveli's: its first prompt names its folder and Rtveli's tools,
+  which mostly settles it.
+- **Check sign-in** reads each CLI's own status where it has one (`claude auth status`, `codex login
+  status`, `cursor-agent status`, `grok models`, `opencode auth list`, `hermes acp --check`); Gemini's is
+  its saved Google sign-in or a key in the environment, and Cline's can't be told without starting it.
 - Only tested on macOS so far. The server's Docker image and systemd unit are written but not yet
   tried on a real Linux machine.

@@ -144,10 +144,13 @@ impl Store {
 
     /// Every budget: the workspace's, then agents' by id.
     pub fn budgets(&self) -> Result<Vec<Budget>> {
-        let mut stmt = self.conn.prepare_cached("SELECT agent_id, kind, amount FROM budgets ORDER BY agent_id IS NOT NULL, agent_id")?;
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT agent_id, kind, amount FROM budgets ORDER BY agent_id IS NOT NULL, agent_id")?;
         let rows = stmt.query_map([], |r| {
             let amount = count(r.get(2)?);
-            let limit = if r.get::<_, String>(1)? == "dollars" { Limit::Dollars(amount) } else { Limit::Tokens(amount) };
+            let limit =
+                if r.get::<_, String>(1)? == "dollars" { Limit::Dollars(amount) } else { Limit::Tokens(amount) };
             Ok(Budget { agent: r.get::<_, Option<i64>>(0)?.map(AgentId), limit })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
