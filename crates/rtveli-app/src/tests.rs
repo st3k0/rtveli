@@ -1124,6 +1124,40 @@ fn the_first_run_checklist_picks_a_program_or_makes_a_demo_agent() {
     assert!(rt.find("first-run").is_none(), "the checklist is for the first start only");
 }
 
+/// The main screens' words go through translation: with every string marked, the rail, the
+/// Settings tabs and sections, the message box and where a message goes all come out marked.
+#[test]
+fn the_main_screens_go_through_translation() {
+    rtveli_i18n::use_marked();
+    let mut rt = preview(scenes::team);
+    let shown = |rt: &Runtime<App>, key: &str| {
+        let e = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key));
+        e.and_then(|e| e.text.or(e.label)).unwrap_or_default()
+    };
+    let route = shown(&rt, "route");
+    assert_eq!(route, "\u{27e6}Type @ to ask an agent (@all for everyone) or to name a file.\u{27e7}");
+    assert!(shown(&rt, "rail-chats").starts_with('\u{27e6}'), "{}", shown(&rt, "rail-chats"));
+    press(&mut rt, "rail-settings");
+    assert_eq!(shown(&rt, "settings-tab-general"), "\u{27e6}General\u{27e7}");
+    let texts: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+    assert!(texts.contains(&"\u{27e6}Appearance\u{27e7}".to_string()), "{texts:?}");
+    assert!(texts.contains(&"\u{27e6}Language\u{27e7}".to_string()), "{texts:?}");
+    assert_on_screen(&rt, &["language"]);
+    rtveli_i18n::use_language(&rtveli_i18n::LANGUAGES[0]);
+    assert_eq!(rtveli_i18n::tr("General"), "General", "English again");
+}
+
+/// The language chosen is kept with the window's preferences.
+#[test]
+fn the_language_choice_is_kept() {
+    let mut rt = preview(scenes::settings);
+    assert_eq!(rt.state.prefs.language, None, "the system's at first");
+    set(&mut rt, |app| app.set_language(Some("en".into())));
+    assert_eq!(rt.state.prefs.language.as_deref(), Some("en"));
+    let json = serde_json::to_string(&rt.state.prefs).unwrap();
+    assert!(json.contains(r#""language":"en""#), "{json}");
+}
+
 /// The window's own keys: the shortcut sheet, ⌘1–⌘9 down the list, ⌘N, ⌘F, and Esc back to the
 /// chat from a page.
 #[test]

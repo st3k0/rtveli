@@ -4,6 +4,7 @@
 
 use rtveli_core::Status;
 use rtveli_core::model::{ProviderKind, RunStatus};
+use rtveli_i18n::{mark, tr};
 use rune::{Color, El, Icon, col, el, icon, row, spacer};
 use rune_kit::Kit;
 
@@ -24,11 +25,11 @@ pub fn view(app: &App, k: &Kit) -> El {
         // The window buttons' strip, which also drags the window.
         .child(header_bar("rail-header").w(WIDTH).px(0.0));
     for (section, glyph, label) in [
-        (Section::Chats, &icons::MESSAGE_SQUARE, "Chats"),
-        (Section::Tasks, &icons::SQUARE_KANBAN, "Tasks"),
-        (Section::Workflows, &icons::WORKFLOW, "Workflows"),
+        (Section::Chats, &icons::MESSAGE_SQUARE, mark("Chats")),
+        (Section::Tasks, &icons::SQUARE_KANBAN, mark("Tasks")),
+        (Section::Workflows, &icons::WORKFLOW, mark("Workflows")),
     ] {
-        rail = rail.child(section_button(app, section, glyph, label, k));
+        rail = rail.child(section_button(app, section, glyph, &tr(label), k));
     }
     rail = rail.child(spacer());
     for kind in providers_in_use(app) {

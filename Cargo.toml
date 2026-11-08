@@ -19,6 +19,7 @@ rtveli-hub = { path = "crates/rtveli-hub" }
 rtveli-core = { path = "crates/rtveli-core" }
 rtveli-server = { path = "crates/rtveli-server" }
 rtveli-remote = { path = "crates/rtveli-remote" }
+rtveli-i18n = { path = "crates/rtveli-i18n" }
 
 # Rune is pre-release: pin one `dev` commit and upgrade on purpose (both crates at the same rev).
 rune = { git = "https://github.com/anomalyco/rune", rev = "1ad9cf69a22c86e9803b257220eae8ee6456c9ce" }

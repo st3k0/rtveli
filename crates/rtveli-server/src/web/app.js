@@ -70,6 +70,34 @@ function showError(message) {
 
 // Signing in
 
+// Translations, keyed by the English, as the desktop app's: tr("Settings"), trf("Goes to
+// {name}.", { name }), and mark("…") for a string translated where it's shown. A language's words
+// come from /locales/<id>.json; what it lacks stays English. The choice is kept per browser.
+const LANGUAGE_KEY = "rtveli.language";
+const i18n = { words: {}, id: "en", languages: [{ id: "en", name: "English" }] };
+const tr = (text) => i18n.words[text] || text;
+const trf = (text, vars) => tr(text).replace(/\{(\w+)\}/g, (all, name) => (name in vars ? String(vars[name]) : all));
+const mark = (text) => text;
+async function loadLanguage() {
+  try {
+    i18n.languages = await (await fetch("/locales.json")).json();
+  } catch { /* English, then */ }
+  const chosen = localStorage.getItem(LANGUAGE_KEY);
+  const wanted = chosen ? [chosen] : [...(navigator.languages || []), navigator.language];
+  const found = wanted.map((l) => (l || "").toLowerCase().split(/[-_]/)[0]).find((id) => i18n.languages.some((l) => l.id === id));
+  i18n.id = found || "en";
+  i18n.words = {};
+  if (i18n.id !== "en") {
+    try { i18n.words = await (await fetch(`/locales/${i18n.id}.json`)).json(); } catch { /* English, then */ }
+  }
+  document.documentElement.lang = i18n.id;
+}
+async function setLanguage(id) {
+  if (id) localStorage.setItem(LANGUAGE_KEY, id); else localStorage.removeItem(LANGUAGE_KEY);
+  await loadLanguage();
+  render();
+}
+
 function start() {
   const hash = new URLSearchParams(location.hash.slice(1));
   if (hash.get("token")) {
@@ -89,7 +117,7 @@ function start() {
 
 // Opening another invite link in this tab only changes the URL's #part: sign in with it.
 window.addEventListener("hashchange", () => {
-  if (new URLSearchParams(location.hash.slice(1)).get("token")) start();
+  if (new URLSearchParams(location.hash.slice(1)).get("token")) loadLanguage().finally(start);
 });
 
 function signOut(message) {
@@ -386,7 +414,7 @@ for (const node of document.querySelectorAll("[data-icon]")) node.replaceChildre
 // The rail: sections, the providers agents run on (ringed by how they're doing, with how much of
 // each plan is used), and settings.
 const RAIL_ICONS = { chats: "message-square", tasks: "square-kanban", workflows: "workflow", settings: "settings" };
-const SECTION_TITLES = { chats: "Chats", tasks: "Tasks", workflows: "Workflows" };
+const SECTION_TITLES = { chats: mark("Chats"), tasks: mark("Tasks"), workflows: mark("Workflows") };
 
 function attention(data, section) {
   if (section === "tasks") {
@@ -404,9 +432,11 @@ function renderRail(data) {
     const dot = attention(data, section);
     const unread = section === "chats" ? data.channels.reduce((sum, c) => sum + (c.unread || 0), 0) : 0;
     // Something to answer comes first; then what you haven't read; then work under way.
-    const mark = dot === "warn" || (dot && !unread) ? el("span", { class: `rail-dot dot ${dot}` })
+    const badge = dot === "warn" || (dot && !unread) ? el("span", { class: `rail-dot dot ${dot}` })
       : unread ? count(unread, "rail-count") : null;
-    button.replaceChildren(...[icon(RAIL_ICONS[section], 21), mark].filter(Boolean));
+    button.replaceChildren(...[icon(RAIL_ICONS[section], 21), badge].filter(Boolean));
+    button.title = tr(SECTION_TITLES[section]);
+    button.setAttribute("aria-label", tr(SECTION_TITLES[section]));
     button.setAttribute("aria-current", String(state.page !== "settings" && state.section === section));
   }
   $("rail-settings").replaceChildren(icon(RAIL_ICONS.settings, 21));
@@ -475,9 +505,9 @@ function rowButton(current, onclick, face, name, tag, when, line, marker, unread
 
 // Settings' parts, in the list's place while Settings is open.
 const SETTINGS_TABS = [
-  ["general", "General", "palette"], ["workspace", "Workspace", "server"], ["providers", "Providers", "plug"], ["usage", "Usage", "chart-column"],
-  ["skills", "Skills", "sparkles"], ["memory", "Team memory", "brain"], ["permissions", "Permissions", "shield-check"],
-  ["webhooks", "Webhooks", "webhook"], ["activity", "Activity", "history"], ["about", "About", "info"],
+  ["general", mark("General"), "palette"], ["workspace", mark("Workspace"), "server"], ["providers", mark("Providers"), "plug"], ["usage", mark("Usage"), "chart-column"],
+  ["skills", mark("Skills"), "sparkles"], ["memory", mark("Team memory"), "brain"], ["permissions", mark("Permissions"), "shield-check"],
+  ["webhooks", mark("Webhooks"), "webhook"], ["activity", mark("Activity"), "history"], ["about", mark("About"), "info"],
 ];
 const settingsTabs = () => SETTINGS_TABS.filter(([id]) => !["webhooks", "activity"].includes(id) || isOwner());
 // Parts that read from the server when they open.
@@ -489,16 +519,16 @@ function renderSidebar(data) {
   $("settings-back").hidden = !inSettings;
   $("search-box").hidden = inSettings;
   if (inSettings) {
-    $("list-title").textContent = "Settings";
+    $("list-title").textContent = tr("Settings");
     $("new-channel").hidden = $("new-agent").hidden = $("new-workflow").hidden = true;
     $("list").replaceChildren(...settingsTabs().map(([id, title, name]) => el("li", {}, el("button", {
       class: "settings-tab", id: `settings-tab-${id}`, "aria-current": String(settingsTab() === id),
       onclick: () => { state.settingsTab = id; loadTab(id); render(); },
-    }, icon(name, 16), title))));
+    }, icon(name, 16), tr(title)))));
     return;
   }
   const section = state.section || "chats";
-  $("list-title").textContent = SECTION_TITLES[section];
+  $("list-title").textContent = tr(SECTION_TITLES[section]);
   $("new-channel").hidden = !isOwner() || section !== "chats";
   $("new-agent").hidden = !isOwner() || section !== "chats";
   $("new-workflow").hidden = !isOwner() || section !== "workflows";
@@ -993,7 +1023,7 @@ async function loadUsage() {
 
 function usageParts() {
   const card = (...children) => el("div", { class: "settings-card" }, ...children);
-  const section = (title, ...children) => el("section", {}, el("h3", {}, title), ...children);
+  const section = (title, ...children) => el("section", {}, el("h3", {}, tr(title)), ...children);
   const report = state.usage;
   if (!report) return [section("Usage", card(el("div", { class: "settings-row note" }, "Loading…")))];
   if (report.error) return [section("Usage", card(el("div", { class: "settings-row note" }, report.error)))];
@@ -1166,7 +1196,7 @@ function checkLine(check) {
 
 function renderSettings(data) {
   const card = (...children) => el("div", { class: "settings-card" }, ...children);
-  const section = (title, ...children) => el("section", {}, el("h3", {}, title), ...children);
+  const section = (title, ...children) => el("section", {}, el("h3", {}, tr(title)), ...children);
   const people = data.people.map((p) => el("div", { class: "settings-row" }, avatar("person", p.id, p.name, 28),
     el("div", { class: "grow" }, el("strong", {}, p.name, p.id === data.me.id ? " (you)" : ""), el("div", { class: "note" }, p.role === "owner" ? "Owner" : "Member")),
     isOwner() && p.id !== data.me.id ? removePersonButton(p) : null));
@@ -1189,12 +1219,15 @@ function renderSettings(data) {
   });
   const parts = {
     general: () => [
-      section("Appearance", card(
-        el("div", { class: "settings-row" }, el("div", { class: "grow" }, el("strong", {}, "Theme"), el("div", { class: "note" }, "System follows your computer's light or dark setting.")),
-          segmented("theme", [["system", "System"], ["light", "Light"], ["dark", "Dark"]], look.theme, (v) => setLook({ theme: v }))),
-        el("div", { class: "settings-row" }, el("div", { class: "grow" }, el("strong", {}, "Text size"), el("div", { class: "note" }, "Large makes every word a little bigger.")),
-          segmented("text-size", [["default", "Default"], ["large", "Large"]], look.text, (v) => setLook({ text: v }))))),
-      section("Notifications", card(notificationsRow())),
+      section(mark("Appearance"), card(
+        el("div", { class: "settings-row" }, el("div", { class: "grow" }, el("strong", {}, tr("Theme")), el("div", { class: "note" }, tr("System follows your computer's light or dark setting."))),
+          segmented("theme", [["system", tr("System")], ["light", tr("Light")], ["dark", tr("Dark")]], look.theme, (v) => setLook({ theme: v }))),
+        el("div", { class: "settings-row" }, el("div", { class: "grow" }, el("strong", {}, tr("Text size")), el("div", { class: "note" }, tr("Large makes every word a little bigger."))),
+          segmented("text-size", [["default", tr("Default")], ["large", tr("Large")]], look.text, (v) => setLook({ text: v }))))),
+      section(mark("Language"), card(
+        el("div", { class: "settings-row" }, el("div", { class: "grow" }, el("strong", {}, tr("Language")), el("div", { class: "note" }, tr("The words of the page. More languages come as they're translated; what isn't yet stays English."))),
+          segmented("language", [["", tr("Match the browser")], ...i18n.languages.map((l) => [l.id, l.name])], localStorage.getItem(LANGUAGE_KEY) || "", (v) => setLanguage(v))))),
+      section(mark("Notifications"), card(notificationsRow())),
     ],
     workspace: () => [
       section("Workspace", card(el("div", { class: "settings-row" }, el("span", { class: "logo" }, "R"),
@@ -1466,7 +1499,7 @@ function details(data, channel) {
       session?.usage ? fact("brain", `Context: ${tokens(session.usage.used)} / ${tokens(session.usage.size)} tokens`) : null,
       agent.provider && planText(agent.provider.kind) ? fact("info", `Plan used: ${planText(agent.provider.kind)}`) : null,
       el("div", { class: "detail-buttons" },
-        isOwner() ? el("button", { id: "edit-agent", onclick: () => agentDialog(agent) }, icon("pencil", 14), "Edit agent") : null,
+        isOwner() ? el("button", { id: "edit-agent", onclick: () => agentDialog(agent) }, icon("pencil", 14), tr("Edit agent")) : null,
         exportButton(channel)))];
     if (agent.branch) {
       out.push(part("Branch", branchPill(agent.branch),
@@ -1485,7 +1518,7 @@ function details(data, channel) {
     el("div", { class: "who" }, el("span", { class: "tile big" }, icon("hash", 20)), el("strong", {}, channel.name)),
     el("p", { class: "note" }, channel.topic || "No topic"),
     el("div", { class: "detail-buttons" },
-      isOwner() ? el("button", { id: "edit-channel", onclick: () => channelDialog(channel) }, icon("pencil", 14), "Edit channel") : null,
+      isOwner() ? el("button", { id: "edit-channel", onclick: () => channelDialog(channel) }, icon("pencil", 14), tr("Edit channel")) : null,
       exportButton(channel)))];
   out.push(part("Members", ...(channel.members.length ? channel.members.map((id) => {
     const status = channel.sessions.find((s) => s.agent === id)?.status;
@@ -1513,7 +1546,7 @@ function exportButton(channel) {
     } catch (e) {
       showError(e.message);
     }
-  } }, icon("download", 14), "Export chat");
+  } }, icon("download", 14), tr("Export chat"));
 }
 const tokens = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : `${(n / 1e3).toFixed(1)}k`);
 
@@ -1554,7 +1587,7 @@ function renderChannel(data, view) {
   $("members").replaceChildren(...(direct ? [] : [el("span", { class: "stack", title: channel.members.map(agentName).join(", ") },
     shown.map((id) => agentFace(id, 24, channel.sessions.find((s) => s.agent === id)?.status)),
     channel.members.length > shown.length ? el("span", { class: "more" }, `+${channel.members.length - shown.length}`) : null)]));
-  $("text").placeholder = direct ? `Message ${channel.name}` : `Message #${channel.name}`;
+  $("text").placeholder = direct ? trf("Message {name}", { name: channel.name }) : trf("Message #{name}", { name: channel.name });
   $("route").textContent = routeText(channel);
 
   const scroller = $("scroller");
@@ -1626,9 +1659,9 @@ function plan(ids) {
   return el("div", { class: "card plan", id: `plan-${tasks[0].asked_in}` },
     el("div", { class: "plan-head" }, icon("list-todo", 14), el("span", { class: "label" }, "Plan"), el("span", { class: "note" }, `${done} of ${tasks.length} done`)),
     tasks.map((t) => {
-      const [mark, tone, label] = PLAN_MARKS[t.status] || PLAN_MARKS.todo;
+      const [glyph, tone, label] = PLAN_MARKS[t.status] || PLAN_MARKS.todo;
       return el("button", { type: "button", class: `plan-task ${t.status}`, id: `plan-task-${t.id}`, onclick: () => taskDialog(t) },
-        el("span", { class: `mark ${tone}` }, icon(mark, 14)), el("span", { class: "grow" }, `#${t.id} ${t.title}`),
+        el("span", { class: `mark ${tone}` }, icon(glyph, 14)), el("span", { class: "grow" }, `#${t.id} ${t.title}`),
         t.assignee != null ? agentFace(t.assignee, 16) : null, t.assignee != null ? el("span", { class: "note" }, agentName(t.assignee)) : null,
         el("span", { class: `status ${tone}` }, label));
     }));
@@ -1752,13 +1785,13 @@ function routeText(channel) {
   if (!channel) return "";
   const r = state.replying?.channel === channel.id ? state.replying : null;
   if (channel.kind === "group" && r?.agent != null && channel.members.includes(r.agent)) {
-    return `Goes to ${r.author}, whose message it answers. Type @ to reach someone else.`;
+    return trf("Goes to {name}, whose message it answers. Type @ to reach someone else.", { name: r.author });
   }
-  return channel.kind === "direct" ? `Goes to ${channel.name}.`
-    : channel.members.length === 0 ? "Nobody's here to answer yet."
-    : channel.lead != null ? `Goes to ${agentName(channel.lead)}, who leads. Type @ to reach someone else.`
-    : channel.members.length === 1 ? `Goes to ${agentName(channel.members[0])}. Type @ to reach someone else.`
-    : "Type @ to ask an agent (@all for everyone) or to name a file.";
+  return channel.kind === "direct" ? trf("Goes to {name}.", { name: channel.name })
+    : channel.members.length === 0 ? tr("Nobody's here to answer yet.")
+    : channel.lead != null ? trf("Goes to {name}, who leads. Type @ to reach someone else.", { name: agentName(channel.lead) })
+    : channel.members.length === 1 ? trf("Goes to {name}. Type @ to reach someone else.", { name: agentName(channel.members[0]) })
+    : tr("Type @ to ask an agent (@all for everyone) or to name a file.");
 }
 
 // Change your message in place. A dialog, so a re-render doesn't lose what's typed. Agents that
@@ -2355,20 +2388,20 @@ function paletteGo(i) {
 
 // The keys the page answers, for the sheet (? or ⌘/). "⌘" reads "Ctrl+" off macOS.
 const SHORTCUTS = [
-  ["⌘K", "Go to a chat, agent or workflow, or find what was said"],
-  ["Return", "Send; ⇧Return starts a new line"],
-  ["↑", "In an empty message box, bring back your last message"],
-  ["Esc", "In an empty message box, stop the agents working here"],
-  ["⇧⌘B", "Show or hide the list"],
-  ["⌥⌘I", "Show or hide the details"],
-  ["? or ⌘/", "These shortcuts"],
+  [mark("⌘K"), mark("Go to a chat, agent or workflow, or find what was said")],
+  [mark("Return"), mark("Send; ⇧Return starts a new line")],
+  [mark("↑"), mark("In an empty message box, bring back your last message")],
+  [mark("Esc"), mark("In an empty message box, stop the agents working here")],
+  [mark("⇧⌘B"), mark("Show or hide the list")],
+  [mark("⌥⌘I"), mark("Show or hide the details")],
+  [mark("? or ⌘/"), mark("These shortcuts")],
 ];
 
 function shortcutsDialog() {
   const mac = /Mac|iPhone|iPad/.test(navigator.platform);
   const keys = (k) => (mac ? k : k.replace(/⌘/g, "Ctrl+").replace(/⇧/g, "Shift+").replace(/⌥/g, "Alt+"));
-  dialog("Keyboard shortcuts", [el("div", { class: "shortcut-list", id: "shortcuts" },
-    SHORTCUTS.map(([k, what], i) => el("div", { class: "shortcut", id: `shortcut-${i}` }, el("kbd", {}, keys(k)), el("span", {}, what))))], "", null);
+  dialog(tr("Keyboard shortcuts"), [el("div", { class: "shortcut-list", id: "shortcuts" },
+    SHORTCUTS.map(([k, what], i) => el("div", { class: "shortcut", id: `shortcut-${i}` }, el("kbd", {}, keys(tr(k))), el("span", {}, tr(what)))))], "", null);
 }
 
 // Typing somewhere: ? is a character there, not a shortcut.

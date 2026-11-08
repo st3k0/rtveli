@@ -2,6 +2,7 @@
 //! notifies, and how its side panes are laid out. Kept in `prefs.json` in the data folder; a
 //! missing or unreadable file means the defaults.
 
+use rtveli_i18n::mark;
 use rune_kit::shell::PaneState;
 use serde::{Deserialize, Serialize};
 
@@ -20,9 +21,9 @@ impl Theme {
 
     pub fn label(self) -> &'static str {
         match self {
-            Theme::System => "System",
-            Theme::Light => "Light",
-            Theme::Dark => "Dark",
+            Theme::System => mark("System"),
+            Theme::Light => mark("Light"),
+            Theme::Dark => mark("Dark"),
         }
     }
 
@@ -49,8 +50,8 @@ impl TextSize {
 
     pub fn label(self) -> &'static str {
         match self {
-            TextSize::Default => "Default",
-            TextSize::Large => "Large",
+            TextSize::Default => mark("Default"),
+            TextSize::Large => mark("Large"),
         }
     }
 }
@@ -82,11 +83,21 @@ pub struct Prefs {
     pub notifications: bool,
     pub left: Option<PaneLayout>,
     pub right: Option<PaneLayout>,
+    /// The language chosen ("en"); `None`: the system's, where Rtveli has it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { theme: Theme::default(), text_size: TextSize::default(), notifications: true, left: None, right: None }
+        Prefs {
+            theme: Theme::default(),
+            text_size: TextSize::default(),
+            notifications: true,
+            left: None,
+            right: None,
+            language: None,
+        }
     }
 }
 

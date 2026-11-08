@@ -1,0 +1,138 @@
+//! `locales/template.json` lists every string the clients translate: each `tr("…")`, `trf("…")`
+//! and `mark("…")` in the desktop app's code and the web client's script. This test fails when
+//! it's out of date; `RTVELI_UPDATE_LOCALES=1 cargo test -p rtveli-i18n` writes it again. Each
+//! language's file may only have strings the template has.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
+}
+
+fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            rust_files(&path, out);
+        } else if path.extension().is_some_and(|e| e == "rs") && !path.ends_with("tests.rs") {
+            out.push(path);
+        }
+    }
+}
+
+/// The string literal starting at `bytes[i]` (a `"`), as the compiler or a browser reads it, and
+/// where it ends. Rust's `\` at a line's end skips the line break and the next line's indent.
+fn literal(text: &str, start: usize) -> Option<(String, usize)> {
+    let mut out = String::new();
+    let mut chars = text[start + 1..].char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '"' => return Some((out, start + 1 + i + 1)),
+            '\\' => match chars.next()?.1 {
+                'n' => out.push('\n'),
+                't' => out.push('\t'),
+                '\n' => {
+                    while chars.peek().is_some_and(|(_, c)| c.is_whitespace()) {
+                        chars.next();
+                    }
+                }
+                'u' => {
+                    // \u{…} in Rust; \uXXXX in JavaScript.
+                    let mut hex = String::new();
+                    if chars.peek().is_some_and(|(_, c)| *c == '{') {
+                        chars.next();
+                        for (_, c) in chars.by_ref() {
+                            if c == '}' {
+                                break;
+                            }
+                            hex.push(c);
+                        }
+                    } else {
+                        for _ in 0..4 {
+                            hex.push(chars.next()?.1);
+                        }
+                    }
+                    out.push(char::from_u32(u32::from_str_radix(&hex, 16).ok()?)?);
+                }
+                other => out.push(other),
+            },
+            c => out.push(c),
+        }
+    }
+    None
+}
+
+/// Every string literal passed straight to `tr(`, `trf(` or `mark(` in `text`.
+fn strings(text: &str, out: &mut BTreeMap<String, String>) {
+    for call in ["tr(", "trf(", "mark("] {
+        let mut from = 0;
+        while let Some(found) = text[from..].find(call) {
+            let at = from + found;
+            from = at + call.len();
+            let before = text[..at].chars().next_back().unwrap_or(' ');
+            if before.is_alphanumeric()
+                || before == '_'
+                || text[..at].ends_with("fn ")
+                || text[..at].ends_with("const ")
+            {
+                continue;
+            }
+            let rest = &text[from..];
+            let skip = rest.len() - rest.trim_start().len();
+            if rest[skip..].starts_with('"')
+                && let Some((string, _)) = literal(text, from + skip)
+            {
+                out.insert(string, String::new());
+            }
+        }
+    }
+}
+
+fn template() -> BTreeMap<String, String> {
+    let root = root();
+    let mut files = Vec::new();
+    rust_files(&root.join("crates/rtveli-app/src"), &mut files);
+    files.push(root.join("crates/rtveli-server/src/web/app.js"));
+    let mut out = BTreeMap::new();
+    for file in files {
+        strings(&std::fs::read_to_string(&file).unwrap(), &mut out);
+    }
+    out
+}
+
+#[test]
+fn the_template_lists_every_string_the_clients_translate() {
+    let path = root().join("locales/template.json");
+    let fresh = template();
+    let text = serde_json::to_string_pretty(&fresh).unwrap() + "\n";
+    if std::env::var_os("RTVELI_UPDATE_LOCALES").is_some() {
+        std::fs::write(&path, &text).unwrap();
+    }
+    let kept = std::fs::read_to_string(&path).unwrap_or_default();
+    assert!(
+        kept == text,
+        "locales/template.json is out of date: run `RTVELI_UPDATE_LOCALES=1 cargo test -p rtveli-i18n` ({} strings now)",
+        fresh.len()
+    );
+    // What's translated is what's asked for: no language keeps words for strings gone from the code.
+    for language in rtveli_i18n::LANGUAGES {
+        let words: BTreeMap<String, String> =
+            serde_json::from_str(rtveli_i18n::words_json(language.id).unwrap()).unwrap();
+        let stale: Vec<&String> = words.keys().filter(|k| !fresh.contains_key(*k)).collect();
+        assert!(stale.is_empty(), "{} has words for strings no longer in the code: {stale:?}", language.id);
+    }
+}
+
+#[test]
+fn literals_read_as_the_compiler_reads_them() {
+    let mut out = BTreeMap::new();
+    strings(
+        "tr(\"One \\\n                two\") trf(\"Goes to {name}.\", x) mark(\"Say \\\"hi\\\"\") ptr(\"no\") text(\"no\")",
+        &mut out,
+    );
+    let keys: Vec<&str> = out.keys().map(String::as_str).collect();
+    assert_eq!(keys, ["Goes to {name}.", "One two", "Say \"hi\""]);
+}

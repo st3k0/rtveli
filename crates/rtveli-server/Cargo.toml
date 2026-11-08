@@ -15,6 +15,7 @@ name = "rtveli-server"
 path = "src/main.rs"
 
 [dependencies]
+rtveli-i18n.workspace = true
 axum.workspace = true
 rtveli-agents.workspace = true
 rtveli-core.workspace = true

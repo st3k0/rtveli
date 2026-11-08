@@ -3154,6 +3154,7 @@ dependencies = [
  "rtveli-agents",
  "rtveli-core",
  "rtveli-hub",
+ "rtveli-i18n",
  "rtveli-remote",
  "rtveli-server",
  "rune",
@@ -3195,6 +3196,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rtveli-i18n"
+version = "0.0.1"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "rtveli-model"
 version = "0.0.1"
 dependencies = [
@@ -3225,6 +3233,7 @@ dependencies = [
  "rtveli-agents",
  "rtveli-core",
  "rtveli-hub",
+ "rtveli-i18n",
  "rtveli-server",
  "serde",
  "serde_json",

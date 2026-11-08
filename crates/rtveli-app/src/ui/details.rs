@@ -3,6 +3,7 @@
 //! permissions. For a group channel: its topic, members, tasks and workflows. Each part folds.
 
 use rtveli_core::model::{Agent, AgentId, Channel, ChannelKind, Task, TaskStatus};
+use rtveli_i18n::{mark, tr};
 use rune::{El, col, icon, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 
@@ -19,7 +20,7 @@ pub fn view(app: &App, channel: &Channel, k: &Kit) -> El {
     };
     let bar = header_bar("details-header")
         .px(12.0)
-        .child(text("Details").font(k.ty.ui_medium).color(k.c.text_base))
+        .child(text(tr("Details")).font(k.ty.ui_medium).color(k.c.text_base))
         .child(spacer())
         .child(panes::right_toggle(app, k));
     col()
@@ -74,7 +75,7 @@ fn agent_parts(app: &App, agent: &Agent, channel: &Channel, k: &Kit) -> Vec<El> 
     let mut buttons = row().gap(8.0).flex_wrap();
     if manage {
         buttons = buttons.child(
-            Button::new("Edit agent")
+            Button::new(tr("Edit agent"))
                 .variant(ButtonVariant::Neutral)
                 .on_press(move |s: &mut App| s.edit_agent(id))
                 .build(k)
@@ -95,14 +96,14 @@ fn agent_parts(app: &App, agent: &Agent, channel: &Channel, k: &Kit) -> Vec<El> 
         body = body.child(text(summary).font(k.ty.small).color(k.c.text_muted).wrap().w_full());
         body = body.child(
             row().child(
-                Button::new("Review changes")
+                Button::new(tr("Review changes"))
                     .variant(ButtonVariant::Neutral)
                     .on_press(move |s: &mut App| s.open_changes(id))
                     .build(k)
                     .key("details-review"),
             ),
         );
-        parts.push(section(app, "Branch", body, k));
+        parts.push(section(app, mark("Branch"), body, k));
     }
 
     let tasks: Vec<&Task> = app
@@ -113,10 +114,10 @@ fn agent_parts(app: &App, agent: &Agent, channel: &Channel, k: &Kit) -> Vec<El> 
         .filter(|t| t.spec.assignee == Some(id) || t.spec.channel == Some(channel.id))
         .collect();
     if !tasks.is_empty() {
-        parts.push(section(app, "Tasks", task_list(app, &tasks, k), k));
+        parts.push(section(app, mark("Tasks"), task_list(app, &tasks, k), k));
     }
-    parts.push(section(app, "Memory", memory::view(app, Some(id), k), k));
-    parts.push(section(app, "Permissions", rules::list(app, Some(id), k), k));
+    parts.push(section(app, mark("Memory"), memory::view(app, Some(id), k), k));
+    parts.push(section(app, mark("Permissions"), rules::list(app, Some(id), k), k));
     parts
 }
 
@@ -145,7 +146,7 @@ fn channel_parts(app: &App, channel: &Channel, k: &Kit) -> Vec<El> {
     let mut buttons = row().gap(8.0).flex_wrap();
     if manage {
         buttons = buttons.child(
-            Button::new("Edit channel")
+            Button::new(tr("Edit channel"))
                 .variant(ButtonVariant::Neutral)
                 .on_press(App::edit_channel)
                 .build(k)
@@ -158,12 +159,12 @@ fn channel_parts(app: &App, channel: &Channel, k: &Kit) -> Vec<El> {
     let members: Vec<&Agent> = channel.spec.members.iter().filter_map(|&a| app.core.agent(a)).collect();
     let mut list = col().key("members").w_full().gap(1.0);
     if members.is_empty() {
-        list = list.child(text("No agents here yet.").font(k.ty.small).color(k.c.text_muted));
+        list = list.child(text(tr("No agents here yet.")).font(k.ty.small).color(k.c.text_muted));
     }
     for agent in members {
         list = list.child(member(app, agent.id, channel, k));
     }
-    parts.push(section(app, "Members", list, k));
+    parts.push(section(app, mark("Members"), list, k));
 
     let tasks: Vec<&Task> = app
         .core
@@ -172,7 +173,7 @@ fn channel_parts(app: &App, channel: &Channel, k: &Kit) -> Vec<El> {
         .filter(|t| t.status != TaskStatus::Done && t.spec.channel == Some(channel.id))
         .collect();
     if !tasks.is_empty() {
-        parts.push(section(app, "Tasks", task_list(app, &tasks, k), k));
+        parts.push(section(app, mark("Tasks"), task_list(app, &tasks, k), k));
     }
     let workflows: Vec<_> = app.core.workflows().iter().filter(|w| w.spec.channel == channel.id).collect();
     if !workflows.is_empty() {
@@ -187,7 +188,7 @@ fn channel_parts(app: &App, channel: &Channel, k: &Kit) -> Vec<El> {
                 k,
             ));
         }
-        parts.push(section(app, "Workflows", list, k));
+        parts.push(section(app, mark("Workflows"), list, k));
     }
     parts
 }
@@ -200,11 +201,11 @@ fn member(app: &App, agent: AgentId, channel: &Channel, k: &Kit) -> El {
     let mut line = link_row(format!("member-{}", agent.0), face, a.name(), move |s: &mut App| s.open_agent(agent), k);
     if channel.spec.lead == Some(agent) {
         line = line.child(
-            text("Lead")
+            text(tr("Lead"))
                 .key(format!("lead-badge-{}", agent.0))
                 .font(k.ty.small_medium)
                 .color(k.c.info.fg)
-                .help("Messages that mention nobody go to it."),
+                .help(tr("Messages that mention nobody go to it.")),
         );
     }
     line.child(text(status_label(status)).font(k.ty.small).color(k.c.text_faint))
@@ -241,14 +242,14 @@ fn section(app: &App, title: &'static str, body: El, k: &Kit) -> El {
     let head = row()
         .key(format!("{key}-toggle"))
         .role("button")
-        .label(title)
+        .label(tr(title))
         .focusable(true)
         .expanded(open)
         .w_full()
         .py(4.0)
         .gap(4.0)
         .center_y()
-        .child(text(title).font(k.ty.small_medium).color(k.c.text_muted))
+        .child(text(tr(title)).font(k.ty.small_medium).color(k.c.text_muted))
         .child(icon(if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, 13.0).color(k.c.text_faint))
         .on_press(move |s: &mut App| {
             if !s.details_closed.remove(title) {
@@ -292,7 +293,7 @@ fn link_row(key: String, face: El, name: &str, press: impl Fn(&mut App) + 'stati
 
 /// Save the open chat as Markdown.
 fn export_button(k: &Kit) -> El {
-    Button::new("Export chat…")
+    Button::new(tr("Export chat…"))
         .variant(ButtonVariant::GhostMuted)
         .on_press_tx(App::export_chat)
         .build(k)

@@ -48,6 +48,8 @@ pub fn router_with(engine: Engine, rates: crate::limits::Rates) -> Router {
         .route("/app.js", get(|| async { file("text/javascript; charset=utf-8", include_str!("web/app.js")) }))
         .route("/icons.js", get(|| async { file("text/javascript; charset=utf-8", include_str!("web/icons.js")) }))
         .route("/style.css", get(|| async { file("text/css; charset=utf-8", include_str!("web/style.css")) }))
+        .route("/locales.json", get(locales))
+        .route("/locales/{file}", get(locale))
         .route("/api/state", get(state))
         .route("/api/channels/{id}", get(channel))
         .route("/api/channels/{id}/earlier", get(earlier))
@@ -73,6 +75,25 @@ pub fn router_with(engine: Engine, rates: crate::limits::Rates) -> Router {
         .route("/api/events", get(events))
         .with_state(engine)
         .layer(axum::middleware::from_fn(move |request, next| crate::limits::limit(limits.clone(), request, next)))
+}
+
+/// The languages Rtveli speaks, for the web client's picker: `[{"id": "en", "name": "English"}]`.
+async fn locales() -> Response {
+    let list: Vec<Value> = rtveli_i18n::LANGUAGES.iter().map(|l| json!({ "id": l.id, "name": l.name })).collect();
+    ([(header::CONTENT_TYPE, "application/json")], Json(list)).into_response()
+}
+
+/// A language's words, `/locales/ka.json`: the English to its words.
+async fn locale(Path(file): Path<String>) -> Result<Response, ApiError> {
+    let id = file.strip_suffix(".json").unwrap_or(&file);
+    let words =
+        rtveli_i18n::words_json(id).ok_or_else(|| ApiError(StatusCode::NOT_FOUND, format!("No language {id}.")))?;
+    Ok(file_json(words))
+}
+
+fn file_json(body: &'static str) -> Response {
+    ([(header::CONTENT_TYPE, "application/json; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")], body)
+        .into_response()
 }
 
 fn file(content_type: &'static str, body: &'static str) -> Response {

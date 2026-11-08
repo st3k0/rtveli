@@ -14,6 +14,7 @@ path = "src/main.rs"
 [dependencies]
 rtveli-agents.workspace = true
 jiff.workspace = true
+rtveli-i18n.workspace = true
 notify-rust.workspace = true
 rtveli-core.workspace = true
 rtveli-hub.workspace = true
