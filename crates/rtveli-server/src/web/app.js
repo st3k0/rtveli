@@ -1482,6 +1482,8 @@ function openChannel(id) {
     state.highlight = null;
     state.attaching = [];
     drawAttaching();
+    state.replying = null;
+    drawReplying();
   }
   state.channel = id;
   state.page = null;
@@ -1512,11 +1514,7 @@ function renderChannel(data, view) {
     shown.map((id) => agentFace(id, 24, channel.sessions.find((s) => s.agent === id)?.status)),
     channel.members.length > shown.length ? el("span", { class: "more" }, `+${channel.members.length - shown.length}`) : null)]));
   $("text").placeholder = direct ? `Message ${channel.name}` : `Message #${channel.name}`;
-  $("route").textContent = direct ? `Goes to ${channel.name}.`
-    : channel.members.length === 0 ? "Nobody's here to answer yet."
-    : channel.lead != null ? `Goes to ${agentName(channel.lead)}, who leads. Type @ to reach someone else.`
-    : channel.members.length === 1 ? `Goes to ${agentName(channel.members[0])}. Type @ to reach someone else.`
-    : "Type @ to ask an agent (@all for everyone) or to name a file.";
+  $("route").textContent = routeText(channel);
 
   const scroller = $("scroller");
   // Another channel opens at its latest message.
@@ -1629,7 +1627,7 @@ function saidOf(list, channel) {
   return list.map((b, i) => {
     if (b.type === "mine") {
       const text = words(b.m);
-      return text.trim() ? { anchor: b.m.id, text, edit: i === lastMine ? text : null } : null;
+      return text.trim() ? { anchor: b.m.id, text, edit: i === lastMine ? text : null, reply: b.m.id } : null;
     }
     if (b.type !== "turn") return null;
     const text = b.items.filter((item) => item.m).map((item) => words(item.m)).filter((t) => t.trim()).join("\n\n");
@@ -1639,7 +1637,9 @@ function saidOf(list, channel) {
       for (let j = i - 1; j >= 0; j--) if (list[j].type === "mine") { retry = words(list[j].m) || null; break; }
     }
     const first = b.items[0]?.m?.id ?? b.items[0]?.steps?.[0]?.id;
-    return text || retry ? { anchor: first, text, retry } : null;
+    // A reply answers the turn's last words.
+    const reply = [...b.items].reverse().find((item) => item.m && words(item.m).trim())?.m.id ?? null;
+    return text || retry ? { anchor: first, text, retry, reply } : null;
   });
 }
 
@@ -1659,6 +1659,7 @@ function messageActions(said) {
     out.push(["copy", "Copy", (button) => copyText(said.text, button)]);
     out.push(["quote", "Quote", () => quote(said.text)]);
   }
+  if (said.reply != null) out.push(["reply", "Reply", () => startReply(said.reply)]);
   if (said.retry) out.push(["rotate-ccw", "Ask again", () => send(said.retry)]);
   if (said.edit) out.push(["pencil", "Edit and send again", () => putInComposer(said.edit)]);
   return out;
@@ -1680,6 +1681,55 @@ function quote(text) {
   const rest = $("text").value.trim();
   putInComposer(rest ? `${quoted}\n\n${rest}` : `${quoted}\n\n`);
 }
+// Replies: what the message being written answers, shown over the box until it's sent or let go.
+const QUOTE_CHARS = 200;
+function authorName(author) {
+  return author.kind === "agent" || author.kind === "person" ? author.name : author.kind === "system" ? "Rtveli" : "You";
+}
+function startReply(id) {
+  const m = state.view?.messages.find((x) => x.id === id);
+  if (!m) return;
+  const words = (m.body.text || "").split(/\s+/).filter(Boolean).join(" ");
+  const text = [...words].length > QUOTE_CHARS ? `${[...words].slice(0, QUOTE_CHARS).join("")}…` : words;
+  state.replying = { message: id, author: authorName(m.author), text, channel: state.channel, agent: m.author.kind === "agent" ? m.author.id : null };
+  drawReplying();
+  $("text").focus();
+}
+function stopReplying() {
+  state.replying = null;
+  drawReplying();
+}
+function drawReplying() {
+  const r = state.replying && state.replying.channel === state.channel ? state.replying : null;
+  $("route").textContent = routeText(channelOf(state.channel));
+  $("replying").hidden = !r;
+  if (!r) return $("replying").replaceChildren();
+  $("replying").replaceChildren(icon("reply", 14), el("strong", {}, `Replying to ${r.author}`), el("span", { class: "grow" }, r.text),
+    el("button", { type: "button", class: "ghost icon", id: "replying-cancel", title: "Don't reply (Esc)", "aria-label": "Don't reply", onclick: stopReplying }, icon("x", 14)));
+}
+// Where what's being written goes: as the core routes it.
+function routeText(channel) {
+  if (!channel) return "";
+  const r = state.replying?.channel === channel.id ? state.replying : null;
+  if (channel.kind === "group" && r?.agent != null && channel.members.includes(r.agent)) {
+    return `Goes to ${r.author}, whose message it answers. Type @ to reach someone else.`;
+  }
+  return channel.kind === "direct" ? `Goes to ${channel.name}.`
+    : channel.members.length === 0 ? "Nobody's here to answer yet."
+    : channel.lead != null ? `Goes to ${agentName(channel.lead)}, who leads. Type @ to reach someone else.`
+    : channel.members.length === 1 ? `Goes to ${agentName(channel.members[0])}. Type @ to reach someone else.`
+    : "Type @ to ask an agent (@all for everyone) or to name a file.";
+}
+
+// What a reply answers, above it; pressing it goes there, as a search does.
+function replyQuote(m) {
+  const r = m.body.reply_to;
+  if (!r) return null;
+  return el("button", { type: "button", class: "reply-quote", id: `quote-of-${m.id}`, title: `Go to ${r.author}'s message`,
+    onclick: () => { state.highlight = r.message; state.reveal = r.message; refresh(); } },
+  icon("reply", 12), el("strong", {}, r.author), el("span", {}, r.text));
+}
+
 async function send(text) {
   if (await run({ command: "send", channel: state.channel, text, attachments: [] })) refresh();
 }
@@ -1701,7 +1751,7 @@ document.addEventListener("keydown", (event) => { if (event.key === "Escape") cl
 function block(b, channel) {
   switch (b.type) {
     case "day": return el("div", { class: "day" }, b.label);
-    case "mine": return tag(el("div", { class: "mine" }, b.m.body.text ? el("div", { class: "bubble" }, b.m.body.text) : null,
+    case "mine": return tag(el("div", { class: "mine" }, replyQuote(b.m), b.m.body.text ? el("div", { class: "bubble" }, b.m.body.text) : null,
       files(b.m.body.attachments), el("span", { class: "time", title: new Date(b.m.at).toLocaleString() }, clock(b.m.at))), b.m);
     case "event": return tag(event(b.m), b.m);
     default: {
@@ -1730,7 +1780,7 @@ function entry(m, channel) {
   const body = m.body;
   switch (body.type) {
     case "agent": return markdown(body.text, channel.streaming.includes(m.id));
-    case "user": return el("div", { class: "theirs" }, body.text ? el("div", { class: "bubble", style: "align-self:flex-start" }, body.text) : null, files(body.attachments));
+    case "user": return el("div", { class: "theirs" }, replyQuote(m), body.text ? el("div", { class: "bubble", style: "align-self:flex-start" }, body.text) : null, files(body.attachments));
     case "thought": return thought(m, channel);
     case "error": return el("div", { class: "oops" }, body.text);
     case "checkpoint": return checkpoint(m);
@@ -2027,8 +2077,11 @@ $("composer").addEventListener("submit", async (event) => {
   drawAttaching();
   $("hint").hidden = true;
   resize();
-  const outcome = await run({ command: "send", channel, text, attachments: attached.map((a) => a.id) });
+  const replying = state.replying?.channel === channel ? state.replying : null;
+  stopReplying();
+  const outcome = await run({ command: "send", channel, text, attachments: attached.map((a) => a.id), reply_to: replying?.message ?? null });
   if (!outcome) {
+    if (replying && !state.replying && state.channel === channel) { state.replying = replying; drawReplying(); }
     if (!$("text").value.trim() && state.channel === channel) { $("text").value = text; resize(); }
     if (!state.attaching.length && state.channel === channel) { state.attaching = attached; drawAttaching(); }
     return;
@@ -2304,7 +2357,13 @@ $("text").addEventListener("keydown", (event) => {
   if (suggestKey(event)) return;
   const empty = !$("text").value.trim() && !state.attaching.length;
   const channel = channelOf(state.channel);
-  // Escape stops the agents when there's nothing written; Up brings back your last message.
+  // Escape lets go of a reply first, then stops the agents when there's nothing written; Up
+  // brings back your last message.
+  if (event.key === "Escape" && state.replying) {
+    event.preventDefault();
+    stopReplying();
+    return;
+  }
   if (event.key === "Escape" && empty && channel && busyIn(channel).length) {
     event.preventDefault();
     $("stop").click();

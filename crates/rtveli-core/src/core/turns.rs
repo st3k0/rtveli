@@ -210,9 +210,29 @@ impl Core {
         channel_id: ChannelId,
         text: &str,
         attachments: &[rtveli_model::AttachmentId],
+        reply_to: Option<MessageId>,
     ) -> Result<Outcome, CoreError> {
-        let (_, to) = self.post_from_actor(channel_id, text, attachments)?;
+        let (_, to) = self.post_from_actor(channel_id, text, attachments, reply_to)?;
         Ok(Outcome::Sent { to })
+    }
+
+    /// A message in the channel: held, or read from the store.
+    fn original(&self, channel: ChannelId, message: MessageId) -> Result<Option<Message>, CoreError> {
+        let held = self.conversations.get(&channel).and_then(|c| c.messages().iter().find(|m| m.id == message));
+        match held {
+            Some(m) => Ok(Some(m.clone())),
+            None => Ok(self.store.message(channel, message)?),
+        }
+    }
+
+    /// What `message` in the channel is, for a reply to it.
+    fn reply_to(&self, channel: ChannelId, message: MessageId) -> Result<rtveli_model::Reply, CoreError> {
+        self.original(channel, message)?.map(|m| rtveli_model::Reply::to(&m)).ok_or(CoreError::ReplyGone)
+    }
+
+    /// The agent who wrote `message`, if an agent did.
+    fn author_agent(&self, channel: ChannelId, message: MessageId) -> Option<AgentId> {
+        self.original(channel, message).ok().flatten().and_then(|m| m.author.agent())
     }
 
     /// Post what the person the command is for wrote, and give it to the agents it's for. Returns
@@ -222,6 +242,7 @@ impl Core {
         channel_id: ChannelId,
         text: &str,
         attachments: &[rtveli_model::AttachmentId],
+        reply_to: Option<MessageId>,
     ) -> Result<(MessageId, Vec<AgentId>), CoreError> {
         let text = text.trim();
         if text.is_empty() && attachments.is_empty() {
@@ -230,14 +251,28 @@ impl Core {
         let attachments = self.attachments_of(attachments)?;
         let note = super::attachments::attachment_note(&attachments);
         let channel = self.channel(channel_id).cloned().ok_or(StoreError::NoSuchChannel(channel_id))?;
-        let (targets, outsiders) = self.route(&channel, text);
+        let reply = reply_to.map(|m| self.reply_to(channel_id, m)).transpose()?;
+        let (mut targets, outsiders) = self.route(&channel, text);
+        // A reply that names no one goes to the agent it answers, if that agent is here.
+        if targets.is_empty()
+            && mentions(text).is_empty()
+            && let Some(answered) = reply_to.and_then(|m| self.author_agent(channel_id, m))
+            && channel.spec.members.contains(&answered)
+        {
+            targets.push(answered);
+        }
+        // What it answers, said first, so the agent knows what "this" is.
+        let context = reply
+            .as_ref()
+            .map(|r| format!("In reply to {}: \u{201c}{}\u{201d}\n\n", r.author, r.text))
+            .unwrap_or_default();
         let conversation = self.conversations.get_mut(&channel_id).ok_or(StoreError::NoSuchChannel(channel_id))?;
         let author = self.actor.clone();
         let from = match &author {
             Author::Person(person) => Some(person.name.clone()),
             _ => None,
         };
-        let body = MessageBody::User { text: text.to_string(), attachments };
+        let body = MessageBody::User { text: text.to_string(), attachments, reply_to: reply };
         let id = conversation.push(&self.store, author, body)?.id;
         for name in outsiders {
             let text =
@@ -247,7 +282,7 @@ impl Core {
         for &agent in &targets {
             let key = SessionKey { agent, channel: channel_id };
             let files = self.agent(agent).map(|a| self.file_note(a, text)).unwrap_or_default();
-            let text = format!("{}{note}{files}", self.with_skill(text));
+            let text = format!("{context}{}{note}{files}", self.with_skill(text));
             self.queue.entry(key).or_default().push_back(Work::Message { id, text, from: from.clone() });
             self.start_next(key);
         }

@@ -27,6 +27,14 @@ impl Store {
         rows.map(|row| row?.into_message()).collect()
     }
 
+    /// One of the channel's messages, if it's there.
+    pub fn message(&self, channel: ChannelId, id: MessageId) -> Result<Option<Message>> {
+        let mut stmt =
+            self.conn.prepare_cached(&format!("SELECT {COLUMNS} FROM messages WHERE channel_id = ?1 AND id = ?2"))?;
+        let mut rows = stmt.query_map(params![channel.0, id.0], MessageRow::read)?;
+        rows.next().transpose()?.map(MessageRow::into_message).transpose()
+    }
+
     /// How many of the channel's messages are from `from` on and before `before`.
     pub fn count_messages_between(&self, channel: ChannelId, from: MessageId, before: MessageId) -> Result<usize> {
         let count: i64 = self.conn.query_row(

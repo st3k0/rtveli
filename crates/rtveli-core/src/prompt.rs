@@ -238,11 +238,13 @@ pub(crate) fn history_line(message: &Message, reader: &Agent) -> Option<String> 
         Author::System => "Rtveli".to_string(),
     };
     let line = match &message.body {
-        MessageBody::User { text, attachments } if !attachments.is_empty() => {
+        MessageBody::User { text, attachments, reply_to } => {
+            let re = reply_to.as_ref().map(|r| format!(" (replying to {})", r.author)).unwrap_or_default();
             let files: Vec<String> = attachments.iter().map(|a| a.path.display().to_string()).collect();
-            format!("{who}: {} [attached: {}]", clip(text), files.join(", "))
+            let files = if files.is_empty() { String::new() } else { format!(" [attached: {}]", files.join(", ")) };
+            format!("{who}{re}: {}{files}", clip(text))
         }
-        MessageBody::User { text, .. } | MessageBody::Agent { text } => format!("{who}: {}", clip(text)),
+        MessageBody::Agent { text } => format!("{who}: {}", clip(text)),
         MessageBody::Tool(call) => format!("[{who} used a tool: {} ({})]", call.title, call.status.label()),
         MessageBody::Handoff { to, task, .. } => format!("[{who} handed a task to {}: {}]", to.name, clip(task)),
         MessageBody::WorkflowStep { workflow, to, text, .. } => {

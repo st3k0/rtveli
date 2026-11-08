@@ -83,6 +83,11 @@ builder (`rtveli_core::prompt`) makes up for it:
   work; in a direct channel, a shorter list of them. Both say the tools come from the MCP server named
   `rtveli`, since some programs rename it (Hermes: `editor_rtveli_…`). Then come the last 30 stored
   messages, then what this turn is for.
+- **Replies.** `Send` may name the message it answers (`reply_to`). The reply keeps a `Reply` (the
+  message, its author's name, the first 200 characters) in its body, so the quote shows even when
+  the original is too far back to be loaded, and no lookup is needed to draw it. In a group channel
+  a reply that mentions no one goes to the agent who wrote the original (if it's a member), ahead
+  of the lead; the agent's turn starts "In reply to Ada: “…”", and replayed history marks replies.
 - **Later prompts** carry what others said in the channel since the agent's last turn, then what the turn
   is for: the user's message, or "Ada handed you a task: …".
 

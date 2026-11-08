@@ -16,6 +16,7 @@ pub type Scene = (&'static str, fn(&mut App));
 pub const SCENES: &[Scene] = &[
     ("welcome", welcome),
     ("chat", chat),
+    ("reply", reply),
     ("permission", permission),
     ("team", team),
     ("agent-editor", agent_editor),
@@ -121,6 +122,23 @@ pub fn welcome(app: &mut App) {
     app.new_agent();
 }
 
+/// Ada's chat with a reply to her fix sent, and another being written.
+pub fn reply(app: &mut App) {
+    chat(app);
+    let Some(channel) = app.selected else { return };
+    let Some(fix) =
+        app.core.messages(channel).iter().rfind(|m| matches!(m.body, MessageBody::Agent { .. })).map(|m| m.id)
+    else {
+        return;
+    };
+    let text = "Why `>=` and not `>`? Tokens are checked to the second.".to_string();
+    if let Err(e) = app.core.execute(Command::Send { channel, text, attachments: Vec::new(), reply_to: Some(fix) }) {
+        panic!("preview reply: {e}");
+    }
+    app.reply_to(fix);
+    app.composer = rune::TextEdit::new("And the other tests?");
+}
+
 /// Ada has fixed a bug in her direct channel: a tool call with its diff, and a Markdown reply.
 pub fn chat(app: &mut App) {
     let (ada, _) = team_of_two(app);
@@ -180,7 +198,7 @@ pub fn files(app: &mut App) {
         .map(|a| a.id)
         .collect();
     let text = "Still failing after the update. Here's the page and the server log.".to_string();
-    if let Err(e) = app.core.execute(Command::Send { channel, text, attachments: attached }) {
+    if let Err(e) = app.core.execute(Command::Send { channel, text, attachments: attached, reply_to: None }) {
         panic!("preview message: {e}");
     }
 }

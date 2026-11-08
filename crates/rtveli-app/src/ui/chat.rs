@@ -231,6 +231,13 @@ pub fn menu_overlays(app: &App, k: &Kit) -> Vec<El> {
             rune_kit::MenuItem::new("Quote").icon(&super::icons::QUOTE).on_select(move |s: &mut App| s.quote(&quoted)),
         );
     }
+    if let Some(message) = said.reply {
+        m = m.item(
+            rune_kit::MenuItem::new("Reply")
+                .icon(&super::icons::REPLY)
+                .on_select(move |s: &mut App| s.reply_to(message)),
+        );
+    }
     if let Some(again) = said.retry.clone() {
         m = m.item(
             rune_kit::MenuItem::new("Ask again")
@@ -470,6 +477,15 @@ fn permission(app: &App, agent: &Agent, request: &PermissionRequest, k: &Kit) ->
 
 /// Who a message here goes to, in a word.
 fn route_hint(app: &App, channel: &Channel) -> String {
+    // A reply to an agent here goes to it, unless the message names someone.
+    if channel.kind == ChannelKind::Group
+        && let Some(reply) = &app.replying
+        && let Some(agent) =
+            app.core.messages(channel.id).iter().find(|m| m.id == reply.message).and_then(|m| m.author.agent())
+        && channel.spec.members.contains(&agent)
+    {
+        return format!("Goes to {}, whose message it answers. Type @ to reach someone else.", reply.author);
+    }
     match channel.kind {
         ChannelKind::Direct => match channel.spec.members.first().and_then(|&a| app.core.agent(a)) {
             Some(agent) => format!("Goes to {}.", agent.name()),
@@ -488,6 +504,34 @@ fn route_hint(app: &App, channel: &Channel) -> String {
             _ => "Type @ to ask an agent (@all for everyone) or to name a file.".into(),
         },
     }
+}
+
+/// What the message being written answers, with a way out of answering.
+fn replying(app: &App, k: &Kit) -> Option<El> {
+    let reply = app.replying.as_ref()?;
+    Some(
+        row()
+            .key("replying")
+            .w_full()
+            .gap(8.0)
+            .pl(10.0)
+            .py(4.0)
+            .center_y()
+            .radius(k.radius.md)
+            .fill(k.c.info.bg)
+            .child(rune::icon(&super::icons::REPLY, 13.0).color(k.c.info.fg))
+            .child(text(format!("Replying to {}", reply.author)).font(k.ty.small_medium).color(k.c.text_base))
+            .child(text(reply.text.clone()).font(k.ty.small).color(k.c.text_muted).truncate().grow(1.0).shrink())
+            .child(
+                IconButton::new(&super::icons::X)
+                    .variant(IconButtonVariant::GhostMuted)
+                    .label("Don't reply")
+                    .help("Don't reply (Esc)")
+                    .on_press(App::cancel_reply)
+                    .build(k)
+                    .key("replying-cancel"),
+            ),
+    )
 }
 
 fn composer(app: &App, channel: &Channel, k: &Kit) -> El {
@@ -554,6 +598,7 @@ fn composer(app: &App, channel: &Channel, k: &Kit) -> El {
             .fill(super::tone(k, 0.035))
             .border(1.0, k.c.border_weak)
             .child(attaching(app, k))
+            .children(replying(app, k))
             .child(field)
             .child(actions),
     )

@@ -29,6 +29,8 @@ pub struct Said {
     pub retry: Option<String>,
     /// Your latest message here, to change and send again.
     pub edit: Option<String>,
+    /// The message a reply answers: the one with these words.
+    pub reply: Option<MessageId>,
 }
 
 /// The menu a right-click opened on a message, where it was opened.
@@ -109,8 +111,33 @@ impl App {
         let Some(channel) = self.selected else { return };
         self.hint = None;
         self.error = None;
-        let command = Command::Send { channel, text: text.clone(), attachments: Vec::new() };
+        let command = Command::Send { channel, text: text.clone(), attachments: Vec::new(), reply_to: None };
         self.post(command, Followup::Send { channel, text, attachments: Vec::new() });
+    }
+
+    /// Answer a message in the open chat: the message box says what it answers.
+    pub fn reply_to(&mut self, message: MessageId) {
+        self.menu = None;
+        let Some(channel) = self.selected else { return };
+        if let Some(original) = self.core.messages(channel).iter().find(|m| m.id == message) {
+            self.replying = Some(rtveli_core::model::Reply::to(original));
+            self.composer.focused = true;
+        }
+    }
+
+    pub fn cancel_reply(&mut self) {
+        self.replying = None;
+    }
+
+    /// Go to the message a reply answers, bringing it back if it's further up than what's held.
+    pub fn go_to_original(&mut self, message: MessageId, tx: &mut Tx) {
+        let Some(channel) = self.selected else { return };
+        if let Err(e) = self.core.load_earlier_to(channel, message) {
+            self.error = Some(e.to_string());
+            return;
+        }
+        self.highlight = Some(message);
+        tx.scroll_center_in("messages", format!("message-{}", message.0));
     }
 
     /// Start a reply that quotes `text`.
@@ -271,6 +298,11 @@ impl App {
         }
         let empty = self.composer.text.trim().is_empty() && self.attaching.is_empty();
         let Some(channel) = self.selected else { return false };
+        // Escape leaves a reply before it stops anything.
+        if key.key == Key::Escape && self.replying.is_some() {
+            self.replying = None;
+            return true;
+        }
         match key.key {
             Key::Escape if empty && !self.core.busy(channel).is_empty() => {
                 self.stop();

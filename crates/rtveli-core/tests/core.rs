@@ -282,7 +282,9 @@ fn attached_files_are_kept_and_agents_are_told_where() {
     assert_eq!(std::fs::read(&shot.path).unwrap(), b"\x89PNG fake");
 
     // Files alone are a message too.
-    let sent = core.execute(Command::Send { channel, text: String::new(), attachments: vec![shot.id] }).unwrap();
+    let sent = core
+        .execute(Command::Send { channel, text: String::new(), attachments: vec![shot.id], reply_to: None })
+        .unwrap();
     assert_eq!(sent, Outcome::Sent { to: vec![ada] });
     settle(&mut core);
     let mine = core.messages(channel).iter().find(|m| m.author.agent().is_none()).unwrap();
@@ -294,7 +296,9 @@ fn attached_files_are_kept_and_agents_are_told_where() {
     let error = core.attach("huge.bin", &too_big).unwrap_err().to_string();
     assert!(error.starts_with("huge.bin is too big to attach"), "{error}");
     let gone = rtveli_core::model::AttachmentId(999);
-    let error = core.execute(Command::Send { channel, text: "see".into(), attachments: vec![gone] }).unwrap_err();
+    let error = core
+        .execute(Command::Send { channel, text: "see".into(), attachments: vec![gone], reply_to: None })
+        .unwrap_err();
     assert_eq!(error.to_string(), "That attachment is gone. Attach the file again.");
 }
 
@@ -1502,4 +1506,43 @@ fn the_activity_log_says_who_decided_what() {
             ),
         ]
     );
+}
+
+/// A reply keeps what it answers; naming no one, it goes to the agent it answers, who hears the
+/// quote first; a mention still decides; a message from elsewhere can't be answered.
+#[test]
+fn a_reply_goes_to_the_agent_it_answers_with_the_quote() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let linus = create(&mut core, spec("Linus", dir.path(), ""));
+    let launch = group(&mut core, "launch", &[ada, linus]);
+    send(&mut core, launch, "@Ada what broke?");
+    settle(&mut core);
+    let answer = core.messages(launch).iter().rfind(|m| m.author.agent() == Some(ada)).unwrap().id;
+
+    let reply = |core: &mut Core, text: &str| {
+        core.execute(Command::Send { channel: launch, text: text.into(), attachments: vec![], reply_to: Some(answer) })
+    };
+    assert_eq!(reply(&mut core, "Why that one?").unwrap(), Outcome::Sent { to: vec![ada] }, "to the agent it answers");
+    settle(&mut core);
+    let mine = core.messages(launch).iter().rfind(|m| m.author.is_person()).unwrap().clone();
+    let MessageBody::User { reply_to: Some(quoted), .. } = &mine.body else { panic!("no reply kept: {:?}", mine.body) };
+    assert_eq!((quoted.message, quoted.author.as_str()), (answer, "Ada"));
+    assert!(quoted.text.starts_with("You said:"), "{}", quoted.text);
+    let heard = replies(&core, launch, ada).pop().unwrap();
+    assert!(heard.contains("In reply to Ada: \u{201c}You said:"), "{heard}");
+
+    assert_eq!(
+        reply(&mut core, "@Linus what do you think?").unwrap(),
+        Outcome::Sent { to: vec![linus] },
+        "a mention decides"
+    );
+    settle(&mut core);
+
+    let elsewhere = dm(&core, ada);
+    let error = core
+        .execute(Command::Send { channel: elsewhere, text: "hm".into(), attachments: vec![], reply_to: Some(answer) })
+        .unwrap_err();
+    assert_eq!(error.to_string(), "The message you're answering isn't in this channel any more.");
 }

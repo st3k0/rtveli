@@ -184,6 +184,8 @@ pub struct App {
     pub task_form: TaskForm,
     pub import: Import,
     pub composer: TextEdit,
+    /// The message the one being written answers.
+    pub replying: Option<rtveli_core::model::Reply>,
     /// The `@` list while writing.
     pub suggest: Suggest,
     /// Files attached to the message being written.
@@ -301,6 +303,7 @@ impl App {
             task_form: TaskForm::default(),
             import: Import::default(),
             composer: focused(""),
+            replying: None,
             attaching: Vec::new(),
             suggest: Suggest::default(),
             search: TextEdit::default(),
@@ -442,6 +445,7 @@ impl App {
         if self.selected != Some(id) {
             self.composer = focused("");
             self.attaching.clear();
+            self.replying = None;
             self.hint = None;
         }
         self.select(Some(id));
@@ -582,7 +586,8 @@ impl App {
         self.error = None;
         let attachments = std::mem::take(&mut self.attaching);
         let ids = attachments.iter().map(|a| a.id).collect();
-        let command = Command::Send { channel, text: text.clone(), attachments: ids };
+        let reply_to = self.replying.take().map(|r| r.message);
+        let command = Command::Send { channel, text: text.clone(), attachments: ids, reply_to };
         self.post(command, Followup::Send { channel, text, attachments });
     }
 
