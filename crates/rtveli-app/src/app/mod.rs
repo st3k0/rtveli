@@ -22,6 +22,7 @@ mod files;
 mod memory;
 mod palette;
 mod places;
+mod prefs;
 mod rules;
 mod skills;
 mod suggest;
@@ -35,6 +36,7 @@ pub use changes::{BranchAction, ChangesView};
 pub use memory::MemoryForm;
 pub use palette::{Item, Palette, Target};
 pub use places::{MCP_FLAG, Places};
+pub use prefs::{Prefs, TextSize, Theme};
 pub use rules::RuleForm;
 pub use skills::SkillForm;
 use suggest::Suggest;
@@ -57,6 +59,63 @@ pub enum Pane {
     Changes,
     /// The task board.
     Board,
+}
+
+/// The part of Settings shown.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SettingsTab {
+    /// Appearance and notifications.
+    #[default]
+    General,
+    /// This computer or a server: connect and disconnect.
+    Workspace,
+    Providers,
+    Skills,
+    Memory,
+    Permissions,
+    /// A server's webhooks, for those who manage it.
+    Webhooks,
+    About,
+}
+
+impl SettingsTab {
+    pub const ALL: [SettingsTab; 8] = [
+        SettingsTab::General,
+        SettingsTab::Workspace,
+        SettingsTab::Providers,
+        SettingsTab::Skills,
+        SettingsTab::Memory,
+        SettingsTab::Permissions,
+        SettingsTab::Webhooks,
+        SettingsTab::About,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            SettingsTab::General => "General",
+            SettingsTab::Workspace => "Workspace",
+            SettingsTab::Providers => "Providers",
+            SettingsTab::Skills => "Skills",
+            SettingsTab::Memory => "Team memory",
+            SettingsTab::Permissions => "Permissions",
+            SettingsTab::Webhooks => "Webhooks",
+            SettingsTab::About => "About",
+        }
+    }
+
+    /// For keys: `settings-tab-general`.
+    pub fn id(self) -> &'static str {
+        match self {
+            SettingsTab::General => "general",
+            SettingsTab::Workspace => "workspace",
+            SettingsTab::Providers => "providers",
+            SettingsTab::Skills => "skills",
+            SettingsTab::Memory => "memory",
+            SettingsTab::Permissions => "permissions",
+            SettingsTab::Webhooks => "webhooks",
+            SettingsTab::About => "about",
+        }
+    }
 }
 
 /// What the list beside the rail shows.
@@ -130,6 +189,10 @@ pub struct App {
     pub right_floating: bool,
     /// The parts of the details folded away, by title.
     pub details_closed: HashSet<&'static str>,
+    /// The part of Settings shown.
+    pub settings_tab: SettingsTab,
+    /// How the window looks and behaves on this computer.
+    pub prefs: Prefs,
 }
 
 /// Below this width the details float over the chat instead of sitting beside it.
@@ -195,7 +258,18 @@ impl App {
             width: 1240.0,
             right_floating: false,
             details_closed: HashSet::new(),
+            settings_tab: SettingsTab::default(),
+            prefs: Prefs::default(),
         };
+        if let Some(places) = &app.places {
+            app.prefs = places.prefs();
+        }
+        if let Some(left) = app.prefs.left {
+            app.left = left.apply(app.left);
+        }
+        if let Some(right) = app.prefs.right {
+            app.right = right.apply(app.right);
+        }
         app.start();
         app
     }
@@ -329,6 +403,7 @@ impl App {
     /// Show or hide the list beside the rail.
     pub fn toggle_left(&mut self) {
         self.left.toggle();
+        self.keep_panes();
     }
 
     /// Show or hide the details beside the chat; in a narrow window they float over it.
@@ -337,6 +412,29 @@ impl App {
             self.right_floating = !self.right_floating;
         } else {
             self.right.toggle();
+            self.keep_panes();
+        }
+    }
+
+    /// Remember how the side panes are laid out, for the next start.
+    pub fn keep_panes(&mut self) {
+        self.prefs.keep_panes(&self.left, &self.right);
+        self.save_prefs();
+    }
+
+    pub fn set_theme(&mut self, theme: Theme) {
+        self.prefs.theme = theme;
+        self.save_prefs();
+    }
+
+    pub fn set_text_size(&mut self, size: TextSize) {
+        self.prefs.text_size = size;
+        self.save_prefs();
+    }
+
+    pub(super) fn save_prefs(&self) {
+        if let Some(places) = &self.places {
+            places.save_prefs(&self.prefs);
         }
     }
 
@@ -359,9 +457,19 @@ impl App {
         }
     }
 
+    /// Settings' parts take the list's place, so the list shows.
     pub fn open_settings(&mut self) {
         self.pane = Pane::Settings;
         self.error = None;
+        if !self.left.is_open() {
+            self.left.set_open(true);
+            self.keep_panes();
+        }
+    }
+
+    pub fn open_settings_tab(&mut self, tab: SettingsTab) {
+        self.settings_tab = tab;
+        self.open_settings();
     }
 
     pub fn dismiss_error(&mut self) {

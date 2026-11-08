@@ -495,6 +495,10 @@ marked dirty and written in one transaction per poll.
   (width, open); `ui/panes.rs` docks them and drags their edges. Below `NARROW` the details float
   over the chat, and opening them there doesn't change the docked choice. The web client keeps the
   same choices per browser in `localStorage`.
+- **Preferences are a file of their own.** `app/prefs.rs` is `Prefs` (theme, text size,
+  notifications, panes), kept by `Places` as `prefs.json`. A missing field takes its default, a broken
+  file starts over with a warning, and the older `notifications-off` marker is read once and folded
+  in. `ui::kit` builds one `Kit` per theme and text size; Large adds two points to every style.
 - **Known agent programs are one list.** `Provider::program(kind, model)` builds any of them, and
   `ProviderKind::is_program`, `has_effort` and `install_hint` say what each offers; pickers, Settings
   and model probes read those instead of naming providers. Keys use `ProviderKind::id` (`provider-grok`),

@@ -51,6 +51,10 @@ cargo run -p rtveli-app
   (⌥⌘I): for an agent, what it runs on, its context and plan use, its branch, tasks, memory and
   permission rules; for a channel, its members, tasks and workflows. Drag a pane's edge to resize
   it. In a narrow window the details float over the chat.
+- **Settings** has a part for each thing, in the list's place: General (light, dark or as the
+  system is; default or large text; notifications), Workspace, Providers, Skills, Team memory,
+  Permissions, Webhooks (on a server) and About. The window keeps these and the panes' layout in
+  `prefs.json` in its data folder; the web client keeps them per browser.
 - **Agents** each have a direct channel. Message one there, or add several to a **channel** and mention
   them: `@Ada fix the sign-in test, then hand the review to Linus`. `@all` asks everyone.
 - **Team tools.** Claude Code, Codex and other ACP agents get four tools: `handoff`, `post_message`,

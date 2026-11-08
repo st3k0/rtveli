@@ -9,10 +9,14 @@ use std::path::PathBuf;
 use rtveli_core::{Core, Wake, Workspace, demo, paths};
 use rtveli_remote::{Link, Remote};
 
+use super::prefs::Prefs;
+
 /// The file that holds the server's link, token included: readable by its owner only.
 const LINK_FILE: &str = "server-link";
-/// Present when the person turned notifications off.
+/// Present when the person turned notifications off, before preferences had a file of their own.
 const NOTIFICATIONS_OFF_FILE: &str = "notifications-off";
+/// The window's preferences.
+const PREFS_FILE: &str = "prefs.json";
 
 /// The argument that makes `rtveli` the team tools' MCP server.
 pub const MCP_FLAG: &str = "--mcp";
@@ -34,20 +38,32 @@ impl Places {
         &self.data
     }
 
-    /// Whether the person wants notifications (on unless turned off).
-    pub fn notifications(&self) -> bool {
-        !self.data.join(NOTIFICATIONS_OFF_FILE).exists()
+    /// The window's preferences: the defaults when there are none yet or the file can't be read.
+    /// Notifications turned off before preferences had a file stay off.
+    pub fn prefs(&self) -> Prefs {
+        let mut prefs = match fs::read_to_string(self.data.join(PREFS_FILE)) {
+            Ok(text) => serde_json::from_str(&text).unwrap_or_else(|e| {
+                tracing::warn!("could not read the preferences, so they start over: {e}");
+                Prefs::default()
+            }),
+            Err(_) => Prefs::default(),
+        };
+        if self.data.join(NOTIFICATIONS_OFF_FILE).exists() {
+            prefs.notifications = false;
+        }
+        prefs
     }
 
-    pub fn set_notifications(&self, on: bool) {
-        let path = self.data.join(NOTIFICATIONS_OFF_FILE);
-        let kept = if on {
-            fs::remove_file(&path).or_else(|e| if e.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(e) })
-        } else {
-            fs::create_dir_all(&self.data).and_then(|()| fs::write(&path, ""))
-        };
-        if let Err(e) = kept {
-            tracing::warn!("could not keep the notifications choice: {e}");
+    pub fn save_prefs(&self, prefs: &Prefs) {
+        let kept = serde_json::to_string_pretty(prefs)
+            .map_err(io::Error::other)
+            .and_then(|text| fs::create_dir_all(&self.data).and_then(|()| fs::write(self.data.join(PREFS_FILE), text)));
+        match kept {
+            // The old marker has done its job once the file says the same.
+            Ok(()) => {
+                let _ = fs::remove_file(self.data.join(NOTIFICATIONS_OFF_FILE));
+            }
+            Err(e) => tracing::warn!("could not keep the preferences: {e}"),
         }
     }
 

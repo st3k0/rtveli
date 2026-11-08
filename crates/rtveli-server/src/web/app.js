@@ -366,7 +366,7 @@ function renderRail(data) {
     const used = planUsed(kind);
     // Inside the ring: how much of the plan is used, where the provider says.
     const arc = used == null ? null : el("span", { class: "usage", style: `--used:${Math.round(used)}%` });
-    return el("button", { class: `rail-provider ${ring}`, title, onclick: openSettings }, ...[arc, logo(kind, 18)].filter(Boolean));
+    return el("button", { class: `rail-provider ${ring}`, title, onclick: () => openSettings("providers") }, ...[arc, logo(kind, 18)].filter(Boolean));
   }));
 }
 
@@ -385,12 +385,16 @@ function showSection(section) {
   $("search").value = "";
   render();
 }
-function openSettings() {
+function openSettings(tab) {
   state.page = "settings";
+  if (typeof tab === "string") state.settingsTab = tab;
+  // Its parts are in the list's place.
+  setPane("left", true);
   render();
 }
+$("settings-back").addEventListener("click", () => { state.page = null; render(); });
 for (const section of Object.keys(SECTION_TITLES)) $(`rail-${section}`).addEventListener("click", () => showSection(section));
-$("rail-settings").addEventListener("click", openSettings);
+$("rail-settings").addEventListener("click", () => openSettings());
 
 function previewLine(preview) {
   if (!preview) return "";
@@ -412,7 +416,28 @@ function rowButton(current, onclick, face, name, tag, when, line, marker, unread
         unread ? count(unread) : null))));
 }
 
+// Settings' parts, in the list's place while Settings is open.
+const SETTINGS_TABS = [
+  ["general", "General", "palette"], ["workspace", "Workspace", "server"], ["providers", "Providers", "plug"],
+  ["skills", "Skills", "sparkles"], ["memory", "Team memory", "brain"], ["permissions", "Permissions", "shield-check"],
+  ["webhooks", "Webhooks", "webhook"], ["about", "About", "info"],
+];
+const settingsTabs = () => SETTINGS_TABS.filter(([id]) => id !== "webhooks" || isOwner());
+const settingsTab = () => (settingsTabs().some(([id]) => id === state.settingsTab) ? state.settingsTab : "general");
+
 function renderSidebar(data) {
+  const inSettings = state.page === "settings";
+  $("settings-back").hidden = !inSettings;
+  $("search-box").hidden = inSettings;
+  if (inSettings) {
+    $("list-title").textContent = "Settings";
+    $("new-channel").hidden = $("new-agent").hidden = true;
+    $("list").replaceChildren(...settingsTabs().map(([id, title, name]) => el("li", {}, el("button", {
+      class: "settings-tab", id: `settings-tab-${id}`, "aria-current": String(settingsTab() === id),
+      onclick: () => { state.settingsTab = id; render(); },
+    }, icon(name, 16), title))));
+    return;
+  }
   const section = state.section || "chats";
   $("list-title").textContent = SECTION_TITLES[section];
   $("new-channel").hidden = !isOwner() || section !== "chats";
@@ -681,20 +706,55 @@ function renderSettings(data) {
       el("div", { class: "grow" }, el("strong", {}, PROVIDER_LABELS[kind]), el("div", { class: "note" }, on.length ? on.join(", ") : "No agents"),
         planText(kind) ? el("div", { class: "plan-used" }, `Plan used: ${planText(kind)}`) : null), right);
   });
-  $("page").replaceChildren(
-    el("h2", {}, "Settings"),
-    section("Workspace", card(el("div", { class: "settings-row" }, el("span", { class: "logo" }, "R"),
-      el("div", { class: "grow" }, el("strong", {}, location.host), el("div", { class: "note" }, `You're ${data.me.name}, ${data.me.role === "owner" ? "an owner" : "a member"}. Agents run on this server's plans.`))))),
-    section("People", card(...people, isOwner() ? el("div", { class: "settings-row" }, el("button", { onclick: invite }, "Invite a teammate")) : null)),
-    section("Providers", card(...providers)),
-    section("Skills", card(...skills(data))),
-    ...(isOwner() ? [section("Webhooks", card(...hooks(data)))] : []),
-    section("Memory", card(...memories(data))),
-    section("Permission rules", card(...rules(data))),
-    section("Notifications", card(notificationsRow())),
-    section("About", card(el("div", { class: "note" }, "Rtveli, served by rtveli-server."))),
-  );
+  const parts = {
+    general: () => [
+      section("Appearance", card(
+        el("div", { class: "settings-row" }, el("div", { class: "grow" }, el("strong", {}, "Theme"), el("div", { class: "note" }, "System follows your computer's light or dark setting.")),
+          segmented("theme", [["system", "System"], ["light", "Light"], ["dark", "Dark"]], look.theme, (v) => setLook({ theme: v }))),
+        el("div", { class: "settings-row" }, el("div", { class: "grow" }, el("strong", {}, "Text size"), el("div", { class: "note" }, "Large makes every word a little bigger.")),
+          segmented("text-size", [["default", "Default"], ["large", "Large"]], look.text, (v) => setLook({ text: v }))))),
+      section("Notifications", card(notificationsRow())),
+    ],
+    workspace: () => [
+      section("Workspace", card(el("div", { class: "settings-row" }, el("span", { class: "logo" }, "R"),
+        el("div", { class: "grow" }, el("strong", {}, location.host), el("div", { class: "note" }, `You're ${data.me.name}, ${data.me.role === "owner" ? "an owner" : "a member"}. Agents run on this server's plans.`))))),
+      section("People", card(...people, isOwner() ? el("div", { class: "settings-row" }, el("button", { onclick: invite }, "Invite a teammate")) : null)),
+    ],
+    providers: () => [section("Providers", card(...providers))],
+    skills: () => [section("Skills", card(...skills(data)))],
+    memory: () => [section("What every agent knows", card(...memories(data)))],
+    permissions: () => [section("Permission rules", card(...rules(data)))],
+    webhooks: () => [section("Webhooks", card(...hooks(data)))],
+    about: () => [section("Rtveli", card(el("div", { class: "settings-row note" }, "Rtveli, served by rtveli-server. Icons from Lucide (ISC). Provider marks from Simple Icons (CC0); they are their owners' trademarks.")))],
+  };
+  const tab = settingsTab();
+  $("page").replaceChildren(el("h2", {}, SETTINGS_TABS.find(([id]) => id === tab)[1]), ...parts[tab]());
 }
+
+// A choice of a few, as one row of buttons.
+function segmented(id, options, value, pick) {
+  return el("div", { class: "segmented", id, role: "group" }, options.map(([v, label]) => el("button", {
+    type: "button", "aria-pressed": String(v === value), onclick: () => pick(v),
+  }, label)));
+}
+
+// How this browser shows Rtveli: theme and text size, its own to remember.
+const LOOK_KEY = "rtveli.look";
+const look = (() => {
+  try { return { theme: "system", text: "default", ...JSON.parse(localStorage.getItem(LOOK_KEY) || "{}") }; } catch { return { theme: "system", text: "default" }; }
+})();
+function applyLook() {
+  const root = document.documentElement;
+  if (look.theme === "system") delete root.dataset.theme; else root.dataset.theme = look.theme;
+  if (look.text === "large") root.dataset.text = "large"; else delete root.dataset.text;
+}
+function setLook(change) {
+  Object.assign(look, change);
+  try { localStorage.setItem(LOOK_KEY, JSON.stringify(look)); } catch { /* kept for this visit */ }
+  applyLook();
+  render();
+}
+applyLook();
 
 // Reading and being told. The open channel is read while this tab is in front; while it isn't,
 // the browser notifies (when allowed) of agents' questions, approvals, and news once a turn is over.

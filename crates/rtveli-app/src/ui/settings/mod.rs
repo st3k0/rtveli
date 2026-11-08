@@ -1,33 +1,112 @@
-//! Settings: where the workspace lives (and the way to the other place), the providers agents can
-//! run on (with their models), and Rtveli itself.
+//! Settings, a part at a time: a nav takes the list's place beside the rail, and the main pane
+//! shows the chosen part. General (appearance, text size, notifications), where the workspace
+//! lives, the providers agents run on, skills, the team's memory, permission rules, a server's
+//! webhooks, and Rtveli itself.
+
+mod general;
 
 use rtveli_core::Place;
 use rtveli_core::model::ProviderKind;
-use rune::{El, col, row, text};
-use rune_kit::{Button, ButtonVariant, Kit, Spinner, Switch, TextInput};
+use rune::{El, ScrollSpec, col, icon, row, text};
+use rune_kit::{Button, ButtonVariant, Kit, Spinner, TextInput};
 
-use super::{avatar, form, logos, rules, sidebar, tidy_path, tone};
-use crate::app::{App, hint, short_label};
+use super::{avatar, form, header_bar, icons, logos, rules, sidebar, tidy_path, tone};
+use crate::app::{App, SettingsTab, hint, short_label};
 
 pub fn view(app: &App, k: &Kit) -> El {
-    let fields = vec![
-        workspace(app, k),
-        providers(app, k),
-        section("Skills", card(k).child(super::skills::view(app, k)), k),
-        section("Team memory", card(k).child(super::memory::view(app, None, k)), k),
-        webhooks(app, k),
-        permission_rules(app, k),
-        notifications(app, k),
-        about(app, k),
-    ];
-    form::page("settings", "Settings", fields, k)
+    let tab = shown(app);
+    let fields = match tab {
+        SettingsTab::General => general::view(app, k),
+        SettingsTab::Workspace => vec![workspace(app, k)],
+        SettingsTab::Providers => vec![providers(app, k)],
+        SettingsTab::Skills => vec![section("Skills", card(k).child(super::skills::view(app, k)), k)],
+        SettingsTab::Memory => {
+            vec![section("What every agent knows", card(k).child(super::memory::view(app, None, k)), k)]
+        }
+        SettingsTab::Permissions => vec![permission_rules(app, k)],
+        SettingsTab::Webhooks => vec![webhooks(app, k)],
+        SettingsTab::About => vec![about(app, k)],
+    };
+    form::page(&format!("settings-page-{}", tab.id()), tab.label(), fields, k)
 }
 
-fn section(title: &str, body: El, k: &Kit) -> El {
+/// The tab to show: the chosen one, unless it isn't offered here (webhooks off a server).
+fn shown(app: &App) -> SettingsTab {
+    if offered(app, app.settings_tab) { app.settings_tab } else { SettingsTab::General }
+}
+
+fn offered(app: &App, tab: SettingsTab) -> bool {
+    match tab {
+        SettingsTab::Webhooks => matches!(app.core.place(), Place::Server { .. }) && app.core.place().can_manage(),
+        _ => true,
+    }
+}
+
+/// The parts of Settings, in the list's place beside the rail.
+pub fn nav(app: &App, k: &Kit) -> El {
+    let current = shown(app);
+    let mut list = col().key("settings-nav").w_full().px(8.0).gap(1.0);
+    for tab in SettingsTab::ALL.into_iter().filter(|&t| offered(app, t)) {
+        let chosen = tab == current;
+        let glyph = match tab {
+            SettingsTab::General => &icons::PALETTE,
+            SettingsTab::Workspace => &icons::SERVER,
+            SettingsTab::Providers => &icons::PLUG,
+            SettingsTab::Skills => &icons::SPARKLES,
+            SettingsTab::Memory => &icons::BRAIN,
+            SettingsTab::Permissions => &icons::SHIELD_CHECK,
+            SettingsTab::Webhooks => &icons::WEBHOOK,
+            SettingsTab::About => &icons::INFO,
+        };
+        let line = row()
+            .key(format!("settings-tab-{}", tab.id()))
+            .role("tab")
+            .label(tab.label())
+            .focusable(true)
+            .checked(chosen)
+            .w_full()
+            .h(34.0)
+            .px(10.0)
+            .gap(10.0)
+            .radius(k.radius.lg)
+            .center_y()
+            .child(icon(glyph, 16.0).color(if chosen { k.c.text_base } else { k.c.text_muted }))
+            .child(text(tab.label()).font(k.ty.ui).color(k.c.text_base))
+            .on_press(move |s: &mut App| s.settings_tab = tab);
+        list = list.child(if chosen { line.fill(tone(k, 0.08)) } else { k.interactive(line) });
+    }
+    let back = row()
+        .key("settings-back")
+        .role("button")
+        .label("Back to the chats")
+        .help("Back to the chats")
+        .focusable(true)
+        .size(28.0, 28.0)
+        .radius(8.0)
+        .center()
+        .child(icon(&icons::ARROW_LEFT, 17.0).color(k.c.text_muted))
+        .on_press(App::close_editor);
+    col()
+        .key("sidebar")
+        .w_full()
+        .h_full()
+        .fill(k.c.surface_base)
+        .child(
+            header_bar("settings-nav-header")
+                .px(12.0)
+                .gap(6.0)
+                .child(k.interactive(back))
+                .child(text("Settings").font(k.ty.ui_medium).color(k.c.text_base).grow(1.0))
+                .child(super::panes::left_toggle(app, k)),
+        )
+        .child(list.scroll(ScrollSpec { stick_bottom: false }).grow(1.0).min_h(0.0))
+}
+
+pub(super) fn section(title: &str, body: El, k: &Kit) -> El {
     col().w_full().gap(10.0).child(text(title.to_string()).font(k.ty.small_medium).color(k.c.text_muted)).child(body)
 }
 
-fn card(k: &Kit) -> El {
+pub(super) fn card(k: &Kit) -> El {
     col().w_full().padding(14.0).gap(12.0).radius(12.0).fill(tone(k, 0.03)).border(1.0, k.c.border_weak)
 }
 
@@ -191,9 +270,6 @@ fn permission_rules(app: &App, k: &Kit) -> El {
 /// A server's webhooks, which put tasks on its board. They're made in the web client, which shows
 /// a new one's secret address.
 fn webhooks(app: &App, k: &Kit) -> El {
-    if !matches!(app.core.place(), Place::Server { .. }) || !app.core.place().can_manage() {
-        return col();
-    }
     let mut body = card(k).child(
         text("Addresses that put tasks on the board when GitHub or a script posts to them. Make one in the web client, which shows its address once.")
             .font(k.ty.small)
@@ -216,22 +292,6 @@ fn webhooks(app: &App, k: &Kit) -> El {
     section("Webhooks", body, k)
 }
 
-/// Whether to be told, while the window is in the background, when an agent needs you or says
-/// something.
-fn notifications(app: &App, k: &Kit) -> El {
-    let on = app.notifications_on();
-    let switch = Switch::new(on)
-        .label("Notify me")
-        .description(
-            "While Rtveli is in the background: when an agent asks before doing something, a workflow waits \
-             for your approval, or an agent replies or fails.",
-        )
-        .on_toggle(move |s: &mut App| s.set_notifications(!on))
-        .build(k)
-        .key("notifications");
-    section("Notifications", card(k).child(switch), k)
-}
-
 /// Rtveli's version, and where it keeps this computer's workspace.
 fn about(app: &App, k: &Kit) -> El {
     let mut body = card(k).child(
@@ -251,5 +311,13 @@ fn about(app: &App, k: &Kit) -> El {
                 .w_full(),
         );
     }
-    section("About", body, k)
+    body = body.child(
+        text("Icons from Lucide (ISC). Provider marks from Simple Icons (CC0); they are their owners' trademarks.")
+            .key("credits")
+            .font(k.ty.small)
+            .color(k.c.text_faint)
+            .wrap()
+            .w_full(),
+    );
+    section("Rtveli", body, k)
 }

@@ -3158,6 +3158,7 @@ dependencies = [
  "rtveli-server",
  "rune",
  "rune-kit",
+ "serde",
  "serde_json",
  "tempfile",
  "tracing",

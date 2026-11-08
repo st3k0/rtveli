@@ -33,17 +33,46 @@ use rtveli_core::{Place, Status};
 use rune::{Color, Cx, El, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 
-use crate::app::{App, Pane};
+use crate::app::{App, Pane, TextSize};
 
-/// The kit for the system appearance, built once per appearance.
-pub fn kit(dark: bool) -> &'static Kit {
-    static LIGHT: OnceLock<Kit> = OnceLock::new();
-    static DARK: OnceLock<Kit> = OnceLock::new();
-    if dark { DARK.get_or_init(|| Kit::neutral(true)) } else { LIGHT.get_or_init(|| Kit::neutral(false)) }
+/// The kit for an appearance and text size, built once for each.
+pub fn kit(dark: bool, size: TextSize) -> &'static Kit {
+    static KITS: [OnceLock<Kit>; 4] = [OnceLock::new(), OnceLock::new(), OnceLock::new(), OnceLock::new()];
+    let large = size == TextSize::Large;
+    KITS[usize::from(dark) * 2 + usize::from(large)].get_or_init(|| {
+        let mut kit = Kit::neutral(dark);
+        if large {
+            kit.ty = larger(kit.ty);
+        }
+        kit
+    })
+}
+
+/// Every text style a little bigger: 13 points become 15.
+fn larger(mut ty: rune_kit::Type) -> rune_kit::Type {
+    for style in [
+        &mut ty.ui,
+        &mut ty.ui_medium,
+        &mut ty.ui_compact,
+        &mut ty.small,
+        &mut ty.small_medium,
+        &mut ty.body,
+        &mut ty.body_medium,
+        &mut ty.text_small,
+        &mut ty.text_small_medium,
+        &mut ty.text_xsmall,
+        &mut ty.text_xsmall_medium,
+        &mut ty.mono,
+    ] {
+        let scale = (style.size + 2.0) / style.size;
+        style.size += 2.0;
+        style.line_height = (style.line_height * scale).round();
+    }
+    ty
 }
 
 pub fn view(app: &App, cx: &mut Cx<App>) -> El {
-    let k = kit(cx.system_dark());
+    let k = kit(app.prefs.theme.is_dark(cx.system_dark()), app.prefs.text_size);
     let mut base = row()
         .key("root")
         .w_full()
@@ -53,7 +82,8 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
         .child(rail::view(app, k));
     // The board takes the list's place; it has room for every column then.
     if app.left.is_open() && app.pane != Pane::Board {
-        base = base.child(panes::docked("left", &app.left, |s: &mut App| &mut s.left, true, sidebar::view(app, k), k));
+        let list = if app.pane == Pane::Settings { settings::nav(app, k) } else { sidebar::view(app, k) };
+        base = base.child(panes::docked("left", &app.left, |s: &mut App| &mut s.left, true, list, k));
     }
     let details = match (app.pane, app.selected_channel()) {
         (Pane::Chat, Some(channel)) if app.right_shown() => Some(details::view(app, channel, k)),

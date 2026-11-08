@@ -31,6 +31,7 @@
 
     <nav id="sidebar" class="sidebar" aria-label="Chats and workflows">
       <header class="sidebar-head">
+        <button id="settings-back" class="ghost icon" data-icon="arrow-left" title="Back to the chats" aria-label="Back to the chats" hidden></button>
         <div class="list-titles">
           <div id="list-title" class="list-title">Chats</div>
           <div id="list-place" class="list-place"></div>
@@ -40,7 +41,7 @@
         <button id="new-agent" class="ghost icon owner-only" data-icon="bot" title="New agent" aria-label="New agent"></button>
         <button class="ghost icon toggle-left" data-icon="panel-left" title="Hide the list (⇧⌘B)" aria-label="Hide the list"></button>
       </header>
-      <div class="search">
+      <div id="search-box" class="search">
         <input id="search" type="search" placeholder="Search" autocomplete="off" aria-label="Search">
       </div>
       <div class="sidebar-list">

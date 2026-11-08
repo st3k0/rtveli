@@ -22,8 +22,9 @@
   color-scheme: light dark;
 }
 
+/* Dark as the system is, unless Settings chose light; or dark because Settings chose it. */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #18181b;
     --side: #131316;
     --rail: #0e0e11;
@@ -40,6 +41,26 @@
     --bad-bg: #3a1717;
   }
 }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #18181b;
+  --side: #131316;
+  --rail: #0e0e11;
+  --tone: #202024;
+  --bubble: #2c2c31;
+  --weak: #1e1e22;
+  --border: #2e2e33;
+  --text: #f4f4f5;
+  --muted: #a1a1aa;
+  --faint: #6b6b74;
+  --accent: #9b7bff;
+  --info: #60a5fa;
+  --ok-bg: #14301f;
+  --bad-bg: #3a1717;
+}
+:root[data-theme="light"] { color-scheme: light; }
+/* Settings' Large text: every word a little bigger. */
+:root[data-text="large"] body { zoom: 1.13; }
 
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
@@ -408,3 +429,13 @@ button.attach { padding: 4px 8px; font-size: 15px; }
 .task-card .actions button { font-size: 12.5px; padding: 3px 9px; }
 .note.clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 900px) { .board { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* Settings' parts, in the list's place */
+.settings-tab { width: 100%; display: flex; gap: 10px; align-items: center; border: none; background: none; border-radius: 10px; padding: 7px 10px; text-align: left; color: var(--text); }
+.settings-tab svg { color: var(--muted); }
+.settings-tab:hover { background: var(--tone); filter: none; }
+.settings-tab[aria-current="true"] { background: var(--bubble); }
+.settings-tab[aria-current="true"] svg { color: var(--text); }
+.segmented { display: inline-flex; background: var(--bg); border: 1px solid var(--border); border-radius: 9px; padding: 2px; gap: 2px; }
+.segmented button { border: none; background: none; border-radius: 7px; padding: 4px 14px; color: var(--muted); }
+.segmented button[aria-pressed="true"] { background: var(--bubble); color: var(--text); }

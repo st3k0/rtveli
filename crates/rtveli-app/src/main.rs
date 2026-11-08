@@ -51,8 +51,7 @@ fn init() -> App {
         return App::new(preview_core());
     }
     let mut app = open();
-    let on = app.places.as_ref().is_some_and(Places::notifications);
-    app.notifier = if on { Notifier::System } else { Notifier::Off };
+    app.notifier = if app.prefs.notifications { Notifier::System } else { Notifier::Off };
     app
 }
 

@@ -22,6 +22,7 @@ pub const SCENES: &[Scene] = &[
     ("model-picker", model_picker),
     ("focus", focus),
     ("settings", settings),
+    ("light", light),
     ("channel-editor", channel_editor),
     ("workflow", workflow),
     ("approval", approval),
@@ -205,6 +206,13 @@ pub fn focus(app: &mut App) {
     chat(app);
     app.toggle_left();
     app.toggle_right();
+}
+
+/// The team in the light theme, with large text.
+pub fn light(app: &mut App) {
+    team(app);
+    app.prefs.theme = crate::app::Theme::Light;
+    app.prefs.text_size = crate::app::TextSize::Large;
 }
 
 /// Settings, with the team's providers.

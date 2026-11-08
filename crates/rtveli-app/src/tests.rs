@@ -157,6 +157,7 @@ fn always_allow_saves_a_rule_that_settings_lists_and_removes() {
     assert_eq!((rule.agent, rule.pattern.as_str(), rule.allow), (Some(AgentId(1)), "Run `cargo test`", true));
 
     press(&mut rt, "rail-settings");
+    press(&mut rt, "settings-tab-permissions");
     assert_on_screen(&rt, &[&format!("rule-{}", rule.id.0), "rule-pattern", "rule-allow"]);
     press(&mut rt, "rule-allow");
     assert!(rt.state.rule_form.error.as_deref().is_some_and(|e| e.starts_with("Write what the rule answers")));
@@ -519,16 +520,68 @@ fn unread_news_shows_until_you_look_and_notifies_only_in_the_background() {
 fn notifications_turn_off_and_stay_off() {
     let dir = tempfile::tempdir().unwrap();
     let places = Places::new(dir.path().to_path_buf(), false);
-    assert!(places.notifications(), "on unless turned off");
+    assert!(places.prefs().notifications, "on unless turned off");
     let mut app = App::with(Box::new(Core::in_memory(Arc::new(|| {})).unwrap()), Some(places));
     app.notifier = crate::app::Notifier::System;
     let mut rt = runtime(app);
     press(&mut rt, "rail-settings");
     press(&mut rt, "notifications");
     assert!(!rt.state.notifications_on());
-    assert!(!Places::new(dir.path().to_path_buf(), false).notifications(), "kept");
+    assert!(!Places::new(dir.path().to_path_buf(), false).prefs().notifications, "kept");
     press(&mut rt, "notifications");
-    assert!(rt.state.notifications_on() && Places::new(dir.path().to_path_buf(), false).notifications());
+    assert!(rt.state.notifications_on() && Places::new(dir.path().to_path_buf(), false).prefs().notifications);
+}
+
+#[test]
+fn notifications_turned_off_before_preferences_had_a_file_stay_off() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("notifications-off"), "").unwrap();
+    let places = Places::new(dir.path().to_path_buf(), false);
+    assert!(!places.prefs().notifications);
+    places.save_prefs(&places.prefs());
+    assert!(!dir.path().join("notifications-off").exists(), "the file says it now");
+    assert!(!places.prefs().notifications);
+}
+
+#[test]
+fn appearance_text_size_and_panes_are_kept_for_the_next_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let open = || {
+        let places = Places::new(dir.path().to_path_buf(), false);
+        let mut app = App::with(Box::new(Core::in_memory(Arc::new(|| {})).unwrap()), Some(places));
+        scenes::chat(&mut app);
+        runtime(app)
+    };
+    let mut rt = open();
+    press(&mut rt, "rail-settings");
+    assert_on_screen(&rt, &["settings-nav", "settings-tab-general", "theme", "text-size"]);
+    set(&mut rt, |app| app.set_theme(crate::app::Theme::Light));
+    set(&mut rt, |app| app.set_text_size(crate::app::TextSize::Large));
+    press(&mut rt, "settings-back");
+    press(&mut rt, "toggle-right");
+    let rt = open();
+    assert_eq!(rt.state.prefs.theme, crate::app::Theme::Light);
+    assert_eq!(rt.state.prefs.text_size, crate::app::TextSize::Large);
+    assert!(!rt.state.right.is_open() && rt.find("details").is_none(), "the details stay folded");
+}
+
+#[test]
+fn settings_open_on_the_part_asked_for() {
+    let mut rt = preview(scenes::team);
+    press(&mut rt, "rail-settings");
+    for tab in crate::app::SettingsTab::ALL {
+        if tab == crate::app::SettingsTab::Webhooks {
+            assert!(rt.find("settings-tab-webhooks").is_none(), "webhooks are a server's");
+            continue;
+        }
+        press(&mut rt, &format!("settings-tab-{}", tab.id()));
+        assert_eq!(rt.state.settings_tab, tab);
+        assert_on_screen(&rt, &[&format!("settings-page-{}", tab.id())]);
+    }
+    press(&mut rt, "settings-back");
+    assert_eq!(rt.state.pane, Pane::Chat);
+    press(&mut rt, "rail-provider-codex");
+    assert_eq!((rt.state.pane, rt.state.settings_tab), (Pane::Settings, crate::app::SettingsTab::Providers));
 }
 
 #[test]
@@ -543,6 +596,7 @@ fn people_add_and_forget_what_agents_remember() {
     assert_on_screen(&rt, &[&format!("memory-{}", note.id.0)]);
 
     press(&mut rt, "rail-settings");
+    press(&mut rt, "settings-tab-memory");
     assert_on_screen(&rt, &["team-memory"]);
     assert!(rt.find(&format!("memory-{}", note.id.0)).is_none(), "Ada's notes aren't the team's");
     press(&mut rt, "memory-add");
@@ -612,6 +666,7 @@ fn plan_usage_shows_on_the_rail_and_in_settings() {
     let mut rt = preview(scenes::team);
     assert_on_screen(&rt, &["rail-usage-claude_code", "rail-usage-codex"]);
     press(&mut rt, "rail-settings");
+    press(&mut rt, "settings-tab-providers");
     assert_on_screen(&rt, &["provider-usage-claude_code", "provider-usage-codex"]);
     assert!(rt.find("provider-usage-gemini").is_none(), "nothing said, nothing shown");
     assert_eq!(
@@ -631,6 +686,7 @@ fn skills_are_written_in_settings_and_suggested_after_a_slash() {
     assert_eq!(rt.state.composer.text, "/review ", "Return chose the skill");
 
     press(&mut rt, "rail-settings");
+    press(&mut rt, "settings-tab-skills");
     assert_on_screen(&rt, &["skills", "skill-new"]);
     press(&mut rt, "skill-new");
     set(&mut rt, |app| {
@@ -889,6 +945,7 @@ fn the_window_connects_to_a_server_and_back() {
     assert_on_screen(&rt, &["rail-settings", "new-agent"]);
 
     press(&mut rt, "rail-settings");
+    press(&mut rt, "settings-tab-workspace");
     press(&mut rt, "open-connect");
     set(&mut rt, |app| app.connect.link = TextEdit::new("not a link"));
     press(&mut rt, "connect-save");
@@ -900,6 +957,7 @@ fn the_window_connects_to_a_server_and_back() {
     assert!(places.saved_link().is_some(), "the next start goes back there");
     assert!(rt.find("new-agent").is_none() && rt.find("edit-channel").is_none(), "members don't manage");
     press(&mut rt, "rail-settings");
+    press(&mut rt, "settings-tab-workspace");
     assert_on_screen(&rt, &["server", "disconnect"]);
     press(&mut rt, "rail-chats");
 

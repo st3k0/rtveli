@@ -183,5 +183,5 @@ fn provider(app: &App, kind: ProviderKind, k: &Kit) -> El {
         .center()
         .border(2.0, ring)
         .child(face)
-        .on_press(App::open_settings)
+        .on_press(|s: &mut App| s.open_settings_tab(crate::app::SettingsTab::Providers))
 }

@@ -20,13 +20,14 @@ rtveli-hub.workspace = true
 rtveli-remote.workspace = true
 rune.workspace = true
 rune-kit.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
 rtveli-agents = { workspace = true, features = ["test-support"] }
 rtveli-server = { workspace = true, features = ["test-support"] }
-serde_json.workspace = true
 tempfile.workspace = true
 
 [lints]

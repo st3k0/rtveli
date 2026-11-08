@@ -82,8 +82,12 @@ fn grip(key: &str, state: &PaneState, access: fn(&mut App) -> &mut PaneState, le
                         p.set_width(d.data);
                         p.set_open(true);
                     }
+                    s.keep_panes();
                 }
             }
         })
-        .on_double_press(move |s: &mut App| access(s).reset_width())
+        .on_double_press(move |s: &mut App| {
+            access(s).reset_width();
+            s.keep_panes();
+        })
 }
