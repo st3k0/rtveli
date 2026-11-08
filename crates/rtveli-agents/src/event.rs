@@ -5,8 +5,9 @@ use rtveli_model::{FileEdit, ModelOption, PermissionRequest, RequestId, ToolCall
 pub enum SessionEvent {
     /// The agent program is starting (the first `npx` run may download the adapter).
     Starting,
-    /// The session is open and ready for a prompt.
-    Ready { session_id: String },
+    /// The session is open and ready for a prompt: one it picked up again (`resumed`, so it
+    /// remembers the conversation) or a new one.
+    Ready { session_id: String, resumed: bool },
     /// Part of the agent's visible reply.
     MessageChunk(String),
     /// Part of the agent's reasoning, when the agent shares it.

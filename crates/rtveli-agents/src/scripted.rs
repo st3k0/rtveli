@@ -29,6 +29,8 @@ pub struct Options {
     pub delay: Duration,
     /// Every turn fails the way a plan out of credit does.
     pub limited: bool,
+    /// It says it can pick sessions up again (`session/resume`), and does, for any id.
+    pub resumable: bool,
 }
 
 /// Serve ACP on `input`/`output` until `input` closes.
@@ -43,9 +45,14 @@ pub fn run(input: impl BufRead, output: impl Write, options: &Options) -> io::Re
         let id = msg.get("id").cloned().unwrap_or(Value::Null);
         match msg.get("method").and_then(Value::as_str) {
             Some("initialize") => {
-                agent.reply(&id, json!({ "protocolVersion": 1, "agentCapabilities": {}, "authMethods": [] }))?;
+                let capabilities =
+                    if options.resumable { json!({ "sessionCapabilities": { "resume": {} } }) } else { json!({}) };
+                agent.reply(
+                    &id,
+                    json!({ "protocolVersion": 1, "agentCapabilities": capabilities, "authMethods": [] }),
+                )?;
             }
-            Some("session/new") => {
+            Some("session/new" | "session/resume") => {
                 state.mcp_servers =
                     msg.pointer("/params/mcpServers").and_then(Value::as_array).cloned().unwrap_or_default();
                 agent.reply(&id, json!({ "sessionId": SESSION, "configOptions": [{
@@ -447,8 +454,12 @@ mod tests {
             json!({ "jsonrpc": "2.0", "id": 3, "method": "session/prompt", "params": { "sessionId": SESSION, "prompt": [{ "type": "text", "text": prompt }] } }),
         );
         let mut output = Vec::new();
-        run(input.as_bytes(), &mut output, &Options { persona: Persona::Demo, delay: Duration::ZERO, limited: false })
-            .unwrap();
+        run(
+            input.as_bytes(),
+            &mut output,
+            &Options { persona: Persona::Demo, delay: Duration::ZERO, limited: false, resumable: false },
+        )
+        .unwrap();
         // The tool calls' titles, then the reply as one text.
         let messages: Vec<Value> =
             String::from_utf8(output).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();

@@ -14,6 +14,8 @@ mod people;
 mod reads;
 mod rules;
 mod search;
+mod sessions;
+pub use sessions::SavedSession;
 mod skills;
 mod workflows;
 

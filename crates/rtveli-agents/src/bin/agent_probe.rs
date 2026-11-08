@@ -75,7 +75,7 @@ fn main() -> ExitCode {
         let Some(event) = session.next_event(Duration::from_millis(200)) else { continue };
         let t = start.elapsed().as_secs_f32();
         match &event {
-            SessionEvent::Ready { session_id } => {
+            SessionEvent::Ready { session_id, .. } => {
                 println!("[{t:6.2}s] ready, session {session_id}");
                 println!("[{t:6.2}s] > {prompt}");
                 session.send(SessionCommand::Prompt(prompt.clone()));

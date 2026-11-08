@@ -218,6 +218,18 @@ const MIGRATIONS: &[&str] = &[
         ('explain', 'Explain how something works',
          'Explain how the code named below works (or the project, if nothing is named): what it does, the main parts and how they fit, and anything surprising. Read the code first; don''t change anything.', 0);
     "#,
+    // 14: each agent's session in each channel, to pick it up again: the provider kind it was on,
+    // the agent's own session id, and the last message it was shown.
+    r#"
+    CREATE TABLE sessions (
+        agent_id    INTEGER NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+        channel_id  INTEGER NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+        provider    TEXT    NOT NULL,
+        session_id  TEXT    NOT NULL,
+        seen        INTEGER,
+        PRIMARY KEY (agent_id, channel_id)
+    ) STRICT, WITHOUT ROWID;
+    "#,
 ];
 
 /// The schema version this build writes.

@@ -175,6 +175,62 @@ fn history_survives_a_restart_and_seeds_the_next_session() {
 }
 
 #[test]
+fn an_agent_that_can_picks_its_session_up_again_after_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("rtveli.db");
+    let (ada, channel) = {
+        let mut core = open(&db);
+        let spec = AgentSpec { provider: fake(&["--resumable"]), ..spec("Ada", dir.path(), "You fix failing tests.") };
+        let ada = create(&mut core, spec);
+        let channel = dm(&core, ada);
+        send(&mut core, channel, "please edit the notes");
+        settle(&mut core);
+        (ada, channel)
+    };
+
+    // It remembers the conversation itself: it's only told what's new.
+    let mut core = open(&db);
+    send(&mut core, channel, "what did you do?");
+    settle(&mut core);
+    let last = replies(&core, channel, ada).pop().unwrap_or_default();
+    assert!(!last.contains("restored from Rtveli's history") && !last.contains("Your instructions"), "{last}");
+    assert!(last.contains("what did you do?"), "{last}");
+
+    // New instructions: its saved sessions knew the old ones, so it starts afresh.
+    let spec = AgentSpec { instructions: "You review changes.".into(), ..core.agent(ada).unwrap().spec.clone() };
+    core.execute(Command::UpdateAgent { agent: ada, spec }).unwrap();
+    drop(core);
+    let mut core = open(&db);
+    send(&mut core, channel, "and now?");
+    settle(&mut core);
+    let last = replies(&core, channel, ada).pop().unwrap_or_default();
+    assert!(last.contains("Your instructions:\nYou review changes."), "{last}");
+}
+
+#[test]
+fn a_resumed_agent_hears_what_was_said_since_it_last_looked() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("rtveli.db");
+    let (ada, launch) = {
+        let mut core = open(&db);
+        let ada = create(&mut core, AgentSpec { provider: fake(&["--resumable"]), ..spec("Ada", dir.path(), "") });
+        let linus = create(&mut core, spec("Linus", dir.path(), ""));
+        let launch = group(&mut core, "launch", &[ada, linus]);
+        send(&mut core, launch, "@Ada first task");
+        settle(&mut core);
+        send(&mut core, launch, "@Linus meanwhile, look at the docs");
+        settle(&mut core);
+        (ada, launch)
+    };
+    let mut core = open(&db);
+    send(&mut core, launch, "@Ada second task");
+    settle(&mut core);
+    let last = replies(&core, launch, ada).pop().unwrap_or_default();
+    // What's new starts after its own last turn: the message to Linus, not the first task again.
+    assert!(last.contains("New in #launch since your last turn:\nUser: @Linus meanwhile, look at the docs"), "{last}");
+}
+
+#[test]
 fn permission_answers_reach_the_agent_and_are_noted() {
     let dir = tempfile::tempdir().unwrap();
     let mut core = Core::in_memory(Arc::new(|| {})).unwrap();

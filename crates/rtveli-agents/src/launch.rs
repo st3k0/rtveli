@@ -40,6 +40,8 @@ pub struct AcpLaunch {
     pub model: Option<String>,
     /// How hard it thinks, through the session's `thought_level` config option, if it has one.
     pub effort: Option<Effort>,
+    /// A session to pick up again, if the agent can; else a new one opens.
+    pub resume: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,6 +52,8 @@ pub struct CodexLaunch {
     pub model: Option<String>,
     /// Codex's reasoning effort.
     pub effort: Option<Effort>,
+    /// A thread to pick up again; else a new one starts.
+    pub resume: Option<String>,
 }
 
 /// An MCP server the agent starts itself, over stdio.
@@ -101,6 +105,7 @@ impl Launch {
                 mcp_servers: Vec::new(),
                 model: model.clone(),
                 effort: None,
+                resume: None,
             })
         };
         match provider {
@@ -116,6 +121,7 @@ impl Launch {
                 mcp_servers: Vec::new(),
                 model: model.clone(),
                 effort: None,
+                resume: None,
             })),
             Provider::Custom { command } => {
                 let mut words = shell_words::split(command).map_err(|_| LaunchError::BadQuoting)?.into_iter();
@@ -127,6 +133,7 @@ impl Launch {
                     mcp_servers: Vec::new(),
                     model: None,
                     effort: None,
+                    resume: None,
                 }))
             }
             Provider::Ollama { model } => Ok(Launch::Http(HttpLaunch {
@@ -149,6 +156,16 @@ impl Launch {
         match &mut self {
             Launch::Acp(acp) => acp.effort = effort,
             Launch::Codex(codex) => codex.effort = effort,
+            Launch::Http(_) => {}
+        }
+        self
+    }
+
+    /// Pick up this session again, where the agent can. Chat-only providers ignore it.
+    pub fn with_resume(mut self, session: Option<String>) -> Launch {
+        match &mut self {
+            Launch::Acp(acp) => acp.resume = session,
+            Launch::Codex(codex) => codex.resume = session,
             Launch::Http(_) => {}
         }
         self

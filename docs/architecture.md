@@ -276,6 +276,19 @@ repository never touch each other's files or the user's checkout.
   sender left uncommitted, adds to the task where its branch is and how to diff it, and records the
   branch on the `Handoff` message.
 
+## Picking sessions up again
+
+- **Saved.** When a session is ready the core saves the agent's session id for that channel and
+  provider kind (`sessions`), and after each prompt the last message it was shown.
+- **Resumed.** A new session for an agent in a channel, on the same kind of provider, asks to pick
+  the saved one up: ACP `session/resume` when the agent offers it (`sessionCapabilities.resume`),
+  Codex `thread/resume`. A refusal (or an agent without it) opens a new session, as before.
+- **The first prompt waits** for the answer (`Ready { resumed }`): picked up, the agent is told only
+  what was said since the saved place (`fresh: false`); not, it gets the instructions and the
+  replayed conversation.
+- **Forgotten** when the agent's instructions, folder or isolation change, since its sessions
+  knew the old ones; a different provider kind never matches.
+
 ## Plan usage
 
 - **What providers say.** Codex answers `account/rateLimits/read` (asked as each session starts,
@@ -401,6 +414,7 @@ One SQLite file, WAL mode, foreign keys on. Migrations are SQL strings applied i
 | `branches` | an isolated agent's branch: repository, name, base branch and commit, worktree (deleted with the agent) |
 | `permission_rules` | an agent (or NULL: every agent), a title pattern, allow or refuse (deleted with the agent) |
 | `attachments` | files attached to messages: name, size, and where Rtveli kept its copy |
+| `sessions` | each agent's session per channel: provider kind, session id, last message shown (deleted with either) |
 | `skills` | instructions used with a slash: a unique name, what it's for, the instructions |
 | `memories` | what agents remember: an agent's notes, or (NULL agent) the team's (deleted with the agent) |
 | `reads` | each reader's last-read message per channel; reader 0 is the person at this computer (deleted with the channel) |

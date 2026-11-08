@@ -50,9 +50,10 @@ pub(crate) fn spawn(launch: &CodexLaunch, wake: Wake) -> io::Result<Session> {
         })?;
     let thread_start = thread_start_params(&program.cwd, launch.model.as_deref(), launch.effort, &launch.mcp_servers);
     let conn = program.conn.clone();
+    let resume = launch.resume.clone();
     thread::Builder::new()
         .name("codex-driver".into())
-        .spawn(move || drive(&conn, &emit, &turn, thread_start, &command_rx))?;
+        .spawn(move || drive(&conn, &emit, &turn, thread_start, resume, &command_rx))?;
     Ok(Session::new(events, commands, program.killer()))
 }
 
@@ -91,7 +92,14 @@ fn reasoning_effort(effort: Effort) -> &'static str {
     }
 }
 
-fn drive(conn: &Arc<Conn>, emit: &Emit, turn: &Mutex<Turn>, thread_start: Value, commands: &Receiver<SessionCommand>) {
+fn drive(
+    conn: &Arc<Conn>,
+    emit: &Emit,
+    turn: &Mutex<Turn>,
+    thread_start: Value,
+    resume: Option<String>,
+    commands: &Receiver<SessionCommand>,
+) {
     emit.send(SessionEvent::Starting);
     let init = json!({ "clientInfo": { "name": "rtveli", "title": "Rtveli", "version": env!("CARGO_PKG_VERSION") } });
     if let Err(e) = wait(conn.request("initialize", init)) {
@@ -113,15 +121,31 @@ fn drive(conn: &Arc<Conn>, emit: &Emit, turn: &Mutex<Turn>, thread_start: Value,
             emit.send(SessionEvent::Models(models));
         }
     }
-    let thread_id = match wait(conn.request("thread/start", thread_start)) {
-        Ok(reply) => match reply.pointer("/thread/id").and_then(Value::as_str) {
-            Some(id) => id.to_string(),
-            None => return emit.send(SessionEvent::Error("Codex opened no thread.".into())),
+    // The thread it had, if Codex still has it; else a new one.
+    let resumed = resume.and_then(|id| {
+        let mut params = thread_start.clone();
+        params["threadId"] = json!(id);
+        params["excludeTurns"] = json!(true);
+        match wait(conn.request("thread/resume", params)) {
+            Ok(reply) => Some(reply.pointer("/thread/id").and_then(Value::as_str).map_or(id, String::from)),
+            Err(e) => {
+                tracing::info!(thread = id, "could not resume the thread, starting a new one: {e}");
+                None
+            }
+        }
+    });
+    let (thread_id, resumed) = match resumed {
+        Some(id) => (id, true),
+        None => match wait(conn.request("thread/start", thread_start)) {
+            Ok(reply) => match reply.pointer("/thread/id").and_then(Value::as_str) {
+                Some(id) => (id.to_string(), false),
+                None => return emit.send(SessionEvent::Error("Codex opened no thread.".into())),
+            },
+            Err(e) => return emit.send(SessionEvent::Error(format!("Codex could not open a thread: {e}"))),
         },
-        Err(e) => return emit.send(SessionEvent::Error(format!("Codex could not open a thread: {e}"))),
     };
     lock(turn).thread = Some(thread_id.clone());
-    emit.send(SessionEvent::Ready { session_id: thread_id.clone() });
+    emit.send(SessionEvent::Ready { session_id: thread_id.clone(), resumed });
 
     for command in commands {
         match command {

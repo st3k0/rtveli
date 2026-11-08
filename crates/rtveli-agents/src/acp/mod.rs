@@ -35,6 +35,7 @@ pub(crate) fn spawn(launch: &AcpLaunch, wake: Wake) -> io::Result<Session> {
         mcp_servers: launch.mcp_servers.iter().map(mcp_server_json).collect(),
         model: launch.model.clone(),
         effort: launch.effort,
+        resume: launch.resume.clone(),
     };
     let conn = program.conn.clone();
     thread::Builder::new().name("acp-driver".into()).spawn(move || drive(&conn, &emit, &setup, &command_rx))?;
@@ -46,6 +47,7 @@ struct Setup {
     mcp_servers: Vec<Value>,
     model: Option<String>,
     effort: Option<Effort>,
+    resume: Option<String>,
 }
 
 /// An MCP server as ACP's `session/new` takes it (stdio transport).
@@ -67,22 +69,36 @@ fn drive(conn: &Arc<Conn>, emit: &Emit, setup: &Setup, commands: &Receiver<Sessi
         "clientCapabilities": { "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false },
         "clientInfo": { "name": "rtveli", "version": env!("CARGO_PKG_VERSION") },
     });
-    let auth_methods = match wait(conn.request("initialize", init)) {
-        Ok(reply) => reply.get("authMethods").and_then(Value::as_array).cloned().unwrap_or_default(),
+    let (auth_methods, can_resume) = match wait(conn.request("initialize", init)) {
+        Ok(reply) => (
+            reply.get("authMethods").and_then(Value::as_array).cloned().unwrap_or_default(),
+            reply.pointer("/agentCapabilities/sessionCapabilities/resume").is_some(),
+        ),
         Err(e) => return emit.send(SessionEvent::Error(format!("The agent did not start: {e}"))),
     };
-    let reply = match open_session(conn, emit, setup, &auth_methods) {
-        Ok(reply) => reply,
-        Err(e) => return emit.send(SessionEvent::Error(format!("Could not open a session: {e}"))),
+    // The session it had, if it can pick it up again; else a new one.
+    let resumed = match (&setup.resume, can_resume) {
+        (Some(id), true) => resume_session(conn, setup, id),
+        _ => None,
     };
-    let Some(session_id) = reply.get("sessionId").and_then(Value::as_str).map(String::from) else {
-        return emit.send(SessionEvent::Error("The agent opened no session.".into()));
+    let (reply, session_id, resumed) = match resumed {
+        Some((reply, id)) => (reply, id, true),
+        None => {
+            let reply = match open_session(conn, emit, setup, &auth_methods) {
+                Ok(reply) => reply,
+                Err(e) => return emit.send(SessionEvent::Error(format!("Could not open a session: {e}"))),
+            };
+            let Some(id) = reply.get("sessionId").and_then(Value::as_str).map(String::from) else {
+                return emit.send(SessionEvent::Error("The agent opened no session.".into()));
+            };
+            (reply, id, false)
+        }
     };
     choose_model(conn, emit, &session_id, &reply, setup.model.as_deref());
     if let Some(effort) = setup.effort {
         choose_effort(conn, emit, &session_id, &reply, effort);
     }
-    emit.send(SessionEvent::Ready { session_id: session_id.clone() });
+    emit.send(SessionEvent::Ready { session_id: session_id.clone(), resumed });
 
     for command in commands {
         match command {
@@ -121,6 +137,18 @@ fn drive(conn: &Arc<Conn>, emit: &Emit, setup: &Setup, commands: &Receiver<Sessi
                     emit.send(SessionEvent::Error(format!("Could not cancel: {e}")));
                 }
             }
+        }
+    }
+}
+
+/// `session/resume`: the session `id` again, with its conversation, if the agent still has it.
+fn resume_session(conn: &Conn, setup: &Setup, id: &str) -> Option<(Value, String)> {
+    let request = json!({ "sessionId": id, "cwd": setup.cwd.to_string_lossy(), "mcpServers": setup.mcp_servers });
+    match wait(conn.request("session/resume", request)) {
+        Ok(reply) => Some((reply, id.to_string())),
+        Err(e) => {
+            tracing::info!(session = id, "could not resume the session, opening a new one: {e}");
+            None
         }
     }
 }

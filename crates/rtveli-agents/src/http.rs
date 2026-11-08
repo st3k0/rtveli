@@ -102,7 +102,7 @@ fn run(launch: &HttpLaunch, emit: &Emit, commands: &Receiver<SessionCommand>) {
             return emit.send(SessionEvent::Exited(None));
         }
     }
-    emit.send(SessionEvent::Ready { session_id: format!("{}:{}", launch.base_url, launch.model) });
+    emit.send(SessionEvent::Ready { session_id: format!("{}:{}", launch.base_url, launch.model), resumed: false });
 
     let mut history: Vec<Value> = Vec::new();
     while let Ok(command) = commands.recv() {

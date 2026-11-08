@@ -73,6 +73,10 @@ cargo run -p rtveli-app
 - **Permission rules.** Press **Always allow for Ada** when Ada asks, and Rtveli says yes to that for
   her from then on. Settings lists the rules, removes them, and adds rules for every agent with `*`
   for anything (``Run `cargo test*``), allowing or refusing.
+- **Sessions that carry on.** After Rtveli restarts, an agent picks up its own session where it
+  left off, if its provider can (Claude Code, Codex, OpenCode, Grok…), and is told only what was
+  said since; otherwise it starts afresh with the conversation replayed, as before. Changing an
+  agent's instructions or folder starts it afresh.
 - **Plan usage.** How much of your Claude Code and Codex plans is used, window by window (the five
   hours, the week, the month) with when each starts again, as the providers report it: a ring
   around each provider on the rail, and the numbers in Settings.

@@ -69,6 +69,8 @@ pub struct Core {
     memories: Vec<rtveli_model::Memory>,
     /// How far each reader (`None`: the person at this computer) has read each channel.
     reads: HashMap<(Option<rtveli_model::PersonId>, ChannelId), rtveli_model::MessageId>,
+    /// Sessions that just said whether they picked up their last session, to prompt now.
+    waking: Vec<SessionKey>,
     /// Sessions asking a provider for its models ([`Core::load_models`]).
     probes: HashMap<ProviderKind, rtveli_agents::Session>,
     workflows: Vec<Workflow>,
@@ -135,6 +137,7 @@ impl Core {
             on_fallback: HashSet::new(),
             models: HashMap::new(),
             plan_usage: HashMap::new(),
+            waking: Vec::new(),
             probes: HashMap::new(),
             workflows: Vec::new(),
             runs: Vec::new(),
@@ -382,6 +385,13 @@ impl Core {
         } else if !busy {
             // Instructions and folder are fixed for a session's life: start afresh.
             self.end_sessions_where(|k| k.agent == id);
+        }
+        if current.instructions != spec.instructions
+            || current.folder != spec.folder
+            || current.isolated != spec.isolated
+        {
+            // Its saved sessions know the old ones: never pick them up again.
+            self.store.forget_sessions(id)?;
         }
         if current.fallback != spec.fallback && !busy {
             self.on_fallback.remove(&id);

@@ -18,6 +18,7 @@ fn launch(program: impl Into<String>, cwd: impl Into<std::path::PathBuf>) -> Lau
         mcp_servers: vec![],
         model: None,
         effort: None,
+        resume: None,
     })
 }
 
@@ -135,6 +136,7 @@ fn start_with(model: Option<&str>, args: &[&str]) -> Session {
         mcp_servers: vec![],
         effort: None,
         model: model.map(String::from),
+        resume: None,
     });
     spawn(&launch, Arc::new(|| {})).unwrap_or_else(|e| panic!("spawn: {e}"))
 }
