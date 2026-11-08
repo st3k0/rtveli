@@ -33,6 +33,7 @@ pub const SCENES: &[Scene] = &[
     ("workflow", workflow),
     ("approval", approval),
     ("palette", palette),
+    ("shortcuts", shortcuts),
     ("mention", mention),
     ("board", board),
 ];
@@ -83,7 +84,39 @@ pub fn palette(app: &mut App) {
 }
 
 /// No agents yet: the form for the first one.
+/// The shortcut sheet (⌘/), over the team's chats.
+pub fn shortcuts(app: &mut App) {
+    team(app);
+    app.toggle_shortcuts();
+}
+
 pub fn welcome(app: &mut App) {
+    use rtveli_core::model::{CheckState, ProviderCheck, ProviderKind, Timestamp};
+    // What a first start finds: two plans signed in, one that needs signing in, the rest missing.
+    let found = |kind: ProviderKind| {
+        let (state, detail, version) = match kind {
+            ProviderKind::ClaudeCode => {
+                (CheckState::Ready, "Signed in with claude.ai, on a max plan.".to_string(), Some("2.1.319"))
+            }
+            ProviderKind::Codex => (CheckState::Ready, "Logged in using ChatGPT.".to_string(), Some("0.167.0")),
+            ProviderKind::Grok => {
+                (CheckState::SignedOut, "Not signed in. Run `grok login`.".to_string(), Some("1.0.77"))
+            }
+            other => (CheckState::Missing, other.install_hint().unwrap_or_default().to_string(), None),
+        };
+        Some(ProviderCheck { provider: kind, state, detail, version: version.map(String::from), at: Timestamp::now() })
+    };
+    if let Some(core) = app.core.local() {
+        core.set_checker(std::sync::Arc::new(found));
+    }
+    app.check_programs();
+    let start = std::time::Instant::now();
+    while rtveli_core::model::ProviderKind::ALL.into_iter().any(|k| app.core.checking_provider(k))
+        && start.elapsed().as_secs() < 5
+    {
+        app.poll();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
     app.new_agent();
 }
 

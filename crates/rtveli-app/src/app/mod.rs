@@ -20,6 +20,8 @@ mod attention;
 mod changes;
 mod chat;
 mod files;
+mod first_run;
+mod keys;
 mod memory;
 mod palette;
 mod people;
@@ -37,6 +39,7 @@ pub use attention::Notifier;
 use attention::Watch;
 pub use changes::{BranchAction, ChangesView};
 pub use chat::{AGENT_LINK, MessageMenu, Opener, Said, THUMBNAIL_WIDTH};
+pub use keys::{ChatRef, SHORTCUTS};
 pub use memory::MemoryForm;
 pub use palette::{Item, Palette, Target};
 pub use people::{HOOK_COPIED, Hooks, INVITE_COPIED, People, Secret};
@@ -195,6 +198,8 @@ pub struct App {
     watch: Watch,
     /// The palette (Cmd+K), while open.
     pub palette: Option<Palette>,
+    /// The shortcut sheet (⌘/) is open.
+    pub shortcuts: bool,
     /// The message a search went to, marked until another channel opens.
     pub highlight: Option<MessageId>,
     /// The list beside the rail: its width, and whether it shows.
@@ -299,6 +304,7 @@ impl App {
             notifier: Notifier::Record(Vec::new()),
             watch: Watch::default(),
             palette: None,
+            shortcuts: false,
             highlight: None,
             left: PaneState::new(272.0).range(220.0, 360.0),
             right: PaneState::new(300.0).range(260.0, 420.0),

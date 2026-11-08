@@ -147,6 +147,12 @@ cargo run -p rtveli-app
 - **The palette (Cmd+K, or Ctrl+K off macOS).** Go to a chat, agent or workflow by typing
   its name, start a new agent or channel, open Settings, or find what was said in any chat: the
   matched words are in bold, and choosing a message opens its chat there, marked.
+- **Keys.** ⌘/ lists them all (`?` in the web client). ⌘1–⌘9 open the list's first nine chats, ⌘N
+  makes an agent, ⌘F searches what was said, and Esc goes back from a page (from a field, press it
+  twice: the first leaves the field). Ctrl instead of ⌘ off macOS.
+- **First start.** With no agents yet, the first agent's page checks which agent programs this
+  computer has and whether they're signed in; Use starts the agent on one, and Try a demo agent makes
+  a scripted teammate that answers without spending a plan.
 - **Moving and falling back.** Change an agent's provider in its settings, even while it works: its
   sessions stop, and the work it was doing starts again on the new provider, with the conversation so
   far. With a fallback set, an agent whose plan hits its limit moves there by itself and carries on.

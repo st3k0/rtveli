@@ -1,0 +1,90 @@
+//! Keyboard shortcuts: the ones the window handles itself, the sheet that lists them (⌘/), and the
+//! order ⌘1–⌘9 count chats in.
+
+use rtveli_core::model::{AgentId, ChannelId, ChannelKind, Timestamp};
+
+use super::{App, Pane, Section};
+
+/// What the sheet lists: the keys, then what they do. "⌘" reads "Ctrl" off macOS.
+pub const SHORTCUTS: &[(&str, &str)] = &[
+    ("⌘K", "Go to a chat, agent or workflow, or start something new"),
+    ("⌘F", "Search what was said"),
+    ("⌘1 – ⌘9", "Open the first nine chats in the list"),
+    ("⌘N", "New agent"),
+    ("Return", "Send; ⇧Return starts a new line"),
+    ("↑", "In an empty message box, bring back your last message"),
+    ("Esc", "Leave a field; again, close the open page. In an empty message box, stop the agents"),
+    ("⇧⌘B", "Show or hide the list"),
+    ("⌥⌘I", "Show or hide the details"),
+    ("⌘/", "These shortcuts"),
+];
+
+/// A chat in the list: a group channel, or an agent's direct messages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChatRef {
+    Channel(ChannelId),
+    Agent(AgentId),
+}
+
+impl App {
+    /// Group channels and agents' direct messages, the most recently active first; those with
+    /// nothing yet last, channels before agents. The list shows them in this order.
+    pub fn chat_order(&self) -> Vec<ChatRef> {
+        let mut chats: Vec<(Option<Timestamp>, u8, ChatRef)> = Vec::new();
+        for channel in self.core.channels().iter().filter(|c| c.kind == ChannelKind::Group) {
+            chats.push((self.core.preview(channel.id).map(|p| p.at), 0, ChatRef::Channel(channel.id)));
+        }
+        for agent in self.core.agents() {
+            let last = self.core.direct_channel(agent.id).and_then(|c| self.core.preview(c)).map(|p| p.at);
+            chats.push((last, 1, ChatRef::Agent(agent.id)));
+        }
+        // Newest first; `None` (nothing yet) sorts last, then by kind; the sort is stable for the rest.
+        chats.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        chats.into_iter().map(|(_, _, chat)| chat).collect()
+    }
+
+    /// ⌘1 opens the list's first chat, ⌘9 its ninth.
+    pub fn open_nth_chat(&mut self, n: usize) -> bool {
+        let Some(chat) = n.checked_sub(1).and_then(|i| self.chat_order().get(i).copied()) else { return false };
+        self.section = Section::Chats;
+        match chat {
+            ChatRef::Channel(id) => self.open_channel(id),
+            ChatRef::Agent(id) => self.open_agent(id),
+        }
+        true
+    }
+
+    pub fn toggle_shortcuts(&mut self) {
+        self.shortcuts = !self.shortcuts;
+        if self.shortcuts {
+            self.palette = None;
+        }
+    }
+
+    pub fn close_shortcuts(&mut self) {
+        self.shortcuts = false;
+    }
+
+    /// ⌘F: the palette, which searches what was said once two letters are typed.
+    pub fn search(&mut self) {
+        self.shortcuts = false;
+        if self.palette.is_none() {
+            self.toggle_palette();
+        }
+    }
+
+    /// Esc, when nothing else took it: back from an editor, Settings, the board or Changes to the
+    /// chat. The first agent's page has nowhere to go back to.
+    pub fn escape(&mut self) -> bool {
+        if self.shortcuts {
+            self.shortcuts = false;
+            return true;
+        }
+        if self.pane == Pane::Chat || self.selected_channel().is_none() {
+            return false;
+        }
+        self.close_editor();
+        self.section = Section::Chats;
+        self.pane == Pane::Chat
+    }
+}

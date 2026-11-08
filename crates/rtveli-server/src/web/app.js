@@ -2188,9 +2188,33 @@ function paletteGo(i) {
   item.go();
 }
 
+// The keys the page answers, for the sheet (? or ⌘/). "⌘" reads "Ctrl+" off macOS.
+const SHORTCUTS = [
+  ["⌘K", "Go to a chat, agent or workflow, or find what was said"],
+  ["Return", "Send; ⇧Return starts a new line"],
+  ["↑", "In an empty message box, bring back your last message"],
+  ["Esc", "In an empty message box, stop the agents working here"],
+  ["⇧⌘B", "Show or hide the list"],
+  ["⌥⌘I", "Show or hide the details"],
+  ["? or ⌘/", "These shortcuts"],
+];
+
+function shortcutsDialog() {
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+  const keys = (k) => (mac ? k : k.replace(/⌘/g, "Ctrl+").replace(/⇧/g, "Shift+").replace(/⌥/g, "Alt+"));
+  dialog("Keyboard shortcuts", [el("div", { class: "shortcut-list", id: "shortcuts" },
+    SHORTCUTS.map(([k, what], i) => el("div", { class: "shortcut", id: `shortcut-${i}` }, el("kbd", {}, keys(k)), el("span", {}, what))))], "", null);
+}
+
+// Typing somewhere: ? is a character there, not a shortcut.
+const typing = (target) => target instanceof HTMLElement && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
+
 document.addEventListener("keydown", (event) => {
   const command = event.metaKey || event.ctrlKey;
-  if (command && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "k" && state.data) {
+  if ((command && event.key === "/") || (event.key === "?" && !command && !typing(event.target) && !$("dialog").open)) {
+    event.preventDefault();
+    shortcutsDialog();
+  } else if (command && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "k" && state.data) {
     event.preventDefault();
     togglePalette();
   } else if (command && event.shiftKey && event.code === "KeyB") {

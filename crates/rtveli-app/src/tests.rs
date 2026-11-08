@@ -998,6 +998,65 @@ fn key(rt: &mut Runtime<App>, key: rune::Key, cmd: bool) {
     rt.frame(1.0 / 60.0);
 }
 
+/// A first start lists each agent program and how it stands; a ready one starts the first
+/// agent's form, and the demo agent is one press away.
+#[test]
+fn the_first_run_checklist_picks_a_program_or_makes_a_demo_agent() {
+    use rtveli_core::model::ProviderKind;
+    let mut rt = preview(scenes::welcome);
+    assert_on_screen(&rt, &["first-run", "first-run-claude_code", "first-run-use-codex", "first-run-demo"]);
+    assert!(rt.find("first-run-use-grok").is_none(), "signed out: nothing to use yet");
+    press(&mut rt, "first-run-use-codex");
+    assert_eq!(rt.state.agent_editor.provider.kind, ProviderKind::Codex);
+    assert_on_screen(&rt, &["first-run-use-codex"]);
+
+    press(&mut rt, "first-run-demo");
+    let demo = rt.state.core.agents().iter().find(|a| a.name() == "Demo").map(|a| a.id);
+    assert!(demo.is_some(), "the demo agent is made");
+    assert_eq!(rt.state.selected, demo.and_then(|d| rt.state.core.direct_channel(d)), "and its chat opens");
+    assert!(rt.find("first-run").is_none(), "the checklist is for the first start only");
+}
+
+/// The window's own keys: the shortcut sheet, ⌘1–⌘9 down the list, ⌘N, ⌘F, and Esc back to the
+/// chat from a page.
+#[test]
+fn shortcuts_open_chats_pages_and_the_sheet() {
+    use crate::app::{ChatRef, Pane};
+    let mut rt = preview(scenes::team);
+    key(&mut rt, rune::Key::Command('/'), true);
+    assert_on_screen(&rt, &["shortcuts", "shortcut-0"]);
+    key(&mut rt, rune::Key::Escape, false);
+    assert!(rt.find("shortcuts").is_none(), "Esc closes the sheet");
+
+    let order = rt.state.chat_order();
+    let channel_of = |app: &App, chat: ChatRef| match chat {
+        ChatRef::Channel(id) => Some(id),
+        ChatRef::Agent(id) => app.core.direct_channel(id),
+    };
+    key(&mut rt, rune::Key::Command('2'), true);
+    assert_eq!(rt.state.selected, channel_of(&rt.state, order[1]), "⌘2 opens the second chat");
+    key(&mut rt, rune::Key::Command('1'), true);
+    assert_eq!(rt.state.selected, channel_of(&rt.state, order[0]));
+    let before = rt.state.selected;
+    key(&mut rt, rune::Key::Command('9'), true);
+    assert_eq!(rt.state.selected, before, "no ninth chat, nothing happens");
+
+    key(&mut rt, rune::Key::Command('n'), true);
+    assert_eq!(rt.state.pane, Pane::AgentEditor);
+    key(&mut rt, rune::Key::Escape, false);
+    assert_eq!(rt.state.pane, Pane::AgentEditor, "the first Esc leaves the name field");
+    key(&mut rt, rune::Key::Escape, false);
+    assert_eq!(rt.state.pane, Pane::Chat, "the next goes back from the agent page");
+
+    press(&mut rt, "rail-settings");
+    assert_eq!(rt.state.pane, Pane::Settings);
+    key(&mut rt, rune::Key::Escape, false);
+    assert_eq!(rt.state.pane, Pane::Chat, "and from Settings");
+
+    key(&mut rt, rune::Key::Command('f'), true);
+    assert_on_screen(&rt, &["palette", "palette-input"]);
+}
+
 #[test]
 fn the_palette_goes_to_chats_and_finds_what_was_said() {
     let mut rt = preview(scenes::team);

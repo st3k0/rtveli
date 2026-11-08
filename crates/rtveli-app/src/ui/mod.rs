@@ -13,6 +13,7 @@ pub mod diff;
 mod form;
 #[rustfmt::skip]
 pub mod icons;
+mod first_run;
 pub mod logos;
 mod memory;
 pub mod message;
@@ -23,6 +24,7 @@ mod plan;
 mod rail;
 mod rules;
 mod settings;
+mod shortcuts;
 mod sidebar;
 mod skills;
 pub mod time;
@@ -111,6 +113,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     // Popovers draw over everything: the model picker, while the agent page has it open.
     let mut overlays = if app.pane == Pane::AgentEditor { agent_editor::overlays(app, k) } else { Vec::new() };
     overlays.extend(palette::overlays(app, k));
+    overlays.extend(shortcuts::overlays(app, k));
     overlays.extend(chat::menu_overlays(app, k));
     rune_kit::root(base, overlays)
 }

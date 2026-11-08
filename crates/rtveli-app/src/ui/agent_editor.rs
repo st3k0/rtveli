@@ -53,7 +53,11 @@ pub fn view(app: &App, k: &Kit) -> El {
     }
     form = form.child(actions(app, editing.map(|a| a.name()), k));
 
-    let mut body = col().w_full().padding(28.0).gap(40.0).items_center().child(form);
+    let mut body = col().w_full().padding(28.0).gap(40.0).items_center();
+    if editing.is_none() && app.first_run() {
+        body = body.child(super::first_run::checklist(app, k, WIDTH));
+    }
+    body = body.child(form);
     if let Some(agent) = editing {
         body = body.child(
             col()
