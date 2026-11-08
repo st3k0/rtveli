@@ -1029,6 +1029,40 @@ fn only_providers_that_can_say_are_asked_for_models() {
     assert!(core.snapshot().loading_models.is_empty());
 }
 
+/// A provider check runs off the core's thread; its answer lands in the snapshot. Providers that
+/// aren't programs aren't checked.
+#[test]
+fn checking_a_provider_runs_aside_and_reports_in_the_snapshot() {
+    use rtveli_core::model::{CheckState, ProviderCheck, Timestamp};
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let (go, gate) = std::sync::mpsc::channel::<()>();
+    let gate = std::sync::Mutex::new(gate);
+    core.set_checker(Arc::new(move |kind| {
+        let _ = gate.lock().unwrap().recv();
+        Some(ProviderCheck {
+            provider: kind,
+            state: CheckState::SignedOut,
+            detail: "Not signed in. Run `grok login`.".into(),
+            version: Some("1.0.77".into()),
+            at: Timestamp::now(),
+        })
+    }));
+    assert_eq!(core.execute(Command::CheckProvider { provider: ProviderKind::Grok }).unwrap(), Outcome::Done);
+    assert!(core.checking_provider(ProviderKind::Grok), "it doesn't wait for the answer");
+    assert_eq!(core.snapshot().checking, vec![ProviderKind::Grok]);
+    core.execute(Command::CheckProvider { provider: ProviderKind::Grok }).unwrap();
+    go.send(()).unwrap();
+    wait_until(&mut core, |c| c.provider_check(ProviderKind::Grok).is_some());
+    assert!(!core.checking_provider(ProviderKind::Grok));
+    let snapshot = core.snapshot();
+    assert_eq!(snapshot.checks.len(), 1, "asking twice while checking checks once");
+    assert_eq!(snapshot.checks[0].state, CheckState::SignedOut);
+    assert!(snapshot.checking.is_empty());
+
+    core.execute(Command::CheckProvider { provider: ProviderKind::Ollama }).unwrap();
+    assert!(!core.checking_provider(ProviderKind::Ollama), "Ollama isn't a program to check");
+}
+
 #[test]
 fn an_agents_effort_and_look_survive_an_edit() {
     use rtveli_core::model::{Effort, Look, Shape, Swatch};
@@ -1365,7 +1399,10 @@ fn budgets_hold_work_until_raised_or_let_through_once() {
     let channel = dm(&core, ada);
     let turns = |core: &Core| replies(core, channel, ada).len();
     let notices = |core: &Core| {
-        core.messages(channel).iter().filter(|m| matches!(&m.body, MessageBody::Notice { text } if text.contains("budget"))).count()
+        core.messages(channel)
+            .iter()
+            .filter(|m| matches!(&m.body, MessageBody::Notice { text } if text.contains("budget")))
+            .count()
     };
     // Each turn of the fake agent spends 1,500 tokens.
     core.execute(Command::SetBudget { budget: Budget { agent: Some(ada), limit: Limit::Tokens(1_500) } }).unwrap();

@@ -431,15 +431,15 @@ fn a_budget_holds_an_agent_and_only_owners_let_it_continue() {
     let (_, state) = server.get(&server.owner, "/api/state");
     let agent = state["agents"].as_array().unwrap().iter().find(|a| a["name"] == "Ada").unwrap().clone();
     let (id, channel) = (agent["id"].as_i64().unwrap(), agent["direct_channel"].as_i64().unwrap());
-    let budget = json!({ "command": "set_budget", "budget": { "agent": id, "limit": { "kind": "tokens", "amount": 1 } } });
+    let budget =
+        json!({ "command": "set_budget", "budget": { "agent": id, "limit": { "kind": "tokens", "amount": 1 } } });
     assert_eq!(server.command(&server.nino, budget.clone()).0, 403, "members don't set budgets");
     assert_eq!(server.command(&server.owner, budget).0, 200);
     let (_, report) = server.get(&server.nino, "/api/usage");
     assert_eq!(report["budgets"][0]["limit"]["amount"], 1);
 
-    let replies = |view: &Value| {
-        view["messages"].as_array().map_or(0, |m| m.iter().filter(|m| m["spent"].is_object()).count())
-    };
+    let replies =
+        |view: &Value| view["messages"].as_array().map_or(0, |m| m.iter().filter(|m| m["spent"].is_object()).count());
     server.command(&server.owner, json!({ "command": "send", "channel": channel, "text": "fix the failing test" }));
     let before = replies(&server.wait(channel, |_, view| replies(view) >= 1));
     server.command(&server.owner, json!({ "command": "send", "channel": channel, "text": "and the docs" }));
@@ -454,4 +454,21 @@ fn a_budget_holds_an_agent_and_only_owners_let_it_continue() {
     assert_eq!(server.command(&server.nino, once.clone()).0, 403, "members don't spend past a cap");
     assert_eq!(server.command(&server.owner, once).0, 200);
     server.wait(channel, |_, view| replies(view) > before);
+}
+
+/// Owners check a provider's program on the server; everyone sees what it found.
+#[test]
+fn owners_check_a_providers_sign_in_and_everyone_sees_it() {
+    let server = server();
+    let check = json!({ "command": "check_provider", "provider": "cline" });
+    assert_eq!(server.command(&server.nino, check.clone()).0, 403, "members don't run programs on the server");
+    assert_eq!(server.command(&server.owner, check).0, 200);
+    let (_, state) = server.get(&server.owner, "/api/state");
+    let channel = state["channels"][0]["id"].as_i64().unwrap();
+    server.wait(channel, |state, _| state["checks"].as_array().is_some_and(|c| !c.is_empty()));
+    let (_, state) = server.get(&server.nino, "/api/state");
+    let found = &state["checks"][0];
+    assert_eq!(found["provider"], "cline");
+    assert!(["ready", "signed_out", "missing", "unclear"].contains(&found["state"].as_str().unwrap()));
+    assert!(!found["detail"].as_str().unwrap().is_empty());
 }

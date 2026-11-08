@@ -490,6 +490,11 @@ button.mention { background: none; border: none; padding: 0; color: var(--accent
 .budget-meter > div { height: 100%; border-radius: 3px; background: var(--accent, #4f6ef7); }
 .budget-meter > div.reached { background: var(--bad); }
 .budget-reached { color: var(--bad); }
+.check-line { display: flex; gap: 6px; align-items: baseline; font-size: 13px; margin-top: 4px; }
+.check-line i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); transform: translateY(-1px); }
+.check-line.ok i { background: var(--ok, #16a34a); }
+.check-line.warn i { background: var(--warn); }
+.check-line.bad i { background: var(--bad); }
 .usage-days { display: flex; align-items: flex-end; gap: 3px; width: 100%; height: 96px; }
 .usage-days .bar { flex: 1; border-radius: 2px; background: var(--accent, #4f6ef7); }
 .usage-days .bar.none { background: var(--border); }

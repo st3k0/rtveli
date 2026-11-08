@@ -313,6 +313,13 @@ impl App {
             self.post(Command::LoadModels { provider: kind }, Followup::Chat);
         }
     }
+
+    /// Check whether the provider's program is installed and signed in.
+    pub fn check_provider(&mut self, kind: ProviderKind) {
+        if self.core.place().can_manage() && !self.core.checking_provider(kind) {
+            self.post(Command::CheckProvider { provider: kind }, Followup::Chat);
+        }
+    }
 }
 
 /// The fields that pick a provider. Only those its kind uses count.
@@ -397,6 +404,10 @@ pub fn hint(kind: ProviderKind) -> &'static str {
         }
         ProviderKind::Grok => "Runs your installed Grok Build on your xAI plan. Sign in once by running `grok`.",
         ProviderKind::Cline => "Runs your installed Cline CLI on the account you set up with `cline auth`.",
+        ProviderKind::Hermes => {
+            "Runs your installed Hermes Agent on the provider you chose with `hermes model`. It needs its ACP \
+             support added once."
+        }
         ProviderKind::Ollama => {
             "A local model, free and private. Chat only: it can't read files, run commands or hand off work."
         }

@@ -316,6 +316,14 @@ impl Workspace for Remote {
         self.state.snapshot.loading_models.contains(&kind)
     }
 
+    fn provider_check(&self, kind: ProviderKind) -> Option<&rtveli_core::model::ProviderCheck> {
+        self.state.snapshot.checks.iter().find(|c| c.provider == kind)
+    }
+
+    fn checking_provider(&self, kind: ProviderKind) -> bool {
+        self.state.snapshot.checking.contains(&kind)
+    }
+
     fn changes(&mut self, agent: AgentId) -> Result<Vec<rtveli_core::model::FileEdit>, CoreError> {
         self.http.get(&format!("/api/agents/{}/changes", agent.0)).map_err(|e| CoreError::Remote(e.to_string()))
     }

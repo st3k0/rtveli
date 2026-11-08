@@ -57,6 +57,12 @@ pub enum Provider {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         model: Option<String>,
     },
+    /// Nous Research's Hermes Agent in ACP mode (`hermes acp`), on the provider chosen with
+    /// `hermes model`.
+    Hermes {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+    },
     /// Any other ACP agent program, as a command line (`program arg ...`).
     Custom { command: String },
     /// A local model served by Ollama (`OLLAMA_HOST`, default `http://localhost:11434`). Chat only:
@@ -91,13 +97,14 @@ pub enum ProviderKind {
     Cursor,
     Grok,
     Cline,
+    Hermes,
     Ollama,
     OpenAi,
     Custom,
 }
 
 impl ProviderKind {
-    pub const ALL: [ProviderKind; 10] = [
+    pub const ALL: [ProviderKind; 11] = [
         ProviderKind::ClaudeCode,
         ProviderKind::Codex,
         ProviderKind::Gemini,
@@ -105,6 +112,7 @@ impl ProviderKind {
         ProviderKind::Cursor,
         ProviderKind::Grok,
         ProviderKind::Cline,
+        ProviderKind::Hermes,
         ProviderKind::Ollama,
         ProviderKind::OpenAi,
         ProviderKind::Custom,
@@ -133,6 +141,10 @@ impl ProviderKind {
             }
             ProviderKind::Grok => "Install Grok Build from x.ai, then run `grok` once to sign in.",
             ProviderKind::Cline => "Install it with `npm i -g cline`, then run `cline auth`.",
+            ProviderKind::Hermes => {
+                "Install it with `curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash`, add its ACP \
+                 support (see its ACP guide), then run `hermes model` to choose a provider."
+            }
             ProviderKind::ClaudeCode | ProviderKind::Gemini => "It runs through `npx`: install Node.js.",
             ProviderKind::Ollama | ProviderKind::OpenAi | ProviderKind::Custom => return None,
         })
@@ -148,6 +160,7 @@ impl ProviderKind {
             ProviderKind::Cursor => "cursor",
             ProviderKind::Grok => "grok",
             ProviderKind::Cline => "cline",
+            ProviderKind::Hermes => "hermes",
             ProviderKind::Ollama => "ollama",
             ProviderKind::OpenAi => "open_ai",
             ProviderKind::Custom => "custom",
@@ -163,6 +176,7 @@ impl ProviderKind {
             ProviderKind::Cursor => "Cursor",
             ProviderKind::Grok => "Grok",
             ProviderKind::Cline => "Cline",
+            ProviderKind::Hermes => "Hermes",
             ProviderKind::Ollama => "Ollama",
             ProviderKind::OpenAi => "OpenAI-compatible",
             ProviderKind::Custom => "Custom command",
@@ -196,6 +210,32 @@ impl UsageWindow {
     }
 }
 
+/// What checking a provider's program found: whether it's installed, and signed in.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderCheck {
+    pub provider: ProviderKind,
+    pub state: CheckState,
+    /// What it said, or what to do: "Logged in using ChatGPT", "Run `grok login`."
+    pub detail: String,
+    /// Its version, when it's installed and says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    pub at: crate::Timestamp,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckState {
+    /// Installed and signed in: agents on it can start.
+    Ready,
+    /// Installed, but needs signing in first.
+    SignedOut,
+    /// Not on this computer (or server).
+    Missing,
+    /// Installed, but whether it's signed in couldn't be told.
+    Unclear,
+}
+
 /// A model a provider offers, as its session reports it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelOption {
@@ -217,6 +257,7 @@ impl Provider {
             ProviderKind::Cursor => Provider::Cursor { model },
             ProviderKind::Grok => Provider::Grok { model },
             ProviderKind::Cline => Provider::Cline { model },
+            ProviderKind::Hermes => Provider::Hermes { model },
             ProviderKind::Ollama | ProviderKind::OpenAi | ProviderKind::Custom => return None,
         })
     }
@@ -230,6 +271,7 @@ impl Provider {
             Provider::Cursor { .. } => ProviderKind::Cursor,
             Provider::Grok { .. } => ProviderKind::Grok,
             Provider::Cline { .. } => ProviderKind::Cline,
+            Provider::Hermes { .. } => ProviderKind::Hermes,
             Provider::Custom { .. } => ProviderKind::Custom,
             Provider::Ollama { .. } => ProviderKind::Ollama,
             Provider::OpenAi { .. } => ProviderKind::OpenAi,
@@ -249,7 +291,8 @@ impl Provider {
             | Provider::OpenCode { model }
             | Provider::Cursor { model }
             | Provider::Grok { model }
-            | Provider::Cline { model } => model.as_deref(),
+            | Provider::Cline { model }
+            | Provider::Hermes { model } => model.as_deref(),
             Provider::Ollama { model } | Provider::OpenAi { model, .. } => Some(model),
             Provider::Custom { .. } => None,
         }
@@ -544,7 +587,7 @@ mod tests {
     #[test]
     fn agent_programs_are_built_from_their_kind_and_named_plainly() {
         let programs: Vec<ProviderKind> = ProviderKind::ALL.into_iter().filter(|k| k.is_program()).collect();
-        assert_eq!(programs.len(), 7);
+        assert_eq!(programs.len(), 8);
         for kind in programs {
             let provider = Provider::program(kind, Some("m".into())).unwrap();
             assert_eq!((provider.kind(), provider.model()), (kind, Some("m")));

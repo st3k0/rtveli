@@ -56,33 +56,26 @@ fn budgets(app: &App, k: &Kit) -> El {
             .fill(k.c.border_weak)
             .child(rune::el().grow(share).h_full().radius(3.0).fill(if reached { k.c.danger.fg } else { k.c.info.fg }))
             .child(rune::el().grow(1.0 - share).h_full());
-        let mut line = row()
-            .key(format!("budget-{key}"))
-            .w_full()
-            .px(14.0)
-            .py(10.0)
-            .gap(12.0)
-            .center_y()
-            .child(
-                col()
-                    .grow(1.0)
-                    .shrink()
-                    .min_w(0.0)
-                    .gap(6.0)
-                    .child(
-                        row()
-                            .w_full()
-                            .gap(8.0)
-                            .center_y()
-                            .child(text(title).font(k.ty.ui_medium).color(k.c.text_base))
-                            .child(
-                                text(format!("{} of {} {period}", limit.spent_label(state.spent), limit.label()))
-                                    .font(k.ty.small)
-                                    .color(if reached { k.c.danger.fg } else { k.c.text_muted }),
-                            ),
-                    )
-                    .child(bar),
-            );
+        let mut line = row().key(format!("budget-{key}")).w_full().px(14.0).py(10.0).gap(12.0).center_y().child(
+            col()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .gap(6.0)
+                .child(
+                    row()
+                        .w_full()
+                        .gap(8.0)
+                        .center_y()
+                        .child(text(title).font(k.ty.ui_medium).color(k.c.text_base))
+                        .child(
+                            text(format!("{} of {} {period}", limit.spent_label(state.spent), limit.label()))
+                                .font(k.ty.small)
+                                .color(if reached { k.c.danger.fg } else { k.c.text_muted }),
+                        ),
+                )
+                .child(bar),
+        );
         if manage {
             let agent = state.budget.agent;
             line = line.child(
@@ -96,7 +89,12 @@ fn budgets(app: &App, k: &Kit) -> El {
         list = list.child(divided(i, line, k));
     }
     if report.budgets.is_empty() {
-        list = list.child(row().px(14.0).py(12.0).child(text("No budgets: agents spend as they need.").font(k.ty.small).color(k.c.text_muted)));
+        list = list.child(
+            row()
+                .px(14.0)
+                .py(12.0)
+                .child(text("No budgets: agents spend as they need.").font(k.ty.small).color(k.c.text_muted)),
+        );
     }
     let mut part = col().w_full().gap(10.0).child(list);
     if manage {

@@ -14,6 +14,7 @@ pub const OPENCODE_PROGRAM: &str = "opencode";
 pub const CURSOR_PROGRAM: &str = "cursor-agent";
 pub const GROK_PROGRAM: &str = "grok";
 pub const CLINE_PROGRAM: &str = "cline";
+pub const HERMES_PROGRAM: &str = "hermes";
 /// Where Ollama listens unless `OLLAMA_HOST` says otherwise.
 pub const OLLAMA_DEFAULT_URL: &str = "http://localhost:11434";
 
@@ -132,6 +133,7 @@ impl Launch {
             Provider::Cursor { model } => Ok(acp(CURSOR_PROGRAM, &["acp"], model)),
             Provider::Grok { model } => Ok(acp(GROK_PROGRAM, &["agent", "stdio"], model)),
             Provider::Cline { model } => Ok(acp(CLINE_PROGRAM, &["--acp"], model)),
+            Provider::Hermes { model } => Ok(acp(HERMES_PROGRAM, &["acp"], model)),
             Provider::Codex { model } => Ok(Launch::Codex(CodexLaunch {
                 program: CODEX_PROGRAM.into(),
                 cwd,
@@ -247,6 +249,7 @@ mod tests {
         assert_eq!(run(Provider::Cursor { model: None }), ("cursor-agent".into(), "acp".into(), None));
         assert_eq!(run(Provider::Grok { model: grok.clone() }), ("grok".into(), "agent stdio".into(), grok));
         assert_eq!(run(Provider::Cline { model: None }), ("cline".into(), "--acp".into(), None));
+        assert_eq!(run(Provider::Hermes { model: None }), ("hermes".into(), "acp".into(), None));
     }
 
     #[test]

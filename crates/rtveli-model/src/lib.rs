@@ -18,8 +18,8 @@ mod time;
 mod workflow;
 
 pub use agent::{
-    Agent, AgentId, AgentSpec, Branch, McpServerSpec, ModelOption, Provider, ProviderKind, Review, SpecError,
-    UsageWindow,
+    Agent, AgentId, AgentSpec, Branch, CheckState, McpServerSpec, ModelOption, Provider, ProviderCheck, ProviderKind,
+    Review, SpecError, UsageWindow,
 };
 pub use channel::{Channel, ChannelError, ChannelId, ChannelKind, ChannelSpec};
 pub use look::{Effort, Look, Shape, Swatch};
@@ -33,7 +33,8 @@ pub use permission::{PermissionKind, PermissionOption, PermissionRequest, Permis
 pub use person::{MAX_PERSON_NAME_LEN, Person, PersonError, PersonId, PersonRef, Role, validate_person_name};
 pub use skill::{Skill, SkillError, SkillId, SkillSpec, skill_call};
 pub use spend::{
-    Budget, BudgetState, DaySpend, Limit, ModelPrice, ModelShare, Share, Spend, Tokens, UsageReport, count_label, dollars,
+    Budget, BudgetState, DaySpend, Limit, ModelPrice, ModelShare, Share, Spend, Tokens, UsageReport, count_label,
+    dollars,
 };
 pub use task::{Hook, HookId, HookSpec, Task, TaskError, TaskId, TaskSpec, TaskStatus, task_from_payload};
 pub use time::Timestamp;

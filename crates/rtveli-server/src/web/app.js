@@ -325,14 +325,15 @@ const LOGOS = {
   cursor: { color: "currentColor", parts: [fill("path", { d: "M11.503.131 1.891 5.678a.84.84 0 0 0-.42.726v11.188c0 .3.162.575.42.724l9.609 5.55a1 1 0 0 0 .998 0l9.61-5.55a.84.84 0 0 0 .42-.724V6.404a.84.84 0 0 0-.42-.726L12.497.131a1.01 1.01 0 0 0-.996 0M2.657 6.338h18.55c.263 0 .43.287.297.515L12.23 22.918c-.062.107-.229.064-.229-.06V12.335a.59.59 0 0 0-.295-.51l-9.11-5.257c-.109-.063-.064-.23.061-.23" })] },
   grok: { color: "currentColor", parts: [["path", { d: "M18.5 7.2A7.5 7.5 0 1 0 19.5 12.5H12.5", fill: "none", stroke: "currentColor", "stroke-width": 2.4, "stroke-linecap": "round", "stroke-linejoin": "round" }]] },
   cline: { color: "currentColor", parts: [fill("path", { d: "m23.365 13.556-1.442-2.895V8.994c0-2.764-2.218-5.002-4.954-5.002h-2.464c.178-.367.276-.779.276-1.213A2.77 2.77 0 0 0 12.018 0a2.77 2.77 0 0 0-2.763 2.779c0 .434.098.846.276 1.213H7.067c-2.736 0-4.954 2.238-4.954 5.002v1.667L.64 13.549c-.149.29-.149.636 0 .927l1.472 2.855v1.667C2.113 21.762 4.33 24 7.067 24h9.902c2.736 0 4.954-2.238 4.954-5.002V17.33l1.44-2.865c.143-.286.143-.622.002-.91m-12.854 2.36a2.27 2.27 0 0 1-2.261 2.273 2.27 2.27 0 0 1-2.261-2.273v-4.042A2.27 2.27 0 0 1 8.249 9.6a2.267 2.267 0 0 1 2.262 2.274zm7.285 0a2.27 2.27 0 0 1-2.26 2.273 2.27 2.27 0 0 1-2.262-2.273v-4.042A2.267 2.267 0 0 1 15.535 9.6a2.267 2.267 0 0 1 2.261 2.274z" })] },
+  hermes: { color: "currentColor", parts: [["path", { d: "M6.5 4.5V19.5M17.5 4.5V19.5M6.5 12H17.5", fill: "none", stroke: "currentColor", "stroke-width": 2.4, "stroke-linecap": "round", "stroke-linejoin": "round" }]] },
   custom: { color: "currentColor", parts: [["path", { d: "M4 6.5L9.5 12L4 17.5M12.5 18H20", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round" }]] },
 };
 const PROVIDER_LABELS = {
-  claude_code: "Claude Code", codex: "Codex", gemini: "Gemini", opencode: "OpenCode", cursor: "Cursor", grok: "Grok", cline: "Cline",
+  claude_code: "Claude Code", codex: "Codex", gemini: "Gemini", opencode: "OpenCode", cursor: "Cursor", grok: "Grok", cline: "Cline", hermes: "Hermes",
   ollama: "Ollama", open_ai: "OpenAI API", custom: "Custom",
 };
 // Agent programs: they have a default model and list their models. Some let you set the effort.
-const PROGRAMS = ["claude_code", "codex", "gemini", "opencode", "cursor", "grok", "cline"];
+const PROGRAMS = ["claude_code", "codex", "gemini", "opencode", "cursor", "grok", "cline", "hermes"];
 const HAS_EFFORT = ["claude_code", "codex", "gemini", "grok"];
 const logo = (kind, size) => (LOGOS[kind] ? svg(24, LOGOS[kind].parts, size, LOGOS[kind].color) : null);
 
@@ -727,7 +728,7 @@ function addSpend(a, b) {
   const t = (k) => (a.tokens[k] || 0) + (b.tokens[k] || 0);
   return { tokens: { input: t("input"), output: t("output"), cached: t("cached") }, cost_micros: cost };
 }
-const PROVIDER_IDS = { claude_code: "Claude Code", codex: "Codex", gemini: "Gemini", opencode: "OpenCode", cursor: "Cursor", grok: "Grok", cline: "Cline", ollama: "Ollama", open_ai: "OpenAI API", custom: "Custom" };
+const PROVIDER_IDS = { claude_code: "Claude Code", codex: "Codex", gemini: "Gemini", opencode: "OpenCode", cursor: "Cursor", grok: "Grok", cline: "Cline", hermes: "Hermes", ollama: "Ollama", open_ai: "OpenAI API", custom: "Custom" };
 
 // Settings → Usage: the last 30 days, fetched when the part opens.
 async function loadUsage() {
@@ -904,6 +905,14 @@ function taskDialog(task) {
   });
 }
 
+// What checking a provider's program found: how it stands, its version, and what it said or
+// what to do.
+function checkLine(check) {
+  const [word, tone] = { ready: ["Ready", "ok"], signed_out: ["Needs setting up", "warn"], missing: ["Not installed", "bad"], unclear: ["Installed", ""] }[check.state] || ["Checked", ""];
+  return el("div", { class: `check-line ${tone}`, id: `provider-checked-${check.provider}` }, el("i"),
+    el("span", {}, `${word}${check.version ? ` ${check.version}` : ""}. ${check.detail}`));
+}
+
 function renderSettings(data) {
   const card = (...children) => el("div", { class: "settings-card" }, ...children);
   const section = (title, ...children) => el("section", {}, el("h3", {}, title), ...children);
@@ -918,9 +927,14 @@ function renderSettings(data) {
     const right = loading ? el("span", { class: "note" }, "Asking…")
       : models ? el("span", { class: "note" }, `${models} models`)
       : listable && isOwner() ? el("button", { class: "ghost", onclick: () => run({ command: "load_models", provider: kind }) }, "List models") : null;
-    return el("div", { class: "settings-row" }, el("span", { class: "tile" }, logo(kind, 18)),
+    const checking = (data.checking || []).includes(kind);
+    const check = (data.checks || []).find((c) => c.provider === kind);
+    const checkButton = listable && isOwner()
+      ? el("button", { class: "ghost", id: `provider-check-${kind}`, disabled: checking, onclick: () => run({ command: "check_provider", provider: kind }) }, check ? "Check again" : "Check sign-in") : null;
+    return el("div", { class: "settings-row", id: `provider-row-${kind}` }, el("span", { class: "tile" }, logo(kind, 18)),
       el("div", { class: "grow" }, el("strong", {}, PROVIDER_LABELS[kind]), el("div", { class: "note" }, on.length ? on.join(", ") : "No agents"),
-        planText(kind) ? el("div", { class: "plan-used" }, `Plan used: ${planText(kind)}`) : null), right);
+        planText(kind) ? el("div", { class: "plan-used" }, `Plan used: ${planText(kind)}`) : null,
+        checking ? el("div", { class: "note", id: `provider-checking-${kind}` }, "Checking…") : check ? checkLine(check) : null), checkButton, right);
   });
   const parts = {
     general: () => [

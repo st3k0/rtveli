@@ -29,7 +29,8 @@ impl BudgetForm {
     fn limit(&self) -> Result<Limit, String> {
         let text = self.amount.text.trim().replace([',', '_'], "");
         if self.dollars {
-            let dollars: f64 = text.trim_start_matches('$').parse().map_err(|_| "Type dollars, like 20 or 12.50.".to_string())?;
+            let dollars: f64 =
+                text.trim_start_matches('$').parse().map_err(|_| "Type dollars, like 20 or 12.50.".to_string())?;
             return Ok(Limit::Dollars((dollars * 1_000_000.0).round().max(0.0) as u64));
         }
         let lower = text.to_lowercase();
