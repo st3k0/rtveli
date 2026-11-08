@@ -798,12 +798,30 @@ function renderChanges(data) {
       el("div", { class: "grow" }, el("h2", {}, `${agent.name}'s changes`), el("div", { class: "note" }, agent.branch ? `${agent.branch.name} → ${base}` : "")),
       agent.branch ? branchPill(agent.branch) : null,
       el("button", { class: "ghost", onclick: () => openChannel(agent.direct_channel) }, "Back")),
+    agent.branch?.pull_request ? pullBox(agent.branch.pull_request) : null,
     actions,
     view.files?.length ? reviewBox(agent, review, waitingReview) : null,
     view.error ? el("div", { class: "changes-error" }, el("span", { class: "grow" }, view.error),
       view.conflict && isOwner() ? el("button", { onclick: askToRebase }, `Ask ${agent.name} to rebase`) : null) : null,
     el("div", { class: "changes-files" }, files),
   ].filter(Boolean));
+}
+
+// A branch's pull request, as GitHub last said: open, merged or closed, and its checks.
+function pullState(pull) {
+  return pull.state === "merged" ? ["merged", "ok"]
+    : pull.state === "closed" ? ["closed without merging", ""]
+    : pull.checks === "failing" ? [`checks failing: ${pull.failing.join(", ")}`, "bad"]
+    : pull.checks === "pending" ? ["checks running", "warn"]
+    : pull.checks === "passing" ? ["checks pass", "ok"]
+    : ["open, no checks yet", ""];
+}
+function pullBox(pull) {
+  const [line, tone] = pullState(pull);
+  return el("div", { class: "pull-box", id: "pull-request" },
+    el("span", { class: `check-line ${tone}` }, el("i")), el("strong", {}, `Pull request #${pull.number}`),
+    el("span", { class: `grow pull-state ${tone}`, id: "pull-request-state" }, line),
+    el("a", { href: pull.url, target: "_blank", rel: "noopener", id: "pull-request-open" }, "Open on GitHub"));
 }
 
 // Where a branch's review stands, and the verdict to give. Asking for changes takes a note, in a
@@ -1451,6 +1469,8 @@ function details(data, channel) {
     if (agent.branch) {
       out.push(part("Branch", branchPill(agent.branch),
         el("p", { class: "note" }, agent.branch.changes.files ? `${agent.branch.changes.files} files changed since it forked from ${agent.branch.base}.` : `Nothing changed since it forked from ${agent.branch.base}.`),
+        agent.branch.pull_request ? el("p", { class: `note pull-state ${pullState(agent.branch.pull_request)[1]}`, id: "details-pull-request" },
+          `Pull request #${agent.branch.pull_request.number}: ${pullState(agent.branch.pull_request)[0]}`) : null,
         el("button", { onclick: () => openChanges(agent.id) }, "Review changes")));
     }
     const mine = tasks((t) => t.assignee === agent.id || t.channel === channel.id);

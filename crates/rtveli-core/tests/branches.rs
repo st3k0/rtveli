@@ -386,3 +386,73 @@ fn a_branch_that_needs_review_merges_only_once_approved() {
     assert!(core.review_of(ada).is_none());
     assert!(core.execute(Command::MergeBranch { agent: ada }).is_err());
 }
+
+/// A pull request is followed: failing checks send the task back and ask the agent to fix them,
+/// once per commit; passing again and a merge are said; the merge finishes the task.
+#[cfg(unix)]
+#[test]
+fn a_pull_requests_failing_checks_send_the_task_back() {
+    use rtveli_core::model::{Checks, PullState, TaskSpec, TaskStatus};
+    let dir = tempfile::tempdir().unwrap();
+    let root = repo(dir.path());
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = agent(&mut core, "Ada", &root, true);
+    // A stand-in for `gh`: it answers with whatever the test last wrote.
+    let answer = dir.path().join("pr.json");
+    let gh = dir.path().join("gh");
+    std::fs::write(&gh, format!("#!/bin/sh\ncat '{}'\n", answer.display())).unwrap();
+    std::fs::set_permissions(&gh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    core.set_gh(gh);
+
+    let spec = TaskSpec { title: "Fix the sign-in test".into(), assignee: Some(ada), ..TaskSpec::default() };
+    let Outcome::TaskCreated(task) = core.execute(Command::CreateTask { spec }).unwrap() else { panic!("task") };
+    core.execute(Command::StartTask { task }).unwrap();
+    settle(&mut core);
+    let status = |core: &Core| core.tasks().iter().find(|t| t.id == task).unwrap().status;
+    assert_eq!(status(&core), TaskStatus::Review);
+    core.follow_pull_request(ada, "https://github.com/acme/app/pull/12").unwrap();
+
+    let gh_says = |state: &str, head: &str, checks: serde_json::Value| {
+        let json = serde_json::json!({ "state": state, "headRefOid": head, "statusCheckRollup": checks });
+        std::fs::write(&answer, json.to_string()).unwrap();
+    };
+    let run = |name: &str, conclusion: &str| serde_json::json!({ "__typename": "CheckRun", "name": name, "status": "COMPLETED", "conclusion": conclusion });
+    let hear = |core: &mut Core, done: &dyn Fn(&Core) -> bool| {
+        core.check_pull_requests();
+        let start = Instant::now();
+        while !done(core) {
+            core.poll();
+            assert!(start.elapsed() < Duration::from_secs(10), "gh wasn't heard");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        settle(core);
+    };
+    let notes = |core: &Core| -> Vec<String> {
+        let channel = core.direct_channel(ada).unwrap();
+        core.messages(channel).iter().filter_map(|m| m.body.text().map(String::from)).collect()
+    };
+
+    gh_says("OPEN", "abc1", serde_json::json!([run("test", "FAILURE"), run("lint", "SUCCESS")]));
+    hear(&mut core, &|c| c.pull_request(ada).is_some_and(|p| p.checks == Checks::Failing));
+    let asked = notes(&core).into_iter().filter(|t| t.starts_with("Checks failed on your pull request #12")).count();
+    assert_eq!(asked, 1);
+    assert!(
+        notes(&core)
+            .iter()
+            .any(|t| t.contains("Checks failed on your pull request #12 (https://github.com/acme/app/pull/12): test."))
+    );
+    assert_eq!(status(&core), TaskStatus::Review, "back to Doing for the fix, and to Review when the turn ended");
+
+    // The same commit failing again isn't news.
+    hear(&mut core, &|c| c.pull_request(ada).is_some_and(|p| p.head == "abc1"));
+    assert_eq!(notes(&core).iter().filter(|t| t.starts_with("Checks failed")).count(), 1, "told once per commit");
+
+    gh_says("OPEN", "abc2", serde_json::json!([run("test", "SUCCESS")]));
+    hear(&mut core, &|c| c.pull_request(ada).is_some_and(|p| p.checks == Checks::Passing));
+    assert!(notes(&core).contains(&"Checks pass again on pull request #12.".to_string()));
+
+    gh_says("MERGED", "abc2", serde_json::json!([run("test", "SUCCESS")]));
+    hear(&mut core, &|c| c.pull_request(ada).is_some_and(|p| p.state == PullState::Merged));
+    assert!(notes(&core).contains(&"Pull request #12 was merged.".to_string()));
+    assert_eq!(status(&core), TaskStatus::Done);
+}

@@ -431,6 +431,7 @@ impl Workspace for Core {
             changes: Core::branch_changes(self, agent).unwrap_or_default(),
             needs_review: Core::agent(self, agent).is_some_and(|a| a.spec.needs_review),
             review: Core::review_of(self, agent).cloned(),
+            pull_request: Core::pull_request(self, agent).cloned(),
         })
     }
     fn active_run(&self, workflow: WorkflowId) -> Option<&Run> {
@@ -537,6 +538,9 @@ pub struct BranchState {
     pub needs_review: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review: Option<rtveli_model::Review>,
+    /// Its latest pull request, as last heard from GitHub.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pull_request: Option<rtveli_model::PullRequest>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

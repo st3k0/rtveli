@@ -347,6 +347,14 @@ repository never touch each other's files or the user's checkout.
   for changes moves them back to Doing and gives the agent the note, in the channel it was reviewed
   in if the agent is there, else its direct channel.
   A pull request pushes the branch to `origin` and opens it with your signed-in GitHub CLI.
+- **Following pull requests** (`core/pulls.rs`, the `pull_requests` table, one per agent). An
+  opened pull request is kept with the task its agent had in review or doing. Every minute, on a
+  thread of its own, `gh pr view <url> --json state,headRefOid,statusCheckRollup` says how each
+  open one stands (`PullReport::parse`: check runs by conclusion, commit statuses by state;
+  skipped and neutral don't count). Failing checks on a commit not told of yet post a request to
+  fix them in the agent's chat, as Rtveli, which starts its turn; the task goes back to Doing with
+  that message, so it returns to Review when the turn ends. Passing again, merged (the task is
+  Done) and closed are said. `BranchState.pull_request` carries it to clients.
 - **Checkpoints.** When a turn ends with changes in the worktree, the core commits them
   ("checkpoint: <first line of the request>") and posts a `MessageBody::Checkpoint` with the
   commit and its counts. Prompts leave checkpoints out. `RestoreCheckpoint` resets the worktree to

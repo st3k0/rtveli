@@ -12,6 +12,7 @@ mod mention;
 mod message;
 mod permission;
 mod person;
+mod pull;
 mod skill;
 mod spend;
 mod task;
@@ -33,6 +34,7 @@ pub use message::{
 };
 pub use permission::{PermissionKind, PermissionOption, PermissionRequest, PermissionRule, RequestId, RuleId};
 pub use person::{MAX_PERSON_NAME_LEN, Person, PersonError, PersonId, PersonRef, Role, validate_person_name};
+pub use pull::{Checks, PullReport, PullRequest, PullState, pull_number};
 pub use skill::{Skill, SkillError, SkillId, SkillSpec, skill_call};
 pub use spend::{
     Budget, BudgetState, DaySpend, Limit, ModelPrice, ModelShare, Share, Spend, Tokens, UsageReport, count_label,

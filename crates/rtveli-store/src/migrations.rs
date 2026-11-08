@@ -326,6 +326,13 @@ const MIGRATIONS: &[&str] = &[
         text TEXT    NOT NULL
     ) STRICT;
     "#,
+    // 23: pull requests opened for agents' branches, followed for their checks.
+    r#"
+    CREATE TABLE pull_requests (
+        agent_id INTEGER PRIMARY KEY REFERENCES agents(id) ON DELETE CASCADE,
+        data     TEXT    NOT NULL
+    ) STRICT;
+    "#,
 ];
 
 /// The schema version this build writes.

@@ -89,6 +89,9 @@ cargo run -p rtveli-app
   changed (`rtveli/ada +12 −3`); press it to review the changes file by file, then **Merge** them
   into your branch, **Open a pull request** (with your signed-in `gh`), or **Discard** them. When
   two agents changed the same lines, Rtveli says which files and offers to ask the agent to rebase.
+  A pull request Rtveli opened is followed: Changes shows its checks, and when they fail, the
+  agent's task goes back to Doing and the agent is asked to fix them and push (once per commit);
+  checks passing again and a merge are said in its chat, and a merge finishes the task.
   Turn branches off under More options on the agent's page.
 - **Checkpoints and review handoffs.** After each turn that changed files, Rtveli saves a checkpoint
   on the agent's branch and shows it in the chat; **Restore to here** takes the branch back. An agent

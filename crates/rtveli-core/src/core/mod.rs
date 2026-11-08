@@ -13,6 +13,7 @@ mod memory;
 mod models;
 mod people;
 mod providers;
+mod pulls;
 mod reads;
 mod rules;
 mod skills;
@@ -98,6 +99,8 @@ pub struct Core {
     probes: HashMap<ProviderKind, rtveli_agents::Session>,
     /// Providers' programs checked for being installed and signed in.
     checks: checks::Checks,
+    /// Pull requests opened for agents' branches, followed for their checks.
+    pulls: pulls::Pulls,
     workflows: Vec<Workflow>,
     /// Workflow runs under way or waiting for approval.
     runs: Vec<Run>,
@@ -173,6 +176,7 @@ impl Core {
             crashes: HashMap::new(),
             probes: HashMap::new(),
             checks: checks::Checks::default(),
+            pulls: pulls::Pulls::default(),
             workflows: Vec::new(),
             runs: Vec::new(),
             last_runs: HashMap::new(),
@@ -184,6 +188,7 @@ impl Core {
         };
         core.reload_channels()?;
         core.load_branches();
+        core.load_pulls();
         core.workflows = core.store.workflows()?;
         core.restore_runs()?;
         core.flush();
