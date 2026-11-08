@@ -23,7 +23,7 @@ pub use look::{Effort, Look, Shape, Swatch};
 pub use memory::{Memory, MemoryError, MemoryId, memory_text};
 pub use mention::{MENTION_ALL, file_mentions, mentions};
 pub use message::{
-    AgentRef, Attachment, AttachmentId, Author, FileEdit, Message, MessageBody, MessageId, SearchHit, ToolCall,
+    AgentRef, Answer, Attachment, AttachmentId, Author, FileEdit, Message, MessageBody, MessageId, SearchHit, ToolCall,
     ToolStatus,
 };
 pub use permission::{PermissionKind, PermissionOption, PermissionRequest, PermissionRule, RequestId, RuleId};

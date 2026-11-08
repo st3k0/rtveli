@@ -1372,6 +1372,7 @@ function entry(m, channel) {
     case "thought": return thought(m, channel);
     case "error": return el("div", { class: "oops" }, body.text);
     case "checkpoint": return checkpoint(m);
+    case "question": return question(m, channel);
     default: return el("div", { class: "note" }, body.text || "");
   }
 }
@@ -1481,6 +1482,33 @@ function approval(body, waiting) {
     el("button", { class: "primary", onclick: () => run({ command: "answer_approval", run: body.run, approve: true }) }, "Approve"),
     el("button", { onclick: () => run({ command: "answer_approval", run: body.run, approve: false }) }, "Reject")));
   else card.append(el("div", { class: "answer" }, "No longer waiting"));
+  return card;
+}
+
+// An agent's question for the people here: its answers to pick, or one to write (in a dialog, so
+// a re-render doesn't lose it), and once answered, who said what.
+function question(m, channel) {
+  const q = m.body;
+  const send = (answer) => run({ command: "answer_question", channel: channel.id, message: m.id, answer });
+  const card = el("div", { class: `card question ${q.answer ? "" : "waiting"}`, id: `question-${m.id}` },
+    el("div", { class: "label" }, q.answer ? "Asked" : "Asks you"), markdown(q.text));
+  if (q.answer) {
+    card.append(el("div", { class: "answer yes", id: `question-${m.id}-answered` }, `${q.answer.by} answered: `, el("span", { class: "said" }, q.answer.text)));
+    return card;
+  }
+  const write = () => {
+    const text = el("textarea", { id: "answer-text", rows: 3, placeholder: "Your answer" });
+    dialog("Answer", [el("p", { class: "help" }, q.text), ...field("Your answer", text)], "Answer", async () => {
+      if (!text.value.trim()) throw new Error("Type an answer first.");
+      await api("/api/command", { method: "POST", body: JSON.stringify({ command: "answer_question", channel: channel.id, message: m.id, answer: text.value }) });
+      refresh();
+      return true;
+    });
+    text.focus();
+  };
+  card.append(el("div", { class: "actions" },
+    (q.options || []).map((option, i) => el("button", { id: `question-${m.id}-option-${i}`, onclick: () => send(option) }, option)),
+    el("button", { class: (q.options || []).length ? "ghost" : "primary", id: `question-${m.id}-write`, onclick: write }, (q.options || []).length ? "Write another answer…" : "Answer…")));
   return card;
 }
 

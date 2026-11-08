@@ -165,6 +165,8 @@ pub struct App {
     pub hooks: Hooks,
     /// Settings → Usage: the report, fetched when it opens, and the price form.
     pub usage: UsageView,
+    /// Answers being written to agents' questions, by question.
+    pub answers: HashMap<MessageId, TextEdit>,
     pub memory_form: MemoryForm,
     pub skill_form: SkillForm,
     pub task_form: TaskForm,
@@ -277,6 +279,7 @@ impl App {
             people: People::default(),
             hooks: Hooks::default(),
             usage: UsageView::default(),
+            answers: HashMap::new(),
             memory_form: MemoryForm::default(),
             skill_form: SkillForm::default(),
             task_form: TaskForm::default(),

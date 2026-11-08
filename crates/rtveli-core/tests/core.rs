@@ -1184,3 +1184,76 @@ fn turns_record_what_they_spend_and_prices_make_it_money() {
     core.execute(Command::RemovePrice { model: "custom/default".into() }).unwrap();
     assert!(core.usage_report().unwrap().prices.is_empty());
 }
+
+/// The team tools for asking and looking: a question that waits for a person's answer (which
+/// comes back as a new message), search over the agent's channels, a task in full, and the
+/// agent's notes to forget one.
+#[test]
+fn agents_ask_people_search_read_tasks_and_forget() {
+    use rtveli_core::model::{Answer, MemoryId, TaskSpec};
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = with_team_tools();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let channel = dm(&core, ada);
+    // Tool calls split a turn's reply into pieces: all of them, together.
+    let last_reply = |core: &Core| replies(core, channel, ada).join("\n");
+
+    // A question, posted as a card; the turn goes on.
+    send(&mut core, channel, r#"mcp ask_person {"question": "Ship on Friday?", "options": ["Yes", "No"]}"#);
+    settle(&mut core);
+    assert!(last_reply(&core).contains("Tool said: Asked in #Ada."), "{}", last_reply(&core));
+    let question = core.messages(channel).iter().find(|m| matches!(m.body, MessageBody::Question { .. })).unwrap();
+    let id = question.id;
+    assert_eq!(
+        question.body,
+        MessageBody::Question {
+            text: "Ship on Friday?".into(),
+            options: vec!["Yes".into(), "No".into()],
+            answer: None
+        }
+    );
+    core.execute(Command::AnswerQuestion { channel, message: id, answer: "Yes".into() }).unwrap();
+    settle(&mut core);
+    let answered = core.messages(channel).iter().find(|m| m.id == id).map(|m| m.body.clone()).unwrap();
+    let MessageBody::Question { answer: Some(Answer { text, by }), .. } = answered else { panic!("not answered") };
+    assert_eq!((text.as_str(), by.as_str()), ("Yes", "The user"));
+    assert!(last_reply(&core).contains("The user answered your question (\"Ship on Friday?\"): Yes"), "it hears");
+    let again = core.execute(Command::AnswerQuestion { channel, message: id, answer: "No".into() });
+    assert!(again.unwrap_err().to_string().contains("answered it already"));
+
+    // Search, in its own channels.
+    send(&mut core, channel, "the zebra migration plan is approved");
+    settle(&mut core);
+    send(&mut core, channel, r#"mcp search_messages {"query": "zebra"}"#);
+    settle(&mut core);
+    assert!(last_reply(&core).contains("#Ada, User,") && last_reply(&core).contains("zebra migration plan"));
+
+    // A task in full.
+    let spec = TaskSpec {
+        title: "Fix sign-in".into(),
+        notes: "Tokens expire a second early.".into(),
+        assignee: Some(ada),
+        ..TaskSpec::default()
+    };
+    let Ok(Outcome::TaskCreated(task)) = core.execute(Command::CreateTask { spec }) else { panic!("no task") };
+    send(&mut core, channel, &format!("mcp get_task {{\"id\": {}}}", task.0));
+    settle(&mut core);
+    let reply = last_reply(&core);
+    assert!(
+        reply.contains(&format!("#{} Fix sign-in", task.0)) && reply.contains("Tokens expire a second early."),
+        "{reply}"
+    );
+
+    // Its notes, numbered, and forgetting one.
+    core.execute(Command::Remember { agent: Some(ada), text: "Tests run with cargo test".into() }).unwrap();
+    let note: MemoryId = core.memories()[0].id;
+    send(&mut core, channel, &format!("mcp list_memories {{}}\nmcp forget {{\"id\": {}}}", note.0));
+    settle(&mut core);
+    assert!(last_reply(&core).contains(&format!("#{}: Tests run with cargo test", note.0)), "{}", last_reply(&core));
+    assert!(core.memories().is_empty(), "forgotten");
+    assert!(
+        core.messages(channel)
+            .iter()
+            .any(|m| m.body == MessageBody::Notice { text: "Ada forgot: Tests run with cargo test".into() })
+    );
+}

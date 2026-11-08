@@ -130,6 +130,7 @@ fn members_may(command: &Command) -> bool {
             | Command::AnswerApproval { .. }
             | Command::Cancel { .. }
             | Command::RestartAgent { .. }
+            | Command::AnswerQuestion { .. }
             | Command::RunWorkflow { .. }
             | Command::MarkRead { .. }
             | Command::CreateTask { .. }

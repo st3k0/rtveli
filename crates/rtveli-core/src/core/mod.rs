@@ -401,6 +401,11 @@ impl Core {
                 run.map(Outcome::RunStarted)
             }
             Command::AnswerApproval { run, approve } => self.answer_approval(run, approve).map(done),
+            Command::AnswerQuestion { channel, message, answer } => {
+                self.answer_question(channel, message, &answer)?;
+                self.flush();
+                Ok(Outcome::Done)
+            }
             Command::LoadModels { provider } => self.load_models(provider),
             Command::MergeBranch { agent } => self.merge_branch(agent).map(done),
             Command::DiscardBranch { agent } => self.discard_branch(agent).map(done),

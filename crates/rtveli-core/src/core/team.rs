@@ -21,6 +21,10 @@ pub const MAX_HANDOFF_DEPTH: u8 = 4;
 /// by handing work back and forth.
 pub const MAX_HANDOFFS_PER_HOUR: usize = 20;
 const HOUR: Duration = Duration::from_secs(60 * 60);
+/// How many search hits an agent gets back.
+const SEARCH_HITS: usize = 10;
+/// How much of a branch's diff an agent reads at once.
+const BRANCH_CHARS: usize = 12_000;
 
 pub(super) struct Team {
     hub: Hub,
@@ -98,6 +102,35 @@ impl Core {
             tools::REMEMBER => {
                 let team = args.get("team").and_then(Value::as_bool).unwrap_or(false);
                 self.remember_by_agent(key, text("note")?, team)
+            }
+            tools::ASK_PERSON => {
+                let options: Vec<String> = args
+                    .get("options")
+                    .and_then(Value::as_array)
+                    .map(|o| {
+                        o.iter()
+                            .filter_map(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(String::from)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                self.ask_person(key, text("question")?, options)
+            }
+            tools::SEARCH_MESSAGES => self.search_by_agent(key, text("query")?),
+            tools::GET_TASK => {
+                let id = args.get("id").and_then(Value::as_i64).ok_or("Give `id`, the task's number.")?;
+                self.task_details(rtveli_model::TaskId(id))
+            }
+            tools::LIST_MEMORIES => Ok(self.list_memories(key)),
+            tools::FORGET => {
+                let id = args.get("id").and_then(Value::as_i64).ok_or("Give `id`, the note's number.")?;
+                self.forget_by_agent(key, rtveli_model::MemoryId(id))
+            }
+            tools::READ_BRANCH => {
+                let whose = args.get("agent").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+                self.read_branch(key, whose)
             }
             other => Err(format!("There is no tool called {other}.")),
         }
@@ -182,6 +215,141 @@ impl Core {
             conversation.push(&self.store, author, MessageBody::Notice { text }).map_err(|e| e.to_string())?;
         }
         Ok(if team { "Noted for the whole team.".into() } else { "Noted. Your next sessions start with it.".into() })
+    }
+
+    /// Post the agent's question as a card; the answer comes back to it as a new message.
+    fn ask_person(&mut self, key: SessionKey, question: &str, options: Vec<String>) -> Result<String, String> {
+        let author = Author::Agent(self.agent_ref(key.agent));
+        let here = self.channel(key.channel).map(|c| c.name().to_string()).unwrap_or_default();
+        let conversation = self.conversations.get_mut(&key.channel).ok_or("This channel no longer exists.")?;
+        let body = MessageBody::Question { text: question.into(), options, answer: None };
+        conversation.push(&self.store, author, body).map_err(|e| e.to_string())?;
+        Ok(format!(
+            "Asked in #{here}. The answer comes to you as a new message when someone gives it; until then, carry on \
+             with what doesn't depend on it, or end your turn."
+        ))
+    }
+
+    /// Someone answered an agent's question: it's marked on the card, and the agent hears it.
+    pub(super) fn answer_question(
+        &mut self,
+        channel: rtveli_model::ChannelId,
+        message: rtveli_model::MessageId,
+        answer: &str,
+    ) -> Result<(), crate::CoreError> {
+        let answer = answer.trim();
+        if answer.is_empty() {
+            return Err(crate::CoreError::EmptyAnswer);
+        }
+        let by = match &self.actor {
+            Author::Person(person) => person.name.clone(),
+            _ => "The user".to_string(),
+        };
+        let from = match &self.actor {
+            Author::Person(person) => Some(person.name.clone()),
+            _ => None,
+        };
+        let conversation = self.conversations.get_mut(&channel).ok_or(crate::CoreError::NoSuchQuestion)?;
+        let (asker, question) = conversation
+            .answer_question(message, rtveli_model::Answer { text: answer.into(), by: by.clone() })
+            .ok_or(crate::CoreError::NoSuchQuestion)?;
+        let text = format!("{by} answered your question (\"{question}\"): {answer}");
+        let key = SessionKey { agent: asker, channel };
+        self.queue.entry(key).or_default().push_back(Work::Message { id: message, text, from });
+        self.start_next(key);
+        Ok(())
+    }
+
+    /// What was said in the agent's channels that matches `query`, best first.
+    fn search_by_agent(&mut self, key: SessionKey, query: &str) -> Result<String, String> {
+        let hits = self.search(query).map_err(|e| e.to_string())?;
+        let mine = |channel| self.channel(channel).is_some_and(|c| c.is_member(key.agent));
+        let lines: Vec<String> = hits
+            .into_iter()
+            .filter(|hit| mine(hit.channel))
+            .take(SEARCH_HITS)
+            .map(|hit| {
+                let place = self.channel(hit.channel).map(|c| c.name().to_string()).unwrap_or_default();
+                let who = match &hit.author {
+                    Author::Agent(agent) => agent.name.clone(),
+                    Author::Person(person) => person.name.clone(),
+                    Author::User => "User".into(),
+                    Author::System => "Rtveli".into(),
+                };
+                let snippet = hit.snippet.replace([rtveli_model::SearchHit::MARK, rtveli_model::SearchHit::END], "");
+                format!("- #{place}, {who}, {}: {}", self.local_time(hit.at), snippet.trim())
+            })
+            .collect();
+        Ok(if lines.is_empty() {
+            format!("Nothing in your channels matches \"{query}\".")
+        } else {
+            format!("In your channels, best first:\n{}", lines.join("\n"))
+        })
+    }
+
+    /// The agent's notes and the team's, numbered, to forget one.
+    fn list_memories(&self, key: SessionKey) -> String {
+        let line = |m: &&rtveli_model::Memory| format!("- #{}: {}", m.id.0, m.text);
+        let mine: Vec<String> = self.memories.iter().filter(|m| m.agent == Some(key.agent)).map(|m| line(&m)).collect();
+        let team: Vec<String> = self.memories.iter().filter(|m| m.agent.is_none()).map(|m| line(&m)).collect();
+        let part = |title: &str, lines: Vec<String>| {
+            if lines.is_empty() { format!("{title}: none.") } else { format!("{title}:\n{}", lines.join("\n")) }
+        };
+        format!("{}\n{}", part("Your notes", mine), part("The team's notes", team))
+    }
+
+    /// Forget one of the agent's notes, or a team note; the channel says so.
+    fn forget_by_agent(&mut self, key: SessionKey, id: rtveli_model::MemoryId) -> Result<String, String> {
+        let memory = self
+            .memories
+            .iter()
+            .find(|m| m.id == id && (m.agent == Some(key.agent) || m.agent.is_none()))
+            .cloned()
+            .ok_or("You have no note with that number. Use list_memories to see them.")?;
+        self.forget(id).map_err(|e| e.to_string())?;
+        let name = self.agent_name(key.agent);
+        let text = format!("{name} forgot: {}", memory.text);
+        let author = Author::Agent(self.agent_ref(key.agent));
+        if let Some(conversation) = self.conversations.get_mut(&key.channel) {
+            conversation.push(&self.store, author, MessageBody::Notice { text }).map_err(|e| e.to_string())?;
+        }
+        Ok("Forgotten.".into())
+    }
+
+    /// What an agent's branch (the asking agent's, unless another is named) changed since it
+    /// forked, as unified diffs, cut short when long.
+    fn read_branch(&self, key: SessionKey, whose: Option<&str>) -> Result<String, String> {
+        let agent = match whose {
+            Some(name) => {
+                let wanted = name.trim_start_matches('@').to_lowercase();
+                self.agents
+                    .iter()
+                    .find(|a| a.name().to_lowercase() == wanted)
+                    .ok_or(format!("No agent is named {name}."))?
+            }
+            None => self.agent(key.agent).ok_or("You no longer exist.")?,
+        };
+        let branch = self.branch(agent.id).ok_or(format!(
+            "{} doesn't work on a branch of its own, so there's nothing to read: its changes are in its folder.",
+            agent.name()
+        ))?;
+        let head = format!("{}'s branch {} (forked from {}):", agent.name(), branch.name, branch.base_branch);
+        let files = self.changes(agent.id).map_err(|e| e.to_string())?;
+        if files.is_empty() {
+            return Ok(format!("{head} nothing changed yet."));
+        }
+        let mut out = format!("{head} {} files changed.\n", files.len());
+        for file in &files {
+            let diff = file.diff.as_deref().unwrap_or_default();
+            out.push_str(&format!("\n--- {}\n{diff}", file.path));
+            if out.len() > BRANCH_CHARS {
+                let cut = out.char_indices().nth(BRANCH_CHARS).map_or(out.len(), |(i, _)| i);
+                out.truncate(cut);
+                out.push_str("\n… cut short: ask for one file's changes by reading it, or review the rest yourself.");
+                break;
+            }
+        }
+        Ok(out)
     }
 
     fn post_message(&mut self, key: SessionKey, text: &str) -> Result<String, String> {

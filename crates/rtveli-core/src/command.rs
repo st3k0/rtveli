@@ -167,6 +167,12 @@ pub enum Command {
         run: RunId,
         approve: bool,
     },
+    /// Answer an agent's question (`ask_person`); the agent hears the answer as a new message.
+    AnswerQuestion {
+        channel: ChannelId,
+        message: MessageId,
+        answer: String,
+    },
     /// Stop every turn and workflow run in the channel, and drop the work waiting there.
     Cancel {
         channel: ChannelId,
@@ -240,6 +246,10 @@ pub enum CoreError {
     NoSuchHook,
     #[error("Give the model's name and prices of 0 or more dollars per million tokens.")]
     BadPrice,
+    #[error("That question is gone, or someone answered it already.")]
+    NoSuchQuestion,
+    #[error("Type an answer first.")]
+    EmptyAnswer,
     #[error("Only a server has people to invite. Connect to one in Settings.")]
     NotOnAServer,
     #[error(transparent)]

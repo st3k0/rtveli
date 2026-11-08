@@ -115,7 +115,13 @@ mod tests {
                 tools::CREATE_TASK,
                 tools::LIST_TASKS,
                 tools::UPDATE_TASK,
-                tools::LIST_MEMBERS
+                tools::LIST_MEMBERS,
+                tools::GET_TASK,
+                tools::ASK_PERSON,
+                tools::SEARCH_MESSAGES,
+                tools::LIST_MEMORIES,
+                tools::FORGET,
+                tools::READ_BRANCH
             ]
         );
         assert_eq!(replies[2]["error"]["code"], -32601);
