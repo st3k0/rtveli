@@ -364,6 +364,15 @@ impl Workspace for Remote {
         self.http.get("/api/usage").map_err(|e| CoreError::Remote(e.to_string()))
     }
 
+    fn export_chat(&mut self, channel: ChannelId) -> Result<String, CoreError> {
+        // A chat's Markdown: a long one is a few megabytes at most.
+        let bytes = self
+            .http
+            .get_bytes(&format!("/api/channels/{}/export", channel.0), 64 * 1024 * 1024)
+            .map_err(|e| CoreError::Remote(e.to_string()))?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+
     fn activity(&mut self) -> Result<Vec<rtveli_core::model::Activity>, CoreError> {
         self.http.get("/api/activity").map_err(|e| CoreError::Remote(e.to_string()))
     }

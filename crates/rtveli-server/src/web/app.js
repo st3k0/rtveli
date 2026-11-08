@@ -1465,7 +1465,9 @@ function details(data, channel) {
       agent.folder ? el("div", { title: agent.folder }, fact("folder-open", agent.folder.split("/").filter(Boolean).slice(-2).join("/"))) : null,
       session?.usage ? fact("brain", `Context: ${tokens(session.usage.used)} / ${tokens(session.usage.size)} tokens`) : null,
       agent.provider && planText(agent.provider.kind) ? fact("info", `Plan used: ${planText(agent.provider.kind)}`) : null,
-      isOwner() ? el("button", { id: "edit-agent", onclick: () => agentDialog(agent) }, icon("pencil", 14), "Edit agent") : null)];
+      el("div", { class: "detail-buttons" },
+        isOwner() ? el("button", { id: "edit-agent", onclick: () => agentDialog(agent) }, icon("pencil", 14), "Edit agent") : null,
+        exportButton(channel)))];
     if (agent.branch) {
       out.push(part("Branch", branchPill(agent.branch),
         el("p", { class: "note" }, agent.branch.changes.files ? `${agent.branch.changes.files} files changed since it forked from ${agent.branch.base}.` : `Nothing changed since it forked from ${agent.branch.base}.`),
@@ -1482,7 +1484,9 @@ function details(data, channel) {
   const out = [el("div", { class: "details-card" },
     el("div", { class: "who" }, el("span", { class: "tile big" }, icon("hash", 20)), el("strong", {}, channel.name)),
     el("p", { class: "note" }, channel.topic || "No topic"),
-    isOwner() ? el("button", { id: "edit-channel", onclick: () => channelDialog(channel) }, icon("pencil", 14), "Edit channel") : null)];
+    el("div", { class: "detail-buttons" },
+      isOwner() ? el("button", { id: "edit-channel", onclick: () => channelDialog(channel) }, icon("pencil", 14), "Edit channel") : null,
+      exportButton(channel)))];
   out.push(part("Members", ...(channel.members.length ? channel.members.map((id) => {
     const status = channel.sessions.find((s) => s.agent === id)?.status;
     const lead = channel.lead === id ? el("span", { class: "lead-badge", id: `lead-badge-${id}`, title: "Messages that mention nobody go to it." }, "Lead") : null;
@@ -1493,6 +1497,23 @@ function details(data, channel) {
   const flows = data.workflows.filter((w) => w.channel === channel.id);
   if (flows.length) out.push(part("Workflows", ...flows.map((w) => linkRow(el("span", { class: "tile small" }, icon("workflow", 14)), w.name, () => openChannel(w.channel)))));
   return out;
+}
+// Save the chat as Markdown, as the server writes it.
+function exportButton(channel) {
+  return el("button", { class: "ghost", id: "export-chat", onclick: async () => {
+    try {
+      const response = await fetch(`/api/channels/${channel.id}/export`, { headers: { "Authorization": `Bearer ${state.token}` } });
+      if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || `It answered ${response.status}.`);
+      const url = URL.createObjectURL(new Blob([await response.text()], { type: "text/markdown" }));
+      const link = el("a", { href: url, download: `${channel.name.replace(/[^\p{L}\p{N}-]+/gu, "_")}.md` });
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (e) {
+      showError(e.message);
+    }
+  } }, icon("download", 14), "Export chat");
 }
 const tokens = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : `${(n / 1e3).toFixed(1)}k`);
 

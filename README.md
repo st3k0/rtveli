@@ -157,6 +157,10 @@ cargo run -p rtveli-app
 - **Keys.** ⌘/ lists them all (`?` in the web client). ⌘1–⌘9 open the list's first nine chats, ⌘N
   makes an agent, ⌘F searches what was said, and Esc goes back from a page (from a field, press it
   twice: the first leaves the field). Ctrl instead of ⌘ off macOS.
+- **Backups and exports.** Settings → Workspace → **Back up…** writes a folder with your chats,
+  agents, tasks and settings and the files attached to messages; **Restore from a backup…** puts one
+  back, setting what was there aside. On a server, `rtveli-server backup FOLDER`. **Export chat**,
+  in a chat's details, saves it as Markdown in either client.
 - **Activity.** Settings → Activity lists who decided what: permission answers (and the rules that
   answered for you), workflow approvals, branch reviews, merges, discards and pull requests,
   invites and removals, and the tasks webhooks put on the board. Filter by kind; Export CSV saves

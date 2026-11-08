@@ -48,6 +48,8 @@ enum Task {
     Invite(String),
     /// Give an existing person a new link; their old one stops working.
     Link(String),
+    /// Back the workspace up into a new folder; safe while the server runs.
+    Backup(PathBuf),
 }
 
 fn main() -> ExitCode {
@@ -76,6 +78,7 @@ fn main() -> ExitCode {
         Task::Serve => serve(options),
         Task::Invite(name) => invite(&options, &name),
         Task::Link(name) => relink(&options, &name),
+        Task::Backup(folder) => backup(&options, &folder),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -112,6 +115,11 @@ fn parse(args: &[String]) -> Result<Options, String> {
             "invite" => {
                 options.task =
                     Task::Invite(args.next().ok_or("invite needs a name: rtveli-server invite Nino")?.clone())
+            }
+            "backup" => {
+                options.task = Task::Backup(PathBuf::from(
+                    args.next().ok_or("backup needs a new folder: rtveli-server backup /backups/rtveli-2026-11-09")?,
+                ))
             }
             "link" => {
                 options.task = Task::Link(args.next().ok_or("link needs a name: rtveli-server link Nino")?.clone())
@@ -215,6 +223,13 @@ fn relink(options: &Options, name: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// `rtveli-server backup FOLDER`: the database, copied consistently, and the attached files.
+fn backup(options: &Options, folder: &std::path::Path) -> Result<(), String> {
+    let made = rtveli_core::backup::backup_data(&options.data, folder).map_err(|e| e.to_string())?;
+    println!("Backed up to {} ({} attached files).", made.folder.display(), made.files);
+    Ok(())
+}
+
 /// `rtveli-server --mcp`: the team tools' MCP server, which agents start themselves.
 fn serve_team_tools() -> ExitCode {
     let (Ok(addr), Ok(token)) = (std::env::var(rtveli_hub::ENV_ADDR), std::env::var(rtveli_hub::ENV_TOKEN)) else {
@@ -258,6 +273,7 @@ mod tests {
         let args = |line: &str| parse(&line.split_whitespace().map(String::from).collect::<Vec<_>>());
         assert_eq!(args("").unwrap().task, Task::Serve);
         assert_eq!(args("--data /srv invite Nino").unwrap().task, Task::Invite("Nino".into()));
+        assert_eq!(args("backup /tmp/b").unwrap().task, Task::Backup("/tmp/b".into()));
         assert_eq!(args("link Mirian --data /srv").unwrap().task, Task::Link("Mirian".into()));
         assert!(args("invite").unwrap_err().contains("needs a name"));
         let demo = args("--data /srv --demo --listen 0.0.0.0:80").unwrap();

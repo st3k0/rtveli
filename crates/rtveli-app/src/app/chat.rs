@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use rtveli_core::model::{AgentId, Attachment, ChannelId, MessageBody, MessageId};
 use rtveli_core::{Command, Place};
+use rune::FileDialogOptions;
 use rune::{ClipboardContent, Key, KeyEvent, PointerPress, Tx};
 
 use super::{App, Followup, focused};
@@ -113,6 +114,35 @@ impl App {
         self.error = None;
         let command = Command::Send { channel, text: text.clone(), attachments: Vec::new(), reply_to: None };
         self.post(command, Followup::Send { channel, text, attachments: Vec::new() });
+    }
+
+    /// Ask where to save the open chat as Markdown.
+    pub fn export_chat(&mut self, tx: &mut Tx) {
+        let Some(channel) = self.selected_channel() else { return };
+        let name: String =
+            channel.name().chars().map(|c| if c.is_alphanumeric() || c == '-' { c } else { '_' }).collect();
+        let options = FileDialogOptions {
+            title: "Save the chat".into(),
+            file_name: Some(format!("{name}.md")),
+            ..FileDialogOptions::default()
+        }
+        .filter("Markdown", &["md"]);
+        tx.save_file(options, |s: &mut App, answer, _| match answer {
+            Ok(Some(path)) => s.save_chat(&path),
+            Ok(None) => {}
+            Err(e) => s.error = Some(e.to_string()),
+        });
+    }
+
+    pub fn save_chat(&mut self, path: &std::path::Path) {
+        let Some(channel) = self.selected else { return };
+        let saved =
+            self.core.export_chat(channel).map_err(|e| e.to_string()).and_then(|text| {
+                std::fs::write(path, text).map_err(|e| format!("Could not save {}: {e}", path.display()))
+            });
+        if let Err(e) = saved {
+            self.error = Some(e);
+        }
     }
 
     /// Answer a message in the open chat: the message box says what it answers.

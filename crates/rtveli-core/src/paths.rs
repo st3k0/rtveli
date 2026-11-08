@@ -6,6 +6,8 @@ use directories::{ProjectDirs, UserDirs};
 
 /// The database file's name inside [`data_dir`].
 pub const DATABASE_FILE: &str = "rtveli.db";
+/// The folder beside the database that keeps attached files.
+pub const ATTACHMENTS_FOLDER: &str = "attachments";
 
 /// Rtveli's own data (the database). `RTVELI_DATA_DIR` overrides it, for development and tests.
 ///

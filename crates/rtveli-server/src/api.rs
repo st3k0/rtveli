@@ -51,6 +51,7 @@ pub fn router_with(engine: Engine, rates: crate::limits::Rates) -> Router {
         .route("/api/state", get(state))
         .route("/api/channels/{id}", get(channel))
         .route("/api/channels/{id}/earlier", get(earlier))
+        .route("/api/channels/{id}/export", get(export_chat))
         .route("/api/agents/{id}/changes", get(changes))
         .route("/api/search", get(search))
         .route("/api/usage", get(usage))
@@ -216,6 +217,13 @@ async fn earlier(
 async fn usage(State(engine): State<Engine>, Me(_): Me) -> Result<Json<rtveli_core::model::UsageReport>, ApiError> {
     let report = engine.read(|core| core.usage_report()).await.map_err(|_| gone())?;
     report.map(Json).map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+}
+
+/// A chat as Markdown, for anyone signed in (who can read it anyway).
+async fn export_chat(State(engine): State<Engine>, Me(_): Me, Path(id): Path<i64>) -> Result<Response, ApiError> {
+    let text = engine.read(move |core| core.export_chat(ChannelId(id))).await.map_err(|_| gone())?;
+    let text = text.map_err(|e| ApiError(StatusCode::NOT_FOUND, e.to_string()))?;
+    Ok(([(header::CONTENT_TYPE, "text/markdown; charset=utf-8")], text).into_response())
 }
 
 /// The activity log, newest first: owners only, as it says who did what.

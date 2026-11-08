@@ -198,6 +198,9 @@ pub trait Workspace {
     /// it, and waits.
     fn usage_report(&mut self) -> Result<rtveli_model::UsageReport, CoreError>;
 
+    /// The whole chat as Markdown. On a server this asks it, and waits.
+    fn export_chat(&mut self, channel: ChannelId) -> Result<String, CoreError>;
+
     /// The activity log's latest entries, newest first (owners, on a server). On a server this
     /// asks it, and waits.
     fn activity(&mut self) -> Result<Vec<rtveli_model::Activity>, CoreError>;
@@ -344,6 +347,9 @@ impl Workspace for Core {
     }
     fn activity(&mut self) -> Result<Vec<rtveli_model::Activity>, CoreError> {
         Core::activity(self)
+    }
+    fn export_chat(&mut self, channel: ChannelId) -> Result<String, CoreError> {
+        Core::export_chat(self, channel)
     }
     fn budget_hold(&self, agent: AgentId) -> Option<&str> {
         Core::budget_hold(self, agent)
