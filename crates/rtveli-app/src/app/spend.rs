@@ -2,7 +2,7 @@
 //! prices a model (owners).
 
 use rtveli_core::Command;
-use rtveli_core::model::{ModelPrice, UsageReport};
+use rtveli_core::model::{AgentId, Budget, Limit, ModelPrice, UsageReport};
 use rune::TextEdit;
 
 use super::App;
@@ -12,6 +12,35 @@ pub struct UsageView {
     pub report: Option<UsageReport>,
     pub error: Option<String>,
     pub form: PriceForm,
+    pub budget: BudgetForm,
+}
+
+/// A budget as typed: whose (an agent's daily, or the workspace's monthly), in what, how much.
+#[derive(Default)]
+pub struct BudgetForm {
+    pub agent: Option<AgentId>,
+    pub dollars: bool,
+    pub amount: TextEdit,
+    pub error: Option<String>,
+}
+
+impl BudgetForm {
+    /// "1M", "500k", "250000" tokens; "20", "$12.50" dollars.
+    fn limit(&self) -> Result<Limit, String> {
+        let text = self.amount.text.trim().replace([',', '_'], "");
+        if self.dollars {
+            let dollars: f64 = text.trim_start_matches('$').parse().map_err(|_| "Type dollars, like 20 or 12.50.".to_string())?;
+            return Ok(Limit::Dollars((dollars * 1_000_000.0).round().max(0.0) as u64));
+        }
+        let lower = text.to_lowercase();
+        let (number, scale) = match lower.strip_suffix('m').or_else(|| lower.strip_suffix('k')) {
+            Some(n) if lower.ends_with('m') => (n.to_string(), 1_000_000.0),
+            Some(n) => (n.to_string(), 1_000.0),
+            None => (lower.clone(), 1.0),
+        };
+        let n: f64 = number.trim().parse().map_err(|_| "Type tokens, like 500k or 2M.".to_string())?;
+        Ok(Limit::Tokens((n * scale).round().max(0.0) as u64))
+    }
 }
 
 /// A model's prices, in dollars per million tokens, as typed.
@@ -91,10 +120,68 @@ impl App {
         }
     }
 
+    /// Whose budget the form sets: an agent's (daily), or the workspace's (monthly).
+    pub fn choose_budget_scope(&mut self, agent: Option<AgentId>) {
+        self.usage.budget.agent = agent;
+    }
+
+    pub fn save_budget(&mut self) {
+        let form = &self.usage.budget;
+        let limit = match form.limit() {
+            Ok(limit) => limit,
+            Err(e) => {
+                self.usage.budget.error = Some(e);
+                return;
+            }
+        };
+        let budget = Budget { agent: form.agent, limit };
+        match self.core.execute(Command::SetBudget { budget }) {
+            Ok(_) => {
+                self.usage.budget = BudgetForm::default();
+                self.load_usage();
+            }
+            Err(e) => self.usage.budget.error = Some(e.to_string()),
+        }
+    }
+
+    pub fn remove_budget(&mut self, agent: Option<AgentId>) {
+        match self.core.execute(Command::RemoveBudget { agent }) {
+            Ok(_) => self.load_usage(),
+            Err(e) => self.usage.error = Some(e.to_string()),
+        }
+    }
+
+    /// Let an agent held by a budget start one more turn.
+    pub fn continue_once(&mut self, agent: AgentId) {
+        if let Err(e) = self.core.execute(Command::ContinueOnce { agent }) {
+            self.error = Some(e.to_string());
+        }
+    }
+
     pub fn remove_price(&mut self, model: String) {
         match self.core.execute(Command::RemovePrice { model }) {
             Ok(_) => self.load_usage(),
             Err(e) => self.usage.error = Some(e.to_string()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn limit(text: &str, dollars: bool) -> Result<Limit, String> {
+        BudgetForm { dollars, amount: TextEdit::new(text), ..BudgetForm::default() }.limit()
+    }
+
+    #[test]
+    fn budget_amounts_read_as_people_write_them() {
+        assert_eq!(limit("2M", false), Ok(Limit::Tokens(2_000_000)));
+        assert_eq!(limit("500k", false), Ok(Limit::Tokens(500_000)));
+        assert_eq!(limit("1,500", false), Ok(Limit::Tokens(1_500)));
+        assert_eq!(limit("$12.50", true), Ok(Limit::Dollars(12_500_000)));
+        assert_eq!(limit("20", true), Ok(Limit::Dollars(20_000_000)));
+        assert!(limit("lots", false).is_err());
+        assert!(limit("", true).is_err());
     }
 }

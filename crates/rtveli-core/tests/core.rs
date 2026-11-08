@@ -1352,3 +1352,59 @@ mcp create_task {"title": "Review the fix", "assignee": "Linus"}"#;
     let error = core.execute(Command::UpdateChannel { channel: launch, spec: bad }).unwrap_err();
     assert!(error.to_string().contains("one of the channel's agents"), "{error}");
 }
+
+/// Budgets hold an agent's next turns once reached: its work waits (the channel says why, once),
+/// "continue once" lets one through, raising the cap lets the rest go, and the workspace's
+/// monthly cap counts money from priced turns.
+#[test]
+fn budgets_hold_work_until_raised_or_let_through_once() {
+    use rtveli_core::model::{Budget, Limit, ModelPrice};
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let channel = dm(&core, ada);
+    let turns = |core: &Core| replies(core, channel, ada).len();
+    let notices = |core: &Core| {
+        core.messages(channel).iter().filter(|m| matches!(&m.body, MessageBody::Notice { text } if text.contains("budget"))).count()
+    };
+    // Each turn of the fake agent spends 1,500 tokens.
+    core.execute(Command::SetBudget { budget: Budget { agent: Some(ada), limit: Limit::Tokens(1_500) } }).unwrap();
+
+    send(&mut core, channel, "one");
+    settle(&mut core);
+    assert_eq!(turns(&core), 1, "under the cap, it works");
+    send(&mut core, channel, "two");
+    send(&mut core, channel, "three");
+    settle(&mut core);
+    assert_eq!((turns(&core), core.queued(ada, channel)), (1, 2), "at the cap, its work waits");
+    assert_eq!(core.budget_hold(ada), Some("Ada reached its daily budget: 1.5k tokens of 1.5k tokens."));
+    assert_eq!(notices(&core), 1, "said once");
+
+    core.execute(Command::ContinueOnce { agent: ada }).unwrap();
+    settle(&mut core);
+    assert_eq!((turns(&core), core.queued(ada, channel)), (2, 1), "one more turn, then held again");
+
+    core.execute(Command::SetBudget { budget: Budget { agent: Some(ada), limit: Limit::Tokens(10_000) } }).unwrap();
+    settle(&mut core);
+    assert_eq!((turns(&core), core.queued(ada, channel), core.budget_hold(ada)), (3, 0, None), "raised, the rest goes");
+
+    // The workspace's monthly cap, in money: only priced turns count.
+    core.execute(Command::RemoveBudget { agent: Some(ada) }).unwrap();
+    let price = ModelPrice { model: "custom/default".into(), input: 1.0, output: 1.0, cached: None };
+    core.execute(Command::SetPrice { price }).unwrap();
+    core.execute(Command::SetBudget { budget: Budget { agent: None, limit: Limit::Dollars(1_500) } }).unwrap();
+    send(&mut core, channel, "four");
+    settle(&mut core);
+    send(&mut core, channel, "five");
+    settle(&mut core);
+    assert_eq!(turns(&core), 4, "the first priced turn spends $0.0015, the cap");
+    assert!(core.budget_hold(ada).is_some_and(|h| h.starts_with("The workspace reached its monthly budget")));
+    let report = core.usage_report().unwrap();
+    assert_eq!(report.budgets.len(), 1);
+    assert_eq!((report.budgets[0].budget.agent, report.budgets[0].spent.cost_micros), (None, Some(1_500)));
+
+    core.execute(Command::RemoveBudget { agent: None }).unwrap();
+    settle(&mut core);
+    assert_eq!(turns(&core), 5);
+    assert!(core.execute(Command::SetBudget { budget: Budget { agent: None, limit: Limit::Tokens(0) } }).is_err());
+}

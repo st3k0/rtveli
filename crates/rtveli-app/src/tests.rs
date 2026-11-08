@@ -1739,6 +1739,69 @@ fn usage_shows_what_turns_spent_and_prices_make_it_money() {
     assert_eq!(last.cost_micros, Some(3_000 + 600 + 4_500), "1,000 fresh and 200 cached at $3, 300 at $15");
 }
 
+/// A budget set in Settings → Usage holds the agent's next turn once it's reached; the chat says
+/// so, and "Continue once" lets one more through.
+#[test]
+fn a_budget_holds_work_and_continue_once_lets_one_turn_through() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::new(Core::in_memory(Arc::new(|| {})).unwrap());
+    let spec =
+        AgentSpec { name: "Ada".into(), provider: fake(), folder: dir.path().to_path_buf(), ..AgentSpec::default() };
+    let Ok(Outcome::AgentCreated(ada)) = app.core.execute(Command::CreateAgent { spec }) else { panic!("no agent") };
+    let mut rt = runtime(app);
+
+    press(&mut rt, "rail-settings");
+    press(&mut rt, "settings-tab-usage");
+    assert_on_screen(&rt, &["budgets", "budget-form", "budget-scope-workspace"]);
+    press(&mut rt, &format!("budget-scope-{}", ada.0));
+    set(&mut rt, |app| app.usage.budget.amount = TextEdit::new("lots"));
+    press(&mut rt, "budget-save");
+    assert!(rt.state.usage.budget.error.is_some(), "an amount is a number");
+    set(&mut rt, |app| app.usage.budget.amount = TextEdit::new("1.5k"));
+    press(&mut rt, "budget-save");
+    assert_eq!(rt.state.usage.budget.error, None);
+    let row = format!("budget-{}", ada.0);
+    assert_on_screen(&rt, &[row.as_str()]);
+    let budgets = &rt.state.usage.report.as_ref().unwrap().budgets;
+    assert_eq!(budgets.len(), 1);
+    assert_eq!(budgets[0].budget.limit, rtveli_core::model::Limit::Tokens(1_500));
+
+    press(&mut rt, "rail-chats");
+    set(&mut rt, |app| app.open_agent(ada));
+    let channel = rt.state.selected.unwrap();
+    let replies = |app: &App| app.core.messages(channel).iter().filter(|m| m.author.agent() == Some(ada)).count();
+    let send = |rt: &mut Runtime<App>, text: &str| {
+        set(rt, |app| app.composer = TextEdit::new(text));
+        press(rt, "send");
+    };
+    send(&mut rt, "fix the failing test");
+    pump(&mut rt, Duration::from_secs(20), |app| !app.core.any_busy() && replies(app) == 1);
+
+    // 1,500 spent: the next one waits, and the chat says why.
+    send(&mut rt, "and the docs");
+    let held = format!("held-{}", ada.0);
+    let once = format!("continue-once-{}", ada.0);
+    pump(&mut rt, Duration::from_secs(5), |app| app.core.budget_hold(ada).is_some());
+    rt.frame(1.0 / 60.0);
+    assert_on_screen(&rt, &[held.as_str(), once.as_str()]);
+    assert_eq!(replies(&rt.state), 1, "it didn't start");
+
+    press(&mut rt, &once);
+    pump(&mut rt, Duration::from_secs(20), |app| !app.core.any_busy() && replies(app) == 2);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find(&held).is_none(), "nothing waits now");
+
+    // Removed, nothing holds it.
+    press(&mut rt, "rail-settings");
+    press(&mut rt, "settings-tab-usage");
+    press(&mut rt, &format!("budget-remove-{}", ada.0));
+    assert!(rt.state.usage.report.as_ref().unwrap().budgets.is_empty());
+    press(&mut rt, "rail-chats");
+    set(&mut rt, |app| app.open_agent(ada));
+    send(&mut rt, "and the changelog");
+    pump(&mut rt, Duration::from_secs(20), |app| !app.core.any_busy() && replies(app) == 3);
+}
+
 /// An agent's question shows as a card; pressing an answer marks it and the agent hears it.
 #[test]
 fn a_question_card_takes_an_answer_and_the_agent_hears_it() {

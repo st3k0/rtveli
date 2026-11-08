@@ -422,3 +422,36 @@ fn anyone_reads_what_was_spent_and_only_owners_price_models() {
     assert_eq!(report["prices"][0]["model"], "custom/default");
     assert_eq!(server.get(&server.owner, "/api/usage").0, 200);
 }
+
+/// Owners set budgets; an agent at its cap holds its work, the state says why, and only an owner
+/// lets one more turn through.
+#[test]
+fn a_budget_holds_an_agent_and_only_owners_let_it_continue() {
+    let server = server();
+    let (_, state) = server.get(&server.owner, "/api/state");
+    let agent = state["agents"].as_array().unwrap().iter().find(|a| a["name"] == "Ada").unwrap().clone();
+    let (id, channel) = (agent["id"].as_i64().unwrap(), agent["direct_channel"].as_i64().unwrap());
+    let budget = json!({ "command": "set_budget", "budget": { "agent": id, "limit": { "kind": "tokens", "amount": 1 } } });
+    assert_eq!(server.command(&server.nino, budget.clone()).0, 403, "members don't set budgets");
+    assert_eq!(server.command(&server.owner, budget).0, 200);
+    let (_, report) = server.get(&server.nino, "/api/usage");
+    assert_eq!(report["budgets"][0]["limit"]["amount"], 1);
+
+    let replies = |view: &Value| {
+        view["messages"].as_array().map_or(0, |m| m.iter().filter(|m| m["spent"].is_object()).count())
+    };
+    server.command(&server.owner, json!({ "command": "send", "channel": channel, "text": "fix the failing test" }));
+    let before = replies(&server.wait(channel, |_, view| replies(view) >= 1));
+    server.command(&server.owner, json!({ "command": "send", "channel": channel, "text": "and the docs" }));
+    let held = |state: &Value| {
+        state["agents"].as_array().unwrap().iter().find(|a| a["id"] == id).unwrap()["held"].as_str().map(str::to_string)
+    };
+    server.wait(channel, |state, _| held(state).is_some());
+    let (_, state) = server.get(&server.owner, "/api/state");
+    assert!(held(&state).unwrap().contains("daily budget"));
+
+    let once = json!({ "command": "continue_once", "agent": id });
+    assert_eq!(server.command(&server.nino, once.clone()).0, 403, "members don't spend past a cap");
+    assert_eq!(server.command(&server.owner, once).0, 200);
+    server.wait(channel, |_, view| replies(view) > before);
+}

@@ -105,6 +105,10 @@ cargo run -p rtveli-app
 - **What agents spend.** Each turn shows its tokens (and cost, once its model has a price) beside
   its time, and Settings → Usage adds up the last 30 days by day, agent, channel and model. Owners
   set prices per model there.
+- **Budgets that hold.** Cap an agent's spending in a day, or the workspace's in a month, in tokens
+  or dollars (Settings → Usage). An agent at its cap doesn't start its next turn: the work waits,
+  the chat says why, and it goes on when the day or month turns over, the budget is raised, or an
+  owner presses Continue once to let one more turn through.
 - **Agents that get back up.** An agent whose program falls over mid-task is started again once and
   carries on; if it falls over again, the chat shows it stopped with its work kept, and Restart
   picks it up.

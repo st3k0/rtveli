@@ -3,6 +3,7 @@
 
 mod attachments;
 mod branches;
+mod budgets;
 mod files;
 mod hooks;
 mod memory;
@@ -68,6 +69,11 @@ pub struct Core {
     /// the branch stays at the commit it was given on.
     heads: HashMap<AgentId, String>,
     reviews: HashMap<AgentId, rtveli_model::Review>,
+    /// Agents whose work waits on a budget, and why; those let through for one more turn; when
+    /// held work last looked again.
+    held: HashMap<AgentId, String>,
+    continue_once: HashSet<AgentId>,
+    last_budget_check: Option<std::time::Instant>,
     /// Standing answers to permission questions, oldest first.
     rules: Vec<rtveli_model::PermissionRule>,
     /// Skills, by name.
@@ -139,6 +145,9 @@ impl Core {
             branches: HashMap::new(),
             heads: HashMap::new(),
             reviews: HashMap::new(),
+            held: HashMap::new(),
+            continue_once: HashSet::new(),
+            last_budget_check: None,
             rules: store.rules()?,
             memories: store.memories()?,
             skills: store.skills()?,
@@ -343,7 +352,12 @@ impl Core {
 
     /// Whether anything runs or waits anywhere.
     pub fn any_busy(&self) -> bool {
-        self.live.values().any(|l| l.status().is_busy()) || self.queue.values().any(|q| !q.is_empty())
+        // Waiting work counts when it's about to run: not held by a budget, nor kept for an
+        // agent that stopped and waits to be restarted.
+        let about_to_run = |key: &SessionKey| {
+            !self.held.contains_key(&key.agent) && self.live.get(key).is_none_or(|l| l.status() != Status::Stopped)
+        };
+        self.live.values().any(|l| l.status().is_busy()) || self.queue.iter().any(|(k, q)| !q.is_empty() && about_to_run(k))
     }
 
     // Changing
@@ -373,6 +387,21 @@ impl Core {
             Command::Cancel { channel } => {
                 self.cancel_runs(Some(channel));
                 self.cancel_where(|k| k.channel == channel);
+                self.flush();
+                Ok(Outcome::Done)
+            }
+            Command::SetBudget { budget } => {
+                self.set_budget(budget)?;
+                self.flush();
+                Ok(Outcome::Done)
+            }
+            Command::RemoveBudget { agent } => {
+                self.remove_budget(agent)?;
+                self.flush();
+                Ok(Outcome::Done)
+            }
+            Command::ContinueOnce { agent } => {
+                self.continue_once(agent)?;
                 self.flush();
                 Ok(Outcome::Done)
             }

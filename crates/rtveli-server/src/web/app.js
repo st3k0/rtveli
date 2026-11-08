@@ -766,11 +766,60 @@ function usageParts() {
       empty ? null : el("div", { class: "settings-row usage-chart" }, bars),
       empty ? null : el("div", { class: "settings-row note usage-ends" }, el("span", {}, report.days[0]?.day), el("span", {}, "Today")),
       el("div", { class: "settings-row note" }, "Agents on Claude Code, Codex and the other programs spend from their plans, so they count tokens; price a model below to count money too. Ollama runs on the server, free."))),
+    section("Budgets", budgetsCard(report.budgets || []),
+      isOwner() ? card(el("div", { class: "settings-row" }, el("button", { id: "budget-new", onclick: () => budgetDialog() }, "Set a budget…"))) : null),
     report.agents.length ? section("By agent", shares(report.agents)) : null,
     report.channels.length ? section("By channel", shares(report.channels)) : null,
     section("By model", card(...(modelRows.length ? modelRows : [el("div", { class: "settings-row note" }, "No models used yet.")])),
       isOwner() ? card(el("div", { class: "settings-row" }, el("button", { id: "price-new", onclick: () => priceDialog("", null) }, "Price a model…"))) : null),
   ].filter(Boolean);
+}
+
+// Each cap with this period's spending against it: an agent's today, the workspace's this month.
+function budgetsCard(budgets) {
+  const card = (...children) => el("div", { class: "settings-card", id: "budgets" }, ...children);
+  if (!budgets.length) return card(el("div", { class: "settings-row note" }, "No budgets: agents spend as they need."));
+  return card(...budgets.map((b) => {
+    const dollarsCap = b.limit.kind === "dollars";
+    const used = dollarsCap ? (b.spent.cost_micros || 0) : tokensOf(b.spent);
+    const label = (n) => (dollarsCap ? dollars(n) : `${countLabel(n)} tokens`);
+    const reached = used >= b.limit.amount;
+    const key = b.agent == null ? "workspace" : b.agent;
+    return el("div", { class: "settings-row", id: `budget-${key}` },
+      el("div", { class: "grow" },
+        el("strong", {}, b.name || "The workspace"), " ",
+        el("span", { class: reached ? "note budget-reached" : "note" }, `${label(used)} of ${label(b.limit.amount)} ${b.agent == null ? "this month" : "today"}`),
+        el("div", { class: "budget-meter" }, el("div", { class: reached ? "reached" : "", style: `width:${Math.min(100, (used / Math.max(1, b.limit.amount)) * 100)}%` }))),
+      isOwner() ? el("button", { class: "ghost", onclick: () => budgetDialog(b) }, "Change") : null,
+      isOwner() ? el("button", { class: "ghost", id: `budget-remove-${key}`, onclick: async () => { if (await run({ command: "remove_budget", agent: b.agent ?? null })) loadUsage(); } }, "Remove") : null);
+  }));
+}
+
+// Whose cap (the workspace's monthly, or an agent's daily), in tokens or dollars, and how much.
+function budgetDialog(budget) {
+  const whose = el("select", { id: "budget-scope" },
+    el("option", { value: "" }, "The workspace, monthly"),
+    state.data.agents.map((a) => el("option", { value: a.id }, `${a.name}, daily`)));
+  whose.value = budget?.agent == null ? "" : String(budget.agent);
+  const unit = el("select", { id: "budget-unit" }, el("option", { value: "tokens" }, "Tokens"), el("option", { value: "dollars" }, "Dollars"));
+  unit.value = budget?.limit.kind || "tokens";
+  const shown = !budget ? "" : budget.limit.kind === "dollars" ? String(budget.limit.amount / 1e6) : String(budget.limit.amount);
+  const amount = el("input", { id: "budget-amount", value: shown, placeholder: "2M, 500k, or 20 dollars", autocomplete: "off" });
+  dialog(budget ? "Change the budget" : "Set a budget", [
+    ...field("Whose", whose),
+    ...field("In", unit, "Dollars count priced turns only; price models below."),
+    ...field("How much", amount, "Reached, an agent's next turns wait (they aren't dropped) until the day or month turns over, the budget is raised, or someone lets one more through."),
+  ], "Save budget", async () => {
+    const text = amount.value.trim().replace(/[,_$]/g, "").toLowerCase();
+    const scale = unit.value === "dollars" ? 1e6 : text.endsWith("m") ? 1e6 : text.endsWith("k") ? 1e3 : 1;
+    const n = Number(unit.value === "dollars" ? text : text.replace(/[km]$/, ""));
+    if (!text || !Number.isFinite(n) || n <= 0) throw new Error(unit.value === "dollars" ? "Type dollars, like 20 or 12.50." : "Type tokens, like 500k or 2M.");
+    const limit = { kind: unit.value, amount: Math.round(n * scale) };
+    await api("/api/command", { method: "POST", body: JSON.stringify({ command: "set_budget", budget: { agent: whose.value ? Number(whose.value) : null, limit } }) });
+    loadUsage();
+    return true;
+  });
+  amount.focus();
 }
 
 // A model's prices, in dollars per million tokens. A dialog, so a re-render doesn't lose them.
@@ -1590,7 +1639,13 @@ function working(channel) {
       `${agentName(s.agent)} stopped. ${s.queued === 1 ? "What it was doing waits." : `${s.queued} things wait.`}`,
       el("button", { type: "button", id: `restart-${s.agent}`, onclick: () => run({ command: "restart_agent", agent: s.agent, channel: channel.id }) },
         icon("rotate-ccw", 14), "Restart"))));
-  return [...busyRows, ...stoppedRows];
+  // Agents whose work waits on a budget.
+  const heldRows = channel.sessions.filter((s) => s.queued > 0 && agentOf(s.agent)?.held)
+    .map((s) => el("div", { class: "working", id: `held-${s.agent}` }, agentFace(s.agent, 32), el("div", { class: "bubble held" },
+      icon("chart-column", 14),
+      `${agentOf(s.agent).held} ${s.queued === 1 ? "1 thing waits." : `${s.queued} things wait.`}`,
+      isOwner() ? el("button", { type: "button", id: `continue-once-${s.agent}`, onclick: () => run({ command: "continue_once", agent: s.agent }) }, "Continue once") : null)));
+  return [...busyRows, ...heldRows, ...stoppedRows];
 }
 
 // A channel with nothing in it yet: who's here, and a card per agent that starts a message.

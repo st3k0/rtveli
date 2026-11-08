@@ -1,6 +1,6 @@
 //! What turns spent (the `usage` ledger) and what models cost (`prices`).
 
-use rtveli_model::{AgentId, ChannelId, MessageId, ModelPrice, Spend, Timestamp, Tokens};
+use rtveli_model::{AgentId, Budget, ChannelId, Limit, MessageId, ModelPrice, Spend, Timestamp, Tokens};
 use rusqlite::{OptionalExtension, params};
 
 use crate::{Result, Store};
@@ -114,4 +114,67 @@ impl Store {
         self.conn.prepare_cached("DELETE FROM prices WHERE model = ?1")?.execute(params![model])?;
         Ok(())
     }
+
+    /// What `agent` (or, `None`, everyone) spent since `since`.
+    pub fn spent_since(&self, agent: Option<AgentId>, since: Timestamp) -> Result<Spend> {
+        let row = |r: &rusqlite::Row<'_>| {
+            Ok(Spend {
+                tokens: Tokens {
+                    input: count(r.get::<_, Option<i64>>(0)?.unwrap_or(0)),
+                    output: count(r.get::<_, Option<i64>>(1)?.unwrap_or(0)),
+                    cached: count(r.get::<_, Option<i64>>(2)?.unwrap_or(0)),
+                },
+                cost_micros: r.get::<_, Option<i64>>(3)?.map(count),
+            })
+        };
+        let spent = match agent {
+            Some(agent) => self
+                .conn
+                .prepare_cached(
+                    "SELECT SUM(input), SUM(output), SUM(cached), SUM(cost_micros) FROM usage WHERE agent_id = ?1 AND at >= ?2",
+                )?
+                .query_row(params![agent.0, since.0], row)?,
+            None => self
+                .conn
+                .prepare_cached("SELECT SUM(input), SUM(output), SUM(cached), SUM(cost_micros) FROM usage WHERE at >= ?1")?
+                .query_row(params![since.0], row)?,
+        };
+        Ok(spent)
+    }
+
+    /// Every budget: the workspace's, then agents' by id.
+    pub fn budgets(&self) -> Result<Vec<Budget>> {
+        let mut stmt = self.conn.prepare_cached("SELECT agent_id, kind, amount FROM budgets ORDER BY agent_id IS NOT NULL, agent_id")?;
+        let rows = stmt.query_map([], |r| {
+            let amount = count(r.get(2)?);
+            let limit = if r.get::<_, String>(1)? == "dollars" { Limit::Dollars(amount) } else { Limit::Tokens(amount) };
+            Ok(Budget { agent: r.get::<_, Option<i64>>(0)?.map(AgentId), limit })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Set a budget, replacing the one for the same agent (or the workspace's).
+    pub fn set_budget(&self, budget: &Budget) -> Result<()> {
+        let (kind, amount) = match budget.limit {
+            Limit::Tokens(n) => ("tokens", n),
+            Limit::Dollars(n) => ("dollars", n),
+        };
+        self.conn
+            .prepare_cached(
+                "INSERT INTO budgets (scope, agent_id, kind, amount) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(scope) DO UPDATE SET kind = ?3, amount = ?4",
+            )?
+            .execute(params![scope(budget.agent), budget.agent.map(|a| a.0), kind, db(amount)])?;
+        Ok(())
+    }
+
+    pub fn remove_budget(&self, agent: Option<AgentId>) -> Result<()> {
+        self.conn.prepare_cached("DELETE FROM budgets WHERE scope = ?1")?.execute(params![scope(agent)])?;
+        Ok(())
+    }
+}
+
+/// A budget's key: the workspace's, or an agent's.
+fn scope(agent: Option<AgentId>) -> String {
+    agent.map_or_else(|| "workspace".to_string(), |a| format!("agent:{}", a.0))
 }

@@ -140,7 +140,8 @@ impl Core {
             .map(|((provider, model), spend)| ModelShare { price: price_of(&model), provider, model, spend })
             .collect();
         models.sort_by(|a, b| most(&a.spend, &b.spend));
-        Ok(UsageReport { days, agents, channels, models, total, prices })
+        let budgets = self.budget_states()?;
+        Ok(UsageReport { days, agents, channels, models, total, prices, budgets })
     }
 
     /// Price `model`'s tokens from now on (dollars per million); turns already recorded keep

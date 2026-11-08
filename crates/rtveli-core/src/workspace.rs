@@ -188,6 +188,11 @@ pub trait Workspace {
     /// it, and waits.
     fn usage_report(&mut self) -> Result<rtveli_model::UsageReport, CoreError>;
 
+    /// Why the agent's work waits on a budget, while it does.
+    fn budget_hold(&self, _agent: AgentId) -> Option<&str> {
+        None
+    }
+
     /// The people on a server, as of its latest state. This computer has nobody else.
     fn team(&self) -> &[Person] {
         &[]
@@ -316,6 +321,9 @@ impl Workspace for Core {
     }
     fn usage_report(&mut self) -> Result<rtveli_model::UsageReport, CoreError> {
         Core::usage_report(self)
+    }
+    fn budget_hold(&self, agent: AgentId) -> Option<&str> {
+        Core::budget_hold(self, agent)
     }
     fn load_earlier(&mut self, channel: ChannelId) -> Result<usize, CoreError> {
         Core::load_earlier(self, channel)
@@ -476,6 +484,9 @@ pub struct AgentState {
     pub face: rtveli_model::Look,
     /// Its branch, when it works on one of its own.
     pub branch: Option<BranchState>,
+    /// Why its work waits on a budget, while it does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held: Option<String>,
 }
 
 /// An isolated agent's branch, as clients show it.
@@ -644,6 +655,7 @@ impl Core {
                 direct_channel: Workspace::direct_channel(self, agent.id),
                 face: agent.look(),
                 branch: Workspace::branch_of(self, agent.id),
+                held: Core::budget_hold(self, agent.id).map(String::from),
                 agent: agent.clone(),
             })
             .collect();
