@@ -178,7 +178,10 @@ cargo run -p rtveli-server -- invite Nino   # a link for a teammate
 The first start prints the owner's link. Owners invite teammates (from the command line, or in
 Settings → Workspace in either client, which shows the new link once and removes people too), who
 write in channels, answer questions and approvals, and run workflows; making agents, channels and
-workflows stays with owners.
+workflows stays with owners. In the web client an owner makes, edits and deletes agents and channels
+(Edit agent / Edit channel in the details panel): provider and model, from the models the provider
+lists, a fallback, an OpenAI-compatible API with its key's environment variable, MCP servers of its
+own, a branch of its own and whether merging needs a review, and a channel's members and lead.
 Docker, systemd, HTTPS and backups: [docs/self-hosting.md](docs/self-hosting.md).
 
 Teammates open their link in a browser, or in the desktop app: **Connect to a server…** in
