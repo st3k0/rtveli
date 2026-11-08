@@ -77,8 +77,11 @@ starts when the turn ends. Stop clears the channel's turns and queues. Stop all 
 Provider sessions are disposable: a restart, a crash or an edited agent all start a new one. The prompt
 builder (`rtveli_core::prompt`) makes up for it:
 
-- The **first prompt of a session** carries the agent's instructions and, in a group channel, the channel's
-  name, topic, other members and their roles, plus how the team tools work. Then come the last 30 stored
+- The **first prompt of a session** names the folder it works in (for agents with tools: not every
+  program starts from the protocol's working folder) and carries the agent's instructions and, in a
+  group channel, the channel's name, topic, other members and their roles, plus how the team tools
+  work; in a direct channel, a shorter list of them. Both say the tools come from the MCP server named
+  `rtveli`, since some programs rename it (Hermes: `editor_rtveli_…`). Then come the last 30 stored
   messages, then what this turn is for.
 - **Later prompts** carry what others said in the channel since the agent's last turn, then what the turn
   is for: the user's message, or "Ada handed you a task: …".
