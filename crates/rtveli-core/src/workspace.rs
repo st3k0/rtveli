@@ -145,10 +145,15 @@ pub trait Workspace {
     /// asks it, and waits.
     fn changes(&mut self, agent: AgentId) -> Result<Vec<rtveli_model::FileEdit>, CoreError>;
 
-    /// The people on a server, owners first as it lists them. This computer has nobody else.
-    /// On a server this asks it, and waits.
-    fn team(&mut self) -> Result<Vec<Person>, CoreError> {
-        Ok(Vec::new())
+    /// The people on a server, as of its latest state. This computer has nobody else.
+    fn team(&self) -> &[Person] {
+        &[]
+    }
+
+    /// The server's address as this client reaches it (`https://rtveli.example.com`), for the
+    /// addresses it hands out, like a webhook's. `None` on this computer.
+    fn server_url(&self) -> Option<&str> {
+        None
     }
 
     /// Invite someone to a server (owners only): them, and the link that signs them in, which

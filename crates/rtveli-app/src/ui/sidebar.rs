@@ -75,7 +75,7 @@ pub fn view(app: &App, k: &Kit) -> El {
         .fill(k.c.surface_base)
         .child(bar)
         .child(search(app, k))
-        .child(super::scrolling(list))
+        .child(super::scrolling("sidebar-scroll", list))
 }
 
 /// A conversation in the Chats list.

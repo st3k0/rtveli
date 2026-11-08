@@ -29,6 +29,7 @@ tracing-subscriber.workspace = true
 rtveli-agents = { workspace = true, features = ["test-support"] }
 rtveli-server = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
+ureq.workspace = true
 
 [lints]
 workspace = true

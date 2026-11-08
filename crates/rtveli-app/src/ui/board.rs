@@ -82,7 +82,7 @@ pub fn view(app: &App, k: &Kit) -> El {
         .min_h(0.0)
         .child(header)
         .child(separator(k))
-        .child(super::scrolling(body))
+        .child(super::scrolling("board-scroll", body))
 }
 
 fn card(app: &App, task: &Task, k: &Kit) -> El {
@@ -188,22 +188,7 @@ fn task_form(app: &App, k: &Kit) -> El {
         .build(k)
         .key("task-notes");
     let chip = |key: String, label: String, chosen: bool, face: Option<El>, press: Box<dyn Fn(&mut App)>| {
-        let mut chip = row()
-            .key(key)
-            .role("button")
-            .label(label.clone())
-            .gap(6.0)
-            .px(10.0)
-            .py(5.0)
-            .radius(14.0)
-            .center_y()
-            .border(1.0, if chosen { k.c.text_base } else { k.c.border_weak })
-            .on_press(move |s: &mut App| press(s));
-        if let Some(face) = face {
-            chip = chip.child(face);
-        }
-        chip = chip.child(text(label).font(k.ty.small_medium).color(k.c.text_base));
-        if chosen { chip.fill(tone(k, 0.08)) } else { k.interactive(chip) }
+        form::chip(key, label, chosen, face, press, k)
     };
     let mut who = row().gap(6.0).flex_wrap().child(chip(
         "task-nobody".into(),

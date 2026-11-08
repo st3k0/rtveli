@@ -1142,50 +1142,99 @@ fn the_window_connects_to_a_server_and_back() {
 }
 
 /// Settings on a server you own: its people, an invite whose link copies and signs them in,
-/// and removing them (which asks first). Members see the people but can't change them.
+/// and removing them (which asks first). Members see the people but can't change them, and their
+/// list follows the owner's changes.
 #[test]
 fn owners_invite_and_remove_people_from_settings() {
     let server = rtveli_server::test_support::demo_server();
-    let owner = rtveli_remote::Link::parse(&server.link(&server.owner)).unwrap();
-    let remote = rtveli_remote::Remote::connect(owner, Arc::new(|| {})).unwrap();
-    let mut rt = runtime(App::new(remote));
+    let mut rt = runtime(App::new(connect(&server, &server.owner)));
     let clipboard = rune::clipboard::memory();
     rt.use_clipboard(&clipboard);
+    let mut member = runtime(App::new(connect(&server, &server.member)));
+    set(&mut member, |app| app.open_settings_tab(crate::app::SettingsTab::Workspace));
 
     press(&mut rt, "rail-settings");
     press(&mut rt, "settings-tab-workspace");
-    assert_eq!(rt.state.people.people.len(), 2, "{:?}", rt.state.people.error);
+    assert_eq!(rt.state.core.team().len(), 2);
     assert_on_screen(&rt, &["people", "invite-name", "invite"]);
 
     set(&mut rt, |app| app.people.name = TextEdit::new("Tamar"));
     press(&mut rt, "invite");
     assert_eq!(rt.state.people.error, None);
-    let tamar = rt.state.people.people.iter().find(|p| p.name == "Tamar").map(|p| p.id).unwrap();
-    assert_on_screen(&rt, &["invited", "invite-copy", &format!("person-{}", tamar.0)]);
-    press(&mut rt, "invite-copy");
+    let tamar = rt.state.core.team().iter().find(|p| p.name == "Tamar").map(|p| p.id).unwrap();
+    assert_on_screen(&rt, &["invited", "invited-copy", &format!("person-{}", tamar.0)]);
+    press(&mut rt, "invited-copy");
     let link = clipboard.text().map(|t| t.to_string()).unwrap_or_default();
-    let joined = rtveli_remote::Remote::connect(rtveli_remote::Link::parse(&link).unwrap(), Arc::new(|| {}));
-    assert_eq!(rtveli_core::Workspace::place(&joined.unwrap()).me().map(|p| p.name.clone()).as_deref(), Some("Tamar"));
+    let joined = connect_link(&link).unwrap();
+    assert_eq!(rtveli_core::Workspace::place(&joined).me().map(|p| p.name.clone()).as_deref(), Some("Tamar"));
+    pump(&mut member, Duration::from_secs(20), |app| app.core.team().iter().any(|p| p.id == tamar));
+    assert_on_screen(&member, &[&format!("person-{}", tamar.0)]);
 
     let remove = format!("person-remove-{}", tamar.0);
     press(&mut rt, &remove);
-    assert!(rt.state.people.people.iter().any(|p| p.id == tamar), "the first press asks");
+    assert!(rt.state.core.team().iter().any(|p| p.id == tamar), "the first press asks");
     press(&mut rt, &remove);
-    assert!(rt.state.people.people.iter().all(|p| p.id != tamar));
-    assert!(rtveli_remote::Remote::connect(rtveli_remote::Link::parse(&link).unwrap(), Arc::new(|| {})).is_err());
+    assert!(rt.state.core.team().iter().all(|p| p.id != tamar));
+    assert!(connect_link(&link).is_err(), "their link stops working");
+    pump(&mut member, Duration::from_secs(20), |app| app.core.team().iter().all(|p| p.id != tamar));
 
     // The link goes once you leave the part.
     press(&mut rt, "settings-tab-general");
     assert!(rt.state.people.invited.is_none());
 
-    let member = rtveli_remote::Link::parse(&server.link(&server.member)).unwrap();
-    let remote = rtveli_remote::Remote::connect(member, Arc::new(|| {})).unwrap();
-    let mut rt = runtime(App::new(remote));
-    set(&mut rt, |app| app.open_settings_tab(crate::app::SettingsTab::Workspace));
-    assert_on_screen(&rt, &["people"]);
-    assert!(rt.find("invite").is_none() && rt.find("invite-name").is_none(), "members don't invite");
-    let me = rt.state.core.place().me().map(|p| p.id).unwrap();
-    assert!(rt.find(&format!("person-remove-{}", me.0)).is_none());
+    assert!(member.find("invite").is_none() && member.find("invite-name").is_none(), "members don't invite");
+    let me = member.state.core.place().me().map(|p| p.id).unwrap();
+    assert!(member.find(&format!("person-remove-{}", me.0)).is_none());
+}
+
+/// Webhooks from desktop Settings: make one for an agent (its address shows once, and works),
+/// then delete it (which asks first).
+#[test]
+fn owners_make_and_delete_webhooks_from_settings() {
+    let server = rtveli_server::test_support::demo_server();
+    let mut rt = runtime(App::new(connect(&server, &server.owner)));
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    press(&mut rt, "rail-settings");
+    press(&mut rt, "settings-tab-webhooks");
+    assert_on_screen(&rt, &["hooks", "hook-name", "hook-create"]);
+
+    press(&mut rt, "hook-create");
+    assert!(rt.state.hooks.error.is_some(), "a webhook needs a name");
+    let ada = rt.state.core.agents().iter().find(|a| a.name() == "Ada").map(|a| a.id).unwrap();
+    set(&mut rt, |app| app.hooks.name = TextEdit::new("GitHub issues"));
+    press(&mut rt, &format!("hook-assignee-{}", ada.0));
+    press(&mut rt, "hook-start");
+    assert!(rt.state.hooks.start);
+    press(&mut rt, "hook-create");
+    assert_eq!(rt.state.hooks.error, None);
+    let hook = rt.state.core.hooks().iter().find(|h| h.spec.name == "GitHub issues").cloned().unwrap();
+    assert_eq!((hook.spec.assignee, hook.spec.start), (Some(ada), true));
+    press(&mut rt, "hook-made-copy");
+    let address = clipboard.text().map(|t| t.to_string()).unwrap_or_default();
+    assert!(address.starts_with(&format!("{}/api/hooks/", server.url)), "{address}");
+
+    // Posting to it puts a task on the board.
+    let posted = ureq::post(&address).send_json(serde_json::json!({ "title": "Flaky login test" })).unwrap();
+    assert!(posted.status().is_success());
+    pump(&mut rt, Duration::from_secs(20), |app| app.core.tasks().iter().any(|t| t.spec.title == "Flaky login test"));
+
+    let delete = format!("hook-delete-{}", hook.id.0);
+    press(&mut rt, &delete);
+    assert!(!rt.state.core.hooks().is_empty(), "the first press asks");
+    press(&mut rt, &delete);
+    assert!(rt.state.core.hooks().iter().all(|h| h.id != hook.id));
+    let gone = ureq::post(&address).send_json(serde_json::json!({ "title": "x" }));
+    assert!(matches!(gone, Err(ureq::Error::StatusCode(404))), "its address stops working: {gone:?}");
+}
+
+fn connect(server: &rtveli_server::test_support::TestServer, token: &str) -> rtveli_remote::Remote {
+    connect_link(&server.link(token)).unwrap()
+}
+
+fn connect_link(link: &str) -> Result<rtveli_remote::Remote, String> {
+    let link = rtveli_remote::Link::parse(link).map_err(|e| e.to_string())?;
+    rtveli_remote::Remote::connect(link, Arc::new(|| {})).map_err(|e| e.to_string())
 }
 
 /// A git repository with one commit (`app.txt`), in `dir`.
@@ -1320,4 +1369,100 @@ fn settings_scroll_to_their_end_margin_and_all() {
     let bottom = last[1] + last[3];
     assert!(bottom <= height - 20.0, "the last row ends at {bottom}, in a {height} window");
     assert_eq!(rt.scroll_at_bottom("settings-page-providers-form"), Some(true));
+}
+
+/// With a real mouse: the strip stays while the pointer travels from the reply up to it, a
+/// click on Copy works, and the strip goes once the pointer leaves the reply.
+#[test]
+fn the_action_strip_follows_a_real_mouse() {
+    let mut rt = preview(scenes::chat);
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    let turn = call(&rt, "t1");
+    let (x, y) = rt.find(&format!("said-{}", turn.0)).unwrap();
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    let copy = format!("copy-{}", turn.0);
+    let (cx, cy) = rt.find(&copy).unwrap_or_else(|| panic!("no strip under the pointer"));
+    // The way there, a step at a time, as a hand moves.
+    for i in 1..=12 {
+        let t = i as f32 / 12.0;
+        rt.pointer_move(x + (cx - x) * t, y + (cy - y) * t);
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find(&copy).is_some(), "the strip went on the way to it, at step {i}");
+    }
+    rt.pointer_down(cx, cy);
+    rt.pointer_up(cx, cy);
+    rt.frame(1.0 / 60.0);
+    let copied = clipboard.text().map(|t| t.to_string()).unwrap_or_default();
+    assert!(copied.starts_with("Fixed."), "a click copies: {copied:?}");
+
+    let (composer_x, composer_y) = rt.find("composer").unwrap();
+    rt.pointer_move(composer_x, composer_y);
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find(&copy).is_none(), "the strip goes with the pointer");
+}
+
+/// Every scrolling part, in every scene and every part of Settings, in a short window: wheeled to
+/// its end, nothing inside it is still cut off at its bottom edge. Padding on a scroller itself,
+/// or a list stretched to the scroller's height, fails this.
+#[test]
+fn every_scroller_reaches_its_end() {
+    /// The least room left under the last thing, scrolled to the end.
+    const MARGIN: f32 = 6.0;
+    // An open popover holds the wheel, as it should: the model picker's, and the palette's.
+    type Case = (String, Box<dyn Fn(&mut App)>);
+    let mut cases: Vec<Case> = scenes::SCENES
+        .iter()
+        .filter(|(name, _)| !matches!(*name, "model-picker" | "palette"))
+        .map(|&(name, scene)| (name.to_string(), Box::new(scene) as Box<dyn Fn(&mut App)>))
+        .collect();
+    for tab in crate::app::SettingsTab::ALL {
+        cases.push((
+            format!("settings-{}", tab.id()),
+            Box::new(move |app: &mut App| {
+                scenes::team(app);
+                app.open_settings_tab(tab);
+            }),
+        ));
+    }
+    for (name, scene) in cases {
+        let mut app = App::new(Core::in_memory(Arc::new(|| {})).unwrap());
+        scene(&mut app);
+        let mut rt = Runtime::new(app, ui::view, (1240.0, 360.0), Env::new(true, 2.0));
+        rt.poll = Some(poll);
+        rt.frame(0.0);
+        let scrollers: Vec<String> = rt
+            .elements()
+            .into_iter()
+            .filter_map(|e| e.key.filter(|k| k == "conversation" || k == "details-body" || k.ends_with("-scroll")))
+            .collect();
+        for key in scrollers {
+            let Some((x, y)) = rt.find(&key) else { continue };
+            for _ in 0..30 {
+                rt.wheel(x, y, -400.0);
+                rt.frame(1.0 / 60.0);
+            }
+            for _ in 0..10 {
+                rt.frame(1.0 / 60.0);
+            }
+            let elements = rt.elements();
+            let Some(scroller) = elements.iter().find(|e| e.key.as_deref() == Some(key.as_str())) else { continue };
+            let bottom = scroller.visible[1] + scroller.visible[3];
+            let inside = format!("{}/", scroller.path);
+            // What the content wrapper holds: two levels in, past the padding.
+            let content = |e: &&rune::ElementInfo| {
+                e.path.strip_prefix(&inside).is_some_and(|rest| rest.contains('/')) && !e.exiting
+            };
+            let short: Vec<String> = elements
+                .iter()
+                .filter(content)
+                .filter(|e| e.rect[3] > 0.0 && e.rect[1] + e.rect[3] > bottom - MARGIN)
+                .map(|e| format!("{} ({:?})", e.key.clone().unwrap_or_else(|| e.path.clone()), e.rect))
+                .collect();
+            assert!(short.is_empty(), "{name}: {key} ends flush or cut off at its bottom, at {bottom}: {short:?}");
+        }
+    }
 }

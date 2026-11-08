@@ -20,7 +20,7 @@ pub fn view(app: &App, k: &Kit) -> El {
         SettingsTab::General => general::view(app, k),
         SettingsTab::Workspace => match app.core.place() {
             Place::Here => vec![workspace(app, k)],
-            Place::Server { .. } => vec![workspace(app, k), people::view(app, k)],
+            Place::Server { .. } => vec![workspace(app, k), people::people(app, k)],
         },
         SettingsTab::Providers => vec![providers(app, k)],
         SettingsTab::Skills => vec![section("Skills", card(k).child(super::skills::view(app, k)), k)],
@@ -28,7 +28,7 @@ pub fn view(app: &App, k: &Kit) -> El {
             vec![section("What every agent knows", card(k).child(super::memory::view(app, None, k)), k)]
         }
         SettingsTab::Permissions => vec![permission_rules(app, k)],
-        SettingsTab::Webhooks => vec![webhooks(app, k)],
+        SettingsTab::Webhooks => vec![people::webhooks(app, k)],
         SettingsTab::About => vec![about(app, k)],
     };
     form::page(&format!("settings-page-{}", tab.id()), tab.label(), fields, k)
@@ -103,7 +103,7 @@ pub fn nav(app: &App, k: &Kit) -> El {
                 .child(text("Settings").font(k.ty.ui_medium).color(k.c.text_base).grow(1.0))
                 .child(super::panes::left_toggle(app, k)),
         )
-        .child(super::scrolling(list))
+        .child(super::scrolling("settings-nav-scroll", list))
 }
 
 pub(super) fn section(title: &str, body: El, k: &Kit) -> El {
@@ -269,31 +269,6 @@ fn permission_rules(app: &App, k: &Kit) -> El {
         }
     }
     section("Permission rules", body, k)
-}
-
-/// A server's webhooks, which put tasks on its board. They're made in the web client, which shows
-/// a new one's secret address.
-fn webhooks(app: &App, k: &Kit) -> El {
-    let mut body = card(k).child(
-        text("Addresses that put tasks on the board when GitHub or a script posts to them. Make one in the web client, which shows its address once.")
-            .font(k.ty.small)
-            .color(k.c.text_muted)
-            .wrap()
-            .w_full(),
-    );
-    for hook in app.core.hooks() {
-        let who = hook.spec.assignee.and_then(|a| app.core.agent(a)).map_or("nobody yet", |a| a.name());
-        body = body.child(
-            row()
-                .key(format!("hook-{}", hook.id.0))
-                .w_full()
-                .gap(10.0)
-                .center_y()
-                .child(text(hook.spec.name.clone()).font(k.ty.ui_medium).color(k.c.text_base))
-                .child(text(format!("for {who}")).font(k.ty.small).color(k.c.text_muted).grow(1.0)),
-        );
-    }
-    section("Webhooks", body, k)
 }
 
 /// Rtveli's version, and where it keeps this computer's workspace.
