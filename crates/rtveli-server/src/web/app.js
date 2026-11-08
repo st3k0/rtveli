@@ -1098,7 +1098,7 @@ function part(title, ...body) {
   return el("section", { class: "part" }, head, open ? body : null);
 }
 const fact = (name, text) => el("div", { class: "fact" }, icon(name, 15), el("span", {}, text));
-const linkRow = (face, name, onclick, extra) => el("button", { class: "link-row", onclick }, face, el("span", { class: "grow" }, name), extra);
+const linkRow = (face, name, onclick, ...extra) => el("button", { class: "link-row", onclick }, face, el("span", { class: "grow" }, name), ...extra);
 
 function details(data, channel) {
   const tasks = (match) => (data.tasks || []).filter((t) => t.status !== "done" && match(t));
@@ -1130,7 +1130,8 @@ function details(data, channel) {
     el("p", { class: "note" }, channel.topic || "No topic"))];
   out.push(part("Members", ...(channel.members.length ? channel.members.map((id) => {
     const status = channel.sessions.find((s) => s.agent === id)?.status;
-    return linkRow(agentFace(id, 24, status), agentName(id), () => openChannel(agentOf(id)?.direct_channel), el("span", { class: "note" }, (status || "").toLowerCase()));
+    const lead = channel.lead === id ? el("span", { class: "lead-badge", id: `lead-badge-${id}`, title: "Messages that mention nobody go to it." }, "Lead") : null;
+    return linkRow(agentFace(id, 24, status), agentName(id), () => openChannel(agentOf(id)?.direct_channel), lead, el("span", { class: "note" }, (status || "").toLowerCase()));
   }) : [el("p", { class: "note" }, "No agents here yet.")])));
   const here = tasks((t) => t.channel === channel.id);
   if (here.length) out.push(part("Tasks", ...taskList(here)));
@@ -1178,6 +1179,7 @@ function renderChannel(data, view) {
   $("text").placeholder = direct ? `Message ${channel.name}` : `Message #${channel.name}`;
   $("route").textContent = direct ? `Goes to ${channel.name}.`
     : channel.members.length === 0 ? "Nobody's here to answer yet."
+    : channel.lead != null ? `Goes to ${agentName(channel.lead)}, who leads. Type @ to reach someone else.`
     : channel.members.length === 1 ? `Goes to ${agentName(channel.members[0])}. Type @ to reach someone else.`
     : "Type @ to ask an agent (@all for everyone) or to name a file.";
 
@@ -1190,7 +1192,8 @@ function renderChannel(data, view) {
   drawJump(view.messages.length, atBottom);
   const list = blocks(view.messages);
   const said = saidOf(list, channel);
-  const nodes = list.map((b, i) => actionable(block(b, channel), said[i]));
+  // Each block, then the plan an agent made answering it, if any.
+  const nodes = list.flatMap((b, i) => [actionable(block(b, channel), said[i]), plan(blockIds(b))].filter(Boolean));
   if (view.earlier) {
     nodes.unshift(el("button", { type: "button", id: "earlier", class: "earlier", onclick: () => loadEarlier() }, icon("arrow-up", 14), "Earlier messages"));
   }
@@ -1232,6 +1235,30 @@ function renderChannel(data, view) {
 // steps), and events.
 const EVENTS = ["handoff", "workflow_step", "approval"];
 const TURN_GAP = 10 * 60 * 1000;
+
+// The messages a block shows.
+function blockIds(b) {
+  if (b.type === "day") return [];
+  if (b.m) return [b.m.id];
+  return (b.items || []).flatMap((item) => (item.steps ? item.steps.map((m) => m.id) : [item.m.id]));
+}
+
+// A message's plan: the tasks an agent's turn put up answering it, with where each stands now.
+const PLAN_MARKS = { done: ["check", "yes", "Done"], review: ["circle-alert", "warn", "In review"], doing: ["rotate-ccw", "info", "Doing"], todo: ["square", "", "To do"] };
+function plan(ids) {
+  const tasks = (state.data.tasks || []).filter((t) => t.asked_in != null && ids.includes(t.asked_in));
+  if (!tasks.length) return null;
+  const done = tasks.filter((t) => t.status === "done").length;
+  return el("div", { class: "card plan", id: `plan-${tasks[0].asked_in}` },
+    el("div", { class: "plan-head" }, icon("list-todo", 14), el("span", { class: "label" }, "Plan"), el("span", { class: "note" }, `${done} of ${tasks.length} done`)),
+    tasks.map((t) => {
+      const [mark, tone, label] = PLAN_MARKS[t.status] || PLAN_MARKS.todo;
+      return el("button", { type: "button", class: `plan-task ${t.status}`, id: `plan-task-${t.id}`, onclick: () => taskDialog(t) },
+        el("span", { class: `mark ${tone}` }, icon(mark, 14)), el("span", { class: "grow" }, `#${t.id} ${t.title}`),
+        t.assignee != null ? agentFace(t.assignee, 16) : null, t.assignee != null ? el("span", { class: "note" }, agentName(t.assignee)) : null,
+        el("span", { class: `status ${tone}` }, label));
+    }));
+}
 
 function blocks(messages) {
   const out = [];
@@ -1534,6 +1561,7 @@ function working(channel) {
 function welcome(channel, agent) {
   const members = channel.members.map(agentOf).filter(Boolean);
   const hint = channel.kind === "direct" ? `Ask ${channel.name} something.`
+    : channel.lead != null ? `Write here and ${agentName(channel.lead)} takes it: it leads, and splits bigger work into tasks for the others. Or mention someone: ${members.map((a) => `@${a.name}`).join(", ")}.`
     : members.length ? `Mention an agent to ask them: ${members.map((a) => `@${a.name}`).join(", ")}. They can hand work to each other here.`
     : "No agents here yet.";
   return el("div", { class: "welcome" },
@@ -2168,9 +2196,11 @@ $("new-channel").addEventListener("click", () => {
   const topic = el("input", { id: "channel-topic", placeholder: "Ship v2 by Friday" });
   const checks = el("div", { class: "checks" }, state.data.agents.map((a) =>
     el("label", {}, el("input", { type: "checkbox", value: a.id }), a.name)));
-  dialog("New channel", [...field("Name", name), ...field("Topic", topic), el("label", {}, "Agents"), checks], "Create", async () => {
+  const lead = el("select", { id: "channel-lead" }, el("option", { value: "" }, "Nobody"), state.data.agents.map((a) => el("option", { value: a.id }, a.name)));
+  dialog("New channel", [...field("Name", name), ...field("Topic", topic), el("label", {}, "Agents"), checks,
+    ...field("Lead", lead, "Messages that mention nobody go to the lead, who splits bigger work into tasks for the others. It must be one of the agents above.")], "Create", async () => {
     const members = [...checks.querySelectorAll("input:checked")].map((c) => Number(c.value));
-    const spec = { name: name.value, topic: topic.value, members };
+    const spec = { name: name.value, topic: topic.value, members, lead: lead.value ? Number(lead.value) : null };
     const answer = await api("/api/command", { method: "POST", body: JSON.stringify({ command: "create_channel", spec }) });
     if (answer.outcome?.ChannelCreated) state.channel = answer.outcome.ChannelCreated;
     refresh();

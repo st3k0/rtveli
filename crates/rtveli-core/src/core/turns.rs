@@ -264,7 +264,13 @@ impl Core {
         }
         let mentioned = mentions(text);
         if mentioned.is_empty() {
-            return (if members.len() == 1 { members.clone() } else { Vec::new() }, Vec::new());
+            // Mentioning nobody: the lead's, if the channel has one; the only member's, if there's one.
+            let to = match channel.spec.lead.filter(|l| members.contains(l)) {
+                Some(lead) => vec![lead],
+                None if members.len() == 1 => members.clone(),
+                None => Vec::new(),
+            };
+            return (to, Vec::new());
         }
         let by_name = |name: &str| self.agents.iter().find(|a| a.name().to_lowercase() == name.to_lowercase());
         let mut targets = Vec::new();

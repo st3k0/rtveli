@@ -287,6 +287,11 @@ const MIGRATIONS: &[&str] = &[
     r#"
     ALTER TABLE agents ADD COLUMN mcp_servers TEXT;
     "#,
+    // 19: a group channel's lead, and the message whose turn put a task up (its plan).
+    r#"
+    ALTER TABLE channels ADD COLUMN lead_id INTEGER REFERENCES agents(id) ON DELETE SET NULL;
+    ALTER TABLE tasks ADD COLUMN asked_in INTEGER;
+    "#,
 ];
 
 /// The schema version this build writes.

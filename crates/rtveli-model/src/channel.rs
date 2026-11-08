@@ -54,6 +54,10 @@ pub struct ChannelSpec {
     pub topic: String,
     /// The agents in the channel, in the order they were added.
     pub members: Vec<AgentId>,
+    /// The member a message mentioning nobody goes to, who splits the work up: a group
+    /// channel's, and one of its members.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lead: Option<AgentId>,
 }
 
 impl ChannelSpec {
@@ -68,6 +72,9 @@ impl ChannelSpec {
         if !name.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_') {
             return Err(ChannelError::NameInvalid);
         }
+        if self.lead.is_some_and(|lead| !self.members.contains(&lead)) {
+            return Err(ChannelError::LeadNotMember);
+        }
         Ok(())
     }
 }
@@ -76,6 +83,8 @@ impl ChannelSpec {
 pub enum ChannelError {
     #[error("Give the channel a name.")]
     NameEmpty,
+    #[error("The lead must be one of the channel's agents.")]
+    LeadNotMember,
     #[error("Keep the name to {MAX_CHANNEL_NAME_LEN} characters or fewer.")]
     NameTooLong,
     #[error("Use only letters, digits, - or _ in the name, like launch-week.")]

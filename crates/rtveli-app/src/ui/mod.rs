@@ -19,6 +19,7 @@ pub mod message;
 mod model_picker;
 mod palette;
 mod panes;
+mod plan;
 mod rail;
 mod rules;
 mod settings;

@@ -148,12 +148,26 @@ impl Prompt<'_> {
         if self.team_tools {
             prompt.push_str(
                 "You have Rtveli tools for teamwork: handoff gives a task to another agent here, post_message \
-                 posts an update, read_channel reads the latest messages, list_members shows who is here and \
-                 remember keeps a fact for your next sessions. \
+                 posts an update, read_channel and search_messages read what was said, list_members shows who is \
+                 here, create_task and the other task tools work the board, ask_person asks the people here \
+                 something only they can decide, and remember keeps a fact for your next sessions. \
                  Hand off work that fits another agent's role better than yours, with a task that stands on its \
                  own. Don't hand work back and forth. Your reply at the end of each turn is posted in the channel.\n",
             );
+            if self.leads() {
+                prompt.push_str(
+                    "You lead this channel: messages that mention nobody come to you. Do small things yourself. \
+                     For work with several parts, split it with create_task, one task per part with an assignee \
+                     from list_members (yourself included), then hand each to its agent with handoff, saying the \
+                     task's number. Say the plan in your reply; people see the tasks as they move.\n",
+                );
+            }
         }
+    }
+
+    /// Whether the agent leads the channel.
+    fn leads(&self) -> bool {
+        self.channel.kind == ChannelKind::Group && self.channel.spec.lead == Some(self.agent.id)
     }
 
     fn trigger_text(&self) -> String {
@@ -167,7 +181,15 @@ impl Prompt<'_> {
                 }
             }
             Trigger::Message { text, from } => {
-                format!("{} wrote, mentioning you:\n{text}", from.unwrap_or("The user"))
+                let mentioned = rtveli_model::mentions(text).iter().any(|m| m.eq_ignore_ascii_case(self.agent.name()));
+                if self.leads() && !mentioned {
+                    format!(
+                        "{} wrote to the channel, mentioning nobody, so it's yours to lead:\n{text}",
+                        from.unwrap_or("The user")
+                    )
+                } else {
+                    format!("{} wrote, mentioning you:\n{text}", from.unwrap_or("The user"))
+                }
             }
             Trigger::Handoff { from, task } => {
                 format!(
@@ -256,7 +278,7 @@ mod tests {
         Channel {
             id: ChannelId(1),
             kind,
-            spec: ChannelSpec { name: name.into(), topic: topic.into(), members: vec![] },
+            spec: ChannelSpec { name: name.into(), topic: topic.into(), members: vec![], lead: None },
         }
     }
 

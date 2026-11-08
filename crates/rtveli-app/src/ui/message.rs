@@ -106,6 +106,21 @@ pub fn blocks(history: &[Message], me: Option<PersonId>, now: Timestamp) -> Vec<
     out
 }
 
+/// The messages a block shows.
+pub fn ids(block: &Block<'_>) -> Vec<MessageId> {
+    match block {
+        Block::Day(_) => Vec::new(),
+        Block::Mine(message) | Block::Event(message) => vec![message.id],
+        Block::Turn { items, .. } => items
+            .iter()
+            .flat_map(|item| match item {
+                Item::Entry(message) => vec![message.id],
+                Item::Steps(steps) => steps.iter().map(|m| m.id).collect(),
+            })
+            .collect(),
+    }
+}
+
 /// The key of the first thing the conversation draws that stays put when older messages come
 /// in front of it: a message's own element, not a day line (which moves up with the older
 /// messages) and not a steps group (which they can join).

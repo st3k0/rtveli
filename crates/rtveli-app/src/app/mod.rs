@@ -619,9 +619,18 @@ impl App {
         match members.iter().position(|&m| m == agent) {
             Some(i) => {
                 members.remove(i);
+                // Someone who leaves doesn't lead.
+                if self.channel_editor.lead == Some(agent) {
+                    self.channel_editor.lead = None;
+                }
             }
             None => members.push(agent),
         }
+    }
+
+    /// Who leads the channel being edited: a member, or nobody.
+    pub fn choose_lead(&mut self, lead: Option<AgentId>) {
+        self.channel_editor.lead = lead.filter(|l| self.channel_editor.members.contains(l));
     }
 
     pub fn save_channel(&mut self) {
@@ -724,6 +733,8 @@ pub struct ChannelEditor {
     pub name: TextEdit,
     pub topic: TextEdit,
     pub members: Vec<AgentId>,
+    /// The member a message mentioning nobody goes to.
+    pub lead: Option<AgentId>,
     pub confirm_delete: bool,
     pub error: Option<String>,
 }
@@ -739,12 +750,18 @@ impl ChannelEditor {
             name: focused(channel.name()),
             topic: TextEdit::new(&channel.spec.topic),
             members: channel.spec.members.clone(),
+            lead: channel.spec.lead,
             ..ChannelEditor::default()
         }
     }
 
     pub fn spec(&self) -> ChannelSpec {
-        ChannelSpec { name: self.name.text.clone(), topic: self.topic.text.clone(), members: self.members.clone() }
+        ChannelSpec {
+            name: self.name.text.clone(),
+            topic: self.topic.text.clone(),
+            members: self.members.clone(),
+            lead: self.lead.filter(|lead| self.members.contains(lead)),
+        }
     }
 }
 

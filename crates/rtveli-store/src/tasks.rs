@@ -5,7 +5,8 @@ use rusqlite::{Row, params};
 
 use crate::{Result, Store};
 
-const COLUMNS: &str = "id, title, notes, assignee_id, channel_id, source, status, message_id, created_at, updated_at";
+const COLUMNS: &str =
+    "id, title, notes, assignee_id, channel_id, source, status, message_id, created_at, updated_at, asked_in";
 
 impl Store {
     /// Every task, oldest first.
@@ -31,7 +32,15 @@ impl Store {
                 now.0
             ])?;
         let id = TaskId(self.conn.last_insert_rowid());
-        Ok(Task { id, spec: spec.clone(), status: TaskStatus::Todo, message: None, created_at: now, updated_at: now })
+        Ok(Task {
+            id,
+            spec: spec.clone(),
+            status: TaskStatus::Todo,
+            message: None,
+            asked_in: None,
+            created_at: now,
+            updated_at: now,
+        })
     }
 
     /// Keep the task as it is now.
@@ -39,7 +48,7 @@ impl Store {
         self.conn
             .prepare_cached(
                 "UPDATE tasks SET title = ?2, notes = ?3, assignee_id = ?4, channel_id = ?5, source = ?6, status = ?7,
-                 message_id = ?8, updated_at = ?9 WHERE id = ?1",
+                 message_id = ?8, updated_at = ?9, asked_in = ?10 WHERE id = ?1",
             )?
             .execute(params![
                 task.id.0,
@@ -50,7 +59,8 @@ impl Store {
                 task.spec.source,
                 task.status.as_str(),
                 task.message.map(|m| m.0),
-                task.updated_at.0
+                task.updated_at.0,
+                task.asked_in.map(|m| m.0)
             ])?;
         Ok(())
     }
@@ -75,5 +85,6 @@ fn read(row: &Row<'_>) -> rusqlite::Result<Task> {
         message: row.get::<_, Option<i64>>(7)?.map(MessageId),
         created_at: Timestamp(row.get(8)?),
         updated_at: Timestamp(row.get(9)?),
+        asked_in: row.get::<_, Option<i64>>(10)?.map(MessageId),
     })
 }

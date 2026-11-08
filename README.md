@@ -90,6 +90,9 @@ cargo run -p rtveli-app
 - **Permission rules.** Press **Always allow for Ada** when Ada asks, and Rtveli says yes to that for
   her from then on. Settings lists the rules, removes them, and adds rules for every agent with `*`
   for anything (``Run `cargo test*``), allowing or refusing.
+- **A channel lead.** Name one of a channel's agents its lead, and messages that mention nobody go
+  to it: it does small things itself and splits bigger ones into tasks for the others, and the plan
+  shows under your message, each task's status moving as the work does.
 - **A task board.** Put tasks up (a title, notes, who does it, where), start one and it's posted
   for its agent; when the agent's turn ends it moves to In review, and you mark it Done. Agents put
   tasks up too (`create_task`, to split work), list and move them. A section on the rail, with the

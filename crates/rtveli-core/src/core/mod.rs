@@ -552,6 +552,7 @@ impl Core {
             name: spec.name.trim().trim_start_matches('#').to_string(),
             topic: spec.topic.trim().to_string(),
             members,
+            lead: spec.lead,
         };
         spec.validate()?;
         Ok(spec)
