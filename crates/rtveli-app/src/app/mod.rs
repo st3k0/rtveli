@@ -381,6 +381,8 @@ impl App {
             self.watch();
             self.mark_read();
         }
+        // Cheap when nothing moved: it compares the latest run with the list's first.
+        changed |= self.follow_workflow_runs();
         changed
     }
 

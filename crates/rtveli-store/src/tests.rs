@@ -370,7 +370,9 @@ fn runs_are_saved_and_active_ones_found_again() {
     store.update_run(&second).unwrap();
 
     assert_eq!(store.active_runs().unwrap(), std::slice::from_ref(&second));
-    assert_eq!(store.latest_run(workflow).unwrap(), Some(second));
+    assert_eq!(store.latest_run(workflow).unwrap(), Some(second.clone()));
+    assert_eq!(store.runs(workflow, 10).unwrap(), vec![second.clone(), first], "newest first");
+    assert_eq!(store.runs(workflow, 1).unwrap(), vec![second], "no more than asked");
 
     // Deleting the channel takes its workflows and their runs with it.
     store.delete_channel(launch).unwrap();

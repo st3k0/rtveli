@@ -513,3 +513,30 @@ fn owners_edit_and_delete_agents_and_channels_as_the_web_sends_them() {
     assert!(state["channels"].as_array().unwrap().iter().all(|c| c["name"] != "launch"));
     assert!(state["agents"].as_array().unwrap().iter().all(|a| a["name"] != "Linus"));
 }
+
+/// Anyone signed in reads a workflow's runs, newest first.
+#[test]
+fn a_workflows_runs_are_listed_for_anyone() {
+    let server = server();
+    let (_, state) = server.get(&server.owner, "/api/state");
+    let report = ids(&state, "workflows", "Weekly report");
+    let (status, runs) = server.get(&server.nino, &format!("/api/workflows/{report}/runs"));
+    assert_eq!((status, runs.as_array().map(Vec::len)), (200, Some(0)), "not run yet");
+
+    assert_eq!(server.command(&server.nino, json!({ "command": "run_workflow", "workflow": report })).0, 200);
+    let docs = ids(&state, "channels", "docs");
+    server.wait(docs, |state, _| {
+        state["workflows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w["id"] == report && w["run"]["status"] == "awaiting_approval")
+    });
+    let (_, runs) = server.get(&server.nino, &format!("/api/workflows/{report}/runs"));
+    assert_eq!(runs.as_array().unwrap().len(), 1);
+    assert_eq!(runs[0]["trigger"], "manual");
+    assert_eq!(runs[0]["status"], "awaiting_approval");
+    assert_eq!(runs[0]["step"], 1);
+
+    assert_eq!(server.get(&server.nino, "/api/workflows/999/runs").0, 404);
+}

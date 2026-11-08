@@ -48,6 +48,7 @@ pub fn router(engine: Engine) -> Router {
         .route("/api/agents/{id}/changes", get(changes))
         .route("/api/search", get(search))
         .route("/api/usage", get(usage))
+        .route("/api/workflows/{id}/runs", get(workflow_runs))
         .route("/api/hooks/{token}", post(hook))
         .route("/api/channels/{id}/files", get(files))
         .route(
@@ -206,6 +207,21 @@ async fn earlier(
 async fn usage(State(engine): State<Engine>, Me(_): Me) -> Result<Json<rtveli_core::model::UsageReport>, ApiError> {
     let report = engine.read(|core| core.usage_report()).await.map_err(|_| gone())?;
     report.map(Json).map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+}
+
+/// A workflow's latest runs, newest first, for anyone signed in.
+async fn workflow_runs(
+    State(engine): State<Engine>,
+    Me(_): Me,
+    Path(id): Path<i64>,
+) -> Result<Json<Vec<rtveli_core::model::Run>>, ApiError> {
+    let id = rtveli_core::model::WorkflowId(id);
+    let runs = engine
+        .read(move |core| core.workflow(id).is_some().then(|| core.workflow_runs(id)))
+        .await
+        .map_err(|_| gone())?
+        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "There's no such workflow.".into()))?;
+    runs.map(Json).map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }
 
 /// What an isolated agent's branch changed, file by file. Anyone may look; only owners merge.

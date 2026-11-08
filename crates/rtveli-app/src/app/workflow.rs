@@ -1,7 +1,7 @@
 //! The workflow form's state and the actions on workflows and their runs.
 
 use rtveli_core::model::{
-    AgentId, ChannelId, ChannelKind, Schedule, Step, Weekday, Workflow, WorkflowId, WorkflowSpec,
+    AgentId, ChannelId, ChannelKind, Run, Schedule, Step, Weekday, Workflow, WorkflowId, WorkflowSpec,
 };
 use rtveli_core::{Command, Outcome};
 use rune::TextEdit;
@@ -23,6 +23,9 @@ pub struct WorkflowEditor {
     pub paused: bool,
     pub confirm_delete: bool,
     pub error: Option<String>,
+    /// Its latest runs, newest first, as last read; why they couldn't be read.
+    pub runs: Vec<Run>,
+    pub runs_error: Option<String>,
 }
 
 /// One step's fields.
@@ -141,7 +144,36 @@ impl App {
             self.workflow_editor = WorkflowEditor::for_workflow(workflow);
             self.pane = Pane::WorkflowEditor;
             self.error = None;
+            self.load_workflow_runs();
         }
+    }
+
+    /// Read the open workflow's runs again.
+    pub fn load_workflow_runs(&mut self) {
+        let Some(id) = self.workflow_editor.workflow else { return };
+        match self.core.workflow_runs(id) {
+            Ok(runs) => {
+                self.workflow_editor.runs = runs;
+                self.workflow_editor.runs_error = None;
+            }
+            Err(e) => self.workflow_editor.runs_error = Some(e.to_string()),
+        }
+    }
+
+    /// When the open workflow's latest run moved on (it started, went to another step, ended),
+    /// its list of runs is read again.
+    pub(super) fn follow_workflow_runs(&mut self) -> bool {
+        if self.pane != Pane::WorkflowEditor || self.workflow_editor.runs_error.is_some() {
+            return false;
+        }
+        let Some(id) = self.workflow_editor.workflow else { return false };
+        let latest = self.core.last_run(id).map(|r| (r.id, r.status, r.step));
+        let listed = self.workflow_editor.runs.first().map(|r| (r.id, r.status, r.step));
+        if latest == listed {
+            return false;
+        }
+        self.load_workflow_runs();
+        true
     }
 
     pub fn set_workflow_channel(&mut self, channel: ChannelId) {

@@ -127,6 +127,23 @@ fn approving_from_the_channel_moves_the_run_on() {
     assert!(rt.find("approve-1").is_none(), "the buttons go once answered");
 }
 
+/// A workflow's page lists its runs, and follows the latest as it moves on.
+#[test]
+fn a_workflows_past_runs_show_and_follow_the_latest() {
+    use rtveli_core::model::{RunId, RunStatus, WorkflowId};
+    let mut rt = preview(scenes::approval);
+    set(&mut rt, |app| app.edit_workflow(WorkflowId(1)));
+    assert_on_screen(&rt, &["workflow-runs", "workflow-run-1"]);
+    assert_eq!(rt.state.workflow_editor.runs[0].status, RunStatus::AwaitingApproval);
+
+    set(&mut rt, |app| {
+        let _ = app.core.execute(Command::AnswerApproval { run: RunId(1), approve: false });
+        app.poll();
+    });
+    assert_eq!(rt.state.workflow_editor.runs[0].status, RunStatus::Rejected, "the list followed");
+    assert_on_screen(&rt, &["workflow-run-1"]);
+}
+
 #[test]
 fn the_workflow_form_checks_the_time_and_saves_a_schedule() {
     use rtveli_core::model::Weekday;

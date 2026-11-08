@@ -364,6 +364,13 @@ impl Workspace for Remote {
         self.http.get("/api/usage").map_err(|e| CoreError::Remote(e.to_string()))
     }
 
+    fn workflow_runs(
+        &mut self,
+        workflow: rtveli_core::model::WorkflowId,
+    ) -> Result<Vec<rtveli_core::model::Run>, CoreError> {
+        self.http.get(&format!("/api/workflows/{}/runs", workflow.0)).map_err(|e| CoreError::Remote(e.to_string()))
+    }
+
     fn budget_hold(&self, agent: AgentId) -> Option<&str> {
         self.state.snapshot.agents.iter().find(|a| a.agent.id == agent)?.held.as_deref()
     }
