@@ -35,6 +35,7 @@ pub fn router(engine: Engine) -> Router {
     Router::new()
         .route("/", get(|| async { file("text/html; charset=utf-8", include_str!("web/index.html")) }))
         .route("/app.js", get(|| async { file("text/javascript; charset=utf-8", include_str!("web/app.js")) }))
+        .route("/icons.js", get(|| async { file("text/javascript; charset=utf-8", include_str!("web/icons.js")) }))
         .route("/style.css", get(|| async { file("text/css; charset=utf-8", include_str!("web/style.css")) }))
         .route("/api/state", get(state))
         .route("/api/channels/{id}", get(channel))

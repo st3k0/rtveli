@@ -1,19 +1,18 @@
-//! The rail down the window's left edge: the workspace, the sections the list beside it shows
-//! (chats, agents, workflows), the providers the agents run on with how each is doing, and
-//! settings. On macOS the window buttons sit over its top.
+//! The rail down the window's left edge: the sections the list beside it shows (chats, tasks,
+//! workflows), the providers the agents run on with how much of each plan is used, and settings.
+//! On macOS the window buttons sit over its top.
 
+use rtveli_core::Status;
 use rtveli_core::model::{ProviderKind, RunStatus};
-use rtveli_core::{Place, Status};
-use rune::{Color, El, Icon, col, el, icon, row, spacer, text};
+use rune::{Color, El, Icon, col, el, icon, row, spacer};
 use rune_kit::Kit;
 
-use super::{header_bar, icons, logos, sidebar, tone};
+use super::{header_bar, icons, logos, tone};
 use crate::app::{App, Pane, Section, short_label};
 
 pub const WIDTH: f32 = 72.0;
 
 pub fn view(app: &App, k: &Kit) -> El {
-    let place = app.core.place();
     let mut rail = col()
         .key("rail")
         .w(WIDTH)
@@ -23,14 +22,11 @@ pub fn view(app: &App, k: &Kit) -> El {
         .items_center()
         .fill(k.c.bg_deep)
         // The window buttons' strip, which also drags the window.
-        .child(header_bar("rail-header").w(WIDTH).px(0.0))
-        .child(workspace(&place, k))
-        .child(el().w(28.0).h(1.0).my(6.0).fill(k.c.border_weak));
+        .child(header_bar("rail-header").w(WIDTH).px(0.0));
     for (section, glyph, label) in [
-        (Section::Chats, &icons::CHATS, "Chats"),
-        (Section::Agents, &icons::AGENTS, "Agents"),
-        (Section::Workflows, &icons::WORKFLOWS, "Workflows"),
-        (Section::Tasks, &icons::TASKS, "Tasks"),
+        (Section::Chats, &icons::MESSAGE_SQUARE, "Chats"),
+        (Section::Tasks, &icons::SQUARE_KANBAN, "Tasks"),
+        (Section::Workflows, &icons::WORKFLOW, "Workflows"),
     ] {
         rail = rail.child(section_button(app, section, glyph, label, k));
     }
@@ -42,46 +38,18 @@ pub fn view(app: &App, k: &Kit) -> El {
     rail.child(el().w(28.0).h(1.0).my(4.0).fill(k.c.border_weak)).child(button(
         "rail-settings",
         "Settings",
-        icon(&icons::SETTINGS, 22.0).color(if settings { k.c.text_base } else { k.c.text_muted }),
+        icon(&icons::SETTINGS, 21.0).color(if settings { k.c.text_base } else { k.c.text_muted }),
         settings,
         App::open_settings,
         k,
     ))
 }
 
-/// The workspace: Rtveli's mark here, the server's initial on a server.
-fn workspace(place: &Place, k: &Kit) -> El {
-    let (tile, help) = match place {
-        Place::Here => (sidebar::logo(36.0, k), "This computer's workspace".to_string()),
-        Place::Server { address, me, .. } => {
-            let mut style = k.ty.ui_medium;
-            style.size = 16.0;
-            style.weight = 700.0;
-            let first = address.chars().next().map_or_else(|| "?".to_string(), |c| c.to_uppercase().collect());
-            let tile = row()
-                .size(36.0, 36.0)
-                .radius(11.0)
-                .fill(rune::oklch(0.5, 0.12, 250.0))
-                .center()
-                .child(text(first).font(style).color(Color::WHITE));
-            (tile, format!("{} on {address}", me.name))
-        }
-    };
-    row()
-        .key("rail-workspace")
-        .role("button")
-        .label(help.clone())
-        .help(help)
-        .focusable(true)
-        .child(tile)
-        .on_press(App::open_settings)
-}
-
 /// A section of the list, with a dot when something there needs you or is under way.
 fn section_button(app: &App, section: Section, glyph: &'static Icon, label: &str, k: &Kit) -> El {
     let chosen = app.section == section && app.pane != Pane::Settings;
     let color = if chosen { k.c.text_base } else { k.c.text_muted };
-    let mut face = el().size(22.0, 22.0).child(icon(glyph, 22.0).color(color).absolute(0.0, 0.0));
+    let mut face = el().size(22.0, 22.0).child(icon(glyph, 21.0).color(color).absolute(0.0, 0.0));
     let unread: usize = match section {
         Section::Chats => app.core.channels().iter().map(|c| app.core.unread(c.id)).sum(),
         _ => 0,
@@ -99,7 +67,6 @@ fn section_button(app: &App, section: Section, glyph: &'static Icon, label: &str
     }
     let key = match section {
         Section::Chats => "rail-chats",
-        Section::Agents => "rail-agents",
         Section::Workflows => "rail-workflows",
         Section::Tasks => "rail-tasks",
     };
@@ -110,6 +77,7 @@ fn section_button(app: &App, section: Section, glyph: &'static Icon, label: &str
         chosen,
         move |s: &mut App| {
             s.show_section(section);
+            s.left.set_open(true);
             if s.pane == Pane::Settings {
                 s.close_editor();
             }
@@ -130,7 +98,6 @@ fn attention(app: &App, section: Section, k: &Kit) -> Option<Color> {
                 .any(|w| core.active_run(w.id).is_some_and(|r| r.status == RunStatus::AwaitingApproval));
             if asking || approving { Some(k.c.warning.fg) } else { core.any_busy().then_some(k.c.info.fg) }
         }
-        Section::Agents => core.agents().iter().any(|a| core.agent_status(a.id).is_busy()).then_some(k.c.info.fg),
         // Work waiting for a person to check it, else work under way.
         Section::Tasks => {
             let tasks = core.tasks();

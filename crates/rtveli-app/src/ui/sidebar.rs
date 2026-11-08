@@ -1,15 +1,15 @@
-//! The list beside the rail: the section the rail chose (chats, agents or workflows), with a
-//! search and what each item last did.
+//! The list beside the rail: the section the rail chose (chats or workflows; tasks have the
+//! board), with a search and what each item last did. It folds away (⇧⌘B) and resizes from its
+//! edge.
 
+use rtveli_core::Place;
 use rtveli_core::model::{Agent, Channel, ChannelId, ChannelKind, RunStatus, Timestamp, Workflow};
 use rune::{Color, El, ScrollSpec, col, el, icon, oklch, row, spacer, text};
-use rune_kit::glyphs::{SEARCH, SPARKLE};
+use rune_kit::glyphs::SEARCH;
 use rune_kit::{Button, ButtonVariant, Kit, TextInput};
 
-use super::{avatar, header_bar, icons, logos, time};
+use super::{avatar, header_bar, icons, panes, time};
 use crate::app::{App, Pane, Section, short_label};
-
-const WIDTH: f32 = 272.0;
 
 pub fn view(app: &App, k: &Kit) -> El {
     let manage = app.core.place().can_manage();
@@ -18,11 +18,11 @@ pub fn view(app: &App, k: &Kit) -> El {
     let now = Timestamp::now();
 
     let (title, actions, rows, nothing): (&str, Vec<El>, Vec<El>, &str) = match app.section {
-        Section::Chats => {
+        Section::Chats | Section::Tasks => {
             let mut actions = Vec::new();
             if manage {
                 actions.push(add("new-channel", "New channel", &icons::HASH, App::new_channel, k));
-                actions.push(add("new-agent", "New agent", &icons::PLUS, App::new_agent, k));
+                actions.push(add("new-agent", "New agent", &icons::BOT, App::new_agent, k));
             }
             let rows = chats(app)
                 .into_iter()
@@ -37,18 +37,6 @@ pub fn view(app: &App, k: &Kit) -> El {
                 .collect();
             ("Chats", actions, rows, "No agents yet. Press + to make one.")
         }
-        Section::Agents => {
-            let actions =
-                if manage { vec![add("new-agent", "New agent", &icons::PLUS, App::new_agent, k)] } else { Vec::new() };
-            let rows = app
-                .core
-                .agents()
-                .iter()
-                .filter(|a| matches(&[a.name(), a.role()]))
-                .map(|a| roster_row(app, a, manage, k))
-                .collect();
-            ("Agents", actions, rows, "No agents yet.")
-        }
         Section::Workflows => {
             let actions = if manage {
                 vec![add("new-workflow", "New workflow", &icons::PLUS, App::new_workflow, k)]
@@ -59,18 +47,6 @@ pub fn view(app: &App, k: &Kit) -> El {
                 app.core.workflows().iter().filter(|w| matches(&[w.name()])).map(|w| workflow_row(app, w, k)).collect();
             ("Workflows", actions, rows, "Workflows run steps for agents, by hand or on a schedule.")
         }
-        Section::Tasks => {
-            let actions = vec![add("new-task", "New task", &icons::PLUS, App::new_task, k)];
-            let rows = app
-                .core
-                .tasks()
-                .iter()
-                .filter(|t| t.status != rtveli_core::model::TaskStatus::Done)
-                .filter(|t| matches(&[&t.spec.title]))
-                .map(|t| task_row(app, t, k))
-                .collect();
-            ("Tasks", actions, rows, "Nothing on the board. Press + to put a task up.")
-        }
     };
     let mut list = col().key("sidebar-list").w_full().px(8.0).pb(12.0).gap(1.0);
     if rows.is_empty() {
@@ -78,19 +54,26 @@ pub fn view(app: &App, k: &Kit) -> El {
     }
     list = list.children(rows);
 
-    let mut bar =
-        header_bar("sidebar-header").child(text(title).font(k.ty.ui_medium).color(k.c.text_base)).child(spacer());
+    // On a server, its address under the title says whose workspace this is.
+    let mut titles =
+        col().gap(1.0).grow(1.0).shrink().min_w(0.0).child(text(title).font(k.ty.ui_medium).color(k.c.text_base));
+    if let Place::Server { address, .. } = app.core.place() {
+        titles =
+            titles.child(text(address).key("sidebar-server").font(k.ty.text_xsmall).color(k.c.text_faint).truncate());
+    }
+    let mut bar = header_bar("sidebar-header").px(12.0).gap(4.0).child(titles);
     if app.core.any_busy() {
         bar = bar.child(
             Button::new("Stop all").variant(ButtonVariant::GhostMuted).on_press(App::stop_all).build(k).key("stop-all"),
         );
     }
+    let bar = bar.children(actions).child(panes::left_toggle(app, k));
     col()
         .key("sidebar")
-        .w(WIDTH)
+        .w_full()
         .h_full()
         .fill(k.c.surface_base)
-        .child(bar.children(actions))
+        .child(bar)
         .child(search(app, k))
         .child(list.scroll(ScrollSpec { stick_bottom: false }).grow(1.0).min_h(0.0))
 }
@@ -118,7 +101,7 @@ fn chats(app: &App) -> Vec<Chat<'_>> {
 }
 
 /// A small icon button in the list's header.
-fn add(key: &str, label: &str, glyph: &'static rune::Icon, press: fn(&mut App), k: &Kit) -> El {
+pub fn add(key: &str, label: &str, glyph: &'static rune::Icon, press: fn(&mut App), k: &Kit) -> El {
     let tile = row()
         .key(key.to_string())
         .role("button")
@@ -128,7 +111,7 @@ fn add(key: &str, label: &str, glyph: &'static rune::Icon, press: fn(&mut App), 
         .size(28.0, 28.0)
         .radius(8.0)
         .center()
-        .child(icon(glyph, 16.0).color(k.c.text_muted))
+        .child(icon(glyph, 17.0).color(k.c.text_muted))
         .on_press(press);
     k.interactive(tile)
 }
@@ -159,59 +142,6 @@ fn empty(note: &str, k: &Kit) -> El {
     text(note.to_string()).font(k.ty.small).color(k.c.text_faint).px(10.0).py(8.0).wrap().w_full()
 }
 
-/// An agent in the Agents list: what it runs on and how hard it thinks. Pressing it opens its
-/// settings for those who manage, else its direct messages.
-fn roster_row(app: &App, agent: &Agent, manage: bool, k: &Kit) -> El {
-    let id = agent.id;
-    let status = app.core.agent_status(id);
-    let provider = app.core.active_provider(id);
-    let kind = provider.map(|p| p.kind());
-    let model = provider.and_then(|p| p.model()).map(str::to_string);
-    let model = match (model, kind) {
-        (Some(model), Some(kind)) => {
-            app.core.models(kind).iter().find(|m| m.id == model).map_or(model, |m| m.name.clone())
-        }
-        (None, _) => "Default model".to_string(),
-        (Some(model), None) => model,
-    };
-    let effort =
-        agent.spec.effort.filter(|_| kind.is_some_and(|k| k.has_effort())).map(|e| format!(" · {}", e.label()));
-    let line = row().gap(5.0).center_y().children(kind.map(|kind| logos::logo(kind, 12.0, k))).child(
-        text(format!("{model}{}", effort.unwrap_or_default()))
-            .font(k.ty.small)
-            .color(k.c.text_muted)
-            .truncate()
-            .shrink(),
-    );
-    let selected = app.pane == Pane::AgentEditor && app.agent_editor.agent == Some(id);
-    let names = col()
-        .gap(2.0)
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0)
-        .child(
-            row()
-                .gap(6.0)
-                .center_y()
-                .child(text(agent.name().to_string()).font(k.ty.ui_medium).color(k.c.text_base).truncate().shrink())
-                .children(kind.map(|kind| {
-                    text(short_label(kind))
-                        .font(k.ty.text_xsmall)
-                        .color(k.c.text_muted)
-                        .px(5.0)
-                        .py(1.0)
-                        .radius(k.radius.sm)
-                        .fill(k.c.surface_raised)
-                })),
-        )
-        .child(line);
-    let row = base_row(format!("roster-{}", id.0), agent.name(), k)
-        .child(avatar::agent_with_status(app, id, status, 36.0, k.c.surface_base, k))
-        .child(names)
-        .on_press(move |s: &mut App| if manage { s.edit_agent(id) } else { s.open_agent(id) });
-    if selected { row.fill(k.c.surface_raised) } else { k.interactive(row) }
-}
-
 /// A channel's two lines: its name and when it last moved, then what was said last.
 fn channel_row(app: &App, channel: &Channel, now: Timestamp, k: &Kit) -> El {
     let id = channel.id;
@@ -240,40 +170,13 @@ fn cluster(app: &App, members: &[&Agent], k: &Kit) -> El {
             .radius(10.0)
             .fill(k.c.surface_raised)
             .center()
-            .child(text("#").font(k.ty.ui_medium).color(k.c.text_muted)),
+            .child(icon(&icons::HASH, 16.0).color(k.c.text_muted)),
         [only] => avatar::agent(app, only.id, 32.0),
         [first, second, ..] => el()
             .size(32.0, 32.0)
             .child(avatar::agent(app, first.id, 22.0).absolute(0.0, 0.0))
             .child(row().radius(8.0).border(2.0, ring).child(avatar::agent(app, second.id, 22.0)).absolute(8.0, 8.0)),
     }
-}
-
-/// A task still to finish: its title, then where it is and who does it.
-fn task_row(app: &App, task: &rtveli_core::model::Task, k: &Kit) -> El {
-    use rtveli_core::model::TaskStatus;
-    let id = task.id;
-    let who = task.spec.assignee.and_then(|a| app.core.agent(a)).map_or("Nobody yet", |a| a.name());
-    let marker = match task.status {
-        TaskStatus::Review => Some(k.c.warning.fg),
-        TaskStatus::Doing => Some(k.c.info.fg),
-        _ => None,
-    };
-    let face = match task.spec.assignee {
-        Some(agent) => avatar::agent(app, agent, 32.0),
-        None => row()
-            .size(32.0, 32.0)
-            .radius(10.0)
-            .fill(k.c.surface_raised)
-            .center()
-            .child(icon(&icons::TASKS, 16.0).color(k.c.text_muted)),
-    };
-    let line = format!("{} \u{b7} {who}", task.status.label());
-    let row = base_row(format!("task-row-{}", id.0), &task.spec.title, k)
-        .child(face)
-        .child(lines(&task.spec.title, None, None, line, marker, None, k))
-        .on_press(move |s: &mut App| s.edit_task(id));
-    k.interactive(row)
 }
 
 fn workflow_row(app: &App, workflow: &Workflow, k: &Kit) -> El {
@@ -295,7 +198,7 @@ fn workflow_row(app: &App, workflow: &Workflow, k: &Kit) -> El {
         .radius(10.0)
         .fill(k.c.surface_raised)
         .center()
-        .child(rune::icon(&SPARKLE, 16.0).color(k.c.text_muted));
+        .child(rune::icon(&icons::WORKFLOW, 16.0).color(k.c.text_muted));
     let selected = app.pane == Pane::WorkflowEditor && app.workflow_editor.workflow == Some(id);
     let row = base_row(format!("workflow-{}", id.0), workflow.name(), k)
         .child(tile)

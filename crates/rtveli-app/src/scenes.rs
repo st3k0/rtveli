@@ -20,7 +20,7 @@ pub const SCENES: &[Scene] = &[
     ("team", team),
     ("agent-editor", agent_editor),
     ("model-picker", model_picker),
-    ("agents", agents),
+    ("focus", focus),
     ("settings", settings),
     ("channel-editor", channel_editor),
     ("workflow", workflow),
@@ -200,10 +200,11 @@ pub fn model_picker(app: &mut App) {
     app.open_picker(crate::app::Which::Main);
 }
 
-/// The Agents list: what each agent runs on.
-pub fn agents(app: &mut App) {
-    team(app);
-    app.show_section(crate::app::Section::Agents);
+/// A chat with both side panes folded away.
+pub fn focus(app: &mut App) {
+    chat(app);
+    app.toggle_left();
+    app.toggle_right();
 }
 
 /// Settings, with the team's providers.

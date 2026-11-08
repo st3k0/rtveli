@@ -6,7 +6,7 @@
 //! - `cargo run -p rtveli-app -- --demo` opens a separate demo workspace with scripted agents,
 //!   channels and workflows (`RTVELI_DEMO=1` works too). Those agents are `rtveli --demo-agent`.
 //! - `cargo run -p rtveli-app -- --connect https://rtveli.example.com/#token=…` opens a server's
-//!   workspace, and remembers it for the next start. Disconnect in the sidebar to come back.
+//!   workspace, and remembers it for the next start. Disconnect in Settings to come back.
 //! - `rtveli --mcp` is the team tools' MCP server, which agents start themselves. It lives in this
 //!   binary so the app is one program to ship.
 
@@ -110,10 +110,19 @@ fn poll(app: &mut App, _time: f64, _tx: &mut Tx) -> bool {
     app.poll()
 }
 
-/// Keys no control took: Cmd+K opens the palette (and closes it).
+/// Keys no control took: Cmd+K opens the palette (and closes it), ⇧⌘B folds the list away and
+/// ⌥⌘I the details.
 pub(crate) fn on_key(app: &mut App, key: &KeyEvent, _tx: &mut Tx) -> bool {
-    if key.is_command('k') {
+    if key.is_command('k') && !key.mods.shift && !key.mods.alt {
         app.toggle_palette();
+        return true;
+    }
+    if rune_kit::shell::is_sidebar_toggle(key) {
+        app.toggle_left();
+        return true;
+    }
+    if key.is_command('i') && key.mods.alt && !key.mods.shift {
+        app.toggle_right();
         return true;
     }
     false
@@ -139,7 +148,7 @@ fn main() -> ExitCode {
         poll: Some(poll),
         on_key: Some(on_key),
         min_size: Some((720.0, 480.0)),
-        ..AppSpec::new(if demo_mode() { "Rtveli Demo" } else { "Rtveli" }, (1040.0, 700.0), init, ui::view)
+        ..AppSpec::new(if demo_mode() { "Rtveli Demo" } else { "Rtveli" }, (1240.0, 760.0), init, ui::view)
     })
     .on_focus(on_focus)
     .run();

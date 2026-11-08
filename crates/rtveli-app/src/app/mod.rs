@@ -11,6 +11,7 @@ use std::sync::Arc;
 use rtveli_core::model::{AgentId, Channel, ChannelId, ChannelKind, ChannelSpec, MessageId};
 use rtveli_core::{Command, Outcome, Posted, Ticket, Wake, Workspace};
 use rune::TextEdit;
+use rune_kit::shell::PaneState;
 
 use crate::ui::diff::DiffLines;
 
@@ -64,8 +65,6 @@ pub enum Section {
     /// Channels and agents' direct messages, most recent first.
     #[default]
     Chats,
-    /// The agents: what they run on, to open or change.
-    Agents,
     Workflows,
     /// The task board.
     Tasks,
@@ -120,7 +119,21 @@ pub struct App {
     pub palette: Option<Palette>,
     /// The message a search went to, marked until another channel opens.
     pub highlight: Option<MessageId>,
+    /// The list beside the rail: its width, and whether it shows.
+    pub left: PaneState,
+    /// The details beside the chat: its width, and whether it shows where the window is wide
+    /// enough for it to sit beside the chat.
+    pub right: PaneState,
+    /// The window's width, as last laid out: narrow windows float the details over the chat.
+    pub width: f32,
+    /// The details floating over the chat in a narrow window.
+    pub right_floating: bool,
+    /// The parts of the details folded away, by title.
+    pub details_closed: HashSet<&'static str>,
 }
+
+/// Below this width the details float over the chat instead of sitting beside it.
+pub const NARROW: f32 = 1100.0;
 
 /// What a posted command's answer means for the window.
 pub(super) enum Followup {
@@ -177,6 +190,11 @@ impl App {
             watch: Watch::default(),
             palette: None,
             highlight: None,
+            left: PaneState::new(272.0).range(220.0, 360.0),
+            right: PaneState::new(300.0).range(260.0, 420.0),
+            width: 1240.0,
+            right_floating: false,
+            details_closed: HashSet::new(),
         };
         app.start();
         app
@@ -305,6 +323,39 @@ impl App {
             self.pane = Pane::Board;
         } else if self.pane == Pane::Board {
             self.close_editor();
+        }
+    }
+
+    /// Show or hide the list beside the rail.
+    pub fn toggle_left(&mut self) {
+        self.left.toggle();
+    }
+
+    /// Show or hide the details beside the chat; in a narrow window they float over it.
+    pub fn toggle_right(&mut self) {
+        if self.is_narrow() {
+            self.right_floating = !self.right_floating;
+        } else {
+            self.right.toggle();
+        }
+    }
+
+    /// Whether the details show now.
+    pub fn right_shown(&self) -> bool {
+        if self.is_narrow() { self.right_floating } else { self.right.is_open() }
+    }
+
+    pub fn is_narrow(&self) -> bool {
+        self.width < NARROW
+    }
+
+    /// The window was laid out at `width` points.
+    pub fn window_resized(&mut self, width: f32) {
+        if (width - self.width).abs() >= 0.5 {
+            self.width = width;
+            if !self.is_narrow() {
+                self.right_floating = false;
+            }
         }
     }
 

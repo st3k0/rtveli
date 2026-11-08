@@ -486,6 +486,15 @@ marked dirty and written in one transaction per poll.
   Cline paths are Simple Icons 16.36.0 (CC0), in `ui/logos.rs` and `app.js`; the marks are their owners'
   trademarks and only name their products. Simple Icons has no xAI mark, so Grok gets a plain G. The G,
   API and command marks are Rtveli's own.
+- **Icons are Lucide, generated for both clients.** The SVGs Rtveli uses are vendored in
+  `assets/lucide` (Lucide 0.468.0, ISC). `tools/icons.py` turns them into rune `Icon`s
+  (`ui/icons.rs`) and `[tag, attributes]` parts for the web (`web/icons.js`, served at `/icons.js`),
+  turning polylines into paths and copying the stroke onto each element, since rune draws only path,
+  rect, circle, ellipse and line. Add a name to its list and run it; never edit the outputs.
+- **The side panes' state is the window's.** `App::left` and `App::right` are rune-kit `PaneState`s
+  (width, open); `ui/panes.rs` docks them and drags their edges. Below `NARROW` the details float
+  over the chat, and opening them there doesn't change the docked choice. The web client keeps the
+  same choices per browser in `localStorage`.
 - **Known agent programs are one list.** `Provider::program(kind, model)` builds any of them, and
   `ProviderKind::is_program`, `has_effort` and `install_hint` say what each offers; pickers, Settings
   and model probes read those instead of naming providers. Keys use `ProviderKind::id` (`provider-grok`),

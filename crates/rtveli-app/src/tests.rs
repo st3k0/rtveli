@@ -14,7 +14,7 @@ use rune::{Env, Runtime, TextEdit};
 use crate::app::{App, Pane, Places};
 use crate::{poll, scenes, ui};
 
-const SIZE: (f32, f32) = (1040.0, 700.0);
+const SIZE: (f32, f32) = (1240.0, 760.0);
 
 fn runtime(app: App) -> Runtime<App> {
     let mut rt = Runtime::new(app, ui::view, SIZE, Env::new(true, 2.0));
@@ -361,20 +361,16 @@ fn an_empty_channel_offers_its_agents() {
 #[test]
 fn the_rail_switches_the_list_and_shows_providers_and_settings() {
     let mut rt = preview(scenes::team);
-    assert_on_screen(&rt, &["rail", "rail-chats", "rail-agents", "rail-workflows", "rail-settings"]);
+    assert_on_screen(&rt, &["rail", "rail-chats", "rail-tasks", "rail-workflows", "rail-settings"]);
+    assert!(rt.find("rail-agents").is_none() && rt.find("rail-workspace").is_none(), "agents live in Chats");
     // Ada runs on Claude Code and Linus on Codex: their providers sit on the rail.
     assert_on_screen(&rt, &["rail-provider-claude_code", "rail-provider-codex"]);
     assert!(rt.find("rail-provider-gemini").is_none(), "nobody runs on Gemini");
     assert_on_screen(&rt, &["channel-3", "agent-1"]);
 
-    press(&mut rt, "rail-agents");
-    assert_on_screen(&rt, &["roster-1", "roster-2"]);
-    assert!(rt.find("channel-3").is_none());
-    press(&mut rt, "roster-2");
-    assert_eq!((rt.state.pane, rt.state.agent_editor.agent), (Pane::AgentEditor, Some(AgentId(2))));
-
     press(&mut rt, "rail-workflows");
     assert_on_screen(&rt, &["new-workflow"]);
+    assert!(rt.find("channel-3").is_none());
     press(&mut rt, "rail-provider-codex");
     assert_eq!(rt.state.pane, Pane::Settings);
     assert_on_screen(
@@ -383,6 +379,71 @@ fn the_rail_switches_the_list_and_shows_providers_and_settings() {
     );
     press(&mut rt, "rail-chats");
     assert_eq!(rt.state.pane, Pane::Chat);
+}
+
+#[test]
+fn the_side_panes_fold_away_and_come_back() {
+    let mut rt = preview(scenes::chat);
+    assert_on_screen(&rt, &["left", "sidebar", "right", "details", "details-agent", "edit-agent", "usage"]);
+    // The list: its own button, then the one the header shows in its place, then ⇧⌘B.
+    press(&mut rt, "toggle-left");
+    assert!(rt.find("sidebar").is_none());
+    press(&mut rt, "toggle-left");
+    assert_on_screen(&rt, &["sidebar"]);
+    chord(&mut rt, 'b', rune::Mods { cmd: true, shift: true, ..rune::Mods::default() });
+    assert!(rt.find("sidebar").is_none());
+    press(&mut rt, "rail-chats");
+    assert_on_screen(&rt, &["sidebar"]);
+    // The details: the header's button, and ⌥⌘I.
+    press(&mut rt, "toggle-right");
+    assert!(rt.find("details").is_none());
+    chord(&mut rt, 'i', rune::Mods { cmd: true, alt: true, ..rune::Mods::default() });
+    assert_on_screen(&rt, &["details"]);
+    // Parts of the details fold.
+    press(&mut rt, "details-memory-toggle");
+    assert!(rt.find("agent-memory").is_none());
+    press(&mut rt, "details-memory-toggle");
+    assert_on_screen(&rt, &["agent-memory"]);
+}
+
+#[test]
+fn dragging_a_pane_edge_resizes_it_and_far_enough_folds_it() {
+    let mut rt = preview(scenes::chat);
+    let (x, y) = rt.find("left-grip").unwrap_or_else(|| panic!("no grip"));
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_move(x + 40.0, y);
+    rt.pointer_up(x + 40.0, y);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.left.width(), 312.0);
+    let (x, y) = rt.find("left-grip").unwrap_or_else(|| panic!("no grip"));
+    rt.pointer_down(x, y);
+    rt.pointer_move(x - 250.0, y);
+    rt.pointer_up(x - 250.0, y);
+    rt.frame(1.0 / 60.0);
+    assert!(!rt.state.left.is_open(), "dragged below half its narrowest, it folds away");
+}
+
+#[test]
+fn the_details_float_over_the_chat_in_a_narrow_window() {
+    let mut app = App::new(Core::in_memory(Arc::new(|| {})).unwrap());
+    scenes::chat(&mut app);
+    let mut rt = Runtime::new(app, ui::view, (900.0, 700.0), Env::new(true, 2.0));
+    rt.on_key = Some(crate::on_key);
+    rt.frame(0.0);
+    rt.frame(0.0);
+    assert!(rt.state.is_narrow() && rt.find("details").is_none(), "narrow windows start without them");
+    press(&mut rt, "toggle-right");
+    assert_on_screen(&rt, &["details"]);
+    assert!(rt.state.right.is_open(), "the wide-window choice stays");
+}
+
+#[test]
+fn a_group_channel_lists_its_members_in_the_details() {
+    let mut rt = preview(scenes::team);
+    assert_on_screen(&rt, &["details-channel", "members", "member-1", "member-2", "edit-channel"]);
+    press(&mut rt, "member-2");
+    assert_eq!(rt.state.selected, rt.state.core.direct_channel(AgentId(2)));
 }
 
 #[test]
@@ -511,7 +572,8 @@ fn tasks_are_put_up_started_finished_and_deleted_on_the_board() {
         (task.spec.title.as_str(), task.spec.assignee, task.status),
         ("Fix sign-in", Some(ada), TaskStatus::Todo)
     );
-    assert_on_screen(&rt, &[&format!("task-{}", task.id.0), &format!("task-row-{}", task.id.0)]);
+    assert_on_screen(&rt, &[&format!("task-{}", task.id.0)]);
+    assert!(rt.find("left").is_none(), "the board takes the list's place");
 
     press(&mut rt, &format!("task-start-{}", task.id.0));
     assert_eq!(rt.state.core.tasks()[0].status, TaskStatus::Doing);
@@ -524,7 +586,6 @@ fn tasks_are_put_up_started_finished_and_deleted_on_the_board() {
     });
     press(&mut rt, &format!("task-done-{}", task.id.0));
     assert_eq!(rt.state.core.tasks()[0].status, TaskStatus::Done);
-    assert!(rt.find(&format!("task-row-{}", task.id.0)).is_none(), "done tasks leave the list");
 
     press(&mut rt, &format!("task-{}", task.id.0));
     assert_eq!(rt.state.task_form.editing, Some(task.id));
@@ -652,6 +713,12 @@ fn files_are_attached_shown_and_sent() {
     let Some(last) = last else { panic!("nothing sent") };
     assert_eq!(last.body.attachments().iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["login.png"]);
     assert_on_screen(&rt, &[&format!("attachment-{}-0", last.id.0)]);
+}
+
+fn chord(rt: &mut Runtime<App>, c: char, mods: rune::Mods) {
+    rt.key(rune::KeyEvent { key: rune::Key::Command(c), mods });
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
 }
 
 fn key(rt: &mut Runtime<App>, key: rune::Key, cmd: bool) {

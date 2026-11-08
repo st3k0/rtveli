@@ -4,10 +4,9 @@
 use rtveli_core::model::{Agent, AgentId, Channel, ChannelKind, PermissionRequest, Timestamp};
 use rtveli_core::{Status, Usage};
 use rune::{El, ScrollSpec, col, row, spacer, text, text_input};
-use rune_kit::glyphs::ARROW_RIGHT;
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit};
 
-use super::{avatar, header_bar, message, separator, status_color, status_label};
+use super::{avatar, header_bar, message, separator, status_label};
 use crate::app::{App, Suggestion};
 
 /// The widest the conversation gets.
@@ -49,8 +48,8 @@ fn direct_header(app: &App, channel: &Channel, k: &Kit) -> El {
     };
     let status = app.core.status(agent.id, channel.id);
     let id = agent.id;
-    let subtitle = format!("{} · {}", provider_line(app, agent.id), super::tidy_path(&agent.spec.folder));
-    let mut bar = header_bar("chat-header")
+    let subtitle = format!("{} \u{b7} {}", provider_line(app, agent.id), status_label(status));
+    let mut bar = leading(app, header_bar("chat-header"), k)
         .child(avatar::agent_with_status(app, id, status, 30.0, k.c.bg_base, k))
         .child(titles(agent.name(), &subtitle, k));
     if let Some(branch) = app.core.branch_of(id) {
@@ -61,20 +60,7 @@ fn direct_header(app: &App, channel: &Channel, k: &Kit) -> El {
             .on_press(move |s: &mut App| s.open_changes(id));
         bar = bar.child(k.interactive(pill));
     }
-    if let Some(usage) = app.core.usage(agent.id, channel.id) {
-        bar = bar.child(text(usage_label(usage)).key("usage").font(k.ty.small).color(k.c.text_muted));
-    }
-    bar = bar.child(status_badge(status, k));
-    if !app.core.place().can_manage() {
-        return bar;
-    }
-    bar.child(
-        Button::new("Edit")
-            .variant(ButtonVariant::GhostMuted)
-            .on_press(move |s: &mut App| s.edit_agent(id))
-            .build(k)
-            .key("edit-agent"),
-    )
+    bar.child(super::panes::right_toggle(app, k))
 }
 
 fn group_header(app: &App, channel: &Channel, k: &Kit) -> El {
@@ -86,24 +72,24 @@ fn group_header(app: &App, channel: &Channel, k: &Kit) -> El {
         .map(|a| avatar::agent_with_status(app, a.id, app.core.status(a.id, channel.id), 24.0, k.c.bg_base, k))
         .collect();
     let names: Vec<&str> = members.iter().map(|a| a.name()).collect();
-    let stack = avatar::stack(faces, members.len(), 24.0, k).key("members").help(names.join(", "));
-    let bar = header_bar("chat-header")
+    let stack = avatar::stack(faces, members.len(), 24.0, k).key("member-faces").help(names.join(", "));
+    leading(app, header_bar("chat-header"), k)
         .child(
             row()
                 .size(30.0, 30.0)
                 .radius(9.0)
                 .fill(super::tone(k, 0.08))
                 .center()
-                .child(text("#").font(k.ty.ui_medium).color(k.c.text_muted)),
+                .child(rune::icon(&super::icons::HASH, 16.0).color(k.c.text_muted)),
         )
         .child(titles(channel.name(), &topic, k))
-        .child(stack);
-    if !app.core.place().can_manage() {
-        return bar;
-    }
-    bar.child(
-        Button::new("Edit").variant(ButtonVariant::GhostMuted).on_press(App::edit_channel).build(k).key("edit-channel"),
-    )
+        .child(stack)
+        .child(super::panes::right_toggle(app, k))
+}
+
+/// With the list folded away, the button that brings it back starts the header.
+fn leading(app: &App, bar: El, k: &Kit) -> El {
+    if app.left.is_open() { bar } else { bar.child(super::panes::left_toggle(app, k)) }
 }
 
 /// An isolated agent's branch and what it changed: `rtveli/ada  +12 −3`.
@@ -134,19 +120,6 @@ fn titles(title: &str, subtitle: &str, k: &Kit) -> El {
         .shrink()
         .child(text(title.to_string()).font(k.ty.ui_medium).color(k.c.text_base).truncate())
         .child(text(subtitle.to_string()).font(k.ty.small).color(k.c.text_muted).truncate())
-}
-
-fn status_badge(status: Status, k: &Kit) -> El {
-    row()
-        .key("status")
-        .gap(6.0)
-        .center_y()
-        .px(8.0)
-        .py(3.0)
-        .radius(10.0)
-        .fill(super::tone(k, 0.06))
-        .child(super::dot(status_color(status, k), 7.0))
-        .child(text(status_label(status)).font(k.ty.small).color(k.c.text_muted))
 }
 
 fn conversation(app: &App, channel: &Channel, k: &Kit) -> El {
@@ -361,7 +334,7 @@ fn composer(app: &App, channel: &Channel, k: &Kit) -> El {
             .child(Button::new("Stop").variant(ButtonVariant::GhostMuted).on_press(App::stop).build(k).key("stop"));
     }
     actions = actions.child(
-        IconButton::new(&ARROW_RIGHT)
+        IconButton::new(&super::icons::ARROW_UP)
             .variant(IconButtonVariant::Submit)
             .label("Send")
             .help("Send (Return)")
@@ -414,7 +387,7 @@ fn suggestions(app: &App, k: &Kit) -> Option<El> {
         let (face, label, detail) = match item {
             Suggestion::Agent(agent, name) => (avatar::agent(app, *agent, 20.0), name.clone(), "Agent"),
             Suggestion::All => {
-                (rune::icon(&super::icons::AGENTS, 16.0).color(k.c.text_muted), "all".into(), "Everyone here")
+                (rune::icon(&super::icons::USERS, 16.0).color(k.c.text_muted), "all".into(), "Everyone here")
             }
             Suggestion::File(path) => {
                 (rune::icon(&rune_kit::glyphs::FILE, 14.0).color(k.c.text_muted), path.clone(), "File")
@@ -448,7 +421,7 @@ fn attaching(app: &App, k: &Kit) -> El {
     let mut chips = row().key("attaching").w_full().gap(6.0).flex_wrap();
     for attachment in &app.attaching {
         let id = attachment.id;
-        let remove = IconButton::new(&rune_kit::glyphs::CLOSE)
+        let remove = IconButton::new(&super::icons::X)
             .variant(IconButtonVariant::Ghost)
             .label(format!("Remove {}", attachment.name))
             .on_press(move |s: &mut App| s.remove_attachment(id))
@@ -465,7 +438,7 @@ pub fn provider_line(app: &App, agent: AgentId) -> String {
     if app.core.on_fallback(agent) { format!("{provider}, fallback") } else { provider }
 }
 
-fn usage_label(usage: Usage) -> String {
+pub fn usage_label(usage: Usage) -> String {
     let short =
         |n: u64| if n >= 1_000_000 { format!("{:.1}M", n as f64 / 1e6) } else { format!("{:.1}k", n as f64 / 1e3) };
     format!("{} / {} tokens", short(usage.used), short(usage.size))

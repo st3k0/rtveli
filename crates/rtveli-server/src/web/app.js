@@ -305,9 +305,11 @@ function render() {
   document.title = unread ? `(${unread}) Rtveli` : "Rtveli";
   for (const node of document.querySelectorAll(".owner-only")) node.hidden = !isOwner();
   $("stop-all").hidden = !isOwner() || !data.busy;
-  $("rail-workspace").title = `${data.me.name} on ${location.host}`;
+  $("list-place").textContent = location.host;
+  $("list-place").title = `${data.me.name} on ${location.host}`;
   renderRail(data);
   renderSidebar(data);
+  renderPanes(data);
   // A page (Settings, an agent's Changes) takes the conversation's place.
   for (const id of ["chat-head", "scroller", "chat-foot"]) $(id).hidden = Boolean(state.page);
   $("page").hidden = !state.page;
@@ -317,17 +319,18 @@ function render() {
   else renderChannel(data, state.view);
 }
 
-// The rail: sections, the providers agents run on (ringed by how they're doing), and settings.
-// Rtveli's own line icons, as in the desktop app's ui/icons.rs.
-const stroke = (d) => [["path", { d, fill: "none", stroke: "currentColor", "stroke-width": 1.7, "stroke-linecap": "round", "stroke-linejoin": "round" }]];
-const RAIL_ICONS = {
-  chats: stroke("M4.5 6.5A2.5 2.5 0 0 1 7 4H17A2.5 2.5 0 0 1 19.5 6.5V13.5A2.5 2.5 0 0 1 17 16H11L7 19.5V16A2.5 2.5 0 0 1 4.5 13.5Z M8.5 9H15.5 M8.5 12H13"),
-  agents: stroke("M6 9.5A2.5 2.5 0 0 1 8.5 7H15.5A2.5 2.5 0 0 1 18 9.5V16.5A2.5 2.5 0 0 1 15.5 19H8.5A2.5 2.5 0 0 1 6 16.5Z M12 7V4.5 M10 12V13.5 M14 12V13.5 M3.5 12V14 M20.5 12V14"),
-  workflows: stroke("M5 4.5H9V8.5H5Z M15 15.5H19V19.5H15Z M7 8.5V11.5A2 2 0 0 0 9 13.5H15A2 2 0 0 1 17 15.5 M15 6.5H19 M17 4.5V8.5"),
-  tasks: stroke("M4.5 5H9.5A1 1 0 0 1 10.5 6V18A1 1 0 0 1 9.5 19H4.5A1 1 0 0 1 3.5 18V6A1 1 0 0 1 4.5 5Z M14.5 5H19.5A1 1 0 0 1 20.5 6V13A1 1 0 0 1 19.5 14H14.5A1 1 0 0 1 13.5 13V6A1 1 0 0 1 14.5 5Z"),
-  settings: stroke("M12 9.2A2.8 2.8 0 1 0 12 14.8A2.8 2.8 0 1 0 12 9.2Z M10.6 3.5H13.4L13.9 5.8L15.8 6.9L18 6.1L19.4 8.5L17.7 10.1V12.3L19.4 13.9L18 16.3L15.8 15.5L13.9 16.6L13.4 18.9H10.6L10.1 16.6L8.2 15.5L6 16.3L4.6 13.9L6.3 12.3V10.1L4.6 8.5L6 6.1L8.2 6.9L10.1 5.8Z"),
-};
-const SECTION_TITLES = { chats: "Chats", agents: "Agents", workflows: "Workflows", tasks: "Tasks" };
+// Lucide icons (icons.js), drawn in the current colour with the shared stroke.
+function icon(name, size = 18) {
+  const parts = (ICONS[name] || []).map(([tag, attrs]) => [tag, { fill: "none", stroke: "currentColor", "stroke-width": ICON_STROKE, "stroke-linecap": "round", "stroke-linejoin": "round", ...attrs }]);
+  return svg(24, parts, size, "currentColor");
+}
+// Buttons that name their icon in the page get it drawn once.
+for (const node of document.querySelectorAll("[data-icon]")) node.replaceChildren(icon(node.dataset.icon, node.classList.contains("send") ? 16 : 18));
+
+// The rail: sections, the providers agents run on (ringed by how they're doing, with how much of
+// each plan is used), and settings.
+const RAIL_ICONS = { chats: "message-square", tasks: "square-kanban", workflows: "workflow", settings: "settings" };
+const SECTION_TITLES = { chats: "Chats", tasks: "Tasks", workflows: "Workflows" };
 
 function attention(data, section) {
   if (section === "tasks") {
@@ -335,7 +338,6 @@ function attention(data, section) {
     return tasks.some((t) => t.status === "review") ? "warn" : tasks.some((t) => t.status === "doing") ? "info" : null;
   }
   if (section === "chats") return data.channels.some((c) => c.asking) ? "warn" : data.busy ? "info" : null;
-  if (section === "agents") return data.agents.some((a) => busy(a.status)) ? "info" : null;
   const active = data.workflows.find((w) => w.run);
   return active ? (active.run.status === "awaiting_approval" ? "warn" : "info") : null;
 }
@@ -348,10 +350,10 @@ function renderRail(data) {
     // Something to answer comes first; then what you haven't read; then work under way.
     const mark = dot === "warn" || (dot && !unread) ? el("span", { class: `rail-dot dot ${dot}` })
       : unread ? count(unread, "rail-count") : null;
-    button.replaceChildren(...[svg(24, RAIL_ICONS[section], 22, "currentColor"), mark].filter(Boolean));
+    button.replaceChildren(...[icon(RAIL_ICONS[section], 21), mark].filter(Boolean));
     button.setAttribute("aria-current", String(state.page !== "settings" && state.section === section));
   }
-  $("rail-settings").replaceChildren(svg(24, RAIL_ICONS.settings, 22, "currentColor"));
+  $("rail-settings").replaceChildren(icon(RAIL_ICONS.settings, 21));
   $("rail-settings").setAttribute("aria-current", String(state.page === "settings"));
   const kinds = Object.keys(PROVIDER_LABELS).filter((kind) => data.agents.some((a) => a.provider?.kind === kind));
   $("rail-providers").replaceChildren(...kinds.map((kind) => {
@@ -378,6 +380,7 @@ function planText(kind) {
 
 function showSection(section) {
   state.section = section;
+  setPane("left", true);
   state.page = section === "tasks" ? "board" : null;
   $("search").value = "";
   render();
@@ -388,7 +391,6 @@ function openSettings() {
 }
 for (const section of Object.keys(SECTION_TITLES)) $(`rail-${section}`).addEventListener("click", () => showSection(section));
 $("rail-settings").addEventListener("click", openSettings);
-$("rail-workspace").addEventListener("click", openSettings);
 
 function previewLine(preview) {
   if (!preview) return "";
@@ -414,7 +416,7 @@ function renderSidebar(data) {
   const section = state.section || "chats";
   $("list-title").textContent = SECTION_TITLES[section];
   $("new-channel").hidden = !isOwner() || section !== "chats";
-  $("new-agent").hidden = !isOwner() || !["chats", "agents"].includes(section);
+  $("new-agent").hidden = !isOwner() || section !== "chats";
   const query = $("search").value.trim().toLowerCase();
   const matches = (...texts) => !query || texts.some((t) => (t || "").toLowerCase().includes(query));
   const empty = (text) => [el("li", { class: "empty-note" }, query ? "Nothing matches." : text)];
@@ -426,17 +428,6 @@ function renderSidebar(data) {
     chats.sort((x, y) => (y.at - x.at) || (x.order - y.order));
     items = chats.map((c) => c.row);
     if (!items.length) items = empty("No agents yet.");
-  } else if (section === "agents") {
-    items = data.agents.filter((a) => matches(a.name, a.role)).map(rosterRow);
-    if (!items.length) items = empty("No agents yet.");
-  } else if (section === "tasks") {
-    items = (data.tasks || []).filter((t) => t.status !== "done" && matches(t.title)).map((t) => {
-      const who = t.assignee == null ? "Nobody yet" : agentName(t.assignee);
-      const face = t.assignee == null ? el("span", { class: "tile" }, svg(24, RAIL_ICONS.tasks, 16, "currentColor")) : agentFace(t.assignee, 32);
-      const marker = t.status === "review" ? "warn" : t.status === "doing" ? "info" : null;
-      return rowButton(false, () => taskDialog(t), face, t.title, null, null, `${TASK_LABELS[t.status]} · ${who}`, marker);
-    });
-    if (!items.length) items = empty("Nothing on the board. Press New task to put one up.");
   } else {
     items = data.workflows.filter((w) => matches(w.name)).flatMap(workflowRow);
     if (!items.length) items = empty("Workflows run steps for agents, by hand or on a schedule.");
@@ -446,7 +437,7 @@ function renderSidebar(data) {
 
 function channelRow(c) {
   const members = c.members.slice(0, 2);
-  const face = members.length === 0 ? el("span", { class: "tile" }, "#")
+  const face = members.length === 0 ? el("span", { class: "tile" }, icon("hash", 16))
     : members.length === 1 ? agentFace(members[0], 32)
     : el("span", { class: "cluster" }, agentFace(members[0], 22), agentFace(members[1], 22));
   const marker = c.asking ? "warn" : busyIn(c).length ? "info" : null;
@@ -463,7 +454,6 @@ function agentRow(a) {
     direct?.unread);
 }
 
-// An agent in the Agents list: what it runs on and how hard it thinks.
 // An isolated agent's branch and what it changed: "rtveli/ada  +12 −3".
 function branchPill(branch) {
   const c = branch.changes;
@@ -472,18 +462,10 @@ function branchPill(branch) {
     c.files ? [el("span", { class: "plus" }, `+${c.insertions}`), el("span", { class: "minus" }, `−${c.deletions}`)] : null);
 }
 
-function rosterRow(a) {
-  const kind = a.provider?.kind;
-  const model = a.provider?.model || "Default model";
-  const effort = a.effort && HAS_EFFORT.includes(kind) ? ` · ${a.effort[0].toUpperCase()}${a.effort.slice(1)}` : "";
-  return rowButton(!state.page && state.channel === a.direct_channel, () => openChannel(a.direct_channel), agentFace(a.id, 36, a.status), a.name, providerTag(kind),
-    null, [kind ? logo(kind, 12) : null, ` ${model}${effort}`, a.branch ? [" · ", el("code", {}, a.branch.name)] : null], busy(a.status) ? "info" : null);
-}
-
 function workflowRow(w) {
   const status = w.run ? (w.run.status === "awaiting_approval" ? "Waiting for approval" : "Running") : !w.enabled ? "Paused" : (w.schedule_text || "By hand");
   const marker = w.run ? (w.run.status === "awaiting_approval" ? "warn" : "info") : null;
-  const item = rowButton(false, () => openChannel(w.channel), el("span", { class: "tile" }, svg(24, RAIL_ICONS.workflows, 16, "currentColor")), w.name, null, null, status, marker);
+  const item = rowButton(false, () => openChannel(w.channel), el("span", { class: "tile" }, icon("workflow", 16)), w.name, null, null, status, marker);
   return w.run ? [item] : [item, el("li", {}, el("button", { class: "run-now", onclick: () => run({ command: "run_workflow", workflow: w.id }) }, "Run now"))];
 }
 
@@ -829,8 +811,8 @@ function skillDialog(skill) {
 
 // What agents remember: the team's notes, then each agent's. Agents add their own with their
 // remember tool; owners add and forget them here.
-function memories(data) {
-  const notes = data.memories || [];
+function memories(data, only) {
+  const notes = (data.memories || []).filter((m) => only === undefined || m.agent === only);
   const rows = notes.map((m) => {
     const agent = m.agent == null ? null : agentOf(m.agent);
     return el("div", { class: "settings-row" },
@@ -838,13 +820,14 @@ function memories(data) {
       el("div", { class: "grow" }, el("strong", {}, agent ? agent.name : "Team"), el("div", {}, m.text)),
       isOwner() ? el("button", { class: "ghost", onclick: () => run({ command: "forget", memory: m.id }) }, "Forget") : null);
   });
-  const out = [el("div", { class: "settings-row note" }, "Each session starts with what the agent and the team remember. Agents keep facts here with their remember tool.")];
+  const out = only === undefined ? [el("div", { class: "settings-row note" }, "Each session starts with what the agent and the team remember. Agents keep facts here with their remember tool.")] : [];
   out.push(...(rows.length ? rows : [el("div", { class: "settings-row note" }, "Nothing yet.")]));
   if (isOwner()) {
-    const whose = el("select", { id: "memory-agent" }, el("option", { value: "" }, "Team"), data.agents.map((a) => el("option", { value: a.id }, a.name)));
-    const text = el("input", { id: "memory-text", placeholder: "We ship on Fridays", class: "grow" });
+    const whose = only === undefined ? el("select", { id: "memory-agent" }, el("option", { value: "" }, "Team"), data.agents.map((a) => el("option", { value: a.id }, a.name))) : null;
+    const text = el("input", { id: only === undefined ? "memory-text" : "details-memory-text", placeholder: "We ship on Fridays", class: "grow" });
     const add = async () => {
-      if (await run({ command: "remember", agent: whose.value ? Number(whose.value) : null, text: text.value })) text.value = "";
+      const agent = only !== undefined ? only : whose.value ? Number(whose.value) : null;
+      if (await run({ command: "remember", agent, text: text.value })) text.value = "";
     };
     text.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); add(); } });
     out.push(el("div", { class: "settings-row" }, whose, text, el("button", { class: "primary", onclick: add }, "Remember")));
@@ -853,8 +836,8 @@ function memories(data) {
 }
 
 // Standing answers to agents' questions; owners add rules for every agent and remove any.
-function rules(data) {
-  const rows = (data.rules || []).map((r) => {
+function rules(data, only) {
+  const rows = (data.rules || []).filter((r) => only === undefined || r.agent == null || r.agent === only).map((r) => {
     const agent = r.agent == null ? null : agentOf(r.agent);
     return el("div", { class: "settings-row" },
       agent ? agentFace(agent.id, 22) : el("span", { class: "tile everyone" }),
@@ -863,9 +846,9 @@ function rules(data) {
       el("code", { class: "grow pattern" }, r.pattern),
       isOwner() ? el("button", { class: "ghost", onclick: () => run({ command: "remove_permission_rule", rule: r.id }) }, "Remove") : null);
   });
-  const out = [el("div", { class: "settings-row note" }, "Rtveli answers questions these match without asking. A * matches anything: Run `cargo test*.")];
+  const out = only === undefined ? [el("div", { class: "settings-row note" }, "Rtveli answers questions these match without asking. A * matches anything: Run `cargo test*.")] : [];
   out.push(...(rows.length ? rows : [el("div", { class: "settings-row note" }, "No rules yet. Press “Always allow” when an agent asks, or add one here.")]));
-  if (isOwner()) {
+  if (isOwner() && only === undefined) {
     const input = el("input", { id: "rule-pattern", placeholder: "Run `cargo test*", class: "grow" });
     const add = async (allow) => {
       if (await run({ command: "add_permission_rule", agent: null, pattern: input.value, allow })) input.value = "";
@@ -878,6 +861,92 @@ function rules(data) {
 }
 
 $("search").addEventListener("input", () => state.data && renderSidebar(state.data));
+
+// The side panes: the list beside the rail and the details beside the chat. Whether each shows
+// is this browser's to remember. A narrow window floats the details over the chat.
+const PANES_KEY = "rtveli.panes";
+const panes = (() => {
+  try { return { left: true, right: true, ...JSON.parse(localStorage.getItem(PANES_KEY) || "{}") }; } catch { return { left: true, right: true }; }
+})();
+let floating = false;
+const narrow = () => window.innerWidth < 1100;
+function setPane(side, open) {
+  if (side === "right" && narrow()) floating = open;
+  else panes[side] = open;
+  try { localStorage.setItem(PANES_KEY, JSON.stringify(panes)); } catch { /* private windows keep it for the visit */ }
+  if (state.data) render();
+}
+const rightShown = () => (narrow() ? floating : panes.right);
+const togglePane = (side) => setPane(side, side === "left" ? !panes.left : !rightShown());
+for (const node of document.querySelectorAll(".toggle-left")) node.addEventListener("click", () => togglePane("left"));
+$("toggle-right").addEventListener("click", () => togglePane("right"));
+$("hide-right").addEventListener("click", () => setPane("right", false));
+window.addEventListener("resize", () => { if (!narrow()) floating = false; if (state.data) renderPanes(state.data); });
+
+function renderPanes(data) {
+  // The board takes the list's place; it has room for every column then.
+  $("sidebar").hidden = !panes.left || state.page === "board";
+  $("show-left").hidden = panes.left;
+  const view = state.view;
+  const channel = !state.page && view ? channelOf(view.channel) : null;
+  const shown = Boolean(channel) && rightShown();
+  $("details").hidden = !shown;
+  $("details").classList.toggle("floating", shown && narrow());
+  $("toggle-right").setAttribute("aria-expanded", String(shown));
+  if (shown) $("details-body").replaceChildren(...details(data, channel));
+}
+
+const detailsClosed = new Set();
+function part(title, ...body) {
+  const open = !detailsClosed.has(title);
+  const head = el("button", { class: "part-head", "aria-expanded": String(open), onclick: () => {
+    if (!detailsClosed.delete(title)) detailsClosed.add(title);
+    renderPanes(state.data);
+  } }, title, icon(open ? "chevron-down" : "chevron-right", 13));
+  return el("section", { class: "part" }, head, open ? body : null);
+}
+const fact = (name, text) => el("div", { class: "fact" }, icon(name, 15), el("span", {}, text));
+const linkRow = (face, name, onclick, extra) => el("button", { class: "link-row", onclick }, face, el("span", { class: "grow" }, name), extra);
+
+function details(data, channel) {
+  const tasks = (match) => (data.tasks || []).filter((t) => t.status !== "done" && match(t));
+  const taskList = (list) => list.map((t) => linkRow(el("span", { class: `dot ${t.status === "review" ? "warn" : t.status === "doing" ? "info" : ""}` }), t.title, () => taskDialog(t)));
+  if (channel.kind === "direct") {
+    const agent = agentOf(channel.members[0]);
+    if (!agent) return [];
+    const session = channel.sessions.find((s) => s.agent === agent.id);
+    const out = [el("div", { class: "details-card" },
+      el("div", { class: "who" }, agentFace(agent.id, 40, agent.status), el("div", {}, el("strong", {}, agent.name), el("div", { class: "note" }, (agent.status || "").toLowerCase()))),
+      agent.role ? el("p", { class: "note" }, agent.role) : null,
+      fact("bot", agent.runs_on || ""),
+      agent.folder ? el("div", { title: agent.folder }, fact("folder-open", agent.folder.split("/").filter(Boolean).slice(-2).join("/"))) : null,
+      session?.usage ? fact("brain", `Context: ${tokens(session.usage.used)} / ${tokens(session.usage.size)} tokens`) : null,
+      agent.provider && planText(agent.provider.kind) ? fact("info", `Plan used: ${planText(agent.provider.kind)}`) : null)];
+    if (agent.branch) {
+      out.push(part("Branch", branchPill(agent.branch),
+        el("p", { class: "note" }, agent.branch.changes.files ? `${agent.branch.changes.files} files changed since it forked from ${agent.branch.base}.` : `Nothing changed since it forked from ${agent.branch.base}.`),
+        el("button", { onclick: () => openChanges(agent.id) }, "Review changes")));
+    }
+    const mine = tasks((t) => t.assignee === agent.id || t.channel === channel.id);
+    if (mine.length) out.push(part("Tasks", ...taskList(mine)));
+    out.push(part("Memory", ...memories(data, agent.id)));
+    out.push(part("Permissions", ...rules(data, agent.id)));
+    return out;
+  }
+  const out = [el("div", { class: "details-card" },
+    el("div", { class: "who" }, el("span", { class: "tile big" }, icon("hash", 20)), el("strong", {}, channel.name)),
+    el("p", { class: "note" }, channel.topic || "No topic"))];
+  out.push(part("Members", ...(channel.members.length ? channel.members.map((id) => {
+    const status = channel.sessions.find((s) => s.agent === id)?.status;
+    return linkRow(agentFace(id, 24, status), agentName(id), () => openChannel(agentOf(id)?.direct_channel), el("span", { class: "note" }, (status || "").toLowerCase()));
+  }) : [el("p", { class: "note" }, "No agents here yet.")])));
+  const here = tasks((t) => t.channel === channel.id);
+  if (here.length) out.push(part("Tasks", ...taskList(here)));
+  const flows = data.workflows.filter((w) => w.channel === channel.id);
+  if (flows.length) out.push(part("Workflows", ...flows.map((w) => linkRow(el("span", { class: "tile small" }, icon("workflow", 14)), w.name, () => openChannel(w.channel)))));
+  return out;
+}
+const tokens = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : `${(n / 1e3).toFixed(1)}k`);
 
 function openChannel(id) {
   if (!id) return;
@@ -903,9 +972,9 @@ function renderChannel(data, view) {
   if (!channel) return;
   const direct = channel.kind === "direct";
   const agent = direct ? agentOf(channel.members[0]) : null;
-  $("head-face").replaceChildren(direct && agent ? agentFace(agent.id, 30, agent.status) : el("span", { class: "tile" }, "#"));
+  $("head-face").replaceChildren(direct && agent ? agentFace(agent.id, 30, agent.status) : el("span", { class: "tile" }, icon("hash", 16)));
   $("title").textContent = channel.name;
-  $("subtitle").textContent = direct ? [agent?.runs_on, agent?.folder].filter(Boolean).join(" · ") : (channel.topic || "No topic");
+  $("subtitle").textContent = direct ? [agent?.runs_on, agent?.status?.toLowerCase()].filter(Boolean).join(" · ") : (channel.topic || "No topic");
   $("head-branch").replaceChildren(...(direct && agent?.branch ? [el("button", { class: "pill-button", title: `Review ${agent.name}'s changes`, onclick: () => openChanges(agent.id) }, branchPill(agent.branch))] : []));
   const shown = channel.members.slice(0, 4);
   $("members").replaceChildren(...(direct ? [] : [el("span", { class: "stack", title: channel.members.map(agentName).join(", ") },
@@ -1268,7 +1337,7 @@ function blobUrl(a) {
 function chip(a, remove) {
   return el("span", { class: "chip", title: a.name },
     el("span", { class: "chip-name" }, a.name), el("span", { class: "chip-size" }, sizeLabel(a.size)),
-    remove ? el("button", { type: "button", class: "chip-remove", "aria-label": `Remove ${a.name}`, onclick: remove }, "×") : null);
+    remove ? el("button", { type: "button", class: "chip-remove", "aria-label": `Remove ${a.name}`, onclick: remove }, icon("x", 14)) : null);
 }
 
 // A message's files: pictures as pictures, the rest as chips that download.
@@ -1372,22 +1441,24 @@ function paletteItems() {
   const query = palette.query.trim().toLowerCase();
   const named = (name) => !query || name.toLowerCase().includes(query);
   const chats = data.channels.filter((c) => c.kind === "group" && named(c.name))
-    .map((c) => ({ at: c.preview?.at ?? -1, title: `# ${c.name}`, detail: c.topic || "Channel", go: () => openChannel(c.id), face: el("span", { class: "tile" }, "#") }))
+    .map((c) => ({ at: c.preview?.at ?? -1, title: `# ${c.name}`, detail: c.topic || "Channel", go: () => openChannel(c.id), face: el("span", { class: "tile" }, icon("hash", 15)) }))
     .concat(data.agents.filter((a) => named(a.name)).map((a) => ({
       at: channelOf(a.direct_channel)?.preview?.at ?? -1, title: a.name, detail: `Agent · ${a.runs_on}`, go: () => openChannel(a.direct_channel), face: agentFace(a.id, 24),
     })));
   chats.sort((x, y) => y.at - x.at);
   let items = chats;
-  if (query) items = items.concat(data.workflows.filter((w) => named(w.name)).map((w) => ({ title: w.name, detail: "Workflow", go: () => openChannel(w.channel), face: el("span", { class: "tile" }, "✦") })));
+  items = items.concat(data.workflows.filter((w) => named(w.name)).map((w) => ({ title: w.name, detail: "Workflow", go: () => openChannel(w.channel), face: el("span", { class: "tile" }, icon("workflow", 15)) })));
   items = items.slice(0, query ? 8 : 6);
   const owner = isOwner();
   const actions = [
-    ["New agent", owner, () => $("new-agent").click()],
-    ["New channel", owner, () => $("new-channel").click()],
-    ["Settings", true, openSettings],
+    ["New agent", owner, () => $("new-agent").click(), "bot"],
+    ["New channel", owner, () => $("new-channel").click(), "hash"],
+    ["Settings", true, openSettings, "settings"],
+    [panes.left ? "Hide the list" : "Show the list", true, () => togglePane("left"), "panel-left"],
+    [rightShown() ? "Hide details" : "Show details", true, () => togglePane("right"), "panel-right"],
   ];
   items = items.concat(actions.filter(([title, allowed]) => allowed && named(title))
-    .map(([title, , go]) => ({ title, detail: "Action", go, face: el("span", { class: "tile" }, "›") })));
+    .map(([title, , go, name]) => ({ title, detail: "Action", go, face: el("span", { class: "tile" }, icon(name, 15)) })));
   return items.concat(palette.hits.map((hit) => {
     const channel = channelOf(hit.channel);
     const a = hit.author;
@@ -1396,7 +1467,7 @@ function paletteItems() {
       snippet: hit.snippet,
       title: hit.snippet.replace(/[\u0002\u0003]/g, ""),
       detail: `${who}${channel?.kind === "group" ? ` in #${channel.name}` : ""} · ${short(hit.at)}`,
-      face: a.kind === "agent" ? agentFace(a.id, 24) : el("span", { class: "tile" }, "“"),
+      face: a.kind === "agent" ? agentFace(a.id, 24) : el("span", { class: "tile" }, icon("quote", 15)),
       go: () => { openChannel(hit.channel); state.highlight = hit.message; state.reveal = hit.message; },
     };
   }));
@@ -1432,9 +1503,16 @@ function paletteGo(i) {
 }
 
 document.addEventListener("keydown", (event) => {
-  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k" && state.data) {
+  const command = event.metaKey || event.ctrlKey;
+  if (command && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "k" && state.data) {
     event.preventDefault();
     togglePalette();
+  } else if (command && event.shiftKey && event.code === "KeyB") {
+    event.preventDefault();
+    togglePane("left");
+  } else if (command && event.altKey && event.code === "KeyI") {
+    event.preventDefault();
+    togglePane("right");
   }
 });
 

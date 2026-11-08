@@ -8,14 +8,17 @@ mod changes;
 mod channel_editor;
 pub mod chat;
 mod connect;
+mod details;
 pub mod diff;
 mod form;
-mod icons;
+#[rustfmt::skip]
+pub mod icons;
 pub mod logos;
 mod memory;
 mod message;
 mod model_picker;
 mod palette;
+mod panes;
 mod rail;
 mod rules;
 mod settings;
@@ -41,15 +44,39 @@ pub fn kit(dark: bool) -> &'static Kit {
 
 pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     let k = kit(cx.system_dark());
-    let base = row()
+    let mut base = row()
         .key("root")
         .w_full()
         .h_full()
         .fill(k.c.bg_base)
-        .child(rail::view(app, k))
-        .child(sidebar::view(app, k))
-        .child(el().w(1.0).h_full().fill(k.c.border_weak))
-        .child(main_pane(app, k));
+        .on_layout(|s: &mut App, [_, _, width, _]| s.window_resized(width))
+        .child(rail::view(app, k));
+    // The board takes the list's place; it has room for every column then.
+    if app.left.is_open() && app.pane != Pane::Board {
+        base = base.child(panes::docked("left", &app.left, |s: &mut App| &mut s.left, true, sidebar::view(app, k), k));
+    }
+    let details = match (app.pane, app.selected_channel()) {
+        (Pane::Chat, Some(channel)) if app.right_shown() => Some(details::view(app, channel, k)),
+        _ => None,
+    };
+    let main = main_pane(app, k);
+    base = match details {
+        Some(details) if app.is_narrow() => {
+            // Floating over the chat, from the right edge.
+            let float = el()
+                .key("right")
+                .pin(None, Some(0.0), Some(0.0), Some(0.0))
+                .w(app.right.width())
+                .border(1.0, k.c.border_weak)
+                .shadow(8.0, 24.0, Color::BLACK.alpha(0.25))
+                .child(details);
+            base.child(col().grow(1.0).min_w(0.0).h_full().child(main).child(float))
+        }
+        Some(details) => {
+            base.child(main).child(panes::docked("right", &app.right, |s: &mut App| &mut s.right, false, details, k))
+        }
+        None => base.child(main),
+    };
     // Popovers draw over everything: the model picker, while the agent page has it open.
     let mut overlays = if app.pane == Pane::AgentEditor { agent_editor::overlays(app, k) } else { Vec::new() };
     overlays.extend(palette::overlays(app, k));
