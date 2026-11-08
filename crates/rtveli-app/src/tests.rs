@@ -1654,3 +1654,34 @@ fn attachments_from_a_server_come_here_to_show_and_open() {
     assert_ne!(opened[0], notes.path, "a copy here, not the server's file");
     assert_eq!(std::fs::read(&opened[0]).unwrap(), b"ship it");
 }
+
+/// An agent that falls over twice in a row shows it stopped with its work waiting, and Restart
+/// gets it going again.
+#[test]
+fn an_agent_that_stopped_twice_is_restarted_from_the_chat() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::new(Core::in_memory(Arc::new(|| {})).unwrap());
+    let spec =
+        AgentSpec { name: "Ada".into(), provider: fake(), folder: dir.path().to_path_buf(), ..AgentSpec::default() };
+    let Ok(Outcome::AgentCreated(ada)) = app.core.execute(Command::CreateAgent { spec }) else { panic!("no agent") };
+    app.open_agent(ada);
+    let mut rt = runtime(app);
+    set(&mut rt, |app| app.composer = TextEdit::new("[crash:2] fix the failing test"));
+    press(&mut rt, "send");
+    let stopped = format!("stopped-{}", ada.0);
+    pump(&mut rt, Duration::from_secs(20), |app| {
+        let channel = app.selected.unwrap();
+        app.core.status(ada, channel) == rtveli_core::Status::Stopped && app.core.queued(ada, channel) == 1
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(visible(&rt, &stopped), "the chat says it stopped");
+
+    press(&mut rt, &format!("restart-{}", ada.0));
+    pump(&mut rt, Duration::from_secs(20), |app| {
+        let channel = app.selected.unwrap();
+        !app.core.any_busy()
+            && app.core.messages(channel).iter().any(|m| m.body.text().is_some_and(|t| t.contains("started it again")))
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find(&stopped).is_none(), "and it's going again");
+}

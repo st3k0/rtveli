@@ -171,6 +171,11 @@ pub enum Command {
     Cancel {
         channel: ChannelId,
     },
+    /// Start an agent that stopped again, with the work it kept: after it crashed twice in a row.
+    RestartAgent {
+        agent: AgentId,
+        channel: ChannelId,
+    },
     /// Stop everything, everywhere, workflow runs included.
     StopAll,
 }

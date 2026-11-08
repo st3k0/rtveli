@@ -77,6 +77,9 @@ pub struct Core {
     reads: HashMap<(Option<rtveli_model::PersonId>, ChannelId), rtveli_model::MessageId>,
     /// Sessions that just said whether they picked up their last session, to prompt now.
     waking: Vec<SessionKey>,
+    /// Sessions whose program stopped mid-work, and how many times in a row: one restart is
+    /// automatic, then a person decides.
+    crashes: HashMap<SessionKey, u8>,
     /// Sessions asking a provider for its models ([`Core::load_models`]).
     probes: HashMap<ProviderKind, rtveli_agents::Session>,
     workflows: Vec<Workflow>,
@@ -146,6 +149,7 @@ impl Core {
             models: HashMap::new(),
             plan_usage: HashMap::new(),
             waking: Vec::new(),
+            crashes: HashMap::new(),
             probes: HashMap::new(),
             workflows: Vec::new(),
             runs: Vec::new(),
@@ -362,6 +366,14 @@ impl Core {
             Command::Cancel { channel } => {
                 self.cancel_runs(Some(channel));
                 self.cancel_where(|k| k.channel == channel);
+                self.flush();
+                Ok(Outcome::Done)
+            }
+            Command::RestartAgent { agent, channel } => {
+                self.agent(agent).ok_or(StoreError::NoSuchAgent(agent))?;
+                let key = SessionKey { agent, channel };
+                self.crashes.remove(&key);
+                self.start_next(key);
                 self.flush();
                 Ok(Outcome::Done)
             }

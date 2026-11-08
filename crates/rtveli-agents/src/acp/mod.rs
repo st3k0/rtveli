@@ -113,6 +113,8 @@ fn drive(conn: &Arc<Conn>, emit: &Emit, setup: &Setup, commands: &Receiver<Sessi
                         let stop = r.get("stopReason").and_then(Value::as_str).unwrap_or("end_turn");
                         emit.send(SessionEvent::TurnEnded { stop_reason: stop.into() });
                     }
+                    // The program stopped: its exit tells the rest.
+                    Err(e) if e == crate::rpc::PROGRAM_STOPPED => {}
                     Err(e) => {
                         emit.send(if is_limit_error(&e) {
                             SessionEvent::LimitReached(e)

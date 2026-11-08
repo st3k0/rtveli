@@ -1095,3 +1095,50 @@ fn older_messages_come_a_page_at_a_time() {
     let (page, more) = core.messages_before(channel, core.messages(channel)[5].id, 10).unwrap();
     assert_eq!((page.len(), more), (5, false));
 }
+
+/// The errors the agent's channel shows, in order.
+fn errors(core: &Core, channel: ChannelId) -> Vec<String> {
+    core.messages(channel)
+        .iter()
+        .filter_map(|m| if let MessageBody::Error { text } = &m.body { Some(text.clone()) } else { None })
+        .collect()
+}
+
+/// An agent whose program falls over mid-turn is started again once, says why it stopped, and
+/// carries on with what it was doing.
+#[test]
+fn an_agent_that_falls_over_mid_turn_is_started_again_and_carries_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let channel = dm(&core, ada);
+    send(&mut core, channel, "[crash:1] fix the failing test");
+    wait_until(&mut core, |c| !replies(c, channel, ada).is_empty() && !c.any_busy());
+
+    let errors = errors(&core, channel);
+    assert!(errors.iter().any(|e| e.contains("told to crash")), "its last words: {errors:?}");
+    assert!(errors.iter().any(|e| e.contains("Ada stopped (exit code 3). Rtveli is starting it again")), "{errors:?}");
+    let last = replies(&core, channel, ada).pop().unwrap();
+    assert!(last.contains("started it again"), "told why: {last}");
+    assert_eq!(core.status(ada, channel), Status::Ready);
+    assert_eq!(core.queued(ada, channel), 0);
+}
+
+/// Falling over again right after, it stays stopped with its work kept, until someone restarts it.
+#[test]
+fn an_agent_that_falls_over_twice_waits_to_be_restarted() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let channel = dm(&core, ada);
+    send(&mut core, channel, "[crash:2] fix the failing test");
+    wait_until(&mut core, |c| errors(c, channel).iter().any(|e| e.contains("stopped again")));
+    assert_eq!(core.status(ada, channel), Status::Stopped);
+    assert_eq!(core.queued(ada, channel), 1, "what it was doing is kept");
+    assert!(replies(&core, channel, ada).iter().all(|r| r == "Starting on it."), "it never got through");
+
+    assert_eq!(core.execute(Command::RestartAgent { agent: ada, channel }).unwrap(), Outcome::Done);
+    wait_until(&mut core, |c| !replies(c, channel, ada).is_empty() && !c.any_busy());
+    assert_eq!(core.queued(ada, channel), 0);
+    assert!(replies(&core, channel, ada).pop().unwrap().contains("started it again"));
+}

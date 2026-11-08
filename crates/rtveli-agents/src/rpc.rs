@@ -84,9 +84,15 @@ impl Conn {
     }
 }
 
+/// Why a request failed when the program went away. Its [`SessionEvent::Exited`] says so
+/// already, so a turn waiting on it isn't reported as ending: the core decides what follows.
+///
+/// [`SessionEvent::Exited`]: crate::SessionEvent::Exited
+pub(crate) const PROGRAM_STOPPED: &str = "the agent program stopped";
+
 /// Block until a reply arrives; a dropped sender means the agent stopped.
 pub(crate) fn wait(reply: Receiver<Reply>) -> Reply {
-    reply.recv().unwrap_or_else(|_| Err("the agent program stopped".into()))
+    reply.recv().unwrap_or_else(|_| Err(PROGRAM_STOPPED.into()))
 }
 
 /// The most specific message in a JSON-RPC error. Adapters often say "Internal error" and put the

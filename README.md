@@ -93,6 +93,9 @@ cargo run -p rtveli-app
   agent's branch on each card. Import a repository's open GitHub issues as tasks (with your
   signed-in `gh`), and on a server make webhooks (Settings → Webhooks, in either client): point
   GitHub's issue events or a script at one and new tasks go up, started at once if you like.
+- **Agents that get back up.** An agent whose program falls over mid-task is started again once and
+  carries on; if it falls over again, the chat shows it stopped with its work kept, and Restart
+  picks it up.
 - **Sessions that carry on.** After Rtveli restarts, an agent picks up its own session where it
   left off, if its provider can (Claude Code, Codex, OpenCode, Grok…), and is told only what was
   said since; otherwise it starts afresh with the conversation replayed, as before. Changing an

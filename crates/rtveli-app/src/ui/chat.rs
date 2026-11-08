@@ -277,6 +277,39 @@ fn working(app: &App, channel: &Channel, k: &Kit) -> El {
             ),
         );
     }
+    // Agents that stopped mid-work twice and wait for someone to start them again.
+    for &agent in &channel.spec.members {
+        let waiting = app.core.queued(agent, channel.id);
+        if waiting == 0 || app.core.status(agent, channel.id) != Status::Stopped {
+            continue;
+        }
+        let Some(agent) = app.core.agent(agent) else { continue };
+        let id = agent.id;
+        let channel_id = channel.id;
+        let what =
+            if waiting == 1 { "What it was doing waits.".to_string() } else { format!("{waiting} things wait.") };
+        out = out.child(
+            row().key(format!("stopped-{}", id.0)).gap(12.0).center_y().child(avatar::agent(app, id, 32.0)).child(
+                row()
+                    .gap(10.0)
+                    .center_y()
+                    .pl(12.0)
+                    .pr(6.0)
+                    .py(6.0)
+                    .radius(16.0)
+                    .fill(k.c.danger.bg)
+                    .child(rune::icon(&super::icons::CIRCLE_ALERT, 14.0).color(k.c.danger.fg))
+                    .child(text(format!("{} stopped. {what}", agent.name())).font(k.ty.small).color(k.c.text_base))
+                    .child(
+                        rune_kit::Button::new("Restart")
+                            .icon(&super::icons::ROTATE_CCW)
+                            .on_press(move |s: &mut App| s.restart_agent(id, channel_id))
+                            .build(k)
+                            .key(format!("restart-{}", id.0)),
+                    ),
+            ),
+        );
+    }
     out
 }
 
