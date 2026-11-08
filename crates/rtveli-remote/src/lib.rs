@@ -10,6 +10,7 @@
 //! network; a message you send shows at once, until the server's copy replaces it. Commands
 //! whose results the window reads straight away (a new agent, say) wait ([`Workspace::execute`]).
 
+mod files;
 mod http;
 mod link;
 mod watch;
@@ -23,6 +24,7 @@ use rtveli_core::{
     SessionState, Snapshot, Status, Ticket, TimeZone, Usage, Wake, WorkflowState, Workspace,
 };
 
+use crate::files::Files;
 use crate::http::Http;
 pub use crate::link::Link;
 use crate::watch::{News, Watch, messages_path};
@@ -70,6 +72,8 @@ pub struct Remote {
     attached: Vec<rtveli_core::model::Attachment>,
     /// Why the server can't be reached right now.
     problem: Option<String>,
+    /// Attachments brought here.
+    files: Files,
 }
 
 /// A message on its way to the server, shown meanwhile.
@@ -91,6 +95,7 @@ impl Remote {
         let me = snapshot.me.clone().ok_or_else(|| {
             RemoteError::Refused("That server didn't say who you are. Is it an Rtveli server?".into())
         })?;
+        let files = Files::new(&link, http.clone(), wake.clone());
         let watch = Watch::start(link.clone(), wake);
         tracing::info!(server = %link.server, "connected");
         Ok(Remote {
@@ -110,6 +115,7 @@ impl Remote {
             answers: Vec::new(),
             attached: Vec::new(),
             problem: None,
+            files,
         })
     }
 
@@ -323,6 +329,21 @@ impl Workspace for Remote {
         Ok(attachment)
     }
 
+    fn attachment_local(&self, attachment: &rtveli_core::model::Attachment) -> Option<std::path::PathBuf> {
+        self.files.local(attachment)
+    }
+
+    fn fetch_attachment(&self, attachment: &rtveli_core::model::Attachment) {
+        self.files.fetch(attachment);
+    }
+
+    fn attachment_file(
+        &mut self,
+        attachment: &rtveli_core::model::Attachment,
+    ) -> Result<std::path::PathBuf, CoreError> {
+        self.files.get(attachment).map_err(|e| CoreError::Remote(e.to_string()))
+    }
+
     fn files(&mut self, channel: ChannelId) -> Result<Vec<String>, CoreError> {
         self.http.get(&format!("/api/channels/{}/files", channel.0)).map_err(|e| CoreError::Remote(e.to_string()))
     }
@@ -480,6 +501,7 @@ impl Workspace for Remote {
     }
 
     fn set_wake(&mut self, wake: Wake) {
+        self.files.set_wake(wake.clone());
         self.watch.set_wake(wake);
     }
 

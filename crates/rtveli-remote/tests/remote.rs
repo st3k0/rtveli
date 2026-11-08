@@ -205,3 +205,31 @@ fn older_messages_load_a_page_at_a_time() {
     assert_eq!(first(&remote), "note 0", "what was loaded stays");
     assert!(!remote.has_earlier(launch), "only the shown channel pages");
 }
+
+/// Attachments come to this computer: a picture in the background (waking the window), a file
+/// on demand. The server's own path for them is never used, even with the server on this Mac.
+#[test]
+fn attachments_are_brought_here_to_show_and_open() {
+    let server = demo_server();
+    let (mut owner, _) = connect(&server, &server.owner);
+    let (mut member, wakes) = connect(&server, &server.member);
+    let picture = owner.attach("shot.png", b"\x89PNG not really").unwrap();
+    let notes = owner.attach("notes.txt", b"ship it on Friday").unwrap();
+    assert!(picture.path.is_file(), "the server keeps it (here, on this Mac)");
+
+    assert_eq!(member.attachment_local(&picture), None, "not the server's path");
+    let before = wakes.load(Ordering::SeqCst);
+    member.fetch_attachment(&picture);
+    wait(&mut member, "the picture to come", |r| r.attachment_local(&picture).is_some());
+    let local = member.attachment_local(&picture).unwrap();
+    assert_ne!(local, picture.path);
+    assert_eq!(std::fs::read(&local).unwrap(), b"\x89PNG not really");
+    assert!(local.ends_with("shot.png"), "{local:?}");
+    assert!(wakes.load(Ordering::SeqCst) > before, "the window was woken");
+
+    let file = member.attachment_file(&notes).unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "ship it on Friday");
+
+    let gone = rtveli_core::model::Attachment { id: rtveli_core::model::AttachmentId(9_999), ..notes };
+    assert!(member.attachment_file(&gone).is_err());
+}

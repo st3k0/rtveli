@@ -22,6 +22,7 @@ pub const SCENES: &[Scene] = &[
     ("model-picker", model_picker),
     ("focus", focus),
     ("steps", steps),
+    ("files", files),
     ("settings", settings),
     ("people", people),
     ("light", light),
@@ -129,6 +130,51 @@ pub fn chat(app: &mut App) {
     }
     event(app, ada, channel, SessionEvent::Usage { used: 43_700, size: 1_000_000 });
     event(app, ada, channel, SessionEvent::TurnEnded { stop_reason: "end_turn".into() });
+}
+
+/// You send Ada a screenshot and a log: the picture shows as itself, the log as a chip.
+pub fn files(app: &mut App) {
+    chat(app);
+    let Some(channel) = app.selected else { return };
+    let attached = [("login-error.png", screenshot()), ("server.log", b"ERROR session expired at 09:00:00\n".to_vec())]
+        .into_iter()
+        .filter_map(|(name, bytes)| app.core.attach(name, &bytes).ok())
+        .map(|a| a.id)
+        .collect();
+    let text = "Still failing after the update. Here's the page and the server log.".to_string();
+    if let Err(e) = app.core.execute(Command::Send { channel, text, attachments: attached }) {
+        panic!("preview message: {e}");
+    }
+}
+
+/// A made-up screenshot: a sign-in card with an error banner, as PNG bytes.
+fn screenshot() -> Vec<u8> {
+    let (w, h) = (520u32, 322u32);
+    let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let inside = |x0: u32, y0: u32, x1: u32, y1: u32| x >= x0 && x < x1 && y >= y0 && y < y1;
+            let pixel: [u8; 3] = if inside(140, 60, 380, 262) {
+                if inside(160, 80, 360, 104) {
+                    [235, 87, 87] // the error banner
+                } else if inside(160, 124, 360, 148) || inside(160, 160, 360, 184) {
+                    [236, 238, 242] // fields
+                } else if inside(160, 206, 360, 236) {
+                    [79, 110, 247] // the button
+                } else {
+                    [255, 255, 255]
+                }
+            } else {
+                let t = y as f32 / h as f32;
+                [(30.0 + 20.0 * t) as u8, (34.0 + 20.0 * t) as u8, (48.0 + 30.0 * t) as u8]
+            };
+            rgba.extend_from_slice(&[pixel[0], pixel[1], pixel[2], 255]);
+        }
+    }
+    let path = std::env::temp_dir().join(format!("rtveli-preview-{}.png", std::process::id()));
+    let bytes = rune::render::write_png(&path, w, h, &rgba).and_then(|()| std::fs::read(&path));
+    let _ = std::fs::remove_file(&path);
+    bytes.unwrap_or_default()
 }
 
 /// Ada is mid-turn and asks before running a command.

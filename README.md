@@ -115,8 +115,8 @@ cargo run -p rtveli-app
   reads for themselves.
 - **Attachments.** Attach files to a message with the paper clip, or drop them on the chat (on the
   web, paste a screenshot too). Rtveli keeps a copy and tells the agents the message goes to where
-  to read it; agents with tools open it themselves. Up to 25 MB a file. The web shows pictures as
-  pictures.
+  to read it; agents with tools open it themselves. Up to 25 MB a file. Pictures show as pictures,
+  and any file opens in its app with a click, on this computer or from a server.
 - **All of a chat's history.** Scroll to the top and older messages come a page at a time, without
   losing your place; a search hit from long ago brings the chat back to it.
 - **`@` for agents and files.** Type `@` and the composer lists the channel's agents (and `@all`)

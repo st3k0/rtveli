@@ -4,11 +4,14 @@
 
 use std::path::{Path, PathBuf};
 
-use rtveli_core::model::{AgentId, ChannelId, MessageBody, MessageId};
+use rtveli_core::model::{AgentId, Attachment, ChannelId, MessageBody, MessageId};
 use rtveli_core::{Command, Place};
 use rune::{ClipboardContent, Key, KeyEvent, PointerPress, Tx};
 
 use super::{App, Followup, focused};
+
+/// How wide a picture attachment shows in a message.
+pub const THUMBNAIL_WIDTH: f32 = 260.0;
 
 /// Links in agents' text that open an agent's chat: `rtveli://agent/3`.
 pub const AGENT_LINK: &str = "rtveli://agent/";
@@ -130,6 +133,39 @@ impl App {
         {
             self.error = Some(format!("Could not open {url}: {e}"));
         }
+    }
+
+    /// An attached file, opened in its app here: from a server, it comes here first.
+    pub fn open_attachment(&mut self, attachment: &Attachment) {
+        match self.core.attachment_file(attachment) {
+            Ok(path) => {
+                if let Err(e) = self.opener.open(&path) {
+                    self.error = Some(e);
+                }
+            }
+            Err(e) => self.error = Some(format!("Could not open {}: {e}", attachment.name)),
+        }
+    }
+
+    /// A picture attachment to show, once it's here and decoding: from a server it's fetched in
+    /// the background first, and the window wakes when it arrives.
+    pub fn thumbnail(&self, attachment: &Attachment) -> Option<rune::Pixels> {
+        if !attachment.is_image() {
+            return None;
+        }
+        if let Some(image) = self.thumbnails.borrow().get(&attachment.id) {
+            return image.error().is_none().then(|| image.pixels().clone());
+        }
+        let Some(path) = self.core.attachment_local(attachment) else {
+            self.core.fetch_attachment(attachment);
+            return None;
+        };
+        let mut images = self.images.borrow_mut();
+        let cache = images.get_or_insert_with(|| rune::ImageCache::new(self.wake.clone()));
+        let image = cache.file(path, THUMBNAIL_WIDTH, 2.0);
+        let pixels = image.pixels().clone();
+        self.thumbnails.borrow_mut().insert(attachment.id, image);
+        Some(pixels)
     }
 
     /// A file an agent changed: opened on this computer; on a server, its path is copied.
