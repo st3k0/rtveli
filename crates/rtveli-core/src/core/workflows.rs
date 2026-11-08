@@ -16,6 +16,9 @@ use super::turns::{SessionKey, Work};
 use crate::command::CoreError;
 use crate::schedule::{self, Due};
 
+/// How many of a workflow's runs its page lists.
+pub const RUN_HISTORY: usize = 20;
+
 impl Core {
     // Reading
 
@@ -30,6 +33,12 @@ impl Core {
     /// The workflow's run that is under way or waiting for approval, if any.
     pub fn active_run(&self, workflow: WorkflowId) -> Option<&Run> {
         self.runs.iter().find(|r| r.workflow == workflow)
+    }
+
+    /// Its latest runs, newest first: what a workflow's page lists.
+    pub fn workflow_runs(&self, workflow: WorkflowId) -> Result<Vec<Run>, CoreError> {
+        self.workflow(workflow).ok_or(StoreError::NoSuchWorkflow(workflow))?;
+        Ok(self.store.runs(workflow, RUN_HISTORY)?)
     }
 
     /// The workflow's latest run, active or over.

@@ -217,6 +217,10 @@ in the computer's time zone, computed with `jiff` so daylight-saving changes com
   and waits, as long as it takes. Approving moves on; rejecting ends the run.
 - **Runs** are stored as they go (`workflow_runs`). On start, a run waiting for approval keeps waiting; a
   run that was mid-step lost its agent's session, so it ends as failed and says why.
+- **History.** `Workspace::workflow_runs` gives a workflow's latest 20 runs, newest first (on a server
+  `GET /api/workflows/{id}/runs`, for anyone signed in). The snapshot carries only each workflow's
+  latest run, so a client reads the list when it opens a workflow and again when that latest run
+  moves (starts, changes step, ends): the desktop in `App::poll`, the web when it renders.
 - **Schedules.** `Core::poll` calls `run_due_workflows(now)`, and a clock thread wakes the client every
   20 seconds so that happens while nothing else does. Each workflow stores when its schedule last
   fired; the next time after that is due once now passes it. Due by less than a day: it runs (the

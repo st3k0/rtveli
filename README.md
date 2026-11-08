@@ -154,7 +154,9 @@ cargo run -p rtveli-app
 - **Workflows** run in a channel. Each step either asks an agent to do something (the next step waits
   for its turn to end) or waits for your approval, shown as a card with Approve and Reject. Schedules use
   the computer's time; a run missed by less than a day (asleep, or Rtveli closed) happens when Rtveli is
-  next open, and older ones are skipped.
+  next open, and older ones are skipped. A workflow's page lists its last 20 runs: when each started,
+  by hand or on schedule, and how it ended. On a server, owners make, edit, pause and delete workflows
+  in the web client too, and anyone runs them.
 
 Data lives in `~/Library/Application Support/run.rtveli.Rtveli` on macOS (`~/.local/share/rtveli` on Linux).
 `RTVELI_DATA_DIR=/some/folder` uses another place. New agents work in `~/Rtveli/<name>` unless you choose

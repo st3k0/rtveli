@@ -370,6 +370,7 @@ function render() {
   $("page").hidden = !state.page;
   if (state.page === "settings") renderSettings(data);
   else if (state.page === "changes") renderChanges(data);
+  else if (state.page === "workflow") renderWorkflow(data);
   else if (state.page === "board") renderBoard(data);
   else renderChannel(data, state.view);
 }
@@ -487,7 +488,7 @@ function renderSidebar(data) {
   $("search-box").hidden = inSettings;
   if (inSettings) {
     $("list-title").textContent = "Settings";
-    $("new-channel").hidden = $("new-agent").hidden = true;
+    $("new-channel").hidden = $("new-agent").hidden = $("new-workflow").hidden = true;
     $("list").replaceChildren(...settingsTabs().map(([id, title, name]) => el("li", {}, el("button", {
       class: "settings-tab", id: `settings-tab-${id}`, "aria-current": String(settingsTab() === id),
       onclick: () => { state.settingsTab = id; if (id === "usage") loadUsage(); render(); },
@@ -498,6 +499,7 @@ function renderSidebar(data) {
   $("list-title").textContent = SECTION_TITLES[section];
   $("new-channel").hidden = !isOwner() || section !== "chats";
   $("new-agent").hidden = !isOwner() || section !== "chats";
+  $("new-workflow").hidden = !isOwner() || section !== "workflows";
   const query = $("search").value.trim().toLowerCase();
   const matches = (...texts) => !query || texts.some((t) => (t || "").toLowerCase().includes(query));
   const empty = (text) => [el("li", { class: "empty-note" }, query ? "Nothing matches." : text)];
@@ -546,8 +548,177 @@ function branchPill(branch) {
 function workflowRow(w) {
   const status = w.run ? (w.run.status === "awaiting_approval" ? "Waiting for approval" : "Running") : !w.enabled ? "Paused" : (w.schedule_text || "By hand");
   const marker = w.run ? (w.run.status === "awaiting_approval" ? "warn" : "info") : null;
-  const item = rowButton(false, () => openChannel(w.channel), el("span", { class: "tile" }, icon("workflow", 16)), w.name, null, null, status, marker);
+  const item = rowButton(state.page === "workflow" && state.workflow === w.id, () => openWorkflow(w.id), el("span", { class: "tile" }, icon("workflow", 16)), w.name, null, null, status, marker);
   return w.run ? [item] : [item, el("li", {}, el("button", { class: "run-now", onclick: () => run({ command: "run_workflow", workflow: w.id }) }, "Run now"))];
+}
+
+// A workflow's page: what it does and when, Run now, and its past runs; owners edit and pause it.
+function openWorkflow(id) {
+  state.workflow = id;
+  state.page = "workflow";
+  state.runs = { workflow: id, list: null, seen: null, error: null };
+  render();
+}
+
+// The latest run, as a key: when it changes (a run starts, moves on, ends), the list is read again.
+const runKey = (w) => { const r = w.run || w.last_run; return r ? `${r.id}:${r.status}:${r.step}` : ""; };
+
+async function loadRuns(w) {
+  const runs = state.runs;
+  runs.seen = runKey(w);
+  try {
+    runs.list = await api(`/api/workflows/${w.id}/runs`);
+    runs.error = null;
+  } catch (e) {
+    runs.error = e.message;
+  }
+  if (state.page === "workflow" && state.workflow === w.id) render();
+}
+
+const RUN_WORDS = { running: ["Running", "info"], awaiting_approval: ["Waiting for approval", "warn"], done: ["Done", "ok"], rejected: ["Rejected", ""], failed: ["Failed", "bad"], cancelled: ["Stopped", ""] };
+const startedAt = (at) => new Date(at).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+function took(ms) {
+  const s = Math.max(0, Math.round(ms / 1000));
+  return s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`;
+}
+
+function renderWorkflow(data) {
+  const w = data.workflows.find((x) => x.id === state.workflow);
+  if (!w) {
+    state.page = null;
+    render();
+    return;
+  }
+  if (state.runs?.workflow !== w.id) state.runs = { workflow: w.id, list: null, seen: null, error: null };
+  if (state.runs.seen !== runKey(w)) loadRuns(w);
+  const channel = channelOf(w.channel);
+  const timing = !w.enabled ? "Paused" : w.schedule_text ? `${w.schedule_text}${w.next_run_text ? ` · next ${w.next_run_text}` : ""}` : "By hand";
+  const spec = { name: w.name, channel: w.channel, schedule: w.schedule, steps: w.steps, enabled: w.enabled };
+  const steps = w.steps.map((s, i) => el("li", { id: `workflow-step-${i}` },
+    el("strong", {}, s.type === "approve" ? "Approval" : agentName(s.agent)), " ", el("span", {}, s.text)));
+  const runs = state.runs;
+  const runList = runs.error ? el("p", { class: "note" }, runs.error)
+    : runs.list === null ? el("p", { class: "note" }, "Reading its runs…")
+    : !runs.list.length ? el("p", { class: "note" }, "No runs yet.")
+    : el("ul", { class: "run-list", id: "workflow-runs" }, runs.list.map((r) => {
+      const [word, tone] = RUN_WORDS[r.status] || [r.status, ""];
+      const at = r.status === "done" || r.status === "running" ? "" : ` at step ${r.step + 1}`;
+      return el("li", { id: `workflow-run-${r.id}`, class: `check-line ${tone}` }, el("i"),
+        el("span", { class: "grow" }, `${startedAt(r.started_at)} ${r.trigger === "schedule" ? "on schedule" : "by hand"}`),
+        el("span", { class: "note" }, `${word}${at}${r.finished_at ? ` · ${took(r.finished_at - r.started_at)}` : ""}`));
+    }));
+  $("page").replaceChildren(
+    el("div", { class: "changes-head" }, el("span", { class: "tile big" }, icon("workflow", 20)),
+      el("div", { class: "grow" }, el("h2", {}, w.name), el("div", { class: "note", id: "workflow-when" }, `#${channel?.name ?? "?"} · ${timing}`)),
+      el("button", { class: "ghost", onclick: () => openChannel(w.channel) }, "Open channel")),
+    el("div", { class: "changes-actions" },
+      el("button", { class: "primary", id: "workflow-run", disabled: Boolean(w.run), title: w.run ? "It's running" : null, onclick: () => run({ command: "run_workflow", workflow: w.id }) }, !w.run ? "Run now" : w.run.status === "awaiting_approval" ? "Waiting for approval" : "Running…"),
+      isOwner() ? el("button", { id: "workflow-edit", onclick: () => workflowDialog(w) }, icon("pencil", 14), "Edit") : null,
+      isOwner() ? el("button", { id: "workflow-pause", onclick: () => run({ command: "update_workflow", workflow: w.id, spec: { ...spec, enabled: !w.enabled } }) }, w.enabled ? "Pause" : "Resume") : null),
+    el("section", {}, el("h3", {}, "Steps"), el("ol", { class: "step-list" }, steps)),
+    el("section", {}, el("h3", {}, "Past runs"), runList));
+}
+
+// A new workflow, or one to change (owners): its channel, when it runs, and its steps.
+function workflowDialog(workflow) {
+  const groups = state.data.channels.filter((c) => c.kind === "group");
+  if (!groups.length) {
+    showError("Make a channel first: a workflow runs in one.");
+    return;
+  }
+  const name = el("input", { id: "workflow-name", placeholder: "Weekly report", autocomplete: "off", value: workflow?.name || "" });
+  const channel = el("select", { id: "workflow-channel" }, groups.map((c) => el("option", { value: c.id }, `#${c.name}`)));
+  channel.value = String(workflow?.channel ?? (channelOf(state.channel)?.kind === "group" ? state.channel : groups[0].id));
+  const scheduled = el("input", { id: "workflow-scheduled", type: "checkbox" });
+  scheduled.checked = Boolean(workflow?.schedule);
+  const DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+  const days = new Set(workflow?.schedule?.days ?? ["monday"]);
+  const dayRow = el("div", { class: "day-row" });
+  const drawDays = () => dayRow.replaceChildren(...DAYS.map((d) => el("button", {
+    type: "button", class: "day", id: `workflow-day-${d.slice(0, 3)}`, "aria-pressed": String(days.has(d)),
+    onclick: () => { if (days.has(d)) days.delete(d); else days.add(d); drawDays(); },
+  }, d.slice(0, 3).replace(/^./, (c) => c.toUpperCase()))));
+  drawDays();
+  const pad = (n) => String(n).padStart(2, "0");
+  const time = el("input", { id: "workflow-time", type: "time", value: workflow?.schedule ? `${pad(workflow.schedule.hour)}:${pad(workflow.schedule.minute)}` : "09:00" });
+  const schedulePart = el("div", {}, el("label", {}, "Days"), dayRow, ...field("Time", time, "In the server's time zone."));
+  const showSchedule = () => { schedulePart.hidden = !scheduled.checked; };
+  scheduled.addEventListener("change", showSchedule);
+  showSchedule();
+
+  const stepList = el("div", { class: "step-editor", id: "workflow-steps" });
+  const membersOf = () => channelOf(Number(channel.value))?.members ?? [];
+  const stepRow = (step) => {
+    const kind = el("select", { class: "step-kind" }, el("option", { value: "ask" }, "Ask an agent"), el("option", { value: "approve" }, "Wait for approval"));
+    kind.value = step.type;
+    const agent = el("select", { class: "step-agent" });
+    const fillAgents = () => {
+      const keep = agent.value || String(step.agent ?? "");
+      agent.replaceChildren(...membersOf().map((id) => el("option", { value: id }, agentName(id))));
+      if ([...agent.options].some((o) => o.value === keep)) agent.value = keep;
+    };
+    fillAgents();
+    const text = el("textarea", { class: "step-text", rows: 2, placeholder: "What to do, or what to approve" });
+    text.value = step.text || "";
+    const line = el("div", { class: "step-row" },
+      el("div", { class: "inline" }, kind, agent, el("button", { type: "button", class: "ghost", onclick: () => line.remove() }, "Remove")), text);
+    const showAgent = () => { agent.hidden = kind.value !== "ask"; };
+    kind.addEventListener("change", showAgent);
+    showAgent();
+    line.fillAgents = fillAgents;
+    return line;
+  };
+  stepList.append(...(workflow?.steps ?? [{ type: "ask", agent: membersOf()[0], text: "" }]).map(stepRow));
+  channel.addEventListener("change", () => { for (const row of stepList.children) row.fillAgents(); });
+  const paused = el("input", { id: "workflow-paused", type: "checkbox" });
+  paused.checked = workflow ? !workflow.enabled : false;
+
+  dialog(workflow ? `Edit ${workflow.name}` : "New workflow", [
+    ...field("Name", name, "What it does, in a few words."),
+    ...field("Channel", channel, "Its steps are posted, and its agents work, here."),
+    el("label", { class: "check" }, scheduled, " Run on a schedule"),
+    el("p", { class: "help" }, "Otherwise it runs when someone presses Run now."),
+    schedulePart,
+    el("label", {}, "Steps"), stepList,
+    el("div", { class: "inline" },
+      el("button", { type: "button", id: "workflow-add-ask", onclick: () => stepList.append(stepRow({ type: "ask", agent: membersOf()[0], text: "" })) }, "Add a step"),
+      el("button", { type: "button", id: "workflow-add-approval", onclick: () => stepList.append(stepRow({ type: "approve", text: "" })) }, "Add an approval")),
+    el("p", { class: "help" }, "Each step waits for the one before. An approval waits for a person, as long as it takes."),
+    el("label", { class: "check" }, paused, " Paused"),
+    el("p", { class: "help" }, "A paused workflow keeps its schedule but doesn't run on it."),
+    workflow ? deleteButton("workflow-delete", "Delete workflow", `Delete ${workflow.name} and its runs? Press again`, async () => {
+      await api("/api/command", { method: "POST", body: JSON.stringify({ command: "delete_workflow", workflow: workflow.id }) });
+      state.page = null;
+      refresh();
+    }) : null,
+  ], workflow ? "Save" : "Create", async () => {
+    let schedule = null;
+    if (scheduled.checked) {
+      const [hour, minute] = time.value.split(":").map(Number);
+      if (!time.value || !Number.isInteger(hour) || !Number.isInteger(minute)) throw new Error("Choose a time.");
+      if (!days.size) throw new Error("Choose at least one day.");
+      schedule = { days: DAYS.filter((d) => days.has(d)), hour, minute };
+    }
+    const steps = [...stepList.children].map((row) => {
+      const type = row.querySelector(".step-kind").value;
+      const text = row.querySelector(".step-text").value;
+      if (type === "approve") return { type, text };
+      const agent = Number(row.querySelector(".step-agent").value);
+      if (!agent) throw new Error("Each step for an agent needs one from the channel.");
+      return { type, agent, text };
+    });
+    const spec = { name: name.value, channel: Number(channel.value), schedule, steps, enabled: !paused.checked };
+    const command = workflow ? { command: "update_workflow", workflow: workflow.id, spec } : { command: "create_workflow", spec };
+    const answer = await api("/api/command", { method: "POST", body: JSON.stringify(command) });
+    if (answer.outcome?.WorkflowCreated != null) {
+      state.workflow = answer.outcome.WorkflowCreated;
+      state.page = "workflow";
+      state.runs = null;
+    }
+    refresh();
+    return true;
+  });
+  name.focus();
 }
 
 // An isolated agent's Changes: its branch's files, and Merge / Open a PR / Discard for owners.
@@ -2462,5 +2633,6 @@ function channelDialog(channel) {
 
 $("new-agent").addEventListener("click", () => agentDialog(null));
 $("new-channel").addEventListener("click", () => channelDialog(null));
+$("new-workflow").addEventListener("click", () => workflowDialog(null));
 
 start();

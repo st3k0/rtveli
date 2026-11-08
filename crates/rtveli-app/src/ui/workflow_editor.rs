@@ -35,6 +35,7 @@ pub fn view(app: &App, k: &Kit) -> El {
     fields.push(paused);
     if let Some(id) = editor.workflow {
         fields.push(status_line(app, id, k));
+        fields.push(past_runs(app, k));
     }
     if let Some(error) = &editor.error {
         fields.push(form::error("workflow-error", error, k));
@@ -216,6 +217,61 @@ fn steps(app: &App, k: &Kit) -> El {
         );
     list = list.child(add);
     form::group("Steps", "Each step waits for the one before. An approval waits for you, as long as it takes.", list, k)
+}
+
+/// Its latest runs: when each started, how, how it ended, and how long it took.
+fn past_runs(app: &App, k: &Kit) -> El {
+    use rtveli_core::model::RunTrigger;
+    let editor = &app.workflow_editor;
+    let mut list = col().key("workflow-runs").w_full().gap(0.0);
+    if let Some(error) = &editor.runs_error {
+        list = list.child(text(error.clone()).font(k.ty.small).color(k.c.danger.fg).wrap().w_full());
+    } else if editor.runs.is_empty() {
+        list = list.child(text("No runs yet.").font(k.ty.small).color(k.c.text_muted));
+    }
+    for run in &editor.runs {
+        let (word, color) = match run.status {
+            RunStatus::Running => ("Running".to_string(), k.c.info.fg),
+            RunStatus::AwaitingApproval => (format!("Waiting for approval at step {}", run.step + 1), k.c.warning.fg),
+            RunStatus::Done => ("Done".to_string(), k.c.success.fg),
+            RunStatus::Rejected => (format!("Rejected at step {}", run.step + 1), k.c.text_muted),
+            RunStatus::Failed => (format!("Failed at step {}", run.step + 1), k.c.danger.fg),
+            RunStatus::Cancelled => (format!("Stopped at step {}", run.step + 1), k.c.text_muted),
+        };
+        let how = match run.trigger {
+            RunTrigger::Schedule => "on schedule",
+            RunTrigger::Manual => "by hand",
+        };
+        let took = run.finished_at.map(|end| format!(" · {}", took(end.0 - run.started_at.0))).unwrap_or_default();
+        list = list.child(
+            row()
+                .key(format!("workflow-run-{}", run.id.0))
+                .w_full()
+                .gap(8.0)
+                .py(6.0)
+                .center_y()
+                .child(rune::el().size(7.0, 7.0).radius(4.0).fill(color))
+                .child(
+                    text(format!("{} {how}", app.core.local_time(run.started_at)))
+                        .font(k.ty.small)
+                        .color(k.c.text_base)
+                        .shrink(),
+                )
+                .child(spacer())
+                .child(text(format!("{word}{took}")).font(k.ty.small).color(k.c.text_muted)),
+        );
+    }
+    form::group("Past runs", "The latest 20, newest first.", list, k)
+}
+
+/// "12 s", "4 min", "2 h 5 min".
+fn took(millis: i64) -> String {
+    let seconds = (millis / 1000).max(0);
+    match seconds {
+        s if s < 60 => format!("{s} s"),
+        s if s < 3600 => format!("{} min", s / 60),
+        s => format!("{} h {} min", s / 3600, (s % 3600) / 60),
+    }
 }
 
 fn status_line(app: &App, workflow: rtveli_core::model::WorkflowId, k: &Kit) -> El {

@@ -134,6 +134,15 @@ impl Store {
         rows.map(|row| row?.into_run()).collect()
     }
 
+    /// The workflow's latest `limit` runs, newest first.
+    pub fn runs(&self, workflow: WorkflowId, limit: usize) -> Result<Vec<Run>> {
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT {RUN_COLUMNS} FROM workflow_runs WHERE workflow_id = ?1 ORDER BY id DESC LIMIT ?2"
+        ))?;
+        let rows = stmt.query_map(params![workflow.0, limit as i64], RunRow::read)?;
+        rows.map(|row| row?.into_run()).collect()
+    }
+
     /// The workflow's latest run, if it has run.
     pub fn latest_run(&self, workflow: WorkflowId) -> Result<Option<Run>> {
         self.conn
