@@ -18,6 +18,8 @@ mod search;
 mod sessions;
 pub use sessions::SavedSession;
 mod skills;
+mod spend;
+pub use spend::UsageRecord;
 mod tasks;
 mod workflows;
 

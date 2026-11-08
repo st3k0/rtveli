@@ -136,7 +136,7 @@ pub(crate) struct Live {
     /// No prompt sent yet: the next one carries instructions and history.
     fresh: bool,
     /// The last channel message the agent has been shown.
-    seen: Option<MessageId>,
+    pub(super) seen: Option<MessageId>,
     /// The running turn's handoff depth (0 when the user started it).
     pub(super) depth: u8,
     /// This session's team tools token.
@@ -157,6 +157,8 @@ pub(crate) struct Live {
     /// The program stopped mid-work: what it was doing, to carry on with ([`Core::after_exit`]),
     /// and its exit code.
     crashed: Option<(Option<Work>, Option<i32>)>,
+    /// What the running turn has spent so far.
+    pub(super) tokens: rtveli_model::Tokens,
 }
 
 impl Live {
@@ -178,6 +180,7 @@ impl Live {
             origin: None,
             task: None,
             crashed: None,
+            tokens: rtveli_model::Tokens::default(),
         }
     }
 
@@ -497,6 +500,7 @@ impl Core {
     fn after_turn(&mut self, key: SessionKey) {
         // A turn that ends as turns do: the program is well again.
         self.crashes.remove(&key);
+        self.record_spend(key);
         self.checkpoint(key);
         self.refresh_branch(key.agent);
         let Some(live) = self.live.get_mut(&key) else { return };
@@ -662,6 +666,7 @@ impl Core {
                 }
             }
             SessionEvent::Usage { used, size } => live.usage = Some(Usage { used, size }),
+            SessionEvent::Tokens(tokens) => live.tokens.add(tokens),
             SessionEvent::TurnEnded { stop_reason } => {
                 live.last_stop = Some(stop_reason.clone());
                 live.working = false;

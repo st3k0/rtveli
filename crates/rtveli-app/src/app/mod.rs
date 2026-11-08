@@ -27,6 +27,7 @@ mod places;
 mod prefs;
 mod rules;
 mod skills;
+mod spend;
 mod suggest;
 mod tasks;
 mod workflow;
@@ -43,6 +44,7 @@ pub use places::{MCP_FLAG, Places};
 pub use prefs::{Prefs, TextSize, Theme};
 pub use rules::RuleForm;
 pub use skills::SkillForm;
+pub use spend::UsageView;
 use suggest::Suggest;
 pub use suggest::Suggestion;
 pub use tasks::{Import, TaskForm};
@@ -74,6 +76,8 @@ pub enum SettingsTab {
     /// This computer or a server: connect and disconnect.
     Workspace,
     Providers,
+    /// What agents spent, and models' prices.
+    Usage,
     Skills,
     Memory,
     Permissions,
@@ -83,10 +87,11 @@ pub enum SettingsTab {
 }
 
 impl SettingsTab {
-    pub const ALL: [SettingsTab; 8] = [
+    pub const ALL: [SettingsTab; 9] = [
         SettingsTab::General,
         SettingsTab::Workspace,
         SettingsTab::Providers,
+        SettingsTab::Usage,
         SettingsTab::Skills,
         SettingsTab::Memory,
         SettingsTab::Permissions,
@@ -99,6 +104,7 @@ impl SettingsTab {
             SettingsTab::General => "General",
             SettingsTab::Workspace => "Workspace",
             SettingsTab::Providers => "Providers",
+            SettingsTab::Usage => "Usage",
             SettingsTab::Skills => "Skills",
             SettingsTab::Memory => "Team memory",
             SettingsTab::Permissions => "Permissions",
@@ -113,6 +119,7 @@ impl SettingsTab {
             SettingsTab::General => "general",
             SettingsTab::Workspace => "workspace",
             SettingsTab::Providers => "providers",
+            SettingsTab::Usage => "usage",
             SettingsTab::Skills => "skills",
             SettingsTab::Memory => "memory",
             SettingsTab::Permissions => "permissions",
@@ -156,6 +163,8 @@ pub struct App {
     /// A server's invite form, and its webhook form, in Settings.
     pub people: People,
     pub hooks: Hooks,
+    /// Settings → Usage: the report, fetched when it opens, and the price form.
+    pub usage: UsageView,
     pub memory_form: MemoryForm,
     pub skill_form: SkillForm,
     pub task_form: TaskForm,
@@ -267,6 +276,7 @@ impl App {
             rule_form: RuleForm::default(),
             people: People::default(),
             hooks: Hooks::default(),
+            usage: UsageView::default(),
             memory_form: MemoryForm::default(),
             skill_form: SkillForm::default(),
             task_form: TaskForm::default(),
@@ -525,6 +535,9 @@ impl App {
     pub fn choose_settings_tab(&mut self, tab: SettingsTab) {
         self.settings_tab = tab;
         self.reset_secrets();
+        if tab == SettingsTab::Usage {
+            self.load_usage();
+        }
     }
 
     pub fn dismiss_error(&mut self) {

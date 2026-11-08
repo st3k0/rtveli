@@ -47,6 +47,7 @@ pub fn router(engine: Engine) -> Router {
         .route("/api/channels/{id}/earlier", get(earlier))
         .route("/api/agents/{id}/changes", get(changes))
         .route("/api/search", get(search))
+        .route("/api/usage", get(usage))
         .route("/api/hooks/{token}", post(hook))
         .route("/api/channels/{id}/files", get(files))
         .route(
@@ -197,6 +198,12 @@ async fn earlier(
         .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "No such channel.".into()))?;
     page.map(|(messages, more)| Json(EarlierMessages { messages, more }))
         .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+}
+
+/// What agents spent lately, for anyone signed in; prices are the owner's to change.
+async fn usage(State(engine): State<Engine>, Me(_): Me) -> Result<Json<rtveli_core::model::UsageReport>, ApiError> {
+    let report = engine.read(|core| core.usage_report()).await.map_err(|_| gone())?;
+    report.map(Json).map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }
 
 /// What an isolated agent's branch changed, file by file. Anyone may look; only owners merge.

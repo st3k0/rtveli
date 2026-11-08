@@ -436,6 +436,7 @@ function showSection(section) {
 function openSettings(tab) {
   state.page = "settings";
   if (typeof tab === "string") state.settingsTab = tab;
+  if (settingsTab() === "usage") loadUsage();
   // Its parts are in the list's place.
   setPane("left", true);
   render();
@@ -466,7 +467,7 @@ function rowButton(current, onclick, face, name, tag, when, line, marker, unread
 
 // Settings' parts, in the list's place while Settings is open.
 const SETTINGS_TABS = [
-  ["general", "General", "palette"], ["workspace", "Workspace", "server"], ["providers", "Providers", "plug"],
+  ["general", "General", "palette"], ["workspace", "Workspace", "server"], ["providers", "Providers", "plug"], ["usage", "Usage", "chart-column"],
   ["skills", "Skills", "sparkles"], ["memory", "Team memory", "brain"], ["permissions", "Permissions", "shield-check"],
   ["webhooks", "Webhooks", "webhook"], ["about", "About", "info"],
 ];
@@ -482,7 +483,7 @@ function renderSidebar(data) {
     $("new-channel").hidden = $("new-agent").hidden = true;
     $("list").replaceChildren(...settingsTabs().map(([id, title, name]) => el("li", {}, el("button", {
       class: "settings-tab", id: `settings-tab-${id}`, "aria-current": String(settingsTab() === id),
-      onclick: () => { state.settingsTab = id; render(); },
+      onclick: () => { state.settingsTab = id; if (id === "usage") loadUsage(); render(); },
     }, icon(name, 16), title))));
     return;
   }
@@ -679,6 +680,87 @@ function importDialog() {
 }
 
 // Webhooks: addresses that put tasks on the board when posted to (GitHub issue events, scripts).
+// What turns spend: "12.4k tokens · $0.031", like the desktop app.
+const shortCount = (n, unit, size) => `${(n / size).toFixed(1).replace(/\.0$/, "")}${unit}`;
+const countLabel = (n) => (n < 1000 ? String(n) : n < 1e6 ? shortCount(n, "k", 1e3) : shortCount(n, "M", 1e6));
+const dollars = (micros) => (micros === 0 ? "$0" : micros < 1000 ? "<$0.001" : micros < 1e6 ? `$${(micros / 1e6).toFixed(3)}` : `$${(micros / 1e6).toFixed(2)}`);
+const tokensOf = (s) => s.tokens.input + s.tokens.output;
+const spendLabel = (s) => `${countLabel(tokensOf(s))} tokens${s.cost_micros == null ? "" : ` · ${dollars(s.cost_micros)}`}`;
+function addSpend(a, b) {
+  const cost = a.cost_micros == null && b.cost_micros == null ? null : (a.cost_micros || 0) + (b.cost_micros || 0);
+  const t = (k) => (a.tokens[k] || 0) + (b.tokens[k] || 0);
+  return { tokens: { input: t("input"), output: t("output"), cached: t("cached") }, cost_micros: cost };
+}
+const PROVIDER_IDS = { claude_code: "Claude Code", codex: "Codex", gemini: "Gemini", opencode: "OpenCode", cursor: "Cursor", grok: "Grok", cline: "Cline", ollama: "Ollama", open_ai: "OpenAI API", custom: "Custom" };
+
+// Settings → Usage: the last 30 days, fetched when the part opens.
+async function loadUsage() {
+  try {
+    state.usage = await api("/api/usage");
+  } catch (e) {
+    state.usage = { error: e.message };
+  }
+  if (state.page === "settings") render();
+}
+
+function usageParts() {
+  const card = (...children) => el("div", { class: "settings-card" }, ...children);
+  const section = (title, ...children) => el("section", {}, el("h3", {}, title), ...children);
+  const report = state.usage;
+  if (!report) return [section("Usage", card(el("div", { class: "settings-row note" }, "Loading…")))];
+  if (report.error) return [section("Usage", card(el("div", { class: "settings-row note" }, report.error)))];
+  const empty = tokensOf(report.total) === 0;
+  const most = Math.max(1, ...report.days.map((d) => tokensOf(d.spend)));
+  const bars = el("div", { class: "usage-days", id: "usage-days" }, report.days.map((d, i) => {
+    const n = tokensOf(d.spend);
+    return el("div", { class: n ? "bar" : "bar none", id: `usage-day-${i}`, title: `${d.day}: ${spendLabel(d.spend)}`, style: `height:${n ? Math.max(4, (n / most) * 96) : 2}px` });
+  }));
+  const shares = (list) => card(...list.map((s) => el("div", { class: "settings-row" }, el("span", { class: "grow" }, s.name), el("span", { class: "note" }, spendLabel(s.spend)))));
+  const priceText = (p) => `$${p.input} in · $${p.output} out${p.cached == null ? "" : ` · $${p.cached} cached`}, per M tokens`;
+  const unused = report.prices.filter((p) => !report.models.some((m) => m.model === p.model));
+  const models = [...report.models, ...unused.map((p) => ({ model: p.model, provider: "", spend: null, price: p }))];
+  const modelRows = models.map((m) => el("div", { class: "settings-row", id: `usage-model-${m.model.replace(/\//g, "-")}` },
+    el("div", { class: "grow" }, el("code", {}, m.model), el("div", { class: "note" }, m.price ? priceText(m.price) : `${PROVIDER_IDS[m.provider] || m.provider || "No provider"} · no price`)),
+    m.spend ? el("span", { class: "note" }, spendLabel(m.spend)) : null,
+    isOwner() ? el("button", { class: "ghost", id: `usage-price-${m.model.replace(/\//g, "-")}`, onclick: () => priceDialog(m.model, m.price) }, m.price ? "Change" : "Price…") : null,
+    isOwner() && m.price ? el("button", { class: "ghost", onclick: async () => { if (await run({ command: "remove_price", model: m.model })) loadUsage(); } }, "Remove") : null));
+  return [
+    section("Last 30 days", card(
+      el("div", { class: "settings-row" }, el("strong", { id: "usage-total" }, empty ? "Nothing spent in the last 30 days." : spendLabel(report.total))),
+      empty ? null : el("div", { class: "settings-row usage-chart" }, bars),
+      empty ? null : el("div", { class: "settings-row note usage-ends" }, el("span", {}, report.days[0]?.day), el("span", {}, "Today")),
+      el("div", { class: "settings-row note" }, "Agents on Claude Code, Codex and the other programs spend from their plans, so they count tokens; price a model below to count money too. Ollama runs on the server, free."))),
+    report.agents.length ? section("By agent", shares(report.agents)) : null,
+    report.channels.length ? section("By channel", shares(report.channels)) : null,
+    section("By model", card(...(modelRows.length ? modelRows : [el("div", { class: "settings-row note" }, "No models used yet.")])),
+      isOwner() ? card(el("div", { class: "settings-row" }, el("button", { id: "price-new", onclick: () => priceDialog("", null) }, "Price a model…"))) : null),
+  ].filter(Boolean);
+}
+
+// A model's prices, in dollars per million tokens. A dialog, so a re-render doesn't lose them.
+function priceDialog(model, price) {
+  const input = (id, value, placeholder) => el("input", { id, value: value ?? "", placeholder, inputmode: "decimal", autocomplete: "off" });
+  const name = el("input", { id: "price-model", value: model, placeholder: "gpt-5", autocomplete: "off" });
+  const fresh = input("price-input", price?.input, "3");
+  const written = input("price-output", price?.output, "15");
+  const cached = input("price-cached", price?.cached, "0.3");
+  dialog(model ? `Price ${model}` : "Price a model", [
+    ...field("Model", name, "As agents name it, or a provider's default, like claude_code/default."),
+    ...field("Input, per million tokens", fresh), ...field("Output, per million tokens", written),
+    ...field("Cached input (optional)", cached, "Left empty, cached input costs what other input does."),
+  ], "Save price", async () => {
+    const number = (field) => Number(field.value.trim().replace(/^\$/, ""));
+    const price = { model: name.value.trim(), input: number(fresh), output: number(written), cached: cached.value.trim() ? number(cached) : null };
+    if (!fresh.value.trim() || !written.value.trim() || [price.input, price.output, price.cached ?? 0].some((n) => !Number.isFinite(n))) {
+      throw new Error("Type prices as numbers of dollars, like 3 or 0.25.");
+    }
+    await api("/api/command", { method: "POST", body: JSON.stringify({ command: "set_price", price }) });
+    loadUsage();
+    return true;
+  });
+  (model ? fresh : name).focus();
+}
+
 function hooks(data) {
   const out = [el("div", { class: "settings-row note" }, "Post JSON with a title (and notes, url) to a webhook's address, or point a GitHub repository's issue events at it, and the task goes on the board.")];
   for (const h of data.hooks || []) {
@@ -770,6 +852,7 @@ function renderSettings(data) {
       section("People", card(...people, isOwner() ? el("div", { class: "settings-row" }, el("button", { onclick: invite }, "Invite a teammate")) : null)),
     ],
     providers: () => [section("Providers", card(...providers))],
+    usage: () => usageParts(),
     skills: () => [section("Skills", card(...skills(data)))],
     memory: () => [section("What every agent knows", card(...memories(data)))],
     permissions: () => [section("Permission rules", card(...rules(data)))],
@@ -1263,8 +1346,12 @@ function block(b, channel) {
       const a = b.author;
       const face = a.kind === "agent" ? agentFace(a.id, 32) : a.kind === "person" ? avatar("person", a.id, a.name, 32) : avatar("person", 0, "?", 32);
       const name = a.kind === "agent" || a.kind === "person" ? a.name : "Someone at the server";
+      // What the turn spent, once it ended.
+      const spent = b.items.flatMap((item) => (item.steps ? item.steps : [item.m])).map((m) => m.spent).filter(Boolean)
+        .reduce((sum, s) => (sum ? addSpend(sum, s) : s), null);
       return el("div", { class: "turn" }, face, el("div", { class: "turn-body" },
-        el("div", { class: "turn-head" }, el("span", { class: "who" }, name), el("span", { class: "time", title: new Date(b.at).toLocaleString() }, clock(b.at))),
+        el("div", { class: "turn-head" }, el("span", { class: "who" }, name), el("span", { class: "time", title: new Date(b.at).toLocaleString() }, clock(b.at)),
+          spent ? el("span", { class: "time spent", title: "What this turn spent" }, spendLabel(spent)) : null),
         b.items.map((item) => (item.steps ? steps(item.steps) : tag(entry(item.m, channel), item.m)))));
     }
   }

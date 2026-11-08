@@ -2,9 +2,9 @@
 //! an in-memory core, with agent events applied directly: no agent program starts.
 
 use rtveli_core::model::{
-    AgentId, AgentRef, AgentSpec, ChannelId, ChannelSpec, FileEdit, Look, MessageBody, PermissionKind,
-    PermissionOption, PermissionRequest, Provider, RequestId, Schedule, Shape, Step, Swatch, ToolCall, ToolStatus,
-    Weekday, WorkflowSpec,
+    AgentId, AgentRef, AgentSpec, ChannelId, ChannelSpec, FileEdit, Look, MessageBody, ModelPrice, PermissionKind,
+    PermissionOption, PermissionRequest, Provider, RequestId, Schedule, Shape, Step, Swatch, Tokens, ToolCall,
+    ToolStatus, Weekday, WorkflowSpec,
 };
 use rtveli_core::{Command, Outcome, SessionEvent};
 
@@ -24,6 +24,7 @@ pub const SCENES: &[Scene] = &[
     ("steps", steps),
     ("files", files),
     ("settings", settings),
+    ("usage", usage),
     ("people", people),
     ("light", light),
     ("channel-editor", channel_editor),
@@ -129,6 +130,7 @@ pub fn chat(app: &mut App) {
         event(app, ada, channel, SessionEvent::MessageChunk(chunk.into()));
     }
     event(app, ada, channel, SessionEvent::Usage { used: 43_700, size: 1_000_000 });
+    event(app, ada, channel, SessionEvent::Tokens(Tokens { input: 18_400, output: 2_150, cached: 12_000 }));
     event(app, ada, channel, SessionEvent::TurnEnded { stop_reason: "end_turn".into() });
 }
 
@@ -242,6 +244,7 @@ pub fn team(app: &mut App) {
         panic!("preview handoff: {e}");
     }
     event(app, ada, launch, SessionEvent::MessageChunk("Fixed, and handed the review to Linus.".into()));
+    event(app, ada, launch, SessionEvent::Tokens(Tokens { input: 24_800, output: 3_100, cached: 16_000 }));
     event(app, ada, launch, SessionEvent::TurnEnded { stop_reason: "end_turn".into() });
     event(app, linus, launch, tool("r1", "Run `cargo test`", "execute", ToolStatus::InProgress, vec![]));
     if let Err(e) = core(app).post_as(launch, linus, MessageBody::Agent { text: "On it.".into() }) {
@@ -301,6 +304,41 @@ pub fn settings(app: &mut App) {
     app.open_settings();
 }
 
+/// Settings → Usage after a month of the team's work, Linus's model priced.
+pub fn usage(app: &mut App) {
+    team(app);
+    let price = ModelPrice { model: "gpt-6-luna".into(), input: 1.25, output: 10.0, cached: Some(0.125) };
+    if let Err(e) = app.core.execute(Command::SetPrice { price }) {
+        panic!("preview price: {e}");
+    }
+    let (Some(ada), Some(linus)) = (agent_named(app, "Ada"), agent_named(app, "Linus")) else { return };
+    let Some(launch) = app.core.channels().iter().find(|c| c.name() == "launch").map(|c| c.id) else { return };
+    let day = 24 * 60 * 60 * 1000;
+    let now = rtveli_core::model::Timestamp::now().0;
+    for i in 0..30u64 {
+        // A working rhythm: busier midweek, quiet some days.
+        let busy = [3, 5, 8, 9, 6, 1, 0][(i % 7) as usize];
+        if busy == 0 {
+            continue;
+        }
+        let at = rtveli_core::model::Timestamp(now - (29 - i as i64) * day);
+        let ada_tokens = Tokens { input: busy * 41_000, output: busy * 5_200, cached: busy * 26_000 };
+        let linus_tokens = Tokens { input: busy * 17_000, output: busy * 2_400, cached: busy * 9_000 };
+        for (agent, tokens) in [(ada, ada_tokens), (linus, linus_tokens)] {
+            if let Some(core) = app.core.local()
+                && let Err(e) = core.record_spend_at(agent, launch, tokens, at)
+            {
+                panic!("preview spend: {e}");
+            }
+        }
+    }
+    app.open_settings_tab(crate::app::SettingsTab::Usage);
+}
+
+fn agent_named(app: &App, name: &str) -> Option<AgentId> {
+    app.core.agents().iter().find(|a| a.name() == name).map(|a| a.id)
+}
+
 /// Settings → Workspace. With `--connect` to a server you own, its people and a fresh invite.
 pub fn people(app: &mut App) {
     if matches!(app.core.place(), rtveli_core::Place::Here) {
@@ -339,6 +377,7 @@ pub fn approval(app: &mut App) {
     event(app, ada, launch, tool("w2", "Edit report.md", "edit", ToolStatus::Completed, vec![]));
     let reply = "The report is in `report.md`: **12 commits**, the sign-in fix shipped, and two reviews are open.";
     event(app, ada, launch, SessionEvent::MessageChunk(reply.into()));
+    event(app, ada, launch, SessionEvent::Tokens(Tokens { input: 24_800, output: 3_100, cached: 16_000 }));
     event(app, ada, launch, SessionEvent::TurnEnded { stop_reason: "end_turn".into() });
     app.open_channel(launch);
 }

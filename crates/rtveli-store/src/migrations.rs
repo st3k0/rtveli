@@ -257,6 +257,32 @@ const MIGRATIONS: &[&str] = &[
         created_at  INTEGER NOT NULL
     ) STRICT;
     "#,
+    // 17: what turns spend. Each turn's tokens (and cost, where its model has a price) in a
+    // ledger kept even when messages go; the turn's last message shows it too. Prices per model.
+    r#"
+    ALTER TABLE messages ADD COLUMN spent TEXT;
+    CREATE TABLE usage (
+        id          INTEGER PRIMARY KEY,
+        agent_id    INTEGER,
+        agent_name  TEXT    NOT NULL,
+        channel_id  INTEGER,
+        message_id  INTEGER,
+        provider    TEXT    NOT NULL,
+        model       TEXT    NOT NULL,
+        input       INTEGER NOT NULL,
+        output      INTEGER NOT NULL,
+        cached      INTEGER NOT NULL,
+        cost_micros INTEGER,
+        at          INTEGER NOT NULL
+    ) STRICT;
+    CREATE INDEX usage_at ON usage(at);
+    CREATE TABLE prices (
+        model  TEXT PRIMARY KEY,
+        input  REAL NOT NULL,
+        output REAL NOT NULL,
+        cached REAL
+    ) STRICT;
+    "#,
 ];
 
 /// The schema version this build writes.

@@ -184,6 +184,10 @@ pub trait Workspace {
     /// asks it, and waits.
     fn changes(&mut self, agent: AgentId) -> Result<Vec<rtveli_model::FileEdit>, CoreError>;
 
+    /// What agents spent in the last 30 days, and the models' prices. On a server this asks
+    /// it, and waits.
+    fn usage_report(&mut self) -> Result<rtveli_model::UsageReport, CoreError>;
+
     /// The people on a server, as of its latest state. This computer has nobody else.
     fn team(&self) -> &[Person] {
         &[]
@@ -309,6 +313,9 @@ impl Workspace for Core {
     }
     fn has_earlier(&self, channel: ChannelId) -> bool {
         Core::has_earlier(self, channel)
+    }
+    fn usage_report(&mut self) -> Result<rtveli_model::UsageReport, CoreError> {
+        Core::usage_report(self)
     }
     fn load_earlier(&mut self, channel: ChannelId) -> Result<usize, CoreError> {
         Core::load_earlier(self, channel)

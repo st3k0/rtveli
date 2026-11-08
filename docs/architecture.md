@@ -433,6 +433,23 @@ repository never touch each other's files or the user's checkout.
   message opens its channel, brings older messages back to it if it's further back than those
   held (`Workspace::load_earlier_to`), marks it and scrolls it into view.
 
+## Spending
+
+- **Counted per turn.** Agents report what a turn spends as `SessionEvent::Tokens` increments:
+  ACP agents in the prompt reply's `usage`, Codex in each `tokenUsage/updated`'s `last` (one per
+  model call), OpenAI-compatible servers in the stream's last chunk (`stream_options.include_usage`),
+  Ollama in its last line. The session adds them up; when the turn ends the core prices them,
+  writes a row to the `usage` ledger (agent and channel by id and name, provider, model, tokens,
+  cost) and puts the `Spend` on the agent's last message of the turn (`messages.spent`), which both
+  clients show beside the turn's time.
+- **Priced per model.** Prices are dollars per million tokens, by model id (`prices`), set by the
+  workspace's owners (`SetPrice`, `RemovePrice`). Rtveli ships none: providers change them. A
+  provider left on its default model is priced as `<provider>/default`. Unpriced turns count tokens
+  only, Ollama's cost nothing, and money is kept in millionths of a dollar so totals add up exactly.
+- **Reported.** `Workspace::usage_report` (on a server `GET /api/usage`, for anyone signed in) adds up
+  the last 30 days by day in the workspace's time zone, by agent, by channel and by model, for
+  Settings → Usage.
+
 ## History
 
 A channel opens on its latest messages: this computer's core loads 1,000, a server sends 300.

@@ -93,6 +93,9 @@ cargo run -p rtveli-app
   agent's branch on each card. Import a repository's open GitHub issues as tasks (with your
   signed-in `gh`), and on a server make webhooks (Settings → Webhooks, in either client): point
   GitHub's issue events or a script at one and new tasks go up, started at once if you like.
+- **What agents spend.** Each turn shows its tokens (and cost, once its model has a price) beside
+  its time, and Settings → Usage adds up the last 30 days by day, agent, channel and model. Owners
+  set prices per model there.
 - **Agents that get back up.** An agent whose program falls over mid-task is started again once and
   carries on; if it falls over again, the chat shows it stopped with its work kept, and Restart
   picks it up.

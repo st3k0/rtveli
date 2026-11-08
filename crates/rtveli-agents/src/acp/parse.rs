@@ -139,6 +139,19 @@ fn str_of(v: &Value, key: &str) -> Option<String> {
     v.get(key).and_then(Value::as_str).map(String::from)
 }
 
+/// What a turn spent, from a prompt reply's `usage` (`inputTokens`, `outputTokens`,
+/// `cachedReadTokens`), where the agent reports it.
+pub(crate) fn tokens_of(reply: &Value) -> Option<rtveli_model::Tokens> {
+    let usage = reply.get("usage")?;
+    let n = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
+    let tokens = rtveli_model::Tokens {
+        input: n("inputTokens"),
+        output: n("outputTokens") + n("thoughtTokens"),
+        cached: n("cachedReadTokens"),
+    };
+    (!tokens.is_empty()).then_some(tokens)
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -233,5 +246,14 @@ mod tests {
         assert_eq!(parse_permission(json!(1), &meta).mcp_server.as_deref(), Some("rtveli"));
         let named = json!({ "toolCall": { "title": "mcp__rtveli__post_message" } });
         assert_eq!(parse_permission(json!(2), &named).mcp_server.as_deref(), Some("rtveli"));
+    }
+
+    #[test]
+    fn a_prompt_reply_says_what_the_turn_spent() {
+        let reply = json!({ "stopReason": "end_turn", "usage": {
+            "inputTokens": 1200, "outputTokens": 250, "thoughtTokens": 50, "cachedReadTokens": 200, "totalTokens": 1500 } });
+        assert_eq!(tokens_of(&reply), Some(rtveli_model::Tokens { input: 1200, output: 300, cached: 200 }));
+        assert_eq!(tokens_of(&json!({ "stopReason": "end_turn" })), None);
+        assert_eq!(tokens_of(&json!({ "usage": { "inputTokens": 0 } })), None);
     }
 }

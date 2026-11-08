@@ -396,3 +396,29 @@ fn earlier_messages_come_in_pages_for_anyone_signed_in() {
     let anonymous = http().get(format!("{}/api/channels/{docs}/earlier?before={last}", server.url)).call();
     assert_eq!(anonymous.map(|r| r.status().as_u16()).unwrap_or(401), 401);
 }
+
+#[test]
+fn anyone_reads_what_was_spent_and_only_owners_price_models() {
+    let server = server();
+    let (_, state) = server.get(&server.owner, "/api/state");
+    let ada = state["agents"].as_array().unwrap().iter().find(|a| a["name"] == "Ada").unwrap()["direct_channel"]
+        .as_i64()
+        .unwrap();
+    server.command(&server.owner, json!({ "command": "send", "channel": ada, "text": "fix the failing sign-in test" }));
+    let view = server
+        .wait(ada, |_, view| view["messages"].as_array().is_some_and(|m| m.iter().any(|m| m["spent"].is_object())));
+    let spent = view["messages"].as_array().unwrap().iter().find_map(|m| m["spent"].as_object().cloned()).unwrap();
+    assert_eq!(spent["tokens"]["input"], 1200);
+
+    let (status, report) = server.get(&server.nino, "/api/usage");
+    assert_eq!(status, 200);
+    assert_eq!(report["days"].as_array().unwrap().len(), 30);
+    assert!(report["total"]["tokens"]["input"].as_u64().unwrap() >= 1200);
+
+    let price = json!({ "command": "set_price", "price": { "model": "custom/default", "input": 3.0, "output": 15.0 } });
+    assert_eq!(server.command(&server.nino, price.clone()).0, 403, "members don't set prices");
+    assert_eq!(server.command(&server.owner, price).0, 200);
+    let (_, report) = server.get(&server.owner, "/api/usage");
+    assert_eq!(report["prices"][0]["model"], "custom/default");
+    assert_eq!(server.get(&server.owner, "/api/usage").0, 200);
+}

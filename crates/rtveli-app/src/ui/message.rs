@@ -359,12 +359,34 @@ fn turn(app: &App, channel: &Channel, author: &Author, at: Timestamp, items: &[I
         Author::User => (avatar::you(32.0, k), "Someone at the server".to_string()),
         Author::System => (avatar::you(32.0, k), "Rtveli".to_string()),
     };
-    let mut body =
-        col().gap(8.0).grow(1.0).shrink().min_w(0.0).child(
-            row().gap(8.0).center_y().child(text(name).font(k.ty.ui_medium).color(k.c.text_base)).child(
-                text(time::clock(at)).font(k.ty.text_xsmall).color(k.c.text_faint).help(app.core.local_time(at)),
-            ),
+    let mut head = row()
+        .gap(8.0)
+        .center_y()
+        .child(text(name).font(k.ty.ui_medium).color(k.c.text_base))
+        .child(text(time::clock(at)).font(k.ty.text_xsmall).color(k.c.text_faint).help(app.core.local_time(at)));
+    // What the turn spent, once it ended.
+    let messages = items.iter().flat_map(|item| match item {
+        Item::Entry(message) => std::slice::from_ref(message).to_vec(),
+        Item::Steps(steps) => steps.clone(),
+    });
+    let mut spent: Option<rtveli_core::model::Spend> = None;
+    let mut first = None;
+    for message in messages {
+        first = first.or(Some(message.id));
+        if let Some(more) = message.spent {
+            spent.get_or_insert_with(Default::default).add(more);
+        }
+    }
+    if let (Some(spent), Some(first)) = (spent, first) {
+        head = head.child(
+            text(spent.label())
+                .key(format!("spent-{}", first.0))
+                .font(k.ty.text_xsmall)
+                .color(k.c.text_faint)
+                .help("What this turn spent"),
         );
+    }
+    let mut body = col().gap(8.0).grow(1.0).shrink().min_w(0.0).child(head);
     for item in items {
         body = body.child(match item {
             Item::Entry(message) => entry(app, channel, message, k),
@@ -903,7 +925,7 @@ mod tests {
     }
 
     fn message(id: i64, author: Author, body: MessageBody, at: i64) -> Message {
-        Message { id: MessageId(id), channel: ChannelId(1), author, at: Timestamp(at), body }
+        Message { id: MessageId(id), channel: ChannelId(1), author, at: Timestamp(at), body, spent: None }
     }
 
     #[test]
