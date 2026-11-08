@@ -486,6 +486,26 @@ marked dirty and written in one transaction per poll.
   Cline paths are Simple Icons 16.36.0 (CC0), in `ui/logos.rs` and `app.js`; the marks are their owners'
   trademarks and only name their products. Simple Icons has no xAI mark, so Grok gets a plain G. The G,
   API and command marks are Rtveli's own.
+- **Icons are Lucide, generated for both clients.** The SVGs Rtveli uses are vendored in
+  `assets/lucide` (Lucide 0.468.0, ISC). `tools/icons.py` turns them into rune `Icon`s
+  (`ui/icons.rs`) and `[tag, attributes]` parts for the web (`web/icons.js`, served at `/icons.js`),
+  turning polylines into paths and copying the stroke onto each element, since rune draws only path,
+  rect, circle, ellipse and line. Add a name to its list and run it; never edit the outputs.
+- **The side panes' state is the window's.** `App::left` and `App::right` are rune-kit `PaneState`s
+  (width, open); `ui/panes.rs` docks them and drags their edges. Below `NARROW` the details float
+  over the chat, and opening them there doesn't change the docked choice. The web client keeps the
+  same choices per browser in `localStorage`.
+- **Preferences are a file of their own.** `app/prefs.rs` is `Prefs` (theme, text size,
+  notifications, panes), kept by `Places` as `prefs.json`. A missing field takes its default, a broken
+  file starts over with a warning, and the older `notifications-off` marker is read once and folded
+  in. `ui::kit` builds one `Kit` per theme and text size; Large adds two points to every style.
+- **A tool call keeps its input and output.** `ToolCall::input` (the command, or its arguments) and
+  `output` (text content or `rawOutput` from ACP, `aggregatedOutput` from Codex) are optional fields,
+  so stored messages need no migration. `ToolCall::keep_output` keeps the last 16 KB from a line
+  start: the end of a log is what matters.
+- **Chat actions are computed per block.** `ui::message::said` gives each bubble or turn its `Said`
+  (words, a message to ask again, your words to edit); the hover strip and the right-click menu read
+  the same. Files open through `App::opener` (`Opener::Record` in tests and previews).
 - **Known agent programs are one list.** `Provider::program(kind, model)` builds any of them, and
   `ProviderKind::is_program`, `has_effort` and `install_hint` say what each offers; pickers, Settings
   and model probes read those instead of naming providers. Keys use `ProviderKind::id` (`provider-grok`),

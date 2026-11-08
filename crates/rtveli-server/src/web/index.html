@@ -20,26 +20,28 @@
 
   <div id="app" class="app" hidden>
     <nav class="rail" aria-label="Sections">
-      <button id="rail-workspace" class="rail-workspace" title="Settings"><span class="logo">R</span></button>
-      <span class="rail-rule"></span>
       <button id="rail-chats" class="rail-button" data-section="chats" title="Chats" aria-label="Chats"></button>
-      <button id="rail-agents" class="rail-button" data-section="agents" title="Agents" aria-label="Agents"></button>
-      <button id="rail-workflows" class="rail-button" data-section="workflows" title="Workflows" aria-label="Workflows"></button>
       <button id="rail-tasks" class="rail-button" data-section="tasks" title="Tasks" aria-label="Tasks"></button>
+      <button id="rail-workflows" class="rail-button" data-section="workflows" title="Workflows" aria-label="Workflows"></button>
       <span class="rail-space"></span>
       <div id="rail-providers" class="rail-providers"></div>
       <span class="rail-rule"></span>
       <button id="rail-settings" class="rail-button" title="Settings" aria-label="Settings"></button>
     </nav>
 
-    <nav class="sidebar" aria-label="Chats, agents and workflows">
+    <nav id="sidebar" class="sidebar" aria-label="Chats and workflows">
       <header class="sidebar-head">
-        <div id="list-title" class="list-title">Chats</div>
+        <button id="settings-back" class="ghost icon" data-icon="arrow-left" title="Back to the chats" aria-label="Back to the chats" hidden></button>
+        <div class="list-titles">
+          <div id="list-title" class="list-title">Chats</div>
+          <div id="list-place" class="list-place"></div>
+        </div>
         <button id="stop-all" class="ghost owner-only" hidden>Stop all</button>
-        <button id="new-channel" class="ghost icon owner-only" title="New channel" aria-label="New channel">#</button>
-        <button id="new-agent" class="ghost icon owner-only" title="New agent" aria-label="New agent">+</button>
+        <button id="new-channel" class="ghost icon owner-only" data-icon="hash" title="New channel" aria-label="New channel"></button>
+        <button id="new-agent" class="ghost icon owner-only" data-icon="bot" title="New agent" aria-label="New agent"></button>
+        <button class="ghost icon toggle-left" data-icon="panel-left" title="Hide the list (⇧⌘B)" aria-label="Hide the list"></button>
       </header>
-      <div class="search">
+      <div id="search-box" class="search">
         <input id="search" type="search" placeholder="Search" autocomplete="off" aria-label="Search">
       </div>
       <div class="sidebar-list">
@@ -49,6 +51,7 @@
 
     <main class="main">
       <header id="chat-head" class="chat-head">
+        <button id="show-left" class="ghost icon toggle-left" data-icon="panel-left" title="Show the list (⇧⌘B)" aria-label="Show the list" hidden></button>
         <div id="head-face"></div>
         <div class="titles">
           <div id="title" class="title"></div>
@@ -56,6 +59,7 @@
         </div>
         <div id="head-branch"></div>
         <div id="members" class="members"></div>
+        <button id="toggle-right" class="ghost icon" data-icon="panel-right" title="Details (⌥⌘I)" aria-label="Show or hide details"></button>
       </header>
       <div id="error" class="banner" role="alert" hidden></div>
       <div id="page" class="settings column" hidden></div>
@@ -69,16 +73,24 @@
           <textarea id="text" rows="1" placeholder="Message" aria-label="Message"></textarea>
           <div id="attaching" class="attaching"></div>
           <div class="composer-bar">
-            <button id="attach" type="button" class="ghost attach" title="Attach a file (or drop or paste it here)" aria-label="Attach a file">&#128206;</button>
+            <button id="attach" type="button" class="ghost icon attach" data-icon="paperclip" title="Attach a file (or drop or paste it here)" aria-label="Attach a file"></button>
             <input id="attach-input" type="file" multiple hidden>
             <span id="route" class="route"></span>
             <button id="stop" type="button" class="ghost" hidden>Stop</button>
-            <button id="send" type="submit" class="send" title="Send (Return)" aria-label="Send">&#8594;</button>
+            <button id="send" type="submit" class="send" data-icon="arrow-up" title="Send (Return)" aria-label="Send"></button>
           </div>
         </form>
         <p id="hint" class="send-hint" hidden></p>
       </div>
     </main>
+
+    <aside id="details" class="details" aria-label="Details" hidden>
+      <header class="details-head">
+        <div class="list-title">Details</div>
+        <button id="hide-right" class="ghost icon" data-icon="panel-right" title="Hide details (⌥⌘I)" aria-label="Hide details"></button>
+      </header>
+      <div id="details-body" class="details-body"></div>
+    </aside>
   </div>
 
   <dialog id="dialog">
@@ -93,6 +105,7 @@
     </form>
   </dialog>
 
+  <script src="/icons.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

@@ -22,8 +22,9 @@
   color-scheme: light dark;
 }
 
+/* Dark as the system is, unless Settings chose light; or dark because Settings chose it. */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #18181b;
     --side: #131316;
     --rail: #0e0e11;
@@ -40,6 +41,26 @@
     --bad-bg: #3a1717;
   }
 }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #18181b;
+  --side: #131316;
+  --rail: #0e0e11;
+  --tone: #202024;
+  --bubble: #2c2c31;
+  --weak: #1e1e22;
+  --border: #2e2e33;
+  --text: #f4f4f5;
+  --muted: #a1a1aa;
+  --faint: #6b6b74;
+  --accent: #9b7bff;
+  --info: #60a5fa;
+  --ok-bg: #14301f;
+  --bad-bg: #3a1717;
+}
+:root[data-theme="light"] { color-scheme: light; }
+/* Settings' Large text: every word a little bigger. */
+:root[data-text="large"] body { zoom: 1.13; }
 
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
@@ -102,8 +123,6 @@ input, textarea, select {
 
 /* Rail: the workspace, sections, providers, settings */
 .rail { width: 68px; flex: none; background: var(--rail); border-right: 1px solid var(--border); display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 14px 0; }
-.rail-workspace { background: none; border: none; padding: 0; }
-.rail-workspace .logo { width: 36px; height: 36px; border-radius: 11px; font-size: 17px; }
 .rail-rule { width: 28px; height: 1px; background: var(--border); margin: 4px 0; }
 .rail-space { flex: 1; }
 .rail-button { position: relative; width: 44px; height: 44px; border-radius: 12px; border: none; background: none; color: var(--muted); display: flex; align-items: center; justify-content: center; padding: 0; }
@@ -147,8 +166,37 @@ button.danger { background: var(--bad); color: #fff; border-color: transparent; 
 /* Sidebar */
 .sidebar { width: 272px; flex: none; background: var(--side); border-right: 1px solid var(--border); display: flex; flex-direction: column; }
 .sidebar-head { padding: 14px 14px 10px; display: flex; align-items: center; gap: 10px; }
-.list-title { flex: 1; font-weight: 600; font-size: 14px; }
-button.ghost.icon { font-size: 16px; padding: 2px 8px; }
+.list-titles { flex: 1; min-width: 0; }
+.list-title { font-weight: 600; font-size: 14px; }
+.list-place { font-size: 11px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.ghost.icon { padding: 5px; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); }
+button.ghost.icon[aria-expanded="true"] { color: var(--text); }
+button.send { display: inline-flex; align-items: center; justify-content: center; }
+.sidebar-head { gap: 4px !important; }
+[hidden] { display: none !important; }
+
+/* The details beside the chat; in a narrow window they float over it. */
+.app { position: relative; }
+.details { width: 300px; flex: none; background: var(--side); border-left: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; }
+.details.floating { position: absolute; top: 0; right: 0; bottom: 0; z-index: 5; box-shadow: -8px 0 24px rgb(0 0 0 / 0.25); }
+.details-head { padding: 14px 12px 10px 16px; display: flex; align-items: center; }
+.details-head .list-title { flex: 1; }
+.details-body { flex: 1; overflow-y: auto; padding: 0 14px 16px; display: flex; flex-direction: column; gap: 14px; font-size: 13.5px; }
+.details-card { display: flex; flex-direction: column; gap: 8px; }
+.details-card .who { display: flex; gap: 10px; align-items: center; }
+.details .note { color: var(--muted); font-size: 12.5px; margin: 0; }
+.fact { display: flex; gap: 8px; align-items: flex-start; color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; }
+.fact svg { flex: none; color: var(--faint); margin-top: 1px; }
+.part { display: flex; flex-direction: column; gap: 6px; }
+.part-head { display: inline-flex; gap: 4px; align-items: center; background: none; border: none; padding: 4px 0; color: var(--muted); font-size: 12.5px; font-weight: 600; align-self: flex-start; }
+.part .settings-row { padding: 6px 0; }
+.part .settings-row + .settings-row { border-top: none; }
+.link-row { display: flex; gap: 8px; align-items: center; width: 100%; background: none; border: none; padding: 5px 6px; border-radius: 8px; text-align: left; }
+.link-row:hover { background: var(--tone); filter: none; }
+.link-row .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.link-row .dot { margin: 0 4px; }
+.tile.big { width: 40px; height: 40px; border-radius: 12px; }
+.tile.small { width: 22px; height: 22px; border-radius: 7px; }
 .brand { flex: 1; min-width: 0; }
 .brand-name { font-weight: 600; font-size: 14px; }
 .brand-place { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -225,7 +273,7 @@ button.ghost.icon { font-size: 16px; padding: 2px 8px; }
 }
 .steps-toggle { color: var(--muted); }
 .steps-toggle:hover { background: var(--tone); filter: none; }
-.steps-toggle .count { font-weight: 600; }
+.steps-toggle .steps-count { font-weight: 600; }
 .step.inner { padding-left: 30px; background: transparent; }
 .step .name, .steps-toggle .last { font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
 .steps-toggle .last { color: var(--faint); }
@@ -381,3 +429,40 @@ button.attach { padding: 4px 8px; font-size: 15px; }
 .task-card .actions button { font-size: 12.5px; padding: 3px 9px; }
 .note.clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 900px) { .board { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* Settings' parts, in the list's place */
+.settings-tab { width: 100%; display: flex; gap: 10px; align-items: center; border: none; background: none; border-radius: 10px; padding: 7px 10px; text-align: left; color: var(--text); }
+.settings-tab svg { color: var(--muted); }
+.settings-tab:hover { background: var(--tone); filter: none; }
+.settings-tab[aria-current="true"] { background: var(--bubble); }
+.settings-tab[aria-current="true"] svg { color: var(--text); }
+.segmented { display: inline-flex; background: var(--bg); border: 1px solid var(--border); border-radius: 9px; padding: 2px; gap: 2px; }
+.segmented button { border: none; background: none; border-radius: 7px; padding: 4px 14px; color: var(--muted); }
+.segmented button[aria-pressed="true"] { background: var(--bubble); color: var(--text); }
+
+/* A message's actions: on hover, and in a right-click menu */
+.said { position: relative; }
+.actions-bar { position: absolute; top: -14px; right: 0; display: none; gap: 2px; padding: 2px; border-radius: 8px; background: var(--bg); border: 1px solid var(--border); box-shadow: 0 2px 8px rgb(0 0 0 / 0.12); z-index: 2; }
+.said:hover > .actions-bar, .said:focus-within > .actions-bar { display: flex; }
+.message-menu { position: fixed; z-index: 20; min-width: 190px; padding: 4px; border-radius: 10px; background: var(--bg); border: 1px solid var(--border); box-shadow: 0 8px 24px rgb(0 0 0 / 0.2); display: flex; flex-direction: column; }
+.message-menu button { display: flex; gap: 10px; align-items: center; border: none; background: none; padding: 6px 10px; border-radius: 6px; text-align: left; }
+.message-menu button:hover { background: var(--tone); filter: none; }
+/* Steps that open, thoughts that fold, code that copies */
+button.step { width: 100%; text-align: left; font: inherit; color: inherit; }
+.step svg { color: var(--faint); flex: none; }
+.step-details { margin: 2px 0 0; padding: 10px 12px; max-height: 240px; overflow: auto; border-radius: 8px; border: 1px solid var(--border); background: var(--tone); font-size: 12.5px; white-space: pre-wrap; }
+.step-details.inner { margin-left: 20px; }
+.step-details .output { color: var(--muted); }
+.step-details .output.failed { color: var(--bad); }
+.thought-box .fold { display: inline-flex; gap: 4px; align-items: center; background: none; border: none; padding: 2px 0; color: var(--faint); font-size: 11.5px; font-weight: 600; }
+.code-wrap { position: relative; }
+.code-wrap .code-copy { position: absolute; top: 6px; right: 6px; opacity: 0; }
+.code-wrap:hover .code-copy, .code-copy:focus { opacity: 1; }
+.text a { color: var(--accent); }
+button.mention { background: none; border: none; padding: 0; color: var(--accent); font: inherit; font-weight: 600; }
+.diff .path { gap: 6px; }
+.diff .path-name { background: none; border: none; padding: 0; font: inherit; color: inherit; flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.diff .path-name:hover { text-decoration: underline; filter: none; }
+.diff button.more { background: none; border: none; width: 100%; text-align: left; }
+.jump { position: absolute; right: 24px; transform: translateY(-48px); display: inline-flex; gap: 6px; align-items: center; border-radius: 16px; padding: 6px 12px; box-shadow: 0 4px 12px rgb(0 0 0 / 0.18); z-index: 3; }
+#chat-foot { position: relative; }

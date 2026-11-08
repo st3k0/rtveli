@@ -20,8 +20,10 @@ pub const SCENES: &[Scene] = &[
     ("team", team),
     ("agent-editor", agent_editor),
     ("model-picker", model_picker),
-    ("agents", agents),
+    ("focus", focus),
+    ("steps", steps),
     ("settings", settings),
+    ("light", light),
     ("channel-editor", channel_editor),
     ("workflow", workflow),
     ("approval", approval),
@@ -89,14 +91,34 @@ pub fn chat(app: &mut App) {
 
     event(app, ada, channel, SessionEvent::Ready { session_id: "preview".into(), resumed: false });
     say(app, channel, "The sign-in test fails. Can you fix it?");
-    event(app, ada, channel, tool("t1", "Run `cargo test sign_in`", "execute", ToolStatus::Failed, vec![]));
+    event(
+        app,
+        ada,
+        channel,
+        run(
+            "t1",
+            "cargo test sign_in",
+            ToolStatus::Failed,
+            "running 1 test\ntest session::sign_in ... FAILED\n\nassertion failed: !session.expired(now)\n\ntest result: FAILED. 0 passed; 1 failed",
+        ),
+    );
     event(
         app,
         ada,
         channel,
         tool("t2", "Edit src/session.rs", "edit", ToolStatus::Completed, vec![expiry_fix(&folder)]),
     );
-    event(app, ada, channel, tool("t3", "Run `cargo test sign_in`", "execute", ToolStatus::Completed, vec![]));
+    event(
+        app,
+        ada,
+        channel,
+        run(
+            "t3",
+            "cargo test sign_in",
+            ToolStatus::Completed,
+            "running 1 test\ntest session::sign_in ... ok\n\ntest result: ok. 1 passed",
+        ),
+    );
     for chunk in [
         "Fixed. The session check used `>` where it needed `>=`, so a token ",
         "expiring at the exact second still counted as valid.\n\n",
@@ -200,10 +222,30 @@ pub fn model_picker(app: &mut App) {
     app.open_picker(crate::app::Which::Main);
 }
 
-/// The Agents list: what each agent runs on.
-pub fn agents(app: &mut App) {
+/// Ada's steps opened, with what each ran and printed, and a reply's actions under the pointer.
+pub fn steps(app: &mut App) {
+    chat(app);
+    let Some(channel) = app.selected else { return };
+    let first = app.core.messages(channel).iter().find(|m| matches!(m.body, MessageBody::Tool(_))).map(|m| m.id);
+    if let Some(first) = first {
+        app.toggle_steps(first);
+    }
+    let reply = app.core.messages(channel).iter().find(|m| matches!(m.body, MessageBody::Tool(_))).map(|m| m.id);
+    app.hovered = reply;
+}
+
+/// A chat with both side panes folded away.
+pub fn focus(app: &mut App) {
+    chat(app);
+    app.toggle_left();
+    app.toggle_right();
+}
+
+/// The team in the light theme, with large text.
+pub fn light(app: &mut App) {
     team(app);
-    app.show_section(crate::app::Section::Agents);
+    app.prefs.theme = crate::app::Theme::Light;
+    app.prefs.text_size = crate::app::TextSize::Large;
 }
 
 /// Settings, with the team's providers.
@@ -336,7 +378,27 @@ fn say(app: &mut App, channel: ChannelId, text: &str) {
 }
 
 fn tool(id: &str, title: &str, kind: &str, status: ToolStatus, edits: Vec<FileEdit>) -> SessionEvent {
-    SessionEvent::ToolCall(ToolCall { call_id: id.into(), title: title.into(), kind: kind.into(), status, edits })
+    SessionEvent::ToolCall(ToolCall {
+        call_id: id.into(),
+        title: title.into(),
+        kind: kind.into(),
+        status,
+        edits,
+        ..ToolCall::default()
+    })
+}
+
+/// A command an agent ran, with what it printed.
+fn run(id: &str, command: &str, status: ToolStatus, output: &str) -> SessionEvent {
+    SessionEvent::ToolCall(ToolCall {
+        call_id: id.into(),
+        title: format!("Run `{command}`"),
+        kind: "execute".into(),
+        status,
+        input: Some(command.into()),
+        output: Some(output.into()),
+        ..ToolCall::default()
+    })
 }
 
 fn expiry_fix(folder: &std::path::Path) -> FileEdit {

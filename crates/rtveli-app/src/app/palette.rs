@@ -31,6 +31,8 @@ pub enum Target {
     NewChannel,
     NewWorkflow,
     Settings,
+    ToggleLeft,
+    ToggleRight,
 }
 
 /// One line of the palette.
@@ -122,19 +124,19 @@ impl App {
         }
         chats.sort_by_key(|chat| std::cmp::Reverse(chat.0));
         let mut items: Vec<Item> = chats.into_iter().map(|(_, item)| item).collect();
-        if !query.is_empty() {
-            items.extend(self.core.workflows().iter().filter(|w| named(w.name())).map(|w| Item {
-                target: Target::Workflow(w.id),
-                title: w.name().to_string(),
-                detail: "Workflow".into(),
-            }));
-        }
+        items.extend(self.core.workflows().iter().filter(|w| named(w.name())).map(|w| Item {
+            target: Target::Workflow(w.id),
+            title: w.name().to_string(),
+            detail: "Workflow".into(),
+        }));
         let manage = self.core.place().can_manage();
         let actions = [
             (Target::NewAgent, "New agent", manage),
             (Target::NewChannel, "New channel", manage),
             (Target::NewWorkflow, "New workflow", manage),
             (Target::Settings, "Settings", true),
+            (Target::ToggleLeft, if self.left.is_open() { "Hide the list" } else { "Show the list" }, true),
+            (Target::ToggleRight, if self.right_shown() { "Hide details" } else { "Show details" }, true),
         ];
         items.truncate(if query.is_empty() { 6 } else { NAMES });
         items.extend(
@@ -180,6 +182,8 @@ impl App {
             Target::NewChannel => self.new_channel(),
             Target::NewWorkflow => self.new_workflow(),
             Target::Settings => self.open_settings(),
+            Target::ToggleLeft => self.toggle_left(),
+            Target::ToggleRight => self.toggle_right(),
             Target::Message(hit) => {
                 self.open_channel(hit.channel);
                 self.highlight = Some(hit.message);

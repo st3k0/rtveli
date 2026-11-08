@@ -200,6 +200,33 @@ pub struct ToolCall {
     /// File changes the call made or proposes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub edits: Vec<FileEdit>,
+    /// What it was given: the command it ran, or its arguments.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<String>,
+    /// What it printed or returned, the end of it when long (see [`ToolCall::keep_output`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
+}
+
+impl ToolCall {
+    /// The most of a call's output kept, in bytes.
+    pub const OUTPUT_LIMIT: usize = 16 * 1024;
+
+    /// `output` as kept: its last [`Self::OUTPUT_LIMIT`] bytes, from a line start, under a
+    /// line that says the rest was cut. The end is what matters: the error, the summary.
+    pub fn keep_output(output: &str) -> String {
+        let output = output.trim_end();
+        if output.len() <= Self::OUTPUT_LIMIT {
+            return output.to_string();
+        }
+        let mut start = output.len() - Self::OUTPUT_LIMIT;
+        while !output.is_char_boundary(start) {
+            start += 1;
+        }
+        let tail = &output[start..];
+        let tail = tail.find('\n').map_or(tail, |i| &tail[i + 1..]);
+        format!("\u{2026} earlier output cut\n{tail}")
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -283,6 +310,15 @@ mod tests {
     }
 
     #[test]
+    fn long_output_keeps_its_end_from_a_line_start() {
+        assert_eq!(ToolCall::keep_output("ok\n"), "ok");
+        let long: String = (0..4000).map(|i| format!("line {i}\n")).collect();
+        let kept = ToolCall::keep_output(&long);
+        assert!(kept.starts_with("\u{2026} earlier output cut\nline "), "{}", &kept[..40]);
+        assert!(kept.ends_with("line 3999") && kept.len() <= ToolCall::OUTPUT_LIMIT + 40);
+    }
+
+    #[test]
     fn bodies_round_trip_through_json() {
         let bodies = [
             MessageBody::user("hi"),
@@ -292,6 +328,8 @@ mod tests {
                 kind: "edit".into(),
                 status: ToolStatus::Completed,
                 edits: vec![FileEdit::texts("/p/main.rs", None, "fn main() {}")],
+                input: Some("cargo fmt".into()),
+                output: Some("done".into()),
             }),
             MessageBody::Handoff {
                 to: AgentRef { id: AgentId(2), name: "Linus".into() },

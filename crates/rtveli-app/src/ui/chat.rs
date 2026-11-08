@@ -4,10 +4,9 @@
 use rtveli_core::model::{Agent, AgentId, Channel, ChannelKind, PermissionRequest, Timestamp};
 use rtveli_core::{Status, Usage};
 use rune::{El, ScrollSpec, col, row, spacer, text, text_input};
-use rune_kit::glyphs::ARROW_RIGHT;
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit};
 
-use super::{avatar, header_bar, message, separator, status_color, status_label};
+use super::{avatar, header_bar, message, separator, status_label};
 use crate::app::{App, Suggestion};
 
 /// The widest the conversation gets.
@@ -21,7 +20,8 @@ pub fn view(app: &App, channel: &Channel, k: &Kit) -> El {
         .min_h(0.0)
         .child(header(app, channel, k))
         .child(separator(k))
-        .child(conversation(app, channel, k));
+        .child(conversation(app, channel, k))
+        .child(jump_line(app, k));
     for (agent, request) in app.core.permissions(channel.id) {
         if let Some(agent) = app.core.agent(agent) {
             pane = pane.child(column(permission(app, agent, request, k)));
@@ -49,8 +49,8 @@ fn direct_header(app: &App, channel: &Channel, k: &Kit) -> El {
     };
     let status = app.core.status(agent.id, channel.id);
     let id = agent.id;
-    let subtitle = format!("{} · {}", provider_line(app, agent.id), super::tidy_path(&agent.spec.folder));
-    let mut bar = header_bar("chat-header")
+    let subtitle = format!("{} \u{b7} {}", provider_line(app, agent.id), status_label(status));
+    let mut bar = leading(app, header_bar("chat-header"), k)
         .child(avatar::agent_with_status(app, id, status, 30.0, k.c.bg_base, k))
         .child(titles(agent.name(), &subtitle, k));
     if let Some(branch) = app.core.branch_of(id) {
@@ -61,20 +61,7 @@ fn direct_header(app: &App, channel: &Channel, k: &Kit) -> El {
             .on_press(move |s: &mut App| s.open_changes(id));
         bar = bar.child(k.interactive(pill));
     }
-    if let Some(usage) = app.core.usage(agent.id, channel.id) {
-        bar = bar.child(text(usage_label(usage)).key("usage").font(k.ty.small).color(k.c.text_muted));
-    }
-    bar = bar.child(status_badge(status, k));
-    if !app.core.place().can_manage() {
-        return bar;
-    }
-    bar.child(
-        Button::new("Edit")
-            .variant(ButtonVariant::GhostMuted)
-            .on_press(move |s: &mut App| s.edit_agent(id))
-            .build(k)
-            .key("edit-agent"),
-    )
+    bar.child(super::panes::right_toggle(app, k))
 }
 
 fn group_header(app: &App, channel: &Channel, k: &Kit) -> El {
@@ -86,24 +73,24 @@ fn group_header(app: &App, channel: &Channel, k: &Kit) -> El {
         .map(|a| avatar::agent_with_status(app, a.id, app.core.status(a.id, channel.id), 24.0, k.c.bg_base, k))
         .collect();
     let names: Vec<&str> = members.iter().map(|a| a.name()).collect();
-    let stack = avatar::stack(faces, members.len(), 24.0, k).key("members").help(names.join(", "));
-    let bar = header_bar("chat-header")
+    let stack = avatar::stack(faces, members.len(), 24.0, k).key("member-faces").help(names.join(", "));
+    leading(app, header_bar("chat-header"), k)
         .child(
             row()
                 .size(30.0, 30.0)
                 .radius(9.0)
                 .fill(super::tone(k, 0.08))
                 .center()
-                .child(text("#").font(k.ty.ui_medium).color(k.c.text_muted)),
+                .child(rune::icon(&super::icons::HASH, 16.0).color(k.c.text_muted)),
         )
         .child(titles(channel.name(), &topic, k))
-        .child(stack);
-    if !app.core.place().can_manage() {
-        return bar;
-    }
-    bar.child(
-        Button::new("Edit").variant(ButtonVariant::GhostMuted).on_press(App::edit_channel).build(k).key("edit-channel"),
-    )
+        .child(stack)
+        .child(super::panes::right_toggle(app, k))
+}
+
+/// With the list folded away, the button that brings it back starts the header.
+fn leading(app: &App, bar: El, k: &Kit) -> El {
+    if app.left.is_open() { bar } else { bar.child(super::panes::left_toggle(app, k)) }
 }
 
 /// An isolated agent's branch and what it changed: `rtveli/ada  +12 −3`.
@@ -136,19 +123,6 @@ fn titles(title: &str, subtitle: &str, k: &Kit) -> El {
         .child(text(subtitle.to_string()).font(k.ty.small).color(k.c.text_muted).truncate())
 }
 
-fn status_badge(status: Status, k: &Kit) -> El {
-    row()
-        .key("status")
-        .gap(6.0)
-        .center_y()
-        .px(8.0)
-        .py(3.0)
-        .radius(10.0)
-        .fill(super::tone(k, 0.06))
-        .child(super::dot(status_color(status, k), 7.0))
-        .child(text(status_label(status)).font(k.ty.small).color(k.c.text_muted))
-}
-
 fn conversation(app: &App, channel: &Channel, k: &Kit) -> El {
     let history = app.core.messages(channel.id);
     let mut list = col().key("messages").w_full().max_w(COLUMN).py(20.0).gap(16.0);
@@ -156,12 +130,92 @@ fn conversation(app: &App, channel: &Channel, k: &Kit) -> El {
         list = list.child(empty_state(app, channel, k));
     }
     let me = app.core.place().me().map(|p| p.id);
-    for block in message::blocks(history, me, Timestamp::now()) {
-        list = list.child(message::view(app, channel, &block, k));
+    let blocks = message::blocks(history, me, Timestamp::now());
+    let said = message::said(app, channel, &blocks);
+    for (block, said) in blocks.iter().zip(said) {
+        list = list.child(message::view(app, channel, block, said, k));
     }
     list = list.child(working(app, channel, k));
     // Past what the window holds the list scrolls, following new text as it streams in.
-    row().w_full().justify_center().px(20.0).child(list).scroll(ScrollSpec { stick_bottom: true }).grow(1.0).min_h(0.0)
+    row()
+        .key("conversation")
+        .w_full()
+        .justify_center()
+        .px(20.0)
+        .child(list)
+        .scroll(ScrollSpec { stick_bottom: true })
+        .on_at_bottom(|s: &mut App, at| s.scrolled(at))
+        .grow(1.0)
+        .min_h(0.0)
+}
+
+/// A line of no height under the conversation: the jump button floats just above it.
+fn jump_line(app: &App, k: &Kit) -> El {
+    let line = row().w_full().h(0.0);
+    if app.at_bottom { line } else { line.child(jump(app, k).pin(None, Some(-44.0), Some(24.0), None)) }
+}
+
+/// Back to the newest message, with how many came since you scrolled up.
+fn jump(app: &App, k: &Kit) -> El {
+    let unseen = app.unseen();
+    let mut button = row()
+        .key("jump-latest")
+        .role("button")
+        .label("Jump to the latest")
+        .help("Jump to the latest")
+        .focusable(true)
+        .h(32.0)
+        .px(10.0)
+        .gap(6.0)
+        .radius(16.0)
+        .center_y()
+        .fill(k.c.surface_raised)
+        .border(1.0, k.c.border_weak)
+        .shadow(4.0, 12.0, rune::Color::BLACK.alpha(0.18))
+        .child(rune::icon(&super::icons::ARROW_DOWN, 15.0).color(k.c.text_base))
+        .on_press_tx(App::jump_to_latest);
+    if unseen > 0 {
+        button = button.child(text(format!("{unseen} new")).font(k.ty.small_medium).color(k.c.text_base));
+    }
+    k.interactive(button)
+}
+
+/// A message's menu, while a right-click has it open: the same actions as its hover strip.
+pub fn menu_overlays(app: &App, k: &Kit) -> Vec<El> {
+    let Some(menu) = &app.menu else { return Vec::new() };
+    let said = menu.said.clone();
+    let anchor = said.anchor;
+    let mut m = rune_kit::context_menu("message-menu", rune::el(), Some(menu.at)).on_close(App::close_menu);
+    if !said.text.is_empty() {
+        let text = said.text.clone();
+        let key = format!("copy-{}", anchor.0);
+        m = m.item(
+            rune_kit::MenuItem::new("Copy")
+                .icon(&super::icons::COPY)
+                .on_select_tx(move |s: &mut App, tx| s.copy(key.clone(), &text, tx)),
+        );
+        let quoted = said.text.clone();
+        m = m.item(
+            rune_kit::MenuItem::new("Quote").icon(&super::icons::QUOTE).on_select(move |s: &mut App| s.quote(&quoted)),
+        );
+    }
+    if let Some(again) = said.retry.clone() {
+        m = m.item(
+            rune_kit::MenuItem::new("Ask again")
+                .icon(&super::icons::ROTATE_CCW)
+                .on_select(move |s: &mut App| s.retry(again.clone())),
+        );
+    }
+    if let Some(mine) = said.edit.clone() {
+        m = m.item(
+            rune_kit::MenuItem::new("Edit and send again")
+                .icon(&super::icons::PENCIL)
+                .on_select(move |s: &mut App| s.edit_again(&mine)),
+        );
+    }
+    let mut layer = Vec::new();
+    let _ = m.build(k, &mut layer);
+    layer
 }
 
 /// Agents that are busy but quiet (no text streaming in, no question waiting): their avatar and
@@ -337,7 +391,8 @@ fn composer(app: &App, channel: &Channel, k: &Kit) -> El {
         .color(k.c.text_base)
         .placeholder(placeholder, k.c.text_faint)
         .on_edit(|s: &mut App| &mut s.composer)
-        .on_input_key(|s: &mut App, key, _| s.suggest_key(key))
+        .on_input_key(|s: &mut App, key, _| s.composer_key(key))
+        .on_input_paste(|s: &mut App, content, _| s.paste(content))
         .on_submit(|s: &mut App, _| s.submit());
     let empty = app.composer.text.trim().is_empty() && app.attaching.is_empty();
     let mut actions = row()
@@ -361,7 +416,7 @@ fn composer(app: &App, channel: &Channel, k: &Kit) -> El {
             .child(Button::new("Stop").variant(ButtonVariant::GhostMuted).on_press(App::stop).build(k).key("stop"));
     }
     actions = actions.child(
-        IconButton::new(&ARROW_RIGHT)
+        IconButton::new(&super::icons::ARROW_UP)
             .variant(IconButtonVariant::Submit)
             .label("Send")
             .help("Send (Return)")
@@ -414,7 +469,7 @@ fn suggestions(app: &App, k: &Kit) -> Option<El> {
         let (face, label, detail) = match item {
             Suggestion::Agent(agent, name) => (avatar::agent(app, *agent, 20.0), name.clone(), "Agent"),
             Suggestion::All => {
-                (rune::icon(&super::icons::AGENTS, 16.0).color(k.c.text_muted), "all".into(), "Everyone here")
+                (rune::icon(&super::icons::USERS, 16.0).color(k.c.text_muted), "all".into(), "Everyone here")
             }
             Suggestion::File(path) => {
                 (rune::icon(&rune_kit::glyphs::FILE, 14.0).color(k.c.text_muted), path.clone(), "File")
@@ -448,7 +503,7 @@ fn attaching(app: &App, k: &Kit) -> El {
     let mut chips = row().key("attaching").w_full().gap(6.0).flex_wrap();
     for attachment in &app.attaching {
         let id = attachment.id;
-        let remove = IconButton::new(&rune_kit::glyphs::CLOSE)
+        let remove = IconButton::new(&super::icons::X)
             .variant(IconButtonVariant::Ghost)
             .label(format!("Remove {}", attachment.name))
             .on_press(move |s: &mut App| s.remove_attachment(id))
@@ -465,7 +520,7 @@ pub fn provider_line(app: &App, agent: AgentId) -> String {
     if app.core.on_fallback(agent) { format!("{provider}, fallback") } else { provider }
 }
 
-fn usage_label(usage: Usage) -> String {
+pub fn usage_label(usage: Usage) -> String {
     let short =
         |n: u64| if n >= 1_000_000 { format!("{:.1}M", n as f64 / 1e6) } else { format!("{:.1}k", n as f64 / 1e3) };
     format!("{} / {} tokens", short(usage.used), short(usage.size))

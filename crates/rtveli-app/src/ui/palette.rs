@@ -98,18 +98,20 @@ fn line(app: &App, i: usize, item: &Item, chosen: bool, k: &Kit) -> El {
         Target::Agent(agent) => avatar::agent(app, *agent, 24.0),
         Target::Message(hit) => match &hit.author {
             rtveli_core::model::Author::Agent(a) => avatar::agent(app, a.id, 24.0),
-            _ => glyph(&icons::CHATS, k),
+            _ => glyph(&icons::MESSAGE_SQUARE, k),
         },
         Target::Channel(_) => row()
             .size(24.0, 24.0)
             .radius(7.0)
             .fill(tone(k, 0.06))
             .center()
-            .child(text("#").font(k.ty.ui_medium).color(k.c.text_muted)),
-        Target::Workflow(_) | Target::NewWorkflow => glyph(&icons::WORKFLOWS, k),
-        Target::NewAgent => glyph(&icons::AGENTS, k),
-        Target::NewChannel => glyph(&icons::CHATS, k),
+            .child(icon(&icons::HASH, 14.0).color(k.c.text_muted)),
+        Target::Workflow(_) | Target::NewWorkflow => glyph(&icons::WORKFLOW, k),
+        Target::NewAgent => glyph(&icons::BOT, k),
+        Target::NewChannel => glyph(&icons::MESSAGE_SQUARE, k),
         Target::Settings => glyph(&icons::SETTINGS, k),
+        Target::ToggleLeft => glyph(&icons::PANEL_LEFT, k),
+        Target::ToggleRight => glyph(&icons::PANEL_RIGHT, k),
     };
     let title = match &item.target {
         Target::Message(hit) => matched(hit, k),

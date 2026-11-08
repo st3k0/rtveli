@@ -14,7 +14,7 @@ use rune::{Env, Runtime, TextEdit};
 use crate::app::{App, Pane, Places};
 use crate::{poll, scenes, ui};
 
-const SIZE: (f32, f32) = (1040.0, 700.0);
+const SIZE: (f32, f32) = (1240.0, 760.0);
 
 fn runtime(app: App) -> Runtime<App> {
     let mut rt = Runtime::new(app, ui::view, SIZE, Env::new(true, 2.0));
@@ -157,6 +157,7 @@ fn always_allow_saves_a_rule_that_settings_lists_and_removes() {
     assert_eq!((rule.agent, rule.pattern.as_str(), rule.allow), (Some(AgentId(1)), "Run `cargo test`", true));
 
     press(&mut rt, "rail-settings");
+    press(&mut rt, "settings-tab-permissions");
     assert_on_screen(&rt, &[&format!("rule-{}", rule.id.0), "rule-pattern", "rule-allow"]);
     press(&mut rt, "rule-allow");
     assert!(rt.state.rule_form.error.as_deref().is_some_and(|e| e.starts_with("Write what the rule answers")));
@@ -361,20 +362,16 @@ fn an_empty_channel_offers_its_agents() {
 #[test]
 fn the_rail_switches_the_list_and_shows_providers_and_settings() {
     let mut rt = preview(scenes::team);
-    assert_on_screen(&rt, &["rail", "rail-chats", "rail-agents", "rail-workflows", "rail-settings"]);
+    assert_on_screen(&rt, &["rail", "rail-chats", "rail-tasks", "rail-workflows", "rail-settings"]);
+    assert!(rt.find("rail-agents").is_none() && rt.find("rail-workspace").is_none(), "agents live in Chats");
     // Ada runs on Claude Code and Linus on Codex: their providers sit on the rail.
     assert_on_screen(&rt, &["rail-provider-claude_code", "rail-provider-codex"]);
     assert!(rt.find("rail-provider-gemini").is_none(), "nobody runs on Gemini");
     assert_on_screen(&rt, &["channel-3", "agent-1"]);
 
-    press(&mut rt, "rail-agents");
-    assert_on_screen(&rt, &["roster-1", "roster-2"]);
-    assert!(rt.find("channel-3").is_none());
-    press(&mut rt, "roster-2");
-    assert_eq!((rt.state.pane, rt.state.agent_editor.agent), (Pane::AgentEditor, Some(AgentId(2))));
-
     press(&mut rt, "rail-workflows");
     assert_on_screen(&rt, &["new-workflow"]);
+    assert!(rt.find("channel-3").is_none());
     press(&mut rt, "rail-provider-codex");
     assert_eq!(rt.state.pane, Pane::Settings);
     assert_on_screen(
@@ -383,6 +380,206 @@ fn the_rail_switches_the_list_and_shows_providers_and_settings() {
     );
     press(&mut rt, "rail-chats");
     assert_eq!(rt.state.pane, Pane::Chat);
+}
+
+#[test]
+fn the_side_panes_fold_away_and_come_back() {
+    let mut rt = preview(scenes::chat);
+    assert_on_screen(&rt, &["left", "sidebar", "right", "details", "details-agent", "edit-agent", "usage"]);
+    // The list: its own button, then the one the header shows in its place, then ⇧⌘B.
+    press(&mut rt, "toggle-left");
+    assert!(rt.find("sidebar").is_none());
+    press(&mut rt, "toggle-left");
+    assert_on_screen(&rt, &["sidebar"]);
+    chord(&mut rt, 'b', rune::Mods { cmd: true, shift: true, ..rune::Mods::default() });
+    assert!(rt.find("sidebar").is_none());
+    press(&mut rt, "rail-chats");
+    assert_on_screen(&rt, &["sidebar"]);
+    // The details: the header's button, and ⌥⌘I.
+    press(&mut rt, "toggle-right");
+    assert!(rt.find("details").is_none());
+    chord(&mut rt, 'i', rune::Mods { cmd: true, alt: true, ..rune::Mods::default() });
+    assert_on_screen(&rt, &["details"]);
+    // Parts of the details fold.
+    press(&mut rt, "details-memory-toggle");
+    assert!(rt.find("agent-memory").is_none());
+    press(&mut rt, "details-memory-toggle");
+    assert_on_screen(&rt, &["agent-memory"]);
+}
+
+#[test]
+fn dragging_a_pane_edge_resizes_it_and_far_enough_folds_it() {
+    let mut rt = preview(scenes::chat);
+    let (x, y) = rt.find("left-grip").unwrap_or_else(|| panic!("no grip"));
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_move(x + 40.0, y);
+    rt.pointer_up(x + 40.0, y);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.left.width(), 312.0);
+    let (x, y) = rt.find("left-grip").unwrap_or_else(|| panic!("no grip"));
+    rt.pointer_down(x, y);
+    rt.pointer_move(x - 250.0, y);
+    rt.pointer_up(x - 250.0, y);
+    rt.frame(1.0 / 60.0);
+    assert!(!rt.state.left.is_open(), "dragged below half its narrowest, it folds away");
+}
+
+#[test]
+fn the_details_float_over_the_chat_in_a_narrow_window() {
+    let mut app = App::new(Core::in_memory(Arc::new(|| {})).unwrap());
+    scenes::chat(&mut app);
+    let mut rt = Runtime::new(app, ui::view, (900.0, 700.0), Env::new(true, 2.0));
+    rt.on_key = Some(crate::on_key);
+    rt.frame(0.0);
+    rt.frame(0.0);
+    assert!(rt.state.is_narrow() && rt.find("details").is_none(), "narrow windows start without them");
+    press(&mut rt, "toggle-right");
+    assert_on_screen(&rt, &["details"]);
+    assert!(rt.state.right.is_open(), "the wide-window choice stays");
+}
+
+#[test]
+fn a_group_channel_lists_its_members_in_the_details() {
+    let mut rt = preview(scenes::team);
+    assert_on_screen(&rt, &["details-channel", "members", "member-1", "member-2", "edit-channel"]);
+    press(&mut rt, "member-2");
+    assert_eq!(rt.state.selected, rt.state.core.direct_channel(AgentId(2)));
+}
+
+/// The tool call `call_id` in the open chat.
+fn call(rt: &Runtime<App>, call_id: &str) -> rtveli_core::model::MessageId {
+    let channel = rt.state.selected.unwrap_or_else(|| panic!("no chat open"));
+    rt.state
+        .core
+        .messages(channel)
+        .iter()
+        .find(|m| matches!(&m.body, rtveli_core::model::MessageBody::Tool(c) if c.call_id == call_id))
+        .map(|m| m.id)
+        .unwrap_or_else(|| panic!("no call {call_id}"))
+}
+
+#[test]
+fn a_step_opens_to_what_it_ran_and_printed_and_a_failed_one_starts_open() {
+    let mut rt = preview(scenes::chat);
+    let (failed, passed) = (call(&rt, "t1"), call(&rt, "t3"));
+    press(&mut rt, &format!("steps-toggle-{}", failed.0));
+    assert_on_screen(&rt, &[&format!("step-input-{}", failed.0), &format!("step-output-{}", failed.0)]);
+    assert!(rt.find(&format!("step-output-{}", passed.0)).is_none(), "a step that went fine stays shut");
+    press(&mut rt, &format!("step-{}", passed.0));
+    assert_on_screen(&rt, &[&format!("step-output-{}", passed.0)]);
+    press(&mut rt, &format!("step-{}", failed.0));
+    assert!(rt.find(&format!("step-output-{}", failed.0)).is_none());
+}
+
+#[test]
+fn a_reply_offers_copy_quote_and_ask_again_under_the_pointer() {
+    let mut rt = preview(scenes::chat);
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    let turn = call(&rt, "t1");
+    assert!(rt.find(&format!("actions-{}", turn.0)).is_none(), "hidden until the pointer comes");
+    let (x, y) = rt.find(&format!("said-{}", turn.0)).unwrap_or_else(|| panic!("no turn"));
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    assert_on_screen(&rt, &[&format!("copy-{}", turn.0), &format!("quote-{}", turn.0), &format!("retry-{}", turn.0)]);
+    press(&mut rt, &format!("copy-{}", turn.0));
+    let copied = clipboard.text().map(|t| t.to_string()).unwrap_or_default();
+    assert!(copied.starts_with("Fixed. The session check used `>`"), "{copied}");
+    press(&mut rt, &format!("quote-{}", turn.0));
+    assert!(rt.state.composer.text.starts_with("> Fixed."), "{}", rt.state.composer.text);
+
+    let channel = rt.state.selected.unwrap_or_else(|| panic!("no chat"));
+    let before = rt.state.core.messages(channel).len();
+    set(&mut rt, |app| app.composer = TextEdit::new(""));
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    press(&mut rt, &format!("retry-{}", turn.0));
+    let asked = rt.state.core.messages(channel)[before..].iter().find_map(|m| m.body.text().map(String::from));
+    assert_eq!(asked.as_deref(), Some("The sign-in test fails. Can you fix it?"), "asked again");
+}
+
+#[test]
+fn a_right_click_opens_the_same_actions() {
+    let mut rt = preview(scenes::chat);
+    let turn = call(&rt, "t1");
+    let (x, y) = rt.find(&format!("said-{}", turn.0)).unwrap_or_else(|| panic!("no turn"));
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.menu.as_ref().map(|m| m.said.anchor), Some(turn));
+    assert!(rt.state.menu.as_ref().is_some_and(|m| m.said.retry.is_some()));
+}
+
+#[test]
+fn up_brings_back_your_last_message_and_escape_stops_the_agents() {
+    let mut rt = preview(scenes::chat);
+    key(&mut rt, rune::Key::Up, false);
+    assert_eq!(rt.state.composer.text, "The sign-in test fails. Can you fix it?");
+    let mut rt = preview(scenes::permission);
+    let channel = rt.state.selected.unwrap_or_else(|| panic!("no chat"));
+    assert!(!rt.state.core.busy(channel).is_empty(), "Ada is working");
+    assert!(!rt.state.core.permissions(channel).is_empty(), "Ada asks");
+    key(&mut rt, rune::Key::Escape, false);
+    assert!(rt.state.core.permissions(channel).is_empty(), "stopping the turn dismissed its question");
+}
+
+#[test]
+fn pasted_files_are_attached() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("trace.txt");
+    std::fs::write(&file, "panic at session.rs:42").unwrap();
+    let mut rt = preview(scenes::chat);
+    rt.paste_content(rune::ClipboardContent::new("").with_files([file]));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.attaching.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["trace.txt"]);
+}
+
+#[test]
+fn links_open_and_names_go_to_their_agents() {
+    use crate::ui::message::link_mentions;
+    let agents = [("Ada".to_string(), AgentId(1)), ("Linus".to_string(), AgentId(2))];
+    assert_eq!(link_mentions("ask @Linus, not @Lin", &agents), "ask [@Linus](rtveli://agent/2), not @Lin");
+    assert_eq!(link_mentions("`@Ada` and\n```\n@Ada\n```\n", &agents), "`@Ada` and\n```\n@Ada\n```\n");
+    assert_eq!(link_mentions("mail me@Ada.com", &agents), "mail me@Ada.com");
+
+    let mut rt = preview(scenes::chat);
+    set(&mut rt, |app| {
+        let mut tx = rune::Tx::default();
+        app.open_link("rtveli://agent/2", &mut tx);
+    });
+    assert_eq!(rt.state.selected, rt.state.core.direct_channel(AgentId(2)));
+}
+
+#[test]
+fn a_diff_folds_and_its_file_opens() {
+    let mut rt = preview(scenes::chat);
+    let (edit, first) = (call(&rt, "t2"), call(&rt, "t1"));
+    press(&mut rt, &format!("steps-toggle-{}", first.0));
+    press(&mut rt, &format!("diff-fold-{}-0", edit.0));
+    assert!(rt.state.folded_diffs.contains(&(edit, 0)));
+    press(&mut rt, &format!("diff-path-{}-0", edit.0));
+    let crate::app::Opener::Record(opened) = &rt.state.opener else { panic!("opened for real") };
+    assert!(opened.last().is_some_and(|p| p.ends_with("src/session.rs")), "{opened:?}");
+}
+
+#[test]
+fn a_button_brings_you_back_to_the_latest() {
+    let mut rt = preview(scenes::chat);
+    rt.frame(1.0 / 60.0);
+    let channel = rt.state.selected.unwrap_or_else(|| panic!("no chat"));
+    assert_eq!(rt.state.seen, rt.state.core.messages(channel).len(), "the conversation said it shows its end");
+    assert!(rt.find("jump-latest").is_none(), "at the end, nothing to jump to");
+    // As the conversation reports when you scroll up from its end, with a message come since.
+    set(&mut rt, |app| {
+        app.scrolled(false);
+        app.seen -= 1;
+    });
+    assert_on_screen(&rt, &["jump-latest"]);
+    assert_eq!(rt.state.unseen(), 1);
+    set(&mut rt, |app| app.scrolled(true));
+    assert!(rt.find("jump-latest").is_none() && rt.state.unseen() == 0);
 }
 
 #[test]
@@ -458,16 +655,68 @@ fn unread_news_shows_until_you_look_and_notifies_only_in_the_background() {
 fn notifications_turn_off_and_stay_off() {
     let dir = tempfile::tempdir().unwrap();
     let places = Places::new(dir.path().to_path_buf(), false);
-    assert!(places.notifications(), "on unless turned off");
+    assert!(places.prefs().notifications, "on unless turned off");
     let mut app = App::with(Box::new(Core::in_memory(Arc::new(|| {})).unwrap()), Some(places));
     app.notifier = crate::app::Notifier::System;
     let mut rt = runtime(app);
     press(&mut rt, "rail-settings");
     press(&mut rt, "notifications");
     assert!(!rt.state.notifications_on());
-    assert!(!Places::new(dir.path().to_path_buf(), false).notifications(), "kept");
+    assert!(!Places::new(dir.path().to_path_buf(), false).prefs().notifications, "kept");
     press(&mut rt, "notifications");
-    assert!(rt.state.notifications_on() && Places::new(dir.path().to_path_buf(), false).notifications());
+    assert!(rt.state.notifications_on() && Places::new(dir.path().to_path_buf(), false).prefs().notifications);
+}
+
+#[test]
+fn notifications_turned_off_before_preferences_had_a_file_stay_off() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("notifications-off"), "").unwrap();
+    let places = Places::new(dir.path().to_path_buf(), false);
+    assert!(!places.prefs().notifications);
+    places.save_prefs(&places.prefs());
+    assert!(!dir.path().join("notifications-off").exists(), "the file says it now");
+    assert!(!places.prefs().notifications);
+}
+
+#[test]
+fn appearance_text_size_and_panes_are_kept_for_the_next_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let open = || {
+        let places = Places::new(dir.path().to_path_buf(), false);
+        let mut app = App::with(Box::new(Core::in_memory(Arc::new(|| {})).unwrap()), Some(places));
+        scenes::chat(&mut app);
+        runtime(app)
+    };
+    let mut rt = open();
+    press(&mut rt, "rail-settings");
+    assert_on_screen(&rt, &["settings-nav", "settings-tab-general", "theme", "text-size"]);
+    set(&mut rt, |app| app.set_theme(crate::app::Theme::Light));
+    set(&mut rt, |app| app.set_text_size(crate::app::TextSize::Large));
+    press(&mut rt, "settings-back");
+    press(&mut rt, "toggle-right");
+    let rt = open();
+    assert_eq!(rt.state.prefs.theme, crate::app::Theme::Light);
+    assert_eq!(rt.state.prefs.text_size, crate::app::TextSize::Large);
+    assert!(!rt.state.right.is_open() && rt.find("details").is_none(), "the details stay folded");
+}
+
+#[test]
+fn settings_open_on_the_part_asked_for() {
+    let mut rt = preview(scenes::team);
+    press(&mut rt, "rail-settings");
+    for tab in crate::app::SettingsTab::ALL {
+        if tab == crate::app::SettingsTab::Webhooks {
+            assert!(rt.find("settings-tab-webhooks").is_none(), "webhooks are a server's");
+            continue;
+        }
+        press(&mut rt, &format!("settings-tab-{}", tab.id()));
+        assert_eq!(rt.state.settings_tab, tab);
+        assert_on_screen(&rt, &[&format!("settings-page-{}", tab.id())]);
+    }
+    press(&mut rt, "settings-back");
+    assert_eq!(rt.state.pane, Pane::Chat);
+    press(&mut rt, "rail-provider-codex");
+    assert_eq!((rt.state.pane, rt.state.settings_tab), (Pane::Settings, crate::app::SettingsTab::Providers));
 }
 
 #[test]
@@ -482,6 +731,7 @@ fn people_add_and_forget_what_agents_remember() {
     assert_on_screen(&rt, &[&format!("memory-{}", note.id.0)]);
 
     press(&mut rt, "rail-settings");
+    press(&mut rt, "settings-tab-memory");
     assert_on_screen(&rt, &["team-memory"]);
     assert!(rt.find(&format!("memory-{}", note.id.0)).is_none(), "Ada's notes aren't the team's");
     press(&mut rt, "memory-add");
@@ -511,7 +761,8 @@ fn tasks_are_put_up_started_finished_and_deleted_on_the_board() {
         (task.spec.title.as_str(), task.spec.assignee, task.status),
         ("Fix sign-in", Some(ada), TaskStatus::Todo)
     );
-    assert_on_screen(&rt, &[&format!("task-{}", task.id.0), &format!("task-row-{}", task.id.0)]);
+    assert_on_screen(&rt, &[&format!("task-{}", task.id.0)]);
+    assert!(rt.find("left").is_none(), "the board takes the list's place");
 
     press(&mut rt, &format!("task-start-{}", task.id.0));
     assert_eq!(rt.state.core.tasks()[0].status, TaskStatus::Doing);
@@ -524,7 +775,6 @@ fn tasks_are_put_up_started_finished_and_deleted_on_the_board() {
     });
     press(&mut rt, &format!("task-done-{}", task.id.0));
     assert_eq!(rt.state.core.tasks()[0].status, TaskStatus::Done);
-    assert!(rt.find(&format!("task-row-{}", task.id.0)).is_none(), "done tasks leave the list");
 
     press(&mut rt, &format!("task-{}", task.id.0));
     assert_eq!(rt.state.task_form.editing, Some(task.id));
@@ -551,6 +801,7 @@ fn plan_usage_shows_on_the_rail_and_in_settings() {
     let mut rt = preview(scenes::team);
     assert_on_screen(&rt, &["rail-usage-claude_code", "rail-usage-codex"]);
     press(&mut rt, "rail-settings");
+    press(&mut rt, "settings-tab-providers");
     assert_on_screen(&rt, &["provider-usage-claude_code", "provider-usage-codex"]);
     assert!(rt.find("provider-usage-gemini").is_none(), "nothing said, nothing shown");
     assert_eq!(
@@ -570,6 +821,7 @@ fn skills_are_written_in_settings_and_suggested_after_a_slash() {
     assert_eq!(rt.state.composer.text, "/review ", "Return chose the skill");
 
     press(&mut rt, "rail-settings");
+    press(&mut rt, "settings-tab-skills");
     assert_on_screen(&rt, &["skills", "skill-new"]);
     press(&mut rt, "skill-new");
     set(&mut rt, |app| {
@@ -652,6 +904,12 @@ fn files_are_attached_shown_and_sent() {
     let Some(last) = last else { panic!("nothing sent") };
     assert_eq!(last.body.attachments().iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["login.png"]);
     assert_on_screen(&rt, &[&format!("attachment-{}-0", last.id.0)]);
+}
+
+fn chord(rt: &mut Runtime<App>, c: char, mods: rune::Mods) {
+    rt.key(rune::KeyEvent { key: rune::Key::Command(c), mods });
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
 }
 
 fn key(rt: &mut Runtime<App>, key: rune::Key, cmd: bool) {
@@ -822,6 +1080,7 @@ fn the_window_connects_to_a_server_and_back() {
     assert_on_screen(&rt, &["rail-settings", "new-agent"]);
 
     press(&mut rt, "rail-settings");
+    press(&mut rt, "settings-tab-workspace");
     press(&mut rt, "open-connect");
     set(&mut rt, |app| app.connect.link = TextEdit::new("not a link"));
     press(&mut rt, "connect-save");
@@ -833,6 +1092,7 @@ fn the_window_connects_to_a_server_and_back() {
     assert!(places.saved_link().is_some(), "the next start goes back there");
     assert!(rt.find("new-agent").is_none() && rt.find("edit-channel").is_none(), "members don't manage");
     press(&mut rt, "rail-settings");
+    press(&mut rt, "settings-tab-workspace");
     assert_on_screen(&rt, &["server", "disconnect"]);
     press(&mut rt, "rail-chats");
 

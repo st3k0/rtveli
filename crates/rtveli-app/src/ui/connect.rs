@@ -17,7 +17,7 @@ pub fn view(app: &App, k: &Kit) -> El {
         .build(k)
         .key("connect-link");
     let about = "Work with your team's agents on their server. The agents there run on the server's plans; \
-                 this computer's agents stop while you're connected. Disconnect from the sidebar to come back.";
+                 this computer's agents stop while you're connected. Disconnect in Settings to come back.";
     let mut fields = vec![
         text(about).font(k.ty.ui).color(k.c.text_muted).wrap().w_full(),
         form::field(

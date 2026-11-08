@@ -318,8 +318,14 @@ fn item(item: &Value, started: bool, turn: &Mutex<Turn>) -> Vec<SessionEvent> {
         _ if started => ToolStatus::InProgress,
         _ => ToolStatus::Completed,
     };
+    let mut input = None;
+    let mut output = None;
     let (title, kind, edits) = match item.get("type").and_then(Value::as_str) {
-        Some("commandExecution") => (format!("Run `{}`", text("command")), "execute", Vec::new()),
+        Some("commandExecution") => {
+            input = Some(text("command")).filter(|c| !c.is_empty());
+            output = Some(text("aggregatedOutput")).filter(|o| !o.trim().is_empty());
+            (format!("Run `{}`", text("command")), "execute", Vec::new())
+        }
         Some("fileChange") => {
             let changes = item.get("changes").and_then(Value::as_array).cloned().unwrap_or_default();
             let edits: Vec<FileEdit> = changes
@@ -345,13 +351,16 @@ fn item(item: &Value, started: bool, turn: &Mutex<Turn>) -> Vec<SessionEvent> {
         _ => return Vec::new(),
     };
     if started {
-        vec![SessionEvent::ToolCall(ToolCall { call_id: id, title, kind: kind.into(), status, edits })]
+        let output = output.map(|o| ToolCall::keep_output(&o));
+        vec![SessionEvent::ToolCall(ToolCall { call_id: id, title, kind: kind.into(), status, edits, input, output })]
     } else {
         vec![SessionEvent::ToolCallUpdate(ToolCallUpdate {
             call_id: id,
             title: Some(title),
             status: Some(status),
             edits,
+            input,
+            output,
         })]
     }
 }

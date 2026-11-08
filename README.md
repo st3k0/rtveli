@@ -43,10 +43,24 @@ says how to install it. For local models, run [Ollama](https://ollama.com) and p
 cargo run -p rtveli-app
 ```
 
-- **The rail** down the left switches the list between Chats (channels and agents' direct
-  messages, the latest first), Agents (what each runs on) and Workflows. Below them sit the
-  providers your agents run on, ringed green when ready, blue while working, amber when a plan ran
-  out, and Settings: the workspace, every provider with its models, and where your data lives.
+- **The rail** down the left switches between Chats (channels and agents' direct messages, the
+  latest first), the task board and Workflows. Below them sit the providers your agents run on,
+  ringed green when ready, blue while working, amber when a plan ran out, with how much of each plan
+  is used inside the ring; then Settings.
+- **Two side panes fold away.** The list beside the rail (⇧⌘B) and the **details** beside a chat
+  (⌥⌘I): for an agent, what it runs on, its context and plan use, its branch, tasks, memory and
+  permission rules; for a channel, its members, tasks and workflows. Drag a pane's edge to resize
+  it. In a narrow window the details float over the chat.
+- **The chat answers back.** Point at a message for Copy, Quote, Ask again (an agent's latest
+  answer) and Edit (your latest message), or right-click it. Each step an agent took opens to the
+  command it ran and what it printed; a failed one opens by itself. Links open, `@Name` opens that
+  agent's chat, code blocks have Copy, a diff folds, shows all its lines, and its file opens. Escape
+  stops the agents, Up brings back your last message, a pasted image or file is attached, and a
+  button takes you back to the latest message when you've scrolled up.
+- **Settings** has a part for each thing, in the list's place: General (light, dark or as the
+  system is; default or large text; notifications), Workspace, Providers, Skills, Team memory,
+  Permissions, Webhooks (on a server) and About. The window keeps these and the panes' layout in
+  `prefs.json` in its data folder; the web client keeps them per browser.
 - **Agents** each have a direct channel. Message one there, or add several to a **channel** and mention
   them: `@Ada fix the sign-in test, then hand the review to Linus`. `@all` asks everyone.
 - **Team tools.** Claude Code, Codex and other ACP agents get four tools: `handoff`, `post_message`,
@@ -141,15 +155,15 @@ The first start prints the owner's link. Owners invite teammates, who write in c
 questions and approvals, and run workflows; making agents, channels and workflows stays with owners.
 Docker, systemd, HTTPS and backups: [docs/self-hosting.md](docs/self-hosting.md).
 
-Teammates open their link in a browser, or in the desktop app: **Connect to a server…** at the
-bottom of the sidebar, or
+Teammates open their link in a browser, or in the desktop app: **Connect to a server…** in
+Settings, or
 
 ```sh
 cargo run -p rtveli-app -- --connect "https://rtveli.example.com/#token=…"
 ```
 
 The app then shows the server's workspace and goes back there on the next start. **Disconnect** in
-the sidebar returns to this computer's agents (which stop while you're connected).
+Settings returns to this computer's agents (which stop while you're connected).
 
 ## Develop
 

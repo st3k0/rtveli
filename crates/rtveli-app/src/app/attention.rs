@@ -181,9 +181,8 @@ impl App {
     /// Turn notifications on or off; on this computer, the choice is kept.
     pub fn set_notifications(&mut self, on: bool) {
         self.notifier = if on { Notifier::System } else { Notifier::Off };
-        if let Some(places) = &self.places {
-            places.set_notifications(on);
-        }
+        self.prefs.notifications = on;
+        self.save_prefs();
     }
 
     pub fn notifications_on(&self) -> bool {
