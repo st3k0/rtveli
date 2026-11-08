@@ -12,6 +12,7 @@ mod providers;
 mod reads;
 mod rules;
 mod skills;
+mod spend;
 mod tasks;
 mod team;
 mod turns;
@@ -367,6 +368,14 @@ impl Core {
                 self.cancel_runs(Some(channel));
                 self.cancel_where(|k| k.channel == channel);
                 self.flush();
+                Ok(Outcome::Done)
+            }
+            Command::SetPrice { price } => {
+                self.set_price(&price)?;
+                Ok(Outcome::Done)
+            }
+            Command::RemovePrice { model } => {
+                self.remove_price(&model)?;
                 Ok(Outcome::Done)
             }
             Command::RestartAgent { agent, channel } => {

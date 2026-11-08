@@ -1142,3 +1142,45 @@ fn an_agent_that_falls_over_twice_waits_to_be_restarted() {
     assert_eq!(core.queued(ada, channel), 0);
     assert!(replies(&core, channel, ada).pop().unwrap().contains("started it again"));
 }
+
+/// Each turn's tokens go on its last message and into the ledger; a model's price makes later
+/// turns cost money; the report adds it all up by day, agent, channel and model.
+#[test]
+fn turns_record_what_they_spend_and_prices_make_it_money() {
+    use rtveli_core::model::{ModelPrice, Spend, Tokens};
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let channel = dm(&core, ada);
+    let turn = Tokens { input: 1200, output: 300, cached: 200 };
+
+    send(&mut core, channel, "fix the failing test");
+    settle(&mut core);
+    let spent: Vec<Spend> = core.messages(channel).iter().filter_map(|m| m.spent).collect();
+    assert_eq!(spent, [Spend { tokens: turn, cost_micros: None }], "on the turn's last message, unpriced");
+    let last = core.messages(channel).last().unwrap();
+    assert_eq!((last.author.agent(), last.spent.is_some()), (Some(ada), true));
+
+    // $3 per million read ($0.30 cached), $15 written.
+    let price = ModelPrice { model: "custom/default".into(), input: 3.0, output: 15.0, cached: Some(0.3) };
+    core.execute(Command::SetPrice { price: price.clone() }).unwrap();
+    send(&mut core, channel, "and the docs");
+    settle(&mut core);
+    let cost = price.cost_micros(turn);
+    assert_eq!(cost, 3_000 + 60 + 4_500);
+    assert_eq!(core.messages(channel).last().and_then(|m| m.spent).and_then(|s| s.cost_micros), Some(cost));
+
+    let report = core.usage_report().unwrap();
+    assert_eq!(report.days.len(), 30);
+    let today = report.days.last().unwrap().spend;
+    assert_eq!((today.tokens.total(), today.cost_micros), (3_000, Some(cost)));
+    assert_eq!((report.total.tokens.input, report.total.tokens.cached), (2_400, 400));
+    assert_eq!((report.agents.len(), report.agents[0].name.as_str()), (1, "Ada"));
+    assert_eq!((report.channels.len(), report.models.len()), (1, 1));
+    assert_eq!((report.models[0].model.as_str(), report.models[0].price.as_ref()), ("custom/default", Some(&price)));
+
+    let bad = ModelPrice { model: "x".into(), input: -1.0, output: 0.0, cached: None };
+    assert!(core.execute(Command::SetPrice { price: bad }).is_err());
+    core.execute(Command::RemovePrice { model: "custom/default".into() }).unwrap();
+    assert!(core.usage_report().unwrap().prices.is_empty());
+}

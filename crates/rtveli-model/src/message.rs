@@ -14,6 +14,9 @@ pub struct Message {
     pub author: Author,
     pub at: Timestamp,
     pub body: MessageBody,
+    /// What the turn this message ends spent: on an agent's last entry of a turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spent: Option<crate::Spend>,
 }
 
 impl Message {

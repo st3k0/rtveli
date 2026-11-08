@@ -257,7 +257,7 @@ mod tests {
     }
 
     fn message(author: Author, body: MessageBody) -> Message {
-        Message { id: MessageId(0), channel: ChannelId(1), author, at: Timestamp(0), body }
+        Message { id: MessageId(0), channel: ChannelId(1), author, at: Timestamp(0), body, spent: None }
     }
 
     fn by(agent: &Agent) -> Author {

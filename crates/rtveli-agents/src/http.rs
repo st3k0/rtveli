@@ -163,13 +163,19 @@ struct Piece {
     thought: Option<String>,
     done: bool,
     error: Option<String>,
+    /// What the reply spent, on its last line.
+    tokens: Option<rtveli_model::Tokens>,
 }
 
 fn turn(api: &Api<'_>, history: &[Value], emit: &Emit, commands: &Receiver<SessionCommand>) -> Turn {
     let launch = api.launch;
     let (path, body) = match launch.api {
         HttpApi::Ollama => ("/api/chat", json!({ "model": launch.model, "messages": history, "stream": true })),
-        HttpApi::OpenAi => ("/chat/completions", json!({ "model": launch.model, "messages": history, "stream": true })),
+        HttpApi::OpenAi => (
+            "/chat/completions",
+            // The last chunk then says what the reply spent.
+            json!({ "model": launch.model, "messages": history, "stream": true, "stream_options": { "include_usage": true } }),
+        ),
     };
     let response = match api.post(path, &body) {
         Ok(response) => response,
@@ -218,6 +224,9 @@ fn turn(api: &Api<'_>, history: &[Value], emit: &Emit, commands: &Receiver<Sessi
             reply.push_str(&text);
             emit.send(SessionEvent::MessageChunk(text));
         }
+        if let Some(tokens) = piece.tokens {
+            emit.send(SessionEvent::Tokens(tokens));
+        }
         if piece.done {
             break;
         }
@@ -234,6 +243,7 @@ fn ollama_piece(line: &str) -> Piece {
         thought: text("thinking").map(String::from),
         done: chunk.get("done").and_then(Value::as_bool) == Some(true),
         error: chunk.get("error").and_then(Value::as_str).map(|e| format!("Ollama: {e}")),
+        tokens: ollama_tokens(&chunk),
     }
 }
 
@@ -254,7 +264,28 @@ fn openai_piece(line: &str) -> Piece {
         thought: text("reasoning_content").or_else(|| text("reasoning")),
         done: false,
         error: None,
+        tokens: openai_tokens(&chunk),
     }
+}
+
+/// Ollama's last line counts the prompt (`prompt_eval_count`) and the reply (`eval_count`).
+fn ollama_tokens(chunk: &Value) -> Option<rtveli_model::Tokens> {
+    let n = |key: &str| chunk.get(key).and_then(Value::as_u64).unwrap_or(0);
+    let tokens = rtveli_model::Tokens { input: n("prompt_eval_count"), output: n("eval_count"), cached: 0 };
+    (!tokens.is_empty()).then_some(tokens)
+}
+
+/// An OpenAI-compatible stream's `usage` chunk: `prompt_tokens`, `completion_tokens`, and the
+/// cached part of the prompt.
+fn openai_tokens(chunk: &Value) -> Option<rtveli_model::Tokens> {
+    let usage = chunk.get("usage").filter(|u| u.is_object())?;
+    let n = |pointer: &str| usage.pointer(pointer).and_then(Value::as_u64).unwrap_or(0);
+    let tokens = rtveli_model::Tokens {
+        input: n("/prompt_tokens"),
+        output: n("/completion_tokens"),
+        cached: n("/prompt_tokens_details/cached_tokens"),
+    };
+    (!tokens.is_empty()).then_some(tokens)
 }
 
 /// The message in an error body: `{"error": "…"}` or `{"error": {"message": "…"}}`.
@@ -335,7 +366,7 @@ mod tests {
                 r#"{"message":{"role":"assistant","content":"","thinking":"Hm."},"done":false}"#,
                 r#"{"message":{"role":"assistant","content":"Hel"},"done":false}"#,
                 r#"{"message":{"role":"assistant","content":"lo"},"done":false}"#,
-                r#"{"message":{"role":"assistant","content":""},"done":true,"done_reason":"stop"}"#,
+                r#"{"message":{"role":"assistant","content":""},"done":true,"done_reason":"stop","prompt_eval_count":42,"eval_count":7}"#,
             ],
         );
         let session = spawn(&launch(HttpApi::Ollama, url), Arc::new(|| {})).unwrap();
@@ -349,6 +380,7 @@ mod tests {
                 SessionEvent::ThoughtChunk("Hm.".into()),
                 SessionEvent::MessageChunk("Hel".into()),
                 SessionEvent::MessageChunk("lo".into()),
+                SessionEvent::Tokens(rtveli_model::Tokens { input: 42, output: 7, cached: 0 }),
                 SessionEvent::TurnEnded { stop_reason: "end_turn".into() },
             ]
         );
@@ -372,6 +404,7 @@ mod tests {
                 r#"data: {"choices":[{"delta":{"role":"assistant","content":"Hi"}}]}"#,
                 "",
                 r#"data: {"choices":[{"delta":{"content":" there"}}]}"#,
+                r#"data: {"choices":[],"usage":{"prompt_tokens":30,"completion_tokens":4,"prompt_tokens_details":{"cached_tokens":10}}}"#,
                 "data: [DONE]",
             ],
         );
@@ -383,7 +416,13 @@ mod tests {
             .filter_map(|e| if let SessionEvent::MessageChunk(t) = e { Some(t.as_str()) } else { None })
             .collect();
         assert_eq!(reply, "Hi there");
-        assert_eq!(seen.recv().unwrap()["stream"], true);
+        let spent = events.iter().find_map(|e| if let SessionEvent::Tokens(t) = e { Some(*t) } else { None });
+        assert_eq!(spent, Some(rtveli_model::Tokens { input: 30, output: 4, cached: 10 }));
+        let asked = seen.recv().unwrap();
+        assert_eq!(
+            (asked["stream"].as_bool(), asked["stream_options"]["include_usage"].as_bool()),
+            (Some(true), Some(true))
+        );
     }
 
     #[test]

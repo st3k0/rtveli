@@ -278,10 +278,22 @@ fn notification(method: &str, params: &Value, turn: &Mutex<Turn>) -> Vec<Session
         "thread/tokenUsage/updated" => {
             let used = params.pointer("/tokenUsage/last/totalTokens").and_then(Value::as_u64);
             let size = params.pointer("/tokenUsage/modelContextWindow").and_then(Value::as_u64);
-            match (used, size) {
+            let mut events = match (used, size) {
                 (Some(used), Some(size)) => vec![SessionEvent::Usage { used, size }],
                 _ => Vec::new(),
+            };
+            // `last` is the model call just made; a turn's calls add up to the turn.
+            let last =
+                |key: &str| params.pointer(&format!("/tokenUsage/last/{key}")).and_then(Value::as_u64).unwrap_or(0);
+            let tokens = rtveli_model::Tokens {
+                input: last("inputTokens"),
+                output: last("outputTokens"),
+                cached: last("cachedInputTokens"),
+            };
+            if !tokens.is_empty() {
+                events.push(SessionEvent::Tokens(tokens));
             }
+            events
         }
         "error" if params.get("willRetry").and_then(Value::as_bool) != Some(true) => {
             lock(turn).failed = true;
@@ -401,6 +413,21 @@ mod tests {
         let done = |status: &str| events("turn/completed", json!({ "turn": { "id": "t", "status": status } }));
         assert_eq!(done("completed"), [SessionEvent::TurnEnded { stop_reason: "end_turn".into() }]);
         assert_eq!(done("interrupted"), [SessionEvent::TurnEnded { stop_reason: "cancelled".into() }]);
+    }
+
+    #[test]
+    fn each_model_call_reports_what_it_spent() {
+        let update = json!({ "tokenUsage": {
+            "last": { "inputTokens": 900, "cachedInputTokens": 400, "outputTokens": 120, "totalTokens": 1020 },
+            "total": { "inputTokens": 5000, "cachedInputTokens": 900, "outputTokens": 700, "totalTokens": 5700 },
+            "modelContextWindow": 272000 } });
+        assert_eq!(
+            events("thread/tokenUsage/updated", update),
+            [
+                SessionEvent::Usage { used: 1020, size: 272000 },
+                SessionEvent::Tokens(rtveli_model::Tokens { input: 900, output: 120, cached: 400 }),
+            ]
+        );
     }
 
     #[test]

@@ -171,6 +171,13 @@ pub enum Command {
     Cancel {
         channel: ChannelId,
     },
+    /// Price a model's tokens from now on, in dollars per million (owners).
+    SetPrice {
+        price: rtveli_model::ModelPrice,
+    },
+    RemovePrice {
+        model: String,
+    },
     /// Start an agent that stopped again, with the work it kept: after it crashed twice in a row.
     RestartAgent {
         agent: AgentId,
@@ -231,6 +238,8 @@ pub enum CoreError {
     BadHook,
     #[error("No webhook has that address.")]
     NoSuchHook,
+    #[error("Give the model's name and prices of 0 or more dollars per million tokens.")]
+    BadPrice,
     #[error("Only a server has people to invite. Connect to one in Settings.")]
     NotOnAServer,
     #[error(transparent)]

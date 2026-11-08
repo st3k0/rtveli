@@ -209,6 +209,21 @@ impl Conversation {
         Ok(self.messages.len() - 1)
     }
 
+    /// Mark the agent's last entry after `after` with what its turn spent; that entry, if it
+    /// said or did anything.
+    pub(crate) fn mark_spent(
+        &mut self,
+        agent: AgentId,
+        after: Option<MessageId>,
+        spend: rtveli_model::Spend,
+    ) -> Option<MessageId> {
+        let i =
+            self.messages.iter().rposition(|m| after.is_none_or(|a| m.id > a) && m.author.agent() == Some(agent))?;
+        self.messages[i].spent = Some(spend);
+        self.touch(i);
+        Some(self.messages[i].id)
+    }
+
     /// Entry `i` changed: store it with the next flush, and give it a new revision.
     fn touch(&mut self, i: usize) {
         self.dirty.insert(i);

@@ -83,7 +83,9 @@ pub fn run(input: impl BufRead, output: impl Write, options: &Options) -> io::Re
                     Persona::Echo => echo_turn(&mut agent, &mut lines, &mut state, &cwd, &text)?,
                     Persona::Demo => demo_turn(&mut agent, &mut lines, &mut state, &cwd, &text)?,
                 };
-                agent.reply(&id, json!({ "stopReason": stop }))?;
+                // What a turn spent, as ACP agents report it: fixed, so tests can add it up.
+                let usage = json!({ "inputTokens": 1200, "outputTokens": 300, "cachedReadTokens": 200 });
+                agent.reply(&id, json!({ "stopReason": stop, "usage": usage }))?;
             }
             Some(_) if !id.is_null() => agent.send(
                 &json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": "unknown method" } }),

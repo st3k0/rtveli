@@ -352,6 +352,10 @@ impl Workspace for Remote {
         self.http.get_with("/api/search", "q", query).map_err(|e| CoreError::Remote(e.to_string()))
     }
 
+    fn usage_report(&mut self) -> Result<rtveli_core::model::UsageReport, CoreError> {
+        self.http.get("/api/usage").map_err(|e| CoreError::Remote(e.to_string()))
+    }
+
     fn team(&self) -> &[Person] {
         &self.state.snapshot.people
     }
@@ -461,6 +465,7 @@ impl Workspace for Remote {
                     text: text.trim().to_string(),
                     attachments: self.attached.iter().filter(|a| attachments.contains(&a.id)).cloned().collect(),
                 },
+                spent: None,
             };
             let after = self.held.last().map(|m| m.id);
             self.sending.push(Sending { ticket, message, after, sent: false });

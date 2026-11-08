@@ -1685,3 +1685,56 @@ fn an_agent_that_stopped_twice_is_restarted_from_the_chat() {
     rt.frame(1.0 / 60.0);
     assert!(rt.find(&stopped).is_none(), "and it's going again");
 }
+
+/// A turn shows what it spent; Settings → Usage adds it up, and pricing the model there makes
+/// the next turn cost money.
+#[test]
+fn usage_shows_what_turns_spent_and_prices_make_it_money() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::new(Core::in_memory(Arc::new(|| {})).unwrap());
+    let spec =
+        AgentSpec { name: "Ada".into(), provider: fake(), folder: dir.path().to_path_buf(), ..AgentSpec::default() };
+    let Ok(Outcome::AgentCreated(ada)) = app.core.execute(Command::CreateAgent { spec }) else { panic!("no agent") };
+    app.open_agent(ada);
+    let mut rt = runtime(app);
+    let ask = |rt: &mut Runtime<App>, text: &str| {
+        set(rt, |app| app.composer = TextEdit::new(text));
+        press(rt, "send");
+        pump(rt, Duration::from_secs(20), |app| {
+            let channel = app.selected.unwrap();
+            !app.core.any_busy() && app.core.messages(channel).last().is_some_and(|m| m.spent.is_some())
+        });
+    };
+    ask(&mut rt, "fix the failing test");
+    let channel = rt.state.selected.unwrap();
+    let first = rt.state.core.messages(channel).iter().find(|m| m.author.agent() == Some(ada)).map(|m| m.id).unwrap();
+    let spent = format!("spent-{}", first.0);
+    assert!(rt.find(&spent).is_some(), "the turn says what it spent");
+
+    press(&mut rt, "rail-settings");
+    press(&mut rt, "settings-tab-usage");
+    assert_on_screen(
+        &rt,
+        &["usage-total-label", "usage-days", "usage-day-29", "usage-model-custom-default", "price-form"],
+    );
+    assert_eq!(rt.state.usage.report.as_ref().map(|r| r.total.tokens.total()), Some(1_500));
+
+    press(&mut rt, "usage-price-custom-default");
+    assert_eq!(rt.state.usage.form.model.text, "custom/default");
+    set(&mut rt, |app| {
+        app.usage.form.input = TextEdit::new("3");
+        app.usage.form.output = TextEdit::new("abc");
+    });
+    press(&mut rt, "price-save");
+    assert!(rt.state.usage.form.error.is_some(), "prices are numbers");
+    set(&mut rt, |app| app.usage.form.output = TextEdit::new("$15"));
+    press(&mut rt, "price-save");
+    assert_eq!(rt.state.usage.form.error, None);
+    assert_on_screen(&rt, &["usage-unprice-custom-default"]);
+
+    press(&mut rt, "rail-chats");
+    set(&mut rt, |app| app.open_agent(ada));
+    ask(&mut rt, "and the docs");
+    let last = rt.state.core.messages(channel).last().and_then(|m| m.spent).unwrap();
+    assert_eq!(last.cost_micros, Some(3_000 + 600 + 4_500), "1,000 fresh and 200 cached at $3, 300 at $15");
+}

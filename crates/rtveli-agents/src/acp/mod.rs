@@ -110,6 +110,9 @@ fn drive(conn: &Arc<Conn>, emit: &Emit, setup: &Setup, commands: &Receiver<Sessi
                 // answers and cancels still get through meanwhile.
                 thread::spawn(move || match wait(reply) {
                     Ok(r) => {
+                        if let Some(tokens) = parse::tokens_of(&r) {
+                            emit.send(SessionEvent::Tokens(tokens));
+                        }
                         let stop = r.get("stopReason").and_then(Value::as_str).unwrap_or("end_turn");
                         emit.send(SessionEvent::TurnEnded { stop_reason: stop.into() });
                     }

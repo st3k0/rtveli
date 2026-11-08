@@ -22,6 +22,8 @@ pub enum SessionEvent {
     PermissionRequest(PermissionRequest),
     /// Context window use, in tokens.
     Usage { used: u64, size: u64 },
+    /// Tokens the running turn spent since the last report: they add up to the turn's.
+    Tokens(rtveli_model::Tokens),
     /// How much of the provider's plan is used, window by window (only those reported now).
     PlanUsage(Vec<rtveli_model::UsageWindow>),
     /// The prompt turn finished (`end_turn`, `cancelled`, `max_tokens`, `refusal`, `error`...).

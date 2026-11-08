@@ -3,7 +3,7 @@ use rusqlite::{Row, params};
 
 use crate::{Result, Store, StoreError};
 
-const COLUMNS: &str = "id, channel_id, author, created_at, body";
+const COLUMNS: &str = "id, channel_id, author, created_at, body, spent";
 
 impl Store {
     /// The channel's last `limit` messages, oldest first.
@@ -56,7 +56,7 @@ impl Store {
                 Some(rusqlite::ErrorCode::ConstraintViolation) => StoreError::NoSuchChannel(channel),
                 _ => e.into(),
             })?;
-        Ok(Message { id: MessageId(self.conn.last_insert_rowid()), channel, author, at, body })
+        Ok(Message { id: MessageId(self.conn.last_insert_rowid()), channel, author, at, body, spent: None })
     }
 
     /// Rewrite the bodies of messages that changed (streamed text, tool status), in one
@@ -64,9 +64,10 @@ impl Store {
     pub fn update_messages<'a>(&mut self, changed: impl IntoIterator<Item = &'a Message>) -> Result<()> {
         let tx = self.conn.transaction()?;
         {
-            let mut stmt = tx.prepare_cached("UPDATE messages SET kind = ?2, body = ?3 WHERE id = ?1")?;
+            let mut stmt = tx.prepare_cached("UPDATE messages SET kind = ?2, body = ?3, spent = ?4 WHERE id = ?1")?;
             for message in changed {
-                stmt.execute(params![message.id.0, message.body.kind(), serde_json::to_string(&message.body)?])?;
+                let spent = message.spent.as_ref().map(serde_json::to_string).transpose()?;
+                stmt.execute(params![message.id.0, message.body.kind(), serde_json::to_string(&message.body)?, spent])?;
             }
         }
         tx.commit()?;
@@ -80,6 +81,7 @@ struct MessageRow {
     author: String,
     at: i64,
     body: String,
+    spent: Option<String>,
 }
 
 impl MessageRow {
@@ -90,6 +92,7 @@ impl MessageRow {
             author: row.get(2)?,
             at: row.get(3)?,
             body: row.get(4)?,
+            spent: row.get(5)?,
         })
     }
 
@@ -100,6 +103,7 @@ impl MessageRow {
             author: serde_json::from_str(&self.author)?,
             at: Timestamp(self.at),
             body: serde_json::from_str(&self.body)?,
+            spent: self.spent.as_deref().map(serde_json::from_str).transpose()?,
         })
     }
 }
