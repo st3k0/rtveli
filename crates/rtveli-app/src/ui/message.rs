@@ -593,12 +593,11 @@ fn step_details(id: MessageId, call: &ToolCall, indented: bool, k: &Kit) -> El {
         col()
             .w_full()
             .max_h(240.0)
-            .px(12.0)
-            .py(10.0)
             .radius(k.radius.md)
             .fill(super::tone(k, 0.05))
             .border(1.0, k.c.border_weak)
-            .child(body)
+            // The padding goes inside what scrolls, or its bottom is cut off.
+            .child(col().w_full().px(12.0).py(10.0).child(body))
             .scroll(ScrollSpec { stick_bottom: true }),
     )
 }

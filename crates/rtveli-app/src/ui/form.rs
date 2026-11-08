@@ -1,6 +1,6 @@
 //! Shared pieces of the agent and channel forms.
 
-use rune::{El, ScrollSpec, col, row, spacer, text};
+use rune::{El, col, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, Field, Kit};
 
 use super::{header_bar, separator};
@@ -24,7 +24,7 @@ pub fn page(key: &str, title: &str, fields: Vec<El>, k: &Kit) -> El {
                 .child(text(title.to_string()).font(k.ty.ui_medium).color(k.c.text_base)),
         )
         .child(separator(k))
-        .child(col().w_full().padding(24.0).child(form).scroll(ScrollSpec { stick_bottom: false }).grow(1.0).min_h(0.0))
+        .child(super::scrolling(col().w_full().padding(24.0).child(form)))
 }
 
 /// A labelled control with a line of help under it.

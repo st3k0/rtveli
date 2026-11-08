@@ -37,7 +37,8 @@ pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
         .max_w(600.0)
         .child(row().w_full().padding(10.0).child(field(palette, k)))
         .child(rune::el().w_full().h(1.0).fill(k.c.border_weak))
-        .child(list.scroll(ScrollSpec { stick_bottom: false }).max_h(LIST_HEIGHT))
+        // Padded inside what scrolls, so the last item keeps its margin.
+        .child(col().w_full().child(list).scroll(ScrollSpec { stick_bottom: false }).max_h(LIST_HEIGHT))
         .modal(true, App::close_palette)
         .modal_click_outside(true);
     vec![

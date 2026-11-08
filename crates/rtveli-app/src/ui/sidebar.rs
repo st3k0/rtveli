@@ -4,7 +4,7 @@
 
 use rtveli_core::Place;
 use rtveli_core::model::{Agent, Channel, ChannelId, ChannelKind, RunStatus, Timestamp, Workflow};
-use rune::{Color, El, ScrollSpec, col, el, icon, oklch, row, spacer, text};
+use rune::{Color, El, col, el, icon, oklch, row, spacer, text};
 use rune_kit::glyphs::SEARCH;
 use rune_kit::{Button, ButtonVariant, Kit, TextInput};
 
@@ -75,7 +75,7 @@ pub fn view(app: &App, k: &Kit) -> El {
         .fill(k.c.surface_base)
         .child(bar)
         .child(search(app, k))
-        .child(list.scroll(ScrollSpec { stick_bottom: false }).grow(1.0).min_h(0.0))
+        .child(super::scrolling(list))
 }
 
 /// A conversation in the Chats list.

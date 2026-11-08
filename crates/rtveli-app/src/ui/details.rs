@@ -3,7 +3,7 @@
 //! permissions. For a group channel: its topic, members, tasks and workflows. Each part folds.
 
 use rtveli_core::model::{Agent, AgentId, Channel, ChannelKind, Task, TaskStatus};
-use rune::{El, ScrollSpec, col, icon, row, spacer, text};
+use rune::{El, col, icon, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 
 use super::{avatar, chat, header_bar, icons, memory, panes, rules, status_color, status_label, tone};
@@ -22,18 +22,13 @@ pub fn view(app: &App, channel: &Channel, k: &Kit) -> El {
         .child(text("Details").font(k.ty.ui_medium).color(k.c.text_base))
         .child(spacer())
         .child(panes::right_toggle(app, k));
-    col().key("details").w_full().h_full().fill(k.c.surface_base).child(bar).child(
-        col()
-            .key("details-body")
-            .w_full()
-            .px(14.0)
-            .pb(16.0)
-            .gap(14.0)
-            .children(parts)
-            .scroll(ScrollSpec { stick_bottom: false })
-            .grow(1.0)
-            .min_h(0.0),
-    )
+    col()
+        .key("details")
+        .w_full()
+        .h_full()
+        .fill(k.c.surface_base)
+        .child(bar)
+        .child(super::scrolling(col().w_full().px(14.0).pb(16.0).gap(14.0).children(parts)).key("details-body"))
 }
 
 fn agent_parts(app: &App, agent: &Agent, channel: &Channel, k: &Kit) -> Vec<El> {

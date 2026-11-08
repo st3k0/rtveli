@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use rtveli_core::{Command, Outcome};
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 
 use crate::{Link, RemoteError};
 
@@ -61,6 +61,17 @@ impl Http {
             .header("Authorization", self.bearer())
             .header("Content-Type", "application/octet-stream");
         self.read(request.send(bytes))
+    }
+
+    /// `POST path` with `body` as JSON.
+    pub fn post_json<T: DeserializeOwned>(&self, path: &str, body: &impl Serialize) -> Result<T, RemoteError> {
+        let request = self.agent.post(format!("{}{path}", self.link.server)).header("Authorization", self.bearer());
+        self.read(request.send_json(body))
+    }
+
+    pub fn delete<T: DeserializeOwned>(&self, path: &str) -> Result<T, RemoteError> {
+        let request = self.agent.delete(format!("{}{path}", self.link.server)).header("Authorization", self.bearer());
+        self.read(request.call())
     }
 
     pub fn command(&self, command: &Command) -> Result<Outcome, RemoteError> {

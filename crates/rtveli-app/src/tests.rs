@@ -566,20 +566,45 @@ fn a_diff_folds_and_its_file_opens() {
 
 #[test]
 fn a_button_brings_you_back_to_the_latest() {
-    let mut rt = preview(scenes::chat);
-    rt.frame(1.0 / 60.0);
-    let channel = rt.state.selected.unwrap_or_else(|| panic!("no chat"));
+    // A short window, so the conversation scrolls.
+    let mut app = App::new(Core::in_memory(Arc::new(|| {})).unwrap());
+    scenes::chat(&mut app);
+    let channel = app.selected.unwrap_or_else(|| panic!("no chat"));
+    for i in 0..8 {
+        app.core.execute(Command::send(channel, format!("Note {i}: and the docs, please."))).unwrap();
+    }
+    let mut rt = Runtime::new(app, ui::view, (1240.0, 480.0), Env::new(true, 2.0));
+    rt.poll = Some(poll);
+    let frames = |rt: &mut Runtime<App>| {
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+    };
+    frames(&mut rt);
     assert_eq!(rt.state.seen, rt.state.core.messages(channel).len(), "the conversation said it shows its end");
     assert!(rt.find("jump-latest").is_none(), "at the end, nothing to jump to");
-    // As the conversation reports when you scroll up from its end, with a message come since.
-    set(&mut rt, |app| {
-        app.scrolled(false);
-        app.seen -= 1;
-    });
+
+    // Wheel up over the conversation, as a person would.
+    let (x, y) = rt.find("conversation").unwrap();
+    rt.wheel(x, y, 400.0);
+    frames(&mut rt);
+    assert_eq!(rt.scroll_at_bottom("conversation"), Some(false), "the wheel scrolled up");
+    assert!(!rt.state.at_bottom);
     assert_on_screen(&rt, &["jump-latest"]);
-    assert_eq!(rt.state.unseen(), 1);
-    set(&mut rt, |app| app.scrolled(true));
-    assert!(rt.find("jump-latest").is_none() && rt.state.unseen() == 0);
+    assert_eq!(rt.state.unseen(), 0);
+
+    // A message comes meanwhile: the button counts it.
+    set(&mut rt, |app| {
+        app.core.execute(Command::send(channel, "One more thing")).unwrap();
+    });
+    frames(&mut rt);
+    assert!(rt.state.unseen() >= 1, "unseen: {}", rt.state.unseen());
+
+    press(&mut rt, "jump-latest");
+    frames(&mut rt);
+    assert_eq!(rt.scroll_at_bottom("conversation"), Some(true));
+    assert!(rt.state.at_bottom && rt.state.unseen() == 0);
+    assert!(rt.find("jump-latest").is_none());
 }
 
 #[test]
@@ -1116,6 +1141,53 @@ fn the_window_connects_to_a_server_and_back() {
     assert_on_screen(&rt, &["open-connect"]);
 }
 
+/// Settings on a server you own: its people, an invite whose link copies and signs them in,
+/// and removing them (which asks first). Members see the people but can't change them.
+#[test]
+fn owners_invite_and_remove_people_from_settings() {
+    let server = rtveli_server::test_support::demo_server();
+    let owner = rtveli_remote::Link::parse(&server.link(&server.owner)).unwrap();
+    let remote = rtveli_remote::Remote::connect(owner, Arc::new(|| {})).unwrap();
+    let mut rt = runtime(App::new(remote));
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+
+    press(&mut rt, "rail-settings");
+    press(&mut rt, "settings-tab-workspace");
+    assert_eq!(rt.state.people.people.len(), 2, "{:?}", rt.state.people.error);
+    assert_on_screen(&rt, &["people", "invite-name", "invite"]);
+
+    set(&mut rt, |app| app.people.name = TextEdit::new("Tamar"));
+    press(&mut rt, "invite");
+    assert_eq!(rt.state.people.error, None);
+    let tamar = rt.state.people.people.iter().find(|p| p.name == "Tamar").map(|p| p.id).unwrap();
+    assert_on_screen(&rt, &["invited", "invite-copy", &format!("person-{}", tamar.0)]);
+    press(&mut rt, "invite-copy");
+    let link = clipboard.text().map(|t| t.to_string()).unwrap_or_default();
+    let joined = rtveli_remote::Remote::connect(rtveli_remote::Link::parse(&link).unwrap(), Arc::new(|| {}));
+    assert_eq!(rtveli_core::Workspace::place(&joined.unwrap()).me().map(|p| p.name.clone()).as_deref(), Some("Tamar"));
+
+    let remove = format!("person-remove-{}", tamar.0);
+    press(&mut rt, &remove);
+    assert!(rt.state.people.people.iter().any(|p| p.id == tamar), "the first press asks");
+    press(&mut rt, &remove);
+    assert!(rt.state.people.people.iter().all(|p| p.id != tamar));
+    assert!(rtveli_remote::Remote::connect(rtveli_remote::Link::parse(&link).unwrap(), Arc::new(|| {})).is_err());
+
+    // The link goes once you leave the part.
+    press(&mut rt, "settings-tab-general");
+    assert!(rt.state.people.invited.is_none());
+
+    let member = rtveli_remote::Link::parse(&server.link(&server.member)).unwrap();
+    let remote = rtveli_remote::Remote::connect(member, Arc::new(|| {})).unwrap();
+    let mut rt = runtime(App::new(remote));
+    set(&mut rt, |app| app.open_settings_tab(crate::app::SettingsTab::Workspace));
+    assert_on_screen(&rt, &["people"]);
+    assert!(rt.find("invite").is_none() && rt.find("invite-name").is_none(), "members don't invite");
+    let me = rt.state.core.place().me().map(|p| p.id).unwrap();
+    assert!(rt.find(&format!("person-remove-{}", me.0)).is_none());
+}
+
 /// A git repository with one commit (`app.txt`), in `dir`.
 fn git_repo(dir: &Path) -> std::path::PathBuf {
     let repo = dir.join("app");
@@ -1222,4 +1294,30 @@ fn branches_are_reviewed_merged_and_discarded_from_the_window() {
         .iter()
         .any(|m| matches!(&m.body, MessageBody::User { text, .. } if text.contains("git rebase main")));
     assert!(asked);
+}
+
+/// A page scrolls to its very end, margin included: the Providers list's last row comes up
+/// clear of the window's bottom edge, not flush against it (or cut off, with nothing to scroll).
+#[test]
+fn settings_scroll_to_their_end_margin_and_all() {
+    let mut app = App::new(Core::in_memory(Arc::new(|| {})).unwrap());
+    scenes::team(&mut app);
+    app.open_settings_tab(crate::app::SettingsTab::Providers);
+    let height = 600.0;
+    let mut rt = Runtime::new(app, ui::view, (1240.0, height), Env::new(true, 2.0));
+    rt.poll = Some(poll);
+    rt.frame(0.0);
+    let (x, y) = rt.find("settings-page-providers-form").unwrap();
+    rt.pointer_move(x, y);
+    for _ in 0..20 {
+        rt.wheel_xy(x, y, 0.0, -200.0);
+        rt.frame(1.0 / 60.0);
+    }
+    for _ in 0..10 {
+        rt.frame(1.0 / 60.0);
+    }
+    let last = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("provider-row-custom")).unwrap().rect;
+    let bottom = last[1] + last[3];
+    assert!(bottom <= height - 20.0, "the last row ends at {bottom}, in a {height} window");
+    assert_eq!(rt.scroll_at_bottom("settings-page-providers-form"), Some(true));
 }

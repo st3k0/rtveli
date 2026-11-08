@@ -1,7 +1,8 @@
 //! Rtveli's desktop window.
 //!
 //! - `cargo run -p rtveli-app` opens the app on your data (`RTVELI_DATA_DIR` picks another place).
-//! - `cargo run -p rtveli-app -- --snap shot.png --scene chat` renders a preview scene headless.
+//! - `cargo run -p rtveli-app -- --snap shot.png --scene chat` renders a preview scene headless;
+//!   with `--connect LINK` too, on that server's workspace (the `people` scene shows its people).
 //! - `RTVELI_LOG=debug` logs what the agents and core do, to stderr.
 //! - `cargo run -p rtveli-app -- --demo` opens a separate demo workspace with scripted agents,
 //!   channels and workflows (`RTVELI_DEMO=1` works too). Those agents are `rtveli --demo-agent`.
@@ -48,7 +49,7 @@ fn connect_arg() -> Option<String> {
 /// computer's.
 fn init() -> App {
     if headless() {
-        return App::new(preview_core());
+        return preview();
     }
     let mut app = open();
     app.notifier = if app.prefs.notifications { Notifier::System } else { Notifier::Off };
@@ -91,6 +92,23 @@ fn open() -> App {
     let mut app = App::with(core, Some(places));
     app.error = problem.or(opened);
     app
+}
+
+/// What headless runs draw: an in-memory workspace, or with `--connect`, that server's (nothing
+/// is saved, so the next start doesn't go there).
+fn preview() -> App {
+    let Some(text) = connect_arg() else { return App::new(preview_core()) };
+    match Link::parse(&text)
+        .map_err(|e| e.to_string())
+        .and_then(|link| rtveli_remote::Remote::connect(link, Arc::new(|| {})).map_err(|e| e.to_string()))
+    {
+        Ok(remote) => App::new(remote),
+        Err(e) => {
+            let mut app = App::new(preview_core());
+            app.error = Some(e);
+            app
+        }
+    }
 }
 
 fn preview_core() -> Core {

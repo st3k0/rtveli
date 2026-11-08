@@ -151,8 +151,10 @@ cargo run -p rtveli-server -- --owner Mirian
 cargo run -p rtveli-server -- invite Nino   # a link for a teammate
 ```
 
-The first start prints the owner's link. Owners invite teammates, who write in channels, answer
-questions and approvals, and run workflows; making agents, channels and workflows stays with owners.
+The first start prints the owner's link. Owners invite teammates (from the command line, or in
+Settings → Workspace in either client, which shows the new link once and removes people too), who
+write in channels, answer questions and approvals, and run workflows; making agents, channels and
+workflows stays with owners.
 Docker, systemd, HTTPS and backups: [docs/self-hosting.md](docs/self-hosting.md).
 
 Teammates open their link in a browser, or in the desktop app: **Connect to a server…** in

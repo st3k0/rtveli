@@ -73,7 +73,7 @@ fn panel(app: &App, picker: &Picker, k: &Kit) -> El {
         .w(460.0)
         .h(440.0)
         .clip_rounded(14.0)
-        .child(rail.scroll(ScrollSpec { stick_bottom: false }).h_full().min_h(0.0))
+        .child(col().w(56.0).child(rail).scroll(ScrollSpec { stick_bottom: false }).h_full().min_h(0.0))
         .child(el().w(1.0).h_full().fill(k.c.border_weak))
         .child(main)
 }

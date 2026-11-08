@@ -693,7 +693,8 @@ function renderSettings(data) {
   const card = (...children) => el("div", { class: "settings-card" }, ...children);
   const section = (title, ...children) => el("section", {}, el("h3", {}, title), ...children);
   const people = data.people.map((p) => el("div", { class: "settings-row" }, avatar("person", p.id, p.name, 28),
-    el("div", { class: "grow" }, el("strong", {}, p.name, p.id === data.me.id ? " (you)" : ""), el("div", { class: "note" }, p.role === "owner" ? "Owner" : "Member"))));
+    el("div", { class: "grow" }, el("strong", {}, p.name, p.id === data.me.id ? " (you)" : ""), el("div", { class: "note" }, p.role === "owner" ? "Owner" : "Member")),
+    isOwner() && p.id !== data.me.id ? removePersonButton(p) : null));
   const providers = Object.keys(PROVIDER_LABELS).map((kind) => {
     const on = data.agents.filter((a) => a.provider?.kind === kind).map((a) => a.name);
     const models = (data.models.find((m) => m.kind === kind)?.models || []).filter((m) => m.id !== "default").length;
@@ -1875,6 +1876,31 @@ function dialog(title, body, okLabel, onOk) {
 }
 
 const field = (label, input, help) => [el("label", { for: input.id }, label), input, help ? el("p", { class: "help" }, help) : null];
+
+// Removing someone takes two presses; their link stops working.
+function removePersonButton(person) {
+  const asking = state.confirmRemove === person.id;
+  return el("button", {
+    id: `person-remove-${person.id}`,
+    class: asking ? "danger" : "ghost",
+    title: "Their link stops working.",
+    onclick: async () => {
+      if (!asking) {
+        state.confirmRemove = person.id;
+        render();
+        return;
+      }
+      state.confirmRemove = null;
+      try {
+        await api(`/api/people/${person.id}`, { method: "DELETE" });
+        showError(null);
+      } catch (e) {
+        showError(e.message);
+      }
+      refresh();
+    },
+  }, asking ? "Remove them?" : "Remove");
+}
 
 function invite() {
   const name = el("input", { id: "invite-name", placeholder: "Nino", autocomplete: "off" });

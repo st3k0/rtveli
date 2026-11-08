@@ -93,6 +93,33 @@ fn the_owner_manages_and_other_channels_load_when_shown() {
     assert!(remote.agents_folder().is_absolute());
 }
 
+/// An owner invites someone, whose link then signs them in, and removes them, which stops it.
+/// Members see the team but can't change it.
+#[test]
+fn owners_invite_and_remove_people() {
+    let server = demo_server();
+    let (mut owner, _) = connect(&server, &server.owner);
+    let names = |r: &mut Remote| r.team().unwrap().into_iter().map(|p| p.name).collect::<Vec<_>>();
+    assert_eq!(names(&mut owner).len(), 2);
+
+    let (tamar, link) = owner.invite_member("Tamar").unwrap();
+    assert_eq!((tamar.name.as_str(), tamar.role), ("Tamar", Role::Member));
+    assert!(link.starts_with(&format!("{}/#token=", server.url)), "{link}");
+    assert!(names(&mut owner).contains(&"Tamar".to_string()));
+    let joined = Remote::connect(Link::parse(&link).unwrap(), Arc::new(|| {})).unwrap();
+    assert_eq!(joined.place().me().map(|p| p.name.as_str()), Some("Tamar"));
+
+    let (mut member, _) = connect(&server, &server.member);
+    assert!(names(&mut member).contains(&"Tamar".to_string()), "members see who's here");
+    assert!(member.invite_member("Eka").is_err());
+    assert!(member.remove_member(tamar.id).is_err());
+
+    owner.remove_member(tamar.id).unwrap();
+    assert!(!names(&mut owner).contains(&"Tamar".to_string()));
+    assert!(Remote::connect(Link::parse(&link).unwrap(), Arc::new(|| {})).is_err(), "their link stops working");
+    assert!(owner.invite_member("  ").is_err(), "a name is needed");
+}
+
 #[test]
 fn bad_links_and_old_tokens_are_refused() {
     let server = demo_server();

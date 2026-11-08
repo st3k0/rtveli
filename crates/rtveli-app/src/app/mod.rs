@@ -22,6 +22,7 @@ mod chat;
 mod files;
 mod memory;
 mod palette;
+mod people;
 mod places;
 mod prefs;
 mod rules;
@@ -37,6 +38,7 @@ pub use changes::{BranchAction, ChangesView};
 pub use chat::{AGENT_LINK, MessageMenu, Opener, Said};
 pub use memory::MemoryForm;
 pub use palette::{Item, Palette, Target};
+pub use people::{INVITE_COPIED, People};
 pub use places::{MCP_FLAG, Places};
 pub use prefs::{Prefs, TextSize, Theme};
 pub use rules::RuleForm;
@@ -151,6 +153,8 @@ pub struct App {
     pub channel_editor: ChannelEditor,
     pub workflow_editor: WorkflowEditor,
     pub rule_form: RuleForm,
+    /// A server's people, in Settings.
+    pub people: People,
     pub memory_form: MemoryForm,
     pub skill_form: SkillForm,
     pub task_form: TaskForm,
@@ -257,6 +261,7 @@ impl App {
             channel_editor: ChannelEditor::default(),
             workflow_editor: WorkflowEditor::default(),
             rule_form: RuleForm::default(),
+            people: People::default(),
             memory_form: MemoryForm::default(),
             skill_form: SkillForm::default(),
             task_form: TaskForm::default(),
@@ -309,6 +314,7 @@ impl App {
     /// Open the workspace's first channel, or the agent form when it has none.
     fn start(&mut self) {
         self.diffs.borrow_mut().clear();
+        self.people = People::default();
         self.watch = Watch::default();
         self.watch();
         self.select(self.core.channels().first().map(|c| c.id));
@@ -496,6 +502,7 @@ impl App {
     pub fn open_settings(&mut self) {
         self.pane = Pane::Settings;
         self.error = None;
+        self.choose_settings_tab(self.settings_tab);
         if !self.left.is_open() {
             self.left.set_open(true);
             self.keep_panes();
@@ -505,6 +512,16 @@ impl App {
     pub fn open_settings_tab(&mut self, tab: SettingsTab) {
         self.settings_tab = tab;
         self.open_settings();
+    }
+
+    /// Show a part of Settings; Workspace fetches the server's people.
+    pub fn choose_settings_tab(&mut self, tab: SettingsTab) {
+        self.settings_tab = tab;
+        if tab == SettingsTab::Workspace {
+            self.load_people();
+        } else {
+            self.people = People::default();
+        }
     }
 
     pub fn dismiss_error(&mut self) {

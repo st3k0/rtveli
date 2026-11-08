@@ -1,13 +1,14 @@
 //! Settings, a part at a time: a nav takes the list's place beside the rail, and the main pane
 //! shows the chosen part. General (appearance, text size, notifications), where the workspace
-//! lives, the providers agents run on, skills, the team's memory, permission rules, a server's
-//! webhooks, and Rtveli itself.
+//! lives (and on a server, its people), the providers agents run on, skills, the team's memory,
+//! permission rules, a server's webhooks, and Rtveli itself.
 
 mod general;
+mod people;
 
 use rtveli_core::Place;
 use rtveli_core::model::ProviderKind;
-use rune::{El, ScrollSpec, col, icon, row, text};
+use rune::{El, col, icon, row, text};
 use rune_kit::{Button, ButtonVariant, Kit, Spinner, TextInput};
 
 use super::{avatar, form, header_bar, icons, logos, rules, sidebar, tidy_path, tone};
@@ -17,7 +18,10 @@ pub fn view(app: &App, k: &Kit) -> El {
     let tab = shown(app);
     let fields = match tab {
         SettingsTab::General => general::view(app, k),
-        SettingsTab::Workspace => vec![workspace(app, k)],
+        SettingsTab::Workspace => match app.core.place() {
+            Place::Here => vec![workspace(app, k)],
+            Place::Server { .. } => vec![workspace(app, k), people::view(app, k)],
+        },
         SettingsTab::Providers => vec![providers(app, k)],
         SettingsTab::Skills => vec![section("Skills", card(k).child(super::skills::view(app, k)), k)],
         SettingsTab::Memory => {
@@ -72,7 +76,7 @@ pub fn nav(app: &App, k: &Kit) -> El {
             .center_y()
             .child(icon(glyph, 16.0).color(if chosen { k.c.text_base } else { k.c.text_muted }))
             .child(text(tab.label()).font(k.ty.ui).color(k.c.text_base))
-            .on_press(move |s: &mut App| s.settings_tab = tab);
+            .on_press(move |s: &mut App| s.choose_settings_tab(tab));
         list = list.child(if chosen { line.fill(tone(k, 0.08)) } else { k.interactive(line) });
     }
     let back = row()
@@ -99,7 +103,7 @@ pub fn nav(app: &App, k: &Kit) -> El {
                 .child(text("Settings").font(k.ty.ui_medium).color(k.c.text_base).grow(1.0))
                 .child(super::panes::left_toggle(app, k)),
         )
-        .child(list.scroll(ScrollSpec { stick_bottom: false }).grow(1.0).min_h(0.0))
+        .child(super::scrolling(list))
 }
 
 pub(super) fn section(title: &str, body: El, k: &Kit) -> El {

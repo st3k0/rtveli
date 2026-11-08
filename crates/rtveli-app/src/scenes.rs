@@ -23,6 +23,7 @@ pub const SCENES: &[Scene] = &[
     ("focus", focus),
     ("steps", steps),
     ("settings", settings),
+    ("people", people),
     ("light", light),
     ("channel-editor", channel_editor),
     ("workflow", workflow),
@@ -252,6 +253,18 @@ pub fn light(app: &mut App) {
 pub fn settings(app: &mut App) {
     team(app);
     app.open_settings();
+}
+
+/// Settings → Workspace. With `--connect` to a server you own, its people and a fresh invite.
+pub fn people(app: &mut App) {
+    if matches!(app.core.place(), rtveli_core::Place::Here) {
+        team(app);
+    }
+    app.open_settings_tab(crate::app::SettingsTab::Workspace);
+    if app.core.place().can_manage() && !matches!(app.core.place(), rtveli_core::Place::Here) {
+        app.people.name = rune::TextEdit::new("Tamar");
+        app.invite();
+    }
 }
 
 /// Editing #launch.
