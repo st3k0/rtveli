@@ -101,6 +101,7 @@ Every ACP session (and Codex, through its `mcp_servers` setting) gets an MCP ser
 | `create_task`, `list_tasks`, `get_task`, `update_task` | The board, as described under Tasks |
 | `remember(note, team?)`, `list_memories()`, `forget(id)` | Notes, as described under Memory |
 | `read_branch(agent?)` | An isolated agent's changes since it forked, as diffs (cut at 12,000 characters) |
+| `review_branch(agent, approve, note?)` | A verdict on another agent's branch as it is now |
 
 `ask_person` doesn't wait for the answer: a person may take minutes or days, longer than the hub
 (60 seconds) or an agent program will hold a tool call open. The card is a `MessageBody::Question`;
@@ -310,6 +311,14 @@ repository never touch each other's files or the user's checkout.
   merge commit into your checkout, which must be on the base branch with nothing uncommitted; a
   conflict is undone and named, and the client offers to ask the agent to rebase. After a merge
   the agent's branch starts again from the merge. Discarding resets the branch to where it forked.
+- **Review before merge** (`AgentSpec.needs_review`). A review (`ReviewBranch`, anyone signed in;
+  `review_branch` for agents, never on their own branch) commits what's uncommitted and records a
+  verdict on the branch's head commit (`reviews`): approved, or changes asked with a note. It holds
+  while the branch stays at that commit (`Core::review_of`, `BranchState.review`). An agent that
+  needs a review merges only when the approved commit is its head after the merge commits its work,
+  so anything since needs a new review. Approving moves the agent's tasks in review to Done; asking
+  for changes moves them back to Doing and gives the agent the note, in the channel it was reviewed
+  in if the agent is there, else its direct channel.
   A pull request pushes the branch to `origin` and opens it with your signed-in GitHub CLI.
 - **Checkpoints.** When a turn ends with changes in the worktree, the core commits them
   ("checkpoint: <first line of the request>") and posts a `MessageBody::Checkpoint` with the

@@ -90,6 +90,9 @@ cargo run -p rtveli-app
 - **Permission rules.** Press **Always allow for Ada** when Ada asks, and Rtveli says yes to that for
   her from then on. Settings lists the rules, removes them, and adds rules for every agent with `*`
   for anything (``Run `cargo test*``), allowing or refusing.
+- **Review before merge.** Have an agent's branch merge only once a person or another agent approves
+  it as it is (its page, under More options). Review it in Changes: approve, or ask for changes and
+  the agent hears what to change while its tasks go back to Doing.
 - **A channel lead.** Name one of a channel's agents its lead, and messages that mention nobody go
   to it: it does small things itself and splits bigger ones into tasks for the others, and the plan
   shows under your message, each task's status moving as the work does.

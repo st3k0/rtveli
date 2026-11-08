@@ -40,6 +40,9 @@ pub fn view(app: &App, k: &Kit) -> El {
     if app.core.place().can_manage() {
         body = body.child(actions(app, &name, branch.as_ref().map_or("main", |b| b.base.as_str()), k));
     }
+    if matches!(&view.files, Ok(files) if !files.is_empty()) {
+        body = body.child(review(app, &name, branch.as_ref(), k));
+    }
     if let Some(error) = &view.error {
         let mut line = row().w_full().gap(10.0).center_y().child(
             text(error.clone()).key("changes-error").font(k.ty.ui).color(k.c.danger.fg).wrap().grow(1.0).shrink(),
@@ -84,6 +87,64 @@ pub fn view(app: &App, k: &Kit) -> El {
     )
 }
 
+/// Where the review stands, and the verdict to give: approve, or ask for changes with a note.
+fn review(app: &App, name: &str, branch: Option<&rtveli_core::BranchState>, k: &Kit) -> El {
+    let needs = branch.is_some_and(|b| b.needs_review);
+    let (status, color) = match branch.and_then(|b| b.review.as_ref()) {
+        Some(r) if r.approved => {
+            let said = if r.note.is_empty() { String::new() } else { format!(": {}", r.note) };
+            (format!("{} approved it as it is{said}", r.by), k.c.success.fg)
+        }
+        Some(r) => (format!("{} asked for changes: {}", r.by, r.note), k.c.warning.fg),
+        None if needs => {
+            (format!("Not reviewed as it is. {name}'s branch merges only once a review approves it."), k.c.warning.fg)
+        }
+        None => ("Not reviewed as it is.".to_string(), k.c.text_muted),
+    };
+    let note = rune_kit::TextInput::new(&app.review_note)
+        .placeholder("What you found, or what to change")
+        .width(None)
+        .on_edit(|s: &mut App| &mut s.review_note)
+        .build(k)
+        .key("review-note");
+    col()
+        .key("review")
+        .w_full()
+        .gap(8.0)
+        .padding(12.0)
+        .radius(k.radius.lg)
+        .fill(super::tone(k, 0.04))
+        .border(1.0, k.c.border_weak)
+        .child(
+            row()
+                .gap(6.0)
+                .center_y()
+                .child(text("Review").font(k.ty.small_medium).color(k.c.text_muted))
+                .child(text(status).key("review-status").font(k.ty.small).color(color).wrap().grow(1.0).shrink()),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .center_y()
+                .child(row().grow(1.0).shrink().child(note))
+                .child(
+                    Button::new("Approve")
+                        .variant(ButtonVariant::Submit)
+                        .on_press(|s: &mut App| s.review_branch(true))
+                        .build(k)
+                        .key("review-approve"),
+                )
+                .child(
+                    Button::new("Ask for changes")
+                        .variant(ButtonVariant::Neutral)
+                        .on_press(|s: &mut App| s.review_branch(false))
+                        .build(k)
+                        .key("review-changes"),
+                ),
+        )
+}
+
 /// Merge into the base, open a pull request, discard; the last two ask first.
 fn actions(app: &App, name: &str, base: &str, k: &Kit) -> El {
     let confirm = app.changes.as_ref().and_then(|c| c.confirm);
@@ -124,13 +185,19 @@ fn actions(app: &App, name: &str, base: &str, k: &Kit) -> El {
         .w_full()
         .gap(8.0)
         .center_y()
-        .child(
+        .child({
+            // Waiting on a review, it can't merge yet.
+            let branch = app.changes.as_ref().and_then(|c| app.core.branch_of(c.agent));
+            let waiting =
+                branch.as_ref().is_some_and(|b| b.needs_review && !b.review.as_ref().is_some_and(|r| r.approved));
             Button::new(format!("Merge into {base}"))
                 .variant(ButtonVariant::Submit)
+                .disabled(waiting)
+                .help(if waiting { "Needs an approved review first" } else { "" })
                 .on_press(|s: &mut App| s.branch_action(BranchAction::Merge))
                 .build(k)
-                .key("changes-merge"),
-        )
+                .key("changes-merge")
+        })
         .child(
             Button::new("Open a pull request")
                 .on_press(|s: &mut App| s.branch_action(BranchAction::PullRequest))

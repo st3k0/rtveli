@@ -392,6 +392,8 @@ impl Workspace for Core {
             name: branch.name.clone(),
             base: branch.base_branch.clone(),
             changes: Core::branch_changes(self, agent).unwrap_or_default(),
+            needs_review: Core::agent(self, agent).is_some_and(|a| a.spec.needs_review),
+            review: Core::review_of(self, agent).cloned(),
         })
     }
     fn active_run(&self, workflow: WorkflowId) -> Option<&Run> {
@@ -485,6 +487,11 @@ pub struct BranchState {
     pub base: String,
     /// What it has changed since, as of its last turn.
     pub changes: crate::git::DiffStat,
+    /// Whether it merges only once reviewed, and its review while that holds.
+    #[serde(default)]
+    pub needs_review: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<rtveli_model::Review>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

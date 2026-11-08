@@ -64,6 +64,10 @@ pub struct Core {
     attachments: PathBuf,
     /// Isolated agents' branches, with what each has changed as of its last turn.
     branches: HashMap<AgentId, (rtveli_model::Branch, crate::git::DiffStat)>,
+    /// Each branch's commit as of its last turn, and its latest review: one that holds while
+    /// the branch stays at the commit it was given on.
+    heads: HashMap<AgentId, String>,
+    reviews: HashMap<AgentId, rtveli_model::Review>,
     /// Standing answers to permission questions, oldest first.
     rules: Vec<rtveli_model::PermissionRule>,
     /// Skills, by name.
@@ -133,6 +137,8 @@ impl Core {
             worktrees: files.join("worktrees"),
             attachments: files.join("attachments"),
             branches: HashMap::new(),
+            heads: HashMap::new(),
+            reviews: HashMap::new(),
             rules: store.rules()?,
             memories: store.memories()?,
             skills: store.skills()?,
@@ -408,6 +414,13 @@ impl Core {
             }
             Command::LoadModels { provider } => self.load_models(provider),
             Command::MergeBranch { agent } => self.merge_branch(agent).map(done),
+            Command::ReviewBranch { agent, approve, note } => {
+                let by = match &self.actor {
+                    rtveli_model::Author::Person(person) => person.name.clone(),
+                    _ => "You".to_string(),
+                };
+                self.review_branch(agent, approve, &note, &by, None).map(done)
+            }
             Command::DiscardBranch { agent } => self.discard_branch(agent).map(done),
             Command::RestoreCheckpoint { agent, commit } => self.restore_checkpoint(agent, &commit).map(done),
             Command::OpenPullRequest { agent } => self.open_pull_request(agent).map(done),
@@ -578,6 +591,7 @@ fn normalized_agent(spec: &AgentSpec) -> AgentSpec {
                 source: s.source.trim().to_string(),
             })
             .collect(),
+        needs_review: spec.needs_review,
     }
 }
 

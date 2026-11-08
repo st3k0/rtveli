@@ -154,8 +154,9 @@ pub struct App {
     pub section: Section,
     /// The checkpoint whose Restore was pressed once, waiting for the second press.
     pub confirm_restore: Option<MessageId>,
-    /// The Changes pane's agent and what it shows.
+    /// The Changes pane's agent and what it shows, and what a reviewer writes there.
     pub changes: Option<ChangesView>,
+    pub review_note: TextEdit,
     pub agent_editor: AgentEditor,
     pub channel_editor: ChannelEditor,
     pub workflow_editor: WorkflowEditor,
@@ -271,6 +272,7 @@ impl App {
             pane: Pane::Chat,
             section: Section::default(),
             changes: None,
+            review_note: TextEdit::default(),
             confirm_restore: None,
             agent_editor: AgentEditor::default(),
             channel_editor: ChannelEditor::default(),

@@ -306,6 +306,18 @@ fn more(app: &App, k: &Kit) -> El {
                  each one's work when it's ready.",
                 k,
             ))
+            .children(editor.isolated.then(|| {
+                form::described(
+                    Checkbox::new(editor.needs_review)
+                        .label("Merging needs an approved review")
+                        .on_toggle(App::toggle_needs_review)
+                        .build(k)
+                        .key("agent-needs-review"),
+                    "Its branch merges only once a person or another agent approves it as it is. Asking for \
+                     changes sends its tasks back with the note.",
+                    k,
+                )
+            }))
             .child(model_button(app, Which::Fallback, k))
             .child(
                 text("If the main provider's plan runs out, the agent carries on here, where it stopped.")

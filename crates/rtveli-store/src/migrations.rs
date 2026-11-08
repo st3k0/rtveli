@@ -292,6 +292,20 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE channels ADD COLUMN lead_id INTEGER REFERENCES agents(id) ON DELETE SET NULL;
     ALTER TABLE tasks ADD COLUMN asked_in INTEGER;
     "#,
+    // 20: branches that merge only once reviewed, and the reviews given.
+    r#"
+    ALTER TABLE agents ADD COLUMN needs_review INTEGER NOT NULL DEFAULT 0;
+    CREATE TABLE reviews (
+        id        INTEGER PRIMARY KEY,
+        agent_id  INTEGER NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+        approved  INTEGER NOT NULL,
+        note      TEXT    NOT NULL,
+        by_name   TEXT    NOT NULL,
+        commit_id TEXT    NOT NULL,
+        at        INTEGER NOT NULL
+    ) STRICT;
+    CREATE INDEX reviews_agent ON reviews(agent_id, id);
+    "#,
 ];
 
 /// The schema version this build writes.

@@ -30,6 +30,7 @@ pub fn seed(core: &mut Core, program: &Path, folder: &Path) -> Result<(), CoreEr
             look: Some(look),
             isolated: false,
             mcp_servers: Vec::new(),
+            needs_review: false,
         };
         match core.execute(Command::CreateAgent { spec })? {
             Outcome::AgentCreated(id) => Ok(id),

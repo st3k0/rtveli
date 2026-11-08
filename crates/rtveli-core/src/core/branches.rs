@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use rtveli_model::{Agent, AgentId, Author, Branch, ChannelId, FileEdit, MessageBody};
+use rtveli_model::{Agent, AgentId, Author, Branch, ChannelId, FileEdit, MessageBody, Review, TaskStatus, Timestamp};
 use sha2::{Digest, Sha256};
 
 use super::Core;
@@ -85,6 +85,9 @@ impl Core {
         tracing::info!(agent = %agent.id, branch = branch.name, "worktree made");
         let stat = DiffStat::default();
         let tree = branch.worktree.clone();
+        if let Ok(head) = git::head_of(&tree) {
+            self.heads.insert(agent.id, head);
+        }
         self.branches.insert(agent.id, (branch, stat));
         Ok(tree)
     }
@@ -96,10 +99,81 @@ impl Core {
         Ok(files.into_iter().map(|(path, diff)| FileEdit::patch(path, diff)).collect())
     }
 
+    /// The agent's review, while it holds: given on the commit its branch is at now.
+    pub fn review_of(&self, agent: AgentId) -> Option<&Review> {
+        let review = self.reviews.get(&agent)?;
+        (self.heads.get(&agent) == Some(&review.commit)).then_some(review)
+    }
+
+    /// Review the agent's branch as it is now (what's uncommitted is committed first, so the
+    /// review covers it). Approving moves its tasks in review to Done; asking for changes moves
+    /// them back to Doing and gives the agent the note, in `channel` if it's there (else its
+    /// direct one).
+    pub(super) fn review_branch(
+        &mut self,
+        agent: AgentId,
+        approve: bool,
+        note: &str,
+        by: &str,
+        channel: Option<ChannelId>,
+    ) -> Result<(), CoreError> {
+        let note = note.trim();
+        if !approve && note.is_empty() {
+            return Err(CoreError::ChangesWithoutNote);
+        }
+        let branch = self.idle_branch(agent)?;
+        git::commit_all(&branch.worktree, "checkpoint: before review")?;
+        self.refresh_branch(agent);
+        let commit = git::head_of(&branch.worktree)?;
+        let review =
+            Review { approved: approve, note: note.to_string(), by: by.to_string(), commit, at: Timestamp::now() };
+        self.store.add_review(agent, &review)?;
+        self.reviews.insert(agent, review);
+
+        let name = self.agent_name(agent);
+        let (status, text) = if approve {
+            let said = if note.is_empty() { String::new() } else { format!(": {note}") };
+            (TaskStatus::Done, format!("{by} approved {name}'s branch {}{said}", branch.name))
+        } else {
+            (TaskStatus::Doing, format!("{by} asked {name} for changes on {}: {note}", branch.name))
+        };
+        let reviewed: Vec<_> = self
+            .tasks
+            .iter()
+            .filter(|t| t.status == TaskStatus::Review && t.spec.assignee == Some(agent))
+            .map(|t| t.id)
+            .collect();
+        for task in reviewed {
+            self.move_task(task, status)?;
+        }
+        // Where it was reviewed, if the agent is there; else its direct channel.
+        let here = channel
+            .filter(|&c| self.channel(c).is_some_and(|c| c.is_member(agent)))
+            .or_else(|| self.direct_channel(agent));
+        let Some(here) = here else { return Ok(()) };
+        let posted = self
+            .conversations
+            .get_mut(&here)
+            .map(|c| c.push(&self.store, Author::System, MessageBody::Notice { text: text.clone() }))
+            .transpose()?
+            .map(|m| m.id);
+        if !approve && let Some(id) = posted {
+            let key = super::turns::SessionKey { agent, channel: here };
+            let work = format!(
+                "{by} reviewed your branch and asked for changes:\n{note}\n\nMake them on your branch, then say what you changed."
+            );
+            self.queue.entry(key).or_default().push_back(super::turns::Work::Message { id, text: work, from: None });
+            self.start_next(key);
+        }
+        Ok(())
+    }
+
     /// Merge the agent's work into the branch it forked from, in your checkout, and start its
-    /// branch again from there.
+    /// branch again from there. An agent that needs a review merges only once one approves its
+    /// branch as it is.
     pub(super) fn merge_branch(&mut self, agent: AgentId) -> Result<(), CoreError> {
         let mut branch = self.idle_branch(agent)?;
+        let needs_review = self.agent(agent).is_some_and(|a| a.spec.needs_review);
         let repo = Repo { root: branch.repo.clone() };
         let current = repo.current_branch()?;
         if current != branch.base_branch {
@@ -110,6 +184,14 @@ impl Core {
         }
         let name = self.agent_name(agent);
         git::commit_all(&branch.worktree, &format!("{name}'s work"))?;
+        if needs_review {
+            // Anything since the review (even uncommitted, just committed) needs another.
+            let head = git::head_of(&branch.worktree)?;
+            if !self.reviews.get(&agent).is_some_and(|r| r.approved && r.commit == head) {
+                self.refresh_branch(agent);
+                return Err(CoreError::NeedsReview { name });
+            }
+        }
         if repo.ahead(&branch.base_branch, &branch.name)? == 0 {
             self.say(agent, format!("Nothing to merge: {name}'s branch has no changes."));
             return Ok(());
@@ -248,6 +330,12 @@ impl Core {
     /// Recount what the agent's branch has changed (after a turn).
     pub(super) fn refresh_branch(&mut self, agent: AgentId) {
         let Some((branch, stat)) = self.branches.get_mut(&agent) else { return };
+        match git::head_of(&branch.worktree) {
+            Ok(head) => {
+                self.heads.insert(agent, head);
+            }
+            Err(e) => tracing::warn!(agent = %agent, "could not read the branch's commit: {e}"),
+        }
         match changes_since(&branch.worktree, &branch.base_commit) {
             Ok(now) => *stat = now,
             Err(e) => tracing::warn!(agent = %agent, "could not count the branch's changes: {e}"),
@@ -260,7 +348,17 @@ impl Core {
         for id in ids {
             if let Ok(Some(branch)) = self.store.branch(id) {
                 let stat = changes_since(&branch.worktree, &branch.base_commit).unwrap_or_default();
+                if let Ok(head) = git::head_of(&branch.worktree) {
+                    self.heads.insert(id, head);
+                }
                 self.branches.insert(id, (branch, stat));
+            }
+            match self.store.latest_review(id) {
+                Ok(Some(review)) => {
+                    self.reviews.insert(id, review);
+                }
+                Ok(None) => {}
+                Err(e) => tracing::warn!(agent = %id, "could not read its review: {e}"),
             }
         }
     }

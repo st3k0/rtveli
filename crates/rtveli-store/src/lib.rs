@@ -13,6 +13,7 @@ mod messages;
 mod migrations;
 mod people;
 mod reads;
+mod reviews;
 mod rules;
 mod search;
 mod sessions;

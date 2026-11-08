@@ -30,6 +30,7 @@ impl App {
     pub fn open_changes(&mut self, agent: AgentId) {
         let files = self.core.changes(agent).map_err(|e| e.to_string());
         self.changes = Some(ChangesView { agent, files, confirm: None, error: None, conflict: false });
+        self.review_note = rune::TextEdit::default();
         self.pane = Pane::Changes;
         self.error = None;
     }
@@ -62,6 +63,26 @@ impl App {
         if let Some(view) = &mut self.changes {
             view.conflict = result.as_ref().is_err_and(is_conflict);
             view.error = result.err().map(|e| e.to_string());
+        }
+        self.refresh_changes();
+    }
+
+    /// Approve the branch as it is, or ask for changes with the note.
+    pub fn review_branch(&mut self, approve: bool) {
+        let Some(agent) = self.changes.as_ref().map(|c| c.agent) else { return };
+        let note = self.review_note.text.trim().to_string();
+        match self.core.execute(Command::ReviewBranch { agent, approve, note }) {
+            Ok(_) => {
+                self.review_note = rune::TextEdit::default();
+                if let Some(view) = &mut self.changes {
+                    view.error = None;
+                }
+            }
+            Err(e) => {
+                if let Some(view) = &mut self.changes {
+                    view.error = Some(e.to_string());
+                }
+            }
         }
         self.refresh_changes();
     }
