@@ -59,6 +59,18 @@ pub fn view(app: &App, k: &Kit) -> El {
                 app.core.workflows().iter().filter(|w| matches(&[w.name()])).map(|w| workflow_row(app, w, k)).collect();
             ("Workflows", actions, rows, "Workflows run steps for agents, by hand or on a schedule.")
         }
+        Section::Tasks => {
+            let actions = vec![add("new-task", "New task", &icons::PLUS, App::new_task, k)];
+            let rows = app
+                .core
+                .tasks()
+                .iter()
+                .filter(|t| t.status != rtveli_core::model::TaskStatus::Done)
+                .filter(|t| matches(&[&t.spec.title]))
+                .map(|t| task_row(app, t, k))
+                .collect();
+            ("Tasks", actions, rows, "Nothing on the board. Press + to put a task up.")
+        }
     };
     let mut list = col().key("sidebar-list").w_full().px(8.0).pb(12.0).gap(1.0);
     if rows.is_empty() {
@@ -235,6 +247,33 @@ fn cluster(app: &App, members: &[&Agent], k: &Kit) -> El {
             .child(avatar::agent(app, first.id, 22.0).absolute(0.0, 0.0))
             .child(row().radius(8.0).border(2.0, ring).child(avatar::agent(app, second.id, 22.0)).absolute(8.0, 8.0)),
     }
+}
+
+/// A task still to finish: its title, then where it is and who does it.
+fn task_row(app: &App, task: &rtveli_core::model::Task, k: &Kit) -> El {
+    use rtveli_core::model::TaskStatus;
+    let id = task.id;
+    let who = task.spec.assignee.and_then(|a| app.core.agent(a)).map_or("Nobody yet", |a| a.name());
+    let marker = match task.status {
+        TaskStatus::Review => Some(k.c.warning.fg),
+        TaskStatus::Doing => Some(k.c.info.fg),
+        _ => None,
+    };
+    let face = match task.spec.assignee {
+        Some(agent) => avatar::agent(app, agent, 32.0),
+        None => row()
+            .size(32.0, 32.0)
+            .radius(10.0)
+            .fill(k.c.surface_raised)
+            .center()
+            .child(icon(&icons::TASKS, 16.0).color(k.c.text_muted)),
+    };
+    let line = format!("{} \u{b7} {who}", task.status.label());
+    let row = base_row(format!("task-row-{}", id.0), &task.spec.title, k)
+        .child(face)
+        .child(lines(&task.spec.title, None, None, line, marker, None, k))
+        .on_press(move |s: &mut App| s.edit_task(id));
+    k.interactive(row)
 }
 
 fn workflow_row(app: &App, workflow: &Workflow, k: &Kit) -> El {

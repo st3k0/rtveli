@@ -613,6 +613,100 @@ fn plan_usage_is_kept_per_provider_window_by_window() {
 }
 
 #[test]
+fn a_started_task_goes_to_its_agent_and_moves_on_when_the_turn_ends() {
+    use rtveli_core::model::{TaskSpec, TaskStatus};
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = with_team_tools();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let linus = create(&mut core, spec("Linus", dir.path(), ""));
+    let launch = group(&mut core, "launch", &[ada, linus]);
+
+    let spec = TaskSpec {
+        title: "Fix sign-in".into(),
+        notes: "The expiry check is off by one.".into(),
+        assignee: Some(ada),
+        channel: Some(launch),
+        source: None,
+    };
+    let Outcome::TaskCreated(task) = core.execute(Command::CreateTask { spec }).unwrap() else { panic!("no task") };
+    core.execute(Command::StartTask { task }).unwrap();
+    assert_eq!(core.tasks()[0].status, TaskStatus::Doing);
+    let posted =
+        core.messages(launch).iter().find(|m| m.author.agent().is_none()).and_then(|m| m.body.text().map(String::from));
+    assert_eq!(posted.as_deref(), Some("@Ada **Task:** Fix sign-in\n\nThe expiry check is off by one."));
+    settle(&mut core);
+    assert_eq!(core.tasks()[0].status, TaskStatus::Review, "the turn ended");
+    let said: Vec<&MessageBody> = core.messages(launch).iter().map(|m| &m.body).collect();
+    assert!(
+        said.contains(&&MessageBody::Notice {
+            text: "The task \u{201c}Fix sign-in\u{201d} is ready for review.".into()
+        })
+    );
+    core.execute(Command::MoveTask { task, status: TaskStatus::Done }).unwrap();
+
+    // Agents put tasks on the board, list them and move them, but don't mark them done.
+    let create = json!({ "title": "Write the release notes", "assignee": "Linus" });
+    let update = json!({ "id": task.0, "status": "done" });
+    send(
+        &mut core,
+        launch,
+        &format!("@Ada split it\nmcp create_task {create}\nmcp list_tasks {{}}\nmcp update_task {update}"),
+    );
+    settle(&mut core);
+    let notes = core
+        .tasks()
+        .iter()
+        .find(|t| t.spec.title == "Write the release notes")
+        .map(|t| (t.spec.assignee, t.status, t.spec.channel));
+    assert_eq!(notes, Some((Some(linus), TaskStatus::Todo, Some(launch))));
+    let heard = replies(&core, launch, ada).join("");
+    assert!(heard.contains("[Done] Fix sign-in (Ada)"), "{heard}");
+    assert!(heard.contains("People mark tasks done"), "{heard}");
+
+    // A task needs someone to start it; deleting goes.
+    let spec = TaskSpec { title: "Unassigned".into(), ..TaskSpec::default() };
+    let Outcome::TaskCreated(lonely) = core.execute(Command::CreateTask { spec }).unwrap() else { panic!("no task") };
+    let error = core.execute(Command::StartTask { task: lonely }).unwrap_err().to_string();
+    assert_eq!(error, "Choose who does it first.");
+    core.execute(Command::DeleteTask { task: lonely }).unwrap();
+    assert_eq!(core.tasks().len(), 2);
+}
+
+#[test]
+fn a_webhook_puts_tasks_on_the_board_and_starts_them_if_it_says() {
+    use rtveli_core::model::{HookSpec, TaskStatus};
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let spec = HookSpec { name: "GitHub issues".into(), assignee: Some(ada), channel: None, start: true };
+    let Outcome::HookCreated { token, .. } = core.execute(Command::CreateHook { spec }).unwrap() else {
+        panic!("no hook")
+    };
+
+    let opened = json!({ "action": "opened", "issue": { "number": 12, "title": "Sign-in fails", "body": "Since 1.4", "html_url": "https://github.com/a/b/issues/12" } });
+    let task = core.hook_task(&token, &opened).unwrap().unwrap();
+    assert_eq!(core.hook_task(&token, &opened).unwrap(), Some(task), "a delivery sent again is the same task");
+    assert_eq!(core.tasks().len(), 1);
+    let made = &core.tasks()[0];
+    assert_eq!(
+        (made.spec.title.as_str(), made.status, made.spec.assignee),
+        ("#12 Sign-in fails", TaskStatus::Doing, Some(ada))
+    );
+    let channel = dm(&core, ada);
+    let posted = core
+        .messages(channel)
+        .iter()
+        .find(|m| m.author == rtveli_core::model::Author::System)
+        .and_then(|m| m.body.text().map(String::from));
+    assert!(posted.is_some_and(|p| p.starts_with("**Task:** #12 Sign-in fails")), "posted by Rtveli");
+    settle(&mut core);
+    assert_eq!(core.tasks()[0].status, TaskStatus::Review);
+
+    assert_eq!(core.hook_task(&token, &json!({ "zen": "ping" })).unwrap(), None, "nothing asked");
+    assert_eq!(core.hook_task("not-a-token", &opened).unwrap_err().to_string(), "No webhook has that address.");
+}
+
+#[test]
 fn team_tools_refuse_what_they_should() {
     let dir = tempfile::tempdir().unwrap();
     let mut core = with_team_tools();

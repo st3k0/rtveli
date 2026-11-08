@@ -1,8 +1,8 @@
 use rtveli_agents::LaunchError;
 use rtveli_model::{
-    AgentId, AgentSpec, AttachmentId, ChannelError, ChannelId, ChannelSpec, MemoryError, MemoryId, MessageId,
-    PersonError, Provider, ProviderKind, RuleId, RunId, SkillId, SkillSpec, SpecError, WorkflowError, WorkflowId,
-    WorkflowSpec,
+    AgentId, AgentSpec, AttachmentId, ChannelError, ChannelId, ChannelSpec, HookId, HookSpec, MemoryError, MemoryId,
+    MessageId, PersonError, Provider, ProviderKind, RuleId, RunId, SkillId, SkillSpec, SpecError, TaskError, TaskId,
+    TaskSpec, TaskStatus, WorkflowError, WorkflowId, WorkflowSpec,
 };
 use rtveli_store::StoreError;
 use serde::{Deserialize, Serialize};
@@ -59,6 +59,37 @@ pub enum Command {
     },
     /// Push an isolated agent's branch and open a pull request for it with the GitHub CLI.
     OpenPullRequest {
+        agent: AgentId,
+    },
+    /// A task on the board, in To do.
+    CreateTask {
+        spec: TaskSpec,
+    },
+    UpdateTask {
+        task: TaskId,
+        spec: TaskSpec,
+    },
+    /// Move a task to another column.
+    MoveTask {
+        task: TaskId,
+        status: TaskStatus,
+    },
+    /// Post the task for its agent and move it to Doing; its turn ending moves it on.
+    StartTask {
+        task: TaskId,
+    },
+    DeleteTask {
+        task: TaskId,
+    },
+    /// A webhook that puts tasks on the board; its token comes back once.
+    CreateHook {
+        spec: HookSpec,
+    },
+    DeleteHook {
+        hook: HookId,
+    },
+    /// Put the open GitHub issues of the agent's repository on the board, for the agent.
+    ImportIssues {
         agent: AgentId,
     },
     /// A skill: instructions used by starting a message with `/name`.
@@ -159,6 +190,16 @@ pub enum Outcome {
     ChannelCreated(ChannelId),
     WorkflowCreated(WorkflowId),
     RunStarted(RunId),
+    TaskCreated(TaskId),
+    /// A webhook, and the token in its address (shown once).
+    HookCreated {
+        hook: HookId,
+        token: String,
+    },
+    /// How many issues an import added.
+    Imported {
+        count: usize,
+    },
     /// The message was posted and went to these agents (none: it only sits in the channel).
     Sent {
         to: Vec<AgentId>,
@@ -177,6 +218,14 @@ pub enum CoreError {
     Person(#[from] PersonError),
     #[error(transparent)]
     Memory(#[from] MemoryError),
+    #[error(transparent)]
+    Task(#[from] TaskError),
+    #[error("That task is gone.")]
+    NoSuchTask,
+    #[error("Name the webhook (up to 60 characters), like GitHub issues.")]
+    BadHook,
+    #[error("No webhook has that address.")]
+    NoSuchHook,
     #[error(transparent)]
     Store(#[from] StoreError),
     #[error("Could not read the agent's command: {0}")]

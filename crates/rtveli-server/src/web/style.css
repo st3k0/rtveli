@@ -369,3 +369,15 @@ button.attach { padding: 4px 8px; font-size: 15px; }
   -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 3px));
   mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 3px)); }
 .plan-used { font-size: 12px; font-weight: 500; margin-top: 2px; }
+
+/* The task board */
+.board-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.board { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; align-items: start; margin-top: 12px; }
+.board-column { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 12px; background: var(--tone); }
+.board-head { display: flex; gap: 6px; font-size: 12.5px; font-weight: 600; color: var(--muted); }
+.task-card { display: flex; flex-direction: column; gap: 6px; padding: 10px; border-radius: 10px; background: var(--bg); border: 1px solid var(--border); cursor: pointer; }
+.task-card .who { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); flex-wrap: wrap; }
+.task-card .actions { display: flex; gap: 4px; flex-wrap: wrap; }
+.task-card .actions button { font-size: 12.5px; padding: 3px 9px; }
+.note.clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 900px) { .board { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

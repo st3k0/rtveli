@@ -313,6 +313,7 @@ function render() {
   $("page").hidden = !state.page;
   if (state.page === "settings") renderSettings(data);
   else if (state.page === "changes") renderChanges(data);
+  else if (state.page === "board") renderBoard(data);
   else renderChannel(data, state.view);
 }
 
@@ -323,11 +324,16 @@ const RAIL_ICONS = {
   chats: stroke("M4.5 6.5A2.5 2.5 0 0 1 7 4H17A2.5 2.5 0 0 1 19.5 6.5V13.5A2.5 2.5 0 0 1 17 16H11L7 19.5V16A2.5 2.5 0 0 1 4.5 13.5Z M8.5 9H15.5 M8.5 12H13"),
   agents: stroke("M6 9.5A2.5 2.5 0 0 1 8.5 7H15.5A2.5 2.5 0 0 1 18 9.5V16.5A2.5 2.5 0 0 1 15.5 19H8.5A2.5 2.5 0 0 1 6 16.5Z M12 7V4.5 M10 12V13.5 M14 12V13.5 M3.5 12V14 M20.5 12V14"),
   workflows: stroke("M5 4.5H9V8.5H5Z M15 15.5H19V19.5H15Z M7 8.5V11.5A2 2 0 0 0 9 13.5H15A2 2 0 0 1 17 15.5 M15 6.5H19 M17 4.5V8.5"),
+  tasks: stroke("M4.5 5H9.5A1 1 0 0 1 10.5 6V18A1 1 0 0 1 9.5 19H4.5A1 1 0 0 1 3.5 18V6A1 1 0 0 1 4.5 5Z M14.5 5H19.5A1 1 0 0 1 20.5 6V13A1 1 0 0 1 19.5 14H14.5A1 1 0 0 1 13.5 13V6A1 1 0 0 1 14.5 5Z"),
   settings: stroke("M12 9.2A2.8 2.8 0 1 0 12 14.8A2.8 2.8 0 1 0 12 9.2Z M10.6 3.5H13.4L13.9 5.8L15.8 6.9L18 6.1L19.4 8.5L17.7 10.1V12.3L19.4 13.9L18 16.3L15.8 15.5L13.9 16.6L13.4 18.9H10.6L10.1 16.6L8.2 15.5L6 16.3L4.6 13.9L6.3 12.3V10.1L4.6 8.5L6 6.1L8.2 6.9L10.1 5.8Z"),
 };
-const SECTION_TITLES = { chats: "Chats", agents: "Agents", workflows: "Workflows" };
+const SECTION_TITLES = { chats: "Chats", agents: "Agents", workflows: "Workflows", tasks: "Tasks" };
 
 function attention(data, section) {
+  if (section === "tasks") {
+    const tasks = data.tasks || [];
+    return tasks.some((t) => t.status === "review") ? "warn" : tasks.some((t) => t.status === "doing") ? "info" : null;
+  }
   if (section === "chats") return data.channels.some((c) => c.asking) ? "warn" : data.busy ? "info" : null;
   if (section === "agents") return data.agents.some((a) => busy(a.status)) ? "info" : null;
   const active = data.workflows.find((w) => w.run);
@@ -372,7 +378,7 @@ function planText(kind) {
 
 function showSection(section) {
   state.section = section;
-  state.page = null;
+  state.page = section === "tasks" ? "board" : null;
   $("search").value = "";
   render();
 }
@@ -408,7 +414,7 @@ function renderSidebar(data) {
   const section = state.section || "chats";
   $("list-title").textContent = SECTION_TITLES[section];
   $("new-channel").hidden = !isOwner() || section !== "chats";
-  $("new-agent").hidden = !isOwner() || section === "workflows";
+  $("new-agent").hidden = !isOwner() || !["chats", "agents"].includes(section);
   const query = $("search").value.trim().toLowerCase();
   const matches = (...texts) => !query || texts.some((t) => (t || "").toLowerCase().includes(query));
   const empty = (text) => [el("li", { class: "empty-note" }, query ? "Nothing matches." : text)];
@@ -423,6 +429,14 @@ function renderSidebar(data) {
   } else if (section === "agents") {
     items = data.agents.filter((a) => matches(a.name, a.role)).map(rosterRow);
     if (!items.length) items = empty("No agents yet.");
+  } else if (section === "tasks") {
+    items = (data.tasks || []).filter((t) => t.status !== "done" && matches(t.title)).map((t) => {
+      const who = t.assignee == null ? "Nobody yet" : agentName(t.assignee);
+      const face = t.assignee == null ? el("span", { class: "tile" }, svg(24, RAIL_ICONS.tasks, 16, "currentColor")) : agentFace(t.assignee, 32);
+      const marker = t.status === "review" ? "warn" : t.status === "doing" ? "info" : null;
+      return rowButton(false, () => taskDialog(t), face, t.title, null, null, `${TASK_LABELS[t.status]} · ${who}`, marker);
+    });
+    if (!items.length) items = empty("Nothing on the board. Press New task to put one up.");
   } else {
     items = data.workflows.filter((w) => matches(w.name)).flatMap(workflowRow);
     if (!items.length) items = empty("Workflows run steps for agents, by hand or on a schedule.");
@@ -554,6 +568,120 @@ function renderChanges(data) {
 }
 
 // Settings: the workspace and who you are, its people (owners invite), the providers, and Rtveli.
+// The task board: To do, Doing, In review and Done. Starting a task posts it for its agent; the
+// agent's turn ending moves it to review; people mark it done.
+const TASK_LABELS = { todo: "To do", doing: "Doing", review: "In review", done: "Done" };
+
+function renderBoard(data) {
+  const tasks = data.tasks || [];
+  const command = (body) => run(body);
+  const columns = Object.keys(TASK_LABELS).map((status) => {
+    const mine = tasks.filter((t) => t.status === status);
+    return el("div", { class: "board-column", id: `board-${status}` },
+      el("div", { class: "board-head" }, TASK_LABELS[status], el("span", { class: "note" }, String(mine.length))),
+      ...(mine.length ? mine.map((t) => taskCard(t, command)) : [el("div", { class: "note" }, "Nothing here.")]));
+  });
+  $("page").replaceChildren(
+    el("div", { class: "board-title" }, el("h2", {}, "Board"), el("div", { class: "actions" },
+      isOwner() ? el("button", { onclick: importDialog }, "Import GitHub issues") : null,
+      el("button", { class: "primary", onclick: () => taskDialog(null) }, "New task"))),
+    el("div", { class: "board" }, ...columns),
+  );
+}
+
+function taskCard(t, command) {
+  const agent = t.assignee == null ? null : agentOf(t.assignee);
+  const act = (label, cls, body) => el("button", { class: cls, onclick: (event) => { event.stopPropagation(); command(body); } }, label);
+  const actions = [];
+  if (t.status === "todo" && agent) actions.push(act("Start", "primary", { command: "start_task", task: t.id }));
+  if (t.status === "review") actions.push(act("Done", "primary", { command: "move_task", task: t.id, status: "done" }));
+  if (t.status === "doing" || t.status === "review") {
+    const channel = t.channel ?? agent?.direct_channel;
+    actions.push(el("button", { onclick: (event) => { event.stopPropagation(); state.section = "chats"; openChannel(channel); } }, "Open chat"));
+  }
+  if (t.status === "review") actions.push(act("Back to To do", "ghost", { command: "move_task", task: t.id, status: "todo" }));
+  if (t.status === "done") actions.push(act("Reopen", "ghost", { command: "move_task", task: t.id, status: "todo" }));
+  return el("div", { class: "task-card", id: `task-${t.id}`, title: "Edit", onclick: () => taskDialog(t) },
+    el("strong", {}, t.title),
+    t.notes ? el("div", { class: "note clip" }, t.notes.split("\n")[0]) : null,
+    el("div", { class: "who" }, agent ? [agentFace(agent.id, 18), agent.name, agent.branch ? branchPill(agent.branch) : null] : el("span", { class: "note" }, "Nobody yet")),
+    t.source ? el("div", { class: "note clip" }, t.source) : null,
+    actions.length ? el("div", { class: "actions" }, ...actions) : null);
+}
+
+// The open issues of an agent's GitHub repository, as its tasks (through the server's `gh`).
+function importDialog() {
+  const who = el("select", { id: "import-agent" }, state.data.agents.map((a) => el("option", { value: a.id }, `${a.name} (${a.folder})`)));
+  dialog("Import GitHub issues", [
+    ...field("From the repository of", who, "Its open issues become its tasks; ones already on the board are left alone."),
+  ], "Import", async () => {
+    const answer = await api("/api/command", { method: "POST", body: JSON.stringify({ command: "import_issues", agent: Number(who.value) }) });
+    refresh();
+    const count = answer.outcome?.Imported?.count ?? 0;
+    dialog("Import GitHub issues", [el("p", {}, count ? `Put ${count} ${count === 1 ? "issue" : "issues"} on the board.` : "Nothing new: every open issue is on the board already.")], "OK", null);
+    return false;
+  });
+}
+
+// Webhooks: addresses that put tasks on the board when posted to (GitHub issue events, scripts).
+function hooks(data) {
+  const out = [el("div", { class: "settings-row note" }, "Post JSON with a title (and notes, url) to a webhook's address, or point a GitHub repository's issue events at it, and the task goes on the board.")];
+  for (const h of data.hooks || []) {
+    const who = h.assignee == null ? "Nobody yet" : agentName(h.assignee);
+    out.push(el("div", { class: "settings-row" }, el("strong", {}, h.name), el("span", { class: "grow note" }, `For ${who}${h.start ? ", started at once" : ""}`),
+      el("button", { class: "ghost", onclick: () => run({ command: "delete_hook", hook: h.id }) }, "Delete")));
+  }
+  out.push(el("div", { class: "settings-row" }, el("button", { onclick: hookDialog }, "New webhook")));
+  return out;
+}
+
+function hookDialog() {
+  const name = el("input", { id: "hook-name", placeholder: "GitHub issues" });
+  const who = el("select", { id: "hook-assignee" }, el("option", { value: "" }, "Nobody yet"), state.data.agents.map((a) => el("option", { value: a.id }, a.name)));
+  const start = el("input", { id: "hook-start", type: "checkbox" });
+  dialog("New webhook", [
+    ...field("Name", name), ...field("Its tasks go to", who),
+    el("label", { class: "check" }, start, " Start them at once"),
+  ], "Make it", async () => {
+    const spec = { name: name.value, assignee: who.value ? Number(who.value) : null, channel: null, start: start.checked };
+    const answer = await api("/api/command", { method: "POST", body: JSON.stringify({ command: "create_hook", spec }) });
+    refresh();
+    const address = `${location.origin}/api/hooks/${answer.outcome.HookCreated.token}`;
+    dialog("Your webhook's address", [
+      el("p", {}, "Keep it secret: anyone with it can put tasks on the board. It isn't shown again."),
+      el("input", { readonly: true, value: address, onclick: (e) => e.target.select() }),
+      el("div", { class: "actions" }, el("button", { type: "button", onclick: () => navigator.clipboard?.writeText(address) }, "Copy")),
+    ], "OK", null);
+    return false;
+  });
+}
+
+function taskDialog(task) {
+  const title = el("input", { id: "task-title", placeholder: "Fix the failing sign-in test", value: task?.title || "" });
+  const notes = el("textarea", { id: "task-notes", rows: 4, placeholder: "Where, how, and what done looks like." });
+  notes.value = task?.notes || "";
+  const who = el("select", { id: "task-assignee" }, el("option", { value: "" }, "Nobody yet"),
+    state.data.agents.map((a) => el("option", { value: a.id, selected: task?.assignee === a.id }, a.name)));
+  const where = el("select", { id: "task-channel" }, el("option", { value: "" }, "Its agent's own chat"),
+    state.data.channels.filter((c) => c.kind === "group").map((c) => el("option", { value: c.id, selected: task?.channel === c.id }, `#${c.name}`)));
+  const body = [
+    ...field("Title", title), ...field("Notes", notes), ...field("Who does it", who), ...field("Where it's worked on", where),
+  ];
+  if (task && isOwner()) body.push(el("div", { class: "actions" }, el("button", { class: "ghost", type: "button", onclick: async () => {
+    await run({ command: "delete_task", task: task.id });
+    $("dialog").close();
+  } }, "Delete task")));
+  dialog(task ? "Edit task" : "New task", body, task ? "Save" : "Put it on the board", async () => {
+    const spec = { title: title.value, notes: notes.value, assignee: who.value ? Number(who.value) : null, channel: where.value ? Number(where.value) : null, source: task?.source || null };
+    const command = task ? { command: "update_task", task: task.id, spec } : { command: "create_task", spec };
+    await api("/api/command", { method: "POST", body: JSON.stringify(command) });
+    state.section = "tasks";
+    state.page = "board";
+    refresh();
+    return true;
+  });
+}
+
 function renderSettings(data) {
   const card = (...children) => el("div", { class: "settings-card" }, ...children);
   const section = (title, ...children) => el("section", {}, el("h3", {}, title), ...children);
@@ -578,6 +706,7 @@ function renderSettings(data) {
     section("People", card(...people, isOwner() ? el("div", { class: "settings-row" }, el("button", { onclick: invite }, "Invite a teammate")) : null)),
     section("Providers", card(...providers)),
     section("Skills", card(...skills(data))),
+    ...(isOwner() ? [section("Webhooks", card(...hooks(data)))] : []),
     section("Memory", card(...memories(data))),
     section("Permission rules", card(...rules(data))),
     section("Notifications", card(notificationsRow())),

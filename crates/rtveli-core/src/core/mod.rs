@@ -4,6 +4,7 @@
 mod attachments;
 mod branches;
 mod files;
+mod hooks;
 mod memory;
 mod models;
 mod people;
@@ -11,6 +12,7 @@ mod providers;
 mod reads;
 mod rules;
 mod skills;
+mod tasks;
 mod team;
 mod turns;
 mod workflows;
@@ -65,6 +67,10 @@ pub struct Core {
     rules: Vec<rtveli_model::PermissionRule>,
     /// Skills, by name.
     skills: Vec<rtveli_model::Skill>,
+    /// The task board, oldest first.
+    tasks: Vec<rtveli_model::Task>,
+    /// Webhooks that put tasks on it.
+    hooks: Vec<rtveli_model::Hook>,
     /// What agents remember, oldest first.
     memories: Vec<rtveli_model::Memory>,
     /// How far each reader (`None`: the person at this computer) has read each channel.
@@ -126,6 +132,8 @@ impl Core {
             rules: store.rules()?,
             memories: store.memories()?,
             skills: store.skills()?,
+            tasks: store.tasks()?,
+            hooks: store.hooks()?,
             reads: store.reads()?.into_iter().map(|(reader, channel, message)| ((reader, channel), message)).collect(),
             agents: store.agents()?,
             store,
@@ -347,6 +355,20 @@ impl Core {
             Command::CreateSkill { spec } => self.create_skill(&spec).map(|_| Outcome::Done),
             Command::UpdateSkill { skill, spec } => self.update_skill(skill, &spec).map(done),
             Command::DeleteSkill { skill } => self.delete_skill(skill).map(done),
+            Command::CreateTask { spec } => self.create_task(&spec).map(Outcome::TaskCreated),
+            Command::UpdateTask { task, spec } => self.update_task(task, &spec).map(done),
+            Command::MoveTask { task, status } => self.move_task(task, status).map(done),
+            Command::StartTask { task } => {
+                let started = self.start_task(task);
+                self.flush();
+                started.map(done)
+            }
+            Command::DeleteTask { task } => self.delete_task(task).map(done),
+            Command::CreateHook { spec } => {
+                self.create_hook(&spec).map(|(hook, token)| Outcome::HookCreated { hook, token })
+            }
+            Command::DeleteHook { hook } => self.delete_hook(hook).map(done),
+            Command::ImportIssues { agent } => self.import_issues(agent).map(|count| Outcome::Imported { count }),
         }
     }
 

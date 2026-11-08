@@ -286,6 +286,14 @@ impl Workspace for Remote {
         self.state.snapshot.channels.iter().find(|c| c.channel.id == channel).map_or(0, |c| c.unread)
     }
 
+    fn hooks(&self) -> &[rtveli_core::model::Hook] {
+        &self.state.snapshot.hooks
+    }
+
+    fn tasks(&self) -> &[rtveli_core::model::Task] {
+        &self.state.snapshot.tasks
+    }
+
     fn skills(&self) -> &[rtveli_core::model::Skill] {
         &self.state.snapshot.skills
     }

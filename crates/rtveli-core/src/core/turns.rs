@@ -62,8 +62,9 @@ pub(crate) enum Work {
     Handoff { id: MessageId, from: String, task: String, depth: u8 },
     /// A workflow's step for the agent, posted as message `id`; its turn ending moves `run` on.
     Workflow { id: MessageId, run: RunId, workflow: String, text: String },
-    /// Interrupted work starts again on another provider; `reason` tells the agent why.
-    Resume { reason: String, depth: u8, run: Option<RunId> },
+    /// Interrupted work starts again on another provider; `reason` tells the agent why. `origin`
+    /// is the message the interrupted work answered.
+    Resume { reason: String, depth: u8, run: Option<RunId>, origin: Option<MessageId> },
 }
 
 impl Work {
@@ -87,6 +88,15 @@ impl Work {
         match self {
             Work::Message { id, .. } | Work::Handoff { id, .. } | Work::Workflow { id, .. } => Some(*id),
             Work::Resume { .. } => None,
+        }
+    }
+
+    /// The message this work answers, even when it runs again after an interruption: a task's
+    /// turn ending is found by it.
+    pub(super) fn origin(&self) -> Option<MessageId> {
+        match self {
+            Work::Resume { origin, .. } => *origin,
+            other => other.message(),
         }
     }
 
@@ -139,6 +149,8 @@ pub(crate) struct Live {
     last_stop: Option<String>,
     /// What the running turn was asked, in one line.
     pub(super) task: Option<String>,
+    /// The message the running work answers ([`Work::origin`]).
+    pub(super) origin: Option<MessageId>,
     /// Picking up the agent's last session: the first prompt waits until the agent says whether
     /// it could (then it's told only what's new) or opened a new one.
     resuming: bool,
@@ -160,6 +172,7 @@ impl Live {
             run: None,
             last_stop: None,
             resuming: false,
+            origin: None,
             task: None,
         }
     }
@@ -191,6 +204,18 @@ impl Core {
         text: &str,
         attachments: &[rtveli_model::AttachmentId],
     ) -> Result<Outcome, CoreError> {
+        let (_, to) = self.post_from_actor(channel_id, text, attachments)?;
+        Ok(Outcome::Sent { to })
+    }
+
+    /// Post what the person the command is for wrote, and give it to the agents it's for. Returns
+    /// the message and those agents.
+    pub(super) fn post_from_actor(
+        &mut self,
+        channel_id: ChannelId,
+        text: &str,
+        attachments: &[rtveli_model::AttachmentId],
+    ) -> Result<(MessageId, Vec<AgentId>), CoreError> {
         let text = text.trim();
         if text.is_empty() && attachments.is_empty() {
             return Err(CoreError::EmptyMessage);
@@ -219,7 +244,7 @@ impl Core {
             self.queue.entry(key).or_default().push_back(Work::Message { id, text, from: from.clone() });
             self.start_next(key);
         }
-        Ok(Outcome::Sent { to: targets })
+        Ok((id, targets))
     }
 
     /// Who a message is for: in a direct channel its agent; in a group channel the members it
@@ -294,6 +319,7 @@ impl Core {
         live.depth = work.depth();
         live.run = work.run();
         live.task = Some(work.summary());
+        live.origin = work.origin();
         live.seen = seen;
         self.store.session_seen(key.agent, key.channel, seen)?;
         Ok(())
@@ -466,6 +492,9 @@ impl Core {
         let (limit, run, stop) = (live.limit.take(), live.run.take(), live.last_stop.take());
         if let Some(limit) = limit {
             return self.fall_back(key, &limit, run);
+        }
+        if let Some(origin) = self.live.get_mut(&key).and_then(|l| l.origin.take()) {
+            self.task_turn_ended(origin, stop.as_deref().unwrap_or_default());
         }
         if let Some(run) = run {
             let stop = stop.unwrap_or_default();

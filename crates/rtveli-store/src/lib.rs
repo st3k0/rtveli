@@ -7,6 +7,7 @@ mod agents;
 mod attachments;
 mod branches;
 mod channels;
+mod hooks;
 mod memories;
 mod messages;
 mod migrations;
@@ -17,6 +18,7 @@ mod search;
 mod sessions;
 pub use sessions::SavedSession;
 mod skills;
+mod tasks;
 mod workflows;
 
 use std::path::Path;

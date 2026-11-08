@@ -27,7 +27,29 @@ pub const SCENES: &[Scene] = &[
     ("approval", approval),
     ("palette", palette),
     ("mention", mention),
+    ("board", board),
 ];
+
+/// The team's board: a task in each column, one being written.
+pub fn board(app: &mut App) {
+    use rtveli_core::model::{TaskSpec, TaskStatus};
+    team(app);
+    let agents: Vec<AgentId> = app.core.agents().iter().map(|a| a.id).collect();
+    let tasks = [
+        ("Write the release notes", agents.get(1), TaskStatus::Todo, "Everything since v1.4."),
+        ("Fix the failing sign-in test", agents.first(), TaskStatus::Doing, "The expiry check is off by one."),
+        ("Review the session refactor", agents.get(1), TaskStatus::Review, ""),
+        ("Bump the MSRV to 1.99", agents.first(), TaskStatus::Done, ""),
+    ];
+    for (title, assignee, status, notes) in tasks {
+        let spec =
+            TaskSpec { title: title.into(), notes: notes.into(), assignee: assignee.copied(), ..TaskSpec::default() };
+        if let Ok(Outcome::TaskCreated(task)) = app.core.execute(Command::CreateTask { spec }) {
+            let _ = app.core.execute(Command::MoveTask { task, status });
+        }
+    }
+    app.open_board();
+}
 
 /// Writing in #launch: an `@` lists who and what it could be.
 pub fn mention(app: &mut App) {

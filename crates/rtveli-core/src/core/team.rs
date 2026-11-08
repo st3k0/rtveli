@@ -83,6 +83,18 @@ impl Core {
             tools::POST_MESSAGE => self.post_message(key, text("text")?),
             tools::READ_CHANNEL => Ok(self.read_channel(key, args.get("limit").and_then(Value::as_u64).unwrap_or(20))),
             tools::LIST_MEMBERS => Ok(self.list_members(key)),
+            tools::CREATE_TASK => {
+                let notes = args.get("notes").and_then(Value::as_str).unwrap_or_default();
+                let assignee = args.get("assignee").and_then(Value::as_str).filter(|s| !s.trim().is_empty());
+                self.create_task_by_agent(key, text("title")?, notes, assignee)
+            }
+            tools::LIST_TASKS => Ok(self.list_tasks(args.get("status").and_then(Value::as_str))),
+            tools::UPDATE_TASK => {
+                let id = args.get("id").and_then(Value::as_i64).ok_or("Give `id`, the task's number.")?;
+                let status = args.get("status").and_then(Value::as_str);
+                let note = args.get("note").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+                self.update_task_by_agent(key, rtveli_model::TaskId(id), status, note)
+            }
             tools::REMEMBER => {
                 let team = args.get("team").and_then(Value::as_bool).unwrap_or(false);
                 self.remember_by_agent(key, text("note")?, team)

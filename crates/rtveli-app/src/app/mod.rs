@@ -24,6 +24,7 @@ mod places;
 mod rules;
 mod skills;
 mod suggest;
+mod tasks;
 mod workflow;
 
 pub use agent::{AgentEditor, Picker, ProviderFields, TEMPLATES, Which, hint, short_label};
@@ -37,6 +38,7 @@ pub use rules::RuleForm;
 pub use skills::SkillForm;
 use suggest::Suggest;
 pub use suggest::Suggestion;
+pub use tasks::{Import, TaskForm};
 pub use workflow::{StepKind, WorkflowEditor};
 
 /// What the main pane shows.
@@ -52,6 +54,8 @@ pub enum Pane {
     Settings,
     /// What an isolated agent's branch changed: review, merge, discard, open a PR.
     Changes,
+    /// The task board.
+    Board,
 }
 
 /// What the list beside the rail shows.
@@ -63,6 +67,8 @@ pub enum Section {
     /// The agents: what they run on, to open or change.
     Agents,
     Workflows,
+    /// The task board.
+    Tasks,
 }
 
 pub struct App {
@@ -87,6 +93,8 @@ pub struct App {
     pub rule_form: RuleForm,
     pub memory_form: MemoryForm,
     pub skill_form: SkillForm,
+    pub task_form: TaskForm,
+    pub import: Import,
     pub composer: TextEdit,
     /// The `@` list while writing.
     pub suggest: Suggest,
@@ -153,6 +161,8 @@ impl App {
             rule_form: RuleForm::default(),
             memory_form: MemoryForm::default(),
             skill_form: SkillForm::default(),
+            task_form: TaskForm::default(),
+            import: Import::default(),
             composer: focused(""),
             attaching: Vec::new(),
             suggest: Suggest::default(),
@@ -291,6 +301,11 @@ impl App {
 
     pub fn show_section(&mut self, section: Section) {
         self.section = section;
+        if section == Section::Tasks {
+            self.pane = Pane::Board;
+        } else if self.pane == Pane::Board {
+            self.close_editor();
+        }
     }
 
     pub fn open_settings(&mut self) {

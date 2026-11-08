@@ -12,6 +12,7 @@ mod message;
 mod permission;
 mod person;
 mod skill;
+mod task;
 mod time;
 mod workflow;
 
@@ -27,6 +28,7 @@ pub use message::{
 pub use permission::{PermissionKind, PermissionOption, PermissionRequest, PermissionRule, RequestId, RuleId};
 pub use person::{MAX_PERSON_NAME_LEN, Person, PersonError, PersonId, PersonRef, Role, validate_person_name};
 pub use skill::{Skill, SkillError, SkillId, SkillSpec, skill_call};
+pub use task::{Hook, HookId, HookSpec, Task, TaskError, TaskId, TaskSpec, TaskStatus, task_from_payload};
 pub use time::Timestamp;
 pub use workflow::{
     MAX_WORKFLOW_NAME_LEN, Run, RunId, RunStatus, RunTrigger, Schedule, Step, Weekday, Workflow, WorkflowError,
