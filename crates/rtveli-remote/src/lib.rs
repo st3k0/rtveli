@@ -474,7 +474,7 @@ impl Workspace for Remote {
     fn post(&mut self, command: Command) -> Posted {
         self.next_ticket += 1;
         let ticket = Ticket(self.next_ticket);
-        if let Command::Send { channel, text, attachments } = &command
+        if let Command::Send { channel, text, attachments, reply_to } = &command
             && Some(*channel) == self.shown
         {
             // Ids from the top down: never the server's, and after everything it sent.
@@ -487,6 +487,10 @@ impl Workspace for Remote {
                 body: MessageBody::User {
                     text: text.trim().to_string(),
                     attachments: self.attached.iter().filter(|a| attachments.contains(&a.id)).cloned().collect(),
+                    // Shown with its quote at once, from what's held; the server keeps its own.
+                    reply_to: reply_to
+                        .and_then(|id| self.held.iter().find(|m| m.id == id))
+                        .map(rtveli_core::model::Reply::to),
                 },
                 spent: None,
             };

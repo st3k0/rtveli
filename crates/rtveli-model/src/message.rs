@@ -65,6 +65,15 @@ impl Author {
     }
 
     /// A person's name, for what they wrote; "You" at this computer.
+    /// Who wrote it, as a reply names them: a person, an agent, or Rtveli.
+    pub fn name(&self) -> &str {
+        match self {
+            Author::Agent(agent) => &agent.name,
+            Author::System => "Rtveli",
+            other => other.person_name().unwrap_or("You"),
+        }
+    }
+
     pub fn person_name(&self) -> Option<&str> {
         match self {
             Author::User => Some("You"),
@@ -88,6 +97,30 @@ pub struct AgentRef {
     pub name: String,
 }
 
+/// What a reply answers: the message, who wrote it, and the start of what they said, kept with
+/// the reply so it shows even when the original is too far back to be loaded.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reply {
+    pub message: MessageId,
+    pub author: String,
+    pub text: String,
+}
+
+impl Reply {
+    /// How much of the original a reply keeps.
+    pub const QUOTE_CHARS: usize = 200;
+
+    /// A reply to `message`: its author's name, and its words cut to a quote on one line.
+    pub fn to(message: &Message) -> Reply {
+        let words = message.body.text().unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ");
+        let mut text: String = words.chars().take(Reply::QUOTE_CHARS).collect();
+        if words.chars().count() > Reply::QUOTE_CHARS {
+            text.push('…');
+        }
+        Reply { message: message.id, author: message.author.name().to_string(), text }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum MessageBody {
@@ -96,6 +129,9 @@ pub enum MessageBody {
         text: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<Attachment>,
+        /// The message it answers, as it was when answered.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reply_to: Option<Reply>,
     },
     /// An agent's visible reply.
     Agent { text: String },
@@ -136,7 +172,7 @@ pub enum MessageBody {
 impl MessageBody {
     /// What a person wrote, with nothing attached.
     pub fn user(text: impl Into<String>) -> MessageBody {
-        MessageBody::User { text: text.into(), attachments: Vec::new() }
+        MessageBody::User { text: text.into(), attachments: Vec::new(), reply_to: None }
     }
 
     /// The files attached to it.

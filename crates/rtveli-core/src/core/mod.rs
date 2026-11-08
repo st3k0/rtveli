@@ -386,7 +386,7 @@ impl Core {
             Command::CreateChannel { spec } => self.create_channel(&spec).map(Outcome::ChannelCreated),
             Command::UpdateChannel { channel, spec } => self.update_channel(channel, &spec).map(done),
             Command::DeleteChannel { channel } => self.delete_channel(channel).map(done),
-            Command::Send { channel, text, attachments } => self.send(channel, &text, &attachments),
+            Command::Send { channel, text, attachments, reply_to } => self.send(channel, &text, &attachments, reply_to),
             Command::AnswerPermission { channel, agent, option_id } => {
                 self.answer(SessionKey { agent, channel }, option_id).map(done)
             }

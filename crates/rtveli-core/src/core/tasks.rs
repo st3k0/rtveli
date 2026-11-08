@@ -90,7 +90,7 @@ impl Core {
         if let Some(source) = &task.spec.source {
             text.push_str(&format!("\n\nFrom: {source}"));
         }
-        let (message, _) = self.post_from_actor(channel, &text, &[])?;
+        let (message, _) = self.post_from_actor(channel, &text, &[], None)?;
         let task = self.task_mut(id)?;
         task.status = TaskStatus::Doing;
         task.message = Some(message);

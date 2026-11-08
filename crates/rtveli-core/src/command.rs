@@ -152,6 +152,9 @@ pub enum Command {
         /// Files given to [`Workspace::attach`](crate::Workspace::attach) first.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<AttachmentId>,
+        /// The message in the channel it answers.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reply_to: Option<MessageId>,
     },
     /// Answer an agent's pending permission question: `Some(option id)`, or `None` to dismiss.
     AnswerPermission {
@@ -220,7 +223,7 @@ pub enum Command {
 impl Command {
     /// A message with nothing attached.
     pub fn send(channel: ChannelId, text: impl Into<String>) -> Command {
-        Command::Send { channel, text: text.into(), attachments: Vec::new() }
+        Command::Send { channel, text: text.into(), attachments: Vec::new(), reply_to: None }
     }
 }
 
@@ -272,6 +275,8 @@ pub enum CoreError {
     BadPrice,
     #[error("Set a budget above zero, or remove it.")]
     BadBudget,
+    #[error("The message you're answering isn't in this channel any more.")]
+    ReplyGone,
     #[error("That question is gone, or someone answered it already.")]
     NoSuchQuestion,
     #[error("Type an answer first.")]

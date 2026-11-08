@@ -164,7 +164,7 @@ pub fn said(app: &App, channel: &Channel, blocks: &[Block<'_>]) -> Vec<Option<Sa
             Block::Mine(message) => {
                 let text = words(message).filter(|t| !t.trim().is_empty())?;
                 let edit = (Some(i) == last_mine).then(|| text.clone());
-                Some(Said { anchor: message.id, text, retry: None, edit })
+                Some(Said { anchor: message.id, text, retry: None, edit, reply: Some(message.id) })
             }
             Block::Turn { author, items, .. } => {
                 let first = match items.first()? {
@@ -179,6 +179,11 @@ pub fn said(app: &App, channel: &Channel, blocks: &[Block<'_>]) -> Vec<Option<Sa
                     })
                     .filter(|t| !t.trim().is_empty())
                     .collect();
+                // A reply answers the turn's last words.
+                let reply = items.iter().rev().find_map(|item| match item {
+                    Item::Entry(m) if words(m).is_some_and(|t| !t.trim().is_empty()) => Some(m.id),
+                    _ => None,
+                });
                 let resting = author.agent().is_some_and(|a| !app.core.status(a, channel.id).is_busy());
                 let retry = (Some(i) == last_turn && resting)
                     .then(|| {
@@ -189,7 +194,7 @@ pub fn said(app: &App, channel: &Channel, blocks: &[Block<'_>]) -> Vec<Option<Sa
                 if text.is_empty() && retry.is_none() {
                     return None;
                 }
-                Some(Said { anchor: first, text: text.join("\n\n"), retry, edit: None })
+                Some(Said { anchor: first, text: text.join("\n\n"), retry, edit: None, reply })
             }
             Block::Day(_) | Block::Event(_) => None,
         })
@@ -246,6 +251,14 @@ fn actions(app: &App, said: &Said, k: &Kit) -> El {
                 .key(format!("quote-{}", anchor.0)),
         );
     }
+    if let Some(message) = said.reply {
+        bar = bar.child(
+            button(&icons::REPLY, "Reply")
+                .on_press(move |s: &mut App| s.reply_to(message))
+                .build(k)
+                .key(format!("reply-{}", anchor.0)),
+        );
+    }
     if let Some(again) = said.retry.clone() {
         bar = bar.child(
             button(&icons::ROTATE_CCW, "Ask again")
@@ -263,6 +276,31 @@ fn actions(app: &App, said: &Said, k: &Kit) -> El {
         );
     }
     bar
+}
+
+/// How wide a reply's quote may get: a glance, not the message again.
+const QUOTE_WIDTH: f32 = 420.0;
+
+/// What a reply answers, small, above it: who and the start of what they said. Pressing it goes
+/// there.
+pub fn reply_quote(reply_id: MessageId, reply: &rtveli_core::model::Reply, k: &Kit) -> El {
+    let original = reply.message;
+    row()
+        .key(format!("quote-of-{}", reply_id.0))
+        .role("button")
+        .label(format!("Go to {}'s message", reply.author))
+        .focusable(true)
+        .max_w(QUOTE_WIDTH)
+        .gap(6.0)
+        .px(8.0)
+        .py(4.0)
+        .center_y()
+        .radius(k.radius.md)
+        .fill(k.c.surface_weak)
+        .child(rune::icon(&icons::REPLY, 12.0).color(k.c.text_faint))
+        .child(text(reply.author.clone()).font(k.ty.small_medium).color(k.c.text_muted))
+        .child(text(reply.text.clone()).font(k.ty.small).color(k.c.text_faint).truncate().shrink())
+        .on_press_tx(move |s: &mut App, tx| s.go_to_original(original, tx))
 }
 
 /// The message a search went to stands out until another channel opens.
@@ -341,6 +379,9 @@ fn attachments(app: &App, message: &Message, k: &Kit) -> Option<El> {
 fn mine(app: &App, message: &Message, k: &Kit) -> El {
     let said = message.body.text().unwrap_or_default().to_string();
     let mut out = col().key(format!("message-{}", message.id.0)).w_full().gap(3.0).items_end();
+    if let MessageBody::User { reply_to: Some(reply), .. } = &message.body {
+        out = out.child(reply_quote(message.id, reply, k));
+    }
     // Files alone, with nothing said, need no bubble.
     if !said.is_empty() {
         out = out.child(
@@ -422,8 +463,11 @@ fn entry_body(app: &App, channel: &Channel, message: &Message, k: &Kit) -> El {
         MessageBody::Agent { text: said } => {
             col().key(key).w_full().child(agent_text(app, channel, message.id, said, k))
         }
-        MessageBody::User { text: said, .. } => {
+        MessageBody::User { text: said, reply_to, .. } => {
             let mut out = col().key(key).w_full().gap(6.0);
+            if let Some(reply) = reply_to {
+                out = out.child(reply_quote(message.id, reply, k));
+            }
             if !said.is_empty() {
                 out =
                     out.child(text(said.clone()).font(k.ty.body).color(k.c.text_base).wrap().w_full().selectable(true));

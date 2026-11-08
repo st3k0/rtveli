@@ -522,6 +522,12 @@ dialog .inline input { flex: 1; min-width: 0; }
 .chip[aria-pressed="true"] { background: var(--accent, #4f6ef7); color: #fff; border-color: transparent; }
 .activity-row { align-items: flex-start; }
 .activity-when { width: 150px; flex: none; font-size: 13px; }
+.replying { display: flex; gap: 8px; align-items: center; padding: 4px 6px 4px 10px; margin-bottom: 6px; border-radius: 8px; background: rgb(79 110 247 / 0.14); font-size: 13px; min-width: 0; }
+.replying .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.reply-quote { display: inline-flex; gap: 6px; align-items: center; max-width: min(420px, 90%); padding: 3px 8px; margin-bottom: 4px; border: none; border-radius: 8px; background: var(--tone); color: var(--muted); font-size: 12.5px; text-align: left; }
+.reply-quote span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.mine .reply-quote { align-self: flex-end; }
+.theirs .reply-quote { align-self: flex-start; }
 .usage-days { display: flex; align-items: flex-end; gap: 3px; width: 100%; height: 96px; }
 .usage-days .bar { flex: 1; border-radius: 2px; background: var(--accent, #4f6ef7); }
 .usage-days .bar.none { background: var(--border); }

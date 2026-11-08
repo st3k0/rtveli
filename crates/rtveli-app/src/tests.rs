@@ -562,6 +562,41 @@ fn a_reply_offers_copy_quote_and_ask_again_under_the_pointer() {
     assert_eq!(asked.as_deref(), Some("The sign-in test fails. Can you fix it?"), "asked again");
 }
 
+/// Reply under the pointer: the message box says what it answers, Esc lets go, and once sent the
+/// reply shows a quote that goes back to the original.
+#[test]
+fn a_reply_shows_what_it_answers_and_goes_back_to_it() {
+    use rtveli_core::model::Reply;
+    let mut rt = preview(scenes::chat);
+    let turn = call(&rt, "t1");
+    let channel = rt.state.selected.unwrap_or_else(|| panic!("no chat"));
+    let (x, y) = rt.find(&format!("said-{}", turn.0)).unwrap_or_else(|| panic!("no turn"));
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    press(&mut rt, &format!("reply-{}", turn.0));
+    let answered = rt.state.replying.as_ref().map(|r| (r.author.clone(), r.text.starts_with("Fixed.")));
+    assert_eq!(answered, Some(("Ada".to_string(), true)));
+    assert_on_screen(&rt, &["replying", "replying-cancel"]);
+    key(&mut rt, rune::Key::Escape, false);
+    assert!(rt.state.replying.is_none() && rt.find("replying").is_none(), "Esc lets go of the reply");
+
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    press(&mut rt, &format!("reply-{}", turn.0));
+    let original = rt.state.replying.as_ref().map(|r| r.message).unwrap_or_else(|| panic!("not replying"));
+    set(&mut rt, |app| app.composer = TextEdit::new("Why `>=`?"));
+    press(&mut rt, "send");
+    assert!(rt.state.replying.is_none(), "sent, the box is free again");
+    let sent = rt.state.core.messages(channel).iter().rfind(|m| m.author.is_person()).cloned().unwrap();
+    let MessageBody::User { reply_to: Some(Reply { message, .. }), .. } = &sent.body else { panic!("not a reply") };
+    assert_eq!(*message, original);
+    let quote = format!("quote-of-{}", sent.id.0);
+    assert_on_screen(&rt, &[quote.as_str()]);
+    press(&mut rt, &quote);
+    assert_eq!(rt.state.highlight, Some(original), "the original is marked");
+}
+
 #[test]
 fn a_right_click_opens_the_same_actions() {
     let mut rt = preview(scenes::chat);
@@ -1727,7 +1762,7 @@ fn attach_and_send(app: &mut App) -> (Attachment, Attachment) {
     let picture = app.core.attach("login.png", &png()).unwrap();
     let notes = app.core.attach("notes.txt", b"ship it").unwrap();
     let attachments = vec![picture.id, notes.id];
-    app.core.execute(Command::Send { channel, text: "here".into(), attachments }).unwrap();
+    app.core.execute(Command::Send { channel, text: "here".into(), attachments, reply_to: None }).unwrap();
     (picture, notes)
 }
 
