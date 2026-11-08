@@ -155,6 +155,18 @@ replies. When a turn hits one, an agent with a fallback moves there the same way
 provider is changed by hand. Without a fallback, its waiting work is dropped (it would only hit the
 limit again) and the channel says how to set one.
 
+### Falling over
+
+An agent program that exits mid-work (a turn running, or work waiting for it) has crashed: sessions
+Rtveli ends itself are gone from `live` before their exit arrives, so they never count. A request
+that fails because the program went away (`rpc::PROGRAM_STOPPED`) isn't reported as the turn
+ending; the exit is. The channel shows the program's last stderr lines, then the work it was doing
+goes back to the front of its queue as a resume ("Your program stopped unexpectedly…") and the
+session starts again, picking up its last session where the provider can. That happens once in a
+row (`MAX_RESTARTS`); a turn that ends normally resets the count. Falling over again right after,
+the agent stays `Stopped` with its work kept, and the chat offers Restart
+(`Command::RestartAgent`, for anyone signed in), or a new message starts it with that work first.
+
 ## Workflows
 
 A workflow belongs to a channel: a name, steps, and an optional schedule (days of the week and a time,

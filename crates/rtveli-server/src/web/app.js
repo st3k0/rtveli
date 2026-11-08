@@ -1399,12 +1399,20 @@ function approval(body, waiting) {
 
 // Agents that are busy but quiet: their avatar and a "working" bubble.
 function working(channel) {
-  return busyIn(channel)
+  const busyRows = busyIn(channel)
     .filter((s) => !s.streaming && !channel.permissions.some((p) => p.agent === s.agent))
     .map((s) => el("div", { class: "working" }, agentFace(s.agent, 32), el("div", { class: "bubble" },
       el("span", { class: "typing" }, el("i"), el("i"), el("i")),
       s.status === "Starting" ? `Starting ${agentName(s.agent)}…` : `${agentName(s.agent)} is working…`,
       s.queued ? ` · ${s.queued} more waiting` : "")));
+  // Agents that stopped mid-work twice and wait for someone to start them again.
+  const stoppedRows = channel.sessions.filter((s) => s.status === "Stopped" && s.queued > 0)
+    .map((s) => el("div", { class: "working", id: `stopped-${s.agent}` }, agentFace(s.agent, 32), el("div", { class: "bubble stopped" },
+      icon("circle-alert", 14),
+      `${agentName(s.agent)} stopped. ${s.queued === 1 ? "What it was doing waits." : `${s.queued} things wait.`}`,
+      el("button", { type: "button", id: `restart-${s.agent}`, onclick: () => run({ command: "restart_agent", agent: s.agent, channel: channel.id }) },
+        icon("rotate-ccw", 14), "Restart"))));
+  return [...busyRows, ...stoppedRows];
 }
 
 // A channel with nothing in it yet: who's here, and a card per agent that starts a message.

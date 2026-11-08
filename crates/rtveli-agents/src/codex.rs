@@ -160,6 +160,8 @@ fn drive(
                 // Codex answers at once with the turn's id; the turn ends with `turn/completed`.
                 match wait(conn.request("turn/start", params)) {
                     Ok(reply) => lock(turn).id = reply.pointer("/turn/id").and_then(Value::as_str).map(String::from),
+                    // The program stopped: its exit tells the rest.
+                    Err(e) if e == crate::rpc::PROGRAM_STOPPED => {}
                     Err(e) => {
                         emit.send(error_event(&e, None));
                         emit.send(SessionEvent::TurnEnded { stop_reason: "error".into() });

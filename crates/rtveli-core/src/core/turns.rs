@@ -154,6 +154,9 @@ pub(crate) struct Live {
     /// Picking up the agent's last session: the first prompt waits until the agent says whether
     /// it could (then it's told only what's new) or opened a new one.
     resuming: bool,
+    /// The program stopped mid-work: what it was doing, to carry on with ([`Core::after_exit`]),
+    /// and its exit code.
+    crashed: Option<(Option<Work>, Option<i32>)>,
 }
 
 impl Live {
@@ -174,6 +177,7 @@ impl Live {
             resuming: false,
             origin: None,
             task: None,
+            crashed: None,
         }
     }
 
@@ -464,11 +468,16 @@ impl Core {
             while let Some(event) = self.live.get(&key).and_then(|l| l.session.as_ref()?.try_event()) {
                 changed = true;
                 let ends_turn = matches!(event, SessionEvent::TurnEnded { .. });
+                let exits = matches!(event, SessionEvent::Exited(_));
                 if let Err(e) = self.apply(key, event) {
                     tracing::error!(agent = %key.agent, channel = %key.channel, "could not store an agent event: {e}");
                 }
                 if ends_turn {
                     finished.push(key);
+                }
+                if exits {
+                    self.after_exit(key);
+                    break;
                 }
             }
         }
@@ -486,6 +495,8 @@ impl Core {
     /// A turn ended: fall back if it hit the plan's limit; else move its workflow run on, if it
     /// was a step, and start the next waiting turn.
     fn after_turn(&mut self, key: SessionKey) {
+        // A turn that ends as turns do: the program is well again.
+        self.crashes.remove(&key);
         self.checkpoint(key);
         self.refresh_branch(key.agent);
         let Some(live) = self.live.get_mut(&key) else { return };
@@ -505,15 +516,57 @@ impl Core {
         self.start_next(key);
     }
 
+    /// The program stopped mid-work. Its work goes back first in line, and it's started again
+    /// once; stopping again right after, it stays stopped with its work kept, for a person to
+    /// restart ([`Command::RestartAgent`](crate::Command::RestartAgent)) or to send it something.
+    fn after_exit(&mut self, key: SessionKey) {
+        let Some((interrupted, code)) = self.live.get_mut(&key).and_then(|l| l.crashed.take()) else { return };
+        let name = self.agent_ref(key.agent).name;
+        if let Some(work) = interrupted {
+            self.queue.entry(key).or_default().push_front(work);
+        }
+        let crashes = self.crashes.entry(key).or_insert(0);
+        *crashes += 1;
+        let again = *crashes <= MAX_RESTARTS;
+        let text = if again {
+            format!("{name} stopped{}. Rtveli is starting it again to carry on.", exit_note(code))
+        } else {
+            format!(
+                "{name} stopped again{}, so Rtveli left it stopped. What it was doing is kept: restart it to try again.",
+                exit_note(code)
+            )
+        };
+        tracing::warn!(agent = %key.agent, channel = %key.channel, ?code, again, "agent stopped mid-work");
+        let author = Author::Agent(self.agent_ref(key.agent));
+        if let Some(conversation) = self.conversations.get_mut(&key.channel)
+            && let Err(e) = conversation.push(&self.store, author, MessageBody::Error { text })
+        {
+            tracing::error!("could not store an error: {e}");
+        }
+        if again {
+            self.end_sessions_where(|k| *k == key);
+            self.start_next(key);
+        } else if let Some(token) = self.live.get_mut(&key).and_then(|l| l.token.take())
+            && let Some(team) = &mut self.team
+        {
+            // It stays, stopped, so clients see its work waiting; its tools' token goes.
+            team.tokens.remove(&token);
+        }
+    }
+
     /// Apply an agent event as if the agent's session in `channel` had reported it, and store
     /// the result. For previews and tests: a client normally gets events through [`Core::poll`].
     pub fn apply_event(&mut self, agent: AgentId, channel: ChannelId, event: SessionEvent) -> Result<(), CoreError> {
         let key = SessionKey { agent, channel };
         let ends_turn = matches!(event, SessionEvent::TurnEnded { .. });
+        let exits = matches!(event, SessionEvent::Exited(_));
         self.live.entry(key).or_insert_with(Live::new);
         self.apply(key, event)?;
         if ends_turn {
             self.after_turn(key);
+        }
+        if exits {
+            self.after_exit(key);
         }
         self.flush();
         Ok(())
@@ -640,15 +693,22 @@ impl Core {
             }
             SessionEvent::Exited(code) => {
                 live.phase = Phase::Exited;
-                live.working = false;
+                let working = std::mem::replace(&mut live.working, false);
                 live.permission = None;
-                // Waiting work would only restart a program that just stopped.
-                self.queue.remove(&key);
-                let text = match code {
-                    Some(code) if code != 0 => format!("{} stopped (exit code {code}).", agent.name),
-                    _ => format!("{} stopped.", agent.name),
-                };
-                conversation.push(store, by_agent(), MessageBody::Error { text })?;
+                let waiting = self.queue.get(&key).is_some_and(|q| !q.is_empty());
+                if working || waiting {
+                    // Mid-work: what it was doing carries on once it's started again.
+                    let interrupted = working.then(|| Work::Resume {
+                        reason: CRASH_REASON.into(),
+                        depth: live.depth,
+                        run: live.run.take(),
+                        origin: live.origin.take(),
+                    });
+                    live.crashed = Some((interrupted, code));
+                } else {
+                    let text = format!("{} stopped{}.", agent.name, exit_note(code));
+                    conversation.push(store, by_agent(), MessageBody::Error { text })?;
+                }
             }
         }
         Ok(())
@@ -658,6 +718,21 @@ impl Core {
     pub(super) fn agent_ref(&self, id: AgentId) -> AgentRef {
         let name = self.agent(id).map_or_else(|| "A deleted agent".to_string(), |a| a.name().to_string());
         AgentRef { id, name }
+    }
+}
+
+/// How many times in a row an agent that stops mid-work is started again without asking.
+const MAX_RESTARTS: u8 = 1;
+
+/// What an agent started again after its program stopped is told.
+const CRASH_REASON: &str = "Your program stopped unexpectedly in the middle of this, and Rtveli started it again. \
+     Check where things stand, then carry on.";
+
+/// " (exit code 3)", or nothing for a clean exit.
+fn exit_note(code: Option<i32>) -> String {
+    match code {
+        Some(code) if code != 0 => format!(" (exit code {code})"),
+        _ => String::new(),
     }
 }
 

@@ -87,6 +87,11 @@ impl App {
         self.menu = None;
     }
 
+    /// Start an agent that stopped mid-work again, with what it was doing.
+    pub fn restart_agent(&mut self, agent: AgentId, channel: ChannelId) {
+        self.post(Command::RestartAgent { agent, channel }, Followup::Chat);
+    }
+
     /// Ask the open chat again what you asked before.
     pub fn retry(&mut self, text: String) {
         self.menu = None;

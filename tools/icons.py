@@ -31,7 +31,7 @@ NAMES = [
     "panel-left", "panel-right", "chevron-right", "chevron-down", "chevron-left",
     # Things
     "file", "folder-open", "image", "terminal", "git-branch", "git-merge", "git-pull-request", "list-todo",
-    "brain", "sparkles", "shield-check", "webhook", "server", "user-plus", "plug", "bell", "info",
+    "brain", "sparkles", "shield-check", "webhook", "server", "user-plus", "plug", "bell", "info", "circle-alert",
     # Appearance
     "palette", "sun", "moon", "monitor", "type",
 ]

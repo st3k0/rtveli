@@ -4,7 +4,8 @@
 //!
 //! Two personas:
 //! - [`Persona::Echo`] for tests: it echoes the prompt, and keywords trigger behaviours
-//!   ("permission", "edit", `write <file> <text>` and `mcp <tool> <json>` lines, `[slow]`).
+//!   ("permission", "edit", `write <file> <text>` and `mcp <tool> <json>` lines, `[slow]`, and
+//!   `[crash]` or `[crash:N]` to fall over mid-turn).
 //! - [`Persona::Demo`] for trying Rtveli without spending a plan: it answers like a teammate
 //!   (fixes a bug, reviews, writes a report, asks before deploying, hands work on).
 
@@ -71,6 +72,13 @@ pub fn run(input: impl BufRead, output: impl Write, options: &Options) -> io::Re
                         "code": -32000, "message": "Claude AI usage limit reached|1794063600" } }))?;
                     continue;
                 }
+                if options.persona == Persona::Echo && crashes(&cwd, &text) {
+                    // Mid-turn, as a program that falls over does: some text, a complaint, gone.
+                    agent.say("Starting on it.")?;
+                    agent.out.flush()?;
+                    eprintln!("panicked: the scripted agent was told to crash");
+                    std::process::exit(3);
+                }
                 let stop = match options.persona {
                     Persona::Echo => echo_turn(&mut agent, &mut lines, &mut state, &cwd, &text)?,
                     Persona::Demo => demo_turn(&mut agent, &mut lines, &mut state, &cwd, &text)?,
@@ -84,6 +92,25 @@ pub fn run(input: impl BufRead, output: impl Write, options: &Options) -> io::Re
         }
     }
     Ok(())
+}
+
+/// Whether this turn falls over: `[crash]` always does; `[crash:N]` does its first N times in
+/// this folder (counted in a file there), so a program started again can get through.
+fn crashes(cwd: &std::path::Path, text: &str) -> bool {
+    if text.contains("[crash]") {
+        return true;
+    }
+    let Some(times) =
+        text.split("[crash:").nth(1).and_then(|r| r.split(']').next()).and_then(|n| n.parse::<u32>().ok())
+    else {
+        return false;
+    };
+    let counter = cwd.join(".scripted-crashes");
+    let done: u32 = std::fs::read_to_string(&counter).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
+    if done >= times {
+        return false;
+    }
+    std::fs::write(&counter, (done + 1).to_string()).is_ok()
 }
 
 struct Agent<W: Write> {

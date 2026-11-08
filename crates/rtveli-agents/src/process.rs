@@ -85,7 +85,7 @@ impl Program {
                         dispatch(&conn, &emit, &msg);
                     }
                 }
-                conn.fail_pending("the agent program stopped");
+                conn.fail_pending(crate::rpc::PROGRAM_STOPPED);
                 let code = exit_code(&child);
                 tracing::info!(?code, "agent exited");
                 if code != Some(0) {
