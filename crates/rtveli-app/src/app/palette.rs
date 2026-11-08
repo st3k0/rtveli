@@ -186,6 +186,10 @@ impl App {
             Target::ToggleRight => self.toggle_right(),
             Target::Message(hit) => {
                 self.open_channel(hit.channel);
+                // Further back than what's held: bring everything back to it first.
+                if let Err(e) = self.core.load_earlier_to(hit.channel, hit.message) {
+                    self.error = Some(e.to_string());
+                }
                 self.highlight = Some(hit.message);
                 tx.scroll_center_in("messages", format!("message-{}", hit.message.0));
             }

@@ -19,8 +19,8 @@ use rtveli_core::model::{
     Person, PersonId, ProviderKind, Run, Timestamp, Workflow, WorkflowId,
 };
 use rtveli_core::{
-    ChannelMessages, ChannelState, Command, CoreError, Outcome, Place, Posted, Preview, Seen, SessionState, Snapshot,
-    Status, Ticket, TimeZone, Usage, Wake, WorkflowState, Workspace,
+    ChannelMessages, ChannelState, Command, CoreError, EarlierMessages, Outcome, Place, Posted, Preview, Seen,
+    SessionState, Snapshot, Status, Ticket, TimeZone, Usage, Wake, WorkflowState, Workspace,
 };
 
 use crate::http::Http;
@@ -54,6 +54,11 @@ pub struct Remote {
     shown: Option<ChannelId>,
     held: Vec<Message>,
     seen: Option<Seen>,
+    /// Older messages are on the server, before the first held.
+    earlier: bool,
+    /// How many older messages were loaded in front of the latest. While any are, the held
+    /// messages aren't cut to [`KEPT_MESSAGES`], until the channel is fetched whole again.
+    loaded_earlier: usize,
     /// Messages sent but not yet back from the server.
     sending: Vec<Sending>,
     /// What the window draws: `held`, then `sending`.
@@ -96,6 +101,8 @@ impl Remote {
             shown: None,
             held: Vec::new(),
             seen: None,
+            earlier: false,
+            loaded_earlier: 0,
             sending: Vec::new(),
             messages: Vec::new(),
             watch,
@@ -153,10 +160,16 @@ impl Remote {
         };
         self.seen = Some(Seen { epoch: messages.epoch, rev });
         self.watch.show(self.shown.map(|c| (c, self.seen)));
+        if messages.complete {
+            self.earlier = messages.earlier;
+            self.loaded_earlier = 0;
+        }
         if !messages.complete && messages.messages.is_empty() {
             return false;
         }
-        messages.merge_into(&mut self.held, KEPT_MESSAGES);
+        // Once older pages are loaded, nothing drops off the front: you went back to read them.
+        let keep = if self.loaded_earlier > 0 { usize::MAX } else { KEPT_MESSAGES };
+        messages.merge_into(&mut self.held, keep);
         self.redraw_messages()
     }
 
@@ -184,6 +197,26 @@ impl Remote {
         changed
     }
 
+    /// A page of the shown channel's older messages in front of those held, reaching back to
+    /// `to` if given; how many came.
+    fn load_page(&mut self, channel: ChannelId, to: Option<MessageId>) -> Result<usize, CoreError> {
+        if Some(channel) != self.shown || !self.earlier {
+            return Ok(0);
+        }
+        let Some(first) = self.held.first().map(|m| m.id) else { return Ok(0) };
+        let mut path = format!("/api/channels/{}/earlier?before={}", channel.0, first.0);
+        if let Some(to) = to {
+            path.push_str(&format!("&to={}", to.0));
+        }
+        let page: EarlierMessages = self.http.get(&path).map_err(|e| CoreError::Remote(e.to_string()))?;
+        let n = page.messages.len();
+        self.earlier = page.more;
+        self.loaded_earlier += n;
+        self.held.splice(0..0, page.messages);
+        self.redraw_messages();
+        Ok(n)
+    }
+
     fn session(&self, agent: AgentId, channel: ChannelId) -> Option<&SessionState> {
         self.state.channel(channel)?.sessions.iter().find(|s| s.agent == agent)
     }
@@ -204,6 +237,22 @@ impl Workspace for Remote {
 
     fn messages(&self, channel: ChannelId) -> &[Message] {
         if Some(channel) == self.shown { &self.messages } else { &[] }
+    }
+
+    fn has_earlier(&self, channel: ChannelId) -> bool {
+        Some(channel) == self.shown && self.earlier
+    }
+
+    fn load_earlier(&mut self, channel: ChannelId) -> Result<usize, CoreError> {
+        self.load_page(channel, None)
+    }
+
+    /// One request, however far back the message is.
+    fn load_earlier_to(&mut self, channel: ChannelId, to: MessageId) -> Result<usize, CoreError> {
+        if self.held.first().is_some_and(|m| m.id <= to) {
+            return Ok(0);
+        }
+        self.load_page(channel, Some(to))
     }
 
     fn preview(&self, channel: ChannelId) -> Option<Preview> {
@@ -441,6 +490,8 @@ impl Workspace for Remote {
         self.shown = channel;
         self.held.clear();
         self.seen = None;
+        self.earlier = false;
+        self.loaded_earlier = 0;
         self.watch.show(channel.map(|c| (c, None)));
         if let Some(channel) = channel {
             match self.http.get::<ChannelMessages>(&messages_path(channel, None)) {

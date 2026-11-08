@@ -176,3 +176,32 @@ fn posted_messages_show_at_once_and_merged_changes_match_the_server() {
         .unwrap();
     assert_eq!(remote.messages(launch), full.messages.as_slice());
 }
+
+/// A channel longer than what's sent at first: its older messages come a page at a time, in
+/// front, and stay while new ones arrive.
+#[test]
+fn older_messages_load_a_page_at_a_time() {
+    let server = demo_server();
+    let (mut remote, _) = connect(&server, &server.owner);
+    let (launch, docs) = (channel(&remote, "launch"), channel(&remote, "docs"));
+    for i in 0..420 {
+        remote.execute(Command::send(docs, format!("note {i}"))).unwrap();
+    }
+    remote.show(Some(launch));
+    remote.show(Some(docs));
+    let first = |r: &Remote| r.messages(docs).first().and_then(|m| m.body.text()).unwrap_or_default().to_string();
+    assert_eq!(remote.messages(docs).len(), 300);
+    assert_eq!(first(&remote), "note 120");
+    assert!(remote.has_earlier(docs));
+
+    assert_eq!(remote.load_earlier(docs).unwrap(), 100);
+    assert_eq!((remote.messages(docs).len(), first(&remote)), (400, "note 20".to_string()));
+    assert_eq!(remote.load_earlier(docs).unwrap(), 20);
+    assert_eq!(first(&remote), "note 0");
+    assert!(!remote.has_earlier(docs));
+
+    remote.execute(Command::send(docs, "one more")).unwrap();
+    wait(&mut remote, "the new message", |r| r.messages(docs).iter().any(|m| m.body.text() == Some("one more")));
+    assert_eq!(first(&remote), "note 0", "what was loaded stays");
+    assert!(!remote.has_earlier(launch), "only the shown channel pages");
+}

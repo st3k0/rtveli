@@ -106,6 +106,20 @@ pub fn blocks(history: &[Message], me: Option<PersonId>, now: Timestamp) -> Vec<
     out
 }
 
+/// The key of the first thing the conversation draws that stays put when older messages come
+/// in front of it: a message's own element, not a day line (which moves up with the older
+/// messages) and not a steps group (which they can join).
+pub fn anchor_key(blocks: &[Block<'_>]) -> Option<String> {
+    blocks.iter().find_map(|block| match block {
+        Block::Day(_) => None,
+        Block::Mine(message) | Block::Event(message) => Some(format!("message-{}", message.id.0)),
+        Block::Turn { items, .. } => items.iter().find_map(|item| match item {
+            Item::Entry(message) => Some(format!("message-{}", message.id.0)),
+            Item::Steps(_) => None,
+        }),
+    })
+}
+
 pub fn view(app: &App, channel: &Channel, block: &Block<'_>, said: Option<Said>, k: &Kit) -> El {
     let drawn = match block {
         Block::Day(day) => day_line(day, k),

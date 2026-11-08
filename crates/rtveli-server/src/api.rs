@@ -18,8 +18,8 @@ use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
-use rtveli_core::model::{Author, ChannelId, Person, PersonId, Role};
-use rtveli_core::{ChannelMessages, Command, Seen, Snapshot};
+use rtveli_core::model::{Author, ChannelId, MessageId, Person, PersonId, Role};
+use rtveli_core::{ChannelMessages, Command, EarlierMessages, Seen, Snapshot};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -27,6 +27,11 @@ use crate::engine::Engine;
 
 /// Messages sent with a channel, newest last.
 const CHANNEL_MESSAGES: usize = 300;
+/// Older messages sent in one page back, unless asked for fewer.
+const EARLIER_PAGE: usize = 100;
+/// Reaching back to a message, how many more come before it, and the most one page brings.
+const REVEAL_CONTEXT: usize = 20;
+const REACH_BACK: usize = 5_000;
 
 /// How often the events socket pings, so proxies don't close it for being idle.
 const PING_EVERY: std::time::Duration = std::time::Duration::from_secs(25);
@@ -39,6 +44,7 @@ pub fn router(engine: Engine) -> Router {
         .route("/style.css", get(|| async { file("text/css; charset=utf-8", include_str!("web/style.css")) }))
         .route("/api/state", get(state))
         .route("/api/channels/{id}", get(channel))
+        .route("/api/channels/{id}/earlier", get(earlier))
         .route("/api/agents/{id}/changes", get(changes))
         .route("/api/search", get(search))
         .route("/api/hooks/{token}", post(hook))
@@ -154,6 +160,42 @@ async fn channel(
     let seen = seen.epoch.zip(seen.since).map(|(epoch, rev)| Seen { epoch, rev });
     let messages = engine.read(move |core| core.channel_messages(ChannelId(id), seen, CHANNEL_MESSAGES)).await;
     messages.map_err(|_| gone())?.map(Json).ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "No such channel.".into()))
+}
+
+#[derive(Deserialize)]
+struct EarlierQuery {
+    before: i64,
+    limit: Option<usize>,
+    /// Reach back at least to this message, with a little before it: a search hit to show.
+    to: Option<i64>,
+}
+
+/// A page of a channel's messages from before `before`, oldest first, and whether there are more.
+async fn earlier(
+    State(engine): State<Engine>,
+    Me(_): Me,
+    Path(id): Path<i64>,
+    Query(query): Query<EarlierQuery>,
+) -> Result<Json<EarlierMessages>, ApiError> {
+    let limit = query.limit.unwrap_or(EARLIER_PAGE).clamp(1, CHANNEL_MESSAGES);
+    let (channel, before) = (ChannelId(id), MessageId(query.before));
+    let page = engine
+        .read(move |core| {
+            core.channel(channel)?;
+            let limit = match query.to {
+                Some(to) => match core.count_messages_between(channel, MessageId(to), before) {
+                    Ok(n) => (n + REVEAL_CONTEXT).clamp(limit, REACH_BACK),
+                    Err(e) => return Some(Err(e)),
+                },
+                None => limit,
+            };
+            Some(core.messages_before(channel, before, limit))
+        })
+        .await
+        .map_err(|_| gone())?
+        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "No such channel.".into()))?;
+    page.map(|(messages, more)| Json(EarlierMessages { messages, more }))
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }
 
 /// What an isolated agent's branch changed, file by file. Anyone may look; only owners merge.

@@ -137,7 +137,8 @@ async function refresh() {
     if (!state.channel || !state.data.channels.some((c) => c.id === state.channel)) {
       state.channel = state.data.channels[0]?.id ?? null;
     }
-    state.view = state.channel ? await fetchMessages(state.channel, state.view) : null;
+    const fresh = state.channel ? await fetchMessages(state.channel, state.view) : null;
+    state.view = keepEarlier(fresh, state.view);
     // Back after losing the server: clear its banner (a command's error stays until the next command).
     if (state.offline) showError(null);
     state.offline = false;
@@ -178,8 +179,55 @@ async function fetchMessages(channel, held) {
       messages.splice(at < 0 ? messages.length : at, 0, message);
     }
   }
-  return { ...answer, rev: Math.max(answer.rev, held.rev), messages: messages.slice(-KEPT_MESSAGES) };
+  // Once older pages are loaded, nothing drops off the front: the reader went back to read them.
+  const kept = held.loadedEarlier ? messages : messages.slice(-KEPT_MESSAGES);
+  return { ...answer, rev: Math.max(answer.rev, held.rev), earlier: held.earlier, loadedEarlier: held.loadedEarlier, messages: kept };
 }
+
+// A fetch that started before older pages came in still keeps them: what's in `held` from
+// before the fetched messages goes in front, unless the server started over.
+function keepEarlier(fresh, held) {
+  if (!fresh || !held?.loadedEarlier || held.channel !== fresh.channel || held.epoch !== fresh.epoch) return fresh;
+  if ((fresh.loadedEarlier || 0) >= held.loadedEarlier) return fresh;
+  const first = fresh.messages[0]?.id;
+  const older = first === undefined ? [] : held.messages.filter((m) => m.id < first);
+  return { ...fresh, messages: [...older, ...fresh.messages], earlier: held.earlier, loadedEarlier: held.loadedEarlier };
+}
+
+// Older messages, a page at a time in front of those held (or back to message `to`), keeping
+// the reader's place.
+let loadingEarlier = false;
+async function loadEarlier(to = null) {
+  const view = state.view;
+  if (loadingEarlier || !view?.earlier || !view.messages.length) return;
+  loadingEarlier = true;
+  try {
+    const before = view.messages[0].id;
+    const page = await api(`/api/channels/${view.channel}/earlier?before=${before}${to ? `&to=${to}` : ""}`);
+    // The view may have moved on meanwhile; only a page that still fits goes in.
+    const now = state.view;
+    if (!now || now.channel !== view.channel || now.messages[0]?.id !== before) return;
+    const scroller = $("scroller");
+    const fromBottom = scroller.scrollHeight - scroller.scrollTop;
+    state.view = { ...now, earlier: page.more, loadedEarlier: (now.loadedEarlier || 0) + page.messages.length, messages: [...page.messages, ...now.messages] };
+    seenCount += page.messages.length; // Old news: they don't count toward "new".
+    // Going to a search hit, the render shows it; otherwise the reader stays where they were.
+    const revealing = Boolean(state.reveal);
+    render();
+    if (!revealing) scroller.scrollTop = scroller.scrollHeight - fromBottom;
+  } catch (e) {
+    showError(e.message);
+  } finally {
+    loadingEarlier = false;
+  }
+}
+
+// The "Earlier messages" row loads the next page as it scrolls into view.
+const earlierWatch = new IntersectionObserver((entries) => {
+  // Only once the reader is up there: not while a channel opens and settles at its end.
+  const scroller = $("scroller");
+  if (entries.some((e) => e.isIntersecting) && scroller.scrollTop < scroller.clientHeight) loadEarlier();
+}, { root: $("scroller") });
 
 // Rendering
 
@@ -1022,6 +1070,9 @@ function openChannel(id) {
   refresh();
 }
 
+// The channel the conversation last drew.
+let renderedChannel = null;
+
 function renderChannel(data, view) {
   if (!view) {
     $("title").textContent = "No channel yet";
@@ -1048,15 +1099,23 @@ function renderChannel(data, view) {
     : "Type @ to ask an agent (@all for everyone) or to name a file.";
 
   const scroller = $("scroller");
-  const atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
+  // Another channel opens at its latest message.
+  const switched = renderedChannel !== view.channel;
+  renderedChannel = view.channel;
+  const atBottom = switched || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
   if (atBottom) seenCount = view.messages.length;
   drawJump(view.messages.length, atBottom);
   const list = blocks(view.messages);
   const said = saidOf(list, channel);
   const nodes = list.map((b, i) => actionable(block(b, channel), said[i]));
+  if (view.earlier) {
+    nodes.unshift(el("button", { type: "button", id: "earlier", class: "earlier", onclick: () => loadEarlier() }, icon("arrow-up", 14), "Earlier messages"));
+  }
   if (!view.messages.length) nodes.push(welcome(channel, agent));
   nodes.push(...working(channel));
   $("messages").replaceChildren(...nodes);
+  earlierWatch.disconnect();
+  if ($("earlier")) earlierWatch.observe($("earlier"));
   if (atBottom) scroller.scrollTop = scroller.scrollHeight;
   // A search went to a message: show it once it's here.
   if (state.reveal) {
@@ -1064,6 +1123,9 @@ function renderChannel(data, view) {
     if (found) {
       found.scrollIntoView({ block: "center" });
       state.reveal = null;
+    } else if (view.earlier && view.messages.length && state.reveal < view.messages[0].id) {
+      // Further back than what's held: bring everything back to it, then show it.
+      loadEarlier(state.reveal);
     }
   }
 

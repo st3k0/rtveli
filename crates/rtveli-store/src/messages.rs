@@ -16,6 +16,27 @@ impl Store {
         rows.map(|row| row?.into_message()).collect()
     }
 
+    /// Up to `limit` of the channel's messages from before `before`, oldest first: a page further
+    /// back than what's shown.
+    pub fn messages_before(&self, channel: ChannelId, before: MessageId, limit: usize) -> Result<Vec<Message>> {
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT {COLUMNS} FROM (SELECT * FROM messages WHERE channel_id = ?1 AND id < ?2 ORDER BY id DESC LIMIT ?3) ORDER BY id"
+        ))?;
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let rows = stmt.query_map(params![channel.0, before.0, limit], MessageRow::read)?;
+        rows.map(|row| row?.into_message()).collect()
+    }
+
+    /// How many of the channel's messages are from `from` on and before `before`.
+    pub fn count_messages_between(&self, channel: ChannelId, from: MessageId, before: MessageId) -> Result<usize> {
+        let count: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM messages WHERE channel_id = ?1 AND id >= ?2 AND id < ?3",
+            params![channel.0, from.0, before.0],
+            |row| row.get(0),
+        )?;
+        Ok(usize::try_from(count).unwrap_or(0))
+    }
+
     pub fn append_message(&self, channel: ChannelId, author: Author, body: MessageBody) -> Result<Message> {
         let at = Timestamp::now();
         self.conn

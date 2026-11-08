@@ -188,6 +188,25 @@ impl App {
         self.selected.map_or(0, |c| self.core.messages(c).len())
     }
 
+    /// Bring the open chat's older messages in front, keeping what you were reading where it is.
+    pub fn load_earlier(&mut self, tx: &mut Tx) {
+        let Some(channel) = self.selected else { return };
+        if !self.core.has_earlier(channel) {
+            return;
+        }
+        let me = self.core.place().me().map(|p| p.id);
+        let blocks = crate::ui::message::blocks(self.core.messages(channel), me, rtveli_core::model::Timestamp::now());
+        let anchor = crate::ui::message::anchor_key(&blocks);
+        match self.core.load_earlier(channel) {
+            Ok(_) => {
+                if let Some(anchor) = anchor {
+                    tx.keep_on_screen(anchor);
+                }
+            }
+            Err(e) => self.error = Some(e.to_string()),
+        }
+    }
+
     pub fn jump_to_latest(&mut self, tx: &mut Tx) {
         tx.scroll_to_bottom("messages");
     }

@@ -126,6 +126,9 @@ fn titles(title: &str, subtitle: &str, k: &Kit) -> El {
 fn conversation(app: &App, channel: &Channel, k: &Kit) -> El {
     let history = app.core.messages(channel.id);
     let mut list = col().key("messages").w_full().max_w(COLUMN).py(20.0).gap(16.0);
+    if app.core.has_earlier(channel.id) {
+        list = list.child(earlier(k));
+    }
     if history.is_empty() {
         list = list.child(empty_state(app, channel, k));
     }
@@ -149,6 +152,30 @@ fn conversation(app: &App, channel: &Channel, k: &Kit) -> El {
         .on_at_bottom(|s: &mut App, at| s.scrolled(at))
         .grow(1.0)
         .min_h(0.0)
+}
+
+/// Older messages are there: they come as this row scrolls into view, or on a press.
+fn earlier(k: &Kit) -> El {
+    let row = row()
+        .key("earlier")
+        .role("button")
+        .label("Earlier messages")
+        .focusable(true)
+        .w_full()
+        .h(32.0)
+        .gap(6.0)
+        .radius(8.0)
+        .justify_center()
+        .center_y()
+        .child(rune::icon(&super::icons::ARROW_UP, 14.0).color(k.c.text_muted))
+        .child(text("Earlier messages").font(k.ty.small_medium).color(k.c.text_muted))
+        .on_press_tx(App::load_earlier)
+        .on_visible(|s: &mut App, shown, tx| {
+            if shown {
+                s.load_earlier(tx);
+            }
+        });
+    k.interactive(row)
 }
 
 /// A line of no height under the conversation: the jump button floats just above it.
