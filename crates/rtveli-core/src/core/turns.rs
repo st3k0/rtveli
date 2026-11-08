@@ -151,6 +151,8 @@ pub(crate) struct Live {
     pub(super) task: Option<String>,
     /// The message the running work answers ([`Work::origin`]).
     pub(super) origin: Option<MessageId>,
+    /// Messages it already had that their writers changed since, said at its next turn.
+    pub(super) edits: Vec<String>,
     /// Picking up the agent's last session: the first prompt waits until the agent says whether
     /// it could (then it's told only what's new) or opened a new one.
     resuming: bool,
@@ -178,6 +180,7 @@ impl Live {
             last_stop: None,
             resuming: false,
             origin: None,
+            edits: Vec::new(),
             task: None,
             crashed: None,
             tokens: rtveli_model::Tokens::default(),
@@ -217,7 +220,7 @@ impl Core {
     }
 
     /// A message in the channel: held, or read from the store.
-    fn original(&self, channel: ChannelId, message: MessageId) -> Result<Option<Message>, CoreError> {
+    pub(super) fn original(&self, channel: ChannelId, message: MessageId) -> Result<Option<Message>, CoreError> {
         let held = self.conversations.get(&channel).and_then(|c| c.messages().iter().find(|m| m.id == message));
         match held {
             Some(m) => Ok(Some(m.clone())),
@@ -249,7 +252,6 @@ impl Core {
             return Err(CoreError::EmptyMessage);
         }
         let attachments = self.attachments_of(attachments)?;
-        let note = super::attachments::attachment_note(&attachments);
         let channel = self.channel(channel_id).cloned().ok_or(StoreError::NoSuchChannel(channel_id))?;
         let reply = reply_to.map(|m| self.reply_to(channel_id, m)).transpose()?;
         let (mut targets, outsiders) = self.route(&channel, text);
@@ -261,32 +263,44 @@ impl Core {
         {
             targets.push(answered);
         }
-        // What it answers, said first, so the agent knows what "this" is.
-        let context = reply
-            .as_ref()
-            .map(|r| format!("In reply to {}: \u{201c}{}\u{201d}\n\n", r.author, r.text))
-            .unwrap_or_default();
+        let texts: Vec<(AgentId, String)> =
+            targets.iter().map(|&a| (a, self.work_text(a, text, reply.as_ref(), &attachments))).collect();
         let conversation = self.conversations.get_mut(&channel_id).ok_or(StoreError::NoSuchChannel(channel_id))?;
         let author = self.actor.clone();
         let from = match &author {
             Author::Person(person) => Some(person.name.clone()),
             _ => None,
         };
-        let body = MessageBody::User { text: text.to_string(), attachments, reply_to: reply };
+        let body = MessageBody::User { text: text.to_string(), attachments, reply_to: reply, edited: None };
         let id = conversation.push(&self.store, author, body)?.id;
         for name in outsiders {
             let text =
                 format!("{name} isn't in #{}. Add them in the channel's settings to ask them here.", channel.name());
             conversation.push(&self.store, Author::System, MessageBody::Notice { text })?;
         }
-        for &agent in &targets {
+        for (agent, text) in texts {
             let key = SessionKey { agent, channel: channel_id };
-            let files = self.agent(agent).map(|a| self.file_note(a, text)).unwrap_or_default();
-            let text = format!("{context}{}{note}{files}", self.with_skill(text));
             self.queue.entry(key).or_default().push_back(Work::Message { id, text, from: from.clone() });
             self.start_next(key);
         }
         Ok((id, targets))
+    }
+
+    /// What a person's message says to an agent: what it answers first, so the agent knows what
+    /// "this" is; then the words (a skill's, after a slash), the files attached, and the files it
+    /// names in the agent's folder.
+    pub(super) fn work_text(
+        &self,
+        agent: AgentId,
+        text: &str,
+        reply: Option<&rtveli_model::Reply>,
+        attachments: &[rtveli_model::Attachment],
+    ) -> String {
+        let context =
+            reply.map(|r| format!("In reply to {}: \u{201c}{}\u{201d}\n\n", r.author, r.text)).unwrap_or_default();
+        let note = super::attachments::attachment_note(attachments);
+        let files = self.agent(agent).map(|a| self.file_note(a, text)).unwrap_or_default();
+        format!("{context}{}{note}{files}", self.with_skill(text))
     }
 
     /// Who a message is for: in a direct channel its agent; in a group channel the members it
@@ -362,6 +376,9 @@ impl Core {
         let seen = self.conversations.get(&key.channel).and_then(Conversation::last_id);
         let name = self.agent_ref(key.agent).name;
         let live = self.live.get_mut(&key).ok_or(StoreError::NoSuchAgent(key.agent))?;
+        // What was changed under it since its last turn, said first.
+        let edits = std::mem::take(&mut live.edits);
+        let prompt = if edits.is_empty() { prompt } else { format!("{}\n\n{prompt}", edits.join("\n")) };
         if !live.send(SessionCommand::Prompt(prompt)) {
             return Err(CoreError::Io(format!("{name} has stopped.")));
         }

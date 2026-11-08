@@ -1620,14 +1620,13 @@ function blocks(messages) {
 // What each block offers, as in the desktop app: copy and quote its words; ask again on an
 // agent's latest turn while it rests; edit your latest message.
 function saidOf(list, channel) {
-  const lastMine = list.map((b) => b.type).lastIndexOf("mine");
   let lastTurn = -1;
   list.forEach((b, i) => { if (b.type === "turn" && b.author.kind === "agent") lastTurn = i; });
   const words = (m) => (m.body.type === "agent" || m.body.type === "user" ? m.body.text || "" : "");
   return list.map((b, i) => {
     if (b.type === "mine") {
       const text = words(b.m);
-      return text.trim() ? { anchor: b.m.id, text, edit: i === lastMine ? text : null, reply: b.m.id } : null;
+      return text.trim() ? { anchor: b.m.id, text, edit: text, reply: b.m.id } : null;
     }
     if (b.type !== "turn") return null;
     const text = b.items.filter((item) => item.m).map((item) => words(item.m)).filter((t) => t.trim()).join("\n\n");
@@ -1661,7 +1660,7 @@ function messageActions(said) {
   }
   if (said.reply != null) out.push(["reply", "Reply", () => startReply(said.reply)]);
   if (said.retry) out.push(["rotate-ccw", "Ask again", () => send(said.retry)]);
-  if (said.edit) out.push(["pencil", "Edit and send again", () => putInComposer(said.edit)]);
+  if (said.edit) out.push(["pencil", "Edit", () => editDialog(said.anchor, said.edit)]);
   return out;
 }
 
@@ -1721,6 +1720,21 @@ function routeText(channel) {
     : "Type @ to ask an agent (@all for everyone) or to name a file.";
 }
 
+// Change your message in place. A dialog, so a re-render doesn't lose what's typed. Agents that
+// already had it hear of the change at their next turn.
+function editDialog(message, text) {
+  const channel = state.channel;
+  const words = el("textarea", { id: "edit-text", rows: 4 });
+  words.value = text;
+  dialog("Edit your message", [words, el("p", { class: "help" }, "Agents that already had it hear of the change at their next turn.")], "Save", async () => {
+    await api("/api/command", { method: "POST", body: JSON.stringify({ command: "edit_message", channel, message, text: words.value }) });
+    refresh();
+    return true;
+  });
+  words.focus();
+}
+const editedMark = (m) => (m.body.edited ? el("span", { class: "time edited", id: `edited-${m.id}`, title: `Changed ${new Date(m.body.edited).toLocaleString()}` }, "edited") : null);
+
 // What a reply answers, above it; pressing it goes there, as a search does.
 function replyQuote(m) {
   const r = m.body.reply_to;
@@ -1752,7 +1766,7 @@ function block(b, channel) {
   switch (b.type) {
     case "day": return el("div", { class: "day" }, b.label);
     case "mine": return tag(el("div", { class: "mine" }, replyQuote(b.m), b.m.body.text ? el("div", { class: "bubble" }, b.m.body.text) : null,
-      files(b.m.body.attachments), el("span", { class: "time", title: new Date(b.m.at).toLocaleString() }, clock(b.m.at))), b.m);
+      files(b.m.body.attachments), el("span", { class: "time-row" }, editedMark(b.m), el("span", { class: "time", title: new Date(b.m.at).toLocaleString() }, clock(b.m.at)))), b.m);
     case "event": return tag(event(b.m), b.m);
     default: {
       const a = b.author;
@@ -1780,7 +1794,7 @@ function entry(m, channel) {
   const body = m.body;
   switch (body.type) {
     case "agent": return markdown(body.text, channel.streaming.includes(m.id));
-    case "user": return el("div", { class: "theirs" }, replyQuote(m), body.text ? el("div", { class: "bubble", style: "align-self:flex-start" }, body.text) : null, files(body.attachments));
+    case "user": return el("div", { class: "theirs" }, replyQuote(m), body.text ? el("div", { class: "bubble", style: "align-self:flex-start" }, body.text) : null, files(body.attachments), editedMark(m));
     case "thought": return thought(m, channel);
     case "error": return el("div", { class: "oops" }, body.text);
     case "checkpoint": return checkpoint(m);

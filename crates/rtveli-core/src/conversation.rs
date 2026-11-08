@@ -122,6 +122,14 @@ impl Conversation {
         Ok(&self.messages[i])
     }
 
+    /// Change entry `message`, if it's held, and store it with the next flush. `false`: it isn't.
+    pub(crate) fn edit(&mut self, message: MessageId, change: impl FnOnce(&mut MessageBody)) -> bool {
+        let Some(i) = self.messages.iter().position(|m| m.id == message) else { return false };
+        change(&mut self.messages[i].body);
+        self.touch(i);
+        true
+    }
+
     /// Change the latest entry whose body matches `which`, and store it with the next flush.
     pub(crate) fn edit_last(&mut self, which: impl Fn(&MessageBody) -> bool, change: impl FnOnce(&mut MessageBody)) {
         if let Some(i) = self.messages.iter().rposition(|m| which(&m.body)) {

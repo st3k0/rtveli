@@ -1546,3 +1546,50 @@ fn a_reply_goes_to_the_agent_it_answers_with_the_quote() {
         .unwrap_err();
     assert_eq!(error.to_string(), "The message you're answering isn't in this channel any more.");
 }
+
+/// You change what you wrote: it shows edited; work it asked for that's still waiting takes the
+/// new words; an agent that already had it hears of the change at its next turn. What others
+/// wrote isn't yours to change.
+#[test]
+fn an_edit_changes_the_message_and_the_agents_hear_of_it() {
+    use rtveli_core::model::{Author, Role};
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let channel = dm(&core, ada);
+    send(&mut core, channel, "fix the sign-in test");
+    settle(&mut core);
+    let first = core.messages(channel).iter().find(|m| m.author.is_person()).unwrap().id;
+    let edit = |core: &mut Core, message, text: &str| {
+        core.execute(Command::EditMessage { channel, message, text: text.into() })
+    };
+
+    edit(&mut core, first, "fix the sign-out test").unwrap();
+    let changed = core.messages(channel).iter().find(|m| m.id == first).unwrap().body.clone();
+    let MessageBody::User { text, edited, .. } = changed else { panic!("not a message") };
+    assert_eq!((text.as_str(), edited.is_some()), ("fix the sign-out test", true));
+    send(&mut core, channel, "and the docs");
+    settle(&mut core);
+    let heard = replies(&core, channel, ada).pop().unwrap();
+    assert!(
+        heard.contains("You changed an earlier message. It now says: \u{201c}fix the sign-out test\u{201d}"),
+        "{heard}"
+    );
+    send(&mut core, channel, "thanks");
+    settle(&mut core);
+    assert!(!replies(&core, channel, ada).pop().unwrap().contains("changed an earlier message"), "told once");
+
+    // Still waiting behind another turn: it goes with the new words.
+    send(&mut core, channel, "[slow] one");
+    send(&mut core, channel, "two");
+    let waiting = core.messages(channel).iter().rfind(|m| m.author.is_person()).unwrap().id;
+    edit(&mut core, waiting, "two, changed").unwrap();
+    settle(&mut core);
+    assert!(replies(&core, channel, ada).pop().unwrap().contains("two, changed"));
+
+    let (nino, _) = core.invite("Nino", Role::Member).unwrap();
+    let theirs = core
+        .execute_as(Author::Person(nino.as_ref()), Command::EditMessage { channel, message: first, text: "x".into() });
+    assert_eq!(theirs.unwrap_err().to_string(), "You can only change what you wrote.");
+    assert_eq!(edit(&mut core, first, "  ").unwrap_err().to_string(), "Type a message first.");
+}

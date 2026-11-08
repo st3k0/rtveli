@@ -156,6 +156,13 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reply_to: Option<MessageId>,
     },
+    /// Change the words of a message you wrote. Work it asked for that hasn't started takes them;
+    /// agents that already had it are told at their next turn.
+    EditMessage {
+        channel: ChannelId,
+        message: MessageId,
+        text: String,
+    },
     /// Answer an agent's pending permission question: `Some(option id)`, or `None` to dismiss.
     AnswerPermission {
         channel: ChannelId,
@@ -277,6 +284,10 @@ pub enum CoreError {
     BadBudget,
     #[error("The message you're answering isn't in this channel any more.")]
     ReplyGone,
+    #[error("That message isn't in this channel any more.")]
+    NoSuchMessage,
+    #[error("You can only change what you wrote.")]
+    NotYours,
     #[error("That question is gone, or someone answered it already.")]
     NoSuchQuestion,
     #[error("Type an answer first.")]

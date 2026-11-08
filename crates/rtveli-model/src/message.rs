@@ -132,6 +132,9 @@ pub enum MessageBody {
         /// The message it answers, as it was when answered.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reply_to: Option<Reply>,
+        /// When its writer last changed it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        edited: Option<Timestamp>,
     },
     /// An agent's visible reply.
     Agent { text: String },
@@ -172,7 +175,7 @@ pub enum MessageBody {
 impl MessageBody {
     /// What a person wrote, with nothing attached.
     pub fn user(text: impl Into<String>) -> MessageBody {
-        MessageBody::User { text: text.into(), attachments: Vec::new(), reply_to: None }
+        MessageBody::User { text: text.into(), attachments: Vec::new(), reply_to: None, edited: None }
     }
 
     /// The files attached to it.

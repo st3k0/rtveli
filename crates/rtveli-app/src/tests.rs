@@ -597,6 +597,41 @@ fn a_reply_shows_what_it_answers_and_goes_back_to_it() {
     assert_eq!(rt.state.highlight, Some(original), "the original is marked");
 }
 
+/// Edit your message in place: Escape lets go, Save changes it and marks it edited.
+#[test]
+fn your_message_is_edited_in_place() {
+    let mut rt = preview(scenes::chat);
+    let channel = rt.state.selected.unwrap_or_else(|| panic!("no chat"));
+    let mine = rt.state.core.messages(channel).iter().find(|m| m.author.is_person()).map(|m| m.id).unwrap();
+    let hover = |rt: &mut Runtime<App>| {
+        let (x, y) = rt.find(&format!("said-{}", mine.0)).unwrap_or_else(|| panic!("no message"));
+        rt.pointer_move(x, y);
+        rt.frame(1.0 / 60.0);
+        rt.frame(1.0 / 60.0);
+    };
+    hover(&mut rt);
+    press(&mut rt, &format!("edit-{}", mine.0));
+    assert_on_screen(&rt, &["edit-box", "edit-text", "edit-save", "edit-cancel"]);
+    assert_eq!(
+        rt.state.editing.as_ref().map(|(_, f)| f.text.clone()).as_deref(),
+        Some("The sign-in test fails. Can you fix it?")
+    );
+    key(&mut rt, rune::Key::Escape, false);
+    assert!(rt.state.editing.is_none() && rt.find("edit-box").is_none(), "Escape lets go");
+
+    hover(&mut rt);
+    press(&mut rt, &format!("edit-{}", mine.0));
+    set(&mut rt, |app| app.editing.as_mut().unwrap().1 = TextEdit::new("The sign-out test fails. Can you fix it?"));
+    press(&mut rt, "edit-save");
+    assert!(rt.state.editing.is_none(), "{:?}", rt.state.error);
+    let body = rt.state.core.messages(channel).iter().find(|m| m.id == mine).unwrap().body.clone();
+    assert_eq!(body.text(), Some("The sign-out test fails. Can you fix it?"));
+    let time = format!("time-{}", mine.0);
+    assert_on_screen(&rt, &[time.as_str()]);
+    let shown = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(time.as_str())).and_then(|e| e.text);
+    assert!(shown.as_deref().is_some_and(|t| t.starts_with("edited · ")), "{shown:?}");
+}
+
 #[test]
 fn a_right_click_opens_the_same_actions() {
     let mut rt = preview(scenes::chat);

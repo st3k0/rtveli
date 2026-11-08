@@ -247,9 +247,9 @@ pub fn menu_overlays(app: &App, k: &Kit) -> Vec<El> {
     }
     if let Some(mine) = said.edit.clone() {
         m = m.item(
-            rune_kit::MenuItem::new("Edit and send again")
+            rune_kit::MenuItem::new("Edit")
                 .icon(&super::icons::PENCIL)
-                .on_select(move |s: &mut App| s.edit_again(&mine)),
+                .on_select(move |s: &mut App| s.begin_edit(anchor, &mine)),
         );
     }
     let mut layer = Vec::new();

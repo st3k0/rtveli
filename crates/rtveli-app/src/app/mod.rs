@@ -186,6 +186,8 @@ pub struct App {
     pub composer: TextEdit,
     /// The message the one being written answers.
     pub replying: Option<rtveli_core::model::Reply>,
+    /// Your message being changed in place, and its words so far.
+    pub editing: Option<(MessageId, TextEdit)>,
     /// The `@` list while writing.
     pub suggest: Suggest,
     /// Files attached to the message being written.
@@ -304,6 +306,7 @@ impl App {
             import: Import::default(),
             composer: focused(""),
             replying: None,
+            editing: None,
             attaching: Vec::new(),
             suggest: Suggest::default(),
             search: TextEdit::default(),
@@ -446,6 +449,7 @@ impl App {
             self.composer = focused("");
             self.attaching.clear();
             self.replying = None;
+            self.editing = None;
             self.hint = None;
         }
         self.select(Some(id));

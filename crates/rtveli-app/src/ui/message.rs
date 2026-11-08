@@ -8,7 +8,7 @@ use rtveli_core::model::{
     AgentId, Attachment, Author, Channel, Message, MessageBody, MessageId, PersonId, RunId, Timestamp, ToolCall,
     ToolStatus,
 };
-use rune::{El, ScrollSpec, col, el, row, spacer, text};
+use rune::{El, ScrollSpec, col, el, row, spacer, text, text_input};
 use rune_kit::glyphs::SPARKLE;
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit, Markdown};
 
@@ -151,7 +151,6 @@ pub fn view(app: &App, channel: &Channel, block: &Block<'_>, said: Option<Said>,
 /// What each block offers: copy and quote its words; ask again on an agent's latest turn
 /// while it rests; edit your latest message.
 pub fn said(app: &App, channel: &Channel, blocks: &[Block<'_>]) -> Vec<Option<Said>> {
-    let last_mine = blocks.iter().rposition(|b| matches!(b, Block::Mine(_)));
     let last_turn = blocks.iter().rposition(|b| matches!(b, Block::Turn { author: Author::Agent(_), .. }));
     let words = |m: &Message| match &m.body {
         MessageBody::Agent { text } | MessageBody::User { text, .. } => Some(text.clone()),
@@ -163,7 +162,7 @@ pub fn said(app: &App, channel: &Channel, blocks: &[Block<'_>]) -> Vec<Option<Sa
         .map(|(i, block)| match block {
             Block::Mine(message) => {
                 let text = words(message).filter(|t| !t.trim().is_empty())?;
-                let edit = (Some(i) == last_mine).then(|| text.clone());
+                let edit = Some(text.clone());
                 Some(Said { anchor: message.id, text, retry: None, edit, reply: Some(message.id) })
             }
             Block::Turn { author, items, .. } => {
@@ -269,8 +268,8 @@ fn actions(app: &App, said: &Said, k: &Kit) -> El {
     }
     if let Some(mine) = said.edit.clone() {
         bar = bar.child(
-            button(&icons::PENCIL, "Edit and send again")
-                .on_press(move |s: &mut App| s.edit_again(&mine))
+            button(&icons::PENCIL, "Edit")
+                .on_press(move |s: &mut App| s.begin_edit(anchor, &mine))
                 .build(k)
                 .key(format!("edit-{}", anchor.0)),
         );
@@ -382,8 +381,12 @@ fn mine(app: &App, message: &Message, k: &Kit) -> El {
     if let MessageBody::User { reply_to: Some(reply), .. } = &message.body {
         out = out.child(reply_quote(message.id, reply, k));
     }
+    let editing = app.editing.as_ref().filter(|(id, _)| *id == message.id);
+    if let Some((_, field)) = editing {
+        out = out.child(edit_field(field, k));
+    }
     // Files alone, with nothing said, need no bubble.
-    if !said.is_empty() {
+    if !said.is_empty() && editing.is_none() {
         out = out.child(
             col()
                 .max_w(BUBBLE_WIDTH)
@@ -397,13 +400,72 @@ fn mine(app: &App, message: &Message, k: &Kit) -> El {
     if let Some(files) = attachments(app, message, k) {
         out = out.child(row().max_w(BUBBLE_WIDTH).justify_end().child(files));
     }
-    out.child(
-        text(time::clock(message.at))
-            .font(k.ty.text_xsmall)
-            .color(k.c.text_faint)
-            .pr(6.0)
-            .help(app.core.local_time(message.at)),
-    )
+    let clock = match edited_at(message) {
+        Some(at) => {
+            text(format!("edited · {}", time::clock(message.at))).help(format!("Changed {}", app.core.local_time(at)))
+        }
+        None => text(time::clock(message.at)).help(app.core.local_time(message.at)),
+    };
+    out.child(clock.key(format!("time-{}", message.id.0)).font(k.ty.text_xsmall).color(k.c.text_faint).pr(6.0))
+}
+
+/// When its writer last changed it, if they did.
+fn edited_at(message: &Message) -> Option<Timestamp> {
+    match &message.body {
+        MessageBody::User { edited, .. } => *edited,
+        _ => None,
+    }
+}
+
+/// Your message's words being changed: a field in the bubble's place, with Save and Cancel.
+/// Return saves, Shift+Return starts a new line, Escape lets go.
+fn edit_field(field: &rune::TextEdit, k: &Kit) -> El {
+    let input = text_input(field, k.ty.body)
+        .key("edit-text")
+        .w_full()
+        .color(k.c.text_base)
+        // Only drawn while a message is being changed; the fallback is never reached.
+        .on_edit(|s: &mut App| &mut s.editing.get_or_insert_with(|| (MessageId(0), rune::TextEdit::default())).1)
+        .on_input_key(|s: &mut App, key, _| s.edit_key(key))
+        .on_submit(|s: &mut App, _| s.save_edit());
+    col()
+        .key("edit-box")
+        .w_full()
+        .max_w(BUBBLE_WIDTH)
+        .gap(8.0)
+        .px(14.0)
+        .py(10.0)
+        .radius(16.0)
+        .fill(super::tone(k, 0.06))
+        .border(1.0, k.c.info.fg)
+        .child(input)
+        .child(
+            row()
+                .w_full()
+                .gap(6.0)
+                .justify_end()
+                .child(
+                    Button::new("Cancel")
+                        .variant(ButtonVariant::GhostMuted)
+                        .on_press(App::cancel_edit)
+                        .build(k)
+                        .key("edit-cancel"),
+                )
+                .child(
+                    Button::new("Save")
+                        .variant(ButtonVariant::Submit)
+                        .on_press(App::save_edit)
+                        .build(k)
+                        .key("edit-save"),
+                ),
+        )
+        .child(
+            text("Agents that already had it hear of the change at their next turn.")
+                .font(k.ty.text_xsmall)
+                .color(k.c.text_faint)
+                .wrap()
+                .w_full(),
+        )
 }
 
 /// An agent's (or someone else's) entries under their avatar and name.
@@ -471,6 +533,15 @@ fn entry_body(app: &App, channel: &Channel, message: &Message, k: &Kit) -> El {
             if !said.is_empty() {
                 out =
                     out.child(text(said.clone()).font(k.ty.body).color(k.c.text_base).wrap().w_full().selectable(true));
+            }
+            if let Some(at) = edited_at(message) {
+                out = out.child(
+                    text("edited")
+                        .key(format!("edited-{}", message.id.0))
+                        .font(k.ty.text_xsmall)
+                        .color(k.c.text_faint)
+                        .help(format!("Changed {}", app.core.local_time(at))),
+                );
             }
             match attachments(app, message, k) {
                 Some(files) => out.child(files),
