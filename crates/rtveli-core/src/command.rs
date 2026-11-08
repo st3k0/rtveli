@@ -48,6 +48,13 @@ pub enum Command {
     MergeBranch {
         agent: AgentId,
     },
+    /// Review an isolated agent's branch as it is now: approve it, or ask for changes (the agent
+    /// hears the note). For anyone signed in; an agent does it with `review_branch`.
+    ReviewBranch {
+        agent: AgentId,
+        approve: bool,
+        note: String,
+    },
     /// Throw an isolated agent's changes away: its branch goes back to where it forked.
     DiscardBranch {
         agent: AgentId,
@@ -278,6 +285,10 @@ pub enum CoreError {
     BadRule,
     #[error("{name} doesn't work on a branch of its own.")]
     NoBranch { name: String },
+    #[error("{name}'s branch merges only once a review approves it as it is now. Review it here, or ask an agent to.")]
+    NeedsReview { name: String },
+    #[error("Say what to change.")]
+    ChangesWithoutNote,
     /// A remote workspace's server refused the command, or couldn't be reached; the message is
     /// its own.
     #[error("{0}")]

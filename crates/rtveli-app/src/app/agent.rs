@@ -31,6 +31,8 @@ pub struct AgentEditor {
     folder_base: PathBuf,
     /// Work on a branch of its own, when the folder is in a git repository.
     pub isolated: bool,
+    /// Its branch merges only once reviewed.
+    pub needs_review: bool,
     /// Its own MCP servers, and the one being added: a name, and a command or an address.
     pub mcp: Vec<McpServerSpec>,
     pub mcp_name: TextEdit,
@@ -91,6 +93,7 @@ impl AgentEditor {
             folder_edited: true,
             folder_base,
             isolated: spec.isolated,
+            needs_review: spec.needs_review,
             mcp: spec.mcp_servers.clone(),
             // Servers to look after show the folder's part of the form.
             more: !spec.mcp_servers.is_empty(),
@@ -120,6 +123,7 @@ impl AgentEditor {
             look: Some(self.look),
             isolated: self.isolated,
             mcp_servers: self.mcp.clone(),
+            needs_review: self.needs_review && self.isolated,
         }
     }
 
@@ -222,6 +226,10 @@ impl App {
 
     pub fn toggle_isolated(&mut self) {
         self.agent_editor.isolated = !self.agent_editor.isolated;
+    }
+
+    pub fn toggle_needs_review(&mut self) {
+        self.agent_editor.needs_review = !self.agent_editor.needs_review;
     }
 
     pub fn toggle_more(&mut self) {

@@ -316,3 +316,65 @@ fn agents_read_branches_through_their_tools() {
     assert!(reply.contains("--- app.txt") && reply.contains("+changed by Ada"), "{reply}");
     assert!(reply.contains("Linus doesn't work on a branch of its own"), "{reply}");
 }
+
+/// A branch that needs a review merges only once one approves it as it is: an agent asks for
+/// changes (its tasks go back, the agent hears what to change), a person approves (tasks done,
+/// the merge goes through), and new work needs a new review.
+#[test]
+fn a_branch_that_needs_review_merges_only_once_approved() {
+    use rtveli_core::model::{TaskSpec, TaskStatus};
+    let dir = tempfile::tempdir().unwrap();
+    let root = repo(dir.path());
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    core.enable_team_tools(rtveli_mcp(), vec![]).unwrap();
+    let ada = agent(&mut core, "Ada", &root, true);
+    let spec = AgentSpec { needs_review: true, ..core.agent(ada).unwrap().spec.clone() };
+    core.execute(Command::UpdateAgent { agent: ada, spec }).unwrap();
+    let plain = tempfile::tempdir().unwrap();
+    let linus = agent(&mut core, "Linus", plain.path(), false);
+    say(&mut core, ada, "write app.txt changed by Ada");
+    settle(&mut core);
+    let task = TaskSpec { title: "Fix app.txt".into(), assignee: Some(ada), ..TaskSpec::default() };
+    let Outcome::TaskCreated(task) = core.execute(Command::CreateTask { spec: task }).unwrap() else { panic!() };
+    let status = |core: &Core| core.tasks().iter().find(|t| t.id == task).unwrap().status;
+    core.execute(Command::MoveTask { task, status: TaskStatus::Review }).unwrap();
+
+    let refused = core.execute(Command::MergeBranch { agent: ada }).unwrap_err();
+    assert!(refused.to_string().contains("merges only once a review approves it"), "{refused}");
+    assert!(
+        core.execute(Command::ReviewBranch { agent: ada, approve: false, note: " ".into() }).is_err(),
+        "changes need a note"
+    );
+
+    // Another agent asks for changes; Ada hears them, and her task goes back.
+    say(
+        &mut core,
+        linus,
+        r#"mcp review_branch {"agent": "Ada", "approve": false, "note": "Keep the trailing newline."}"#,
+    );
+    settle(&mut core);
+    assert_eq!(status(&core), TaskStatus::Doing);
+    let review = core.review_of(ada).cloned().unwrap();
+    assert_eq!((review.approved, review.by.as_str()), (false, "Linus"));
+    let ada_dm = core.direct_channel(ada).unwrap();
+    let heard: Vec<String> = core
+        .messages(ada_dm)
+        .iter()
+        .filter_map(|m| if let MessageBody::Agent { text } = &m.body { Some(text.clone()) } else { None })
+        .collect();
+    assert!(heard.iter().any(|t| t.contains("Linus reviewed your branch and asked for changes")), "{heard:?}");
+
+    // A person approves: the task is done and the merge goes through.
+    core.execute(Command::MoveTask { task, status: TaskStatus::Review }).unwrap();
+    core.execute(Command::ReviewBranch { agent: ada, approve: true, note: String::new() }).unwrap();
+    assert_eq!(status(&core), TaskStatus::Done);
+    assert!(core.review_of(ada).is_some_and(|r| r.approved));
+    core.execute(Command::MergeBranch { agent: ada }).unwrap();
+    assert_eq!(std::fs::read_to_string(root.join("app.txt")).unwrap(), "changed by Ada\n");
+
+    // New work: the approval no longer holds.
+    say(&mut core, ada, "write app.txt changed again");
+    settle(&mut core);
+    assert!(core.review_of(ada).is_none());
+    assert!(core.execute(Command::MergeBranch { agent: ada }).is_err());
+}

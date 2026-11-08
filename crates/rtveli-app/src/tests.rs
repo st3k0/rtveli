@@ -1864,3 +1864,39 @@ fn a_channel_lead_is_chosen_and_its_plan_shows_under_the_message() {
     press(&mut rt, &format!("plan-task-{}", review.0));
     assert_eq!(rt.state.task_form.editing, Some(review), "it opens");
 }
+
+/// A branch that needs a review, from the window: the agent page sets it, Changes shows where
+/// the review stands, Merge waits for an approval, asking for changes needs a note.
+#[test]
+fn a_branch_is_reviewed_and_merged_from_the_changes_pane() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = git_repo(dir.path());
+    let mut app = App::new(Core::in_memory(Arc::new(|| {})).unwrap());
+    let ada = isolated(&mut app, "Ada", &repo);
+    app.edit_agent(ada);
+    let mut rt = runtime(app);
+    press(&mut rt, "agent-more");
+    press(&mut rt, "agent-needs-review");
+    press(&mut rt, "agent-save");
+    assert!(rt.state.core.agent(ada).unwrap().spec.needs_review);
+
+    set(&mut rt, |app| {
+        let channel = app.core.direct_channel(ada).unwrap();
+        app.core.execute(Command::send(channel, "write app.txt changed")).unwrap();
+    });
+    pump(&mut rt, Duration::from_secs(20), |app| !app.core.any_busy());
+    set(&mut rt, |app| app.open_changes(ada));
+    assert_on_screen(&rt, &["review", "review-status", "review-approve", "review-changes"]);
+    press(&mut rt, "changes-merge");
+    assert_eq!(std::fs::read_to_string(repo.join("app.txt")).unwrap(), "one\n", "Merge waits for a review");
+
+    press(&mut rt, "review-changes");
+    assert!(rt.state.changes.as_ref().and_then(|c| c.error.as_deref()).is_some_and(|e| e.contains("what to change")));
+    set(&mut rt, |app| app.review_note = TextEdit::new("Looks right."));
+    press(&mut rt, "review-approve");
+    assert!(
+        rt.state.core.branch_of(ada).and_then(|b| b.review).is_some_and(|r| r.approved && r.note == "Looks right.")
+    );
+    press(&mut rt, "changes-merge");
+    assert_eq!(std::fs::read_to_string(repo.join("app.txt")).unwrap(), "changed\n", "approved, it merges");
+}

@@ -131,6 +131,7 @@ fn members_may(command: &Command) -> bool {
             | Command::Cancel { .. }
             | Command::RestartAgent { .. }
             | Command::AnswerQuestion { .. }
+            | Command::ReviewBranch { .. }
             | Command::RunWorkflow { .. }
             | Command::MarkRead { .. }
             | Command::CreateTask { .. }

@@ -18,7 +18,8 @@ mod time;
 mod workflow;
 
 pub use agent::{
-    Agent, AgentId, AgentSpec, Branch, McpServerSpec, ModelOption, Provider, ProviderKind, SpecError, UsageWindow,
+    Agent, AgentId, AgentSpec, Branch, McpServerSpec, ModelOption, Provider, ProviderKind, Review, SpecError,
+    UsageWindow,
 };
 pub use channel::{Channel, ChannelError, ChannelId, ChannelKind, ChannelSpec};
 pub use look::{Effort, Look, Shape, Swatch};

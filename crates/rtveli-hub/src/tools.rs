@@ -16,6 +16,7 @@ pub const SEARCH_MESSAGES: &str = "search_messages";
 pub const LIST_MEMORIES: &str = "list_memories";
 pub const FORGET: &str = "forget";
 pub const READ_BRANCH: &str = "read_branch";
+pub const REVIEW_BRANCH: &str = "review_branch";
 
 /// The tools, as an MCP `tools/list` result's `tools`.
 pub fn definitions() -> Value {
@@ -169,6 +170,21 @@ pub fn definitions() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": { "agent": { "type": "string", "description": "Whose branch; yours if left out." } }
+            }
+        },
+        {
+            "name": REVIEW_BRANCH,
+            "description": "Give your verdict on another agent's branch, as it is now, after reading it with \
+                read_branch: approve it, or ask for changes and say which. Approving lets it be merged where a \
+                review is needed; asking for changes sends its tasks back and gives the agent your note.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "agent": { "type": "string", "description": "Whose branch." },
+                    "approve": { "type": "boolean", "description": "true to approve; false to ask for changes." },
+                    "note": { "type": "string", "description": "What you found; with changes, what to change." }
+                },
+                "required": ["agent", "approve"]
             }
         }
     ])

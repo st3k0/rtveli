@@ -314,6 +314,23 @@ pub struct AgentSpec {
     /// MCP servers of its own, next to Rtveli's team tools: for agents whose provider takes them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mcp_servers: Vec<McpServerSpec>,
+    /// Its branch merges only once a review approved it as it is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub needs_review: bool,
+}
+
+/// A verdict on an isolated agent's branch, as it was at one commit: someone (a person, or
+/// another agent) approved it or asked for changes. It holds while the branch stays there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Review {
+    pub approved: bool,
+    /// What the reviewer said; for changes asked, what to change.
+    pub note: String,
+    /// Who reviewed, as named then.
+    pub by: String,
+    /// The branch's commit it was given on.
+    pub commit: String,
+    pub at: crate::Timestamp,
 }
 
 /// An MCP server an agent connects to: a command it starts (`npx -y @modelcontextprotocol/server-github`)

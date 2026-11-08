@@ -128,6 +128,11 @@ impl Core {
                 let id = args.get("id").and_then(Value::as_i64).ok_or("Give `id`, the note's number.")?;
                 self.forget_by_agent(key, rtveli_model::MemoryId(id))
             }
+            tools::REVIEW_BRANCH => {
+                let approve = args.get("approve").and_then(Value::as_bool).ok_or("Give `approve`: true or false.")?;
+                let note = args.get("note").and_then(Value::as_str).unwrap_or_default();
+                self.review_by_agent(key, text("agent")?, approve, note)
+            }
             tools::READ_BRANCH => {
                 let whose = args.get("agent").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
                 self.read_branch(key, whose)
@@ -350,6 +355,27 @@ impl Core {
             }
         }
         Ok(out)
+    }
+
+    /// An agent's verdict on another's branch; the channel it's in hears it.
+    fn review_by_agent(&mut self, key: SessionKey, whose: &str, approve: bool, note: &str) -> Result<String, String> {
+        let wanted = whose.trim_start_matches('@').to_lowercase();
+        let agent = self
+            .agents
+            .iter()
+            .find(|a| a.name().to_lowercase() == wanted)
+            .map(|a| a.id)
+            .ok_or(format!("No agent is named {whose}."))?;
+        if agent == key.agent {
+            return Err("You can't review your own branch: ask another agent, or a person.".into());
+        }
+        let by = self.agent_name(key.agent);
+        self.review_branch(agent, approve, note, &by, Some(key.channel)).map_err(|e| e.to_string())?;
+        Ok(if approve {
+            format!("Approved {whose}'s branch as it is now.")
+        } else {
+            format!("Asked {whose} for changes; it's on them now.")
+        })
     }
 
     fn post_message(&mut self, key: SessionKey, text: &str) -> Result<String, String> {

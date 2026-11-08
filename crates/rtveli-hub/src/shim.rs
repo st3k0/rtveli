@@ -121,7 +121,8 @@ mod tests {
                 tools::SEARCH_MESSAGES,
                 tools::LIST_MEMORIES,
                 tools::FORGET,
-                tools::READ_BRANCH
+                tools::READ_BRANCH,
+                tools::REVIEW_BRANCH
             ]
         );
         assert_eq!(replies[2]["error"]["code"], -32601);

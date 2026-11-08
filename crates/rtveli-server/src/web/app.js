@@ -595,6 +595,8 @@ function renderChanges(data) {
   const agent = agentOf(view.agent);
   if (!agent) return;
   const base = agent.branch?.base || "main";
+  const review = agent.branch?.review;
+  const waitingReview = Boolean(agent.branch?.needs_review && !review?.approved);
   const confirmations = {
     discard_branch: [`Throw away all of ${agent.name}'s changes? This can't be undone.`, "Discard", "danger"],
     open_pull_request: [`Push ${agent.name}'s branch to your remote and open a pull request on GitHub?`, "Push and open", "primary"],
@@ -604,7 +606,7 @@ function renderChanges(data) {
       el("button", { class: "ghost", onclick: () => { view.confirm = null; render(); } }, "Cancel"),
       el("button", { class: confirmations[view.confirm][2], onclick: () => branchAction(view.confirm, true) }, confirmations[view.confirm][1]))
     : el("div", { class: "changes-actions" },
-      el("button", { class: "primary", onclick: () => branchAction("merge_branch") }, `Merge into ${base}`),
+      el("button", { class: "primary", id: "changes-merge", disabled: waitingReview, title: waitingReview ? "Needs an approved review first" : null, onclick: () => branchAction("merge_branch") }, `Merge into ${base}`),
       el("button", { onclick: () => branchAction("open_pull_request", true) }, "Open a pull request"),
       el("span", { class: "grow" }),
       el("button", { class: "ghost", onclick: () => branchAction("discard_branch", true) }, "Discard"));
@@ -617,10 +619,44 @@ function renderChanges(data) {
       agent.branch ? branchPill(agent.branch) : null,
       el("button", { class: "ghost", onclick: () => openChannel(agent.direct_channel) }, "Back")),
     actions,
+    view.files?.length ? reviewBox(agent, review, waitingReview) : null,
     view.error ? el("div", { class: "changes-error" }, el("span", { class: "grow" }, view.error),
       view.conflict && isOwner() ? el("button", { onclick: askToRebase }, `Ask ${agent.name} to rebase`) : null) : null,
     el("div", { class: "changes-files" }, files),
   ].filter(Boolean));
+}
+
+// Where a branch's review stands, and the verdict to give. Asking for changes takes a note, in a
+// dialog so a re-render doesn't lose it.
+function reviewBox(agent, review, waiting) {
+  const status = review?.approved ? [`${review.by} approved it as it is${review.note ? `: ${review.note}` : ""}`, "yes"]
+    : review ? [`${review.by} asked for changes: ${review.note}`, "warn"]
+    : waiting ? [`Not reviewed as it is. ${agent.name}'s branch merges only once a review approves it.`, "warn"]
+    : ["Not reviewed as it is.", ""];
+  const verdict = (approve, note) => api("/api/command", { method: "POST", body: JSON.stringify({ command: "review_branch", agent: agent.id, approve, note }) });
+  const changes = () => {
+    const note = el("textarea", { id: "review-note", rows: 3, placeholder: "What to change" });
+    dialog(`Ask ${agent.name} for changes`, [...field("What to change", note, `${agent.name} hears it and works on it; its tasks in review go back to Doing.`)], "Ask", async () => {
+      if (!note.value.trim()) throw new Error("Say what to change.");
+      await verdict(false, note.value);
+      openChanges(agent.id);
+      return true;
+    });
+    note.focus();
+  };
+  const approve = async () => {
+    try {
+      await verdict(true, "");
+      openChanges(agent.id);
+    } catch (e) {
+      state.changes.error = e.message;
+      render();
+    }
+  };
+  return el("div", { class: "review-box", id: "review" },
+    el("div", { class: "grow" }, el("strong", {}, "Review "), el("span", { class: `review-status ${status[1]}`, id: "review-status" }, status[0])),
+    el("button", { class: "primary", id: "review-approve", onclick: approve }, "Approve"),
+    el("button", { id: "review-changes", onclick: changes }, "Ask for changes"));
 }
 
 // Settings: the workspace and who you are, its people (owners invite), the providers, and Rtveli.
