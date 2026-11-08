@@ -54,6 +54,9 @@ fn init() -> App {
     let mut app = open();
     app.notifier = if app.prefs.notifications { Notifier::System } else { Notifier::Off };
     app.opener = Opener::System;
+    if app.first_run() {
+        app.check_programs();
+    }
     app
 }
 
@@ -129,11 +132,30 @@ fn poll(app: &mut App, _time: f64, _tx: &mut Tx) -> bool {
 }
 
 /// Keys no control took: Cmd+K opens the palette (and closes it), ⇧⌘B folds the list away and
-/// ⌥⌘I the details.
+/// ⌥⌘I the details; the rest are on the shortcut sheet (⌘/, `app::SHORTCUTS`).
 pub(crate) fn on_key(app: &mut App, key: &KeyEvent, _tx: &mut Tx) -> bool {
-    if key.is_command('k') && !key.mods.shift && !key.mods.alt {
+    let plain = !key.mods.shift && !key.mods.alt;
+    if key.is_command('k') && plain {
         app.toggle_palette();
         return true;
+    }
+    if key.is_command('/') || key.is_command('?') {
+        app.toggle_shortcuts();
+        return true;
+    }
+    if key.is_command('f') && plain {
+        app.search();
+        return true;
+    }
+    if key.is_command('n') && plain && app.core.place().can_manage() {
+        app.new_agent();
+        return true;
+    }
+    if plain && let rune::Key::Command(digit @ '1'..='9') = key.key {
+        return app.open_nth_chat(digit as usize - '0' as usize);
+    }
+    if key.key == rune::Key::Escape && !key.mods.cmd && plain {
+        return app.escape();
     }
     if rune_kit::shell::is_sidebar_toggle(key) {
         app.toggle_left();

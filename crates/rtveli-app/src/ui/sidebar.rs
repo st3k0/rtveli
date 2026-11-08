@@ -3,7 +3,7 @@
 //! edge.
 
 use rtveli_core::Place;
-use rtveli_core::model::{Agent, Channel, ChannelId, ChannelKind, RunStatus, Timestamp, Workflow};
+use rtveli_core::model::{Agent, Channel, ChannelId, RunStatus, Timestamp, Workflow};
 use rune::{Color, El, col, el, icon, oklch, row, spacer, text};
 use rune_kit::glyphs::SEARCH;
 use rune_kit::{Button, ButtonVariant, Kit, TextInput};
@@ -84,20 +84,16 @@ enum Chat<'a> {
     Agent(&'a Agent),
 }
 
-/// Group channels and agents' direct messages, the most recently active first; those with nothing
-/// yet last, channels before agents.
+/// The chats in the list's order (see [`App::chat_order`]).
 fn chats(app: &App) -> Vec<Chat<'_>> {
-    let mut chats: Vec<(Option<Timestamp>, u8, Chat<'_>)> = Vec::new();
-    for channel in app.core.channels().iter().filter(|c| c.kind == ChannelKind::Group) {
-        chats.push((app.core.preview(channel.id).map(|p| p.at), 0, Chat::Channel(channel)));
-    }
-    for agent in app.core.agents() {
-        let last = app.core.direct_channel(agent.id).and_then(|c| app.core.preview(c)).map(|p| p.at);
-        chats.push((last, 1, Chat::Agent(agent)));
-    }
-    // Newest first; `None` (nothing yet) sorts last, then by kind; the sort is stable for the rest.
-    chats.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-    chats.into_iter().map(|(_, _, chat)| chat).collect()
+    use crate::app::ChatRef;
+    app.chat_order()
+        .into_iter()
+        .filter_map(|chat| match chat {
+            ChatRef::Channel(id) => app.core.channel(id).map(Chat::Channel),
+            ChatRef::Agent(id) => app.core.agent(id).map(Chat::Agent),
+        })
+        .collect()
 }
 
 /// A small icon button in the list's header.
