@@ -23,7 +23,7 @@ use rtveli_remote::Link;
 use rune::{AppSpec, KeyEvent, Tx};
 use tracing_subscriber::EnvFilter;
 
-use crate::app::{App, MCP_FLAG, Notifier, Places};
+use crate::app::{App, MCP_FLAG, Notifier, Opener, Places};
 
 /// Rune's flags for headless runs (snapshots, layout dumps). Those must not touch real data.
 const HEADLESS_FLAGS: &[&str] =
@@ -52,6 +52,7 @@ fn init() -> App {
     }
     let mut app = open();
     app.notifier = if app.prefs.notifications { Notifier::System } else { Notifier::Off };
+    app.opener = Opener::System;
     app
 }
 

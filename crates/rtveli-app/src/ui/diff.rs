@@ -25,7 +25,14 @@ pub struct DiffLines {
 }
 
 impl DiffLines {
+    /// The first [`MAX_LINES`] lines.
+    #[cfg(test)]
     pub fn of(edit: &FileEdit) -> DiffLines {
+        DiffLines::up_to(edit, MAX_LINES)
+    }
+
+    /// The first `limit` lines, and how many more there are.
+    pub fn up_to(edit: &FileEdit, limit: usize) -> DiffLines {
         let hunks: Vec<Vec<(LineKind, String)>> = match &edit.diff {
             Some(patch) => patch_hunks(patch),
             None => FileDiff::from_texts(edit.path.clone(), edit.old_text.as_deref().unwrap_or(""), &edit.new_text)
@@ -37,7 +44,7 @@ impl DiffLines {
         let mut out = DiffLines::default();
         let mut shown = 0;
         for (h, hunk) in hunks.into_iter().enumerate() {
-            if h > 0 && shown < MAX_LINES {
+            if h > 0 && shown < limit {
                 out.lines.push((LineKind::Context, "⋯".into()));
             }
             for (kind, text) in hunk {
@@ -46,7 +53,7 @@ impl DiffLines {
                     LineKind::Removed => out.removed += 1,
                     LineKind::Context => {}
                 }
-                if shown < MAX_LINES {
+                if shown < limit {
                     out.lines.push((kind, text));
                     shown += 1;
                 } else {
@@ -87,29 +94,63 @@ fn patch_hunks(patch: &str) -> Vec<Vec<(LineKind, String)>> {
 }
 
 /// The diff for edit `index` of `message`, from the app's cache.
-fn lines(app: &App, message: MessageId, index: usize, edit: &FileEdit) -> Rc<DiffLines> {
+fn lines(app: &App, message: MessageId, index: usize, edit: &FileEdit, full: bool) -> Rc<DiffLines> {
     let key = DiffKey {
         message,
         edit: index,
+        full,
         old_len: edit.old_text.as_ref().map_or(0, String::len),
         new_len: edit.new_text.len() + edit.diff.as_ref().map_or(0, String::len),
     };
-    app.diffs.borrow_mut().entry(key).or_insert_with(|| Rc::new(DiffLines::of(edit))).clone()
+    let limit = if full { usize::MAX } else { MAX_LINES };
+    app.diffs.borrow_mut().entry(key).or_insert_with(|| Rc::new(DiffLines::up_to(edit, limit))).clone()
 }
 
 pub fn view(app: &App, message: MessageId, index: usize, edit: &FileEdit, folder: Option<&Path>, k: &Kit) -> El {
-    let diff = lines(app, message, index, edit);
+    let full = app.full_diffs.contains(&(message, index));
+    let folded = app.folded_diffs.contains(&(message, index));
+    let diff = lines(app, message, index, edit, full);
     let path = Path::new(&edit.path);
     let shown_path = folder.and_then(|f| path.strip_prefix(f).ok()).unwrap_or(path).to_string_lossy().into_owned();
+    // Where the file is: as given, or under the agent's folder when the agent gave it relative.
+    let whole = match folder {
+        Some(folder) if path.is_relative() => folder.join(path),
+        _ => path.to_path_buf(),
+    };
     let new_file = edit.old_text.is_none();
 
+    let name = text(shown_path.clone())
+        .key(format!("diff-path-{}-{index}", message.0))
+        .role("link")
+        .label(format!("Open {shown_path}"))
+        .help(format!("Open {}", whole.display()))
+        .focusable(true)
+        .font(k.ty.mono)
+        .color(k.c.text_base)
+        .truncate()
+        .shrink()
+        .on_press_tx(move |s: &mut App, tx| s.open_path(&whole, tx));
     let header = row()
+        .key(format!("diff-head-{}-{index}", message.0))
         .w_full()
         .px(10.0)
         .py(6.0)
         .gap(8.0)
         .center_y()
-        .child(text(shown_path).font(k.ty.mono).color(k.c.text_base).truncate().shrink())
+        .child(
+            row()
+                .key(format!("diff-fold-{}-{index}", message.0))
+                .role("button")
+                .label(if folded { "Show the changes" } else { "Fold the changes" })
+                .focusable(true)
+                .expanded(!folded)
+                .child(
+                    rune::icon(if folded { &super::icons::CHEVRON_RIGHT } else { &super::icons::CHEVRON_DOWN }, 13.0)
+                        .color(k.c.text_faint),
+                )
+                .on_press(move |s: &mut App| s.toggle_diff(message, index)),
+        )
+        .child(name)
         .child(spacer())
         .child(text(if new_file { "new file".into() } else { String::new() }).font(k.ty.small).color(k.c.text_muted))
         .child(text(format!("+{}", diff.added)).font(k.ty.small).color(k.c.success.fg))
@@ -131,21 +172,29 @@ pub fn view(app: &App, message: MessageId, index: usize, edit: &FileEdit, folder
         }
         body = body.child(line_row);
     }
-    if diff.hidden > 0 {
+    if diff.hidden > 0 || full {
+        let label = if full { "Show less".to_string() } else { format!("\u{2026} {} more lines", diff.hidden) };
         body = body.child(
-            text(format!("… {} more lines", diff.hidden)).font(k.ty.small).color(k.c.text_muted).px(10.0).py(4.0),
+            text(label)
+                .key(format!("diff-more-{}-{index}", message.0))
+                .role("button")
+                .focusable(true)
+                .font(k.ty.small)
+                .color(k.c.text_muted)
+                .px(10.0)
+                .py(4.0)
+                .on_press(move |s: &mut App| s.toggle_full_diff(message, index)),
         );
     }
 
-    col()
+    let out = col()
         .key(format!("diff-{}-{index}", message.0))
         .w_full()
         .radius(k.radius.md)
         .border(1.0, k.c.border_weak)
         .clip_rounded(k.radius.md)
-        .child(header)
-        .child(super::separator(k))
-        .child(body)
+        .child(header);
+    if folded { out } else { out.child(super::separator(k)).child(body) }
 }
 
 #[cfg(test)]

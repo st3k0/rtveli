@@ -1048,7 +1048,11 @@ function renderChannel(data, view) {
 
   const scroller = $("scroller");
   const atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
-  const nodes = blocks(view.messages).map((b) => block(b, channel));
+  if (atBottom) seenCount = view.messages.length;
+  drawJump(view.messages.length, atBottom);
+  const list = blocks(view.messages);
+  const said = saidOf(list, channel);
+  const nodes = list.map((b, i) => actionable(block(b, channel), said[i]));
   if (!view.messages.length) nodes.push(welcome(channel, agent));
   nodes.push(...working(channel));
   $("messages").replaceChildren(...nodes);
@@ -1107,18 +1111,97 @@ function blocks(messages) {
   return out;
 }
 
+// What each block offers, as in the desktop app: copy and quote its words; ask again on an
+// agent's latest turn while it rests; edit your latest message.
+function saidOf(list, channel) {
+  const lastMine = list.map((b) => b.type).lastIndexOf("mine");
+  let lastTurn = -1;
+  list.forEach((b, i) => { if (b.type === "turn" && b.author.kind === "agent") lastTurn = i; });
+  const words = (m) => (m.body.type === "agent" || m.body.type === "user" ? m.body.text || "" : "");
+  return list.map((b, i) => {
+    if (b.type === "mine") {
+      const text = words(b.m);
+      return text.trim() ? { anchor: b.m.id, text, edit: i === lastMine ? text : null } : null;
+    }
+    if (b.type !== "turn") return null;
+    const text = b.items.filter((item) => item.m).map((item) => words(item.m)).filter((t) => t.trim()).join("\n\n");
+    const resting = b.author.kind === "agent" && !busy(channel.sessions.find((x) => x.agent === b.author.id)?.status);
+    let retry = null;
+    if (i === lastTurn && resting) {
+      for (let j = i - 1; j >= 0; j--) if (list[j].type === "mine") { retry = words(list[j].m) || null; break; }
+    }
+    const first = b.items[0]?.m?.id ?? b.items[0]?.steps?.[0]?.id;
+    return text || retry ? { anchor: first, text, retry } : null;
+  });
+}
+
+// A message with its actions: a strip that shows on hover, and the same on a right-click.
+function actionable(node, said) {
+  if (!said) return node;
+  const bar = el("div", { class: "actions-bar", id: `actions-${said.anchor}` }, ...messageActions(said).map(([name, label, act]) =>
+    el("button", { type: "button", class: "ghost icon", title: label, "aria-label": label, onclick: (event) => act(event.currentTarget) }, icon(name, 15))));
+  const wrap = el("div", { class: "said" }, node, bar);
+  wrap.addEventListener("contextmenu", (event) => { event.preventDefault(); openMessageMenu(said, event.clientX, event.clientY); });
+  return wrap;
+}
+
+function messageActions(said) {
+  const out = [];
+  if (said.text) {
+    out.push(["copy", "Copy", (button) => copyText(said.text, button)]);
+    out.push(["quote", "Quote", () => quote(said.text)]);
+  }
+  if (said.retry) out.push(["rotate-ccw", "Ask again", () => send(said.retry)]);
+  if (said.edit) out.push(["pencil", "Edit and send again", () => putInComposer(said.edit)]);
+  return out;
+}
+
+async function copyText(text, button) {
+  try {
+    await navigator.clipboard.writeText(text);
+    if (button) { button.replaceChildren(icon("check", 15)); setTimeout(() => button.replaceChildren(icon("copy", 15)), 1500); }
+  } catch { showError("The browser didn't allow copying."); }
+}
+function putInComposer(text) {
+  $("text").value = text;
+  $("text").focus();
+  resize();
+}
+function quote(text) {
+  const quoted = text.trim().split("\n").map((l) => `> ${l}`).join("\n");
+  const rest = $("text").value.trim();
+  putInComposer(rest ? `${quoted}\n\n${rest}` : `${quoted}\n\n`);
+}
+async function send(text) {
+  if (await run({ command: "send", channel: state.channel, text, attachments: [] })) refresh();
+}
+
+let messageMenu = null;
+function openMessageMenu(said, x, y) {
+  closeMessageMenu();
+  messageMenu = el("div", { class: "message-menu", role: "menu", style: `left:${x}px;top:${y}px` },
+    messageActions(said).map(([name, label, act]) => el("button", { type: "button", role: "menuitem", onclick: () => { closeMessageMenu(); act(null); } }, icon(name, 15), label)));
+  document.body.append(messageMenu);
+}
+function closeMessageMenu() {
+  messageMenu?.remove();
+  messageMenu = null;
+}
+document.addEventListener("click", (event) => { if (messageMenu && !messageMenu.contains(event.target)) closeMessageMenu(); });
+document.addEventListener("keydown", (event) => { if (event.key === "Escape") closeMessageMenu(); });
+
 function block(b, channel) {
   switch (b.type) {
     case "day": return el("div", { class: "day" }, b.label);
     case "mine": return tag(el("div", { class: "mine" }, b.m.body.text ? el("div", { class: "bubble" }, b.m.body.text) : null,
-      files(b.m.body.attachments), el("span", { class: "time" }, clock(b.m.at))), b.m);
+      files(b.m.body.attachments), el("span", { class: "time", title: new Date(b.m.at).toLocaleString() }, clock(b.m.at))), b.m);
     case "event": return tag(event(b.m), b.m);
     default: {
       const a = b.author;
       const face = a.kind === "agent" ? agentFace(a.id, 32) : a.kind === "person" ? avatar("person", a.id, a.name, 32) : avatar("person", 0, "?", 32);
       const name = a.kind === "agent" || a.kind === "person" ? a.name : "Someone at the server";
       return el("div", { class: "turn" }, face, el("div", { class: "turn-body" },
-        el("div", { class: "turn-head" }, el("span", { class: "who" }, name), el("span", { class: "time" }, clock(b.at))),
+        el("div", { class: "turn-head" }, el("span", { class: "who" }, name), el("span", { class: "time", title: new Date(b.at).toLocaleString() }, clock(b.at))),
         b.items.map((item) => (item.steps ? steps(item.steps) : tag(entry(item.m, channel), item.m)))));
     }
   }
@@ -1136,11 +1219,24 @@ function entry(m, channel) {
   switch (body.type) {
     case "agent": return markdown(body.text, channel.streaming.includes(m.id));
     case "user": return el("div", { class: "theirs" }, body.text ? el("div", { class: "bubble", style: "align-self:flex-start" }, body.text) : null, files(body.attachments));
-    case "thought": return el("div", { class: "thought" }, body.text);
+    case "thought": return thought(m, channel);
     case "error": return el("div", { class: "oops" }, body.text);
     case "checkpoint": return checkpoint(m);
     default: return el("div", { class: "note" }, body.text || "");
   }
+}
+
+// An agent's thinking: open while it arrives, then folded to a line that opens it again.
+const thoughtsToggled = new Set();
+function thought(m, channel) {
+  const arriving = channel.streaming.includes(m.id);
+  const open = arriving !== thoughtsToggled.has(m.id);
+  return el("div", { class: "thought-box" },
+    el("button", { class: "fold", type: "button", "aria-expanded": String(open), onclick: () => {
+      if (!thoughtsToggled.delete(m.id)) thoughtsToggled.add(m.id);
+      render();
+    } }, arriving ? "Thinking" : "Thought", icon(open ? "chevron-down" : "chevron-right", 12)),
+    open ? el("div", { class: "thought" }, m.body.text) : null);
 }
 
 // A commit Rtveli made of an isolated agent's work after a turn; owners can take the branch back.
@@ -1176,17 +1272,32 @@ function steps(messages) {
     out.append(el("button", { class: "steps-toggle", "aria-expanded": String(open), onclick: () => {
       if (!toggled.delete(first)) toggled.add(first);
       render();
-    } }, el("span", { class: `caret${open ? " open" : ""}` }, "›"), el("span", { class: "count" }, `${calls.length} steps`),
+    } }, el("span", { class: `caret${open ? " open" : ""}` }, "›"), el("span", { class: "steps-count" }, `${calls.length} steps`),
     el("span", { class: "last" }, toolTitle(calls[calls.length - 1])), el("span", { class: `status ${cls}` }, state_)));
   }
-  for (const call of calls) {
-    if (open) out.append(el("div", { class: `step${calls.length > 1 ? " inner" : ""}` },
-      el("span", { class: `dot ${call.status}` }), el("span", { class: "name" }, toolTitle(call)),
-      el("span", { class: `status ${call.status === "failed" ? "failed" : ""}` }, STATUS[call.status] || call.status)));
+  messages.forEach((m, i) => {
+    const call = calls[i];
+    if (open) out.append(step(m, call, calls.length > 1));
     // File edits always show: they are the work.
-    for (const edit of call.edits || []) out.append(diff(edit));
-  }
+    (call.edits || []).forEach((edit, e) => out.append(diff(edit, m.id, e)));
+  });
   return out;
+}
+
+// One step; with what it was given and printed, it opens to show them (a failed one starts open).
+const stepsToggled = new Set();
+function step(m, call, inner) {
+  const has = Boolean(call.input || call.output);
+  const open = has && ((call.status === "failed") !== stepsToggled.has(m.id));
+  const line = el(has ? "button" : "div", { class: `step${inner ? " inner" : ""}`, type: has ? "button" : null, "aria-expanded": has ? String(open) : null,
+    onclick: has ? () => { if (!stepsToggled.delete(m.id)) stepsToggled.add(m.id); render(); } : null },
+    el("span", { class: `dot ${call.status}` }), el("span", { class: "name" }, toolTitle(call)),
+    el("span", { class: `status ${call.status === "failed" ? "failed" : ""}` }, STATUS[call.status] || call.status),
+    has ? icon(open ? "chevron-down" : "chevron-right", 13) : null);
+  if (!open) return line;
+  return el("div", { class: "step-wrap" }, line, el("pre", { class: `step-details${inner ? " inner" : ""}` },
+    call.input ? el("span", { class: "input" }, `$ ${call.input}\n`) : null,
+    call.output ? el("span", { class: call.status === "failed" ? "output failed" : "output" }, call.output) : null));
 }
 
 function event(m) {
@@ -1252,17 +1363,26 @@ function welcome(channel, agent) {
 
 // Diffs: whole texts (compared line by line) or a patch's hunks.
 
-function diff(edit) {
+const fullDiffs = new Set(), foldedDiffs = new Set();
+function diff(edit, message, index) {
+  const key = `${message}-${index}`;
   const lines = edit.diff ? patchLines(edit.diff)
     : edit.old_text == null ? (edit.new_text || "").replace(/\n$/, "").split("\n").map((l) => ["+", l])
     : textLines(edit.old_text, edit.new_text || "");
   const added = lines.filter((l) => l[0] === "+").length;
   const removed = lines.filter((l) => l[0] === "-").length;
-  const shown = lines.slice(0, 40);
-  return el("div", { class: "diff" },
-    el("div", { class: "path" }, el("span", {}, edit.path.split("/").slice(-3).join("/")), el("span", {}, `+${added} −${removed}`)),
+  const full = fullDiffs.has(key), folded = foldedDiffs.has(key);
+  const shown = full ? lines : lines.slice(0, 40);
+  const flip = (set) => () => { if (!set.delete(key)) set.add(key); render(); };
+  const head = el("div", { class: "path" },
+    el("button", { type: "button", class: "ghost icon", "aria-expanded": String(!folded), title: folded ? "Show the changes" : "Fold the changes", onclick: flip(foldedDiffs) }, icon(folded ? "chevron-right" : "chevron-down", 13)),
+    // Files are on the server: their path is copied.
+    el("button", { type: "button", class: "path-name", title: `Copy ${edit.path}`, onclick: (event) => copyText(edit.path, null).then(() => { event.target.textContent = "Path copied"; }) }, edit.path.split("/").slice(-3).join("/")),
+    el("span", {}, `+${added} −${removed}`));
+  if (folded) return el("div", { class: "diff" }, head);
+  return el("div", { class: "diff" }, head,
     shown.map(([kind, text]) => el("div", { class: `line ${kind === "+" ? "add" : kind === "-" ? "del" : ""}` }, `${kind === " " ? " " : kind} ${text}`)),
-    lines.length > shown.length ? el("div", { class: "more" }, `… ${lines.length - shown.length} more lines`) : null);
+    lines.length > 40 ? el("button", { type: "button", class: "more", onclick: flip(fullDiffs) }, full ? "Show less" : `… ${lines.length - shown.length} more lines`) : null);
 }
 
 function patchLines(patch) {
@@ -1297,7 +1417,10 @@ function markdown(text, streaming) {
   const blocks = text.split(/```/);
   blocks.forEach((block, index) => {
     if (index % 2 === 1) {
-      root.append(el("pre", {}, el("code", {}, block.replace(/^[a-z0-9]*\n/i, ""))));
+      const code = block.replace(/^[a-z0-9]*\n/i, "");
+      const copy = el("button", { type: "button", class: "ghost icon code-copy", title: "Copy code", "aria-label": "Copy code" }, icon("copy", 14));
+      copy.addEventListener("click", () => copyText(code, copy));
+      root.append(el("div", { class: "code-wrap" }, el("pre", {}, el("code", {}, code)), copy));
       return;
     }
     for (const paragraph of block.split(/\n{2,}/)) {
@@ -1317,13 +1440,18 @@ function markdown(text, streaming) {
 
 function inline(text) {
   const parts = [];
-  const pattern = /(`[^`]+`|\*\*[^*]+\*\*|_[^_]+_)/g;
+  const pattern = /(`[^`]+`|\*\*[^*]+\*\*|_[^_]+_|\[[^\]]+\]\(https?:\/\/[^)\s]+\)|https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"]|@[\p{L}\p{N}_-]+)/gu;
   let last = 0;
   for (const match of text.matchAll(pattern)) {
     if (match.index > last) parts.push(text.slice(last, match.index));
     const token = match[0];
+    const link = /^\[([^\]]+)\]\((.+)\)$/.exec(token);
+    const agent = token.startsWith("@") ? state.data?.agents.find((a) => a.name === token.slice(1)) : null;
     if (token.startsWith("`")) parts.push(el("code", {}, token.slice(1, -1)));
     else if (token.startsWith("**")) parts.push(el("strong", {}, token.slice(2, -2)));
+    else if (link) parts.push(el("a", { href: link[2], target: "_blank", rel: "noopener noreferrer" }, link[1]));
+    else if (token.startsWith("http")) parts.push(el("a", { href: token, target: "_blank", rel: "noopener noreferrer" }, token));
+    else if (token.startsWith("@")) parts.push(agent ? el("button", { type: "button", class: "mention", onclick: () => openChannel(agent.direct_channel) }, token) : token);
     else parts.push(el("em", {}, token.slice(1, -1)));
     last = match.index + token.length;
   }
@@ -1576,8 +1704,38 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
+// Back to the newest message, with how many came since you scrolled up.
+let seenCount = 0;
+const jumpButton = el("button", { type: "button", id: "jump-latest", class: "jump", hidden: true, onclick: () => $("scroller").scrollTo({ top: $("scroller").scrollHeight, behavior: "smooth" }) });
+$("chat-foot").prepend(jumpButton);
+function drawJump(count, atBottom) {
+  jumpButton.hidden = atBottom;
+  const unseen = Math.max(0, count - seenCount);
+  jumpButton.replaceChildren(icon("arrow-down", 15), unseen ? `${unseen} new` : "Latest");
+}
+$("scroller").addEventListener("scroll", () => {
+  const scroller = $("scroller");
+  const atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
+  const count = state.view?.messages.length || 0;
+  if (atBottom) seenCount = count;
+  drawJump(count, atBottom);
+});
+
 $("text").addEventListener("keydown", (event) => {
   if (suggestKey(event)) return;
+  const empty = !$("text").value.trim() && !state.attaching.length;
+  const channel = channelOf(state.channel);
+  // Escape stops the agents when there's nothing written; Up brings back your last message.
+  if (event.key === "Escape" && empty && channel && busyIn(channel).length) {
+    event.preventDefault();
+    $("stop").click();
+    return;
+  }
+  if (event.key === "ArrowUp" && empty && state.view) {
+    const last = [...state.view.messages].reverse().find((m) => isMine(m) && m.body.type === "user" && m.body.text?.trim());
+    if (last) { event.preventDefault(); putInComposer(last.body.text); }
+    return;
+  }
   if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
     event.preventDefault();
     $("composer").requestSubmit();

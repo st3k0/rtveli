@@ -447,6 +447,141 @@ fn a_group_channel_lists_its_members_in_the_details() {
     assert_eq!(rt.state.selected, rt.state.core.direct_channel(AgentId(2)));
 }
 
+/// The tool call `call_id` in the open chat.
+fn call(rt: &Runtime<App>, call_id: &str) -> rtveli_core::model::MessageId {
+    let channel = rt.state.selected.unwrap_or_else(|| panic!("no chat open"));
+    rt.state
+        .core
+        .messages(channel)
+        .iter()
+        .find(|m| matches!(&m.body, rtveli_core::model::MessageBody::Tool(c) if c.call_id == call_id))
+        .map(|m| m.id)
+        .unwrap_or_else(|| panic!("no call {call_id}"))
+}
+
+#[test]
+fn a_step_opens_to_what_it_ran_and_printed_and_a_failed_one_starts_open() {
+    let mut rt = preview(scenes::chat);
+    let (failed, passed) = (call(&rt, "t1"), call(&rt, "t3"));
+    press(&mut rt, &format!("steps-toggle-{}", failed.0));
+    assert_on_screen(&rt, &[&format!("step-input-{}", failed.0), &format!("step-output-{}", failed.0)]);
+    assert!(rt.find(&format!("step-output-{}", passed.0)).is_none(), "a step that went fine stays shut");
+    press(&mut rt, &format!("step-{}", passed.0));
+    assert_on_screen(&rt, &[&format!("step-output-{}", passed.0)]);
+    press(&mut rt, &format!("step-{}", failed.0));
+    assert!(rt.find(&format!("step-output-{}", failed.0)).is_none());
+}
+
+#[test]
+fn a_reply_offers_copy_quote_and_ask_again_under_the_pointer() {
+    let mut rt = preview(scenes::chat);
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    let turn = call(&rt, "t1");
+    assert!(rt.find(&format!("actions-{}", turn.0)).is_none(), "hidden until the pointer comes");
+    let (x, y) = rt.find(&format!("said-{}", turn.0)).unwrap_or_else(|| panic!("no turn"));
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    assert_on_screen(&rt, &[&format!("copy-{}", turn.0), &format!("quote-{}", turn.0), &format!("retry-{}", turn.0)]);
+    press(&mut rt, &format!("copy-{}", turn.0));
+    let copied = clipboard.text().map(|t| t.to_string()).unwrap_or_default();
+    assert!(copied.starts_with("Fixed. The session check used `>`"), "{copied}");
+    press(&mut rt, &format!("quote-{}", turn.0));
+    assert!(rt.state.composer.text.starts_with("> Fixed."), "{}", rt.state.composer.text);
+
+    let channel = rt.state.selected.unwrap_or_else(|| panic!("no chat"));
+    let before = rt.state.core.messages(channel).len();
+    set(&mut rt, |app| app.composer = TextEdit::new(""));
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    press(&mut rt, &format!("retry-{}", turn.0));
+    let asked = rt.state.core.messages(channel)[before..].iter().find_map(|m| m.body.text().map(String::from));
+    assert_eq!(asked.as_deref(), Some("The sign-in test fails. Can you fix it?"), "asked again");
+}
+
+#[test]
+fn a_right_click_opens_the_same_actions() {
+    let mut rt = preview(scenes::chat);
+    let turn = call(&rt, "t1");
+    let (x, y) = rt.find(&format!("said-{}", turn.0)).unwrap_or_else(|| panic!("no turn"));
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.menu.as_ref().map(|m| m.said.anchor), Some(turn));
+    assert!(rt.state.menu.as_ref().is_some_and(|m| m.said.retry.is_some()));
+}
+
+#[test]
+fn up_brings_back_your_last_message_and_escape_stops_the_agents() {
+    let mut rt = preview(scenes::chat);
+    key(&mut rt, rune::Key::Up, false);
+    assert_eq!(rt.state.composer.text, "The sign-in test fails. Can you fix it?");
+    let mut rt = preview(scenes::permission);
+    let channel = rt.state.selected.unwrap_or_else(|| panic!("no chat"));
+    assert!(!rt.state.core.busy(channel).is_empty(), "Ada is working");
+    assert!(!rt.state.core.permissions(channel).is_empty(), "Ada asks");
+    key(&mut rt, rune::Key::Escape, false);
+    assert!(rt.state.core.permissions(channel).is_empty(), "stopping the turn dismissed its question");
+}
+
+#[test]
+fn pasted_files_are_attached() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("trace.txt");
+    std::fs::write(&file, "panic at session.rs:42").unwrap();
+    let mut rt = preview(scenes::chat);
+    rt.paste_content(rune::ClipboardContent::new("").with_files([file]));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.attaching.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["trace.txt"]);
+}
+
+#[test]
+fn links_open_and_names_go_to_their_agents() {
+    use crate::ui::message::link_mentions;
+    let agents = [("Ada".to_string(), AgentId(1)), ("Linus".to_string(), AgentId(2))];
+    assert_eq!(link_mentions("ask @Linus, not @Lin", &agents), "ask [@Linus](rtveli://agent/2), not @Lin");
+    assert_eq!(link_mentions("`@Ada` and\n```\n@Ada\n```\n", &agents), "`@Ada` and\n```\n@Ada\n```\n");
+    assert_eq!(link_mentions("mail me@Ada.com", &agents), "mail me@Ada.com");
+
+    let mut rt = preview(scenes::chat);
+    set(&mut rt, |app| {
+        let mut tx = rune::Tx::default();
+        app.open_link("rtveli://agent/2", &mut tx);
+    });
+    assert_eq!(rt.state.selected, rt.state.core.direct_channel(AgentId(2)));
+}
+
+#[test]
+fn a_diff_folds_and_its_file_opens() {
+    let mut rt = preview(scenes::chat);
+    let (edit, first) = (call(&rt, "t2"), call(&rt, "t1"));
+    press(&mut rt, &format!("steps-toggle-{}", first.0));
+    press(&mut rt, &format!("diff-fold-{}-0", edit.0));
+    assert!(rt.state.folded_diffs.contains(&(edit, 0)));
+    press(&mut rt, &format!("diff-path-{}-0", edit.0));
+    let crate::app::Opener::Record(opened) = &rt.state.opener else { panic!("opened for real") };
+    assert!(opened.last().is_some_and(|p| p.ends_with("src/session.rs")), "{opened:?}");
+}
+
+#[test]
+fn a_button_brings_you_back_to_the_latest() {
+    let mut rt = preview(scenes::chat);
+    rt.frame(1.0 / 60.0);
+    let channel = rt.state.selected.unwrap_or_else(|| panic!("no chat"));
+    assert_eq!(rt.state.seen, rt.state.core.messages(channel).len(), "the conversation said it shows its end");
+    assert!(rt.find("jump-latest").is_none(), "at the end, nothing to jump to");
+    // As the conversation reports when you scroll up from its end, with a message come since.
+    set(&mut rt, |app| {
+        app.scrolled(false);
+        app.seen -= 1;
+    });
+    assert_on_screen(&rt, &["jump-latest"]);
+    assert_eq!(rt.state.unseen(), 1);
+    set(&mut rt, |app| app.scrolled(true));
+    assert!(rt.find("jump-latest").is_none() && rt.state.unseen() == 0);
+}
+
 #[test]
 fn chats_list_the_latest_conversation_first() {
     let rt = preview(scenes::team);

@@ -18,6 +18,7 @@ use crate::ui::diff::DiffLines;
 mod agent;
 mod attention;
 mod changes;
+mod chat;
 mod files;
 mod memory;
 mod palette;
@@ -33,6 +34,7 @@ pub use agent::{AgentEditor, Picker, ProviderFields, TEMPLATES, Which, hint, sho
 pub use attention::Notifier;
 use attention::Watch;
 pub use changes::{BranchAction, ChangesView};
+pub use chat::{AGENT_LINK, MessageMenu, Opener, Said};
 pub use memory::MemoryForm;
 pub use palette::{Item, Palette, Target};
 pub use places::{MCP_FLAG, Places};
@@ -191,6 +193,24 @@ pub struct App {
     pub details_closed: HashSet<&'static str>,
     /// The part of Settings shown.
     pub settings_tab: SettingsTab,
+    /// The message (or turn) under the pointer, which shows its actions.
+    pub hovered: Option<MessageId>,
+    /// A message's menu, while a right-click has it open.
+    pub menu: Option<MessageMenu>,
+    /// What was copied last, so its button says so.
+    pub copied: Option<String>,
+    /// Steps whose input and output show, against the default (open when failed).
+    pub steps_toggled: HashSet<MessageId>,
+    /// Thoughts opened or folded, against the default (open while they arrive).
+    pub thoughts_toggled: HashSet<MessageId>,
+    /// Diffs shown whole, and diffs folded to their header: (message, edit).
+    pub full_diffs: HashSet<(MessageId, usize)>,
+    pub folded_diffs: HashSet<(MessageId, usize)>,
+    /// Whether the conversation shows its end, and how many messages it had when it last did.
+    pub at_bottom: bool,
+    pub seen: usize,
+    /// Where files people open go.
+    pub opener: Opener,
     /// How the window looks and behaves on this computer.
     pub prefs: Prefs,
 }
@@ -211,6 +231,8 @@ pub(super) enum Followup {
 pub struct DiffKey {
     pub message: MessageId,
     pub edit: usize,
+    /// Every line, not just the first ones.
+    pub full: bool,
     pub old_len: usize,
     pub new_len: usize,
 }
@@ -260,6 +282,16 @@ impl App {
             details_closed: HashSet::new(),
             settings_tab: SettingsTab::default(),
             prefs: Prefs::default(),
+            hovered: None,
+            menu: None,
+            copied: None,
+            steps_toggled: HashSet::new(),
+            thoughts_toggled: HashSet::new(),
+            full_diffs: HashSet::new(),
+            folded_diffs: HashSet::new(),
+            at_bottom: true,
+            seen: 0,
+            opener: Opener::Record(Vec::new()),
         };
         if let Some(places) = &app.places {
             app.prefs = places.prefs();
@@ -290,6 +322,9 @@ impl App {
     fn select(&mut self, channel: Option<ChannelId>) {
         if self.selected != channel {
             self.highlight = None;
+            self.hovered = None;
+            self.menu = None;
+            self.at_bottom = true;
         }
         self.selected = channel;
         self.core.show(channel);

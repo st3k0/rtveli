@@ -46,6 +46,8 @@ pub struct ToolCallUpdate {
     pub title: Option<String>,
     pub status: Option<ToolStatus>,
     pub edits: Vec<FileEdit>,
+    pub input: Option<String>,
+    pub output: Option<String>,
 }
 
 impl ToolCallUpdate {
@@ -59,6 +61,12 @@ impl ToolCallUpdate {
         }
         if !self.edits.is_empty() {
             call.edits.clone_from(&self.edits);
+        }
+        if let Some(input) = self.input.as_ref().filter(|i| !i.is_empty()) {
+            call.input = Some(input.clone());
+        }
+        if let Some(output) = self.output.as_ref().filter(|o| !o.is_empty()) {
+            call.output = Some(ToolCall::keep_output(output));
         }
     }
 }

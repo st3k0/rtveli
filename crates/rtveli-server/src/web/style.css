@@ -273,7 +273,7 @@ button.send { display: inline-flex; align-items: center; justify-content: center
 }
 .steps-toggle { color: var(--muted); }
 .steps-toggle:hover { background: var(--tone); filter: none; }
-.steps-toggle .count { font-weight: 600; }
+.steps-toggle .steps-count { font-weight: 600; }
 .step.inner { padding-left: 30px; background: transparent; }
 .step .name, .steps-toggle .last { font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
 .steps-toggle .last { color: var(--faint); }
@@ -439,3 +439,30 @@ button.attach { padding: 4px 8px; font-size: 15px; }
 .segmented { display: inline-flex; background: var(--bg); border: 1px solid var(--border); border-radius: 9px; padding: 2px; gap: 2px; }
 .segmented button { border: none; background: none; border-radius: 7px; padding: 4px 14px; color: var(--muted); }
 .segmented button[aria-pressed="true"] { background: var(--bubble); color: var(--text); }
+
+/* A message's actions: on hover, and in a right-click menu */
+.said { position: relative; }
+.actions-bar { position: absolute; top: -14px; right: 0; display: none; gap: 2px; padding: 2px; border-radius: 8px; background: var(--bg); border: 1px solid var(--border); box-shadow: 0 2px 8px rgb(0 0 0 / 0.12); z-index: 2; }
+.said:hover > .actions-bar, .said:focus-within > .actions-bar { display: flex; }
+.message-menu { position: fixed; z-index: 20; min-width: 190px; padding: 4px; border-radius: 10px; background: var(--bg); border: 1px solid var(--border); box-shadow: 0 8px 24px rgb(0 0 0 / 0.2); display: flex; flex-direction: column; }
+.message-menu button { display: flex; gap: 10px; align-items: center; border: none; background: none; padding: 6px 10px; border-radius: 6px; text-align: left; }
+.message-menu button:hover { background: var(--tone); filter: none; }
+/* Steps that open, thoughts that fold, code that copies */
+button.step { width: 100%; text-align: left; font: inherit; color: inherit; }
+.step svg { color: var(--faint); flex: none; }
+.step-details { margin: 2px 0 0; padding: 10px 12px; max-height: 240px; overflow: auto; border-radius: 8px; border: 1px solid var(--border); background: var(--tone); font-size: 12.5px; white-space: pre-wrap; }
+.step-details.inner { margin-left: 20px; }
+.step-details .output { color: var(--muted); }
+.step-details .output.failed { color: var(--bad); }
+.thought-box .fold { display: inline-flex; gap: 4px; align-items: center; background: none; border: none; padding: 2px 0; color: var(--faint); font-size: 11.5px; font-weight: 600; }
+.code-wrap { position: relative; }
+.code-wrap .code-copy { position: absolute; top: 6px; right: 6px; opacity: 0; }
+.code-wrap:hover .code-copy, .code-copy:focus { opacity: 1; }
+.text a { color: var(--accent); }
+button.mention { background: none; border: none; padding: 0; color: var(--accent); font: inherit; font-weight: 600; }
+.diff .path { gap: 6px; }
+.diff .path-name { background: none; border: none; padding: 0; font: inherit; color: inherit; flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.diff .path-name:hover { text-decoration: underline; filter: none; }
+.diff button.more { background: none; border: none; width: 100%; text-align: left; }
+.jump { position: absolute; right: 24px; transform: translateY(-48px); display: inline-flex; gap: 6px; align-items: center; border-radius: 16px; padding: 6px 12px; box-shadow: 0 4px 12px rgb(0 0 0 / 0.18); z-index: 3; }
+#chat-foot { position: relative; }

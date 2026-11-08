@@ -1,0 +1,248 @@
+//! What you can do with what's in a chat: copy, retry, quote and edit a message (on hover or a
+//! right-click), open links, mentions and files, fold and unfold steps, thoughts and diffs, and
+//! the composer's keys (Escape stops, Up brings your last message back) and pastes.
+
+use std::path::{Path, PathBuf};
+
+use rtveli_core::model::{AgentId, ChannelId, MessageBody, MessageId};
+use rtveli_core::{Command, Place};
+use rune::{ClipboardContent, Key, KeyEvent, PointerPress, Tx};
+
+use super::{App, Followup, focused};
+
+/// Links in agents' text that open an agent's chat: `rtveli://agent/3`.
+pub const AGENT_LINK: &str = "rtveli://agent/";
+
+/// What a message (or an agent's turn) offers: its words to copy or quote, a message to send
+/// again, and your own words to edit and send again.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Said {
+    /// The message the actions hang on: a bubble, or a turn's first entry.
+    pub anchor: MessageId,
+    /// Its words, as written (markdown for agents).
+    pub text: String,
+    /// Your message that this turn answered, to ask again: only on an agent's latest turn,
+    /// while it isn't working.
+    pub retry: Option<String>,
+    /// Your latest message here, to change and send again.
+    pub edit: Option<String>,
+}
+
+/// The menu a right-click opened on a message, where it was opened.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MessageMenu {
+    pub said: Said,
+    pub at: PointerPress,
+}
+
+/// Where opened files go: the system's default app, or kept, for tests.
+#[derive(Debug)]
+pub enum Opener {
+    System,
+    Record(Vec<PathBuf>),
+}
+
+impl Opener {
+    fn open(&mut self, path: &Path) -> Result<(), String> {
+        match self {
+            Opener::Record(opened) => {
+                opened.push(path.to_path_buf());
+                Ok(())
+            }
+            Opener::System => {
+                let program = if cfg!(target_os = "macos") {
+                    "open"
+                } else if cfg!(target_os = "windows") {
+                    "explorer"
+                } else {
+                    "xdg-open"
+                };
+                std::process::Command::new(program)
+                    .arg(path)
+                    .spawn()
+                    .map(|_| ())
+                    .map_err(|e| format!("Could not open {}: {e}", path.display()))
+            }
+        }
+    }
+}
+
+impl App {
+    /// The pointer came onto (or left) a message's area.
+    pub fn hover(&mut self, anchor: MessageId, inside: bool) {
+        if inside {
+            self.hovered = Some(anchor);
+        } else if self.hovered == Some(anchor) {
+            self.hovered = None;
+        }
+    }
+
+    /// Copy `text`; `key` says what was copied, so its button can say so.
+    pub fn copy(&mut self, key: String, text: &str, tx: &mut Tx) {
+        tx.copy(text.to_string());
+        self.copied = Some(key);
+        self.menu = None;
+    }
+
+    /// Ask the open chat again what you asked before.
+    pub fn retry(&mut self, text: String) {
+        self.menu = None;
+        let Some(channel) = self.selected else { return };
+        self.hint = None;
+        self.error = None;
+        let command = Command::Send { channel, text: text.clone(), attachments: Vec::new() };
+        self.post(command, Followup::Send { channel, text, attachments: Vec::new() });
+    }
+
+    /// Start a reply that quotes `text`.
+    pub fn quote(&mut self, text: &str) {
+        self.menu = None;
+        let quoted: Vec<String> = text.trim().lines().map(|l| format!("> {l}")).collect();
+        let rest = self.composer.text.trim();
+        let draft = if rest.is_empty() {
+            format!("{}\n\n", quoted.join("\n"))
+        } else {
+            format!("{}\n\n{rest}", quoted.join("\n"))
+        };
+        self.composer = focused(&draft);
+    }
+
+    /// Put your message back in the composer, to change and send again.
+    pub fn edit_again(&mut self, text: &str) {
+        self.menu = None;
+        self.composer = focused(text);
+    }
+
+    pub fn open_menu(&mut self, said: Said, at: PointerPress) {
+        self.menu = Some(MessageMenu { said, at });
+    }
+
+    pub fn close_menu(&mut self) {
+        self.menu = None;
+    }
+
+    /// A link in a message: an agent's chat, or a web page.
+    pub fn open_link(&mut self, url: &str, tx: &mut Tx) {
+        if let Some(id) = url.strip_prefix(AGENT_LINK).and_then(|id| id.parse().ok()) {
+            self.open_agent(AgentId(id));
+        } else if (url.starts_with("http://") || url.starts_with("https://") || url.starts_with("mailto:"))
+            && let Err(e) = tx.open_url(url)
+        {
+            self.error = Some(format!("Could not open {url}: {e}"));
+        }
+    }
+
+    /// A file an agent changed: opened on this computer; on a server, its path is copied.
+    pub fn open_path(&mut self, path: &Path, tx: &mut Tx) {
+        if matches!(self.core.place(), Place::Here) {
+            if let Err(e) = self.opener.open(path) {
+                self.error = Some(e);
+            }
+        } else {
+            tx.copy(path.display().to_string());
+            self.hint = Some(format!("Copied {}: it's on the server.", path.display()));
+        }
+    }
+
+    /// Open or close one step's input and output.
+    pub fn toggle_step(&mut self, id: MessageId) {
+        if !self.steps_toggled.remove(&id) {
+            self.steps_toggled.insert(id);
+        }
+    }
+
+    pub fn toggle_thought(&mut self, id: MessageId) {
+        if !self.thoughts_toggled.remove(&id) {
+            self.thoughts_toggled.insert(id);
+        }
+    }
+
+    /// Show all of a long diff, or its first lines again.
+    pub fn toggle_full_diff(&mut self, message: MessageId, edit: usize) {
+        if !self.full_diffs.remove(&(message, edit)) {
+            self.full_diffs.insert((message, edit));
+        }
+    }
+
+    /// Fold a diff to its header, or open it again.
+    pub fn toggle_diff(&mut self, message: MessageId, edit: usize) {
+        if !self.folded_diffs.remove(&(message, edit)) {
+            self.folded_diffs.insert((message, edit));
+        }
+    }
+
+    /// The conversation shows its end, or doesn't: from there, newer messages are counted.
+    pub fn scrolled(&mut self, at_bottom: bool) {
+        self.at_bottom = at_bottom;
+        if at_bottom {
+            self.seen = self.message_count();
+        }
+    }
+
+    /// Messages that came since the conversation last showed its end.
+    pub fn unseen(&self) -> usize {
+        if self.at_bottom { 0 } else { self.message_count().saturating_sub(self.seen) }
+    }
+
+    fn message_count(&self) -> usize {
+        self.selected.map_or(0, |c| self.core.messages(c).len())
+    }
+
+    pub fn jump_to_latest(&mut self, tx: &mut Tx) {
+        tx.scroll_to_bottom("messages");
+    }
+
+    /// The composer's own keys, after the `@` list's: Escape stops the agents when there's
+    /// nothing written, and Up brings back your last message.
+    pub fn composer_key(&mut self, key: &KeyEvent) -> bool {
+        if self.suggest_key(key) {
+            return true;
+        }
+        let empty = self.composer.text.trim().is_empty() && self.attaching.is_empty();
+        let Some(channel) = self.selected else { return false };
+        match key.key {
+            Key::Escape if empty && !self.core.busy(channel).is_empty() => {
+                self.stop();
+                true
+            }
+            Key::Up if empty => match self.last_said(channel) {
+                Some(text) => {
+                    self.composer = focused(&text);
+                    true
+                }
+                None => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// Your latest message's words in `channel`.
+    pub fn last_said(&self, channel: ChannelId) -> Option<String> {
+        let me = self.core.place().me().map(|p| p.id);
+        self.core
+            .messages(channel)
+            .iter()
+            .rev()
+            .find(|m| crate::ui::message::is_mine(m, me) && matches!(m.body, MessageBody::User { .. }))
+            .and_then(|m| m.body.text())
+            .filter(|t| !t.trim().is_empty())
+            .map(str::to_string)
+    }
+
+    /// A paste into the composer: an image or files are attached; text types as usual.
+    pub fn paste(&mut self, content: &ClipboardContent) -> bool {
+        if !content.files().is_empty() {
+            let files = content.files().to_vec();
+            self.attach_files(&files);
+            return true;
+        }
+        let Some(image) = content.image() else { return false };
+        let name = format!("pasted-{}.png", rtveli_core::model::Timestamp::now().0);
+        let path = std::env::temp_dir().join(name);
+        match std::fs::write(&path, image.png()) {
+            Ok(()) => self.attach_files(&[path]),
+            Err(e) => self.error = Some(format!("Could not keep the pasted image: {e}")),
+        }
+        true
+    }
+}

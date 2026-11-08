@@ -51,6 +51,12 @@ cargo run -p rtveli-app
   (⌥⌘I): for an agent, what it runs on, its context and plan use, its branch, tasks, memory and
   permission rules; for a channel, its members, tasks and workflows. Drag a pane's edge to resize
   it. In a narrow window the details float over the chat.
+- **The chat answers back.** Point at a message for Copy, Quote, Ask again (an agent's latest
+  answer) and Edit (your latest message), or right-click it. Each step an agent took opens to the
+  command it ran and what it printed; a failed one opens by itself. Links open, `@Name` opens that
+  agent's chat, code blocks have Copy, a diff folds, shows all its lines, and its file opens. Escape
+  stops the agents, Up brings back your last message, a pasted image or file is attached, and a
+  button takes you back to the latest message when you've scrolled up.
 - **Settings** has a part for each thing, in the list's place: General (light, dark or as the
   system is; default or large text; notifications), Workspace, Providers, Skills, Team memory,
   Permissions, Webhooks (on a server) and About. The window keeps these and the panes' layout in

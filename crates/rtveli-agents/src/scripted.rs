@@ -129,6 +129,15 @@ impl<W: Write> Agent<W> {
         Ok(())
     }
 
+    /// A command it runs: its input, then what it printed, as a real agent reports them.
+    fn run(&mut self, id: &str, command: &str, status: &str, output: &str) -> io::Result<()> {
+        self.update(json!({ "sessionUpdate": "tool_call", "toolCallId": id, "title": format!("Run `{command}`"),
+            "kind": "execute", "status": "in_progress", "rawInput": { "command": command } }))?;
+        std::thread::sleep(self.delay * 4);
+        self.update(json!({ "sessionUpdate": "tool_call_update", "toolCallId": id, "status": status,
+            "content": [{ "type": "content", "content": { "type": "text", "text": output } }] }))
+    }
+
     fn tool_done(&mut self, id: &str, status: &str) -> io::Result<()> {
         self.update(json!({ "sessionUpdate": "tool_call_update", "toolCallId": id, "status": status }))
     }
@@ -175,6 +184,14 @@ fn echo_turn<W: Write>(
             "kind": "edit", "status": "completed",
             "content": [{ "type": "diff", "path": path, "oldText": null, "newText": format!("{content}\n") }] }),
         )?;
+    }
+    // `run <command>` and `fail <command>`: a command with its input and output.
+    for (i, line) in text.lines().enumerate() {
+        if let Some(command) = line.strip_prefix("run ") {
+            agent.run(&format!("x{i}"), command, "completed", &format!("ran {command}"))?;
+        } else if let Some(command) = line.strip_prefix("fail ") {
+            agent.run(&format!("x{i}"), command, "failed", &format!("error: {command} failed"))?;
+        }
     }
     let mut stop = "end_turn";
     if text.contains("permission") {
@@ -246,18 +263,33 @@ fn demo_turn<W: Write>(
     let verb = ask.split_whitespace().find(|w| !w.starts_with('@') && *w != "please").unwrap_or_default();
     if matches!(verb.trim_matches(|c: char| !c.is_alphanumeric()), "review" | "check" | "look") {
         agent.tool(&id("v1"), "Read src/session.rs", "read", "completed", json!([]))?;
-        agent.tool(&id("v2"), "Run `cargo test`", "execute", "completed", json!([]))?;
+        agent.run(
+            &id("v2"),
+            "cargo test",
+            "completed",
+            "running 42 tests\n...\ntest result: ok. 42 passed; 0 failed",
+        )?;
         agent.type_out("**Approved.** `expired` now uses `>=`, so a token expiring this very second is rejected, and the tests pass.\n\nOne suggestion: add a test for the exact expiry second, so this can't come back.")?;
         return Ok("end_turn");
     }
     if has(&["fix", "bug", "failing", "test", "broken"]) {
-        agent.tool(&id("f1"), "Run `cargo test sign_in`", "execute", "failed", json!([]))?;
+        agent.run(
+            &id("f1"),
+            "cargo test sign_in",
+            "failed",
+            "running 1 test\ntest session::sign_in ... FAILED\n\nassertion failed: !session.expired(now)\n\ntest result: FAILED. 0 passed; 1 failed",
+        )?;
         let path = cwd.join("src/session.rs").to_string_lossy().into_owned();
         let diff = json!([{ "type": "diff", "path": path,
             "oldText": "fn expired(&self, now: u64) -> bool {\n    now > self.expires_at\n}\n",
             "newText": "fn expired(&self, now: u64) -> bool {\n    now >= self.expires_at\n}\n" }]);
         agent.tool(&id("f2"), "Edit src/session.rs", "edit", "completed", diff)?;
-        agent.tool(&id("f3"), "Run `cargo test sign_in`", "execute", "completed", json!([]))?;
+        agent.run(
+            &id("f3"),
+            "cargo test sign_in",
+            "completed",
+            "running 1 test\ntest session::sign_in ... ok\n\ntest result: ok. 1 passed",
+        )?;
         agent.type_out("Fixed. The expiry check used `>` where it needed `>=`, so a token expiring at the exact second still counted as valid. `cargo test sign_in` passes now.")?;
         // Hand the review on when asked to, or to the reviewer it names.
         let reviewer = state.others.iter().find(|o| ask.contains(&o.to_lowercase())).cloned();
@@ -297,7 +329,12 @@ fn demo_turn<W: Write>(
     if has(&["report", "summary", "weekly"]) {
         let report = "# Weekly report\n\n- Sign-in no longer accepts expired tokens (Ada)\n- Checkout handles empty carts (Ada)\n\
                       - Docs: new setup guide (Grace)\n\nNext week: the payment retry flow.\n";
-        agent.tool(&id("g1"), "Run `git log --since=1.week --oneline`", "execute", "completed", json!([]))?;
+        agent.run(
+            &id("g1"),
+            "git log --since=1.week --oneline",
+            "completed",
+            "a1b2c3d Fix the session expiry check\n9f8e7d6 Add the weekly report",
+        )?;
         let path = cwd.join("report.md").to_string_lossy().into_owned();
         agent.tool(
             "g2",

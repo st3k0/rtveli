@@ -20,7 +20,8 @@ pub fn view(app: &App, channel: &Channel, k: &Kit) -> El {
         .min_h(0.0)
         .child(header(app, channel, k))
         .child(separator(k))
-        .child(conversation(app, channel, k));
+        .child(conversation(app, channel, k))
+        .child(jump_line(app, k));
     for (agent, request) in app.core.permissions(channel.id) {
         if let Some(agent) = app.core.agent(agent) {
             pane = pane.child(column(permission(app, agent, request, k)));
@@ -129,12 +130,92 @@ fn conversation(app: &App, channel: &Channel, k: &Kit) -> El {
         list = list.child(empty_state(app, channel, k));
     }
     let me = app.core.place().me().map(|p| p.id);
-    for block in message::blocks(history, me, Timestamp::now()) {
-        list = list.child(message::view(app, channel, &block, k));
+    let blocks = message::blocks(history, me, Timestamp::now());
+    let said = message::said(app, channel, &blocks);
+    for (block, said) in blocks.iter().zip(said) {
+        list = list.child(message::view(app, channel, block, said, k));
     }
     list = list.child(working(app, channel, k));
     // Past what the window holds the list scrolls, following new text as it streams in.
-    row().w_full().justify_center().px(20.0).child(list).scroll(ScrollSpec { stick_bottom: true }).grow(1.0).min_h(0.0)
+    row()
+        .key("conversation")
+        .w_full()
+        .justify_center()
+        .px(20.0)
+        .child(list)
+        .scroll(ScrollSpec { stick_bottom: true })
+        .on_at_bottom(|s: &mut App, at| s.scrolled(at))
+        .grow(1.0)
+        .min_h(0.0)
+}
+
+/// A line of no height under the conversation: the jump button floats just above it.
+fn jump_line(app: &App, k: &Kit) -> El {
+    let line = row().w_full().h(0.0);
+    if app.at_bottom { line } else { line.child(jump(app, k).pin(None, Some(-44.0), Some(24.0), None)) }
+}
+
+/// Back to the newest message, with how many came since you scrolled up.
+fn jump(app: &App, k: &Kit) -> El {
+    let unseen = app.unseen();
+    let mut button = row()
+        .key("jump-latest")
+        .role("button")
+        .label("Jump to the latest")
+        .help("Jump to the latest")
+        .focusable(true)
+        .h(32.0)
+        .px(10.0)
+        .gap(6.0)
+        .radius(16.0)
+        .center_y()
+        .fill(k.c.surface_raised)
+        .border(1.0, k.c.border_weak)
+        .shadow(4.0, 12.0, rune::Color::BLACK.alpha(0.18))
+        .child(rune::icon(&super::icons::ARROW_DOWN, 15.0).color(k.c.text_base))
+        .on_press_tx(App::jump_to_latest);
+    if unseen > 0 {
+        button = button.child(text(format!("{unseen} new")).font(k.ty.small_medium).color(k.c.text_base));
+    }
+    k.interactive(button)
+}
+
+/// A message's menu, while a right-click has it open: the same actions as its hover strip.
+pub fn menu_overlays(app: &App, k: &Kit) -> Vec<El> {
+    let Some(menu) = &app.menu else { return Vec::new() };
+    let said = menu.said.clone();
+    let anchor = said.anchor;
+    let mut m = rune_kit::context_menu("message-menu", rune::el(), Some(menu.at)).on_close(App::close_menu);
+    if !said.text.is_empty() {
+        let text = said.text.clone();
+        let key = format!("copy-{}", anchor.0);
+        m = m.item(
+            rune_kit::MenuItem::new("Copy")
+                .icon(&super::icons::COPY)
+                .on_select_tx(move |s: &mut App, tx| s.copy(key.clone(), &text, tx)),
+        );
+        let quoted = said.text.clone();
+        m = m.item(
+            rune_kit::MenuItem::new("Quote").icon(&super::icons::QUOTE).on_select(move |s: &mut App| s.quote(&quoted)),
+        );
+    }
+    if let Some(again) = said.retry.clone() {
+        m = m.item(
+            rune_kit::MenuItem::new("Ask again")
+                .icon(&super::icons::ROTATE_CCW)
+                .on_select(move |s: &mut App| s.retry(again.clone())),
+        );
+    }
+    if let Some(mine) = said.edit.clone() {
+        m = m.item(
+            rune_kit::MenuItem::new("Edit and send again")
+                .icon(&super::icons::PENCIL)
+                .on_select(move |s: &mut App| s.edit_again(&mine)),
+        );
+    }
+    let mut layer = Vec::new();
+    let _ = m.build(k, &mut layer);
+    layer
 }
 
 /// Agents that are busy but quiet (no text streaming in, no question waiting): their avatar and
@@ -310,7 +391,8 @@ fn composer(app: &App, channel: &Channel, k: &Kit) -> El {
         .color(k.c.text_base)
         .placeholder(placeholder, k.c.text_faint)
         .on_edit(|s: &mut App| &mut s.composer)
-        .on_input_key(|s: &mut App, key, _| s.suggest_key(key))
+        .on_input_key(|s: &mut App, key, _| s.composer_key(key))
+        .on_input_paste(|s: &mut App, content, _| s.paste(content))
         .on_submit(|s: &mut App, _| s.submit());
     let empty = app.composer.text.trim().is_empty() && app.attaching.is_empty();
     let mut actions = row()

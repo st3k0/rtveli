@@ -499,6 +499,13 @@ marked dirty and written in one transaction per poll.
   notifications, panes), kept by `Places` as `prefs.json`. A missing field takes its default, a broken
   file starts over with a warning, and the older `notifications-off` marker is read once and folded
   in. `ui::kit` builds one `Kit` per theme and text size; Large adds two points to every style.
+- **A tool call keeps its input and output.** `ToolCall::input` (the command, or its arguments) and
+  `output` (text content or `rawOutput` from ACP, `aggregatedOutput` from Codex) are optional fields,
+  so stored messages need no migration. `ToolCall::keep_output` keeps the last 16 KB from a line
+  start: the end of a log is what matters.
+- **Chat actions are computed per block.** `ui::message::said` gives each bubble or turn its `Said`
+  (words, a message to ask again, your words to edit); the hover strip and the right-click menu read
+  the same. Files open through `App::opener` (`Opener::Record` in tests and previews).
 - **Known agent programs are one list.** `Provider::program(kind, model)` builds any of them, and
   `ProviderKind::is_program`, `has_effort` and `install_hint` say what each offers; pickers, Settings
   and model probes read those instead of naming providers. Keys use `ProviderKind::id` (`provider-grok`),

@@ -17,12 +17,16 @@ pub fn parse_update(update: &Value) -> Option<SessionEvent> {
             kind: str_of(update, "kind").unwrap_or_else(|| "other".into()),
             status: str_of(update, "status").map_or(ToolStatus::Pending, |s| ToolStatus::from_acp(&s)),
             edits: edits_of(update),
+            input: input_of(update),
+            output: output_of(update).map(|o| ToolCall::keep_output(&o)),
         })),
         "tool_call_update" => Some(SessionEvent::ToolCallUpdate(ToolCallUpdate {
             call_id: str_of(update, "toolCallId")?,
             title: str_of(update, "title"),
             status: str_of(update, "status").map(|s| ToolStatus::from_acp(&s)),
             edits: edits_of(update),
+            input: input_of(update),
+            output: output_of(update),
         })),
         "plan" => Some(SessionEvent::Plan(
             update.get("entries")?.as_array()?.iter().filter_map(|e| str_of(e, "content")).collect(),
@@ -32,6 +36,49 @@ pub fn parse_update(update: &Value) -> Option<SessionEvent> {
         }
         _ => None,
     }
+}
+
+/// What a call was given (`rawInput`): the command it runs, or its arguments as JSON.
+fn input_of(update: &Value) -> Option<String> {
+    let raw = update.get("rawInput")?;
+    let text = match raw {
+        Value::String(s) => s.clone(),
+        Value::Object(o) if o.is_empty() => return None,
+        Value::Object(o) => match o.get("command") {
+            Some(Value::String(command)) => command.clone(),
+            Some(Value::Array(parts)) => parts.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" "),
+            _ => serde_json::to_string_pretty(raw).ok()?,
+        },
+        Value::Null => return None,
+        other => serde_json::to_string_pretty(other).ok()?,
+    };
+    (!text.trim().is_empty()).then_some(text)
+}
+
+/// What a call printed or returned: its text content, else `rawOutput`.
+fn output_of(update: &Value) -> Option<String> {
+    let texts: Vec<&str> = update
+        .get("content")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|c| c.get("type").and_then(Value::as_str) == Some("content"))
+        .filter_map(|c| c.get("content")?.get("text")?.as_str())
+        .collect();
+    let text = if texts.is_empty() {
+        match update.get("rawOutput")? {
+            Value::String(s) => s.clone(),
+            Value::Object(o) => match o.get("output").or_else(|| o.get("stdout")) {
+                Some(Value::String(s)) => s.clone(),
+                _ => serde_json::to_string_pretty(&o).ok()?,
+            },
+            Value::Null => return None,
+            other => serde_json::to_string_pretty(other).ok()?,
+        }
+    } else {
+        texts.join("\n")
+    };
+    (!text.trim().is_empty()).then_some(text)
 }
 
 /// A `session/request_permission` request's params as a question for the user.
@@ -106,6 +153,23 @@ mod tests {
         assert_eq!(parse_update(&thought), Some(SessionEvent::ThoughtChunk("hm".into())));
         let image = json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "image", "data": "" } });
         assert_eq!(parse_update(&image), None);
+    }
+
+    #[test]
+    fn tool_calls_carry_their_input_and_output() {
+        let call = json!({ "sessionUpdate": "tool_call", "toolCallId": "t", "title": "Run tests",
+            "rawInput": { "command": "cargo test", "description": "Run the tests" } });
+        let Some(SessionEvent::ToolCall(call)) = parse_update(&call) else { panic!() };
+        assert_eq!((call.input.as_deref(), call.output), (Some("cargo test"), None));
+        let done = json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t", "status": "failed",
+            "content": [{ "type": "content", "content": { "type": "text", "text": "1 failed" } }] });
+        let Some(SessionEvent::ToolCallUpdate(update)) = parse_update(&done) else { panic!() };
+        assert_eq!(update.output.as_deref(), Some("1 failed"));
+        let raw = json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t", "rawOutput": { "stdout": "ok" },
+            "rawInput": { "path": "a.rs" } });
+        let Some(SessionEvent::ToolCallUpdate(update)) = parse_update(&raw) else { panic!() };
+        assert_eq!(update.output.as_deref(), Some("ok"));
+        assert!(update.input.is_some_and(|i| i.contains("\"path\": \"a.rs\"")));
     }
 
     #[test]

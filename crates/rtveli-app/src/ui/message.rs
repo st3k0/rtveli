@@ -8,12 +8,12 @@ use rtveli_core::model::{
     AgentId, Attachment, Author, Channel, Message, MessageBody, MessageId, PersonId, RunId, Timestamp, ToolCall,
     ToolStatus,
 };
-use rune::{El, col, row, spacer, text};
-use rune_kit::glyphs::{CARET_RIGHT, CHEVRON_DOWN, SPARKLE};
-use rune_kit::{Button, ButtonVariant, Kit, Markdown};
+use rune::{El, ScrollSpec, col, el, row, spacer, text};
+use rune_kit::glyphs::SPARKLE;
+use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit, Markdown};
 
-use super::{avatar, diff, dot, time};
-use crate::app::App;
+use super::{avatar, diff, dot, icons, time};
+use crate::app::{AGENT_LINK, App, Said};
 
 /// Entries by the same author this close together read as one turn.
 const TURN_GAP_MS: i64 = 10 * 60 * 1000;
@@ -106,13 +106,134 @@ pub fn blocks(history: &[Message], me: Option<PersonId>, now: Timestamp) -> Vec<
     out
 }
 
-pub fn view(app: &App, channel: &Channel, block: &Block<'_>, k: &Kit) -> El {
-    match block {
+pub fn view(app: &App, channel: &Channel, block: &Block<'_>, said: Option<Said>, k: &Kit) -> El {
+    let drawn = match block {
         Block::Day(day) => day_line(day, k),
-        Block::Mine(message) => marked(app, message, mine(message, k), k),
+        Block::Mine(message) => marked(app, message, mine(app, message, k), k),
         Block::Turn { author, at, items } => turn(app, channel, author, *at, items, k),
         Block::Event(message) => marked(app, message, event(app, message, k), k),
+    };
+    match said {
+        Some(said) => actionable(app, said, drawn, k),
+        None => drawn,
     }
+}
+
+/// What each block offers: copy and quote its words; ask again on an agent's latest turn
+/// while it rests; edit your latest message.
+pub fn said(app: &App, channel: &Channel, blocks: &[Block<'_>]) -> Vec<Option<Said>> {
+    let last_mine = blocks.iter().rposition(|b| matches!(b, Block::Mine(_)));
+    let last_turn = blocks.iter().rposition(|b| matches!(b, Block::Turn { author: Author::Agent(_), .. }));
+    let words = |m: &Message| match &m.body {
+        MessageBody::Agent { text } | MessageBody::User { text, .. } => Some(text.clone()),
+        _ => None,
+    };
+    blocks
+        .iter()
+        .enumerate()
+        .map(|(i, block)| match block {
+            Block::Mine(message) => {
+                let text = words(message).filter(|t| !t.trim().is_empty())?;
+                let edit = (Some(i) == last_mine).then(|| text.clone());
+                Some(Said { anchor: message.id, text, retry: None, edit })
+            }
+            Block::Turn { author, items, .. } => {
+                let first = match items.first()? {
+                    Item::Entry(m) => m.id,
+                    Item::Steps(steps) => steps.first()?.id,
+                };
+                let text: Vec<String> = items
+                    .iter()
+                    .filter_map(|item| match item {
+                        Item::Entry(m) => words(m),
+                        Item::Steps(_) => None,
+                    })
+                    .filter(|t| !t.trim().is_empty())
+                    .collect();
+                let resting = author.agent().is_some_and(|a| !app.core.status(a, channel.id).is_busy());
+                let retry = (Some(i) == last_turn && resting)
+                    .then(|| {
+                        blocks[..i].iter().rev().find_map(|b| if let Block::Mine(m) = b { words(m) } else { None })
+                    })
+                    .flatten()
+                    .filter(|t| !t.trim().is_empty());
+                if text.is_empty() && retry.is_none() {
+                    return None;
+                }
+                Some(Said { anchor: first, text: text.join("\n\n"), retry, edit: None })
+            }
+            Block::Day(_) | Block::Event(_) => None,
+        })
+        .collect()
+}
+
+/// A message with its actions: shown while the pointer is over it, and on a right-click.
+fn actionable(app: &App, said: Said, drawn: El, k: &Kit) -> El {
+    let anchor = said.anchor;
+    let shown = app.hovered == Some(anchor) || app.menu.as_ref().is_some_and(|m| m.said.anchor == anchor);
+    let menu_said = said.clone();
+    let mut out = col()
+        .key(format!("said-{}", anchor.0))
+        .w_full()
+        .child(drawn)
+        .on_hover_change(move |s: &mut App, inside, _| s.hover(anchor, inside))
+        .on_secondary_press(move |s: &mut App, at, _| s.open_menu(menu_said.clone(), at));
+    if shown {
+        out = out.child(actions(app, &said, k).pin(None, Some(-14.0), Some(0.0), None));
+    }
+    out
+}
+
+/// Copy, ask again, quote, edit: small buttons in a raised strip.
+fn actions(app: &App, said: &Said, k: &Kit) -> El {
+    let anchor = said.anchor;
+    let copy_key = format!("copy-{}", anchor.0);
+    let copied = app.copied.as_deref() == Some(copy_key.as_str());
+    let button = |glyph: &'static rune::Icon, label: &str| {
+        IconButton::new(glyph).variant(IconButtonVariant::GhostMuted).label(label.to_string()).help(label.to_string())
+    };
+    let text = said.text.clone();
+    let mut bar = row()
+        .key(format!("actions-{}", anchor.0))
+        .gap(2.0)
+        .padding(2.0)
+        .radius(8.0)
+        .fill(k.c.surface_raised)
+        .border(1.0, k.c.border_weak)
+        .shadow(2.0, 8.0, rune::Color::BLACK.alpha(0.12));
+    if !text.is_empty() {
+        let key = copy_key.clone();
+        bar = bar.child(
+            button(if copied { &icons::CHECK } else { &icons::COPY }, if copied { "Copied" } else { "Copy" })
+                .on_press_tx(move |s: &mut App, tx| s.copy(key.clone(), &text, tx))
+                .build(k)
+                .key(copy_key),
+        );
+        let quoted = said.text.clone();
+        bar = bar.child(
+            button(&icons::QUOTE, "Quote")
+                .on_press(move |s: &mut App| s.quote(&quoted))
+                .build(k)
+                .key(format!("quote-{}", anchor.0)),
+        );
+    }
+    if let Some(again) = said.retry.clone() {
+        bar = bar.child(
+            button(&icons::ROTATE_CCW, "Ask again")
+                .on_press(move |s: &mut App| s.retry(again.clone()))
+                .build(k)
+                .key(format!("retry-{}", anchor.0)),
+        );
+    }
+    if let Some(mine) = said.edit.clone() {
+        bar = bar.child(
+            button(&icons::PENCIL, "Edit and send again")
+                .on_press(move |s: &mut App| s.edit_again(&mine))
+                .build(k)
+                .key(format!("edit-{}", anchor.0)),
+        );
+    }
+    bar
 }
 
 /// The message a search went to stands out until another channel opens.
@@ -169,7 +290,7 @@ fn attachments(message: &Message, k: &Kit) -> Option<El> {
 }
 
 /// Your message: a bubble on the right, its time under it.
-fn mine(message: &Message, k: &Kit) -> El {
+fn mine(app: &App, message: &Message, k: &Kit) -> El {
     let said = message.body.text().unwrap_or_default().to_string();
     let mut out = col().key(format!("message-{}", message.id.0)).w_full().gap(3.0).items_end();
     // Files alone, with nothing said, need no bubble.
@@ -187,7 +308,13 @@ fn mine(message: &Message, k: &Kit) -> El {
     if let Some(files) = attachments(message, k) {
         out = out.child(row().max_w(BUBBLE_WIDTH).justify_end().child(files));
     }
-    out.child(text(time::clock(message.at)).font(k.ty.text_xsmall).color(k.c.text_faint).pr(6.0))
+    out.child(
+        text(time::clock(message.at))
+            .font(k.ty.text_xsmall)
+            .color(k.c.text_faint)
+            .pr(6.0)
+            .help(app.core.local_time(message.at)),
+    )
 }
 
 /// An agent's (or someone else's) entries under their avatar and name.
@@ -199,13 +326,12 @@ fn turn(app: &App, channel: &Channel, author: &Author, at: Timestamp, items: &[I
         Author::User => (avatar::you(32.0, k), "Someone at the server".to_string()),
         Author::System => (avatar::you(32.0, k), "Rtveli".to_string()),
     };
-    let mut body = col().gap(8.0).grow(1.0).shrink().min_w(0.0).child(
-        row()
-            .gap(8.0)
-            .center_y()
-            .child(text(name).font(k.ty.ui_medium).color(k.c.text_base))
-            .child(text(time::clock(at)).font(k.ty.text_xsmall).color(k.c.text_faint)),
-    );
+    let mut body =
+        col().gap(8.0).grow(1.0).shrink().min_w(0.0).child(
+            row().gap(8.0).center_y().child(text(name).font(k.ty.ui_medium).color(k.c.text_base)).child(
+                text(time::clock(at)).font(k.ty.text_xsmall).color(k.c.text_faint).help(app.core.local_time(at)),
+            ),
+        );
     for item in items {
         body = body.child(match item {
             Item::Entry(message) => entry(app, channel, message, k),
@@ -223,12 +349,9 @@ fn entry(app: &App, channel: &Channel, message: &Message, k: &Kit) -> El {
 fn entry_body(app: &App, channel: &Channel, message: &Message, k: &Kit) -> El {
     let key = format!("message-{}", message.id.0);
     match &message.body {
-        MessageBody::Agent { text: said } => col().key(key).w_full().child(
-            Markdown::new(said.clone())
-                .streaming(app.core.is_streaming(channel.id, message.id))
-                .selectable(true)
-                .build(k),
-        ),
+        MessageBody::Agent { text: said } => {
+            col().key(key).w_full().child(agent_text(app, channel, message.id, said, k))
+        }
         MessageBody::User { text: said, .. } => {
             let mut out = col().key(key).w_full().gap(6.0);
             if !said.is_empty() {
@@ -240,15 +363,7 @@ fn entry_body(app: &App, channel: &Channel, message: &Message, k: &Kit) -> El {
                 None => out,
             }
         }
-        MessageBody::Thought { text: thought } => col()
-            .key(key)
-            .w_full()
-            .gap(2.0)
-            .pl(10.0)
-            .child(text("Thinking").font(k.ty.text_xsmall_medium).color(k.c.text_faint))
-            .child(
-                text(thought.clone()).font(k.ty.small.italic()).color(k.c.text_muted).wrap().w_full().selectable(true),
-            ),
+        MessageBody::Thought { text: thought } => thought_view(app, channel, message.id, thought, k).key(key),
         MessageBody::Notice { text: note } => {
             text(note.clone()).key(key).font(k.ty.small).color(k.c.text_muted).wrap().w_full()
         }
@@ -356,13 +471,20 @@ fn steps_view(app: &App, steps: &[&Message], k: &Kit) -> El {
     }
     for (message, call) in &calls {
         if open {
-            out = out.child(step(message, call, calls.len() > 1, k));
+            out = out.child(step(app, message, call, calls.len() > 1, k));
         }
         for (i, edit) in call.edits.iter().enumerate() {
             out = out.child(diff::view(app, message.id, i, edit, folder, k));
         }
     }
     out
+}
+
+/// Whether a step shows its input and output: a failed one does, unless the person said
+/// otherwise; others don't, unless they did.
+pub fn step_open(app: &App, message: &Message, call: &ToolCall) -> bool {
+    let has = call.input.is_some() || call.output.is_some();
+    has && ((call.status == ToolStatus::Failed) != app.steps_toggled.contains(&message.id))
 }
 
 /// "▸ 4 steps · Run `cargo test`" with how it went; pressing it opens or closes the group.
@@ -388,7 +510,7 @@ fn summary(first: MessageId, calls: &[(&Message, &ToolCall)], open: bool, k: &Ki
         .gap(8.0)
         .center_y()
         .radius(k.radius.md)
-        .child(rune::icon(if open { &CHEVRON_DOWN } else { &CARET_RIGHT }, 12.0).color(k.c.text_muted))
+        .child(rune::icon(if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, 13.0).color(k.c.text_muted))
         .child(text(format!("{} steps", calls.len())).font(k.ty.small_medium).color(k.c.text_muted))
         .child(text(last).font(k.ty.mono).color(k.c.text_faint).truncate().shrink())
         .child(spacer())
@@ -397,15 +519,18 @@ fn summary(first: MessageId, calls: &[(&Message, &ToolCall)], open: bool, k: &Ki
     k.interactive(line.fill(k.c.surface_weak))
 }
 
-fn step(message: &Message, call: &ToolCall, indented: bool, k: &Kit) -> El {
+fn step(app: &App, message: &Message, call: &ToolCall, indented: bool, k: &Kit) -> El {
     let color = match call.status {
         ToolStatus::Pending => k.c.text_faint,
         ToolStatus::InProgress => k.c.info.fg,
         ToolStatus::Completed => k.c.success.fg,
         ToolStatus::Failed => k.c.danger.fg,
     };
-    row()
-        .key(format!("message-{}", message.id.0))
+    let id = message.id;
+    let opens = call.input.is_some() || call.output.is_some();
+    let open = step_open(app, message, call);
+    let mut line = row()
+        .key(format!("step-{}", id.0))
         .w_full()
         .h(28.0)
         .pl(if indented { 30.0 } else { 10.0 })
@@ -417,7 +542,181 @@ fn step(message: &Message, call: &ToolCall, indented: bool, k: &Kit) -> El {
         .child(dot(color, 7.0))
         .child(text(tool_title(call)).font(k.ty.mono).color(k.c.text_base).truncate().shrink())
         .child(spacer())
-        .child(text(call.status.label()).font(k.ty.small).color(k.c.text_muted))
+        .child(text(call.status.label()).font(k.ty.small).color(k.c.text_muted));
+    if opens {
+        line = k.interactive(
+            line.role("button")
+                .label(format!("{} details", tool_title(call)))
+                .focusable(true)
+                .expanded(open)
+                .child(
+                    rune::icon(if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, 13.0)
+                        .color(k.c.text_faint),
+                )
+                .on_press(move |s: &mut App| s.toggle_step(id)),
+        );
+    }
+    let mut out = col().key(format!("message-{}", id.0)).w_full().gap(2.0).child(line);
+    if open {
+        out = out.child(step_details(id, call, indented, k));
+    }
+    out
+}
+
+/// What a step was given and what it printed, in a terminal-like box that scrolls when long.
+fn step_details(id: MessageId, call: &ToolCall, indented: bool, k: &Kit) -> El {
+    let mut body = col().w_full().gap(6.0);
+    if let Some(input) = &call.input {
+        body = body.child(
+            text(format!("$ {input}"))
+                .key(format!("step-input-{}", id.0))
+                .font(k.ty.mono)
+                .color(k.c.text_base)
+                .wrap()
+                .w_full()
+                .selectable(true),
+        );
+    }
+    if let Some(output) = &call.output {
+        let ink = if call.status == ToolStatus::Failed { k.c.danger.fg } else { k.c.text_muted };
+        body = body.child(
+            text(output.clone())
+                .key(format!("step-output-{}", id.0))
+                .font(k.ty.mono)
+                .color(ink)
+                .wrap()
+                .w_full()
+                .selectable(true),
+        );
+    }
+    col().w_full().pl(if indented { 20.0 } else { 0.0 }).child(
+        col()
+            .w_full()
+            .max_h(240.0)
+            .px(12.0)
+            .py(10.0)
+            .radius(k.radius.md)
+            .fill(super::tone(k, 0.05))
+            .border(1.0, k.c.border_weak)
+            .child(body)
+            .scroll(ScrollSpec { stick_bottom: true }),
+    )
+}
+
+/// An agent's words: markdown whose links open (agents' names open their chats) and whose code
+/// blocks have Copy.
+fn agent_text(app: &App, channel: &Channel, id: MessageId, said: &str, k: &Kit) -> El {
+    let agents: Vec<(String, AgentId)> = app.core.agents().iter().map(|a| (a.name().to_string(), a.id)).collect();
+    let copied = app.copied.clone();
+    // The same kit, for building the code blocks' buttons later.
+    let kit = super::kit(k.dark, app.prefs.text_size);
+    Markdown::new(link_mentions(said, &agents))
+        .streaming(app.core.is_streaming(channel.id, id))
+        .selectable(true)
+        .on_link_tx(|s: &mut App, url, tx| s.open_link(url, tx))
+        .code_frame(move |frame, code| {
+            let key = format!("code-{}-{}", id.0, code.index);
+            let done = copied.as_deref() == Some(key.as_str());
+            let source = code.source.to_string();
+            let copy_key = key.clone();
+            let copy = IconButton::new(if done { &icons::CHECK } else { &icons::COPY })
+                .variant(IconButtonVariant::GhostMuted)
+                .label(if done { "Copied" } else { "Copy code" })
+                .help(if done { "Copied" } else { "Copy code" })
+                .on_press_tx(move |s: &mut App, tx| s.copy(copy_key.clone(), &source, tx));
+            el().w_full().child(frame).child(copy.build(kit).key(format!("{key}-copy")).pin(
+                None,
+                Some(4.0),
+                Some(4.0),
+                None,
+            ))
+        })
+        .build(k)
+}
+
+/// `@Name` outside code as a link to that agent's chat.
+pub fn link_mentions(text: &str, agents: &[(String, AgentId)]) -> String {
+    if agents.is_empty() || !text.contains('@') {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut fenced = false;
+    for line in text.split_inclusive('\n') {
+        if line.trim_start().starts_with("```") {
+            fenced = !fenced;
+            out.push_str(line);
+            continue;
+        }
+        if fenced {
+            out.push_str(line);
+            continue;
+        }
+        // Outside inline code only: between backticks stays as written.
+        for (i, part) in line.split('`').enumerate() {
+            if i > 0 {
+                out.push('`');
+            }
+            if i % 2 == 1 {
+                out.push_str(part);
+            } else {
+                out.push_str(&link_names(part, agents));
+            }
+        }
+    }
+    out
+}
+
+fn link_names(part: &str, agents: &[(String, AgentId)]) -> String {
+    let mut out = String::with_capacity(part.len());
+    let mut rest = part;
+    while let Some(at) = rest.find('@') {
+        let before = rest[..at].chars().next_back();
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 1..];
+        let found =
+            agents.iter().filter(|(name, _)| after.starts_with(name.as_str())).max_by_key(|(name, _)| name.len());
+        let starts_word = before.is_none_or(|c| !c.is_alphanumeric() && c != '[');
+        match found {
+            Some((name, id))
+                if starts_word
+                    && after[name.len()..].chars().next().is_none_or(|c| !c.is_alphanumeric() && c != '_') =>
+            {
+                out.push_str(&format!("[@{name}]({AGENT_LINK}{})", id.0));
+                rest = &after[name.len()..];
+            }
+            _ => {
+                out.push('@');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// An agent's thinking: open while it arrives, then folded to one line that opens it again.
+fn thought_view(app: &App, channel: &Channel, id: MessageId, thought: &str, k: &Kit) -> El {
+    let arriving = app.core.is_streaming(channel.id, id);
+    let open = arriving != app.thoughts_toggled.contains(&id);
+    let head = row()
+        .key(format!("thought-{}", id.0))
+        .role("button")
+        .label("Thinking")
+        .focusable(true)
+        .expanded(open)
+        .gap(4.0)
+        .py(2.0)
+        .center_y()
+        .child(text(if arriving { "Thinking" } else { "Thought" }).font(k.ty.text_xsmall_medium).color(k.c.text_faint))
+        .child(rune::icon(if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, 12.0).color(k.c.text_faint))
+        .on_press(move |s: &mut App| s.toggle_thought(id));
+    let mut out = col().w_full().gap(2.0).pl(10.0).child(head);
+    if open {
+        out = out.child(
+            text(thought.to_string()).font(k.ty.small.italic()).color(k.c.text_muted).wrap().w_full().selectable(true),
+        );
+    }
+    out
 }
 
 /// Handoffs, workflow steps, approvals and Rtveli's notes: centered, between turns.
