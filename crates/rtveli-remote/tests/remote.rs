@@ -99,7 +99,7 @@ fn the_owner_manages_and_other_channels_load_when_shown() {
 fn owners_invite_and_remove_people() {
     let server = demo_server();
     let (mut owner, _) = connect(&server, &server.owner);
-    let names = |r: &mut Remote| r.team().unwrap().into_iter().map(|p| p.name).collect::<Vec<_>>();
+    let names = |r: &mut Remote| r.team().iter().map(|p| p.name.clone()).collect::<Vec<_>>();
     assert_eq!(names(&mut owner).len(), 2);
 
     let (tamar, link) = owner.invite_member("Tamar").unwrap();
@@ -116,6 +116,7 @@ fn owners_invite_and_remove_people() {
 
     owner.remove_member(tamar.id).unwrap();
     assert!(!names(&mut owner).contains(&"Tamar".to_string()));
+    wait(&mut member, "the member's list to follow", |r| r.team().iter().all(|p| p.name != "Tamar"));
     assert!(Remote::connect(Link::parse(&link).unwrap(), Arc::new(|| {})).is_err(), "their link stops working");
     assert!(owner.invite_member("  ").is_err(), "a name is needed");
 }

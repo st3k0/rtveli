@@ -1,24 +1,21 @@
-//! A server's people, under its workspace: everyone sees who's on it; owners invite someone
-//! (their link shows once, to copy) and remove someone.
+//! What a server's owners hand out: its people (everyone sees them; owners invite and remove)
+//! and its webhooks (owners only). New links and addresses show once, to copy.
 
-use rtveli_core::model::Role;
-use rune::{El, col, row, text};
-use rune_kit::{Button, ButtonVariant, Kit, TextInput};
+use rtveli_core::model::{AgentId, Role};
+use rune::{El, Tx, col, row, text};
+use rune_kit::{Button, ButtonVariant, Checkbox, Kit, TextInput};
 
 use super::{card, section};
-use crate::app::{App, INVITE_COPIED};
+use crate::app::{App, HOOK_COPIED, INVITE_COPIED, Secret};
 use crate::ui::{avatar, form, icons};
 
-pub fn view(app: &App, k: &Kit) -> El {
+pub fn people(app: &App, k: &Kit) -> El {
     let place = app.core.place();
     let me = place.me().map(|p| p.id);
     let manage = place.can_manage();
-    let people = &app.people;
+    let form_state = &app.people;
     let mut list = card(k).key("people").gap(0.0).padding(0.0);
-    for (i, person) in people.people.iter().enumerate() {
-        if i > 0 {
-            list = list.child(rune::el().w_full().h(1.0).fill(k.c.border_weak));
-        }
+    for (i, person) in app.core.team().iter().enumerate() {
         let id = person.id;
         let you = Some(id) == me;
         let name = if you { format!("{} (you)", person.name) } else { person.name.clone() };
@@ -43,92 +40,212 @@ pub fn view(app: &App, k: &Kit) -> El {
                     .child(text(role).font(k.ty.small).color(k.c.text_muted)),
             );
         if manage && !you {
-            let asking = people.confirm_remove == Some(id);
-            line = line.child(
-                Button::new(if asking { "Remove them?" } else { "Remove" })
-                    .variant(if asking { ButtonVariant::Danger } else { ButtonVariant::GhostMuted })
-                    .help("Their link stops working.")
-                    .on_press(move |s: &mut App| s.remove_person(id))
-                    .build(k)
-                    .key(format!("person-remove-{}", id.0)),
-            );
+            line = line.child(remove_button(
+                "Remove",
+                format!("person-remove-{}", id.0),
+                form_state.confirm_remove == Some(id),
+                "Their link stops working.",
+                move |s: &mut App| s.remove_person(id),
+                k,
+            ));
         }
-        list = list.child(line);
-    }
-    if people.people.is_empty() && people.error.is_none() {
-        list = list.child(row().px(14.0).py(12.0).child(text("Nobody yet.").font(k.ty.small).color(k.c.text_muted)));
+        list = list.child(divided(i, line, k));
     }
 
     let mut part = col().w_full().gap(10.0).child(list);
     if manage {
-        part = part.child(invite(app, k));
+        let field = TextInput::new(&form_state.name)
+            .placeholder("Their name, like Tamar")
+            .width(None)
+            .on_edit(|s: &mut App| &mut s.people.name)
+            .on_submit(|s: &mut App, _| s.invite())
+            .build(k)
+            .key("invite-name");
+        let mut body = card(k).child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .center_y()
+                .child(row().grow(1.0).shrink().child(field))
+                .child(Button::new("Invite").icon(&icons::USER_PLUS).on_press(App::invite).build(k).key("invite")),
+        );
+        if let Some(secret) = &form_state.invited {
+            body = body.child(shown_once(
+                "invited",
+                &format!(
+                    "{}'s link. Send it privately: it's shown only now, and works until you remove them.",
+                    secret.name
+                ),
+                secret,
+                app.copied.as_deref() == Some(INVITE_COPIED),
+                App::copy_invite,
+                k,
+            ));
+        }
+        part = part.child(body);
     }
-    if let Some(error) = &people.error {
+    if let Some(error) = &form_state.error {
         part = part.child(form::error("people-error", error, k));
     }
     section("People", part, k)
 }
 
-/// A name to invite, and the last invite's link.
-fn invite(app: &App, k: &Kit) -> El {
-    let field = TextInput::new(&app.people.name)
-        .placeholder("Their name, like Tamar")
-        .width(None)
-        .on_edit(|s: &mut App| &mut s.people.name)
-        .on_submit(|s: &mut App, _| s.invite())
-        .build(k)
-        .key("invite-name");
-    let mut body = card(k).child(
-        row()
+/// The server's webhooks, which put tasks on its board, and a form for a new one.
+pub fn webhooks(app: &App, k: &Kit) -> El {
+    let hooks = &app.hooks;
+    let mut list = card(k).key("hooks").gap(0.0).padding(0.0);
+    for (i, hook) in app.core.hooks().iter().enumerate() {
+        let id = hook.id;
+        let who = hook.spec.assignee.and_then(|a| app.core.agent(a)).map_or("Nobody yet", |a| a.name());
+        let under = if hook.spec.start { format!("For {who}, started at once") } else { format!("For {who}") };
+        let line = row()
+            .key(format!("hook-{}", id.0))
             .w_full()
-            .gap(8.0)
+            .px(14.0)
+            .py(10.0)
+            .gap(12.0)
             .center_y()
-            .child(row().grow(1.0).shrink().child(field))
-            .child(Button::new("Invite").icon(&icons::USER_PLUS).on_press(App::invite).build(k).key("invite")),
-    );
-    if let Some((name, link)) = &app.people.invited {
-        let copied = app.copied.as_deref() == Some(INVITE_COPIED);
-        body = body.child(
-            col()
-                .key("invited")
+            .child(
+                col()
+                    .grow(1.0)
+                    .shrink()
+                    .min_w(0.0)
+                    .child(text(hook.spec.name.clone()).font(k.ty.ui_medium).color(k.c.text_base).truncate())
+                    .child(text(under).font(k.ty.small).color(k.c.text_muted)),
+            )
+            .child(remove_button(
+                "Delete",
+                format!("hook-delete-{}", id.0),
+                hooks.confirm_delete == Some(id),
+                "Its address stops working.",
+                move |s: &mut App| s.delete_hook(id),
+                k,
+            ));
+        list = list.child(divided(i, line, k));
+    }
+    if app.core.hooks().is_empty() {
+        list = list.child(row().px(14.0).py(12.0).child(text("None yet.").font(k.ty.small).color(k.c.text_muted)));
+    }
+
+    let name = TextInput::new(&hooks.name)
+        .placeholder("GitHub issues")
+        .width(None)
+        .on_edit(|s: &mut App| &mut s.hooks.name)
+        .on_submit(|s: &mut App, _| s.create_hook())
+        .build(k)
+        .key("hook-name");
+    let mut who = row().gap(6.0).flex_wrap().child(form::chip(
+        "hook-nobody".into(),
+        "Nobody yet".into(),
+        hooks.assignee.is_none(),
+        None,
+        Box::new(|s| s.choose_hook_assignee(None)),
+        k,
+    ));
+    for agent in app.core.agents() {
+        let id: AgentId = agent.id;
+        who = who.child(form::chip(
+            format!("hook-assignee-{}", id.0),
+            agent.name().to_string(),
+            hooks.assignee == Some(id),
+            Some(avatar::agent(app, id, 16.0)),
+            Box::new(move |s| s.choose_hook_assignee(Some(id))),
+            k,
+        ));
+    }
+    let start = Checkbox::new(hooks.start)
+        .label("Start them at once")
+        .description("Its agent picks each task up as it comes, instead of waiting on the board.")
+        .disabled(hooks.assignee.is_none())
+        .on_toggle(|s: &mut App| s.hooks.start = !s.hooks.start)
+        .build(k)
+        .key("hook-start");
+    let mut body = card(k)
+        .child(form::field("Name", "What posts to it, in a few words.", name, k))
+        .child(text("Its tasks go to").font(k.ty.small_medium).color(k.c.text_muted))
+        .child(who)
+        .child(start)
+        .child(row().child(Button::new("Make a webhook").on_press(App::create_hook).build(k).key("hook-create")));
+    if let Some(secret) = &hooks.made {
+        body = body.child(shown_once(
+            "hook-made",
+            &format!(
+                "The address for \u{201c}{}\u{201d}. Keep it secret: anyone with it can put tasks on the board. It's shown only now.",
+                secret.name
+            ),
+            secret,
+            app.copied.as_deref() == Some(HOOK_COPIED),
+            App::copy_hook,
+            k,
+        ));
+    }
+    if let Some(error) = &hooks.error {
+        body = body.child(form::error("hook-error", error, k));
+    }
+
+    let intro = text(
+        "Post JSON with a title (and notes, url) to a webhook's address, or point a GitHub repository's issue events at it, and the task goes on the board.",
+    )
+    .font(k.ty.small)
+    .color(k.c.text_muted)
+    .wrap()
+    .w_full();
+    section("Webhooks", col().w_full().gap(10.0).child(intro).child(list).child(body), k)
+}
+
+/// A row in a card, under a line unless it's the first.
+fn divided(i: usize, line: El, k: &Kit) -> El {
+    if i == 0 { line } else { col().w_full().child(rune::el().w_full().h(1.0).fill(k.c.border_weak)).child(line) }
+}
+
+/// `label`, then a red "Sure? Press again" until the second press.
+fn remove_button(
+    label: &'static str,
+    key: String,
+    asking: bool,
+    help: &str,
+    press: impl Fn(&mut App) + 'static,
+    k: &Kit,
+) -> El {
+    Button::new(if asking { "Sure? Press again" } else { label })
+        .variant(if asking { ButtonVariant::Danger } else { ButtonVariant::GhostMuted })
+        .help(help.to_string())
+        .on_press(press)
+        .build(k)
+        .key(key)
+}
+
+/// A secret just made: what it is, then the address in one line with Copy.
+fn shown_once(key: &str, note: &str, secret: &Secret, copied: bool, copy: fn(&mut App, &mut Tx), k: &Kit) -> El {
+    col()
+        .key(key.to_string())
+        .w_full()
+        .gap(8.0)
+        .child(text(note.to_string()).font(k.ty.small).color(k.c.text_muted).wrap().w_full())
+        .child(
+            row()
                 .w_full()
                 .gap(8.0)
-                .child(
-                    text(format!(
-                        "{name}'s link. Send it privately: it's shown only now, and works until you remove them."
-                    ))
-                    .font(k.ty.small)
-                    .color(k.c.text_muted)
-                    .wrap()
-                    .w_full(),
-                )
+                .center_y()
                 .child(
                     row()
-                        .w_full()
-                        .gap(8.0)
-                        .center_y()
-                        .child(
-                            row()
-                                .grow(1.0)
-                                .shrink()
-                                .min_w(0.0)
-                                .px(10.0)
-                                .py(7.0)
-                                .radius(8.0)
-                                .fill(k.c.surface_base)
-                                .border(1.0, k.c.border_weak)
-                                .child(text(link.clone()).font(k.ty.mono).color(k.c.text_base).truncate().shrink()),
-                        )
-                        .child(
-                            Button::new(if copied { "Copied" } else { "Copy link" })
-                                .icon(if copied { &icons::CHECK } else { &icons::COPY })
-                                .variant(ButtonVariant::Neutral)
-                                .on_press_tx(App::copy_invite)
-                                .build(k)
-                                .key("invite-copy"),
-                        ),
+                        .grow(1.0)
+                        .shrink()
+                        .min_w(0.0)
+                        .px(10.0)
+                        .py(7.0)
+                        .radius(8.0)
+                        .fill(k.c.surface_base)
+                        .border(1.0, k.c.border_weak)
+                        .child(text(secret.address.clone()).font(k.ty.mono).color(k.c.text_base).truncate().shrink()),
+                )
+                .child(
+                    Button::new(if copied { "Copied" } else { "Copy" })
+                        .icon(if copied { &icons::CHECK } else { &icons::COPY })
+                        .variant(ButtonVariant::Neutral)
+                        .on_press_tx(copy)
+                        .build(k)
+                        .key(format!("{key}-copy")),
                 ),
-        );
-    }
-    body
+        )
 }

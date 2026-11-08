@@ -28,7 +28,7 @@ pub fn view(app: &App, channel: &Channel, k: &Kit) -> El {
         .h_full()
         .fill(k.c.surface_base)
         .child(bar)
-        .child(super::scrolling(col().w_full().px(14.0).pb(16.0).gap(14.0).children(parts)).key("details-body"))
+        .child(super::scrolling("details-body", col().w_full().px(14.0).pb(16.0).gap(14.0).children(parts)))
 }
 
 fn agent_parts(app: &App, agent: &Agent, channel: &Channel, k: &Kit) -> Vec<El> {

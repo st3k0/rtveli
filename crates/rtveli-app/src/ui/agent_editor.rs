@@ -77,7 +77,7 @@ pub fn view(app: &App, k: &Kit) -> El {
         .min_h(0.0)
         .child(header)
         .child(separator(k))
-        .child(super::scrolling(body))
+        .child(super::scrolling("agent-editor-scroll", body))
 }
 
 /// The agent's colour: a bright row and a deep one.

@@ -221,11 +221,11 @@ pub fn tone(k: &Kit, amount: f32) -> Color {
     k.c.bg_base.mix(k.c.text_base, amount)
 }
 
-/// `content`, scrolling in the space left to it. Padding goes on `content`, never on the
-/// scroller: a scroller doesn't count its own bottom padding, so the end of a page would sit
+/// `content`, scrolling in the space left to it, keyed `key`. Padding goes on `content`, never on
+/// the scroller: a scroller doesn't count its own bottom padding, so the end of a page would sit
 /// flush against the window, cut off, with nothing left to scroll.
-pub fn scrolling(content: El) -> El {
-    col().w_full().child(content).scroll(ScrollSpec { stick_bottom: false }).grow(1.0).min_h(0.0)
+pub fn scrolling(key: impl Into<String>, content: El) -> El {
+    col().key(key.into()).w_full().child(content).scroll(ScrollSpec { stick_bottom: false }).grow(1.0).min_h(0.0)
 }
 
 /// A path as people read it: the home folder as `~`.

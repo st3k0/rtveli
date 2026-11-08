@@ -282,8 +282,12 @@ impl Workspace for Remote {
         self.http.get_with("/api/search", "q", query).map_err(|e| CoreError::Remote(e.to_string()))
     }
 
-    fn team(&mut self) -> Result<Vec<Person>, CoreError> {
-        self.http.get("/api/people").map_err(|e| CoreError::Remote(e.to_string()))
+    fn team(&self) -> &[Person] {
+        &self.state.snapshot.people
+    }
+
+    fn server_url(&self) -> Option<&str> {
+        Some(&self.link.server)
     }
 
     fn invite_member(&mut self, name: &str) -> Result<(Person, String), CoreError> {
@@ -297,14 +301,21 @@ impl Workspace for Remote {
             .post_json("/api/people", &serde_json::json!({ "name": name }))
             .map_err(|e| CoreError::Remote(e.to_string()))?;
         let link = Link { server: self.link.server.clone(), token: invited.token };
+        // The list shows them at once, rather than when the watcher next fetches.
+        if let Err(e) = self.refresh() {
+            self.problem = Some(e.to_string());
+        }
         Ok((invited.person, link.to_string()))
     }
 
     fn remove_member(&mut self, person: PersonId) -> Result<(), CoreError> {
         self.http
             .delete::<serde::de::IgnoredAny>(&format!("/api/people/{}", person.0))
-            .map(|_| ())
-            .map_err(|e| CoreError::Remote(e.to_string()))
+            .map_err(|e| CoreError::Remote(e.to_string()))?;
+        if let Err(e) = self.refresh() {
+            self.problem = Some(e.to_string());
+        }
+        Ok(())
     }
 
     fn unread(&self, channel: ChannelId) -> usize {

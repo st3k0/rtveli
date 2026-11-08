@@ -24,7 +24,29 @@ pub fn page(key: &str, title: &str, fields: Vec<El>, k: &Kit) -> El {
                 .child(text(title.to_string()).font(k.ty.ui_medium).color(k.c.text_base)),
         )
         .child(separator(k))
-        .child(super::scrolling(col().w_full().padding(24.0).child(form)))
+        .child(super::scrolling(format!("{key}-scroll"), col().w_full().padding(24.0).child(form)))
+}
+
+/// One choice among a few, as a pill: chosen, it's filled. Agents to assign, places to work.
+pub fn chip(key: String, label: String, chosen: bool, face: Option<El>, press: Box<dyn Fn(&mut App)>, k: &Kit) -> El {
+    let mut chip = row()
+        .key(key)
+        .role("button")
+        .label(label.clone())
+        .focusable(true)
+        .checked(chosen)
+        .gap(6.0)
+        .px(10.0)
+        .py(5.0)
+        .radius(14.0)
+        .center_y()
+        .border(1.0, if chosen { k.c.text_base } else { k.c.border_weak })
+        .on_press(move |s: &mut App| press(s));
+    if let Some(face) = face {
+        chip = chip.child(face);
+    }
+    chip = chip.child(text(label).font(k.ty.small_medium).color(k.c.text_base));
+    if chosen { chip.fill(super::tone(k, 0.08)) } else { k.interactive(chip) }
 }
 
 /// A labelled control with a line of help under it.
