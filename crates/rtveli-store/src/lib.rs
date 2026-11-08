@@ -3,6 +3,7 @@
 //! The database is the source of truth for agents, channels and history. Providers keep their
 //! own sessions, but those are disposable: a new session is rebuilt from what is stored here.
 
+mod activity;
 mod agents;
 mod attachments;
 mod branches;

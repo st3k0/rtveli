@@ -182,7 +182,8 @@ fn posted_messages_show_at_once_and_merged_changes_match_the_server() {
 /// front, and stay while new ones arrive.
 #[test]
 fn older_messages_load_a_page_at_a_time() {
-    let server = demo_server();
+    // It sends hundreds of messages at once, on purpose.
+    let server = rtveli_server::test_support::demo_server_with(rtveli_server::limits::Rates::unlimited());
     let (mut remote, _) = connect(&server, &server.owner);
     let (launch, docs) = (channel(&remote, "launch"), channel(&remote, "docs"));
     for i in 0..420 {

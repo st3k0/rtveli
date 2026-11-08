@@ -29,6 +29,8 @@ impl Core {
         let person = self.store.create_person(name.trim(), role, &hash(&token))?;
         self.mark_all_read(Some(person.id))?;
         tracing::info!(person = %person.id, role = role.as_str(), "person invited");
+        let as_what = if role == Role::Owner { "an owner" } else { "a member" };
+        self.log(rtveli_model::ActivityKind::Invite, format!("Invited {} as {as_what}", person.name));
         Ok((person, token))
     }
 
@@ -45,7 +47,12 @@ impl Core {
     }
 
     pub fn remove_person(&mut self, person: PersonId) -> Result<(), CoreError> {
-        Ok(self.store.delete_person(person)?)
+        let name = self.store.people()?.into_iter().find(|p| p.id == person).map(|p| p.name);
+        self.store.delete_person(person)?;
+        if let Some(name) = name {
+            self.log(rtveli_model::ActivityKind::Removal, format!("Removed {name}"));
+        }
+        Ok(())
     }
 }
 

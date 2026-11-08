@@ -903,6 +903,11 @@ fn a_rejected_approval_ends_the_run() {
     settle(&mut core);
     assert_eq!(status_of(&core, report), Some(RunStatus::Rejected));
     assert_eq!(replies(&core, launch, ada).len(), 1, "the step after the approval never ran");
+    let logged = core.activity().unwrap();
+    assert_eq!(
+        (logged[0].who.as_str(), logged[0].kind, logged[0].text.as_str()),
+        ("You", rtveli_core::model::ActivityKind::Approval, "Rejected step 2 of \u{201c}Weekly report\u{201d}")
+    );
     assert!(matches!(core.execute(Command::AnswerApproval { run, approve: true }), Err(CoreError::NoSuchRun)));
 }
 
@@ -1444,4 +1449,57 @@ fn budgets_hold_work_until_raised_or_let_through_once() {
     settle(&mut core);
     assert_eq!(turns(&core), 5);
     assert!(core.execute(Command::SetBudget { budget: Budget { agent: None, limit: Limit::Tokens(0) } }).is_err());
+}
+
+/// Each decision goes in the activity log with who made it: a person answering, a rule, someone
+/// inviting or removing, a webhook.
+#[test]
+fn the_activity_log_says_who_decided_what() {
+    use rtveli_core::model::{ActivityKind, Author, HookSpec, Role};
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let (mirian, _) = core.invite("Mirian", Role::Owner).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let channel = dm(&core, ada);
+
+    send(&mut core, channel, "permission please");
+    wait_until(&mut core, |c| !c.permissions(channel).is_empty());
+    let allow = core.permissions(channel)[0].1.options.iter().find(|o| o.kind.allows()).map(|o| o.id.clone());
+    core.execute_as(
+        Author::Person(mirian.as_ref()),
+        Command::AnswerPermission { channel, agent: ada, option_id: allow },
+    )
+    .unwrap();
+    settle(&mut core);
+    core.execute(Command::AddPermissionRule { agent: Some(ada), pattern: "Run `ls`".into(), allow: true }).unwrap();
+    send(&mut core, channel, "permission please");
+    settle(&mut core);
+
+    let kim = core.acting_as(Author::Person(mirian.as_ref()), |core| core.invite("Kim", Role::Member)).unwrap().0;
+    core.acting_as(Author::Person(mirian.as_ref()), |core| core.remove_person(kim.id)).unwrap();
+    let spec = HookSpec { name: "GitHub issues".into(), assignee: None, channel: None, start: false };
+    let Outcome::HookCreated { token, .. } = core.execute(Command::CreateHook { spec }).unwrap() else {
+        panic!("hook")
+    };
+    core.hook_task(&token, &json!({ "title": "Sign-in fails" })).unwrap();
+
+    let mut log: Vec<(String, ActivityKind, String)> =
+        core.activity().unwrap().into_iter().map(|a| (a.who, a.kind, a.text)).collect();
+    log.reverse();
+    let row = |who: &str, kind, text: &str| (who.to_string(), kind, text.to_string());
+    assert_eq!(
+        log,
+        [
+            row("You", ActivityKind::Invite, "Invited Mirian as an owner"),
+            row("Mirian", ActivityKind::Permission, "Allow once: Run `ls` (Ada's chat)"),
+            row("A rule", ActivityKind::Permission, "Allowed by your rule: Run `ls` (Ada's chat)"),
+            row("Mirian", ActivityKind::Invite, "Invited Kim as a member"),
+            row("Mirian", ActivityKind::Removal, "Removed Kim"),
+            row(
+                "Webhook \u{201c}GitHub issues\u{201d}",
+                ActivityKind::Webhook,
+                "Put task #1 on the board: Sign-in fails"
+            ),
+        ]
+    );
 }

@@ -364,6 +364,10 @@ impl Workspace for Remote {
         self.http.get("/api/usage").map_err(|e| CoreError::Remote(e.to_string()))
     }
 
+    fn activity(&mut self) -> Result<Vec<rtveli_core::model::Activity>, CoreError> {
+        self.http.get("/api/activity").map_err(|e| CoreError::Remote(e.to_string()))
+    }
+
     fn workflow_runs(
         &mut self,
         workflow: rtveli_core::model::WorkflowId,

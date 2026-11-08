@@ -465,6 +465,7 @@ impl Core {
     }
 
     pub(super) fn answer(&mut self, key: SessionKey, option_id: Option<String>) -> Result<(), CoreError> {
+        let place = self.place_label(key);
         let Some(live) = self.live.get_mut(&key) else { return Ok(()) };
         let Some(request) = live.permission.take() else { return Ok(()) };
         let chosen = option_id.as_ref().and_then(|o| request.options.iter().find(|opt| &opt.id == o));
@@ -472,6 +473,8 @@ impl Core {
             Some(option) => format!("{}: {}", option.name, request.title),
             None => format!("Dismissed: {}", request.title),
         };
+        self.log(rtveli_model::ActivityKind::Permission, format!("{note} ({place})"));
+        let Some(live) = self.live.get_mut(&key) else { return Ok(()) };
         live.send(SessionCommand::Permission { request_id: request.request_id, option_id });
         if let Some(conversation) = self.conversations.get_mut(&key.channel) {
             conversation.push(&self.store, self.actor.clone(), MessageBody::Notice { text: note })?;
@@ -624,6 +627,7 @@ impl Core {
             SessionEvent::PermissionRequest(request) => self.ruling(key.agent, request),
             _ => None,
         };
+        let ruled_where = ruling.as_ref().map(|_| self.place_label(key));
         let kind = self.agent(key.agent).map(|a| self.provider_of(a).kind());
         let (Some(live), Some(conversation)) = (self.live.get_mut(&key), self.conversations.get_mut(&key.channel))
         else {
@@ -684,6 +688,13 @@ impl Core {
                             request_id: request.request_id,
                             option_id: Some(ruling.option_id),
                         });
+                        if let Err(e) = store.log_activity(
+                            "A rule",
+                            rtveli_model::ActivityKind::Permission,
+                            &format!("{} ({})", ruling.note, ruled_where.unwrap_or_default()),
+                        ) {
+                            tracing::warn!("could not log a rule's answer: {e}");
+                        }
                         conversation.push(store, by_agent(), MessageBody::Notice { text: ruling.note })?;
                     }
                     _ => live.permission = Some(request),

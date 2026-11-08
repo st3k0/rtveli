@@ -150,6 +150,10 @@ cargo run -p rtveli-app
 - **Keys.** ⌘/ lists them all (`?` in the web client). ⌘1–⌘9 open the list's first nine chats, ⌘N
   makes an agent, ⌘F searches what was said, and Esc goes back from a page (from a field, press it
   twice: the first leaves the field). Ctrl instead of ⌘ off macOS.
+- **Activity.** Settings → Activity lists who decided what: permission answers (and the rules that
+  answered for you), workflow approvals, branch reviews, merges, discards and pull requests,
+  invites and removals, and the tasks webhooks put on the board. Filter by kind; Export CSV saves
+  what's shown. On a server it's the owners'.
 - **First start.** With no agents yet, the first agent's page checks which agent programs this
   computer has and whether they're signed in; Use starts the agent on one, and Try a demo agent makes
   a scripted teammate that answers without spending a plan.

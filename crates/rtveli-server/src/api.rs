@@ -37,6 +37,12 @@ const REACH_BACK: usize = 5_000;
 const PING_EVERY: std::time::Duration = std::time::Duration::from_secs(25);
 
 pub fn router(engine: Engine) -> Router {
+    router_with(engine, crate::limits::Rates::default())
+}
+
+/// The router with these rate limits (tests use tight ones).
+pub fn router_with(engine: Engine, rates: crate::limits::Rates) -> Router {
+    let limits = crate::limits::Limits::new(rates);
     Router::new()
         .route("/", get(|| async { file("text/html; charset=utf-8", include_str!("web/index.html")) }))
         .route("/app.js", get(|| async { file("text/javascript; charset=utf-8", include_str!("web/app.js")) }))
@@ -49,6 +55,7 @@ pub fn router(engine: Engine) -> Router {
         .route("/api/search", get(search))
         .route("/api/usage", get(usage))
         .route("/api/workflows/{id}/runs", get(workflow_runs))
+        .route("/api/activity", get(activity))
         .route("/api/hooks/{token}", post(hook))
         .route("/api/channels/{id}/files", get(files))
         .route(
@@ -64,6 +71,7 @@ pub fn router(engine: Engine) -> Router {
         .route("/api/people/{id}", delete(remove_person))
         .route("/api/events", get(events))
         .with_state(engine)
+        .layer(axum::middleware::from_fn(move |request, next| crate::limits::limit(limits.clone(), request, next)))
 }
 
 fn file(content_type: &'static str, body: &'static str) -> Response {
@@ -209,6 +217,16 @@ async fn usage(State(engine): State<Engine>, Me(_): Me) -> Result<Json<rtveli_co
     report.map(Json).map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }
 
+/// The activity log, newest first: owners only, as it says who did what.
+async fn activity(
+    State(engine): State<Engine>,
+    Me(me): Me,
+) -> Result<Json<Vec<rtveli_core::model::Activity>>, ApiError> {
+    owner_only(&me)?;
+    let log = engine.read(|core| core.activity()).await.map_err(|_| gone())?;
+    log.map(Json).map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+}
+
 /// A workflow's latest runs, newest first, for anyone signed in.
 async fn workflow_runs(
     State(engine): State<Engine>,
@@ -348,7 +366,11 @@ struct Invite {
 /// Invite someone: they get a token, shown only in this answer.
 async fn invite(State(engine): State<Engine>, Me(me): Me, Json(invite): Json<Invite>) -> Result<Json<Value>, ApiError> {
     owner_only(&me)?;
-    let result = engine.change(move |core| core.invite(&invite.name, Role::Member)).await.map_err(|_| gone())?;
+    let by = Author::Person(me.as_ref());
+    let result = engine
+        .change(move |core| core.acting_as(by, |core| core.invite(&invite.name, Role::Member)))
+        .await
+        .map_err(|_| gone())?;
     match result {
         Ok((person, token)) => Ok(Json(json!({ "person": person, "token": token }))),
         Err(e) => Err(ApiError(StatusCode::BAD_REQUEST, e.to_string())),
@@ -360,7 +382,11 @@ async fn remove_person(State(engine): State<Engine>, Me(me): Me, Path(id): Path<
     if me.id == PersonId(id) {
         return Err(ApiError(StatusCode::BAD_REQUEST, "You can't remove yourself.".into()));
     }
-    let result = engine.change(move |core| core.remove_person(PersonId(id))).await.map_err(|_| gone())?;
+    let by = Author::Person(me.as_ref());
+    let result = engine
+        .change(move |core| core.acting_as(by, |core| core.remove_person(PersonId(id))))
+        .await
+        .map_err(|_| gone())?;
     result.map(|()| Json(json!({ "ok": true }))).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))
 }
 

@@ -51,6 +51,15 @@ rtveli.example.com {
 nginx works too; pass WebSocket upgrades for `/api/events`. Set `--public-url` to the HTTPS address
 so the links Rtveli prints point there.
 
+## Rate limits
+
+Each person's token gets 2,400 API requests a minute, in bursts of up to 200: far more than a busy
+client sends, so it only stops a client gone wild. Webhooks, which anyone with the address may post
+to, take 30 posts a minute from each address, in bursts of 10. Past either, the answer is `429 Too
+Many Requests` with `Retry-After`. Behind a proxy on the same machine, the address is the first one
+in its `X-Forwarded-For` (Caddy and nginx set it); from anywhere else that header is ignored, so no
+one can claim another address.
+
 ## People
 
 - The **first start** makes the owner (`--owner NAME`, default "Owner") and prints their link once.
@@ -58,6 +67,9 @@ so the links Rtveli prints point there.
   `rtveli-server invite NAME`. Each gets their own link; open it once, and the browser remembers it.
   In the desktop app, paste it into **Connect to a server…** (or start `rtveli --connect LINK`).
 - **Lost a link?** `rtveli-server link NAME` prints a new one; the old one stops working.
+- **Who did what.** Settings → Activity (owners) lists permission answers, approvals, reviews,
+  merges, discards and pull requests, invites and removals, and webhook tasks, with who did each,
+  and exports them as CSV.
 - **Owners** do everything. **Members** write in channels, answer permission questions and
   approvals, run workflows and stop work. Making or changing agents, channels and workflows is the
   owner's, because an agent's command and folder run on the server.

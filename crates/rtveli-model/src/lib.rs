@@ -3,6 +3,7 @@
 //! Plain data with serde derives and validation, and no I/O, so they can cross a process or
 //! network boundary unchanged.
 
+mod activity;
 mod agent;
 mod channel;
 mod look;
@@ -17,6 +18,7 @@ mod task;
 mod time;
 mod workflow;
 
+pub use activity::{Activity, ActivityId, ActivityKind, activity_csv};
 pub use agent::{
     Agent, AgentId, AgentSpec, Branch, CheckState, McpServerSpec, ModelOption, Provider, ProviderCheck, ProviderKind,
     Review, SpecError, UsageWindow,
