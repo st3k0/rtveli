@@ -1510,6 +1510,38 @@ fn an_isolated_agents_branch_shows_in_its_chat() {
     assert_on_screen(&rt, &["branch"]);
 }
 
+/// A branch's pull request shows in Changes with how its checks stand, as GitHub last said.
+#[cfg(unix)]
+#[test]
+fn changes_show_the_pull_request_and_its_checks() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = git_repo(dir.path());
+    let mut app = App::new(Core::in_memory(Arc::new(|| {})).unwrap());
+    let ada = isolated(&mut app, "Ada", &repo);
+    let channel = app.core.direct_channel(ada).unwrap();
+    app.core.execute(Command::send(channel, "write app.txt from Ada")).unwrap();
+    let answer = dir.path().join("pr.json");
+    std::fs::write(&answer, r#"{"state":"OPEN","headRefOid":"abc","statusCheckRollup":[{"__typename":"CheckRun","name":"test","status":"COMPLETED","conclusion":"FAILURE"}]}"#).unwrap();
+    let gh = dir.path().join("gh");
+    std::fs::write(&gh, format!("#!/bin/sh\ncat '{}'\n", answer.display())).unwrap();
+    std::fs::set_permissions(&gh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let core = app.core.local().unwrap();
+    core.set_gh(gh);
+    core.follow_pull_request(ada, "https://github.com/acme/app/pull/7").unwrap();
+    app.open_agent(ada);
+    let mut rt = runtime(app);
+    pump(&mut rt, Duration::from_secs(20), |app| {
+        !app.core.any_busy()
+            && app.core.branch_of(ada).and_then(|b| b.pull_request).is_some_and(|p| !p.failing.is_empty())
+    });
+    pump(&mut rt, Duration::from_secs(20), |app| !app.core.any_busy());
+
+    press(&mut rt, "branch");
+    assert_on_screen(&rt, &["pull-request", "pull-request-state", "pull-request-open"]);
+    let state = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("pull-request-state")).and_then(|e| e.text);
+    assert_eq!(state.as_deref(), Some("checks failing: test"));
+}
+
 /// Reviewing branches: open the changes from the chat, merge one, meet a conflict on the other
 /// and offer a rebase, and discard (which asks first).
 #[test]

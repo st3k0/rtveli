@@ -37,6 +37,9 @@ pub fn view(app: &App, k: &Kit) -> El {
     );
 
     let mut body = col().key("changes").w_full().max_w(920.0).gap(10.0).padding(20.0);
+    if let Some(pull) = branch.as_ref().and_then(|b| b.pull_request.as_ref()) {
+        body = body.child(pull_request(pull, k));
+    }
     if app.core.place().can_manage() {
         body = body.child(actions(app, &name, branch.as_ref().map_or("main", |b| b.base.as_str()), k));
     }
@@ -85,6 +88,39 @@ pub fn view(app: &App, k: &Kit) -> El {
             .grow(1.0)
             .min_h(0.0),
     )
+}
+
+/// The branch's pull request, as GitHub last said: open, merged or closed, and its checks.
+pub fn pull_request(pull: &rtveli_core::model::PullRequest, k: &Kit) -> El {
+    use rtveli_core::model::{Checks, PullState};
+    let (line, color) = match (pull.state, pull.checks) {
+        (PullState::Merged, _) => ("merged".to_string(), k.c.success.fg),
+        (PullState::Closed, _) => ("closed without merging".to_string(), k.c.text_muted),
+        (PullState::Open, Checks::Failing) => (format!("checks failing: {}", pull.failing.join(", ")), k.c.danger.fg),
+        (PullState::Open, Checks::Pending) => ("checks running".to_string(), k.c.warning.fg),
+        (PullState::Open, Checks::Passing) => ("checks pass".to_string(), k.c.success.fg),
+        (PullState::Open, Checks::None) => ("open, no checks yet".to_string(), k.c.text_muted),
+    };
+    let url = pull.url.clone();
+    row()
+        .key("pull-request")
+        .w_full()
+        .gap(10.0)
+        .padding(12.0)
+        .center_y()
+        .radius(k.radius.lg)
+        .fill(super::tone(k, 0.04))
+        .border(1.0, k.c.border_weak)
+        .child(rune::el().size(8.0, 8.0).radius(4.0).fill(color))
+        .child(text(format!("Pull request #{}", pull.number)).font(k.ty.ui_medium).color(k.c.text_base))
+        .child(text(line).key("pull-request-state").font(k.ty.small).color(color).wrap().grow(1.0).shrink())
+        .child(
+            Button::new("Open on GitHub")
+                .variant(ButtonVariant::GhostMuted)
+                .on_press_tx(move |s: &mut App, tx| s.open_link(&url, tx))
+                .build(k)
+                .key("pull-request-open"),
+        )
 }
 
 /// Where the review stands, and the verdict to give: approve, or ask for changes with a note.

@@ -236,6 +236,9 @@ impl Core {
         git::commit_all(&branch.worktree, &format!("{name}'s work"))?;
         let url = git::open_pull_request(&branch.worktree, &branch.name, &branch.base_branch)?;
         self.refresh_branch(agent);
+        if let Err(e) = self.follow_pull_request(agent, &url) {
+            tracing::warn!("won't follow {url}: {e}");
+        }
         self.log(
             rtveli_model::ActivityKind::PullRequest,
             format!("Opened a pull request for {name}'s branch {}: {url}", branch.name),
@@ -336,7 +339,7 @@ impl Core {
     }
 
     /// A note from Rtveli in the agent's direct channel.
-    fn say(&mut self, agent: AgentId, text: String) {
+    pub(super) fn say(&mut self, agent: AgentId, text: String) {
         let Some(channel) = self.direct_channel(agent) else { return };
         if let Some(conversation) = self.conversations.get_mut(&channel) {
             let _ = conversation.push(&self.store, Author::System, MessageBody::Notice { text });
