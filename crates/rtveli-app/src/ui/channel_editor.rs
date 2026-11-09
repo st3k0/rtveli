@@ -64,8 +64,8 @@ pub fn view(app: &App, k: &Kit) -> El {
         confirming: editor.confirm_delete,
         press: App::delete_channel,
     });
-    let save = if editing.is_some() { tr("Save") } else { tr("Create channel") };
-    fields.push(form::actions("channel", &save, App::save_channel, app.selected.is_some(), delete, k));
+    let save = if editing.is_some() { mark("Save") } else { mark("Create channel") };
+    fields.push(form::actions("channel", save, App::save_channel, app.selected.is_some(), delete, k));
     form::page("channel-editor", &title, fields, k)
 }
 

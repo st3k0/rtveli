@@ -47,8 +47,8 @@ pub fn view(app: &App, k: &Kit) -> El {
         confirming: editor.confirm_delete,
         press: App::delete_workflow,
     });
-    let save = if editing.is_some() { tr("Save") } else { tr("Create workflow") };
-    let mut actions = form::actions("workflow", &save, App::save_workflow, app.selected.is_some(), delete, k);
+    let save = if editing.is_some() { mark("Save") } else { mark("Create workflow") };
+    let mut actions = form::actions("workflow", save, App::save_workflow, app.selected.is_some(), delete, k);
     actions = row()
         .w_full()
         .gap(8.0)
