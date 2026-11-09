@@ -1,6 +1,7 @@
 //! What agents remember, as a list with Forget, and a field to add a note.
 
 use rtveli_core::model::AgentId;
+use rtveli_i18n::tr;
 use rune::{El, col, row, text};
 use rune_kit::{Button, ButtonVariant, Kit, TextInput};
 
@@ -14,8 +15,8 @@ pub fn view(app: &App, agent: Option<AgentId>, k: &Kit) -> El {
     let mut body = col().key(if agent.is_some() { "agent-memory" } else { "team-memory" }).w_full().gap(0.0);
     if notes.is_empty() {
         let note = match agent {
-            Some(_) => "Nothing yet. Agents keep facts here with their remember tool; you can add one too.",
-            None => "Nothing yet. What every agent should know: how you work, decisions made.",
+            Some(_) => tr("Nothing yet. Agents keep facts here with their remember tool; you can add one too."),
+            None => tr("Nothing yet. What every agent should know: how you work, decisions made."),
         };
         body = body.child(text(note).key("memory-empty").font(k.ty.small).color(k.c.text_muted).wrap().w_full());
     }
@@ -30,7 +31,7 @@ pub fn view(app: &App, agent: Option<AgentId>, k: &Kit) -> El {
             .child(text(note.text.clone()).font(k.ty.ui).color(k.c.text_base).wrap().grow(1.0).shrink());
         if manage {
             line = line.child(
-                Button::new("Forget")
+                Button::new(tr("Forget"))
                     .variant(ButtonVariant::GhostMuted)
                     .on_press(move |s: &mut App| s.forget(id))
                     .build(k)
@@ -44,7 +45,7 @@ pub fn view(app: &App, agent: Option<AgentId>, k: &Kit) -> El {
     }
     if manage {
         let field = TextInput::new(&app.memory_form.text)
-            .placeholder(if agent.is_some() { "Tests run with cargo test" } else { "We ship on Fridays" })
+            .placeholder(if agent.is_some() { tr("Tests run with cargo test") } else { tr("We ship on Fridays") })
             .width(None)
             .on_edit(|s: &mut App| &mut s.memory_form.text)
             .on_submit(move |s: &mut App, _| s.add_memory(agent))
@@ -52,7 +53,7 @@ pub fn view(app: &App, agent: Option<AgentId>, k: &Kit) -> El {
             .key("memory-text");
         body =
             body.child(row().w_full().pt(6.0).gap(8.0).center_y().child(row().grow(1.0).shrink().child(field)).child(
-                Button::new("Remember").on_press(move |s: &mut App| s.add_memory(agent)).build(k).key("memory-add"),
+                Button::new(tr("Remember")).on_press(move |s: &mut App| s.add_memory(agent)).build(k).key("memory-add"),
             ));
         if let Some(error) = &app.memory_form.error {
             body = body.child(form::error("memory-error", error, k));

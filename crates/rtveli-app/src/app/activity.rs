@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use rtveli_core::model::{Activity, ActivityKind, activity_csv};
+use rtveli_i18n::{tr, trf};
 use rune::{FileDialogOptions, Tx};
 
 use super::App;
@@ -42,7 +43,7 @@ impl App {
     /// Ask where to save what's shown as CSV.
     pub fn export_activity(&mut self, tx: &mut Tx) {
         let options = FileDialogOptions {
-            title: "Save the activity log".into(),
+            title: tr("Save the activity log"),
             file_name: Some("rtveli-activity.csv".into()),
             ..FileDialogOptions::default()
         }
@@ -61,7 +62,12 @@ impl App {
                 self.activity.saved = Some(path.to_path_buf());
                 self.activity.error = None;
             }
-            Err(e) => self.activity.error = Some(format!("Could not save {}: {e}", path.display())),
+            Err(e) => {
+                self.activity.error = Some(trf(
+                    "Could not save {file}: {error}",
+                    &[("file", &path.display().to_string()), ("error", &e.to_string())],
+                ))
+            }
         }
     }
 }

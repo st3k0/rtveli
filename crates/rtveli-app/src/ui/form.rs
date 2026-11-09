@@ -83,25 +83,23 @@ pub fn error(key: &str, message: &str, k: &Kit) -> El {
 
 /// Deleting from a form takes two presses: the first asks.
 pub struct Delete {
-    /// What goes ("Delete Ada and all of its history?").
+    /// What goes ("Delete Ada and all of its history?"), translated.
     pub question: String,
+    /// The first press's button, translated here: pass a `mark("…")` literal.
     pub label: &'static str,
     pub confirming: bool,
     pub press: fn(&mut App),
 }
 
-/// Save, Cancel (when there is somewhere to go back to) and Delete.
+/// Save, Cancel (when there is somewhere to go back to) and Delete. `save` is translated here:
+/// pass a `mark("…")` literal.
 pub fn actions(key: &str, save: &str, on_save: fn(&mut App), can_cancel: bool, delete: Option<Delete>, k: &Kit) -> El {
     let mut bar = row().key(format!("{key}-actions")).w_full().gap(8.0).center_y().child(
-        Button::new(save.to_string())
-            .variant(ButtonVariant::Submit)
-            .on_press(on_save)
-            .build(k)
-            .key(format!("{key}-save")),
+        Button::new(tr(save)).variant(ButtonVariant::Submit).on_press(on_save).build(k).key(format!("{key}-save")),
     );
     if can_cancel {
         bar = bar.child(
-            Button::new("Cancel")
+            Button::new(tr("Cancel"))
                 .variant(ButtonVariant::Ghost)
                 .on_press(App::close_editor)
                 .build(k)
@@ -112,7 +110,7 @@ pub fn actions(key: &str, save: &str, on_save: fn(&mut App), can_cancel: bool, d
     if let Some(delete) = delete {
         bar = if delete.confirming {
             bar.child(text(delete.question).font(k.ty.ui).color(k.c.danger.fg)).child(
-                Button::new("Delete")
+                Button::new(tr("Delete"))
                     .variant(ButtonVariant::Danger)
                     .on_press(delete.press)
                     .build(k)
@@ -120,7 +118,7 @@ pub fn actions(key: &str, save: &str, on_save: fn(&mut App), can_cancel: bool, d
             )
         } else {
             bar.child(
-                Button::new(delete.label)
+                Button::new(tr(delete.label))
                     .variant(ButtonVariant::Ghost)
                     .on_press(delete.press)
                     .build(k)

@@ -7,6 +7,7 @@ use rtveli_core::model::{
     Agent, AgentId, AgentSpec, Effort, Look, McpServerSpec, Provider, ProviderKind, Shape, Swatch,
 };
 use rtveli_core::{Command, Outcome, Place, paths};
+use rtveli_i18n::{mark, tr};
 use rune::TextEdit;
 
 use super::{App, Followup, Pane, focused};
@@ -370,58 +371,61 @@ impl ProviderFields {
         let id = self.model.text.trim();
         if id.is_empty() {
             return match self.kind {
-                ProviderKind::Custom => "Custom command".into(),
-                ProviderKind::Ollama | ProviderKind::OpenAi => "Choose a model".into(),
-                _ => "Default model".into(),
+                ProviderKind::Custom => tr("Custom command"),
+                ProviderKind::Ollama | ProviderKind::OpenAi => tr("Choose a model"),
+                _ => tr("Default model"),
             };
         }
         models.iter().find(|m| m.id == id).map_or_else(|| id.to_string(), |m| m.name.clone())
     }
 }
 
-/// The provider picker's short labels.
+/// The provider picker's short labels, translated where shown with `tr`.
 pub fn short_label(kind: ProviderKind) -> &'static str {
     match kind {
         ProviderKind::OpenAi => "OpenAI API",
-        ProviderKind::Custom => "Custom",
+        ProviderKind::Custom => mark("Custom"),
         other => other.label(),
     }
 }
 
-/// A line about what a provider needs and can do.
+/// A line about what a provider needs and can do, translated where shown with `tr`.
 pub fn hint(kind: ProviderKind) -> &'static str {
     match kind {
-        ProviderKind::ClaudeCode => "Runs on your own Claude plan. Sign in once with `claude` in a terminal.",
-        ProviderKind::Codex => "Runs your installed `codex` on its own login and settings. Sign in once with `codex`.",
+        ProviderKind::ClaudeCode => mark("Runs on your own Claude plan. Sign in once with `claude` in a terminal."),
+        ProviderKind::Codex => {
+            mark("Runs your installed `codex` on its own login and settings. Sign in once with `codex`.")
+        }
         ProviderKind::Gemini => {
-            "Runs the Gemini CLI on your Google login or API key. The first start asks you to sign in."
+            mark("Runs the Gemini CLI on your Google login or API key. The first start asks you to sign in.")
         }
         ProviderKind::OpenCode => {
-            "Runs your installed `opencode` on the providers you signed in to with `opencode auth login`."
+            mark("Runs your installed `opencode` on the providers you signed in to with `opencode auth login`.")
         }
         ProviderKind::Cursor => {
-            "Runs your installed Cursor CLI on your Cursor plan. Sign in once with `cursor-agent login`."
+            mark("Runs your installed Cursor CLI on your Cursor plan. Sign in once with `cursor-agent login`.")
         }
-        ProviderKind::Grok => "Runs your installed Grok Build on your xAI plan. Sign in once by running `grok`.",
-        ProviderKind::Cline => "Runs your installed Cline CLI on the account you set up with `cline auth`.",
-        ProviderKind::Hermes => {
+        ProviderKind::Grok => mark("Runs your installed Grok Build on your xAI plan. Sign in once by running `grok`."),
+        ProviderKind::Cline => mark("Runs your installed Cline CLI on the account you set up with `cline auth`."),
+        ProviderKind::Hermes => mark(
             "Runs your installed Hermes Agent on the provider you chose with `hermes model`. It needs its ACP \
-             support added once."
-        }
+             support added once.",
+        ),
         ProviderKind::Ollama => {
-            "A local model, free and private. Chat only: it can't read files, run commands or hand off work."
+            mark("A local model, free and private. Chat only: it can't read files, run commands or hand off work.")
         }
         ProviderKind::OpenAi => {
-            "Any OpenAI-compatible API: OpenAI, OpenRouter, LM Studio, vLLM. Chat only, like Ollama."
+            mark("Any OpenAI-compatible API: OpenAI, OpenRouter, LM Studio, vLLM. Chat only, like Ollama.")
         }
-        ProviderKind::Custom => "Any program that speaks the Agent Client Protocol (ACP) on stdin and stdout.",
+        ProviderKind::Custom => mark("Any program that speaks the Agent Client Protocol (ACP) on stdin and stdout."),
     }
 }
 
 /// A ready-made agent to start from.
 pub struct Template {
+    /// Its name, which becomes the agent's: kept as it is, like any agent's name.
     pub name: &'static str,
-    /// One line for its card.
+    /// One line for its card, translated where shown.
     pub about: &'static str,
     pub instructions: &'static str,
     pub look: Look,
@@ -434,37 +438,37 @@ const fn look(shape: Shape, color: Swatch) -> Look {
 pub const TEMPLATES: [Template; 6] = [
     Template {
         name: "Fixer",
-        about: "Finds why tests fail and fixes the cause.",
+        about: mark("Finds why tests fail and fixes the cause."),
         instructions: "You fix bugs and keep the tests green.\nFind the cause before you change code, and say what it was.",
         look: look(Shape::Triangle, Swatch::Sky),
     },
     Template {
         name: "Reviewer",
-        about: "Reviews changes before they ship.",
+        about: mark("Reviews changes before they ship."),
         instructions: "You review changes before they ship.\nBe specific: say what to change and why, and approve when it's right.",
         look: look(Shape::Square, Swatch::Orange),
     },
     Template {
         name: "Writer",
-        about: "Keeps the README, guides and changelog current.",
+        about: mark("Keeps the README, guides and changelog current."),
         instructions: "You write and update the docs: the README, guides and the changelog.\nKeep them short and true to the code.",
         look: look(Shape::Flower, Swatch::Magenta),
     },
     Template {
         name: "Tester",
-        about: "Adds tests where there are none.",
+        about: mark("Adds tests where there are none."),
         instructions: "You write tests for code that has none.\nCover the edge cases, and keep each test about one behaviour.",
         look: look(Shape::Hexagon, Swatch::Green),
     },
     Template {
         name: "Releaser",
-        about: "Prepares releases: versions, changelog, build.",
+        about: mark("Prepares releases: versions, changelog, build."),
         instructions: "You prepare releases: bump versions, write the changelog and check the build.\nAsk before you publish anything.",
         look: look(Shape::Shield, Swatch::Indigo),
     },
     Template {
         name: "Guide",
-        about: "Reads the code and explains how it works.",
+        about: mark("Reads the code and explains how it works."),
         instructions: "You answer questions about this codebase.\nRead before you answer, and name the files you read.",
         look: look(Shape::Drop, Swatch::Teal),
     },

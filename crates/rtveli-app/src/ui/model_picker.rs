@@ -2,6 +2,7 @@
 //! provider's models (searchable, or typed) on the right, and how hard the agent thinks below.
 
 use rtveli_core::model::{Effort, ProviderKind};
+use rtveli_i18n::{tr, trf};
 use rune::{El, ScrollSpec, col, el, icon, row, text};
 use rune_kit::glyphs::{CHECK_SMALL, SEARCH};
 use rune_kit::{Kit, Placement, SegmentedControl, Spinner, TextInput, popover, scrim};
@@ -36,8 +37,8 @@ fn panel(app: &App, picker: &Picker, k: &Kit) -> El {
         let tab = row()
             .key(format!("provider-{}", kind.id()))
             .role("button")
-            .label(short_label(kind))
-            .help(short_label(kind))
+            .label(tr(short_label(kind)))
+            .help(tr(short_label(kind)))
             .focusable(true)
             .size(34.0, 34.0)
             .radius(10.0)
@@ -49,19 +50,19 @@ fn panel(app: &App, picker: &Picker, k: &Kit) -> El {
     let mut main = col().grow(1.0).min_w(0.0).min_h(0.0).padding(14.0).gap(10.0).child(
         col()
             .gap(2.0)
-            .child(text(picker.tab.label()).font(k.ty.ui_medium).color(k.c.text_base))
-            .child(text(hint(picker.tab)).font(k.ty.small).color(k.c.text_muted).wrap().w_full()),
+            .child(text(provider_name(picker.tab)).font(k.ty.ui_medium).color(k.c.text_base))
+            .child(text(tr(hint(picker.tab))).font(k.ty.small).color(k.c.text_muted).wrap().w_full()),
     );
     if picker.tab == ProviderKind::Custom {
         main = main
             .child(
-                text("Any program that speaks ACP. Enter its command on the page once you've chosen this.")
+                text(tr("Any program that speaks ACP. Enter its command on the page once you've chosen this."))
                     .font(k.ty.small)
                     .color(k.c.text_faint)
                     .wrap()
                     .w_full(),
             )
-            .child(choice("model-use", "Use a custom command", None, false, App::choose_provider, k));
+            .child(choice("model-use", &tr("Use a custom command"), None, false, App::choose_provider, k));
     } else {
         main = main.child(search(picker, k)).child(list(app, picker, k).grow(1.0).min_h(0.0));
     }
@@ -80,9 +81,9 @@ fn panel(app: &App, picker: &Picker, k: &Kit) -> El {
 
 fn search(picker: &Picker, k: &Kit) -> El {
     let placeholder = match picker.tab {
-        ProviderKind::Ollama => "Type a model you've pulled, like llama3.2",
-        ProviderKind::OpenAi => "Type the model's id, like gpt-4.1-mini",
-        _ => "Search models",
+        ProviderKind::Ollama => tr("Type a model you've pulled, like llama3.2"),
+        ProviderKind::OpenAi => tr("Type the model's id, like gpt-4.1-mini"),
+        _ => tr("Search models"),
     };
     TextInput::new(&picker.search)
         .placeholder(placeholder)
@@ -112,12 +113,14 @@ fn list(app: &App, picker: &Picker, k: &Kit) -> El {
     let query = picker.search.text.trim().to_lowercase();
     let mut out = col().w_full().gap(2.0);
     if picker.which == Which::Fallback {
-        out = out.child(choice("model-none", "No fallback", None, !editor.has_fallback, App::choose_no_fallback, k));
+        let label = tr("No fallback");
+        out = out.child(choice("model-none", &label, None, !editor.has_fallback, App::choose_no_fallback, k));
     }
     let has_default = picker.tab.is_program();
     if has_default && query.is_empty() {
         let chosen = current && model.is_empty();
-        out = out.child(choice("model-default", "Default", Some("default"), chosen, |s| s.choose_model(None), k));
+        let (label, badge) = (tr("Default"), tr("default"));
+        out = out.child(choice("model-default", &label, Some(&badge), chosen, |s| s.choose_model(None), k));
     }
     let models = app.core.models(picker.tab);
     for (i, option) in models.iter().enumerate() {
@@ -152,25 +155,28 @@ fn list(app: &App, picker: &Picker, k: &Kit) -> El {
                 .center_y()
                 .child(Spinner::new().size(12.0).color(k.c.text_muted).build(k))
                 .child(
-                    text(format!("Asking {} for its models…", short_label(picker.tab)))
+                    text(trf("Asking {provider} for its models…", &[("provider", &tr(short_label(picker.tab)))]))
                         .font(k.ty.small)
                         .color(k.c.text_muted),
                 ),
         );
     } else if models.is_empty() && has_default && query.is_empty() {
         out = out.child(
-            text(format!("{} lists its models once it has started. Type one to use it.", short_label(picker.tab)))
-                .font(k.ty.small)
-                .color(k.c.text_faint)
-                .wrap()
-                .w_full()
-                .px(10.0)
-                .py(6.0),
+            text(trf(
+                "{provider} lists its models once it has started. Type one to use it.",
+                &[("provider", &tr(short_label(picker.tab)))],
+            ))
+            .font(k.ty.small)
+            .color(k.c.text_faint)
+            .wrap()
+            .w_full()
+            .px(10.0)
+            .py(6.0),
         );
     }
     let typed = picker.search.text.trim().to_string();
     if !typed.is_empty() && !models.iter().any(|m| m.id == typed) {
-        let label = format!("Use \u{201c}{typed}\u{201d}");
+        let label = trf("Use \u{201c}{model}\u{201d}", &[("model", &typed)]);
         out = out.child(choice("model-use", &label, None, false, move |s| s.choose_model(Some(typed.clone())), k));
     }
     rune_kit::popover::fit_scroll(out)
@@ -224,7 +230,8 @@ fn choice(
 
 /// How hard the agent thinks: the provider's default, or a level.
 fn effort(app: &App, k: &Kit) -> El {
-    let labels = ["Default", "Low", "Medium", "High", "Max"];
+    let mut labels = vec![tr("Default")];
+    labels.extend(Effort::ALL.into_iter().map(effort_name));
     let chosen = match app.agent_editor.effort {
         None => 0,
         Some(effort) => Effort::ALL.iter().position(|&e| e == effort).map_or(0, |i| i + 1),
@@ -239,13 +246,33 @@ fn effort(app: &App, k: &Kit) -> El {
         .gap(8.0)
         .pt(8.0)
         .child(el().w_full().h(1.0).fill(k.c.border_weak))
-        .child(text("Effort").font(k.ty.small_medium).color(k.c.text_muted))
+        .child(text(tr("Effort")).font(k.ty.small_medium).color(k.c.text_muted))
         .child(control)
         .child(
-            text("How hard it thinks before answering, where the provider lets you choose.")
+            text(tr("How hard it thinks before answering, where the provider lets you choose."))
                 .font(k.ty.text_xsmall)
                 .color(k.c.text_faint)
                 .wrap()
                 .w_full(),
         )
+}
+
+/// How hard an agent thinks, in words.
+pub fn effort_name(effort: Effort) -> String {
+    match effort {
+        Effort::Low => tr("Low"),
+        Effort::Medium => tr("Medium"),
+        Effort::High => tr("High"),
+        Effort::Max => tr("Max"),
+    }
+}
+
+/// A provider's name as its tab shows it: the product's own, or what it is for those that are
+/// not products.
+fn provider_name(kind: ProviderKind) -> String {
+    match kind {
+        ProviderKind::OpenAi => tr("OpenAI-compatible"),
+        ProviderKind::Custom => tr("Custom command"),
+        other => other.label().to_string(),
+    }
 }

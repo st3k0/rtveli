@@ -8,6 +8,13 @@ the web client translate, each with an empty translation; a test keeps it curren
 1. Copy `template.json` to `<id>.json`, where `<id>` is the language's code (`ka`, `de`, `pt`).
 2. Fill in the translations. Leave out (or leave empty) what you haven't translated: it stays English.
    Keep the `{name}`-style placeholders as they are; they may move within the sentence.
+   A count (its template entry is `{"one": "", "other": ""}`, keyed by the English plural) takes a
+   text per plural form your language has, by its CLDR name: `zero`, `one`, `two`, `few`, `many`,
+   `other`. Russian, for "{n} tasks":
+   `{"one": "{n} задача", "few": "{n} задачи", "many": "{n} задач", "other": "{n} задачи"}`.
+   Add or remove forms as your language needs; a single text serves every count. On the desktop,
+   check that your language's rules are in `plural()` in `crates/rtveli-i18n/src/lib.rs` (the web
+   client uses the browser's).
 3. Add a line to `LANGUAGES` in `crates/rtveli-i18n/src/lib.rs`:
    `Language { id: "ka", name: "ქართული", json: include_str!("../../../locales/ka.json") }`.
 4. Run `cargo test -p rtveli-i18n`: it fails if the file has strings the code no longer uses.
@@ -17,7 +24,8 @@ web client by its own (or the browser's).
 
 ## When the code changes
 
-After adding or changing strings in `tr("…")`, `trf("…")` or `mark("…")` calls, write the template
+After adding or changing strings in `tr("…")`, `trf("…")`, `trn(n, "…", "…")` or `mark("…")` calls,
+write the template
 again:
 
 ```sh

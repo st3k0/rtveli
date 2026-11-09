@@ -4,7 +4,7 @@
 
 use rtveli_core::Place;
 use rtveli_core::model::{Agent, Channel, ChannelId, RunStatus, Timestamp, Workflow};
-use rtveli_i18n::tr;
+use rtveli_i18n::{tr, trf};
 use rune::{Color, El, col, el, icon, oklch, row, spacer, text};
 use rune_kit::glyphs::SEARCH;
 use rune_kit::{Button, ButtonVariant, Kit, TextInput};
@@ -18,12 +18,12 @@ pub fn view(app: &App, k: &Kit) -> El {
     let matches = |texts: &[&str]| query.is_empty() || texts.iter().any(|t| t.to_lowercase().contains(&query));
     let now = Timestamp::now();
 
-    let (title, actions, rows, nothing): (&str, Vec<El>, Vec<El>, &str) = match app.section {
+    let (title, actions, rows, nothing): (String, Vec<El>, Vec<El>, String) = match app.section {
         Section::Chats | Section::Tasks => {
             let mut actions = Vec::new();
             if manage {
-                actions.push(add("new-channel", "New channel", &icons::HASH, App::new_channel, k));
-                actions.push(add("new-agent", "New agent", &icons::BOT, App::new_agent, k));
+                actions.push(add("new-channel", &tr("New channel"), &icons::HASH, App::new_channel, k));
+                actions.push(add("new-agent", &tr("New agent"), &icons::BOT, App::new_agent, k));
             }
             let rows = chats(app)
                 .into_iter()
@@ -36,22 +36,22 @@ pub fn view(app: &App, k: &Kit) -> El {
                     Chat::Agent(a) => agent_row(app, a, now, k),
                 })
                 .collect();
-            ("Chats", actions, rows, "No agents yet. Press + to make one.")
+            (tr("Chats"), actions, rows, tr("No agents yet. Press + to make one."))
         }
         Section::Workflows => {
             let actions = if manage {
-                vec![add("new-workflow", "New workflow", &icons::PLUS, App::new_workflow, k)]
+                vec![add("new-workflow", &tr("New workflow"), &icons::PLUS, App::new_workflow, k)]
             } else {
                 Vec::new()
             };
             let rows =
                 app.core.workflows().iter().filter(|w| matches(&[w.name()])).map(|w| workflow_row(app, w, k)).collect();
-            ("Workflows", actions, rows, "Workflows run steps for agents, by hand or on a schedule.")
+            (tr("Workflows"), actions, rows, tr("Workflows run steps for agents, by hand or on a schedule."))
         }
     };
     let mut list = col().key("sidebar-list").w_full().px(8.0).pb(12.0).gap(1.0);
     if rows.is_empty() {
-        list = list.child(empty(if query.is_empty() { nothing } else { "Nothing matches." }, k));
+        list = list.child(empty(if query.is_empty() { nothing } else { tr("Nothing matches.") }, k));
     }
     list = list.children(rows);
 
@@ -139,8 +139,8 @@ fn search(app: &App, k: &Kit) -> El {
     row().w_full().px(12.0).pb(8.0).child(field)
 }
 
-fn empty(note: &str, k: &Kit) -> El {
-    text(note.to_string()).font(k.ty.small).color(k.c.text_faint).px(10.0).py(8.0).wrap().w_full()
+fn empty(note: String, k: &Kit) -> El {
+    text(note).font(k.ty.small).color(k.c.text_faint).px(10.0).py(8.0).wrap().w_full()
 }
 
 /// A channel's two lines: its name and when it last moved, then what was said last.
@@ -183,13 +183,13 @@ fn cluster(app: &App, members: &[&Agent], k: &Kit) -> El {
 fn workflow_row(app: &App, workflow: &Workflow, k: &Kit) -> El {
     let id = workflow.id;
     let (marker, line) = match app.core.active_run(id).map(|r| r.status) {
-        Some(RunStatus::AwaitingApproval) => (Some(k.c.warning.fg), "Waiting for approval".to_string()),
-        Some(_) => (Some(k.c.info.fg), "Running".to_string()),
+        Some(RunStatus::AwaitingApproval) => (Some(k.c.warning.fg), tr("Waiting for approval")),
+        Some(_) => (Some(k.c.info.fg), tr("Running")),
         None => {
             let when = match &workflow.spec.schedule {
-                Some(_) if !workflow.spec.enabled => "Paused".to_string(),
+                Some(_) if !workflow.spec.enabled => tr("Paused"),
                 Some(schedule) => schedule.describe(),
-                None => "By hand".to_string(),
+                None => tr("By hand"),
             };
             (None, when)
         }
@@ -212,15 +212,15 @@ fn agent_row(app: &App, agent: &Agent, now: Timestamp, k: &Kit) -> El {
     let id = agent.id;
     let status = app.core.agent_status(id);
     let channel = app.core.direct_channel(id);
-    let kind = app.core.active_provider(id).map(|p| short_label(p.kind()));
+    let kind = app.core.active_provider(id).map(|p| tr(short_label(p.kind())));
     let preview = channel.map(|c| preview_line(app, c)).filter(|p| !p.is_empty());
     let role = agent.role();
-    let line = preview.unwrap_or_else(|| if role.is_empty() { "No messages yet".into() } else { role.to_string() });
+    let line = preview.unwrap_or_else(|| if role.is_empty() { tr("No messages yet") } else { role.to_string() });
     let when = channel.and_then(|c| app.core.preview(c)).map(|p| time::short(p.at, now));
     let marker = if status.is_busy() { Some(k.c.info.fg) } else { None };
     item(format!("agent-{}", id.0), agent.name(), app, channel, k)
         .child(avatar::agent_with_status(app, id, status, 32.0, k.c.surface_base, k))
-        .child(lines(agent.name(), kind, when, line, marker, unread(app, channel, k), k))
+        .child(lines(agent.name(), kind.as_deref(), when, line, marker, unread(app, channel, k), k))
         .on_press(move |s: &mut App| s.open_agent(id))
 }
 
@@ -229,14 +229,14 @@ fn preview_line(app: &App, channel: ChannelId) -> String {
     let Some(preview) = app.core.preview(channel) else { return String::new() };
     let me = app.core.place().me().map(|p| p.id);
     let who = match &preview.author {
-        rtveli_core::model::Author::User => Some("You".to_string()),
-        rtveli_core::model::Author::Person(p) if Some(p.id) == me => Some("You".to_string()),
+        rtveli_core::model::Author::User => Some(tr("You")),
+        rtveli_core::model::Author::Person(p) if Some(p.id) == me => Some(tr("You")),
         rtveli_core::model::Author::Person(p) => Some(p.name.clone()),
         rtveli_core::model::Author::Agent(a) => Some(a.name.clone()),
         rtveli_core::model::Author::System => None,
     };
     match who {
-        Some(who) => format!("{who}: {}", preview.text),
+        Some(who) => trf("{name}: {text}", &[("name", &who), ("text", &preview.text)]),
         None => preview.text,
     }
 }

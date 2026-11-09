@@ -38,14 +38,14 @@ async function api(path, options = {}) {
       headers: { "Authorization": `Bearer ${token}`, "Content-Type": "application/json", ...(options.headers || {}) },
     });
   } catch {
-    throw new Offline("Can't reach Rtveli. Trying again…");
+    throw new Offline(tr("Can't reach Rtveli. Trying again…"));
   }
   const body = await response.json().catch(() => ({}));
   if (response.status === 401) {
     // Only if it's still our token: a request sent before signing in with a new link must not
     // sign that new link out.
-    if (token === state.token) signOut(body.error || "Please sign in again.");
-    throw new Error(body.error || "unauthorized");
+    if (token === state.token) signOut(body.error || tr("Please sign in again."));
+    throw new Error(body.error || tr("unauthorized"));
   }
   if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
   return body;
@@ -75,9 +75,25 @@ function showError(message) {
 // come from /locales/<id>.json; what it lacks stays English. The choice is kept per browser.
 const LANGUAGE_KEY = "rtveli.language";
 const i18n = { words: {}, id: "en", languages: [{ id: "en", name: "English" }] };
-const tr = (text) => i18n.words[text] || text;
-const trf = (text, vars) => tr(text).replace(/\{(\w+)\}/g, (all, name) => (name in vars ? String(vars[name]) : all));
+const said = (text) => (typeof i18n.words[text] === "string" && i18n.words[text].trim() ? i18n.words[text] : null);
+const tr = (text) => said(text) || text;
+const fillIn = (text, vars) => text.replace(/\{(\w+)\}/g, (all, name) => (name in vars ? String(vars[name]) : all));
+const trf = (text, vars) => fillIn(tr(text), vars);
+// A count's words, as trn(3, "{n} task", "{n} tasks"): the language's form for n, by its
+// plural rules; {n} is the count unless vars gives its own n ("1,204").
+function trn(n, one, other, vars = {}) {
+  const forms = i18n.words[other];
+  let text = n === 1 ? one : other;
+  if (typeof forms === "string" && forms.trim()) text = forms;
+  else if (forms && typeof forms === "object") {
+    const form = forms[new Intl.PluralRules(i18n.id).select(n)] || forms.other;
+    if (form && form.trim()) text = form;
+  }
+  return fillIn(text, { n, ...vars });
+}
 const mark = (text) => text;
+// Dates in the language chosen here, or (none chosen) in the browser's own way.
+const dateLocale = () => (localStorage.getItem(LANGUAGE_KEY) ? i18n.id : undefined);
 async function loadLanguage() {
   try {
     i18n.languages = await (await fetch("/locales.json")).json();
@@ -91,6 +107,48 @@ async function loadLanguage() {
     try { i18n.words = await (await fetch(`/locales/${i18n.id}.json`)).json(); } catch { /* English, then */ }
   }
   document.documentElement.lang = i18n.id;
+  translatePage();
+}
+// The page's own words (index.html has them in English): set again whenever the language loads.
+function translatePage() {
+  const set = (node, text, ...attrs) => {
+    if (!node) return;
+    if (!attrs.length) node.textContent = text;
+    for (const attr of attrs) node.setAttribute(attr, text);
+  };
+  const q = (selector) => document.querySelector(selector);
+  set(q("#signin > p:not(.error)"), tr("Open the invite link you were given, or paste it here."));
+  set($("signin-link"), tr("Invite link"), "aria-label");
+  set(q("#signin-form button"), tr("Sign in"));
+  set(q(".rail"), tr("Sections"), "aria-label");
+  set($("rail-chats"), tr("Chats"), "title", "aria-label");
+  set($("rail-tasks"), tr("Tasks"), "title", "aria-label");
+  set($("rail-workflows"), tr("Workflows"), "title", "aria-label");
+  set($("rail-settings"), tr("Settings"), "title", "aria-label");
+  set($("sidebar"), tr("Chats and workflows"), "aria-label");
+  set($("settings-back"), tr("Back to the chats"), "title", "aria-label");
+  set($("stop-all"), tr("Stop all"));
+  set($("new-channel"), tr("New channel"), "title", "aria-label");
+  set($("new-agent"), tr("New agent"), "title", "aria-label");
+  set($("new-workflow"), tr("New workflow"), "title", "aria-label");
+  set(q(".sidebar-head .toggle-left"), tr("Hide the list (⇧⌘B)"), "title");
+  set(q(".sidebar-head .toggle-left"), tr("Hide the list"), "aria-label");
+  set($("search"), tr("Search"), "placeholder", "aria-label");
+  set($("show-left"), tr("Show the list (⇧⌘B)"), "title");
+  set($("show-left"), tr("Show the list"), "aria-label");
+  set($("toggle-right"), tr("Details (⌥⌘I)"), "title");
+  set($("toggle-right"), tr("Show or hide details"), "aria-label");
+  set($("text"), tr("Message"), "placeholder", "aria-label");
+  set($("attach"), tr("Attach a file (or drop or paste it here)"), "title");
+  set($("attach"), tr("Attach a file"), "aria-label");
+  set($("stop"), tr("Stop"));
+  set($("send"), tr("Send (Return)"), "title");
+  set($("send"), tr("Send"), "aria-label");
+  set($("details"), tr("Details"), "aria-label");
+  set(q(".details-head .list-title"), tr("Details"));
+  set($("hide-right"), tr("Hide details (⌥⌘I)"), "title");
+  set($("hide-right"), tr("Hide details"), "aria-label");
+  set(q("#dialog-form button[value=cancel]"), tr("Close"));
 }
 async function setLanguage(id) {
   if (id) localStorage.setItem(LANGUAGE_KEY, id); else localStorage.removeItem(LANGUAGE_KEY);
@@ -268,10 +326,13 @@ const earlierWatch = new IntersectionObserver((entries) => {
 const HUES = [265, 150, 45, 320, 200, 95, 15, 285];
 const hue = (seed) => HUES[((seed % HUES.length) + HUES.length) % HUES.length];
 const agentOf = (id) => state.data.agents.find((a) => a.id === id);
-const agentName = (id) => agentOf(id)?.name ?? "An agent";
+const agentName = (id) => agentOf(id)?.name ?? tr("An agent");
 const isOwner = () => state.data?.me?.role === "owner";
 const channelOf = (id) => state.data?.channels.find((c) => c.id === id);
 const busy = (status) => status === "Working" || status === "Starting";
+// A session's status as shown: the core's Idle, Stopped, Ready, Starting and Working.
+const STATUS_WORDS = { Idle: mark("idle"), Stopped: mark("stopped"), Ready: mark("ready"), Starting: mark("starting"), Working: mark("working") };
+const statusWord = (status) => (status ? tr(STATUS_WORDS[status] || status.toLowerCase()) : "");
 // The channel's agents that are working or starting.
 const busyIn = (channel) => channel.sessions.filter((s) => busy(s.status));
 // Whether a workflow run still waits for its approval.
@@ -328,6 +389,14 @@ const SWATCHES = {
   brown: [52, 0.08, 55], sand: [85, 0.06, 80], gray: [70, 0, 0],
 };
 const SWATCH_ORDER = Object.keys(SWATCHES);
+// The looks' names, as the agent form's tooltips show them.
+const LOOK_NAMES = {
+  round: mark("round"), square: mark("square"), triangle: mark("triangle"), flower: mark("flower"), hexagon: mark("hexagon"), pebble: mark("pebble"),
+  gem: mark("gem"), pill: mark("pill"), diamond: mark("diamond"), cloud: mark("cloud"), shield: mark("shield"), drop: mark("drop"),
+  violet: mark("violet"), red: mark("red"), orange: mark("orange"), amber: mark("amber"), lime: mark("lime"), green: mark("green"),
+  teal: mark("teal"), sky: mark("sky"), blue: mark("blue"), navy: mark("navy"), indigo: mark("indigo"), purple: mark("purple"),
+  magenta: mark("magenta"), pink: mark("pink"), wine: mark("wine"), brown: mark("brown"), sand: mark("sand"), gray: mark("gray"),
+};
 const swatchColor = (name) => { const [l, c, h] = SWATCHES[name] || SWATCHES.violet; return `oklch(${l}% ${c} ${h})`; };
 // Rtveli's Look::for_id, for agents no longer in the workspace.
 const lookForId = (id) => { const n = ((id % 65536) + 65536) % 65536; return { shape: SHAPE_ORDER[n % 12], color: SWATCH_ORDER[(n * 5) % 18] }; };
@@ -364,21 +433,23 @@ const LOGOS = {
 };
 const PROVIDER_LABELS = {
   claude_code: "Claude Code", codex: "Codex", gemini: "Gemini", opencode: "OpenCode", cursor: "Cursor", grok: "Grok", cline: "Cline", hermes: "Hermes",
-  ollama: "Ollama", open_ai: "OpenAI API", custom: "Custom",
+  ollama: "Ollama", open_ai: "OpenAI API", custom: mark("Custom"),
 };
+// A provider's name as shown: the brands as they are, "Custom" in the reader's language.
+const providerLabel = (kind) => tr(PROVIDER_LABELS[kind]);
 // Agent programs: they have a default model and list their models. Some let you set the effort.
 const PROGRAMS = ["claude_code", "codex", "gemini", "opencode", "cursor", "grok", "cline", "hermes"];
 const HAS_EFFORT = ["claude_code", "codex", "gemini", "grok"];
 const logo = (kind, size) => (LOGOS[kind] ? svg(24, LOGOS[kind].parts, size, LOGOS[kind].color) : null);
 
 // Times in this browser's time zone.
-const clock = (at) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+const clock = (at) => new Date(at).toLocaleTimeString(dateLocale(), { hour: "2-digit", minute: "2-digit" });
 const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateString();
 function dayLabel(at) {
   const now = Date.now();
-  if (sameDay(at, now)) return "Today";
-  if (sameDay(at, now - 86400000)) return "Yesterday";
-  return new Date(at).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
+  if (sameDay(at, now)) return tr("Today");
+  if (sameDay(at, now - 86400000)) return tr("Yesterday");
+  return new Date(at).toLocaleDateString(dateLocale(), { weekday: "short", day: "numeric", month: "short" });
 }
 const short = (at) => (sameDay(at, Date.now()) ? clock(at) : dayLabel(at));
 
@@ -389,7 +460,7 @@ function render() {
   for (const node of document.querySelectorAll(".owner-only")) node.hidden = !isOwner();
   $("stop-all").hidden = !isOwner() || !data.busy;
   $("list-place").textContent = location.host;
-  $("list-place").title = `${data.me.name} on ${location.host}`;
+  $("list-place").title = trf("{name} on {host}", { name: data.me.name, host: location.host });
   renderRail(data);
   renderSidebar(data);
   renderPanes(data);
@@ -446,9 +517,9 @@ function renderRail(data) {
     const on = data.agents.filter((a) => a.provider?.kind === kind);
     const fallback = on.some((a) => a.on_fallback);
     const working = on.some((a) => busy(a.status));
-    const [ring, how] = fallback ? ["warn", "its plan ran out; agents moved to their fallback"] : working ? ["info", "working"] : ["ok", "ready"];
+    const [ring, how] = fallback ? ["warn", tr("its plan ran out; agents moved to their fallback")] : working ? ["info", tr("working")] : ["ok", tr("ready")];
     const usage = planText(kind);
-    const title = `${PROVIDER_LABELS[kind]} · ${on.map((a) => a.name).join(", ")} · ${how}${usage ? `\nPlan used: ${usage}` : ""}`;
+    const title = `${providerLabel(kind)} · ${on.map((a) => a.name).join(", ")} · ${how}${usage ? `\n${trf("Plan used: {usage}", { usage })}` : ""}`;
     const used = planUsed(kind);
     // Inside the ring: how much of the plan is used, where the provider says.
     const arc = used == null ? null : el("span", { class: "usage", style: `--used:${Math.round(used)}%` });
@@ -461,7 +532,12 @@ const planWindows = (kind) => (state.data.plan_usage || []).find((u) => u.kind =
 const planUsed = (kind) => { const w = planWindows(kind); return w.length ? Math.max(...w.map((x) => x.used_percent)) : null; };
 function planText(kind) {
   const windows = planWindows(kind);
-  return windows.length ? windows.map((w) => `${w.label} ${Math.round(w.used_percent)}%${w.resets_at ? ` (until ${new Date(w.resets_at).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })})` : ""}`).join(" · ") : null;
+  return windows.length ? windows.map((w) => {
+    const vars = { label: w.label, percent: Math.round(w.used_percent) };
+    if (!w.resets_at) return `${vars.label} ${vars.percent}%`;
+    const time = new Date(w.resets_at).toLocaleString(dateLocale(), { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+    return trf("{label} {percent}% (until {time})", { ...vars, time });
+  }).join(" · ") : null;
 }
 
 function showSection(section) {
@@ -486,7 +562,7 @@ $("rail-settings").addEventListener("click", () => openSettings());
 function previewLine(preview) {
   if (!preview) return "";
   const a = preview.author;
-  const who = a.kind === "agent" ? a.name : a.kind === "person" ? (a.id === state.data.me.id ? "You" : a.name) : a.kind === "user" ? "Someone" : null;
+  const who = a.kind === "agent" ? a.name : a.kind === "person" ? (a.id === state.data.me.id ? tr("You") : a.name) : a.kind === "user" ? tr("Someone") : null;
   return who ? `${who}: ${preview.text}` : preview.text;
 }
 
@@ -534,7 +610,7 @@ function renderSidebar(data) {
   $("new-workflow").hidden = !isOwner() || section !== "workflows";
   const query = $("search").value.trim().toLowerCase();
   const matches = (...texts) => !query || texts.some((t) => (t || "").toLowerCase().includes(query));
-  const empty = (text) => [el("li", { class: "empty-note" }, query ? "Nothing matches." : text)];
+  const empty = (text) => [el("li", { class: "empty-note" }, query ? tr("Nothing matches.") : text)];
   let items = [];
   if (section === "chats") {
     // Channels and agents' direct messages, the latest first; those with nothing yet last.
@@ -542,10 +618,10 @@ function renderSidebar(data) {
       .concat(data.agents.filter((a) => matches(a.name)).map((a) => ({ at: channelOf(a.direct_channel)?.preview?.at ?? -1, order: 1, row: agentRow(a) })));
     chats.sort((x, y) => (y.at - x.at) || (x.order - y.order));
     items = chats.map((c) => c.row);
-    if (!items.length) items = empty("No agents yet.");
+    if (!items.length) items = empty(tr("No agents yet."));
   } else {
     items = data.workflows.filter((w) => matches(w.name)).flatMap(workflowRow);
-    if (!items.length) items = empty("Workflows run steps for agents, by hand or on a schedule.");
+    if (!items.length) items = empty(tr("Workflows run steps for agents, by hand or on a schedule."));
   }
   $("list").replaceChildren(...items);
 }
@@ -560,28 +636,28 @@ function channelRow(c) {
     c.preview ? short(c.preview.at) : null, previewLine(c.preview) || c.topic || "", marker, c.unread);
 }
 
-const providerTag = (kind) => (kind ? [logo(kind, 11), PROVIDER_LABELS[kind]] : null);
+const providerTag = (kind) => (kind ? [logo(kind, 11), providerLabel(kind)] : null);
 
 function agentRow(a) {
   const direct = channelOf(a.direct_channel);
   return rowButton(!state.page && state.channel === a.direct_channel, () => openChannel(a.direct_channel), agentFace(a.id, 32, a.status), a.name, providerTag(a.provider?.kind),
-    direct?.preview ? short(direct.preview.at) : null, previewLine(direct?.preview) || a.role || "No messages yet", busy(a.status) ? "info" : null,
+    direct?.preview ? short(direct.preview.at) : null, previewLine(direct?.preview) || a.role || tr("No messages yet"), busy(a.status) ? "info" : null,
     direct?.unread);
 }
 
 // An isolated agent's branch and what it changed: "rtveli/ada  +12 −3".
 function branchPill(branch) {
   const c = branch.changes;
-  return el("span", { class: "branch", title: `${c.files} files changed since it forked from ${branch.base}` },
+  return el("span", { class: "branch", title: trn(c.files, "{n} file changed since it forked from {base}", "{n} files changed since it forked from {base}", { base: branch.base }) },
     el("code", {}, branch.name),
     c.files ? [el("span", { class: "plus" }, `+${c.insertions}`), el("span", { class: "minus" }, `−${c.deletions}`)] : null);
 }
 
 function workflowRow(w) {
-  const status = w.run ? (w.run.status === "awaiting_approval" ? "Waiting for approval" : "Running") : !w.enabled ? "Paused" : (w.schedule_text || "By hand");
+  const status = w.run ? (w.run.status === "awaiting_approval" ? tr("Waiting for approval") : tr("Running")) : !w.enabled ? tr("Paused") : (w.schedule_text || tr("By hand"));
   const marker = w.run ? (w.run.status === "awaiting_approval" ? "warn" : "info") : null;
   const item = rowButton(state.page === "workflow" && state.workflow === w.id, () => openWorkflow(w.id), el("span", { class: "tile" }, icon("workflow", 16)), w.name, null, null, status, marker);
-  return w.run ? [item] : [item, el("li", {}, el("button", { class: "run-now", onclick: () => run({ command: "run_workflow", workflow: w.id }) }, "Run now"))];
+  return w.run ? [item] : [item, el("li", {}, el("button", { class: "run-now", onclick: () => run({ command: "run_workflow", workflow: w.id }) }, tr("Run now")))];
 }
 
 // A workflow's page: what it does and when, Run now, and its past runs; owners edit and pause it.
@@ -607,11 +683,12 @@ async function loadRuns(w) {
   if (state.page === "workflow" && state.workflow === w.id) render();
 }
 
-const RUN_WORDS = { running: ["Running", "info"], awaiting_approval: ["Waiting for approval", "warn"], done: ["Done", "ok"], rejected: ["Rejected", ""], failed: ["Failed", "bad"], cancelled: ["Stopped", ""] };
-const startedAt = (at) => new Date(at).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const RUN_WORDS = { running: [mark("Running"), "info"], awaiting_approval: [mark("Waiting for approval"), "warn"], done: [mark("Done"), "ok"], rejected: [mark("Rejected"), ""], failed: [mark("Failed"), "bad"], cancelled: [mark("Stopped"), ""] };
+const startedAt = (at) => new Date(at).toLocaleString(dateLocale(), { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 function took(ms) {
   const s = Math.max(0, Math.round(ms / 1000));
-  return s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`;
+  return s < 60 ? trf("{n} s", { n: s }) : s < 3600 ? trf("{n} min", { n: Math.floor(s / 60) })
+    : trf("{h} h {m} min", { h: Math.floor(s / 3600), m: Math.floor((s % 3600) / 60) });
 }
 
 function renderWorkflow(data) {
@@ -624,56 +701,58 @@ function renderWorkflow(data) {
   if (state.runs?.workflow !== w.id) state.runs = { workflow: w.id, list: null, seen: null, error: null };
   if (state.runs.seen !== runKey(w)) loadRuns(w);
   const channel = channelOf(w.channel);
-  const timing = !w.enabled ? "Paused" : w.schedule_text ? `${w.schedule_text}${w.next_run_text ? ` · next ${w.next_run_text}` : ""}` : "By hand";
+  const timing = !w.enabled ? tr("Paused") : w.schedule_text ? (w.next_run_text ? trf("{schedule} · next {when}", { schedule: w.schedule_text, when: w.next_run_text }) : w.schedule_text) : tr("By hand");
   const spec = { name: w.name, channel: w.channel, schedule: w.schedule, steps: w.steps, enabled: w.enabled };
   const steps = w.steps.map((s, i) => el("li", { id: `workflow-step-${i}` },
-    el("strong", {}, s.type === "approve" ? "Approval" : agentName(s.agent)), " ", el("span", {}, s.text)));
+    el("strong", {}, s.type === "approve" ? tr("Approval") : agentName(s.agent)), " ", el("span", {}, s.text)));
   const runs = state.runs;
   const runList = runs.error ? el("p", { class: "note" }, runs.error)
-    : runs.list === null ? el("p", { class: "note" }, "Reading its runs…")
-    : !runs.list.length ? el("p", { class: "note" }, "No runs yet.")
+    : runs.list === null ? el("p", { class: "note" }, tr("Reading its runs…"))
+    : !runs.list.length ? el("p", { class: "note" }, tr("No runs yet."))
     : el("ul", { class: "run-list", id: "workflow-runs" }, runs.list.map((r) => {
       const [word, tone] = RUN_WORDS[r.status] || [r.status, ""];
-      const at = r.status === "done" || r.status === "running" ? "" : ` at step ${r.step + 1}`;
+      const how = r.status === "done" || r.status === "running" ? tr(word) : trf("{status} at step {step}", { status: tr(word), step: r.step + 1 });
+      const time = startedAt(r.started_at);
       return el("li", { id: `workflow-run-${r.id}`, class: `check-line ${tone}` }, el("i"),
-        el("span", { class: "grow" }, `${startedAt(r.started_at)} ${r.trigger === "schedule" ? "on schedule" : "by hand"}`),
-        el("span", { class: "note" }, `${word}${at}${r.finished_at ? ` · ${took(r.finished_at - r.started_at)}` : ""}`));
+        el("span", { class: "grow" }, r.trigger === "schedule" ? trf("{time} on schedule", { time }) : trf("{time} by hand", { time })),
+        el("span", { class: "note" }, `${how}${r.finished_at ? ` · ${took(r.finished_at - r.started_at)}` : ""}`));
     }));
   $("page").replaceChildren(
     el("div", { class: "changes-head" }, el("span", { class: "tile big" }, icon("workflow", 20)),
       el("div", { class: "grow" }, el("h2", {}, w.name), el("div", { class: "note", id: "workflow-when" }, `#${channel?.name ?? "?"} · ${timing}`)),
-      el("button", { class: "ghost", onclick: () => openChannel(w.channel) }, "Open channel")),
+      el("button", { class: "ghost", onclick: () => openChannel(w.channel) }, tr("Open channel"))),
     el("div", { class: "changes-actions" },
-      el("button", { class: "primary", id: "workflow-run", disabled: Boolean(w.run), title: w.run ? "It's running" : null, onclick: () => run({ command: "run_workflow", workflow: w.id }) }, !w.run ? "Run now" : w.run.status === "awaiting_approval" ? "Waiting for approval" : "Running…"),
-      isOwner() ? el("button", { id: "workflow-edit", onclick: () => workflowDialog(w) }, icon("pencil", 14), "Edit") : null,
-      isOwner() ? el("button", { id: "workflow-pause", onclick: () => run({ command: "update_workflow", workflow: w.id, spec: { ...spec, enabled: !w.enabled } }) }, w.enabled ? "Pause" : "Resume") : null),
-    el("section", {}, el("h3", {}, "Steps"), el("ol", { class: "step-list" }, steps)),
-    el("section", {}, el("h3", {}, "Past runs"), runList));
+      el("button", { class: "primary", id: "workflow-run", disabled: Boolean(w.run), title: w.run ? tr("It's running") : null, onclick: () => run({ command: "run_workflow", workflow: w.id }) }, !w.run ? tr("Run now") : w.run.status === "awaiting_approval" ? tr("Waiting for approval") : tr("Running…")),
+      isOwner() ? el("button", { id: "workflow-edit", onclick: () => workflowDialog(w) }, icon("pencil", 14), tr("Edit")) : null,
+      isOwner() ? el("button", { id: "workflow-pause", onclick: () => run({ command: "update_workflow", workflow: w.id, spec: { ...spec, enabled: !w.enabled } }) }, w.enabled ? tr("Pause") : tr("Resume")) : null),
+    el("section", {}, el("h3", {}, tr("Steps")), el("ol", { class: "step-list" }, steps)),
+    el("section", {}, el("h3", {}, tr("Past runs")), runList));
 }
 
 // A new workflow, or one to change (owners): its channel, when it runs, and its steps.
 function workflowDialog(workflow) {
   const groups = state.data.channels.filter((c) => c.kind === "group");
   if (!groups.length) {
-    showError("Make a channel first: a workflow runs in one.");
+    showError(tr("Make a channel first: a workflow runs in one."));
     return;
   }
-  const name = el("input", { id: "workflow-name", placeholder: "Weekly report", autocomplete: "off", value: workflow?.name || "" });
+  const name = el("input", { id: "workflow-name", placeholder: tr("Weekly report"), autocomplete: "off", value: workflow?.name || "" });
   const channel = el("select", { id: "workflow-channel" }, groups.map((c) => el("option", { value: c.id }, `#${c.name}`)));
   channel.value = String(workflow?.channel ?? (channelOf(state.channel)?.kind === "group" ? state.channel : groups[0].id));
   const scheduled = el("input", { id: "workflow-scheduled", type: "checkbox" });
   scheduled.checked = Boolean(workflow?.schedule);
   const DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
   const days = new Set(workflow?.schedule?.days ?? ["monday"]);
+  const DAY_NAMES = { monday: tr("Mon"), tuesday: tr("Tue"), wednesday: tr("Wed"), thursday: tr("Thu"), friday: tr("Fri"), saturday: tr("Sat"), sunday: tr("Sun") };
   const dayRow = el("div", { class: "day-row" });
   const drawDays = () => dayRow.replaceChildren(...DAYS.map((d) => el("button", {
     type: "button", class: "day", id: `workflow-day-${d.slice(0, 3)}`, "aria-pressed": String(days.has(d)),
     onclick: () => { if (days.has(d)) days.delete(d); else days.add(d); drawDays(); },
-  }, d.slice(0, 3).replace(/^./, (c) => c.toUpperCase()))));
+  }, DAY_NAMES[d])));
   drawDays();
   const pad = (n) => String(n).padStart(2, "0");
   const time = el("input", { id: "workflow-time", type: "time", value: workflow?.schedule ? `${pad(workflow.schedule.hour)}:${pad(workflow.schedule.minute)}` : "09:00" });
-  const schedulePart = el("div", {}, el("label", {}, "Days"), dayRow, ...field("Time", time, "In the server's time zone."));
+  const schedulePart = el("div", {}, el("label", {}, tr("Days")), dayRow, ...field(tr("Time"), time, tr("In the server's time zone.")));
   const showSchedule = () => { schedulePart.hidden = !scheduled.checked; };
   scheduled.addEventListener("change", showSchedule);
   showSchedule();
@@ -681,7 +760,7 @@ function workflowDialog(workflow) {
   const stepList = el("div", { class: "step-editor", id: "workflow-steps" });
   const membersOf = () => channelOf(Number(channel.value))?.members ?? [];
   const stepRow = (step) => {
-    const kind = el("select", { class: "step-kind" }, el("option", { value: "ask" }, "Ask an agent"), el("option", { value: "approve" }, "Wait for approval"));
+    const kind = el("select", { class: "step-kind" }, el("option", { value: "ask" }, tr("Ask an agent")), el("option", { value: "approve" }, tr("Wait for approval")));
     kind.value = step.type;
     const agent = el("select", { class: "step-agent" });
     const fillAgents = () => {
@@ -690,10 +769,10 @@ function workflowDialog(workflow) {
       if ([...agent.options].some((o) => o.value === keep)) agent.value = keep;
     };
     fillAgents();
-    const text = el("textarea", { class: "step-text", rows: 2, placeholder: "What to do, or what to approve" });
+    const text = el("textarea", { class: "step-text", rows: 2, placeholder: tr("What to do, or what to approve") });
     text.value = step.text || "";
     const line = el("div", { class: "step-row" },
-      el("div", { class: "inline" }, kind, agent, el("button", { type: "button", class: "ghost", onclick: () => line.remove() }, "Remove")), text);
+      el("div", { class: "inline" }, kind, agent, el("button", { type: "button", class: "ghost", onclick: () => line.remove() }, tr("Remove"))), text);
     const showAgent = () => { agent.hidden = kind.value !== "ask"; };
     kind.addEventListener("change", showAgent);
     showAgent();
@@ -705,30 +784,30 @@ function workflowDialog(workflow) {
   const paused = el("input", { id: "workflow-paused", type: "checkbox" });
   paused.checked = workflow ? !workflow.enabled : false;
 
-  dialog(workflow ? `Edit ${workflow.name}` : "New workflow", [
-    ...field("Name", name, "What it does, in a few words."),
-    ...field("Channel", channel, "Its steps are posted, and its agents work, here."),
-    el("label", { class: "check" }, scheduled, " Run on a schedule"),
-    el("p", { class: "help" }, "Otherwise it runs when someone presses Run now."),
+  dialog(workflow ? trf("Edit {name}", { name: workflow.name }) : tr("New workflow"), [
+    ...field(tr("Name"), name, tr("What it does, in a few words.")),
+    ...field(tr("Channel"), channel, tr("Its steps are posted, and its agents work, here.")),
+    el("label", { class: "check" }, scheduled, " ", tr("Run on a schedule")),
+    el("p", { class: "help" }, tr("Otherwise it runs when someone presses Run now.")),
     schedulePart,
-    el("label", {}, "Steps"), stepList,
+    el("label", {}, tr("Steps")), stepList,
     el("div", { class: "inline" },
-      el("button", { type: "button", id: "workflow-add-ask", onclick: () => stepList.append(stepRow({ type: "ask", agent: membersOf()[0], text: "" })) }, "Add a step"),
-      el("button", { type: "button", id: "workflow-add-approval", onclick: () => stepList.append(stepRow({ type: "approve", text: "" })) }, "Add an approval")),
-    el("p", { class: "help" }, "Each step waits for the one before. An approval waits for a person, as long as it takes."),
-    el("label", { class: "check" }, paused, " Paused"),
-    el("p", { class: "help" }, "A paused workflow keeps its schedule but doesn't run on it."),
-    workflow ? deleteButton("workflow-delete", "Delete workflow", `Delete ${workflow.name} and its runs? Press again`, async () => {
+      el("button", { type: "button", id: "workflow-add-ask", onclick: () => stepList.append(stepRow({ type: "ask", agent: membersOf()[0], text: "" })) }, tr("Add a step")),
+      el("button", { type: "button", id: "workflow-add-approval", onclick: () => stepList.append(stepRow({ type: "approve", text: "" })) }, tr("Add an approval"))),
+    el("p", { class: "help" }, tr("Each step waits for the one before. An approval waits for a person, as long as it takes.")),
+    el("label", { class: "check" }, paused, " ", tr("Paused")),
+    el("p", { class: "help" }, tr("A paused workflow keeps its schedule but doesn't run on it.")),
+    workflow ? deleteButton("workflow-delete", tr("Delete workflow"), trf("Delete {name} and its runs? Press again", { name: workflow.name }), async () => {
       await api("/api/command", { method: "POST", body: JSON.stringify({ command: "delete_workflow", workflow: workflow.id }) });
       state.page = null;
       refresh();
     }) : null,
-  ], workflow ? "Save" : "Create", async () => {
+  ], workflow ? tr("Save") : tr("Create"), async () => {
     let schedule = null;
     if (scheduled.checked) {
       const [hour, minute] = time.value.split(":").map(Number);
-      if (!time.value || !Number.isInteger(hour) || !Number.isInteger(minute)) throw new Error("Choose a time.");
-      if (!days.size) throw new Error("Choose at least one day.");
+      if (!time.value || !Number.isInteger(hour) || !Number.isInteger(minute)) throw new Error(tr("Choose a time."));
+      if (!days.size) throw new Error(tr("Choose at least one day."));
       schedule = { days: DAYS.filter((d) => days.has(d)), hour, minute };
     }
     const steps = [...stepList.children].map((row) => {
@@ -736,7 +815,7 @@ function workflowDialog(workflow) {
       const text = row.querySelector(".step-text").value;
       if (type === "approve") return { type, text };
       const agent = Number(row.querySelector(".step-agent").value);
-      if (!agent) throw new Error("Each step for an agent needs one from the channel.");
+      if (!agent) throw new Error(tr("Each step for an agent needs one from the channel."));
       return { type, agent, text };
     });
     const spec = { name: name.value, channel: Number(channel.value), schedule, steps, enabled: !paused.checked };
@@ -808,64 +887,64 @@ function renderChanges(data) {
   const review = agent.branch?.review;
   const waitingReview = Boolean(agent.branch?.needs_review && !review?.approved);
   const confirmations = {
-    discard_branch: [`Throw away all of ${agent.name}'s changes? This can't be undone.`, "Discard", "danger"],
-    open_pull_request: [`Push ${agent.name}'s branch to your remote and open a pull request on GitHub?`, "Push and open", "primary"],
+    discard_branch: [trf("Throw away all of {name}'s changes? This can't be undone.", { name: agent.name }), tr("Discard"), "danger"],
+    open_pull_request: [trf("Push {name}'s branch to your remote and open a pull request on GitHub?", { name: agent.name }), tr("Push and open"), "primary"],
   };
   const actions = !isOwner() ? null : view.confirm
     ? el("div", { class: "changes-actions confirm" }, el("span", { class: "grow" }, confirmations[view.confirm][0]),
-      el("button", { class: "ghost", onclick: () => { view.confirm = null; render(); } }, "Cancel"),
+      el("button", { class: "ghost", onclick: () => { view.confirm = null; render(); } }, tr("Cancel")),
       el("button", { class: confirmations[view.confirm][2], onclick: () => branchAction(view.confirm, true) }, confirmations[view.confirm][1]))
     : el("div", { class: "changes-actions" },
-      el("button", { class: "primary", id: "changes-merge", disabled: waitingReview, title: waitingReview ? "Needs an approved review first" : null, onclick: () => branchAction("merge_branch") }, `Merge into ${base}`),
-      el("button", { onclick: () => branchAction("open_pull_request", true) }, "Open a pull request"),
+      el("button", { class: "primary", id: "changes-merge", disabled: waitingReview, title: waitingReview ? tr("Needs an approved review first") : null, onclick: () => branchAction("merge_branch") }, trf("Merge into {base}", { base })),
+      el("button", { onclick: () => branchAction("open_pull_request", true) }, tr("Open a pull request")),
       el("span", { class: "grow" }),
-      el("button", { class: "ghost", onclick: () => branchAction("discard_branch", true) }, "Discard"));
-  const files = view.files === null ? el("p", { class: "note" }, "Reading the branch…")
+      el("button", { class: "ghost", onclick: () => branchAction("discard_branch", true) }, tr("Discard")));
+  const files = view.files === null ? el("p", { class: "note" }, tr("Reading the branch…"))
     : view.files.length ? view.files.map(diff)
-    : el("p", { class: "note" }, `No changes yet. What ${agent.name} changes on its branch shows here.`);
+    : el("p", { class: "note" }, trf("No changes yet. What {name} changes on its branch shows here.", { name: agent.name }));
   $("page").replaceChildren(...[
     el("div", { class: "changes-head" }, agentFace(agent.id, 28),
-      el("div", { class: "grow" }, el("h2", {}, `${agent.name}'s changes`), el("div", { class: "note" }, agent.branch ? `${agent.branch.name} → ${base}` : "")),
+      el("div", { class: "grow" }, el("h2", {}, trf("{name}'s changes", { name: agent.name })), el("div", { class: "note" }, agent.branch ? `${agent.branch.name} → ${base}` : "")),
       agent.branch ? branchPill(agent.branch) : null,
-      el("button", { class: "ghost", onclick: () => openChannel(agent.direct_channel) }, "Back")),
+      el("button", { class: "ghost", onclick: () => openChannel(agent.direct_channel) }, tr("Back"))),
     agent.branch?.pull_request ? pullBox(agent.branch.pull_request) : null,
     actions,
     view.files?.length ? reviewBox(agent, review, waitingReview) : null,
     view.error ? el("div", { class: "changes-error" }, el("span", { class: "grow" }, view.error),
-      view.conflict && isOwner() ? el("button", { onclick: askToRebase }, `Ask ${agent.name} to rebase`) : null) : null,
+      view.conflict && isOwner() ? el("button", { onclick: askToRebase }, trf("Ask {name} to rebase", { name: agent.name })) : null) : null,
     el("div", { class: "changes-files" }, files),
   ].filter(Boolean));
 }
 
 // A branch's pull request, as GitHub last said: open, merged or closed, and its checks.
 function pullState(pull) {
-  return pull.state === "merged" ? ["merged", "ok"]
-    : pull.state === "closed" ? ["closed without merging", ""]
-    : pull.checks === "failing" ? [`checks failing: ${pull.failing.join(", ")}`, "bad"]
-    : pull.checks === "pending" ? ["checks running", "warn"]
-    : pull.checks === "passing" ? ["checks pass", "ok"]
-    : ["open, no checks yet", ""];
+  return pull.state === "merged" ? [tr("merged"), "ok"]
+    : pull.state === "closed" ? [tr("closed without merging"), ""]
+    : pull.checks === "failing" ? [trf("checks failing: {checks}", { checks: pull.failing.join(", ") }), "bad"]
+    : pull.checks === "pending" ? [tr("checks running"), "warn"]
+    : pull.checks === "passing" ? [tr("checks pass"), "ok"]
+    : [tr("open, no checks yet"), ""];
 }
 function pullBox(pull) {
   const [line, tone] = pullState(pull);
   return el("div", { class: "pull-box", id: "pull-request" },
-    el("span", { class: `check-line ${tone}` }, el("i")), el("strong", {}, `Pull request #${pull.number}`),
+    el("span", { class: `check-line ${tone}` }, el("i")), el("strong", {}, trf("Pull request #{number}", { number: pull.number })),
     el("span", { class: `grow pull-state ${tone}`, id: "pull-request-state" }, line),
-    el("a", { href: pull.url, target: "_blank", rel: "noopener", id: "pull-request-open" }, "Open on GitHub"));
+    el("a", { href: pull.url, target: "_blank", rel: "noopener", id: "pull-request-open" }, tr("Open on GitHub")));
 }
 
 // Where a branch's review stands, and the verdict to give. Asking for changes takes a note, in a
 // dialog so a re-render doesn't lose it.
 function reviewBox(agent, review, waiting) {
-  const status = review?.approved ? [`${review.by} approved it as it is${review.note ? `: ${review.note}` : ""}`, "yes"]
-    : review ? [`${review.by} asked for changes: ${review.note}`, "warn"]
-    : waiting ? [`Not reviewed as it is. ${agent.name}'s branch merges only once a review approves it.`, "warn"]
-    : ["Not reviewed as it is.", ""];
+  const status = review?.approved ? [review.note ? trf("{name} approved it as it is: {note}", { name: review.by, note: review.note }) : trf("{name} approved it as it is", { name: review.by }), "yes"]
+    : review ? [trf("{name} asked for changes: {note}", { name: review.by, note: review.note }), "warn"]
+    : waiting ? [trf("Not reviewed as it is. {name}'s branch merges only once a review approves it.", { name: agent.name }), "warn"]
+    : [tr("Not reviewed as it is."), ""];
   const verdict = (approve, note) => api("/api/command", { method: "POST", body: JSON.stringify({ command: "review_branch", agent: agent.id, approve, note }) });
   const changes = () => {
-    const note = el("textarea", { id: "review-note", rows: 3, placeholder: "What to change" });
-    dialog(`Ask ${agent.name} for changes`, [...field("What to change", note, `${agent.name} hears it and works on it; its tasks in review go back to Doing.`)], "Ask", async () => {
-      if (!note.value.trim()) throw new Error("Say what to change.");
+    const note = el("textarea", { id: "review-note", rows: 3, placeholder: tr("What to change") });
+    dialog(trf("Ask {name} for changes", { name: agent.name }), [...field(tr("What to change"), note, trf("{name} hears it and works on it; its tasks in review go back to Doing.", { name: agent.name }))], tr("Ask"), async () => {
+      if (!note.value.trim()) throw new Error(tr("Say what to change."));
       await verdict(false, note.value);
       openChanges(agent.id);
       return true;
@@ -882,15 +961,15 @@ function reviewBox(agent, review, waiting) {
     }
   };
   return el("div", { class: "review-box", id: "review" },
-    el("div", { class: "grow" }, el("strong", {}, "Review "), el("span", { class: `review-status ${status[1]}`, id: "review-status" }, status[0])),
-    el("button", { class: "primary", id: "review-approve", onclick: approve }, "Approve"),
-    el("button", { id: "review-changes", onclick: changes }, "Ask for changes"));
+    el("div", { class: "grow" }, el("strong", {}, tr("Review"), " "), el("span", { class: `review-status ${status[1]}`, id: "review-status" }, status[0])),
+    el("button", { class: "primary", id: "review-approve", onclick: approve }, tr("Approve")),
+    el("button", { id: "review-changes", onclick: changes }, tr("Ask for changes")));
 }
 
 // Settings: the workspace and who you are, its people (owners invite), the providers, and Rtveli.
 // The task board: To do, Doing, In review and Done. Starting a task posts it for its agent; the
 // agent's turn ending moves it to review; people mark it done.
-const TASK_LABELS = { todo: "To do", doing: "Doing", review: "In review", done: "Done" };
+const TASK_LABELS = { todo: mark("To do"), doing: mark("Doing"), review: mark("In review"), done: mark("Done") };
 
 function renderBoard(data) {
   const tasks = data.tasks || [];
@@ -898,13 +977,13 @@ function renderBoard(data) {
   const columns = Object.keys(TASK_LABELS).map((status) => {
     const mine = tasks.filter((t) => t.status === status);
     return el("div", { class: "board-column", id: `board-${status}` },
-      el("div", { class: "board-head" }, TASK_LABELS[status], el("span", { class: "note" }, String(mine.length))),
-      ...(mine.length ? mine.map((t) => taskCard(t, command)) : [el("div", { class: "note" }, "Nothing here.")]));
+      el("div", { class: "board-head" }, tr(TASK_LABELS[status]), el("span", { class: "note" }, String(mine.length))),
+      ...(mine.length ? mine.map((t) => taskCard(t, command)) : [el("div", { class: "note" }, tr("Nothing here."))]));
   });
   $("page").replaceChildren(
-    el("div", { class: "board-title" }, el("h2", {}, "Board"), el("div", { class: "actions" },
-      isOwner() ? el("button", { onclick: importDialog }, "Import GitHub issues") : null,
-      el("button", { class: "primary", onclick: () => taskDialog(null) }, "New task"))),
+    el("div", { class: "board-title" }, el("h2", {}, tr("Board")), el("div", { class: "actions" },
+      isOwner() ? el("button", { onclick: importDialog }, tr("Import GitHub issues")) : null,
+      el("button", { class: "primary", onclick: () => taskDialog(null) }, tr("New task")))),
     el("div", { class: "board" }, ...columns),
   );
 }
@@ -913,18 +992,18 @@ function taskCard(t, command) {
   const agent = t.assignee == null ? null : agentOf(t.assignee);
   const act = (label, cls, body) => el("button", { class: cls, onclick: (event) => { event.stopPropagation(); command(body); } }, label);
   const actions = [];
-  if (t.status === "todo" && agent) actions.push(act("Start", "primary", { command: "start_task", task: t.id }));
-  if (t.status === "review") actions.push(act("Done", "primary", { command: "move_task", task: t.id, status: "done" }));
+  if (t.status === "todo" && agent) actions.push(act(tr("Start"), "primary", { command: "start_task", task: t.id }));
+  if (t.status === "review") actions.push(act(tr("Done"), "primary", { command: "move_task", task: t.id, status: "done" }));
   if (t.status === "doing" || t.status === "review") {
     const channel = t.channel ?? agent?.direct_channel;
-    actions.push(el("button", { onclick: (event) => { event.stopPropagation(); state.section = "chats"; openChannel(channel); } }, "Open chat"));
+    actions.push(el("button", { onclick: (event) => { event.stopPropagation(); state.section = "chats"; openChannel(channel); } }, tr("Open chat")));
   }
-  if (t.status === "review") actions.push(act("Back to To do", "ghost", { command: "move_task", task: t.id, status: "todo" }));
-  if (t.status === "done") actions.push(act("Reopen", "ghost", { command: "move_task", task: t.id, status: "todo" }));
-  return el("div", { class: "task-card", id: `task-${t.id}`, title: "Edit", onclick: () => taskDialog(t) },
+  if (t.status === "review") actions.push(act(tr("Back to To do"), "ghost", { command: "move_task", task: t.id, status: "todo" }));
+  if (t.status === "done") actions.push(act(tr("Reopen"), "ghost", { command: "move_task", task: t.id, status: "todo" }));
+  return el("div", { class: "task-card", id: `task-${t.id}`, title: tr("Edit"), onclick: () => taskDialog(t) },
     el("strong", {}, t.title),
     t.notes ? el("div", { class: "note clip" }, t.notes.split("\n")[0]) : null,
-    el("div", { class: "who" }, agent ? [agentFace(agent.id, 18), agent.name, agent.branch ? branchPill(agent.branch) : null] : el("span", { class: "note" }, "Nobody yet")),
+    el("div", { class: "who" }, agent ? [agentFace(agent.id, 18), agent.name, agent.branch ? branchPill(agent.branch) : null] : el("span", { class: "note" }, tr("Nobody yet"))),
     t.source ? el("div", { class: "note clip" }, t.source) : null,
     actions.length ? el("div", { class: "actions" }, ...actions) : null);
 }
@@ -932,13 +1011,13 @@ function taskCard(t, command) {
 // The open issues of an agent's GitHub repository, as its tasks (through the server's `gh`).
 function importDialog() {
   const who = el("select", { id: "import-agent" }, state.data.agents.map((a) => el("option", { value: a.id }, `${a.name} (${a.folder})`)));
-  dialog("Import GitHub issues", [
-    ...field("From the repository of", who, "Its open issues become its tasks; ones already on the board are left alone."),
-  ], "Import", async () => {
+  dialog(tr("Import GitHub issues"), [
+    ...field(tr("From the repository of"), who, tr("Its open issues become its tasks; ones already on the board are left alone.")),
+  ], tr("Import"), async () => {
     const answer = await api("/api/command", { method: "POST", body: JSON.stringify({ command: "import_issues", agent: Number(who.value) }) });
     refresh();
     const count = answer.outcome?.Imported?.count ?? 0;
-    dialog("Import GitHub issues", [el("p", {}, count ? `Put ${count} ${count === 1 ? "issue" : "issues"} on the board.` : "Nothing new: every open issue is on the board already.")], "OK", null);
+    dialog(tr("Import GitHub issues"), [el("p", {}, count ? trn(count, "Put {n} issue on the board.", "Put {n} issues on the board.") : tr("Nothing new: every open issue is on the board already."))], tr("OK"), null);
     return false;
   });
 }
@@ -949,13 +1028,15 @@ const shortCount = (n, unit, size) => `${(n / size).toFixed(1).replace(/\.0$/, "
 const countLabel = (n) => (n < 1000 ? String(n) : n < 1e6 ? shortCount(n, "k", 1e3) : shortCount(n, "M", 1e6));
 const dollars = (micros) => (micros === 0 ? "$0" : micros < 1000 ? "<$0.001" : micros < 1e6 ? `$${(micros / 1e6).toFixed(3)}` : `$${(micros / 1e6).toFixed(2)}`);
 const tokensOf = (s) => s.tokens.input + s.tokens.output;
-const spendLabel = (s) => `${countLabel(tokensOf(s))} tokens${s.cost_micros == null ? "" : ` · ${dollars(s.cost_micros)}`}`;
+// "12.4k tokens": the count's words go by the number itself, shown short.
+const tokensLabel = (n) => trn(n, "{n} token", "{n} tokens", { n: countLabel(n) });
+const spendLabel = (s) => `${tokensLabel(tokensOf(s))}${s.cost_micros == null ? "" : ` · ${dollars(s.cost_micros)}`}`;
 function addSpend(a, b) {
   const cost = a.cost_micros == null && b.cost_micros == null ? null : (a.cost_micros || 0) + (b.cost_micros || 0);
   const t = (k) => (a.tokens[k] || 0) + (b.tokens[k] || 0);
   return { tokens: { input: t("input"), output: t("output"), cached: t("cached") }, cost_micros: cost };
 }
-const PROVIDER_IDS = { claude_code: "Claude Code", codex: "Codex", gemini: "Gemini", opencode: "OpenCode", cursor: "Cursor", grok: "Grok", cline: "Cline", hermes: "Hermes", ollama: "Ollama", open_ai: "OpenAI API", custom: "Custom" };
+const PROVIDER_IDS = { claude_code: "Claude Code", codex: "Codex", gemini: "Gemini", opencode: "OpenCode", cursor: "Cursor", grok: "Grok", cline: "Cline", hermes: "Hermes", ollama: "Ollama", open_ai: "OpenAI API", custom: mark("Custom") };
 
 // Settings → Activity: who decided what, newest first, fetched when the part opens (owners).
 async function loadActivity() {
@@ -967,7 +1048,7 @@ async function loadActivity() {
   if (state.page === "settings") render();
 }
 
-const ACTIVITY_KINDS = [["permission", "Permission"], ["approval", "Approval"], ["review", "Review"], ["merge", "Merge"], ["discard", "Discard"], ["pull_request", "Pull request"], ["invite", "Invite"], ["removal", "Removal"], ["webhook", "Webhook"]];
+const ACTIVITY_KINDS = [["permission", mark("Permission")], ["approval", mark("Approval")], ["review", mark("Review")], ["merge", mark("Merge")], ["discard", mark("Discard")], ["pull_request", mark("Pull request")], ["invite", mark("Invite")], ["removal", mark("Removal")], ["webhook", mark("Webhook")]];
 
 // The log as CSV, oldest first, as the desktop app writes it: `at` in UTC, quoted where needed,
 // and a cell that starts like a formula kept from being read as one.
@@ -988,8 +1069,8 @@ function activityParts() {
   const shown = (view.list || []).filter((a) => !view.kind || a.kind === view.kind);
   const pick = (kind) => { state.activity = { ...view, kind }; render(); };
   const chips = el("div", { class: "chips", id: "activity-filters" },
-    el("button", { class: "chip", id: "activity-kind-all", "aria-pressed": String(!view.kind), onclick: () => pick(null) }, "All"),
-    ACTIVITY_KINDS.map(([id, label]) => el("button", { class: "chip", id: `activity-kind-${id}`, "aria-pressed": String(view.kind === id), onclick: () => pick(id) }, label)));
+    el("button", { class: "chip", id: "activity-kind-all", "aria-pressed": String(!view.kind), onclick: () => pick(null) }, tr("All")),
+    ACTIVITY_KINDS.map(([id, label]) => el("button", { class: "chip", id: `activity-kind-${id}`, "aria-pressed": String(view.kind === id), onclick: () => pick(id) }, tr(label))));
   const save = () => {
     const url = URL.createObjectURL(new Blob([activityCsv(shown)], { type: "text/csv" }));
     const link = el("a", { href: url, download: "rtveli-activity.csv" });
@@ -999,15 +1080,15 @@ function activityParts() {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
   const rows = view.error ? [el("div", { class: "settings-row note" }, view.error)]
-    : !view.list ? [el("div", { class: "settings-row note" }, "Reading…")]
-    : !shown.length ? [el("div", { class: "settings-row note" }, view.kind ? "Nothing of this kind yet." : "Nothing yet. Permission answers, approvals, reviews, merges, invites and webhook tasks show here, with who did each.")]
+    : !view.list ? [el("div", { class: "settings-row note" }, tr("Reading…"))]
+    : !shown.length ? [el("div", { class: "settings-row note" }, view.kind ? tr("Nothing of this kind yet.") : tr("Nothing yet. Permission answers, approvals, reviews, merges, invites and webhook tasks show here, with who did each."))]
     : shown.map((a) => el("div", { class: "settings-row activity-row", id: `activity-${a.id}` },
-      el("div", { class: "activity-when" }, el("div", {}, startedAt(a.at)), el("div", { class: "note" }, ACTIVITY_KINDS.find(([id]) => id === a.kind)?.[1] || a.kind)),
+      el("div", { class: "activity-when" }, el("div", {}, startedAt(a.at)), el("div", { class: "note" }, tr(ACTIVITY_KINDS.find(([id]) => id === a.kind)?.[1] || a.kind))),
       el("div", { class: "grow" }, el("strong", {}, a.who), el("div", { class: "note" }, a.text))));
-  return [el("section", {}, el("h3", {}, "Activity"),
+  return [el("section", {}, el("h3", {}, tr("Activity")),
     card(el("div", { class: "settings-row" }, chips),
-      el("div", { class: "settings-row" }, el("span", { class: "grow note" }, "The latest 500, newest first. Export saves what's shown."),
-        el("button", { id: "activity-export", disabled: !shown.length, onclick: save }, "Export CSV"))),
+      el("div", { class: "settings-row" }, el("span", { class: "grow note" }, tr("The latest 500, newest first. Export saves what's shown.")),
+        el("button", { id: "activity-export", disabled: !shown.length, onclick: save }, tr("Export CSV")))),
     card(...rows))];
 }
 
@@ -1025,8 +1106,8 @@ function usageParts() {
   const card = (...children) => el("div", { class: "settings-card" }, ...children);
   const section = (title, ...children) => el("section", {}, el("h3", {}, tr(title)), ...children);
   const report = state.usage;
-  if (!report) return [section("Usage", card(el("div", { class: "settings-row note" }, "Loading…")))];
-  if (report.error) return [section("Usage", card(el("div", { class: "settings-row note" }, report.error)))];
+  if (!report) return [section(mark("Usage"), card(el("div", { class: "settings-row note" }, tr("Loading…"))))];
+  if (report.error) return [section(mark("Usage"), card(el("div", { class: "settings-row note" }, report.error)))];
   const empty = tokensOf(report.total) === 0;
   const most = Math.max(1, ...report.days.map((d) => tokensOf(d.spend)));
   const bars = el("div", { class: "usage-days", id: "usage-days" }, report.days.map((d, i) => {
@@ -1034,68 +1115,70 @@ function usageParts() {
     return el("div", { class: n ? "bar" : "bar none", id: `usage-day-${i}`, title: `${d.day}: ${spendLabel(d.spend)}`, style: `height:${n ? Math.max(4, (n / most) * 96) : 2}px` });
   }));
   const shares = (list) => card(...list.map((s) => el("div", { class: "settings-row" }, el("span", { class: "grow" }, s.name), el("span", { class: "note" }, spendLabel(s.spend)))));
-  const priceText = (p) => `$${p.input} in · $${p.output} out${p.cached == null ? "" : ` · $${p.cached} cached`}, per M tokens`;
+  const priceText = (p) => (p.cached == null ? trf("${input} in · ${output} out, per M tokens", p) : trf("${input} in · ${output} out · ${cached} cached, per M tokens", p));
   const unused = report.prices.filter((p) => !report.models.some((m) => m.model === p.model));
   const models = [...report.models, ...unused.map((p) => ({ model: p.model, provider: "", spend: null, price: p }))];
   const modelRows = models.map((m) => el("div", { class: "settings-row", id: `usage-model-${m.model.replace(/\//g, "-")}` },
-    el("div", { class: "grow" }, el("code", {}, m.model), el("div", { class: "note" }, m.price ? priceText(m.price) : `${PROVIDER_IDS[m.provider] || m.provider || "No provider"} · no price`)),
+    el("div", { class: "grow" }, el("code", {}, m.model), el("div", { class: "note" }, m.price ? priceText(m.price)
+      : trf("{provider} · no price", { provider: (PROVIDER_IDS[m.provider] && tr(PROVIDER_IDS[m.provider])) || m.provider || tr("No provider") }))),
     m.spend ? el("span", { class: "note" }, spendLabel(m.spend)) : null,
-    isOwner() ? el("button", { class: "ghost", id: `usage-price-${m.model.replace(/\//g, "-")}`, onclick: () => priceDialog(m.model, m.price) }, m.price ? "Change" : "Price…") : null,
-    isOwner() && m.price ? el("button", { class: "ghost", onclick: async () => { if (await run({ command: "remove_price", model: m.model })) loadUsage(); } }, "Remove") : null));
+    isOwner() ? el("button", { class: "ghost", id: `usage-price-${m.model.replace(/\//g, "-")}`, onclick: () => priceDialog(m.model, m.price) }, m.price ? tr("Change") : tr("Price…")) : null,
+    isOwner() && m.price ? el("button", { class: "ghost", onclick: async () => { if (await run({ command: "remove_price", model: m.model })) loadUsage(); } }, tr("Remove")) : null));
   return [
-    section("Last 30 days", card(
-      el("div", { class: "settings-row" }, el("strong", { id: "usage-total" }, empty ? "Nothing spent in the last 30 days." : spendLabel(report.total))),
+    section(mark("Last 30 days"), card(
+      el("div", { class: "settings-row" }, el("strong", { id: "usage-total" }, empty ? tr("Nothing spent in the last 30 days.") : spendLabel(report.total))),
       empty ? null : el("div", { class: "settings-row usage-chart" }, bars),
-      empty ? null : el("div", { class: "settings-row note usage-ends" }, el("span", {}, report.days[0]?.day), el("span", {}, "Today")),
-      el("div", { class: "settings-row note" }, "Agents on Claude Code, Codex and the other programs spend from their plans, so they count tokens; price a model below to count money too. Ollama runs on the server, free."))),
-    section("Budgets", budgetsCard(report.budgets || []),
-      isOwner() ? card(el("div", { class: "settings-row" }, el("button", { id: "budget-new", onclick: () => budgetDialog() }, "Set a budget…"))) : null),
-    report.agents.length ? section("By agent", shares(report.agents)) : null,
-    report.channels.length ? section("By channel", shares(report.channels)) : null,
-    section("By model", card(...(modelRows.length ? modelRows : [el("div", { class: "settings-row note" }, "No models used yet.")])),
-      isOwner() ? card(el("div", { class: "settings-row" }, el("button", { id: "price-new", onclick: () => priceDialog("", null) }, "Price a model…"))) : null),
+      empty ? null : el("div", { class: "settings-row note usage-ends" }, el("span", {}, report.days[0]?.day), el("span", {}, tr("Today"))),
+      el("div", { class: "settings-row note" }, tr("Agents on Claude Code, Codex and the other programs spend from their plans, so they count tokens; price a model below to count money too. Ollama runs on the server, free.")))),
+    section(mark("Budgets"), budgetsCard(report.budgets || []),
+      isOwner() ? card(el("div", { class: "settings-row" }, el("button", { id: "budget-new", onclick: () => budgetDialog() }, tr("Set a budget…")))) : null),
+    report.agents.length ? section(mark("By agent"), shares(report.agents)) : null,
+    report.channels.length ? section(mark("By channel"), shares(report.channels)) : null,
+    section(mark("By model"), card(...(modelRows.length ? modelRows : [el("div", { class: "settings-row note" }, tr("No models used yet."))])),
+      isOwner() ? card(el("div", { class: "settings-row" }, el("button", { id: "price-new", onclick: () => priceDialog("", null) }, tr("Price a model…")))) : null),
   ].filter(Boolean);
 }
 
 // Each cap with this period's spending against it: an agent's today, the workspace's this month.
 function budgetsCard(budgets) {
   const card = (...children) => el("div", { class: "settings-card", id: "budgets" }, ...children);
-  if (!budgets.length) return card(el("div", { class: "settings-row note" }, "No budgets: agents spend as they need."));
+  if (!budgets.length) return card(el("div", { class: "settings-row note" }, tr("No budgets: agents spend as they need.")));
   return card(...budgets.map((b) => {
     const dollarsCap = b.limit.kind === "dollars";
     const used = dollarsCap ? (b.spent.cost_micros || 0) : tokensOf(b.spent);
-    const label = (n) => (dollarsCap ? dollars(n) : `${countLabel(n)} tokens`);
+    const label = (n) => (dollarsCap ? dollars(n) : tokensLabel(n));
+    const vars = { used: label(used), limit: label(b.limit.amount) };
     const reached = used >= b.limit.amount;
     const key = b.agent == null ? "workspace" : b.agent;
     return el("div", { class: "settings-row", id: `budget-${key}` },
       el("div", { class: "grow" },
-        el("strong", {}, b.name || "The workspace"), " ",
-        el("span", { class: reached ? "note budget-reached" : "note" }, `${label(used)} of ${label(b.limit.amount)} ${b.agent == null ? "this month" : "today"}`),
+        el("strong", {}, b.name || tr("The workspace")), " ",
+        el("span", { class: reached ? "note budget-reached" : "note" }, b.agent == null ? trf("{used} of {limit} this month", vars) : trf("{used} of {limit} today", vars)),
         el("div", { class: "budget-meter" }, el("div", { class: reached ? "reached" : "", style: `width:${Math.min(100, (used / Math.max(1, b.limit.amount)) * 100)}%` }))),
-      isOwner() ? el("button", { class: "ghost", onclick: () => budgetDialog(b) }, "Change") : null,
-      isOwner() ? el("button", { class: "ghost", id: `budget-remove-${key}`, onclick: async () => { if (await run({ command: "remove_budget", agent: b.agent ?? null })) loadUsage(); } }, "Remove") : null);
+      isOwner() ? el("button", { class: "ghost", onclick: () => budgetDialog(b) }, tr("Change")) : null,
+      isOwner() ? el("button", { class: "ghost", id: `budget-remove-${key}`, onclick: async () => { if (await run({ command: "remove_budget", agent: b.agent ?? null })) loadUsage(); } }, tr("Remove")) : null);
   }));
 }
 
 // Whose cap (the workspace's monthly, or an agent's daily), in tokens or dollars, and how much.
 function budgetDialog(budget) {
   const whose = el("select", { id: "budget-scope" },
-    el("option", { value: "" }, "The workspace, monthly"),
-    state.data.agents.map((a) => el("option", { value: a.id }, `${a.name}, daily`)));
+    el("option", { value: "" }, tr("The workspace, monthly")),
+    state.data.agents.map((a) => el("option", { value: a.id }, trf("{name}, daily", { name: a.name }))));
   whose.value = budget?.agent == null ? "" : String(budget.agent);
-  const unit = el("select", { id: "budget-unit" }, el("option", { value: "tokens" }, "Tokens"), el("option", { value: "dollars" }, "Dollars"));
+  const unit = el("select", { id: "budget-unit" }, el("option", { value: "tokens" }, tr("Tokens")), el("option", { value: "dollars" }, tr("Dollars")));
   unit.value = budget?.limit.kind || "tokens";
   const shown = !budget ? "" : budget.limit.kind === "dollars" ? String(budget.limit.amount / 1e6) : String(budget.limit.amount);
-  const amount = el("input", { id: "budget-amount", value: shown, placeholder: "2M, 500k, or 20 dollars", autocomplete: "off" });
-  dialog(budget ? "Change the budget" : "Set a budget", [
-    ...field("Whose", whose),
-    ...field("In", unit, "Dollars count priced turns only; price models below."),
-    ...field("How much", amount, "Reached, an agent's next turns wait (they aren't dropped) until the day or month turns over, the budget is raised, or someone lets one more through."),
-  ], "Save budget", async () => {
+  const amount = el("input", { id: "budget-amount", value: shown, placeholder: tr("2M, 500k, or 20 dollars"), autocomplete: "off" });
+  dialog(budget ? tr("Change the budget") : tr("Set a budget"), [
+    ...field(tr("Whose"), whose),
+    ...field(tr("In"), unit, tr("Dollars count priced turns only; price models below.")),
+    ...field(tr("How much"), amount, tr("Reached, an agent's next turns wait (they aren't dropped) until the day or month turns over, the budget is raised, or someone lets one more through.")),
+  ], tr("Save budget"), async () => {
     const text = amount.value.trim().replace(/[,_$]/g, "").toLowerCase();
     const scale = unit.value === "dollars" ? 1e6 : text.endsWith("m") ? 1e6 : text.endsWith("k") ? 1e3 : 1;
     const n = Number(unit.value === "dollars" ? text : text.replace(/[km]$/, ""));
-    if (!text || !Number.isFinite(n) || n <= 0) throw new Error(unit.value === "dollars" ? "Type dollars, like 20 or 12.50." : "Type tokens, like 500k or 2M.");
+    if (!text || !Number.isFinite(n) || n <= 0) throw new Error(unit.value === "dollars" ? tr("Type dollars, like 20 or 12.50.") : tr("Type tokens, like 500k or 2M."));
     const limit = { kind: unit.value, amount: Math.round(n * scale) };
     await api("/api/command", { method: "POST", body: JSON.stringify({ command: "set_budget", budget: { agent: whose.value ? Number(whose.value) : null, limit } }) });
     loadUsage();
@@ -1111,15 +1194,15 @@ function priceDialog(model, price) {
   const fresh = input("price-input", price?.input, "3");
   const written = input("price-output", price?.output, "15");
   const cached = input("price-cached", price?.cached, "0.3");
-  dialog(model ? `Price ${model}` : "Price a model", [
-    ...field("Model", name, "As agents name it, or a provider's default, like claude_code/default."),
-    ...field("Input, per million tokens", fresh), ...field("Output, per million tokens", written),
-    ...field("Cached input (optional)", cached, "Left empty, cached input costs what other input does."),
-  ], "Save price", async () => {
+  dialog(model ? trf("Price {model}", { model }) : tr("Price a model"), [
+    ...field(tr("Model"), name, tr("As agents name it, or a provider's default, like claude_code/default.")),
+    ...field(tr("Input, per million tokens"), fresh), ...field(tr("Output, per million tokens"), written),
+    ...field(tr("Cached input (optional)"), cached, tr("Left empty, cached input costs what other input does.")),
+  ], tr("Save price"), async () => {
     const number = (field) => Number(field.value.trim().replace(/^\$/, ""));
     const price = { model: name.value.trim(), input: number(fresh), output: number(written), cached: cached.value.trim() ? number(cached) : null };
     if (!fresh.value.trim() || !written.value.trim() || [price.input, price.output, price.cached ?? 0].some((n) => !Number.isFinite(n))) {
-      throw new Error("Type prices as numbers of dollars, like 3 or 0.25.");
+      throw new Error(tr("Type prices as numbers of dollars, like 3 or 0.25."));
     }
     await api("/api/command", { method: "POST", body: JSON.stringify({ command: "set_price", price }) });
     loadUsage();
@@ -1129,53 +1212,53 @@ function priceDialog(model, price) {
 }
 
 function hooks(data) {
-  const out = [el("div", { class: "settings-row note" }, "Post JSON with a title (and notes, url) to a webhook's address, or point a GitHub repository's issue events at it, and the task goes on the board.")];
+  const out = [el("div", { class: "settings-row note" }, tr("Post JSON with a title (and notes, url) to a webhook's address, or point a GitHub repository's issue events at it, and the task goes on the board."))];
   for (const h of data.hooks || []) {
-    const who = h.assignee == null ? "Nobody yet" : agentName(h.assignee);
-    out.push(el("div", { class: "settings-row" }, el("strong", {}, h.name), el("span", { class: "grow note" }, `For ${who}${h.start ? ", started at once" : ""}`),
-      el("button", { class: "ghost", onclick: () => run({ command: "delete_hook", hook: h.id }) }, "Delete")));
+    const who = h.assignee == null ? tr("Nobody yet") : agentName(h.assignee);
+    out.push(el("div", { class: "settings-row" }, el("strong", {}, h.name), el("span", { class: "grow note" }, h.start ? trf("For {name}, started at once", { name: who }) : trf("For {name}", { name: who })),
+      el("button", { class: "ghost", onclick: () => run({ command: "delete_hook", hook: h.id }) }, tr("Delete"))));
   }
-  out.push(el("div", { class: "settings-row" }, el("button", { onclick: hookDialog }, "New webhook")));
+  out.push(el("div", { class: "settings-row" }, el("button", { onclick: hookDialog }, tr("New webhook"))));
   return out;
 }
 
 function hookDialog() {
-  const name = el("input", { id: "hook-name", placeholder: "GitHub issues" });
-  const who = el("select", { id: "hook-assignee" }, el("option", { value: "" }, "Nobody yet"), state.data.agents.map((a) => el("option", { value: a.id }, a.name)));
+  const name = el("input", { id: "hook-name", placeholder: tr("GitHub issues") });
+  const who = el("select", { id: "hook-assignee" }, el("option", { value: "" }, tr("Nobody yet")), state.data.agents.map((a) => el("option", { value: a.id }, a.name)));
   const start = el("input", { id: "hook-start", type: "checkbox" });
-  dialog("New webhook", [
-    ...field("Name", name), ...field("Its tasks go to", who),
-    el("label", { class: "check" }, start, " Start them at once"),
-  ], "Make it", async () => {
+  dialog(tr("New webhook"), [
+    ...field(tr("Name"), name), ...field(tr("Its tasks go to"), who),
+    el("label", { class: "check" }, start, " ", tr("Start them at once")),
+  ], tr("Make it"), async () => {
     const spec = { name: name.value, assignee: who.value ? Number(who.value) : null, channel: null, start: start.checked };
     const answer = await api("/api/command", { method: "POST", body: JSON.stringify({ command: "create_hook", spec }) });
     refresh();
     const address = `${location.origin}/api/hooks/${answer.outcome.HookCreated.token}`;
-    dialog("Your webhook's address", [
-      el("p", {}, "Keep it secret: anyone with it can put tasks on the board. It isn't shown again."),
+    dialog(tr("Your webhook's address"), [
+      el("p", {}, tr("Keep it secret: anyone with it can put tasks on the board. It isn't shown again.")),
       el("input", { readonly: true, value: address, onclick: (e) => e.target.select() }),
-      el("div", { class: "actions" }, el("button", { type: "button", onclick: () => navigator.clipboard?.writeText(address) }, "Copy")),
-    ], "OK", null);
+      el("div", { class: "actions" }, el("button", { type: "button", onclick: () => navigator.clipboard?.writeText(address) }, tr("Copy"))),
+    ], tr("OK"), null);
     return false;
   });
 }
 
 function taskDialog(task) {
-  const title = el("input", { id: "task-title", placeholder: "Fix the failing sign-in test", value: task?.title || "" });
-  const notes = el("textarea", { id: "task-notes", rows: 4, placeholder: "Where, how, and what done looks like." });
+  const title = el("input", { id: "task-title", placeholder: tr("Fix the failing sign-in test"), value: task?.title || "" });
+  const notes = el("textarea", { id: "task-notes", rows: 4, placeholder: tr("Where, how, and what done looks like.") });
   notes.value = task?.notes || "";
-  const who = el("select", { id: "task-assignee" }, el("option", { value: "" }, "Nobody yet"),
+  const who = el("select", { id: "task-assignee" }, el("option", { value: "" }, tr("Nobody yet")),
     state.data.agents.map((a) => el("option", { value: a.id, selected: task?.assignee === a.id }, a.name)));
-  const where = el("select", { id: "task-channel" }, el("option", { value: "" }, "Its agent's own chat"),
+  const where = el("select", { id: "task-channel" }, el("option", { value: "" }, tr("Its agent's own chat")),
     state.data.channels.filter((c) => c.kind === "group").map((c) => el("option", { value: c.id, selected: task?.channel === c.id }, `#${c.name}`)));
   const body = [
-    ...field("Title", title), ...field("Notes", notes), ...field("Who does it", who), ...field("Where it's worked on", where),
+    ...field(tr("Title"), title), ...field(tr("Notes"), notes), ...field(tr("Who does it"), who), ...field(tr("Where it's worked on"), where),
   ];
   if (task && isOwner()) body.push(el("div", { class: "actions" }, el("button", { class: "ghost", type: "button", onclick: async () => {
     await run({ command: "delete_task", task: task.id });
     $("dialog").close();
-  } }, "Delete task")));
-  dialog(task ? "Edit task" : "New task", body, task ? "Save" : "Put it on the board", async () => {
+  } }, tr("Delete task"))));
+  dialog(task ? tr("Edit task") : tr("New task"), body, task ? tr("Save") : tr("Put it on the board"), async () => {
     const spec = { title: title.value, notes: notes.value, assignee: who.value ? Number(who.value) : null, channel: where.value ? Number(where.value) : null, source: task?.source || null };
     const command = task ? { command: "update_task", task: task.id, spec } : { command: "create_task", spec };
     await api("/api/command", { method: "POST", body: JSON.stringify(command) });
@@ -1189,7 +1272,7 @@ function taskDialog(task) {
 // What checking a provider's program found: how it stands, its version, and what it said or
 // what to do.
 function checkLine(check) {
-  const [word, tone] = { ready: ["Ready", "ok"], signed_out: ["Needs setting up", "warn"], missing: ["Not installed", "bad"], unclear: ["Installed", ""] }[check.state] || ["Checked", ""];
+  const [word, tone] = { ready: [tr("Ready"), "ok"], signed_out: [tr("Needs setting up"), "warn"], missing: [tr("Not installed"), "bad"], unclear: [tr("Installed"), ""] }[check.state] || [tr("Checked"), ""];
   return el("div", { class: `check-line ${tone}`, id: `provider-checked-${check.provider}` }, el("i"),
     el("span", {}, `${word}${check.version ? ` ${check.version}` : ""}. ${check.detail}`));
 }
@@ -1198,24 +1281,24 @@ function renderSettings(data) {
   const card = (...children) => el("div", { class: "settings-card" }, ...children);
   const section = (title, ...children) => el("section", {}, el("h3", {}, tr(title)), ...children);
   const people = data.people.map((p) => el("div", { class: "settings-row" }, avatar("person", p.id, p.name, 28),
-    el("div", { class: "grow" }, el("strong", {}, p.name, p.id === data.me.id ? " (you)" : ""), el("div", { class: "note" }, p.role === "owner" ? "Owner" : "Member")),
+    el("div", { class: "grow" }, el("strong", {}, p.id === data.me.id ? trf("{name} (you)", { name: p.name }) : p.name), el("div", { class: "note" }, p.role === "owner" ? tr("Owner") : tr("Member"))),
     isOwner() && p.id !== data.me.id ? removePersonButton(p) : null));
   const providers = Object.keys(PROVIDER_LABELS).map((kind) => {
     const on = data.agents.filter((a) => a.provider?.kind === kind).map((a) => a.name);
     const models = (data.models.find((m) => m.kind === kind)?.models || []).filter((m) => m.id !== "default").length;
     const listable = PROGRAMS.includes(kind);
     const loading = (data.loading_models || []).includes(kind);
-    const right = loading ? el("span", { class: "note" }, "Asking…")
-      : models ? el("span", { class: "note" }, `${models} models`)
-      : listable && isOwner() ? el("button", { class: "ghost", onclick: () => run({ command: "load_models", provider: kind }) }, "List models") : null;
+    const right = loading ? el("span", { class: "note" }, tr("Asking…"))
+      : models ? el("span", { class: "note" }, trn(models, "{n} model", "{n} models"))
+      : listable && isOwner() ? el("button", { class: "ghost", onclick: () => run({ command: "load_models", provider: kind }) }, tr("List models")) : null;
     const checking = (data.checking || []).includes(kind);
     const check = (data.checks || []).find((c) => c.provider === kind);
     const checkButton = listable && isOwner()
-      ? el("button", { class: "ghost", id: `provider-check-${kind}`, disabled: checking, onclick: () => run({ command: "check_provider", provider: kind }) }, check ? "Check again" : "Check sign-in") : null;
+      ? el("button", { class: "ghost", id: `provider-check-${kind}`, disabled: checking, onclick: () => run({ command: "check_provider", provider: kind }) }, check ? tr("Check again") : tr("Check sign-in")) : null;
     return el("div", { class: "settings-row", id: `provider-row-${kind}` }, el("span", { class: "tile" }, logo(kind, 18)),
-      el("div", { class: "grow" }, el("strong", {}, PROVIDER_LABELS[kind]), el("div", { class: "note" }, on.length ? on.join(", ") : "No agents"),
-        planText(kind) ? el("div", { class: "plan-used" }, `Plan used: ${planText(kind)}`) : null,
-        checking ? el("div", { class: "note", id: `provider-checking-${kind}` }, "Checking…") : check ? checkLine(check) : null), checkButton, right);
+      el("div", { class: "grow" }, el("strong", {}, providerLabel(kind)), el("div", { class: "note" }, on.length ? on.join(", ") : tr("No agents")),
+        planText(kind) ? el("div", { class: "plan-used" }, trf("Plan used: {usage}", { usage: planText(kind) })) : null,
+        checking ? el("div", { class: "note", id: `provider-checking-${kind}` }, tr("Checking…")) : check ? checkLine(check) : null), checkButton, right);
   });
   const parts = {
     general: () => [
@@ -1230,21 +1313,23 @@ function renderSettings(data) {
       section(mark("Notifications"), card(notificationsRow())),
     ],
     workspace: () => [
-      section("Workspace", card(el("div", { class: "settings-row" }, el("span", { class: "logo" }, "R"),
-        el("div", { class: "grow" }, el("strong", {}, location.host), el("div", { class: "note" }, `You're ${data.me.name}, ${data.me.role === "owner" ? "an owner" : "a member"}. Agents run on this server's plans.`))))),
-      section("People", card(...people, isOwner() ? el("div", { class: "settings-row" }, el("button", { onclick: invite }, "Invite a teammate")) : null)),
+      section(mark("Workspace"), card(el("div", { class: "settings-row" }, el("span", { class: "logo" }, "R"),
+        el("div", { class: "grow" }, el("strong", {}, location.host), el("div", { class: "note" }, data.me.role === "owner"
+          ? trf("You're {name}, an owner. Agents run on this server's plans.", { name: data.me.name })
+          : trf("You're {name}, a member. Agents run on this server's plans.", { name: data.me.name })))))),
+      section(mark("People"), card(...people, isOwner() ? el("div", { class: "settings-row" }, el("button", { onclick: invite }, tr("Invite a teammate"))) : null)),
     ],
-    providers: () => [section("Providers", card(...providers))],
+    providers: () => [section(mark("Providers"), card(...providers))],
     usage: () => usageParts(),
-    skills: () => [section("Skills", card(...skills(data)))],
-    memory: () => [section("What every agent knows", card(...memories(data)))],
-    permissions: () => [section("Permission rules", card(...rules(data)))],
-    webhooks: () => [section("Webhooks", card(...hooks(data)))],
+    skills: () => [section(mark("Skills"), card(...skills(data)))],
+    memory: () => [section(mark("What every agent knows"), card(...memories(data)))],
+    permissions: () => [section(mark("Permission rules"), card(...rules(data)))],
+    webhooks: () => [section(mark("Webhooks"), card(...hooks(data)))],
     activity: () => activityParts(),
-    about: () => [section("Rtveli", card(el("div", { class: "settings-row note" }, "Rtveli, served by rtveli-server. Icons from Lucide (ISC). Provider marks from Simple Icons (CC0); they are their owners' trademarks.")))],
+    about: () => [section("Rtveli", card(el("div", { class: "settings-row note" }, tr("Rtveli, served by rtveli-server. Icons from Lucide (ISC). Provider marks from Simple Icons (CC0); they are their owners' trademarks."))))],
   };
   const tab = settingsTab();
-  $("page").replaceChildren(el("h2", {}, SETTINGS_TABS.find(([id]) => id === tab)[1]), ...parts[tab]());
+  $("page").replaceChildren(el("h2", {}, tr(SETTINGS_TABS.find(([id]) => id === tab)[1])), ...parts[tab]());
 }
 
 // A choice of a few, as one row of buttons.
@@ -1298,10 +1383,9 @@ function watch(data) {
   const alerts = [];
   const asked = new Set();
   for (const c of data.channels) {
-    const place = c.kind === "group" ? ` in #${c.name}` : "";
     for (const p of c.permissions) {
       const key = `${c.id}:${p.agent}:${p.request.title}`;
-      if (!w.asked.has(key)) alerts.push({ channel: c.id, title: `${agentName(p.agent)} asks to`, body: p.request.title });
+      if (!w.asked.has(key)) alerts.push({ channel: c.id, title: trf("{name} asks to", { name: agentName(p.agent) }), body: p.request.title });
       asked.add(key);
     }
     const unread = c.unread || 0;
@@ -1313,7 +1397,8 @@ function watch(data) {
       w.pending.delete(c.id);
       const a = c.preview?.author;
       const who = a?.kind === "agent" || a?.kind === "person" ? a.name : "Rtveli";
-      alerts.push({ channel: c.id, title: `${who}${place}${unread > 1 ? ` · ${unread} new` : ""}`, body: c.preview?.text || "" });
+      const from = c.kind === "group" ? trf("{name} in #{channel}", { name: who, channel: c.name }) : who;
+      alerts.push({ channel: c.id, title: unread > 1 ? `${from} · ${trn(unread, "{n} new", "{n} new")}` : from, body: c.preview?.text || "" });
     }
   }
   const approvals = new Set();
@@ -1321,7 +1406,8 @@ function watch(data) {
     if (wf.run?.status !== "awaiting_approval") continue;
     if (!w.approvals.has(wf.run.id)) {
       const channel = channelOf(wf.channel);
-      alerts.push({ channel: wf.channel, title: `${wf.name} needs your approval`, body: `Approve or reject it${channel ? ` in #${channel.name}` : ""}.` });
+      alerts.push({ channel: wf.channel, title: trf("{name} needs your approval", { name: wf.name }),
+        body: channel ? trf("Approve or reject it in #{channel}.", { channel: channel.name }) : tr("Approve or reject it.") });
     }
     approvals.add(wf.run.id);
   }
@@ -1341,42 +1427,42 @@ function watch(data) {
 }
 
 function notificationsRow() {
-  const note = !canNotify() ? "This browser can't show notifications."
-    : Notification.permission === "denied" ? "Notifications are blocked for this site; allow them in the browser's site settings."
-    : notifying() ? "On: you're told when an agent asks, a workflow waits for approval, or an agent replies or fails, while this tab is in the background."
-    : "Off. Turn them on to be told when an agent needs you while this tab is in the background.";
+  const note = !canNotify() ? tr("This browser can't show notifications.")
+    : Notification.permission === "denied" ? tr("Notifications are blocked for this site; allow them in the browser's site settings.")
+    : notifying() ? tr("On: you're told when an agent asks, a workflow waits for approval, or an agent replies or fails, while this tab is in the background.")
+    : tr("Off. Turn them on to be told when an agent needs you while this tab is in the background.");
   const toggle = async () => {
     if (notifying()) localStorage.setItem(NOTIFY_KEY, "off");
     else if ((await Notification.requestPermission()) === "granted") localStorage.setItem(NOTIFY_KEY, "on");
     render();
   };
   const button = canNotify() && Notification.permission !== "denied"
-    ? el("button", { id: "notify-toggle", onclick: toggle }, notifying() ? "Turn off" : "Turn on") : null;
+    ? el("button", { id: "notify-toggle", onclick: toggle }, notifying() ? tr("Turn off") : tr("Turn on")) : null;
   return el("div", { class: "settings-row" }, el("div", { class: "grow note" }, note), button);
 }
 
 // Skills: instructions used by starting a message with /name. Owners write them in a dialog.
 function skills(data) {
-  const out = [el("div", { class: "settings-row note" }, "Start a message with /name and the agents it goes to follow the skill's instructions, with the rest of the message as what it's for.")];
+  const out = [el("div", { class: "settings-row note" }, tr("Start a message with /name and the agents it goes to follow the skill's instructions, with the rest of the message as what it's for."))];
   for (const s of data.skills || []) {
     out.push(el("div", { class: "settings-row" }, el("code", {}, `/${s.name}`), el("span", { class: "grow note" }, s.description),
-      isOwner() ? el("button", { class: "ghost", onclick: () => skillDialog(s) }, "Edit") : null,
-      isOwner() ? el("button", { class: "ghost", onclick: () => run({ command: "delete_skill", skill: s.id }) }, "Delete") : null));
+      isOwner() ? el("button", { class: "ghost", onclick: () => skillDialog(s) }, tr("Edit")) : null,
+      isOwner() ? el("button", { class: "ghost", onclick: () => run({ command: "delete_skill", skill: s.id }) }, tr("Delete")) : null));
   }
-  if (isOwner()) out.push(el("div", { class: "settings-row" }, el("button", { onclick: () => skillDialog(null) }, "New skill")));
+  if (isOwner()) out.push(el("div", { class: "settings-row" }, el("button", { onclick: () => skillDialog(null) }, tr("New skill"))));
   return out;
 }
 
 function skillDialog(skill) {
   const name = el("input", { id: "skill-name", placeholder: "fix-tests", value: skill?.name || "" });
-  const description = el("input", { id: "skill-description", placeholder: "Make the failing tests pass", value: skill?.description || "" });
-  const text = el("textarea", { id: "skill-text", rows: 6, placeholder: "Run the tests, find out why the failing ones fail, and fix the code…" });
+  const description = el("input", { id: "skill-description", placeholder: tr("Make the failing tests pass"), value: skill?.description || "" });
+  const text = el("textarea", { id: "skill-text", rows: 6, placeholder: tr("Run the tests, find out why the failing ones fail, and fix the code…") });
   text.value = skill?.text || "";
-  dialog(skill ? `Edit /${skill.name}` : "New skill", [
-    ...field("Name", name, "What follows the slash: lowercase letters, digits and dashes."),
-    ...field("What it's for", description),
-    ...field("Instructions", text, "What the agents are asked to do."),
-  ], "Save", async () => {
+  dialog(skill ? trf("Edit /{name}", { name: skill.name }) : tr("New skill"), [
+    ...field(tr("Name"), name, tr("What follows the slash: lowercase letters, digits and dashes.")),
+    ...field(tr("What it's for"), description),
+    ...field(tr("Instructions"), text, tr("What the agents are asked to do.")),
+  ], tr("Save"), async () => {
     const spec = { name: name.value, description: description.value, text: text.value };
     const command = skill ? { command: "update_skill", skill: skill.id, spec } : { command: "create_skill", spec };
     await api("/api/command", { method: "POST", body: JSON.stringify(command) });
@@ -1393,20 +1479,20 @@ function memories(data, only) {
     const agent = m.agent == null ? null : agentOf(m.agent);
     return el("div", { class: "settings-row" },
       agent ? agentFace(agent.id, 22) : el("span", { class: "tile everyone" }),
-      el("div", { class: "grow" }, el("strong", {}, agent ? agent.name : "Team"), el("div", {}, m.text)),
-      isOwner() ? el("button", { class: "ghost", onclick: () => run({ command: "forget", memory: m.id }) }, "Forget") : null);
+      el("div", { class: "grow" }, el("strong", {}, agent ? agent.name : tr("Team")), el("div", {}, m.text)),
+      isOwner() ? el("button", { class: "ghost", onclick: () => run({ command: "forget", memory: m.id }) }, tr("Forget")) : null);
   });
-  const out = only === undefined ? [el("div", { class: "settings-row note" }, "Each session starts with what the agent and the team remember. Agents keep facts here with their remember tool.")] : [];
-  out.push(...(rows.length ? rows : [el("div", { class: "settings-row note" }, "Nothing yet.")]));
+  const out = only === undefined ? [el("div", { class: "settings-row note" }, tr("Each session starts with what the agent and the team remember. Agents keep facts here with their remember tool."))] : [];
+  out.push(...(rows.length ? rows : [el("div", { class: "settings-row note" }, tr("Nothing yet."))]));
   if (isOwner()) {
-    const whose = only === undefined ? el("select", { id: "memory-agent" }, el("option", { value: "" }, "Team"), data.agents.map((a) => el("option", { value: a.id }, a.name))) : null;
-    const text = el("input", { id: only === undefined ? "memory-text" : "details-memory-text", placeholder: "We ship on Fridays", class: "grow" });
+    const whose = only === undefined ? el("select", { id: "memory-agent" }, el("option", { value: "" }, tr("Team")), data.agents.map((a) => el("option", { value: a.id }, a.name))) : null;
+    const text = el("input", { id: only === undefined ? "memory-text" : "details-memory-text", placeholder: tr("We ship on Fridays"), class: "grow" });
     const add = async () => {
       const agent = only !== undefined ? only : whose.value ? Number(whose.value) : null;
       if (await run({ command: "remember", agent, text: text.value })) text.value = "";
     };
     text.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); add(); } });
-    out.push(el("div", { class: "settings-row" }, whose, text, el("button", { class: "primary", onclick: add }, "Remember")));
+    out.push(el("div", { class: "settings-row" }, whose, text, el("button", { class: "primary", onclick: add }, tr("Remember"))));
   }
   return out;
 }
@@ -1417,21 +1503,21 @@ function rules(data, only) {
     const agent = r.agent == null ? null : agentOf(r.agent);
     return el("div", { class: "settings-row" },
       agent ? agentFace(agent.id, 22) : el("span", { class: "tile everyone" }),
-      el("strong", {}, agent ? agent.name : "Every agent"),
-      el("span", { class: r.allow ? "verdict yes" : "verdict no" }, r.allow ? "Allow" : "Refuse"),
+      el("strong", {}, agent ? agent.name : tr("Every agent")),
+      el("span", { class: r.allow ? "verdict yes" : "verdict no" }, r.allow ? tr("Allow") : tr("Refuse")),
       el("code", { class: "grow pattern" }, r.pattern),
-      isOwner() ? el("button", { class: "ghost", onclick: () => run({ command: "remove_permission_rule", rule: r.id }) }, "Remove") : null);
+      isOwner() ? el("button", { class: "ghost", onclick: () => run({ command: "remove_permission_rule", rule: r.id }) }, tr("Remove")) : null);
   });
-  const out = only === undefined ? [el("div", { class: "settings-row note" }, "Rtveli answers questions these match without asking. A * matches anything: Run `cargo test*.")] : [];
-  out.push(...(rows.length ? rows : [el("div", { class: "settings-row note" }, "No rules yet. Press “Always allow” when an agent asks, or add one here.")]));
+  const out = only === undefined ? [el("div", { class: "settings-row note" }, tr("Rtveli answers questions these match without asking. A * matches anything: Run `cargo test*."))] : [];
+  out.push(...(rows.length ? rows : [el("div", { class: "settings-row note" }, tr("No rules yet. Press “Always allow” when an agent asks, or add one here."))]));
   if (isOwner() && only === undefined) {
     const input = el("input", { id: "rule-pattern", placeholder: "Run `cargo test*", class: "grow" });
     const add = async (allow) => {
       if (await run({ command: "add_permission_rule", agent: null, pattern: input.value, allow })) input.value = "";
     };
     out.push(el("div", { class: "settings-row" }, input,
-      el("button", { class: "primary", onclick: () => add(true) }, "Allow"),
-      el("button", { class: "ghost", onclick: () => add(false) }, "Refuse")));
+      el("button", { class: "primary", onclick: () => add(true) }, tr("Allow")),
+      el("button", { class: "ghost", onclick: () => add(false) }, tr("Refuse"))));
   }
   return out;
 }
@@ -1472,13 +1558,14 @@ function renderPanes(data) {
   if (shown) $("details-body").replaceChildren(...details(data, channel));
 }
 
+// A part of the details, by its English title (mark it), which also keeps whether it's closed.
 const detailsClosed = new Set();
 function part(title, ...body) {
   const open = !detailsClosed.has(title);
   const head = el("button", { class: "part-head", "aria-expanded": String(open), onclick: () => {
     if (!detailsClosed.delete(title)) detailsClosed.add(title);
     renderPanes(state.data);
-  } }, title, icon(open ? "chevron-down" : "chevron-right", 13));
+  } }, tr(title), icon(open ? "chevron-down" : "chevron-right", 13));
   return el("section", { class: "part" }, head, open ? body : null);
 }
 const fact = (name, text) => el("div", { class: "fact" }, icon(name, 15), el("span", {}, text));
@@ -1492,43 +1579,46 @@ function details(data, channel) {
     if (!agent) return [];
     const session = channel.sessions.find((s) => s.agent === agent.id);
     const out = [el("div", { class: "details-card" },
-      el("div", { class: "who" }, agentFace(agent.id, 40, agent.status), el("div", {}, el("strong", {}, agent.name), el("div", { class: "note" }, (agent.status || "").toLowerCase()))),
+      el("div", { class: "who" }, agentFace(agent.id, 40, agent.status), el("div", {}, el("strong", {}, agent.name), el("div", { class: "note" }, statusWord(agent.status)))),
       agent.role ? el("p", { class: "note" }, agent.role) : null,
       fact("bot", agent.runs_on || ""),
       agent.folder ? el("div", { title: agent.folder }, fact("folder-open", agent.folder.split("/").filter(Boolean).slice(-2).join("/"))) : null,
-      session?.usage ? fact("brain", `Context: ${tokens(session.usage.used)} / ${tokens(session.usage.size)} tokens`) : null,
-      agent.provider && planText(agent.provider.kind) ? fact("info", `Plan used: ${planText(agent.provider.kind)}`) : null,
+      session?.usage ? fact("brain", trf("Context: {used} / {size} tokens", { used: tokens(session.usage.used), size: tokens(session.usage.size) })) : null,
+      agent.provider && planText(agent.provider.kind) ? fact("info", trf("Plan used: {usage}", { usage: planText(agent.provider.kind) })) : null,
       el("div", { class: "detail-buttons" },
         isOwner() ? el("button", { id: "edit-agent", onclick: () => agentDialog(agent) }, icon("pencil", 14), tr("Edit agent")) : null,
         exportButton(channel)))];
     if (agent.branch) {
-      out.push(part("Branch", branchPill(agent.branch),
-        el("p", { class: "note" }, agent.branch.changes.files ? `${agent.branch.changes.files} files changed since it forked from ${agent.branch.base}.` : `Nothing changed since it forked from ${agent.branch.base}.`),
+      const base = agent.branch.base;
+      out.push(part(mark("Branch"), branchPill(agent.branch),
+        el("p", { class: "note" }, agent.branch.changes.files
+          ? trn(agent.branch.changes.files, "{n} file changed since it forked from {base}.", "{n} files changed since it forked from {base}.", { base })
+          : trf("Nothing changed since it forked from {base}.", { base })),
         agent.branch.pull_request ? el("p", { class: `note pull-state ${pullState(agent.branch.pull_request)[1]}`, id: "details-pull-request" },
-          `Pull request #${agent.branch.pull_request.number}: ${pullState(agent.branch.pull_request)[0]}`) : null,
-        el("button", { onclick: () => openChanges(agent.id) }, "Review changes")));
+          trf("Pull request #{number}: {state}", { number: agent.branch.pull_request.number, state: pullState(agent.branch.pull_request)[0] })) : null,
+        el("button", { onclick: () => openChanges(agent.id) }, tr("Review changes"))));
     }
     const mine = tasks((t) => t.assignee === agent.id || t.channel === channel.id);
-    if (mine.length) out.push(part("Tasks", ...taskList(mine)));
-    out.push(part("Memory", ...memories(data, agent.id)));
-    out.push(part("Permissions", ...rules(data, agent.id)));
+    if (mine.length) out.push(part(mark("Tasks"), ...taskList(mine)));
+    out.push(part(mark("Memory"), ...memories(data, agent.id)));
+    out.push(part(mark("Permissions"), ...rules(data, agent.id)));
     return out;
   }
   const out = [el("div", { class: "details-card" },
     el("div", { class: "who" }, el("span", { class: "tile big" }, icon("hash", 20)), el("strong", {}, channel.name)),
-    el("p", { class: "note" }, channel.topic || "No topic"),
+    el("p", { class: "note" }, channel.topic || tr("No topic")),
     el("div", { class: "detail-buttons" },
       isOwner() ? el("button", { id: "edit-channel", onclick: () => channelDialog(channel) }, icon("pencil", 14), tr("Edit channel")) : null,
       exportButton(channel)))];
-  out.push(part("Members", ...(channel.members.length ? channel.members.map((id) => {
+  out.push(part(mark("Members"), ...(channel.members.length ? channel.members.map((id) => {
     const status = channel.sessions.find((s) => s.agent === id)?.status;
-    const lead = channel.lead === id ? el("span", { class: "lead-badge", id: `lead-badge-${id}`, title: "Messages that mention nobody go to it." }, "Lead") : null;
-    return linkRow(agentFace(id, 24, status), agentName(id), () => openChannel(agentOf(id)?.direct_channel), lead, el("span", { class: "note" }, (status || "").toLowerCase()));
-  }) : [el("p", { class: "note" }, "No agents here yet.")])));
+    const lead = channel.lead === id ? el("span", { class: "lead-badge", id: `lead-badge-${id}`, title: tr("Messages that mention nobody go to it.") }, tr("Lead")) : null;
+    return linkRow(agentFace(id, 24, status), agentName(id), () => openChannel(agentOf(id)?.direct_channel), lead, el("span", { class: "note" }, statusWord(status)));
+  }) : [el("p", { class: "note" }, tr("No agents here yet."))])));
   const here = tasks((t) => t.channel === channel.id);
-  if (here.length) out.push(part("Tasks", ...taskList(here)));
+  if (here.length) out.push(part(mark("Tasks"), ...taskList(here)));
   const flows = data.workflows.filter((w) => w.channel === channel.id);
-  if (flows.length) out.push(part("Workflows", ...flows.map((w) => linkRow(el("span", { class: "tile small" }, icon("workflow", 14)), w.name, () => openChannel(w.channel)))));
+  if (flows.length) out.push(part(mark("Workflows"), ...flows.map((w) => linkRow(el("span", { class: "tile small" }, icon("workflow", 14)), w.name, () => openChannel(w.channel)))));
   return out;
 }
 // Save the chat as Markdown, as the server writes it.
@@ -1536,7 +1626,7 @@ function exportButton(channel) {
   return el("button", { class: "ghost", id: "export-chat", onclick: async () => {
     try {
       const response = await fetch(`/api/channels/${channel.id}/export`, { headers: { "Authorization": `Bearer ${state.token}` } });
-      if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || `It answered ${response.status}.`);
+      if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || trf("It answered {status}.", { status: response.status }));
       const url = URL.createObjectURL(new Blob([await response.text()], { type: "text/markdown" }));
       const link = el("a", { href: url, download: `${channel.name.replace(/[^\p{L}\p{N}-]+/gu, "_")}.md` });
       document.body.append(link);
@@ -1570,8 +1660,8 @@ let renderedChannel = null;
 
 function renderChannel(data, view) {
   if (!view) {
-    $("title").textContent = "No channel yet";
-    $("subtitle").textContent = isOwner() ? "Create an agent or a channel to begin." : "The owner hasn't set anything up yet.";
+    $("title").textContent = tr("No channel yet");
+    $("subtitle").textContent = isOwner() ? tr("Create an agent or a channel to begin.") : tr("The owner hasn't set anything up yet.");
     for (const id of ["messages", "asks", "members", "head-face"]) $(id).replaceChildren();
     return;
   }
@@ -1581,8 +1671,8 @@ function renderChannel(data, view) {
   const agent = direct ? agentOf(channel.members[0]) : null;
   $("head-face").replaceChildren(direct && agent ? agentFace(agent.id, 30, agent.status) : el("span", { class: "tile" }, icon("hash", 16)));
   $("title").textContent = channel.name;
-  $("subtitle").textContent = direct ? [agent?.runs_on, agent?.status?.toLowerCase()].filter(Boolean).join(" · ") : (channel.topic || "No topic");
-  $("head-branch").replaceChildren(...(direct && agent?.branch ? [el("button", { class: "pill-button", title: `Review ${agent.name}'s changes`, onclick: () => openChanges(agent.id) }, branchPill(agent.branch))] : []));
+  $("subtitle").textContent = direct ? [agent?.runs_on, statusWord(agent?.status)].filter(Boolean).join(" · ") : (channel.topic || tr("No topic"));
+  $("head-branch").replaceChildren(...(direct && agent?.branch ? [el("button", { class: "pill-button", title: trf("Review {name}'s changes", { name: agent.name }), onclick: () => openChanges(agent.id) }, branchPill(agent.branch))] : []));
   const shown = channel.members.slice(0, 4);
   $("members").replaceChildren(...(direct ? [] : [el("span", { class: "stack", title: channel.members.map(agentName).join(", ") },
     shown.map((id) => agentFace(id, 24, channel.sessions.find((s) => s.agent === id)?.status)),
@@ -1602,7 +1692,7 @@ function renderChannel(data, view) {
   // Each block, then the plan an agent made answering it, if any.
   const nodes = list.flatMap((b, i) => [actionable(block(b, channel), said[i]), plan(blockIds(b))].filter(Boolean));
   if (view.earlier) {
-    nodes.unshift(el("button", { type: "button", id: "earlier", class: "earlier", onclick: () => loadEarlier() }, icon("arrow-up", 14), "Earlier messages"));
+    nodes.unshift(el("button", { type: "button", id: "earlier", class: "earlier", onclick: () => loadEarlier() }, icon("arrow-up", 14), tr("Earlier messages")));
   }
   if (!view.messages.length) nodes.push(welcome(channel, agent));
   nodes.push(...working(channel));
@@ -1625,16 +1715,16 @@ function renderChannel(data, view) {
   $("asks").replaceChildren(...channel.permissions.map((p) => el("div", { class: "ask" },
     agentFace(p.agent, 28),
     el("div", { style: "flex:1;min-width:0" },
-      el("div", { class: "card-label note" }, `${agentName(p.agent)} asks to`),
+      el("div", { class: "card-label note" }, trf("{name} asks to", { name: agentName(p.agent) })),
       el("div", { class: "what" }, p.request.title),
       el("div", { class: "actions" }, p.request.options.map((option, i) => el("button", {
         class: i === 0 && option.kind.startsWith("allow") ? "primary" : null,
         onclick: () => run({ command: "answer_permission", channel: channel.id, agent: p.agent, option_id: option.id }),
       }, option.name)), isOwner() ? el("button", {
         class: "ghost",
-        title: "Saves a rule: Rtveli says yes to this for it from now on, in every session.",
+        title: tr("Saves a rule: Rtveli says yes to this for it from now on, in every session."),
         onclick: () => run({ command: "add_permission_rule", agent: p.agent, pattern: p.request.title, allow: true }),
-      }, `Always allow for ${agentName(p.agent)}`) : null)))));
+      }, trf("Always allow for {name}", { name: agentName(p.agent) })) : null)))));
   $("stop").hidden = busyIn(channel).length === 0;
 }
 
@@ -1651,19 +1741,19 @@ function blockIds(b) {
 }
 
 // A message's plan: the tasks an agent's turn put up answering it, with where each stands now.
-const PLAN_MARKS = { done: ["check", "yes", "Done"], review: ["circle-alert", "warn", "In review"], doing: ["rotate-ccw", "info", "Doing"], todo: ["square", "", "To do"] };
+const PLAN_MARKS = { done: ["check", "yes", mark("Done")], review: ["circle-alert", "warn", mark("In review")], doing: ["rotate-ccw", "info", mark("Doing")], todo: ["square", "", mark("To do")] };
 function plan(ids) {
   const tasks = (state.data.tasks || []).filter((t) => t.asked_in != null && ids.includes(t.asked_in));
   if (!tasks.length) return null;
   const done = tasks.filter((t) => t.status === "done").length;
   return el("div", { class: "card plan", id: `plan-${tasks[0].asked_in}` },
-    el("div", { class: "plan-head" }, icon("list-todo", 14), el("span", { class: "label" }, "Plan"), el("span", { class: "note" }, `${done} of ${tasks.length} done`)),
+    el("div", { class: "plan-head" }, icon("list-todo", 14), el("span", { class: "label" }, tr("Plan")), el("span", { class: "note" }, trn(tasks.length, "{done} of {n} done", "{done} of {n} done", { done }))),
     tasks.map((t) => {
       const [glyph, tone, label] = PLAN_MARKS[t.status] || PLAN_MARKS.todo;
       return el("button", { type: "button", class: `plan-task ${t.status}`, id: `plan-task-${t.id}`, onclick: () => taskDialog(t) },
         el("span", { class: `mark ${tone}` }, icon(glyph, 14)), el("span", { class: "grow" }, `#${t.id} ${t.title}`),
         t.assignee != null ? agentFace(t.assignee, 16) : null, t.assignee != null ? el("span", { class: "note" }, agentName(t.assignee)) : null,
-        el("span", { class: `status ${tone}` }, label));
+        el("span", { class: `status ${tone}` }, tr(label)));
     }));
 }
 
@@ -1729,12 +1819,12 @@ function actionable(node, said) {
 function messageActions(said) {
   const out = [];
   if (said.text) {
-    out.push(["copy", "Copy", (button) => copyText(said.text, button)]);
-    out.push(["quote", "Quote", () => quote(said.text)]);
+    out.push(["copy", tr("Copy"), (button) => copyText(said.text, button)]);
+    out.push(["quote", tr("Quote"), () => quote(said.text)]);
   }
-  if (said.reply != null) out.push(["reply", "Reply", () => startReply(said.reply)]);
-  if (said.retry) out.push(["rotate-ccw", "Ask again", () => send(said.retry)]);
-  if (said.edit) out.push(["pencil", "Edit", () => editDialog(said.anchor, said.edit)]);
+  if (said.reply != null) out.push(["reply", tr("Reply"), () => startReply(said.reply)]);
+  if (said.retry) out.push(["rotate-ccw", tr("Ask again"), () => send(said.retry)]);
+  if (said.edit) out.push(["pencil", tr("Edit"), () => editDialog(said.anchor, said.edit)]);
   return out;
 }
 
@@ -1742,7 +1832,7 @@ async function copyText(text, button) {
   try {
     await navigator.clipboard.writeText(text);
     if (button) { button.replaceChildren(icon("check", 15)); setTimeout(() => button.replaceChildren(icon("copy", 15)), 1500); }
-  } catch { showError("The browser didn't allow copying."); }
+  } catch { showError(tr("The browser didn't allow copying.")); }
 }
 function putInComposer(text) {
   $("text").value = text;
@@ -1757,7 +1847,7 @@ function quote(text) {
 // Replies: what the message being written answers, shown over the box until it's sent or let go.
 const QUOTE_CHARS = 200;
 function authorName(author) {
-  return author.kind === "agent" || author.kind === "person" ? author.name : author.kind === "system" ? "Rtveli" : "You";
+  return author.kind === "agent" || author.kind === "person" ? author.name : author.kind === "system" ? "Rtveli" : tr("You");
 }
 function startReply(id) {
   const m = state.view?.messages.find((x) => x.id === id);
@@ -1777,8 +1867,8 @@ function drawReplying() {
   $("route").textContent = routeText(channelOf(state.channel));
   $("replying").hidden = !r;
   if (!r) return $("replying").replaceChildren();
-  $("replying").replaceChildren(icon("reply", 14), el("strong", {}, `Replying to ${r.author}`), el("span", { class: "grow" }, r.text),
-    el("button", { type: "button", class: "ghost icon", id: "replying-cancel", title: "Don't reply (Esc)", "aria-label": "Don't reply", onclick: stopReplying }, icon("x", 14)));
+  $("replying").replaceChildren(icon("reply", 14), el("strong", {}, trf("Replying to {name}", { name: r.author })), el("span", { class: "grow" }, r.text),
+    el("button", { type: "button", class: "ghost icon", id: "replying-cancel", title: tr("Don't reply (Esc)"), "aria-label": tr("Don't reply"), onclick: stopReplying }, icon("x", 14)));
 }
 // Where what's being written goes: as the core routes it.
 function routeText(channel) {
@@ -1800,20 +1890,20 @@ function editDialog(message, text) {
   const channel = state.channel;
   const words = el("textarea", { id: "edit-text", rows: 4 });
   words.value = text;
-  dialog("Edit your message", [words, el("p", { class: "help" }, "Agents that already had it hear of the change at their next turn.")], "Save", async () => {
+  dialog(tr("Edit your message"), [words, el("p", { class: "help" }, tr("Agents that already had it hear of the change at their next turn."))], tr("Save"), async () => {
     await api("/api/command", { method: "POST", body: JSON.stringify({ command: "edit_message", channel, message, text: words.value }) });
     refresh();
     return true;
   });
   words.focus();
 }
-const editedMark = (m) => (m.body.edited ? el("span", { class: "time edited", id: `edited-${m.id}`, title: `Changed ${new Date(m.body.edited).toLocaleString()}` }, "edited") : null);
+const editedMark = (m) => (m.body.edited ? el("span", { class: "time edited", id: `edited-${m.id}`, title: trf("Changed {time}", { time: new Date(m.body.edited).toLocaleString(dateLocale()) }) }, tr("edited")) : null);
 
 // What a reply answers, above it; pressing it goes there, as a search does.
 function replyQuote(m) {
   const r = m.body.reply_to;
   if (!r) return null;
-  return el("button", { type: "button", class: "reply-quote", id: `quote-of-${m.id}`, title: `Go to ${r.author}'s message`,
+  return el("button", { type: "button", class: "reply-quote", id: `quote-of-${m.id}`, title: trf("Go to {name}'s message", { name: r.author }),
     onclick: () => { state.highlight = r.message; state.reveal = r.message; refresh(); } },
   icon("reply", 12), el("strong", {}, r.author), el("span", {}, r.text));
 }
@@ -1840,18 +1930,18 @@ function block(b, channel) {
   switch (b.type) {
     case "day": return el("div", { class: "day" }, b.label);
     case "mine": return tag(el("div", { class: "mine" }, replyQuote(b.m), b.m.body.text ? el("div", { class: "bubble" }, b.m.body.text) : null,
-      files(b.m.body.attachments), el("span", { class: "time-row" }, editedMark(b.m), el("span", { class: "time", title: new Date(b.m.at).toLocaleString() }, clock(b.m.at)))), b.m);
+      files(b.m.body.attachments), el("span", { class: "time-row" }, editedMark(b.m), el("span", { class: "time", title: new Date(b.m.at).toLocaleString(dateLocale()) }, clock(b.m.at)))), b.m);
     case "event": return tag(event(b.m), b.m);
     default: {
       const a = b.author;
       const face = a.kind === "agent" ? agentFace(a.id, 32) : a.kind === "person" ? avatar("person", a.id, a.name, 32) : avatar("person", 0, "?", 32);
-      const name = a.kind === "agent" || a.kind === "person" ? a.name : "Someone at the server";
+      const name = a.kind === "agent" || a.kind === "person" ? a.name : tr("Someone at the server");
       // What the turn spent, once it ended.
       const spent = b.items.flatMap((item) => (item.steps ? item.steps : [item.m])).map((m) => m.spent).filter(Boolean)
         .reduce((sum, s) => (sum ? addSpend(sum, s) : s), null);
       return el("div", { class: "turn" }, face, el("div", { class: "turn-body" },
-        el("div", { class: "turn-head" }, el("span", { class: "who" }, name), el("span", { class: "time", title: new Date(b.at).toLocaleString() }, clock(b.at)),
-          spent ? el("span", { class: "time spent", title: "What this turn spent" }, spendLabel(spent)) : null),
+        el("div", { class: "turn-head" }, el("span", { class: "who" }, name), el("span", { class: "time", title: new Date(b.at).toLocaleString(dateLocale()) }, clock(b.at)),
+          spent ? el("span", { class: "time spent", title: tr("What this turn spent") }, spendLabel(spent)) : null),
         b.items.map((item) => (item.steps ? steps(item.steps) : tag(entry(item.m, channel), item.m)))));
     }
   }
@@ -1886,7 +1976,7 @@ function thought(m, channel) {
     el("button", { class: "fold", type: "button", "aria-expanded": String(open), onclick: () => {
       if (!thoughtsToggled.delete(m.id)) thoughtsToggled.add(m.id);
       render();
-    } }, arriving ? "Thinking" : "Thought", icon(open ? "chevron-down" : "chevron-right", 12)),
+    } }, arriving ? tr("Thinking") : tr("Thought"), icon(open ? "chevron-down" : "chevron-right", 12)),
     open ? el("div", { class: "thought" }, m.body.text) : null);
 }
 
@@ -1894,18 +1984,18 @@ function thought(m, channel) {
 function checkpoint(m) {
   const c = m.body;
   const short = c.commit.slice(0, 7);
-  const restore = () => dialog("Restore to here?", [el("p", {}, `${m.author.name}'s branch goes back to checkpoint ${short}. What it did after that is lost.`)], "Restore", async () => {
+  const restore = () => dialog(tr("Restore to here?"), [el("p", {}, trf("{name}'s branch goes back to checkpoint {commit}. What it did after that is lost.", { name: m.author.name, commit: short }))], tr("Restore"), async () => {
     await api("/api/command", { method: "POST", body: JSON.stringify({ command: "restore_checkpoint", agent: m.author.id, commit: c.commit }) });
     refresh();
     return true;
   });
-  return el("div", { class: "checkpoint" }, el("span", { class: "dot" }), el("span", {}, "Checkpoint ", el("code", {}, short)),
-    el("span", { class: "note" }, `${c.files} ${c.files === 1 ? "file" : "files"}`),
+  return el("div", { class: "checkpoint" }, el("span", { class: "dot" }), el("span", {}, tr("Checkpoint"), " ", el("code", {}, short)),
+    el("span", { class: "note" }, trn(c.files, "{n} file", "{n} files")),
     el("span", { class: "plus" }, `+${c.insertions}`), el("span", { class: "minus" }, `−${c.deletions}`),
-    isOwner() && m.author.kind === "agent" ? el("button", { class: "ghost", onclick: restore }, "Restore to here") : null);
+    isOwner() && m.author.kind === "agent" ? el("button", { class: "ghost", onclick: restore }, tr("Restore to here")) : null);
 }
 
-const STATUS = { pending: "pending", in_progress: "running", completed: "done", failed: "failed" };
+const STATUS = { pending: mark("pending"), in_progress: mark("running"), completed: mark("done"), failed: mark("failed") };
 const toolTitle = (call) => {
   const mcp = /^mcp__(.+?)__(.+)$/.exec(call.title || "");
   return mcp ? `${mcp[2]} · ${mcp[1]}` : (call.title || call.kind);
@@ -1919,11 +2009,11 @@ function steps(messages) {
   const out = el("div", { class: "steps" });
   if (calls.length > 1) {
     const failed = calls.filter((c) => c.status === "failed").length;
-    const [state_, cls] = calls.some(runningCall) ? ["running", "running"] : failed ? [`${failed} failed`, "failed"] : ["done", ""];
+    const [state_, cls] = calls.some(runningCall) ? [tr("running"), "running"] : failed ? [trn(failed, "{n} failed", "{n} failed"), "failed"] : [tr("done"), ""];
     out.append(el("button", { class: "steps-toggle", "aria-expanded": String(open), onclick: () => {
       if (!toggled.delete(first)) toggled.add(first);
       render();
-    } }, el("span", { class: `caret${open ? " open" : ""}` }, "›"), el("span", { class: "steps-count" }, `${calls.length} steps`),
+    } }, el("span", { class: `caret${open ? " open" : ""}` }, "›"), el("span", { class: "steps-count" }, trn(calls.length, "{n} step", "{n} steps")),
     el("span", { class: "last" }, toolTitle(calls[calls.length - 1])), el("span", { class: `status ${cls}` }, state_)));
   }
   messages.forEach((m, i) => {
@@ -1943,7 +2033,7 @@ function step(m, call, inner) {
   const line = el(has ? "button" : "div", { class: `step${inner ? " inner" : ""}`, type: has ? "button" : null, "aria-expanded": has ? String(open) : null,
     onclick: has ? () => { if (!stepsToggled.delete(m.id)) stepsToggled.add(m.id); render(); } : null },
     el("span", { class: `dot ${call.status}` }), el("span", { class: "name" }, toolTitle(call)),
-    el("span", { class: `status ${call.status === "failed" ? "failed" : ""}` }, STATUS[call.status] || call.status),
+    el("span", { class: `status ${call.status === "failed" ? "failed" : ""}` }, tr(STATUS[call.status] || call.status)),
     has ? icon(open ? "chevron-down" : "chevron-right", 13) : null);
   if (!open) return line;
   return el("div", { class: "step-wrap" }, line, el("pre", { class: `step-details${inner ? " inner" : ""}` },
@@ -1953,17 +2043,17 @@ function step(m, call, inner) {
 
 function event(m) {
   const body = m.body;
-  const by = m.author.kind === "agent" || m.author.kind === "person" ? m.author.name : m.author.kind === "user" ? "Someone" : "Rtveli";
+  const by = m.author.kind === "agent" || m.author.kind === "person" ? m.author.name : m.author.kind === "user" ? tr("Someone") : "Rtveli";
   switch (body.type) {
     case "handoff":
       return el("div", { class: "event" },
         el("div", { class: "event-line" }, m.author.kind === "agent" ? agentFace(m.author.id, 16) : null,
-          `${by} handed a task to ${body.to.name}`, agentFace(body.to.id, 16),
-          body.branch ? el("span", {}, "with ", el("code", {}, body.branch)) : null, el("span", { class: "time" }, clock(m.at))),
+          trf("{name} handed a task to {to}", { name: by, to: body.to.name }), agentFace(body.to.id, 16),
+          body.branch ? el("span", {}, tr("with"), " ", el("code", {}, body.branch)) : null, el("span", { class: "time" }, clock(m.at))),
         el("div", { class: "quote" }, markdown(body.task)));
     case "workflow_step":
       return el("div", { class: "event" },
-        el("div", { class: "event-line" }, el("span", {}, "✦"), `${body.workflow} asked ${body.to.name}`, agentFace(body.to.id, 16)),
+        el("div", { class: "event-line" }, el("span", {}, "✦"), trf("{workflow} asked {name}", { workflow: body.workflow, name: body.to.name }), agentFace(body.to.id, 16)),
         el("div", { class: "quote" }, markdown(body.text)));
     case "approval":
       return el("div", { class: "event" }, approval(body, body.approved == null && waitingRun(body.run)));
@@ -1975,13 +2065,13 @@ function event(m) {
 }
 
 function approval(body, waiting) {
-  const card = el("div", { class: `card ${waiting ? "waiting" : ""}` }, el("div", { class: "label" }, `✦ ${body.workflow} asks you`), markdown(body.text));
-  if (body.approved === true) card.append(el("div", { class: "answer yes" }, "Approved"));
-  else if (body.approved === false) card.append(el("div", { class: "answer no" }, "Rejected"));
+  const card = el("div", { class: `card ${waiting ? "waiting" : ""}` }, el("div", { class: "label" }, `✦ ${trf("{workflow} asks you", { workflow: body.workflow })}`), markdown(body.text));
+  if (body.approved === true) card.append(el("div", { class: "answer yes" }, tr("Approved")));
+  else if (body.approved === false) card.append(el("div", { class: "answer no" }, tr("Rejected")));
   else if (waiting) card.append(el("div", { class: "actions" },
-    el("button", { class: "primary", onclick: () => run({ command: "answer_approval", run: body.run, approve: true }) }, "Approve"),
-    el("button", { onclick: () => run({ command: "answer_approval", run: body.run, approve: false }) }, "Reject")));
-  else card.append(el("div", { class: "answer" }, "No longer waiting"));
+    el("button", { class: "primary", onclick: () => run({ command: "answer_approval", run: body.run, approve: true }) }, tr("Approve")),
+    el("button", { onclick: () => run({ command: "answer_approval", run: body.run, approve: false }) }, tr("Reject"))));
+  else card.append(el("div", { class: "answer" }, tr("No longer waiting")));
   return card;
 }
 
@@ -1991,15 +2081,15 @@ function question(m, channel) {
   const q = m.body;
   const send = (answer) => run({ command: "answer_question", channel: channel.id, message: m.id, answer });
   const card = el("div", { class: `card question ${q.answer ? "" : "waiting"}`, id: `question-${m.id}` },
-    el("div", { class: "label" }, q.answer ? "Asked" : "Asks you"), markdown(q.text));
+    el("div", { class: "label" }, q.answer ? tr("Asked") : tr("Asks you")), markdown(q.text));
   if (q.answer) {
-    card.append(el("div", { class: "answer yes", id: `question-${m.id}-answered` }, `${q.answer.by} answered: `, el("span", { class: "said" }, q.answer.text)));
+    card.append(el("div", { class: "answer yes", id: `question-${m.id}-answered` }, trf("{name} answered:", { name: q.answer.by }), " ", el("span", { class: "said" }, q.answer.text)));
     return card;
   }
   const write = () => {
-    const text = el("textarea", { id: "answer-text", rows: 3, placeholder: "Your answer" });
-    dialog("Answer", [el("p", { class: "help" }, q.text), ...field("Your answer", text)], "Answer", async () => {
-      if (!text.value.trim()) throw new Error("Type an answer first.");
+    const text = el("textarea", { id: "answer-text", rows: 3, placeholder: tr("Your answer") });
+    dialog(tr("Answer"), [el("p", { class: "help" }, q.text), ...field(tr("Your answer"), text)], tr("Answer"), async () => {
+      if (!text.value.trim()) throw new Error(tr("Type an answer first."));
       await api("/api/command", { method: "POST", body: JSON.stringify({ command: "answer_question", channel: channel.id, message: m.id, answer: text.value }) });
       refresh();
       return true;
@@ -2008,7 +2098,7 @@ function question(m, channel) {
   };
   card.append(el("div", { class: "actions" },
     (q.options || []).map((option, i) => el("button", { id: `question-${m.id}-option-${i}`, onclick: () => send(option) }, option)),
-    el("button", { class: (q.options || []).length ? "ghost" : "primary", id: `question-${m.id}-write`, onclick: write }, (q.options || []).length ? "Write another answer…" : "Answer…")));
+    el("button", { class: (q.options || []).length ? "ghost" : "primary", id: `question-${m.id}-write`, onclick: write }, (q.options || []).length ? tr("Write another answer…") : tr("Answer…"))));
   return card;
 }
 
@@ -2018,31 +2108,33 @@ function working(channel) {
     .filter((s) => !s.streaming && !channel.permissions.some((p) => p.agent === s.agent))
     .map((s) => el("div", { class: "working" }, agentFace(s.agent, 32), el("div", { class: "bubble" },
       el("span", { class: "typing" }, el("i"), el("i"), el("i")),
-      s.status === "Starting" ? `Starting ${agentName(s.agent)}…` : `${agentName(s.agent)} is working…`,
-      s.queued ? ` · ${s.queued} more waiting` : "")));
+      s.status === "Starting" ? trf("Starting {name}…", { name: agentName(s.agent) }) : trf("{name} is working…", { name: agentName(s.agent) }),
+      s.queued ? ` · ${trn(s.queued, "{n} more waiting", "{n} more waiting")}` : "")));
   // Agents that stopped mid-work twice and wait for someone to start them again.
   const stoppedRows = channel.sessions.filter((s) => s.status === "Stopped" && s.queued > 0)
     .map((s) => el("div", { class: "working", id: `stopped-${s.agent}` }, agentFace(s.agent, 32), el("div", { class: "bubble stopped" },
       icon("circle-alert", 14),
-      `${agentName(s.agent)} stopped. ${s.queued === 1 ? "What it was doing waits." : `${s.queued} things wait.`}`,
+      s.queued === 1 ? trf("{name} stopped. What it was doing waits.", { name: agentName(s.agent) })
+        : trn(s.queued, "{name} stopped. {n} thing waits.", "{name} stopped. {n} things wait.", { name: agentName(s.agent) }),
       el("button", { type: "button", id: `restart-${s.agent}`, onclick: () => run({ command: "restart_agent", agent: s.agent, channel: channel.id }) },
-        icon("rotate-ccw", 14), "Restart"))));
+        icon("rotate-ccw", 14), tr("Restart")))));
   // Agents whose work waits on a budget.
   const heldRows = channel.sessions.filter((s) => s.queued > 0 && agentOf(s.agent)?.held)
     .map((s) => el("div", { class: "working", id: `held-${s.agent}` }, agentFace(s.agent, 32), el("div", { class: "bubble held" },
       icon("chart-column", 14),
-      `${agentOf(s.agent).held} ${s.queued === 1 ? "1 thing waits." : `${s.queued} things wait.`}`,
-      isOwner() ? el("button", { type: "button", id: `continue-once-${s.agent}`, onclick: () => run({ command: "continue_once", agent: s.agent }) }, "Continue once") : null)));
+      `${agentOf(s.agent).held} ${trn(s.queued, "{n} thing waits.", "{n} things wait.")}`,
+      isOwner() ? el("button", { type: "button", id: `continue-once-${s.agent}`, onclick: () => run({ command: "continue_once", agent: s.agent }) }, tr("Continue once")) : null)));
   return [...busyRows, ...heldRows, ...stoppedRows];
 }
 
 // A channel with nothing in it yet: who's here, and a card per agent that starts a message.
 function welcome(channel, agent) {
   const members = channel.members.map(agentOf).filter(Boolean);
-  const hint = channel.kind === "direct" ? `Ask ${channel.name} something.`
-    : channel.lead != null ? `Write here and ${agentName(channel.lead)} takes it: it leads, and splits bigger work into tasks for the others. Or mention someone: ${members.map((a) => `@${a.name}`).join(", ")}.`
-    : members.length ? `Mention an agent to ask them: ${members.map((a) => `@${a.name}`).join(", ")}. They can hand work to each other here.`
-    : "No agents here yet.";
+  const mentions = members.map((a) => `@${a.name}`).join(", ");
+  const hint = channel.kind === "direct" ? trf("Ask {name} something.", { name: channel.name })
+    : channel.lead != null ? trf("Write here and {name} takes it: it leads, and splits bigger work into tasks for the others. Or mention someone: {mentions}.", { name: agentName(channel.lead), mentions })
+    : members.length ? trf("Mention an agent to ask them: {mentions}. They can hand work to each other here.", { mentions })
+    : tr("No agents here yet.");
   return el("div", { class: "welcome" },
     el("div", { class: "heading" }, channel.kind === "direct" ? channel.name : `# ${channel.name}`),
     el("div", { class: "hint" }, hint),
@@ -2068,14 +2160,14 @@ function diff(edit, message, index) {
   const shown = full ? lines : lines.slice(0, 40);
   const flip = (set) => () => { if (!set.delete(key)) set.add(key); render(); };
   const head = el("div", { class: "path" },
-    el("button", { type: "button", class: "ghost icon", "aria-expanded": String(!folded), title: folded ? "Show the changes" : "Fold the changes", onclick: flip(foldedDiffs) }, icon(folded ? "chevron-right" : "chevron-down", 13)),
+    el("button", { type: "button", class: "ghost icon", "aria-expanded": String(!folded), title: folded ? tr("Show the changes") : tr("Fold the changes"), onclick: flip(foldedDiffs) }, icon(folded ? "chevron-right" : "chevron-down", 13)),
     // Files are on the server: their path is copied.
-    el("button", { type: "button", class: "path-name", title: `Copy ${edit.path}`, onclick: (event) => copyText(edit.path, null).then(() => { event.target.textContent = "Path copied"; }) }, edit.path.split("/").slice(-3).join("/")),
+    el("button", { type: "button", class: "path-name", title: trf("Copy {path}", { path: edit.path }), onclick: (event) => copyText(edit.path, null).then(() => { event.target.textContent = tr("Path copied"); }) }, edit.path.split("/").slice(-3).join("/")),
     el("span", {}, `+${added} −${removed}`));
   if (folded) return el("div", { class: "diff" }, head);
   return el("div", { class: "diff" }, head,
     shown.map(([kind, text]) => el("div", { class: `line ${kind === "+" ? "add" : kind === "-" ? "del" : ""}` }, `${kind === " " ? " " : kind} ${text}`)),
-    lines.length > 40 ? el("button", { type: "button", class: "more", onclick: flip(fullDiffs) }, full ? "Show less" : `… ${lines.length - shown.length} more lines`) : null);
+    lines.length > 40 ? el("button", { type: "button", class: "more", onclick: flip(fullDiffs) }, full ? tr("Show less") : trn(lines.length - shown.length, "… {n} more line", "… {n} more lines")) : null);
 }
 
 function patchLines(patch) {
@@ -2111,7 +2203,7 @@ function markdown(text, streaming) {
   blocks.forEach((block, index) => {
     if (index % 2 === 1) {
       const code = block.replace(/^[a-z0-9]*\n/i, "");
-      const copy = el("button", { type: "button", class: "ghost icon code-copy", title: "Copy code", "aria-label": "Copy code" }, icon("copy", 14));
+      const copy = el("button", { type: "button", class: "ghost icon code-copy", title: tr("Copy code"), "aria-label": tr("Copy code") }, icon("copy", 14));
       copy.addEventListener("click", () => copyText(code, copy));
       root.append(el("div", { class: "code-wrap" }, el("pre", {}, el("code", {}, code)), copy));
       return;
@@ -2176,7 +2268,7 @@ $("composer").addEventListener("submit", async (event) => {
   }
   const group = channelOf(channel)?.kind === "group";
   if (group && outcome.Sent && outcome.Sent.to.length === 0) {
-    $("hint").textContent = "No agent was mentioned, so nobody will answer. Type @ and a name, or @all.";
+    $("hint").textContent = tr("No agent was mentioned, so nobody will answer. Type @ and a name, or @all.");
     $("hint").hidden = false;
   }
 });
@@ -2207,7 +2299,7 @@ function drawAttaching() {
 }
 
 const isImage = (a) => /\.(png|jpe?g|gif|webp)$/i.test(a.name);
-const sizeLabel = (n) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.ceil(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`);
+const sizeLabel = (n) => (n < 1024 ? trf("{n} B", { n }) : n < 1024 * 1024 ? trf("{n} KB", { n: Math.ceil(n / 1024) }) : trf("{n} MB", { n: (n / 1048576).toFixed(1) }));
 // Attachments are fetched with the sign-in header, once each.
 const blobs = new Map();
 function blobUrl(a) {
@@ -2221,7 +2313,7 @@ function blobUrl(a) {
 function chip(a, remove) {
   return el("span", { class: "chip", title: a.name },
     el("span", { class: "chip-name" }, a.name), el("span", { class: "chip-size" }, sizeLabel(a.size)),
-    remove ? el("button", { type: "button", class: "chip-remove", "aria-label": `Remove ${a.name}`, onclick: remove }, icon("x", 14)) : null);
+    remove ? el("button", { type: "button", class: "chip-remove", "aria-label": trf("Remove {name}", { name: a.name }), onclick: remove }, icon("x", 14)) : null);
 }
 
 // A message's files: pictures as pictures, the rest as chips that download.
@@ -2266,7 +2358,7 @@ function togglePalette() {
   palette.chosen = 0;
   palette.hits = [];
   palette.error = null;
-  const input = el("input", { id: "palette-input", placeholder: "Go to a chat, agent or workflow, or search what was said", autocomplete: "off" });
+  const input = el("input", { id: "palette-input", placeholder: tr("Go to a chat, agent or workflow, or search what was said"), autocomplete: "off" });
   input.addEventListener("input", () => {
     palette.query = input.value;
     palette.chosen = 0;
@@ -2290,7 +2382,7 @@ function togglePalette() {
     }
   });
   palette.node = el("div", { id: "palette-layer", onclick: (event) => { if (event.target.id === "palette-layer") closePalette(); } },
-    el("div", { id: "palette", role: "dialog", "aria-label": "Go to or search" }, el("div", { class: "palette-field" }, input), el("ul", { id: "palette-items", role: "listbox" })));
+    el("div", { id: "palette", role: "dialog", "aria-label": tr("Go to or search") }, el("div", { class: "palette-field" }, input), el("ul", { id: "palette-items", role: "listbox" })));
   document.body.append(palette.node);
   drawPalette();
   input.focus();
@@ -2325,32 +2417,33 @@ function paletteItems() {
   const query = palette.query.trim().toLowerCase();
   const named = (name) => !query || name.toLowerCase().includes(query);
   const chats = data.channels.filter((c) => c.kind === "group" && named(c.name))
-    .map((c) => ({ at: c.preview?.at ?? -1, title: `# ${c.name}`, detail: c.topic || "Channel", go: () => openChannel(c.id), face: el("span", { class: "tile" }, icon("hash", 15)) }))
+    .map((c) => ({ at: c.preview?.at ?? -1, title: `# ${c.name}`, detail: c.topic || tr("Channel"), go: () => openChannel(c.id), face: el("span", { class: "tile" }, icon("hash", 15)) }))
     .concat(data.agents.filter((a) => named(a.name)).map((a) => ({
-      at: channelOf(a.direct_channel)?.preview?.at ?? -1, title: a.name, detail: `Agent · ${a.runs_on}`, go: () => openChannel(a.direct_channel), face: agentFace(a.id, 24),
+      at: channelOf(a.direct_channel)?.preview?.at ?? -1, title: a.name, detail: `${tr("Agent")} · ${a.runs_on}`, go: () => openChannel(a.direct_channel), face: agentFace(a.id, 24),
     })));
   chats.sort((x, y) => y.at - x.at);
   let items = chats;
-  items = items.concat(data.workflows.filter((w) => named(w.name)).map((w) => ({ title: w.name, detail: "Workflow", go: () => openChannel(w.channel), face: el("span", { class: "tile" }, icon("workflow", 15)) })));
+  items = items.concat(data.workflows.filter((w) => named(w.name)).map((w) => ({ title: w.name, detail: tr("Workflow"), go: () => openChannel(w.channel), face: el("span", { class: "tile" }, icon("workflow", 15)) })));
   items = items.slice(0, query ? 8 : 6);
   const owner = isOwner();
   const actions = [
-    ["New agent", owner, () => $("new-agent").click(), "bot"],
-    ["New channel", owner, () => $("new-channel").click(), "hash"],
-    ["Settings", true, openSettings, "settings"],
-    [panes.left ? "Hide the list" : "Show the list", true, () => togglePane("left"), "panel-left"],
-    [rightShown() ? "Hide details" : "Show details", true, () => togglePane("right"), "panel-right"],
+    [tr("New agent"), owner, () => $("new-agent").click(), "bot"],
+    [tr("New channel"), owner, () => $("new-channel").click(), "hash"],
+    [tr("Settings"), true, openSettings, "settings"],
+    [panes.left ? tr("Hide the list") : tr("Show the list"), true, () => togglePane("left"), "panel-left"],
+    [rightShown() ? tr("Hide details") : tr("Show details"), true, () => togglePane("right"), "panel-right"],
   ];
   items = items.concat(actions.filter(([title, allowed]) => allowed && named(title))
-    .map(([title, , go, name]) => ({ title, detail: "Action", go, face: el("span", { class: "tile" }, icon(name, 15)) })));
+    .map(([title, , go, name]) => ({ title, detail: tr("Action"), go, face: el("span", { class: "tile" }, icon(name, 15)) })));
   return items.concat(palette.hits.map((hit) => {
     const channel = channelOf(hit.channel);
     const a = hit.author;
-    const who = a.kind === "agent" || a.kind === "person" ? (a.kind === "person" && a.id === data.me.id ? "You" : a.name) : a.kind === "user" ? "Someone" : "Rtveli";
+    const who = a.kind === "agent" || a.kind === "person" ? (a.kind === "person" && a.id === data.me.id ? tr("You") : a.name) : a.kind === "user" ? tr("Someone") : "Rtveli";
+    const where = channel?.kind === "group" ? trf("{name} in #{channel}", { name: who, channel: channel.name }) : who;
     return {
       snippet: hit.snippet,
       title: hit.snippet.replace(/[\u0002\u0003]/g, ""),
-      detail: `${who}${channel?.kind === "group" ? ` in #${channel.name}` : ""} · ${short(hit.at)}`,
+      detail: `${where} · ${short(hit.at)}`,
       face: a.kind === "agent" ? agentFace(a.id, 24) : el("span", { class: "tile" }, icon("quote", 15)),
       go: () => { openChannel(hit.channel); state.highlight = hit.message; state.reveal = hit.message; },
     };
@@ -2376,7 +2469,7 @@ function drawPalette() {
   }, item.face, el("div", { class: "lines" },
     el("div", { class: "title" }, ...(item.snippet ? snippetNodes(item.snippet) : [item.title])),
     el("div", { class: "detail" }, item.detail))))
-    : [el("li", { class: "empty-note" }, palette.error || "Nothing matches.")]));
+    : [el("li", { class: "empty-note" }, palette.error || tr("Nothing matches."))]));
 }
 
 function paletteGo(i) {
@@ -2431,7 +2524,7 @@ $("chat-foot").prepend(jumpButton);
 function drawJump(count, atBottom) {
   jumpButton.hidden = atBottom;
   const unseen = Math.max(0, count - seenCount);
-  jumpButton.replaceChildren(icon("arrow-down", 15), unseen ? `${unseen} new` : "Latest");
+  jumpButton.replaceChildren(icon("arrow-down", 15), unseen ? trn(unseen, "{n} new", "{n} new") : tr("Latest"));
 }
 $("scroller").addEventListener("scroll", () => {
   const scroller = $("scroller");
@@ -2502,20 +2595,20 @@ function suggestions() {
   const query = m.typed.toLowerCase();
   if (m.skill) {
     return (state.data.skills || []).filter((s) => s.name.startsWith(query)).slice(0, 8)
-      .map((s) => ({ text: s.name, sign: "/", detail: s.description || "Skill" }));
+      .map((s) => ({ text: s.name, sign: "/", detail: s.description || tr("Skill") }));
   }
   const out = [];
   if (channel.kind === "group") {
     for (const id of channel.members) {
       const name = agentName(id);
-      if (name.toLowerCase().startsWith(query)) out.push({ text: name, detail: "Agent", face: agentFace(id, 20) });
+      if (name.toLowerCase().startsWith(query)) out.push({ text: name, detail: tr("Agent"), face: agentFace(id, 20) });
     }
-    if (channel.members.length > 1 && "all".startsWith(query)) out.push({ text: "all", detail: "Everyone here" });
+    if (channel.members.length > 1 && "all".startsWith(query)) out.push({ text: "all", detail: tr("Everyone here") });
   }
   if (query && suggest.files?.channel === channel.id) {
     out.push(...suggest.files.list.map((path) => ({ path, rank: fileRank(path, query) })).filter((f) => f.rank !== null)
       .sort((a, b) => a.rank - b.rank || a.path.length - b.path.length).slice(0, 8)
-      .map((f) => ({ text: f.path, detail: "File" })));
+      .map((f) => ({ text: f.path, detail: tr("File"), file: true })));
   }
   return out.slice(0, 8);
 }
@@ -2528,7 +2621,7 @@ function drawSuggestions() {
   list.replaceChildren(...items.map((item, i) => el("li", {
     role: "option", "aria-selected": String(i === suggest.chosen),
     onmousedown: (event) => { event.preventDefault(); acceptSuggestion(i); },
-  }, item.face || el("span", { class: "glyph" }, item.sign === "/" ? "/" : item.detail === "File" ? "▤" : "@"), el("span", { class: "grow" }, item.sign === "/" ? `/${item.text}` : item.text), el("span", { class: "note" }, item.detail))));
+  }, item.face || el("span", { class: "glyph" }, item.sign === "/" ? "/" : item.file ? "▤" : "@"), el("span", { class: "grow" }, item.sign === "/" ? `/${item.text}` : item.text), el("span", { class: "note" }, item.detail))));
 }
 
 function acceptSuggestion(i) {
@@ -2608,7 +2701,7 @@ function removePersonButton(person) {
   return el("button", {
     id: `person-remove-${person.id}`,
     class: asking ? "danger" : "ghost",
-    title: "Their link stops working.",
+    title: tr("Their link stops working."),
     onclick: async () => {
       if (!asking) {
         state.confirmRemove = person.id;
@@ -2624,19 +2717,19 @@ function removePersonButton(person) {
       }
       refresh();
     },
-  }, asking ? "Remove them?" : "Remove");
+  }, asking ? tr("Remove them?") : tr("Remove"));
 }
 
 function invite() {
   const name = el("input", { id: "invite-name", placeholder: "Nino", autocomplete: "off" });
-  dialog("Invite a teammate", field("Name", name, "They'll appear under this name in channels."), "Make a link", async () => {
+  dialog(tr("Invite a teammate"), field(tr("Name"), name, tr("They'll appear under this name in channels.")), tr("Make a link"), async () => {
     const answer = await api("/api/people", { method: "POST", body: JSON.stringify({ name: name.value }) });
     const link = `${location.origin}/#token=${answer.token}`;
-    dialog(`${answer.person.name}'s link`, [
-      el("p", {}, "Send it privately. It's shown only now, and it works until you remove them."),
+    dialog(trf("{name}'s link", { name: answer.person.name }), [
+      el("p", {}, tr("Send it privately. It's shown only now, and it works until you remove them.")),
       el("div", { class: "link" }, link),
-      el("div", { class: "actions" }, el("button", { type: "button", onclick: () => navigator.clipboard?.writeText(link) }, "Copy")),
-    ], "OK", null);
+      el("div", { class: "actions" }, el("button", { type: "button", onclick: () => navigator.clipboard?.writeText(link) }, tr("Copy"))),
+    ], tr("OK"), null);
     refresh();
     return false;
   });
@@ -2647,21 +2740,21 @@ function invite() {
 function providerPicker(prefix, provider, optional) {
   const kinds = [...PROGRAMS, "ollama", "open_ai", "custom"];
   const kind = el("select", { id: `${prefix}-kind` },
-    optional ? el("option", { value: "" }, "No fallback") : null,
-    kinds.map((v) => el("option", { value: v }, v === "custom" ? "Custom command" : PROVIDER_LABELS[v])));
+    optional ? el("option", { value: "" }, tr("No fallback")) : null,
+    kinds.map((v) => el("option", { value: v }, v === "custom" ? tr("Custom command") : providerLabel(v))));
   kind.value = provider?.kind || (optional ? "" : "claude_code");
   const models = el("datalist", { id: `${prefix}-models` });
   const model = el("input", { id: `${prefix}-model`, list: `${prefix}-models`, value: provider?.model || "", autocomplete: "off" });
   const modelHelp = el("p", { class: "help" });
   const listModels = el("button", { type: "button", class: "ghost", id: `${prefix}-list-models`,
-    onclick: () => run({ command: "load_models", provider: kind.value }) }, "List models");
+    onclick: () => run({ command: "load_models", provider: kind.value }) }, tr("List models"));
   const baseUrl = el("input", { id: `${prefix}-base-url`, value: provider?.base_url || "", placeholder: "https://api.openai.com/v1", autocomplete: "off" });
   const keyEnv = el("input", { id: `${prefix}-key-env`, value: provider?.api_key_env || "", placeholder: "OPENAI_API_KEY", autocomplete: "off" });
   const command = el("input", { id: `${prefix}-command`, value: provider?.command || "", placeholder: "my-agent --acp", autocomplete: "off" });
-  const modelPart = el("div", {}, el("label", { for: model.id }, "Model"), el("div", { class: "inline" }, model, listModels), models, modelHelp);
-  const apiPart = el("div", {}, ...field("Address", baseUrl, "The API's base address, ending in /v1 for most."),
-    ...field("Key's environment variable", keyEnv, "Read on the server when the agent starts; the key itself is never stored. Empty for servers without one."));
-  const commandPart = el("div", {}, ...field("Command", command, "Any program that speaks ACP, with its arguments."));
+  const modelPart = el("div", {}, el("label", { for: model.id }, tr("Model")), el("div", { class: "inline" }, model, listModels), models, modelHelp);
+  const apiPart = el("div", {}, ...field(tr("Address"), baseUrl, tr("The API's base address, ending in /v1 for most.")),
+    ...field(tr("Key's environment variable"), keyEnv, tr("Read on the server when the agent starts; the key itself is never stored. Empty for servers without one.")));
+  const commandPart = el("div", {}, ...field(tr("Command"), command, tr("Any program that speaks ACP, with its arguments.")));
   const fill = () => {
     const k = kind.value;
     const offered = (state.data.models.find((m) => m.kind === k)?.models || []).filter((m) => m.id !== "default");
@@ -2669,10 +2762,11 @@ function providerPicker(prefix, provider, optional) {
     const loading = (state.data.loading_models || []).includes(k);
     listModels.hidden = !PROGRAMS.includes(k) || offered.length > 0 || !isOwner();
     listModels.disabled = loading;
-    listModels.textContent = loading ? "Asking…" : "List models";
-    model.placeholder = k === "ollama" ? "llama3.2" : k === "open_ai" ? "gpt-5" : "The provider's default";
-    modelHelp.textContent = k === "ollama" ? "A model pulled on the server." : k === "open_ai" ? "As the API names it."
-      : offered.length ? `${offered.length} models offered; empty uses the provider's default.` : "Empty uses the provider's default.";
+    listModels.textContent = loading ? tr("Asking…") : tr("List models");
+    model.placeholder = k === "ollama" ? "llama3.2" : k === "open_ai" ? "gpt-5" : tr("The provider's default");
+    modelHelp.textContent = k === "ollama" ? tr("A model pulled on the server.") : k === "open_ai" ? tr("As the API names it.")
+      : offered.length ? trn(offered.length, "{n} model offered; empty uses the provider's default.", "{n} models offered; empty uses the provider's default.")
+      : tr("Empty uses the provider's default.");
   };
   const show = () => {
     const k = kind.value;
@@ -2705,16 +2799,16 @@ function mcpEditor(servers) {
   const list = el("div", { class: "mcp-list", id: "agent-mcp" });
   const row = (server) => {
     const line = el("div", { class: "mcp-row" },
-      el("input", { class: "mcp-name", value: server.name, placeholder: "github", autocomplete: "off", "aria-label": "Name" }),
-      el("input", { class: "mcp-source", value: server.source, placeholder: "npx -y some-mcp-server, or https://…", autocomplete: "off", "aria-label": "Command or address" }),
-      el("button", { type: "button", class: "ghost", onclick: () => line.remove() }, "Remove"));
+      el("input", { class: "mcp-name", value: server.name, placeholder: "github", autocomplete: "off", "aria-label": tr("Name") }),
+      el("input", { class: "mcp-source", value: server.source, placeholder: tr("npx -y some-mcp-server, or https://…"), autocomplete: "off", "aria-label": tr("Command or address") }),
+      el("button", { type: "button", class: "ghost", onclick: () => line.remove() }, tr("Remove")));
     return line;
   };
   list.append(...servers.map(row));
   return {
-    elements: [el("label", {}, "MCP servers"), list,
-      el("button", { type: "button", id: "agent-mcp-add", onclick: () => list.append(row({ name: "", source: "" })) }, "Add a server"),
-      el("p", { class: "help" }, "Tools of its own, next to Rtveli's: a command it starts on the server, or an address it reaches. Claude Code, Gemini, OpenCode, Cursor, Grok, Cline, Hermes and Codex take them.")],
+    elements: [el("label", {}, tr("MCP servers")), list,
+      el("button", { type: "button", id: "agent-mcp-add", onclick: () => list.append(row({ name: "", source: "" })) }, tr("Add a server")),
+      el("p", { class: "help" }, tr("Tools of its own, next to Rtveli's: a command it starts on the server, or an address it reaches. Claude Code, Gemini, OpenCode, Cursor, Grok, Cline, Hermes and Codex take them."))],
     read: () => [...list.querySelectorAll(".mcp-row")]
       .map((r) => ({ name: r.querySelector(".mcp-name").value.trim(), source: r.querySelector(".mcp-source").value.trim() }))
       .filter((s) => s.name || s.source),
@@ -2745,16 +2839,14 @@ function deleteButton(id, label, asking, onDelete) {
 // A new agent, or one to change (owners): the same form either way.
 function agentDialog(agent) {
   const name = el("input", { id: "agent-name", placeholder: "Ada", autocomplete: "off", value: agent?.name || "" });
-  const instructions = el("textarea", { id: "agent-instructions", rows: 3, placeholder: "You fix failing tests." });
+  const instructions = el("textarea", { id: "agent-instructions", rows: 3, placeholder: tr("You fix failing tests.") });
   instructions.value = agent?.instructions || "";
   const provider = providerPicker("agent", agent?.provider, false);
   const effort = el("select", { id: "agent-effort" },
-    ["default:The provider's default", "low:Low", "medium:Medium", "high:High", "max:Max"].map((o) => {
-      const [value, label] = o.split(":");
-      return el("option", { value }, label);
-    }));
+    [["default", tr("The provider's default")], ["low", tr("Low")], ["medium", tr("Medium")], ["high", tr("High")], ["max", tr("Max")]]
+      .map(([value, label]) => el("option", { value }, label)));
   effort.value = agent?.effort || "default";
-  const effortPart = el("div", {}, ...field("Effort", effort, "How hard it thinks."));
+  const effortPart = el("div", {}, ...field(tr("Effort"), effort, tr("How hard it thinks.")));
   const showEffort = () => { effortPart.hidden = !HAS_EFFORT.includes(provider.kind.value); };
   provider.kind.addEventListener("change", showEffort);
   showEffort();
@@ -2767,11 +2859,11 @@ function agentDialog(agent) {
   const redraw = () => {
     preview.replaceChildren(lookAvatar(look, 64));
     colors.replaceChildren(...SWATCH_ORDER.map((color) => el("button", {
-      type: "button", class: "swatch", title: color, "aria-pressed": String(look.color === color),
+      type: "button", class: "swatch", title: tr(LOOK_NAMES[color] || color), "aria-pressed": String(look.color === color),
       style: `background:${swatchColor(color)}`, onclick: () => { look.color = color; redraw(); },
     })));
     shapes.replaceChildren(...SHAPE_ORDER.map((shape) => el("button", {
-      type: "button", class: "shape-choice", title: shape, "aria-pressed": String(look.shape === shape),
+      type: "button", class: "shape-choice", title: tr(LOOK_NAMES[shape] || shape), "aria-pressed": String(look.shape === shape),
       onclick: () => { look.shape = shape; redraw(); },
     }, lookAvatar({ shape, color: look.color }, 26))));
   };
@@ -2781,8 +2873,8 @@ function agentDialog(agent) {
   isolated.checked = agent ? Boolean(agent.isolated) : true;
   const review = el("input", { id: "agent-needs-review", type: "checkbox" });
   review.checked = Boolean(agent?.needs_review);
-  const reviewPart = el("div", {}, el("label", { class: "check" }, review, " Merging needs an approved review"),
-    el("p", { class: "help" }, "Its branch merges only once a person or another agent approves it as it is."));
+  const reviewPart = el("div", {}, el("label", { class: "check" }, review, " ", tr("Merging needs an approved review")),
+    el("p", { class: "help" }, tr("Its branch merges only once a person or another agent approves it as it is.")));
   const showReview = () => { reviewPart.hidden = !isolated.checked; };
   isolated.addEventListener("change", showReview);
   showReview();
@@ -2793,26 +2885,26 @@ function agentDialog(agent) {
   name.addEventListener("input", () => {
     if (!folderTyped) folder.value = name.value.trim() ? `${state.data.agents_folder}/${name.value.trim()}` : "";
   });
-  dialog(agent ? `Edit ${agent.name}` : "New agent", [
+  dialog(agent ? trf("Edit {name}", { name: agent.name }) : tr("New agent"), [
     preview, colors, shapes,
-    ...field("Name", name, "A short handle; mention it with @."),
-    ...field("Instructions", instructions),
-    el("label", { for: provider.kind.id }, "Provider"), provider.kind,
-    el("p", { class: "help" }, "It runs on this server, on the plans signed in here."), ...provider.elements.slice(1),
+    ...field(tr("Name"), name, tr("A short handle; mention it with @.")),
+    ...field(tr("Instructions"), instructions),
+    el("label", { for: provider.kind.id }, tr("Provider")), provider.kind,
+    el("p", { class: "help" }, tr("It runs on this server, on the plans signed in here.")), ...provider.elements.slice(1),
     effortPart,
-    el("label", { for: fallback.kind.id }, "Fallback"), fallback.kind,
-    el("p", { class: "help" }, "Where it carries on when its provider's plan hits a limit."), ...fallback.elements.slice(1),
-    ...field("Folder", folder, "A full path on the server, where it works."),
-    el("label", { class: "check" }, isolated, " Work on a branch of its own"),
-    el("p", { class: "help" }, "When the folder is in a git repository, the agent works on its own branch, in a copy of its own, so agents never touch each other's files. You merge its work when it's ready."),
+    el("label", { for: fallback.kind.id }, tr("Fallback")), fallback.kind,
+    el("p", { class: "help" }, tr("Where it carries on when its provider's plan hits a limit.")), ...fallback.elements.slice(1),
+    ...field(tr("Folder"), folder, tr("A full path on the server, where it works.")),
+    el("label", { class: "check" }, isolated, " ", tr("Work on a branch of its own")),
+    el("p", { class: "help" }, tr("When the folder is in a git repository, the agent works on its own branch, in a copy of its own, so agents never touch each other's files. You merge its work when it's ready.")),
     reviewPart,
     ...servers.elements,
-    agent ? deleteButton("agent-delete", "Delete agent", `Delete ${agent.name} and its chat? Press again`, async () => {
+    agent ? deleteButton("agent-delete", tr("Delete agent"), trf("Delete {name} and its chat? Press again", { name: agent.name }), async () => {
       await api("/api/command", { method: "POST", body: JSON.stringify({ command: "delete_agent", agent: agent.id }) });
       if (state.channel === agent.direct_channel) state.channel = null;
       refresh();
     }) : null,
-  ], agent ? "Save" : "Create", async () => {
+  ], agent ? tr("Save") : tr("Create"), async () => {
     const k = provider.kind.value;
     const chosen = HAS_EFFORT.includes(k) && effort.value !== "default" ? effort.value : null;
     const spec = {
@@ -2831,24 +2923,24 @@ function agentDialog(agent) {
 // A new group channel, or one to change (owners).
 function channelDialog(channel) {
   const name = el("input", { id: "channel-name", placeholder: "launch", autocomplete: "off", value: channel?.name || "" });
-  const topic = el("input", { id: "channel-topic", placeholder: "Ship v2 by Friday", value: channel?.topic || "" });
+  const topic = el("input", { id: "channel-topic", placeholder: tr("Ship v2 by Friday"), value: channel?.topic || "" });
   const checks = el("div", { class: "checks", id: "channel-members" }, state.data.agents.map((a) => {
     const box = el("input", { type: "checkbox", value: a.id });
     box.checked = Boolean(channel?.members.includes(a.id));
     return el("label", {}, box, a.name);
   }));
-  const lead = el("select", { id: "channel-lead" }, el("option", { value: "" }, "Nobody"), state.data.agents.map((a) => el("option", { value: a.id }, a.name)));
+  const lead = el("select", { id: "channel-lead" }, el("option", { value: "" }, tr("Nobody")), state.data.agents.map((a) => el("option", { value: a.id }, a.name)));
   lead.value = channel?.lead == null ? "" : String(channel.lead);
-  dialog(channel ? `Edit #${channel.name}` : "New channel", [
-    ...field("Name", name), ...field("Topic", topic), el("label", {}, "Agents"), checks,
-    ...field("Lead", lead, "Messages that mention nobody go to the lead, who splits bigger work into tasks for the others. It must be one of the agents above."),
-    channel ? el("p", { class: "help" }, "Agents taken out stop working here; what they said stays.") : null,
-    channel ? deleteButton("channel-delete", "Delete channel", `Delete #${channel.name} and its history? Press again`, async () => {
+  dialog(channel ? trf("Edit #{name}", { name: channel.name }) : tr("New channel"), [
+    ...field(tr("Name"), name), ...field(tr("Topic"), topic), el("label", {}, tr("Agents")), checks,
+    ...field(tr("Lead"), lead, tr("Messages that mention nobody go to the lead, who splits bigger work into tasks for the others. It must be one of the agents above.")),
+    channel ? el("p", { class: "help" }, tr("Agents taken out stop working here; what they said stays.")) : null,
+    channel ? deleteButton("channel-delete", tr("Delete channel"), trf("Delete #{name} and its history? Press again", { name: channel.name }), async () => {
       await api("/api/command", { method: "POST", body: JSON.stringify({ command: "delete_channel", channel: channel.id }) });
       if (state.channel === channel.id) state.channel = null;
       refresh();
     }) : null,
-  ], channel ? "Save" : "Create", async () => {
+  ], channel ? tr("Save") : tr("Create"), async () => {
     const members = [...checks.querySelectorAll("input:checked")].map((c) => Number(c.value));
     const spec = { name: name.value, topic: topic.value, members, lead: lead.value ? Number(lead.value) : null };
     const command = channel ? { command: "update_channel", channel: channel.id, spec } : { command: "create_channel", spec };
@@ -2863,4 +2955,5 @@ $("new-agent").addEventListener("click", () => agentDialog(null));
 $("new-channel").addEventListener("click", () => channelDialog(null));
 $("new-workflow").addEventListener("click", () => workflowDialog(null));
 
-start();
+// The language first, so the page's first words are in it.
+loadLanguage().finally(start);

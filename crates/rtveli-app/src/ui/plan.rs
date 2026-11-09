@@ -3,6 +3,7 @@
 //! moves as they do; pressing one opens it.
 
 use rtveli_core::model::{MessageId, Task, TaskStatus};
+use rtveli_i18n::{tr, trf};
 use rune::{El, col, row, text};
 use rune_kit::Kit;
 
@@ -31,9 +32,16 @@ pub fn view(app: &App, messages: &[MessageId], k: &Kit) -> Option<El> {
                 .center_y()
                 .pb(4.0)
                 .child(rune::icon(&icons::LIST_TODO, 14.0).color(k.c.text_muted))
-                .child(text("Plan").font(k.ty.small_medium).color(k.c.text_muted))
+                .child(text(tr("Plan")).font(k.ty.small_medium).color(k.c.text_muted))
                 .child(rune::spacer())
-                .child(text(format!("{done} of {} done", tasks.len())).font(k.ty.small).color(k.c.text_faint)),
+                .child(
+                    text(trf(
+                        "{done} of {total} done",
+                        &[("done", &done.to_string()), ("total", &tasks.len().to_string())],
+                    ))
+                    .font(k.ty.small)
+                    .color(k.c.text_faint),
+                ),
         );
     for task in tasks {
         card = card.child(step(app, task, k));
@@ -44,7 +52,7 @@ pub fn view(app: &App, messages: &[MessageId], k: &Kit) -> Option<El> {
 /// One task: whether it's done, what it is, who does it, where it stands.
 fn step(app: &App, task: &Task, k: &Kit) -> El {
     let id = task.id;
-    let (mark, color) = match task.status {
+    let (glyph, color) = match task.status {
         TaskStatus::Done => (&icons::CHECK, k.c.success.fg),
         TaskStatus::Review => (&icons::CIRCLE_ALERT, k.c.warning.fg),
         TaskStatus::Doing => (&icons::ROTATE_CCW, k.c.info.fg),
@@ -62,7 +70,7 @@ fn step(app: &App, task: &Task, k: &Kit) -> El {
         .gap(8.0)
         .radius(8.0)
         .center_y()
-        .child(rune::icon(mark, 14.0).color(color))
+        .child(rune::icon(glyph, 14.0).color(color))
         .child(
             text(format!("#{} {}", id.0, task.spec.title))
                 .font(k.ty.ui)
@@ -77,7 +85,17 @@ fn step(app: &App, task: &Task, k: &Kit) -> El {
             .child(text(agent.name().to_string()).font(k.ty.small).color(k.c.text_muted));
     }
     line = line
-        .child(text(task.status.label()).font(k.ty.small).color(color))
+        .child(text(status_word(task.status)).font(k.ty.small).color(color))
         .on_press(move |s: &mut App| s.edit_task(id));
     k.interactive(line)
+}
+
+/// Where a task stands, in words: its status as the board names it.
+pub fn status_word(status: TaskStatus) -> String {
+    match status {
+        TaskStatus::Todo => tr("To do"),
+        TaskStatus::Doing => tr("Doing"),
+        TaskStatus::Review => tr("In review"),
+        TaskStatus::Done => tr("Done"),
+    }
 }

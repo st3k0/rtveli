@@ -2,6 +2,7 @@
 //! away from a button or a key (⇧⌘B, ⌥⌘I) and resizes by dragging its inner edge; a double
 //! click on the edge puts the width back. In a narrow window the details float over the chat.
 
+use rtveli_i18n::tr;
 use rune::{Cursor, Drag, El, Phase, el};
 use rune_kit::shell::PaneState;
 use rune_kit::{IconButton, IconButtonVariant, Kit};
@@ -14,10 +15,10 @@ const GRIP: f32 = 6.0;
 
 /// The button that folds the list away, or brings it back.
 pub fn left_toggle(app: &App, k: &Kit) -> El {
-    let label = if app.left.is_open() { "Hide the list (⇧⌘B)" } else { "Show the list (⇧⌘B)" };
+    let label = if app.left.is_open() { tr("Hide the list (⇧⌘B)") } else { tr("Show the list (⇧⌘B)") };
     IconButton::new(&icons::PANEL_LEFT)
         .variant(IconButtonVariant::GhostMuted)
-        .label(label)
+        .label(label.clone())
         .help(label)
         .on_press(App::toggle_left)
         .build(k)
@@ -26,10 +27,10 @@ pub fn left_toggle(app: &App, k: &Kit) -> El {
 
 /// The button that shows or hides the details.
 pub fn right_toggle(app: &App, k: &Kit) -> El {
-    let label = if app.right_shown() { "Hide details (⌥⌘I)" } else { "Show details (⌥⌘I)" };
+    let label = if app.right_shown() { tr("Hide details (⌥⌘I)") } else { tr("Show details (⌥⌘I)") };
     IconButton::new(&icons::PANEL_RIGHT)
         .variant(IconButtonVariant::GhostMuted)
-        .label(label)
+        .label(label.clone())
         .help(label)
         .on_press(App::toggle_right)
         .build(k)
@@ -64,7 +65,7 @@ fn grip(key: &str, state: &PaneState, access: fn(&mut App) -> &mut PaneState, le
     let sign = if leading { 1.0 } else { -1.0 };
     el().key(format!("{key}-grip"))
         .role("separator")
-        .label("Resize")
+        .label(tr("Resize"))
         .range_value(f64::from(state.width()), f64::from(state.min_width()), f64::from(state.max_width()))
         .w(GRIP)
         .h_full()

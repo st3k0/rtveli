@@ -3,6 +3,7 @@
 
 use rtveli_core::Command;
 use rtveli_core::model::{AgentId, Budget, Limit, ModelPrice, UsageReport};
+use rtveli_i18n::{mark, tr};
 use rune::TextEdit;
 
 use super::App;
@@ -30,7 +31,7 @@ impl BudgetForm {
         let text = self.amount.text.trim().replace([',', '_'], "");
         if self.dollars {
             let dollars: f64 =
-                text.trim_start_matches('$').parse().map_err(|_| "Type dollars, like 20 or 12.50.".to_string())?;
+                text.trim_start_matches('$').parse().map_err(|_| tr("Type dollars, like 20 or 12.50."))?;
             return Ok(Limit::Dollars((dollars * 1_000_000.0).round().max(0.0) as u64));
         }
         let lower = text.to_lowercase();
@@ -39,7 +40,7 @@ impl BudgetForm {
             Some(n) => (n.to_string(), 1_000.0),
             None => (lower.clone(), 1.0),
         };
-        let n: f64 = number.trim().parse().map_err(|_| "Type tokens, like 500k or 2M.".to_string())?;
+        let n: f64 = number.trim().parse().map_err(|_| tr("Type tokens, like 500k or 2M."))?;
         Ok(Limit::Tokens((n * scale).round().max(0.0) as u64))
     }
 }
@@ -72,15 +73,20 @@ impl PriceForm {
     }
 
     fn price(&self) -> Result<ModelPrice, String> {
-        let number = |edit: &TextEdit, what: &str| -> Result<f64, String> {
+        // `wrong`: what to say when it isn't a number.
+        let number = |edit: &TextEdit, wrong: &str| -> Result<f64, String> {
             let text = edit.text.trim().trim_start_matches('$');
-            text.parse::<f64>().map_err(|_| format!("Type the {what} price as a number of dollars, like 3 or 0.25."))
+            text.parse::<f64>().map_err(|_| tr(wrong))
         };
-        let cached = if self.cached.text.trim().is_empty() { None } else { Some(number(&self.cached, "cached")?) };
+        let cached = if self.cached.text.trim().is_empty() {
+            None
+        } else {
+            Some(number(&self.cached, mark("Type the cached price as a number of dollars, like 3 or 0.25."))?)
+        };
         Ok(ModelPrice {
             model: self.model.text.trim().to_string(),
-            input: number(&self.input, "input")?,
-            output: number(&self.output, "output")?,
+            input: number(&self.input, mark("Type the input price as a number of dollars, like 3 or 0.25."))?,
+            output: number(&self.output, mark("Type the output price as a number of dollars, like 3 or 0.25."))?,
             cached,
         })
     }

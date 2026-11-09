@@ -4,6 +4,7 @@ use rtveli_core::model::{
     AgentId, ChannelId, ChannelKind, Run, Schedule, Step, Weekday, Workflow, WorkflowId, WorkflowSpec,
 };
 use rtveli_core::{Command, Outcome};
+use rtveli_i18n::{tr, trf};
 use rune::TextEdit;
 
 use super::{App, Pane, focused};
@@ -91,11 +92,11 @@ impl WorkflowEditor {
 
     /// The workflow the form describes, or what to fix first.
     pub fn spec(&self) -> Result<WorkflowSpec, String> {
-        let channel = self.channel.ok_or("Choose the channel it runs in.")?;
+        let channel = self.channel.ok_or_else(|| tr("Choose the channel it runs in."))?;
         let schedule = if self.scheduled {
-            let (hour, minute) = parse_time(&self.time.text).ok_or("Enter the time like 09:00.")?;
+            let (hour, minute) = parse_time(&self.time.text).ok_or_else(|| tr("Enter the time like 09:00."))?;
             if self.days.is_empty() {
-                return Err("Choose at least one day.".into());
+                return Err(tr("Choose at least one day."));
             }
             Some(Schedule { days: self.days.clone(), hour, minute })
         } else {
@@ -108,7 +109,7 @@ impl WorkflowEditor {
             .map(|(i, step)| match step.kind {
                 StepKind::Ask => match step.agent {
                     Some(agent) => Ok(Step::Ask { agent, text: step.text.text.clone() }),
-                    None => Err(format!("Choose the agent for step {}.", i + 1)),
+                    None => Err(trf("Choose the agent for step {number}.", &[("number", &(i + 1).to_string())])),
                 },
                 StepKind::Approve => Ok(Step::Approve { text: step.text.text.clone() }),
             })

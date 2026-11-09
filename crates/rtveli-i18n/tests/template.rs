@@ -1,5 +1,6 @@
 //! `locales/template.json` lists every string the clients translate: each `tr("…")`, `trf("…")`
-//! and `mark("…")` in the desktop app's code and the web client's script. This test fails when
+//! and `mark("…")` in the desktop app's code and the web client's script, and each count's
+//! `trn(n, "…", "…")`, keyed by its English `other` form with a slot per plural form. This test fails when
 //! it's out of date; `RTVELI_UPDATE_LOCALES=1 cargo test -p rtveli-i18n` writes it again. Each
 //! language's file may only have strings the template has.
 
@@ -7,6 +8,8 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+
+use serde_json::{Value, json};
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
@@ -65,19 +68,44 @@ fn literal(text: &str, start: usize) -> Option<(String, usize)> {
     None
 }
 
-/// Every string literal passed straight to `tr(`, `trf(` or `mark(` in `text`.
-fn strings(text: &str, out: &mut BTreeMap<String, String>) {
+fn called(text: &str, at: usize) -> bool {
+    let before = text[..at].chars().next_back().unwrap_or(' ');
+    !(before.is_alphanumeric()
+        || before == '_'
+        || before == '.'
+        || text[..at].ends_with("fn ")
+        || text[..at].ends_with("function ")
+        || text[..at].ends_with("const "))
+}
+
+/// Every string literal passed straight to `tr(`, `trf(` or `mark(` in `text`, and each `trn(`'s
+/// English forms.
+fn strings(text: &str, out: &mut BTreeMap<String, Value>) {
+    let mut from = 0;
+    while let Some(found) = text[from..].find("trn(") {
+        let at = from + found;
+        from = at + 4;
+        if !called(text, at) {
+            continue;
+        }
+        // The count comes first: the forms are the next two literals.
+        let Some(quote) = text[from..].find('"') else { break };
+        let Some((_, end)) = literal(text, from + quote) else { continue };
+        let rest = text[end..].trim_start();
+        let Some(rest) = rest.strip_prefix(',') else { continue };
+        let skip = text.len() - rest.trim_start().len();
+        if text[skip..].starts_with('"')
+            && let Some((other, _)) = literal(text, skip)
+        {
+            out.insert(other, json!({"one": "", "other": ""}));
+        }
+    }
     for call in ["tr(", "trf(", "mark("] {
         let mut from = 0;
         while let Some(found) = text[from..].find(call) {
             let at = from + found;
             from = at + call.len();
-            let before = text[..at].chars().next_back().unwrap_or(' ');
-            if before.is_alphanumeric()
-                || before == '_'
-                || text[..at].ends_with("fn ")
-                || text[..at].ends_with("const ")
-            {
+            if !called(text, at) {
                 continue;
             }
             let rest = &text[from..];
@@ -85,20 +113,25 @@ fn strings(text: &str, out: &mut BTreeMap<String, String>) {
             if rest[skip..].starts_with('"')
                 && let Some((string, _)) = literal(text, from + skip)
             {
-                out.insert(string, String::new());
+                out.entry(string).or_insert(json!(""));
             }
         }
     }
 }
 
-fn template() -> BTreeMap<String, String> {
+/// The text without its comment lines, whose examples aren't strings to translate.
+fn code(text: &str) -> String {
+    text.lines().filter(|line| !line.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n")
+}
+
+fn template() -> BTreeMap<String, Value> {
     let root = root();
     let mut files = Vec::new();
     rust_files(&root.join("crates/rtveli-app/src"), &mut files);
     files.push(root.join("crates/rtveli-server/src/web/app.js"));
     let mut out = BTreeMap::new();
     for file in files {
-        strings(&std::fs::read_to_string(&file).unwrap(), &mut out);
+        strings(&code(&std::fs::read_to_string(&file).unwrap()), &mut out);
     }
     out
 }
@@ -119,10 +152,21 @@ fn the_template_lists_every_string_the_clients_translate() {
     );
     // What's translated is what's asked for: no language keeps words for strings gone from the code.
     for language in rtveli_i18n::LANGUAGES {
-        let words: BTreeMap<String, String> =
+        let words: BTreeMap<String, Value> =
             serde_json::from_str(rtveli_i18n::words_json(language.id).unwrap()).unwrap();
         let stale: Vec<&String> = words.keys().filter(|k| !fresh.contains_key(*k)).collect();
         assert!(stale.is_empty(), "{} has words for strings no longer in the code: {stale:?}", language.id);
+        // A count may have one text or its forms; anything else has one text.
+        let misshapen: Vec<&String> = words
+            .iter()
+            .filter(|(key, said)| match said {
+                Value::String(_) => false,
+                Value::Object(forms) => !fresh[*key].is_object() || forms.values().any(|v| !v.is_string()),
+                _ => true,
+            })
+            .map(|(key, _)| key)
+            .collect();
+        assert!(misshapen.is_empty(), "{} has forms for strings that aren't counts: {misshapen:?}", language.id);
     }
 }
 
@@ -130,9 +174,14 @@ fn the_template_lists_every_string_the_clients_translate() {
 fn literals_read_as_the_compiler_reads_them() {
     let mut out = BTreeMap::new();
     strings(
-        "tr(\"One \\\n                two\") trf(\"Goes to {name}.\", x) mark(\"Say \\\"hi\\\"\") ptr(\"no\") text(\"no\")",
+        "tr(\"One \\\n                two\") trf(\"Goes to {name}.\", x) mark(\"Say \\\"hi\\\"\") ptr(\"no\") text(\"no\") \
+         trn(tasks.len() as u64, \"{n} task\", \"{n} tasks\", &[]) i18n.trn(\"no\")",
         &mut out,
     );
     let keys: Vec<&str> = out.keys().map(String::as_str).collect();
-    assert_eq!(keys, ["Goes to {name}.", "One two", "Say \"hi\""]);
+    assert_eq!(keys, ["Goes to {name}.", "One two", "Say \"hi\"", "{n} tasks"]);
+    assert_eq!(out["{n} tasks"], json!({"one": "", "other": ""}));
+    let mut out = BTreeMap::new();
+    strings(&code("// as tr(\"Example\")\n/// trn(n, \"a\", \"b\")\n  tr(\"Kept\")"), &mut out);
+    assert_eq!(out.keys().collect::<Vec<_>>(), ["Kept"]);
 }

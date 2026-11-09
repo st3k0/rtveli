@@ -33,6 +33,7 @@ mod workflow_editor;
 use std::sync::OnceLock;
 
 use rtveli_core::{Place, Status};
+use rtveli_i18n::{mark, tr, trf};
 use rune::{Color, Cx, El, ScrollSpec, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 
@@ -158,7 +159,7 @@ fn error_banner(message: &str, k: &Kit) -> El {
         .fill(k.c.danger.bg)
         .child(text(message.to_string()).font(k.ty.ui).color(k.c.danger.fg).wrap().grow(1.0).shrink())
         .child(
-            Button::new("Dismiss")
+            Button::new(tr("Dismiss"))
                 .variant(ButtonVariant::Ghost)
                 .on_press(App::dismiss_error)
                 .build(k)
@@ -177,13 +178,14 @@ pub fn status_color(status: Status, k: &Kit) -> Color {
     }
 }
 
+/// Translated where shown: `tr(status_label(status))`.
 pub fn status_label(status: Status) -> &'static str {
     match status {
-        Status::Idle => "idle",
-        Status::Starting => "starting",
-        Status::Ready => "ready",
-        Status::Working => "working",
-        Status::Stopped => "stopped",
+        Status::Idle => mark("idle"),
+        Status::Starting => mark("starting"),
+        Status::Ready => mark("ready"),
+        Status::Working => mark("working"),
+        Status::Stopped => mark("stopped"),
     }
 }
 
@@ -197,8 +199,14 @@ pub fn plan_usage_text(app: &App, kind: rtveli_core::model::ProviderKind) -> Opt
     let parts: Vec<String> = windows
         .iter()
         .map(|w| {
-            let until = w.resets_at.map(|at| format!(" (until {})", app.core.local_time(at))).unwrap_or_default();
-            format!("{} {:.0}%{until}", w.label, w.used_percent)
+            let percent = format!("{:.0}", w.used_percent);
+            match w.resets_at {
+                Some(at) => trf(
+                    "{window} {percent}% (until {time})",
+                    &[("window", &w.label), ("percent", &percent), ("time", &app.core.local_time(at))],
+                ),
+                None => trf("{window} {percent}%", &[("window", &w.label), ("percent", &percent)]),
+            }
         })
         .collect();
     Some(parts.join(" · "))

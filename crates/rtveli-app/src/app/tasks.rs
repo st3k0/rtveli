@@ -3,6 +3,7 @@
 
 use rtveli_core::Command;
 use rtveli_core::model::{AgentId, ChannelId, TaskId, TaskSpec, TaskStatus};
+use rtveli_i18n::{tr, trn};
 use rune::TextEdit;
 
 use super::{App, Followup, Pane, Section, focused};
@@ -92,10 +93,10 @@ impl App {
         self.import.choosing = false;
         self.import.note = Some(match self.core.execute(Command::ImportIssues { agent }) {
             Ok(rtveli_core::Outcome::Imported { count: 0 }) => {
-                "Nothing new: every open issue is on the board already.".into()
+                tr("Nothing new: every open issue is on the board already.")
             }
             Ok(rtveli_core::Outcome::Imported { count }) => {
-                format!("Put {count} {} on the board.", if count == 1 { "issue" } else { "issues" })
+                trn(count as u64, "Put {n} issue on the board.", "Put {n} issues on the board.", &[])
             }
             Ok(_) => String::new(),
             Err(e) => e.to_string(),

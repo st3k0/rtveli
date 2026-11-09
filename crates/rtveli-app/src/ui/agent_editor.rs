@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use rtveli_core::Place;
 use rtveli_core::model::{ProviderKind, Shape, Swatch};
+use rtveli_i18n::{mark, tr, trf, trn};
 use rune::{El, FileDialogOptions, col, icon, row, spacer, text};
 use rune_kit::glyphs::{CARET_RIGHT, CHEVRON_DOWN};
 use rune_kit::{Button, ButtonVariant, Checkbox, Kit, TextArea, TextInput};
@@ -20,9 +21,9 @@ pub fn view(app: &App, k: &Kit) -> El {
     let editor = &app.agent_editor;
     let editing = editor.agent.and_then(|id| app.core.agent(id));
     let title = match editing {
-        Some(agent) => format!("Edit {}", agent.name()),
-        None if app.core.agents().is_empty() => "Create your first agent".to_string(),
-        None => "New agent".to_string(),
+        Some(agent) => trf("Edit {name}", &[("name", agent.name())]),
+        None if app.core.agents().is_empty() => tr("Create your first agent"),
+        None => tr("New agent"),
     };
     let mut header = header_bar("agent-editor-header")
         .child(avatar::look(editor.look, 22.0))
@@ -30,7 +31,7 @@ pub fn view(app: &App, k: &Kit) -> El {
         .child(spacer());
     if !app.core.agents().is_empty() {
         header = header.child(
-            Button::new("Cancel")
+            Button::new(tr("Cancel"))
                 .variant(ButtonVariant::GhostMuted)
                 .on_press(App::close_editor)
                 .build(k)
@@ -65,9 +66,9 @@ pub fn view(app: &App, k: &Kit) -> El {
                 .w_full()
                 .max_w(WIDTH)
                 .gap(10.0)
-                .child(text("What it remembers").font(k.ty.small_medium).color(k.c.text_muted))
+                .child(text(tr("What it remembers")).font(k.ty.small_medium).color(k.c.text_muted))
                 .child(super::memory::view(app, Some(agent.id), k))
-                .child(text("Permission rules").font(k.ty.small_medium).color(k.c.text_muted).pt(14.0))
+                .child(text(tr("Permission rules")).font(k.ty.small_medium).color(k.c.text_muted).pt(14.0))
                 .child(super::rules::list(app, Some(agent.id), k)),
         );
     }
@@ -96,7 +97,7 @@ fn colors(app: &App, k: &Kit) -> El {
             let ring = row()
                 .key(format!("color-{i}"))
                 .role("button")
-                .label(swatch.label())
+                .label(swatch_name(swatch))
                 .focusable(true)
                 .size(30.0, 30.0)
                 .radius(15.0)
@@ -120,7 +121,7 @@ fn shapes(app: &App, k: &Kit) -> El {
         let tile = row()
             .key(format!("shape-{i}"))
             .role("button")
-            .label(shape.label())
+            .label(shape_name(shape))
             .focusable(true)
             .size(38.0, 38.0)
             .radius(11.0)
@@ -143,7 +144,7 @@ fn fields(app: &App, k: &Kit) -> El {
         .build(k)
         .key("agent-name");
     let instructions = TextArea::new(&editor.instructions)
-        .placeholder("Fix failing tests, review changes, keep the docs current… The first line is its role.")
+        .placeholder(tr("Fix failing tests, review changes, keep the docs current… The first line is its role."))
         .width(None)
         .rows(3)
         .on_edit(|s: &mut App| &mut s.agent_editor.instructions)
@@ -152,21 +153,20 @@ fn fields(app: &App, k: &Kit) -> El {
     let mut out = col()
         .w_full()
         .gap(16.0)
-        .child(labelled("Name", "A short handle; mention it with @ in channels.", name, k))
-        .child(labelled("What should this agent help with?", "", instructions, k))
+        .child(labelled(mark("Name"), mark("A short handle; mention it with @ in channels."), name, k))
+        .child(labelled(mark("What should this agent help with?"), "", instructions, k))
         .child(model_button(app, Which::Main, k));
     out = out.children(provider_extras(app, Which::Main, k));
     out.child(more(app, k))
 }
 
+/// A control with its label over it and a line of help under it; both are translated here, so
+/// they're passed as `mark("…")`.
 fn labelled(label: &str, help: &str, control: El, k: &Kit) -> El {
-    let mut out = col()
-        .w_full()
-        .gap(6.0)
-        .child(text(label.to_string()).font(k.ty.small_medium).color(k.c.text_muted))
-        .child(control);
+    let mut out =
+        col().w_full().gap(6.0).child(text(tr(label)).font(k.ty.small_medium).color(k.c.text_muted)).child(control);
     if !help.is_empty() {
-        out = out.child(text(help.to_string()).font(k.ty.small).color(k.c.text_faint).wrap().w_full());
+        out = out.child(text(tr(help)).font(k.ty.small).color(k.c.text_faint).wrap().w_full());
     }
     out
 }
@@ -175,13 +175,13 @@ fn labelled(label: &str, help: &str, control: El, k: &Kit) -> El {
 fn model_button(app: &App, which: Which, k: &Kit) -> El {
     let editor = &app.agent_editor;
     let fields = editor.fields(which);
-    let (label, key) = match which {
-        Which::Main => ("Model", "agent-model-button"),
-        Which::Fallback => ("Fallback", "agent-fallback-button"),
+    let (label, choose, key) = match which {
+        Which::Main => (tr("Model"), tr("Model: choose"), "agent-model-button"),
+        Which::Fallback => (tr("Fallback"), tr("Fallback: choose"), "agent-fallback-button"),
     };
     let mut value = row().gap(8.0).center_y().shrink();
     if which == Which::Fallback && !editor.has_fallback {
-        value = value.child(text("None").font(k.ty.ui).color(k.c.text_muted));
+        value = value.child(text(tr("None")).font(k.ty.ui).color(k.c.text_muted));
     } else {
         let models = app.core.models(fields.kind);
         value = value
@@ -191,14 +191,15 @@ fn model_button(app: &App, which: Which, k: &Kit) -> El {
             && fields.kind.has_effort()
             && let Some(effort) = editor.effort
         {
-            value = value.child(text(format!("· {}", effort.label())).font(k.ty.ui).color(k.c.text_muted));
+            value = value
+                .child(text(format!("· {}", model_picker::effort_name(effort))).font(k.ty.ui).color(k.c.text_muted));
         }
     }
     let open = editor.picker.as_ref().is_some_and(|p| p.which == which);
     let button = row()
         .key(key)
         .role("button")
-        .label(format!("{label}: choose"))
+        .label(choose)
         .focusable(true)
         .w_full()
         .h(48.0)
@@ -238,21 +239,21 @@ fn provider_extras(app: &App, which: Which, k: &Kit) -> Vec<El> {
         };
     match fields.kind {
         ProviderKind::Custom => vec![labelled(
-            "Command",
-            "The program and its arguments, as you'd type them in a terminal. It speaks ACP.",
+            mark("Command"),
+            mark("The program and its arguments, as you'd type them in a terminal. It speaks ACP."),
             input("command", "my-agent --acp", |f| &mut f.command, &fields.command),
             k,
         )],
         ProviderKind::OpenAi => vec![
             labelled(
-                "API address",
-                "Where the API lives, up to /v1.",
+                mark("API address"),
+                mark("Where the API lives, up to /v1."),
                 input("base-url", "https://api.openai.com/v1", |f| &mut f.base_url, &fields.base_url),
                 k,
             ),
             labelled(
-                "API key variable",
-                "The environment variable that holds your key. Rtveli reads it there and never stores it.",
+                mark("API key variable"),
+                mark("The environment variable that holds your key. Rtveli reads it there and never stores it."),
                 input("api-key-env", "OPENAI_API_KEY", |f| &mut f.api_key_env, &fields.api_key_env),
                 k,
             ),
@@ -264,67 +265,69 @@ fn provider_extras(app: &App, which: Which, k: &Kit) -> Vec<El> {
 /// The folder and the fallback, folded under one line that says what they are.
 fn more(app: &App, k: &Kit) -> El {
     let editor = &app.agent_editor;
-    let fallback = if editor.has_fallback {
-        format!("falls back to {}", crate::app::short_label(editor.fallback.kind))
+    let folder = super::tidy_path(Path::new(editor.folder.text.trim()));
+    let mut parts = vec![if editor.isolated {
+        trf("Works in {folder} on its own branch", &[("folder", &folder)])
     } else {
-        "no fallback".to_string()
-    };
-    let isolated = if editor.isolated { " on its own branch" } else { "" };
-    let servers = match editor.mcp.len() {
-        0 => String::new(),
-        1 => " · 1 MCP server".to_string(),
-        n => format!(" · {n} MCP servers"),
-    };
-    let summary =
-        format!("Works in {}{isolated} · {fallback}{servers}", super::tidy_path(Path::new(editor.folder.text.trim())));
+        trf("Works in {folder}", &[("folder", &folder)])
+    }];
+    parts.push(if editor.has_fallback {
+        trf("falls back to {provider}", &[("provider", &tr(crate::app::short_label(editor.fallback.kind)))])
+    } else {
+        tr("no fallback")
+    });
+    if !editor.mcp.is_empty() {
+        parts.push(trn(editor.mcp.len() as u64, "{n} MCP server", "{n} MCP servers", &[]));
+    }
+    let summary = parts.join(" · ");
     let toggle = row()
         .key("agent-more")
         .role("button")
-        .label("More options")
+        .label(tr("More options"))
         .focusable(true)
         .w_full()
         .gap(8.0)
         .py(4.0)
         .center_y()
         .child(icon(if editor.more { &CHEVRON_DOWN } else { &CARET_RIGHT }, 12.0).color(k.c.text_muted))
-        .child(text("More options").font(k.ty.small_medium).color(k.c.text_muted))
+        .child(text(tr("More options")).font(k.ty.small_medium).color(k.c.text_muted))
         .child(text(summary).font(k.ty.small).color(k.c.text_faint).truncate().shrink())
         .on_press(App::toggle_more);
     let mut out = col().w_full().gap(14.0).child(toggle);
     if editor.more {
         out = out
             .child(labelled(
-                "Folder",
-                "The agent reads and changes files here. Created if missing.",
+                mark("Folder"),
+                mark("The agent reads and changes files here. Created if missing."),
                 folder_picker(app, k),
                 k,
             ))
             .child(form::described(
                 Checkbox::new(editor.isolated)
-                    .label("Work on a branch of its own")
+                    .label(tr("Work on a branch of its own"))
                     .on_toggle(App::toggle_isolated)
                     .build(k)
                     .key("agent-isolated"),
-                "When the folder is in a git repository, the agent works on its own branch (rtveli/name), in a \
-                 copy of its own. Agents in one repository never touch each other's files or yours, and you merge \
-                 each one's work when it's ready.",
+                &tr("When the folder is in a git repository, the agent works on its own branch (rtveli/name), in a \
+                     copy of its own. Agents in one repository never touch each other's files or yours, and you \
+                     merge each one's work when it's ready."),
                 k,
             ))
             .children(editor.isolated.then(|| {
                 form::described(
                     Checkbox::new(editor.needs_review)
-                        .label("Merging needs an approved review")
+                        .label(tr("Merging needs an approved review"))
                         .on_toggle(App::toggle_needs_review)
                         .build(k)
                         .key("agent-needs-review"),
-                    "Its branch merges only once a person or another agent approves it as it is. Asking for \
-                     changes sends its tasks back with the note.",
+                    &tr("Its branch merges only once a person or another agent approves it as it is. Asking \
+                         for changes sends its tasks back with the note."),
                     k,
                 )
             }))
             .child(model_button(app, Which::Fallback, k))
             .child(
-                text("If the main provider's plan runs out, the agent carries on here, where it stopped.")
+                text(tr("If the main provider's plan runs out, the agent carries on here, where it stopped."))
                     .font(k.ty.small)
                     .color(k.c.text_faint)
                     .wrap()
@@ -341,7 +344,7 @@ fn mcp_servers(app: &App, k: &Kit) -> El {
     let editor = &app.agent_editor;
     let mut list = col().key("agent-mcp").w_full().gap(6.0);
     for (i, server) in editor.mcp.iter().enumerate() {
-        let kind = if server.is_address() { "address" } else { "command" };
+        let kind = if server.is_address() { tr("address") } else { tr("command") };
         list = list.child(
             row()
                 .key(format!("agent-mcp-{i}"))
@@ -357,7 +360,7 @@ fn mcp_servers(app: &App, k: &Kit) -> El {
                 .child(text(server.source.clone()).font(k.ty.mono).color(k.c.text_muted).truncate().grow(1.0).shrink())
                 .child(text(kind).font(k.ty.small).color(k.c.text_faint))
                 .child(
-                    Button::new("Remove")
+                    Button::new(tr("Remove"))
                         .variant(ButtonVariant::GhostMuted)
                         .on_press(move |s: &mut App| s.agent_editor.remove_mcp(i))
                         .build(k)
@@ -386,7 +389,7 @@ fn mcp_servers(app: &App, k: &Kit) -> El {
             .child(row().w(140.0).child(name))
             .child(row().grow(1.0).shrink().child(source))
             .child(
-                Button::new("Add")
+                Button::new(tr("Add"))
                     .variant(ButtonVariant::Neutral)
                     .on_press(|s: &mut App| s.agent_editor.add_mcp())
                     .build(k)
@@ -394,10 +397,12 @@ fn mcp_servers(app: &App, k: &Kit) -> El {
             ),
     );
     labelled(
-        "MCP servers",
-        "Tools of its own, next to Rtveli's: a command it starts, or an address it reaches (https://…). A \
-         command gets Rtveli's environment, so keep keys there (GITHUB_TOKEN), not here. Chat-only providers \
-         take none.",
+        mark("MCP servers"),
+        mark(
+            "Tools of its own, next to Rtveli's: a command it starts, or an address it reaches (https://…). A \
+             command gets Rtveli's environment, so keep keys there (GITHUB_TOKEN), not here. Chat-only providers \
+             take none.",
+        ),
         list,
         k,
     )
@@ -410,11 +415,11 @@ fn folder_picker(app: &App, k: &Kit) -> El {
         .on_change(|s: &mut App, _| s.agent_editor.folder_edited = true)
         .build(k)
         .key("agent-folder");
-    let choose = Button::new("Choose…")
+    let choose = Button::new(tr("Choose…"))
         .on_press_tx(|s: &mut App, tx| {
             let start = PathBuf::from(s.agent_editor.folder.text.trim());
             let options = FileDialogOptions {
-                title: "Choose the agent's folder".into(),
+                title: tr("Choose the agent's folder"),
                 directory: start.parent().map(Path::to_path_buf),
                 ..FileDialogOptions::default()
             };
@@ -434,7 +439,7 @@ fn folder_picker(app: &App, k: &Kit) -> El {
 /// Create (or Save), and for an agent that exists, Delete.
 fn actions(app: &App, editing: Option<&str>, k: &Kit) -> El {
     let editor = &app.agent_editor;
-    let save = Button::new(if editing.is_some() { "Save" } else { "Create agent" })
+    let save = Button::new(if editing.is_some() { tr("Save") } else { tr("Create agent") })
         .variant(ButtonVariant::Submit)
         .on_press(App::save_agent)
         .build(k)
@@ -445,16 +450,20 @@ fn actions(app: &App, editing: Option<&str>, k: &Kit) -> El {
             row()
                 .gap(10.0)
                 .center_y()
-                .child(text(format!("Delete {name} and its direct messages?")).font(k.ty.ui).color(k.c.danger.fg))
                 .child(
-                    Button::new("Delete")
+                    text(trf("Delete {name} and its direct messages?", &[("name", name)]))
+                        .font(k.ty.ui)
+                        .color(k.c.danger.fg),
+                )
+                .child(
+                    Button::new(tr("Delete"))
                         .variant(ButtonVariant::Danger)
                         .on_press(App::delete_agent)
                         .build(k)
                         .key("agent-confirm-delete"),
                 )
         } else {
-            Button::new("Delete agent")
+            Button::new(tr("Delete agent"))
                 .variant(ButtonVariant::GhostMuted)
                 .on_press(App::delete_agent)
                 .build(k)
@@ -471,7 +480,7 @@ fn suggestions(k: &Kit) -> El {
         let card = row()
             .key(format!("template-{i}"))
             .role("button")
-            .label(format!("Start from {}", template.name))
+            .label(trf("Start from {name}", &[("name", template.name)]))
             .focusable(true)
             .w(260.0)
             .padding(14.0)
@@ -486,7 +495,7 @@ fn suggestions(k: &Kit) -> El {
                     .grow(1.0)
                     .shrink()
                     .child(text(template.name).font(k.ty.ui_medium).color(k.c.text_base))
-                    .child(text(template.about).font(k.ty.small).color(k.c.text_muted).wrap().w_full()),
+                    .child(text(tr(template.about)).font(k.ty.small).color(k.c.text_muted).wrap().w_full()),
             )
             .on_press(move |s: &mut App| s.take_template(i));
         cards = cards.child(k.interactive(card));
@@ -496,8 +505,50 @@ fn suggestions(k: &Kit) -> El {
         .w_full()
         .max_w(820.0)
         .gap(12.0)
-        .child(text("Suggestions").font(k.ty.small_medium).color(k.c.text_muted))
+        .child(text(tr("Suggestions")).font(k.ty.small_medium).color(k.c.text_muted))
         .child(cards)
+}
+
+/// A colour's name, for those who can't see it.
+fn swatch_name(swatch: Swatch) -> String {
+    match swatch {
+        Swatch::Violet => tr("Violet"),
+        Swatch::Red => tr("Red"),
+        Swatch::Orange => tr("Orange"),
+        Swatch::Amber => tr("Amber"),
+        Swatch::Lime => tr("Lime"),
+        Swatch::Green => tr("Green"),
+        Swatch::Teal => tr("Teal"),
+        Swatch::Sky => tr("Sky"),
+        Swatch::Blue => tr("Blue"),
+        Swatch::Navy => tr("Navy"),
+        Swatch::Indigo => tr("Indigo"),
+        Swatch::Purple => tr("Purple"),
+        Swatch::Magenta => tr("Magenta"),
+        Swatch::Pink => tr("Pink"),
+        Swatch::Wine => tr("Wine"),
+        Swatch::Brown => tr("Brown"),
+        Swatch::Sand => tr("Sand"),
+        Swatch::Gray => tr("Gray"),
+    }
+}
+
+/// A shape's name, for those who can't see it.
+fn shape_name(shape: Shape) -> String {
+    match shape {
+        Shape::Round => tr("Round"),
+        Shape::Square => tr("Square"),
+        Shape::Triangle => tr("Triangle"),
+        Shape::Flower => tr("Flower"),
+        Shape::Hexagon => tr("Hexagon"),
+        Shape::Pebble => tr("Pebble"),
+        Shape::Gem => tr("Gem"),
+        Shape::Pill => tr("Pill"),
+        Shape::Diamond => tr("Diamond"),
+        Shape::Cloud => tr("Cloud"),
+        Shape::Shield => tr("Shield"),
+        Shape::Drop => tr("Drop"),
+    }
 }
 
 /// The picker over the page while it's open.
