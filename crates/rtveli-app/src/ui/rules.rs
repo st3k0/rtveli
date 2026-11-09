@@ -2,6 +2,7 @@
 //! those who manage the workspace.
 
 use rtveli_core::model::{AgentId, PermissionRule};
+use rtveli_i18n::tr;
 use rune::{El, col, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 
@@ -17,9 +18,9 @@ pub fn list(app: &App, agent: Option<AgentId>, k: &Kit) -> El {
     if rules.is_empty() {
         let note = match agent {
             Some(_) => {
-                "No rules yet. Press \u{201c}Always allow\u{201d} when it asks, and it won't ask about that again."
+                tr("No rules yet. Press \u{201c}Always allow\u{201d} when it asks, and it won't ask about that again.")
             }
-            None => "No rules yet. Press \u{201c}Always allow\u{201d} when an agent asks, or add one here.",
+            None => tr("No rules yet. Press \u{201c}Always allow\u{201d} when an agent asks, or add one here."),
         };
         return body.child(text(note).key("rules-empty").font(k.ty.small).color(k.c.text_muted).wrap().w_full());
     }
@@ -27,9 +28,9 @@ pub fn list(app: &App, agent: Option<AgentId>, k: &Kit) -> El {
         let id = rule.id;
         let (who, face) = match rule.agent.and_then(|a| app.core.agent(a)) {
             Some(agent) => (agent.name().to_string(), avatar::agent(app, agent.id, 22.0)),
-            None => ("Every agent".to_string(), row().size(22.0, 22.0).radius(11.0).fill(tone(k, 0.08))),
+            None => (tr("Every agent"), row().size(22.0, 22.0).radius(11.0).fill(tone(k, 0.08))),
         };
-        let (verdict, color) = if rule.allow { ("Allow", k.c.success.fg) } else { ("Refuse", k.c.danger.fg) };
+        let (verdict, color) = if rule.allow { (tr("Allow"), k.c.success.fg) } else { (tr("Refuse"), k.c.danger.fg) };
         let mut line = row()
             .key(format!("rule-{}", id.0))
             .w_full()
@@ -42,7 +43,7 @@ pub fn list(app: &App, agent: Option<AgentId>, k: &Kit) -> El {
             .child(text(rule.pattern.clone()).font(k.ty.mono).color(k.c.text_muted).truncate().grow(1.0).shrink());
         if manage {
             line = line.child(
-                Button::new("Remove")
+                Button::new(tr("Remove"))
                     .variant(ButtonVariant::GhostMuted)
                     .on_press(move |s: &mut App| s.remove_rule(id))
                     .build(k)

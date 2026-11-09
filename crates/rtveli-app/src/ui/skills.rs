@@ -1,5 +1,6 @@
 //! Skills in Settings: each `/name` with what it's for, and a form to write one.
 
+use rtveli_i18n::tr;
 use rune::{El, col, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, Kit, TextArea, TextInput};
 
@@ -9,7 +10,7 @@ use crate::app::App;
 pub fn view(app: &App, k: &Kit) -> El {
     let manage = app.core.place().can_manage();
     let mut body = col().key("skills").w_full().gap(0.0).child(
-        text("Start a message with /name and the agents it goes to follow the skill's instructions, with the rest of the message as what it's for.")
+        text(tr("Start a message with /name and the agents it goes to follow the skill's instructions, with the rest of the message as what it's for."))
             .font(k.ty.small)
             .color(k.c.text_muted)
             .wrap()
@@ -36,14 +37,14 @@ pub fn view(app: &App, k: &Kit) -> El {
         if manage {
             line = line
                 .child(
-                    Button::new("Edit")
+                    Button::new(tr("Edit"))
                         .variant(ButtonVariant::GhostMuted)
                         .on_press(move |s: &mut App| s.edit_skill(id))
                         .build(k)
                         .key(format!("skill-edit-{}", id.0)),
                 )
                 .child(
-                    Button::new("Delete")
+                    Button::new(tr("Delete"))
                         .variant(ButtonVariant::GhostMuted)
                         .on_press(move |s: &mut App| s.delete_skill(id))
                         .build(k)
@@ -57,8 +58,9 @@ pub fn view(app: &App, k: &Kit) -> El {
     }
     let editor = &app.skill_form;
     if !editor.open {
-        return body
-            .child(row().pt(8.0).child(Button::new("New skill").on_press(App::new_skill).build(k).key("skill-new")));
+        return body.child(
+            row().pt(8.0).child(Button::new(tr("New skill")).on_press(App::new_skill).build(k).key("skill-new")),
+        );
     }
     let name = TextInput::new(&editor.name)
         .placeholder("fix-tests")
@@ -67,13 +69,13 @@ pub fn view(app: &App, k: &Kit) -> El {
         .build(k)
         .key("skill-name");
     let description = TextInput::new(&editor.description)
-        .placeholder("Make the failing tests pass")
+        .placeholder(tr("Make the failing tests pass"))
         .width(None)
         .on_edit(|s: &mut App| &mut s.skill_form.description)
         .build(k)
         .key("skill-description");
     let instructions = TextArea::new(&editor.text)
-        .placeholder("Run the tests, find out why the failing ones fail, and fix the code…")
+        .placeholder(tr("Run the tests, find out why the failing ones fail, and fix the code…"))
         .rows(5)
         .width(None)
         .on_edit(|s: &mut App| &mut s.skill_form.text)
@@ -101,14 +103,14 @@ pub fn view(app: &App, k: &Kit) -> El {
             .gap(8.0)
             .child(spacer())
             .child(
-                Button::new("Cancel")
+                Button::new(tr("Cancel"))
                     .variant(ButtonVariant::GhostMuted)
                     .on_press(App::cancel_skill)
                     .build(k)
                     .key("skill-cancel"),
             )
             .child(
-                Button::new("Save skill")
+                Button::new(tr("Save skill"))
                     .variant(ButtonVariant::Submit)
                     .on_press(App::save_skill)
                     .build(k)

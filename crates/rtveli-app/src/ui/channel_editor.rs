@@ -1,5 +1,6 @@
 //! The channel form: name, topic and which agents are in it.
 
+use rtveli_i18n::{mark, tr, trf};
 use rune::{El, col, row, text};
 use rune_kit::{Checkbox, Kit, TextInput};
 
@@ -9,18 +10,18 @@ use crate::app::App;
 pub fn view(app: &App, k: &Kit) -> El {
     let editor = &app.channel_editor;
     let editing = editor.channel.and_then(|id| app.core.channel(id));
-    let title = editing.map_or_else(|| "New channel".to_string(), |c| format!("Edit #{}", c.name()));
+    let title = editing.map_or_else(|| mark("New channel").to_string(), |c| trf("Edit #{name}", &[("name", c.name())]));
 
     let name = TextInput::new(&editor.name)
         .placeholder("launch")
-        .label("Name")
+        .label(tr("Name"))
         .width(None)
         .on_edit(|s: &mut App| &mut s.channel_editor.name)
         .build(k)
         .key("channel-name");
     let topic = TextInput::new(&editor.topic)
-        .placeholder("Ship v2 by Friday")
-        .label("Topic")
+        .placeholder(tr("Ship v2 by Friday"))
+        .label(tr("Topic"))
         .width(None)
         .on_edit(|s: &mut App| &mut s.channel_editor.topic)
         .build(k)
@@ -38,13 +39,18 @@ pub fn view(app: &App, k: &Kit) -> El {
         members = members.child(if role.is_empty() { check } else { form::described(check, role, k) });
     }
     if app.core.agents().is_empty() {
-        members = members.child(text("Create an agent first.").font(k.ty.small).color(k.c.text_faint));
+        members = members.child(text(tr("Create an agent first.")).font(k.ty.small).color(k.c.text_faint));
     }
 
     let mut fields = vec![
-        form::field("Name", "Letters, digits, - or _, like launch-week.", name, k),
-        form::field("Topic", "What the channel is for. Its agents are told.", topic, k),
-        form::group("Agents", "Mention them with @ to ask them. They can hand work to each other here.", members, k),
+        form::field(mark("Name"), mark("Letters, digits, - or _, like launch-week."), name, k),
+        form::field(mark("Topic"), mark("What the channel is for. Its agents are told."), topic, k),
+        form::group(
+            mark("Agents"),
+            mark("Mention them with @ to ask them. They can hand work to each other here."),
+            members,
+            k,
+        ),
     ];
     if editor.members.len() > 1 {
         fields.push(lead_picker(app, k));
@@ -53,13 +59,13 @@ pub fn view(app: &App, k: &Kit) -> El {
         fields.push(form::error("channel-error", error, k));
     }
     let delete = editing.map(|channel| Delete {
-        question: format!("Delete #{} and its history?", channel.name()),
-        label: "Delete channel",
+        question: trf("Delete #{name} and its history?", &[("name", channel.name())]),
+        label: mark("Delete channel"),
         confirming: editor.confirm_delete,
         press: App::delete_channel,
     });
-    let save = if editing.is_some() { "Save" } else { "Create channel" };
-    fields.push(form::actions("channel", save, App::save_channel, app.selected.is_some(), delete, k));
+    let save = if editing.is_some() { tr("Save") } else { tr("Create channel") };
+    fields.push(form::actions("channel", &save, App::save_channel, app.selected.is_some(), delete, k));
     form::page("channel-editor", &title, fields, k)
 }
 
@@ -68,7 +74,7 @@ fn lead_picker(app: &App, k: &Kit) -> El {
     let editor = &app.channel_editor;
     let mut chips = row().key("channel-lead").gap(6.0).flex_wrap().child(form::chip(
         "lead-none".into(),
-        "Nobody".into(),
+        tr("Nobody"),
         editor.lead.is_none(),
         None,
         Box::new(|s| s.choose_lead(None)),
@@ -86,9 +92,11 @@ fn lead_picker(app: &App, k: &Kit) -> El {
         ));
     }
     form::group(
-        "Lead",
-        "Messages that mention nobody go to the lead, who does small things and splits bigger ones into tasks \
-         for the others. With nobody leading, they go to nobody.",
+        mark("Lead"),
+        mark(
+            "Messages that mention nobody go to the lead, who does small things and splits bigger ones into \
+             tasks for the others. With nobody leading, they go to nobody.",
+        ),
         chips,
         k,
     )
