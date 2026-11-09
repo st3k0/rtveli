@@ -164,7 +164,7 @@ pub fn person(id: PersonId, name: &str, size: f32, k: &Kit) -> El {
 
 /// The person at this computer, who has no id.
 pub fn you(size: f32, k: &Kit) -> El {
-    round(k.c.text_muted, "You", size, k)
+    round(k.c.text_muted, &rtveli_i18n::tr("You"), size, k)
 }
 
 fn round(color: Color, name: &str, size: f32, k: &Kit) -> El {

@@ -8,6 +8,7 @@ use rtveli_core::model::{
     AgentId, Attachment, Author, Channel, Message, MessageBody, MessageId, PersonId, RunId, Timestamp, ToolCall,
     ToolStatus,
 };
+use rtveli_i18n::{tr, trf, trn};
 use rune::{El, ScrollSpec, col, el, row, spacer, text, text_input};
 use rune_kit::glyphs::SPARKLE;
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit, Markdown};
@@ -222,8 +223,8 @@ fn actions(app: &App, said: &Said, k: &Kit) -> El {
     let anchor = said.anchor;
     let copy_key = format!("copy-{}", anchor.0);
     let copied = app.copied.as_deref() == Some(copy_key.as_str());
-    let button = |glyph: &'static rune::Icon, label: &str| {
-        IconButton::new(glyph).variant(IconButtonVariant::GhostMuted).label(label.to_string()).help(label.to_string())
+    let button = |glyph: &'static rune::Icon, label: String| {
+        IconButton::new(glyph).variant(IconButtonVariant::GhostMuted).label(label.clone()).help(label)
     };
     let text = said.text.clone();
     let mut bar = row()
@@ -237,14 +238,14 @@ fn actions(app: &App, said: &Said, k: &Kit) -> El {
     if !text.is_empty() {
         let key = copy_key.clone();
         bar = bar.child(
-            button(if copied { &icons::CHECK } else { &icons::COPY }, if copied { "Copied" } else { "Copy" })
+            button(if copied { &icons::CHECK } else { &icons::COPY }, if copied { tr("Copied") } else { tr("Copy") })
                 .on_press_tx(move |s: &mut App, tx| s.copy(key.clone(), &text, tx))
                 .build(k)
                 .key(copy_key),
         );
         let quoted = said.text.clone();
         bar = bar.child(
-            button(&icons::QUOTE, "Quote")
+            button(&icons::QUOTE, tr("Quote"))
                 .on_press(move |s: &mut App| s.quote(&quoted))
                 .build(k)
                 .key(format!("quote-{}", anchor.0)),
@@ -252,7 +253,7 @@ fn actions(app: &App, said: &Said, k: &Kit) -> El {
     }
     if let Some(message) = said.reply {
         bar = bar.child(
-            button(&icons::REPLY, "Reply")
+            button(&icons::REPLY, tr("Reply"))
                 .on_press(move |s: &mut App| s.reply_to(message))
                 .build(k)
                 .key(format!("reply-{}", anchor.0)),
@@ -260,7 +261,7 @@ fn actions(app: &App, said: &Said, k: &Kit) -> El {
     }
     if let Some(again) = said.retry.clone() {
         bar = bar.child(
-            button(&icons::ROTATE_CCW, "Ask again")
+            button(&icons::ROTATE_CCW, tr("Ask again"))
                 .on_press(move |s: &mut App| s.retry(again.clone()))
                 .build(k)
                 .key(format!("retry-{}", anchor.0)),
@@ -268,7 +269,7 @@ fn actions(app: &App, said: &Said, k: &Kit) -> El {
     }
     if let Some(mine) = said.edit.clone() {
         bar = bar.child(
-            button(&icons::PENCIL, "Edit")
+            button(&icons::PENCIL, tr("Edit"))
                 .on_press(move |s: &mut App| s.begin_edit(anchor, &mine))
                 .build(k)
                 .key(format!("edit-{}", anchor.0)),
@@ -287,7 +288,7 @@ pub fn reply_quote(reply_id: MessageId, reply: &rtveli_core::model::Reply, k: &K
     row()
         .key(format!("quote-of-{}", reply_id.0))
         .role("button")
-        .label(format!("Go to {}'s message", reply.author))
+        .label(trf("Go to {name}'s message", &[("name", &reply.author)]))
         .focusable(true)
         .max_w(QUOTE_WIDTH)
         .gap(6.0)
@@ -360,8 +361,8 @@ fn attachments(app: &App, message: &Message, k: &Kit) -> Option<El> {
                 .border(1.0, k.c.border_weak)
                 .pixels_fit(&pixels, rune::SurfaceFit::Fill)
                 .label(format!("{} ({})", file.name, file.size_label()))
-                .help(format!("Open {}", file.name)),
-            None => attachment_chip(file, k).help(format!("Open {}", file.name)),
+                .help(trf("Open {name}", &[("name", &file.name)])),
+            None => attachment_chip(file, k).help(trf("Open {name}", &[("name", &file.name)])),
         };
         let button = shown
             .key(format!("attachment-{}-{i}", message.id.0))
@@ -401,9 +402,8 @@ fn mine(app: &App, message: &Message, k: &Kit) -> El {
         out = out.child(row().max_w(BUBBLE_WIDTH).justify_end().child(files));
     }
     let clock = match edited_at(message) {
-        Some(at) => {
-            text(format!("edited · {}", time::clock(message.at))).help(format!("Changed {}", app.core.local_time(at)))
-        }
+        Some(at) => text(trf("edited · {time}", &[("time", &time::clock(message.at))]))
+            .help(trf("Changed {time}", &[("time", &app.core.local_time(at))])),
         None => text(time::clock(message.at)).help(app.core.local_time(message.at)),
     };
     out.child(clock.key(format!("time-{}", message.id.0)).font(k.ty.text_xsmall).color(k.c.text_faint).pr(6.0))
@@ -445,14 +445,14 @@ fn edit_field(field: &rune::TextEdit, k: &Kit) -> El {
                 .gap(6.0)
                 .justify_end()
                 .child(
-                    Button::new("Cancel")
+                    Button::new(tr("Cancel"))
                         .variant(ButtonVariant::GhostMuted)
                         .on_press(App::cancel_edit)
                         .build(k)
                         .key("edit-cancel"),
                 )
                 .child(
-                    Button::new("Save")
+                    Button::new(tr("Save"))
                         .variant(ButtonVariant::Submit)
                         .on_press(App::save_edit)
                         .build(k)
@@ -460,7 +460,7 @@ fn edit_field(field: &rune::TextEdit, k: &Kit) -> El {
                 ),
         )
         .child(
-            text("Agents that already had it hear of the change at their next turn.")
+            text(tr("Agents that already had it hear of the change at their next turn."))
                 .font(k.ty.text_xsmall)
                 .color(k.c.text_faint)
                 .wrap()
@@ -474,7 +474,7 @@ fn turn(app: &App, channel: &Channel, author: &Author, at: Timestamp, items: &[I
         Author::Agent(agent) => (avatar::agent(app, agent.id, 32.0), agent.name.clone()),
         Author::Person(person) => (avatar::person(person.id, &person.name, 32.0, k), person.name.clone()),
         // On a server, the server's own computer: nobody you know.
-        Author::User => (avatar::you(32.0, k), "Someone at the server".to_string()),
+        Author::User => (avatar::you(32.0, k), tr("Someone at the server")),
         Author::System => (avatar::you(32.0, k), "Rtveli".to_string()),
     };
     let mut head = row()
@@ -501,7 +501,7 @@ fn turn(app: &App, channel: &Channel, author: &Author, at: Timestamp, items: &[I
                 .key(format!("spent-{}", first.0))
                 .font(k.ty.text_xsmall)
                 .color(k.c.text_faint)
-                .help("What this turn spent"),
+                .help(tr("What this turn spent")),
         );
     }
     let mut body = col().gap(8.0).grow(1.0).shrink().min_w(0.0).child(head);
@@ -536,11 +536,11 @@ fn entry_body(app: &App, channel: &Channel, message: &Message, k: &Kit) -> El {
             }
             if let Some(at) = edited_at(message) {
                 out = out.child(
-                    text("edited")
+                    text(tr("edited"))
                         .key(format!("edited-{}", message.id.0))
                         .font(k.ty.text_xsmall)
                         .color(k.c.text_faint)
-                        .help(format!("Changed {}", app.core.local_time(at))),
+                        .help(trf("Changed {time}", &[("time", &app.core.local_time(at))])),
                 );
             }
             match attachments(app, message, k) {
@@ -606,7 +606,11 @@ fn question_card(
                 } else {
                     k.c.text_muted
                 }))
-                .child(text(if waiting { "Asks you" } else { "Asked" }).font(k.ty.small_medium).color(k.c.text_muted)),
+                .child(
+                    text(if waiting { tr("Asks you") } else { tr("Asked") })
+                        .font(k.ty.small_medium)
+                        .color(k.c.text_muted),
+                ),
         )
         .child(Markdown::new(question.to_string()).selectable(true).build(k));
     let Some(answer) = answer else {
@@ -626,7 +630,7 @@ fn question_card(
         }
         let draft = app.answers.get(&id).cloned().unwrap_or_default();
         let field = rune_kit::TextInput::new(&draft)
-            .placeholder(if options.is_empty() { "Your answer" } else { "Or write your own" })
+            .placeholder(if options.is_empty() { tr("Your answer") } else { tr("Or write your own") })
             .width(None)
             .on_edit(move |s: &mut App| s.answers.entry(id).or_default())
             .on_submit(move |s: &mut App, _| s.answer_question(channel, id, None))
@@ -634,7 +638,7 @@ fn question_card(
             .key(format!("question-{}-text", id.0));
         return card.child(
             row().w_full().gap(8.0).center_y().child(row().grow(1.0).shrink().child(field)).child(
-                Button::new("Answer")
+                Button::new(tr("Answer"))
                     .variant(ButtonVariant::Submit)
                     .on_press(move |s: &mut App| s.answer_question(channel, id, None))
                     .build(k)
@@ -646,7 +650,7 @@ fn question_card(
         row()
             .key(format!("question-{}-answered", id.0))
             .gap(6.0)
-            .child(text(format!("{} answered:", answer.by)).font(k.ty.small_medium).color(k.c.success.fg))
+            .child(text(trf("{name} answered:", &[("name", &answer.by)])).font(k.ty.small_medium).color(k.c.success.fg))
             .child(text(answer.text.clone()).font(k.ty.small).color(k.c.text_base).wrap().grow(1.0).shrink()),
     )
 }
@@ -655,7 +659,6 @@ fn question_card(
 /// what came after goes.
 fn checkpoint(app: &App, message: &Message, commit: &str, (files, plus, minus): (u32, u32, u32), k: &Kit) -> El {
     let short: String = commit.chars().take(7).collect();
-    let noun = if files == 1 { "file" } else { "files" };
     let mut line = row()
         .w_full()
         .min_h(28.0)
@@ -665,8 +668,8 @@ fn checkpoint(app: &App, message: &Message, commit: &str, (files, plus, minus): 
         .radius(k.radius.md)
         .fill(k.c.surface_weak)
         .child(rune::icon(&rune_kit::glyphs::CHECK_SMALL, 14.0).color(k.c.success.fg))
-        .child(text(format!("Checkpoint {short}")).font(k.ty.small_medium).color(k.c.text_muted))
-        .child(text(format!("{files} {noun}")).font(k.ty.small).color(k.c.text_faint))
+        .child(text(trf("Checkpoint {commit}", &[("commit", &short)])).font(k.ty.small_medium).color(k.c.text_muted))
+        .child(text(trn(u64::from(files), "{n} file", "{n} files", &[])).font(k.ty.small).color(k.c.text_faint))
         .child(text(format!("+{plus}")).font(k.ty.small).color(k.c.success.fg))
         .child(text(format!("\u{2212}{minus}")).font(k.ty.small).color(k.c.danger.fg))
         .child(spacer());
@@ -678,16 +681,16 @@ fn checkpoint(app: &App, message: &Message, commit: &str, (files, plus, minus): 
     let commit = commit.to_string();
     if app.confirm_restore == Some(id) {
         line = line
-            .child(text("Later changes on this branch go.").font(k.ty.small).color(k.c.warning.fg))
+            .child(text(tr("Later changes on this branch go.")).font(k.ty.small).color(k.c.warning.fg))
             .child(
-                Button::new("Cancel")
+                Button::new(tr("Cancel"))
                     .variant(ButtonVariant::GhostMuted)
                     .on_press(|s: &mut App| s.confirm_restore = None)
                     .build(k)
                     .key(format!("restore-cancel-{}", id.0)),
             )
             .child(
-                Button::new("Restore")
+                Button::new(tr("Restore"))
                     .variant(ButtonVariant::Danger)
                     .on_press(move |s: &mut App| s.restore_checkpoint(id, agent, commit.clone()))
                     .build(k)
@@ -695,7 +698,7 @@ fn checkpoint(app: &App, message: &Message, commit: &str, (files, plus, minus): 
             );
     } else {
         line = line.child(
-            Button::new("Restore to here")
+            Button::new(tr("Restore to here"))
                 .variant(ButtonVariant::GhostMuted)
                 .on_press(move |s: &mut App| s.restore_checkpoint(id, agent, commit.clone()))
                 .build(k)
@@ -755,16 +758,17 @@ fn summary(first: MessageId, calls: &[(&Message, &ToolCall)], open: bool, k: &Ki
     let running = calls.iter().any(|(_, c)| matches!(c.status, ToolStatus::Pending | ToolStatus::InProgress));
     let last = calls.last().map(|(_, c)| tool_title(c)).unwrap_or_default();
     let (state, color) = if running {
-        ("running".to_string(), k.c.info.fg)
+        (tr("running"), k.c.info.fg)
     } else if failed > 0 {
-        (format!("{failed} failed"), k.c.danger.fg)
+        (trn(failed as u64, "{n} failed", "{n} failed", &[]), k.c.danger.fg)
     } else {
-        ("done".to_string(), k.c.text_faint)
+        (tr("done"), k.c.text_faint)
     };
+    let count = trn(calls.len() as u64, "{n} step", "{n} steps", &[]);
     let line = row()
         .key(format!("steps-toggle-{}", first.0))
         .role("button")
-        .label(format!("{} steps", calls.len()))
+        .label(count.clone())
         .focusable(true)
         .w_full()
         .h(30.0)
@@ -773,7 +777,7 @@ fn summary(first: MessageId, calls: &[(&Message, &ToolCall)], open: bool, k: &Ki
         .center_y()
         .radius(k.radius.md)
         .child(rune::icon(if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, 13.0).color(k.c.text_muted))
-        .child(text(format!("{} steps", calls.len())).font(k.ty.small_medium).color(k.c.text_muted))
+        .child(text(count).font(k.ty.small_medium).color(k.c.text_muted))
         .child(text(last).font(k.ty.mono).color(k.c.text_faint).truncate().shrink())
         .child(spacer())
         .child(text(state).font(k.ty.small).color(color))
@@ -804,11 +808,11 @@ fn step(app: &App, message: &Message, call: &ToolCall, indented: bool, k: &Kit) 
         .child(dot(color, 7.0))
         .child(text(tool_title(call)).font(k.ty.mono).color(k.c.text_base).truncate().shrink())
         .child(spacer())
-        .child(text(call.status.label()).font(k.ty.small).color(k.c.text_muted));
+        .child(text(status_word(call.status)).font(k.ty.small).color(k.c.text_muted));
     if opens {
         line = k.interactive(
             line.role("button")
-                .label(format!("{} details", tool_title(call)))
+                .label(trf("{name} details", &[("name", &tool_title(call))]))
                 .focusable(true)
                 .expanded(open)
                 .child(
@@ -882,8 +886,8 @@ fn agent_text(app: &App, channel: &Channel, id: MessageId, said: &str, k: &Kit) 
             let copy_key = key.clone();
             let copy = IconButton::new(if done { &icons::CHECK } else { &icons::COPY })
                 .variant(IconButtonVariant::GhostMuted)
-                .label(if done { "Copied" } else { "Copy code" })
-                .help(if done { "Copied" } else { "Copy code" })
+                .label(if done { tr("Copied") } else { tr("Copy code") })
+                .help(if done { tr("Copied") } else { tr("Copy code") })
                 .on_press_tx(move |s: &mut App, tx| s.copy(copy_key.clone(), &source, tx));
             el().w_full().child(frame).child(copy.build(kit).key(format!("{key}-copy")).pin(
                 None,
@@ -962,13 +966,17 @@ fn thought_view(app: &App, channel: &Channel, id: MessageId, thought: &str, k: &
     let head = row()
         .key(format!("thought-{}", id.0))
         .role("button")
-        .label("Thinking")
+        .label(tr("Thinking"))
         .focusable(true)
         .expanded(open)
         .gap(4.0)
         .py(2.0)
         .center_y()
-        .child(text(if arriving { "Thinking" } else { "Thought" }).font(k.ty.text_xsmall_medium).color(k.c.text_faint))
+        .child(
+            text(if arriving { tr("Thinking") } else { tr("Thought") })
+                .font(k.ty.text_xsmall_medium)
+                .color(k.c.text_faint),
+        )
         .child(rune::icon(if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, 12.0).color(k.c.text_faint))
         .on_press(move |s: &mut App| s.toggle_thought(id));
     let mut out = col().w_full().gap(2.0).pl(10.0).child(head);
@@ -986,7 +994,7 @@ fn event(app: &App, message: &Message, k: &Kit) -> El {
     let by = match &message.author {
         Author::Agent(agent) => agent.name.clone(),
         Author::Person(person) => person.name.clone(),
-        Author::User => "You".into(),
+        Author::User => tr("You"),
         Author::System => "Rtveli".into(),
     };
     match &message.body {
@@ -1000,16 +1008,14 @@ fn event(app: &App, message: &Message, k: &Kit) -> El {
                     .center_y()
                     .children(message.author.agent().map(|a| avatar::agent(app, a, 16.0)))
                     .child(
-                        text(format!("{by} handed a task to {}", to.name))
+                        text(trf("{name} handed a task to {to}", &[("name", &by), ("to", &to.name)]))
                             .font(k.ty.small_medium)
                             .color(k.c.text_muted),
                     )
                     .child(avatar::agent(app, to.id, 16.0))
-                    .children(
-                        branch
-                            .as_ref()
-                            .map(|branch| text(format!("with {branch}")).font(k.ty.mono).color(k.c.text_faint)),
-                    )
+                    .children(branch.as_ref().map(|branch| {
+                        text(trf("with {branch}", &[("branch", branch)])).font(k.ty.mono).color(k.c.text_faint)
+                    }))
                     .child(text(time::clock(message.at)).font(k.ty.text_xsmall).color(k.c.text_faint)),
             ))
             .child(quote(Markdown::new(task.clone()).selectable(true).build(k), k)),
@@ -1022,7 +1028,11 @@ fn event(app: &App, message: &Message, k: &Kit) -> El {
                     .gap(6.0)
                     .center_y()
                     .child(rune::icon(&SPARKLE, 12.0).color(k.c.text_muted))
-                    .child(text(format!("{workflow} asked {}", to.name)).font(k.ty.small_medium).color(k.c.text_muted))
+                    .child(
+                        text(trf("{workflow} asked {name}", &[("workflow", workflow), ("name", &to.name)]))
+                            .font(k.ty.small_medium)
+                            .color(k.c.text_muted),
+                    )
                     .child(avatar::agent(app, to.id, 16.0)),
             ))
             .child(quote(Markdown::new(step.clone()).selectable(true).build(k), k)),
@@ -1074,33 +1084,47 @@ fn approval(app: &App, key: &str, workflow: &str, run: RunId, question: &str, ap
                 .gap(6.0)
                 .center_y()
                 .child(rune::icon(&SPARKLE, 12.0).color(if waiting { k.c.warning.fg } else { k.c.text_muted }))
-                .child(text(format!("{workflow} asks you")).font(k.ty.small_medium).color(k.c.text_muted)),
+                .child(
+                    text(trf("{workflow} asks you", &[("workflow", workflow)]))
+                        .font(k.ty.small_medium)
+                        .color(k.c.text_muted),
+                ),
         )
         .child(Markdown::new(question.to_string()).selectable(true).build(k));
     card = match approved {
-        Some(true) => card.child(text("Approved").font(k.ty.small_medium).color(k.c.success.fg)),
-        Some(false) => card.child(text("Rejected").font(k.ty.small_medium).color(k.c.danger.fg)),
+        Some(true) => card.child(text(tr("Approved")).font(k.ty.small_medium).color(k.c.success.fg)),
+        Some(false) => card.child(text(tr("Rejected")).font(k.ty.small_medium).color(k.c.danger.fg)),
         None if waiting => card.child(
             row()
                 .gap(8.0)
                 .child(
-                    Button::new("Approve")
+                    Button::new(tr("Approve"))
                         .variant(ButtonVariant::Submit)
                         .on_press(move |s: &mut App| s.answer_approval(run, true))
                         .build(k)
                         .key(format!("approve-{}", run.0)),
                 )
                 .child(
-                    Button::new("Reject")
+                    Button::new(tr("Reject"))
                         .variant(ButtonVariant::Neutral)
                         .on_press(move |s: &mut App| s.answer_approval(run, false))
                         .build(k)
                         .key(format!("reject-{}", run.0)),
                 ),
         ),
-        None => card.child(text("No longer waiting").font(k.ty.small).color(k.c.text_muted)),
+        None => card.child(text(tr("No longer waiting")).font(k.ty.small).color(k.c.text_muted)),
     };
     row().w_full().justify_center().child(card)
+}
+
+/// A step's state, in a word.
+fn status_word(status: ToolStatus) -> String {
+    match status {
+        ToolStatus::Pending => tr("pending"),
+        ToolStatus::InProgress => tr("running"),
+        ToolStatus::Completed => tr("done"),
+        ToolStatus::Failed => tr("failed"),
+    }
 }
 
 /// The call's title; MCP tools (`mcp__rtveli__handoff`) read as `handoff · rtveli`.

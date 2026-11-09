@@ -65,6 +65,8 @@ fn init() -> App {
 fn open() -> App {
     let data = if demo_mode() { paths::data_dir().join("demo") } else { paths::data_dir() };
     let places = Places::new(data, demo_mode());
+    // In the chosen language from the start: what goes wrong while opening says so in it.
+    rtveli_i18n::use_language(rtveli_i18n::pick(places.prefs().language.as_deref(), &rtveli_i18n::system_languages()));
     let mut problem = None;
     let link = match connect_arg().map(|text| Link::parse(&text)) {
         Some(Ok(link)) => {
@@ -84,7 +86,10 @@ fn open() -> App {
         match places.open_server(link, Arc::new(|| {})) {
             Ok(remote) => return App::with(remote, Some(places)),
             Err(e) => {
-                problem = Some(format!("{e} Showing this computer's workspace; connect again from the sidebar."));
+                problem = Some(rtveli_i18n::trf(
+                    "{error} Showing this computer's workspace; connect again from the sidebar.",
+                    &[("error", &e)],
+                ));
                 tracing::warn!(%server, "could not connect");
             }
         }

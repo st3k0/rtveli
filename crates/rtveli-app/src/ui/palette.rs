@@ -24,7 +24,7 @@ pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
     if items.is_empty() {
         let note = match &palette.hits {
             Err(e) => e.clone(),
-            Ok(_) => "Nothing matches.".into(),
+            Ok(_) => tr("Nothing matches."),
         };
         list = list.child(text(note).key("palette-empty").font(k.ty.small).color(k.c.text_muted).padding(10.0));
     } else if let Err(e) = &palette.hits {

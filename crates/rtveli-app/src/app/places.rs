@@ -9,6 +9,8 @@ use std::path::PathBuf;
 use rtveli_core::{Core, Wake, Workspace, demo, paths};
 use rtveli_remote::{Link, Remote};
 
+use rtveli_i18n::trf;
+
 use super::prefs::Prefs;
 
 /// The file that holds the server's link, token included: readable by its owner only.
@@ -95,7 +97,10 @@ impl Places {
         let path = self.data.join(paths::DATABASE_FILE);
         let mut core = Core::open(&path, wake).map_err(|e| {
             tracing::error!(path = %path.display(), "could not open the database: {e}");
-            format!("Could not open your data at {}: {e}. Nothing you do now will be saved.", path.display())
+            trf(
+                "Could not open your data at {path}: {error}. Nothing you do now will be saved.",
+                &[("path", &path.display().to_string()), ("error", &e.to_string())],
+            )
         })?;
         let mut problem = enable_team_tools(&mut core).err();
         if self.demo {
@@ -103,7 +108,7 @@ impl Places {
                 .map_err(|e| e.to_string())
                 .and_then(|exe| demo::seed(&mut core, &exe, &self.data.join("agents")).map_err(|e| e.to_string()));
             if let Err(e) = seeded {
-                problem = Some(format!("Could not set up the demo: {e}"));
+                problem = Some(trf("Could not set up the demo: {error}", &[("error", &e)]));
             }
         }
         Ok((core, problem))
@@ -117,9 +122,10 @@ impl Places {
 
 /// Agents get the team tools by starting this same program with `--mcp`.
 fn enable_team_tools(core: &mut Core) -> Result<(), String> {
-    let program = std::env::current_exe().map_err(|e| format!("Team tools are off: {e}"))?;
+    let program =
+        std::env::current_exe().map_err(|e| trf("Team tools are off: {error}", &[("error", &e.to_string())]))?;
     core.enable_team_tools(program, vec![MCP_FLAG.into()])
-        .map_err(|e| format!("Team tools are off, so agents can't hand off work: {e}"))
+        .map_err(|e| trf("Team tools are off, so agents can't hand off work: {error}", &[("error", &e.to_string())]))
 }
 
 #[cfg(test)]

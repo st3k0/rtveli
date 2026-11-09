@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 use rtveli_core::Command;
 use rtveli_core::model::{AgentId, ChannelId, ChannelKind, MessageId, RunId, RunStatus};
+use rtveli_i18n::{tr, trf, trn};
 
 use super::{App, Followup, Pane};
 
@@ -106,15 +107,12 @@ impl App {
         let mut approvals = HashSet::new();
         for channel in self.core.channels() {
             let id = channel.id;
-            let place = match channel.kind {
-                ChannelKind::Direct => String::new(),
-                ChannelKind::Group => format!(" in #{}", channel.name()),
-            };
+            let group = (channel.kind == ChannelKind::Group).then(|| channel.name().to_string());
             for (agent, request) in self.core.permissions(id) {
                 let key = (id, agent, request.title.clone());
                 if !self.watch.asked.contains(&key) {
                     alerts.push(Alert {
-                        title: format!("{} asks to", self.agent_name(agent)),
+                        title: trf("{name} asks to", &[("name", &self.agent_name(agent))]),
                         body: request.title.clone(),
                     });
                 }
@@ -138,8 +136,14 @@ impl App {
                         rtveli_core::model::Author::Person(p) => p.name.clone(),
                         _ => "Rtveli".into(),
                     };
-                    let more = if unread > 1 { format!(" · {unread} new") } else { String::new() };
-                    alerts.push(Alert { title: format!("{who}{place}{more}"), body: preview.text });
+                    let mut title = match &group {
+                        Some(channel) => trf("{name} in #{channel}", &[("name", &who), ("channel", channel)]),
+                        None => who,
+                    };
+                    if unread > 1 {
+                        title = format!("{title} \u{b7} {}", trn(unread as u64, "{n} new", "{n} new", &[]));
+                    }
+                    alerts.push(Alert { title, body: preview.text });
                 }
             }
         }
@@ -149,12 +153,11 @@ impl App {
                 continue;
             };
             if !self.watch.approvals.contains(&run.id) {
-                let place =
-                    self.core.channel(workflow.spec.channel).map_or_else(String::new, |c| format!(" in #{}", c.name()));
-                alerts.push(Alert {
-                    title: format!("{} needs your approval", workflow.name()),
-                    body: format!("Approve or reject it{place}."),
-                });
+                let body = match self.core.channel(workflow.spec.channel) {
+                    Some(c) => trf("Approve or reject it in #{channel}.", &[("channel", c.name())]),
+                    None => tr("Approve or reject it."),
+                };
+                alerts.push(Alert { title: trf("{name} needs your approval", &[("name", workflow.name())]), body });
             }
             approvals.insert(run.id);
         }
@@ -175,7 +178,7 @@ impl App {
     }
 
     fn agent_name(&self, agent: AgentId) -> String {
-        self.core.agent(agent).map_or_else(|| "An agent".into(), |a| a.name().to_string())
+        self.core.agent(agent).map_or_else(|| tr("An agent"), |a| a.name().to_string())
     }
 
     /// Turn notifications on or off; on this computer, the choice is kept.

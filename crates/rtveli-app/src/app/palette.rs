@@ -2,6 +2,7 @@
 //! find what was said, by typing. The arrow keys choose, Return goes, Escape closes.
 
 use rtveli_core::model::{AgentId, ChannelId, ChannelKind, SearchHit, Timestamp, WorkflowId};
+use rtveli_i18n::{tr, trf};
 use rune::{TextEdit, Tx};
 
 use super::{App, Pane, focused};
@@ -98,11 +99,7 @@ impl App {
                     Item {
                         target: Target::Channel(channel.id),
                         title: format!("# {}", channel.name()),
-                        detail: if channel.spec.topic.is_empty() {
-                            "Channel".into()
-                        } else {
-                            channel.spec.topic.clone()
-                        },
+                        detail: if channel.spec.topic.is_empty() { tr("Channel") } else { channel.spec.topic.clone() },
                     },
                 )),
                 ChannelKind::Direct => {
@@ -114,7 +111,7 @@ impl App {
                             Item {
                                 target: Target::Agent(agent.id),
                                 title: agent.name().to_string(),
-                                detail: format!("Agent · {runs_on}"),
+                                detail: trf("Agent · {provider}", &[("provider", &runs_on)]),
                             },
                         ));
                     }
@@ -127,24 +124,23 @@ impl App {
         items.extend(self.core.workflows().iter().filter(|w| named(w.name())).map(|w| Item {
             target: Target::Workflow(w.id),
             title: w.name().to_string(),
-            detail: "Workflow".into(),
+            detail: tr("Workflow"),
         }));
         let manage = self.core.place().can_manage();
         let actions = [
-            (Target::NewAgent, "New agent", manage),
-            (Target::NewChannel, "New channel", manage),
-            (Target::NewWorkflow, "New workflow", manage),
-            (Target::Settings, "Settings", true),
-            (Target::ToggleLeft, if self.left.is_open() { "Hide the list" } else { "Show the list" }, true),
-            (Target::ToggleRight, if self.right_shown() { "Hide details" } else { "Show details" }, true),
+            (Target::NewAgent, tr("New agent"), manage),
+            (Target::NewChannel, tr("New channel"), manage),
+            (Target::NewWorkflow, tr("New workflow"), manage),
+            (Target::Settings, tr("Settings"), true),
+            (Target::ToggleLeft, if self.left.is_open() { tr("Hide the list") } else { tr("Show the list") }, true),
+            (Target::ToggleRight, if self.right_shown() { tr("Hide details") } else { tr("Show details") }, true),
         ];
         items.truncate(if query.is_empty() { 6 } else { NAMES });
         items.extend(
-            actions.into_iter().filter(|(_, title, allowed)| *allowed && named(title)).map(|(target, title, _)| Item {
-                target,
-                title: title.into(),
-                detail: "Action".into(),
-            }),
+            actions
+                .into_iter()
+                .filter(|(_, title, allowed)| *allowed && named(title.as_str()))
+                .map(|(target, title, _)| Item { target, title, detail: tr("Action") }),
         );
         if let Ok(hits) = &palette.hits {
             let now = Timestamp::now();
@@ -152,17 +148,21 @@ impl App {
                 let who = match &hit.author {
                     rtveli_core::model::Author::Agent(a) => a.name.clone(),
                     rtveli_core::model::Author::Person(p) => p.name.clone(),
-                    rtveli_core::model::Author::User => "You".into(),
+                    rtveli_core::model::Author::User => tr("You"),
                     rtveli_core::model::Author::System => "Rtveli".into(),
                 };
-                let place = match self.core.channel(hit.channel) {
-                    Some(c) if c.kind == ChannelKind::Group => format!(" in #{}", c.name()),
-                    _ => String::new(),
+                let when = crate::ui::time::short(hit.at, now);
+                let detail = match self.core.channel(hit.channel) {
+                    Some(c) if c.kind == ChannelKind::Group => trf(
+                        "{name} in #{channel} \u{b7} {time}",
+                        &[("name", &who), ("channel", c.name()), ("time", &when)],
+                    ),
+                    _ => format!("{who} \u{b7} {when}"),
                 };
                 Item {
                     target: Target::Message(hit.clone()),
                     title: hit.runs().into_iter().map(|(text, _)| text).collect(),
-                    detail: format!("{who}{place} · {}", crate::ui::time::short(hit.at, now)),
+                    detail,
                 }
             }));
         }
