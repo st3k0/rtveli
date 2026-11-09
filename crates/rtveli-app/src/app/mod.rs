@@ -3,6 +3,7 @@
 //! server's; this module only holds what the window itself needs (selection, form fields, the
 //! composer, a message to show).
 
+use rtveli_i18n::mark;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -111,16 +112,16 @@ impl SettingsTab {
 
     pub fn label(self) -> &'static str {
         match self {
-            SettingsTab::General => "General",
-            SettingsTab::Workspace => "Workspace",
-            SettingsTab::Providers => "Providers",
-            SettingsTab::Usage => "Usage",
-            SettingsTab::Skills => "Skills",
-            SettingsTab::Memory => "Team memory",
-            SettingsTab::Permissions => "Permissions",
-            SettingsTab::Webhooks => "Webhooks",
-            SettingsTab::Activity => "Activity",
-            SettingsTab::About => "About",
+            SettingsTab::General => mark("General"),
+            SettingsTab::Workspace => mark("Workspace"),
+            SettingsTab::Providers => mark("Providers"),
+            SettingsTab::Usage => mark("Usage"),
+            SettingsTab::Skills => mark("Skills"),
+            SettingsTab::Memory => mark("Team memory"),
+            SettingsTab::Permissions => mark("Permissions"),
+            SettingsTab::Webhooks => mark("Webhooks"),
+            SettingsTab::Activity => mark("Activity"),
+            SettingsTab::About => mark("About"),
         }
     }
 
@@ -522,6 +523,19 @@ impl App {
     pub fn set_text_size(&mut self, size: TextSize) {
         self.prefs.text_size = size;
         self.save_prefs();
+    }
+
+    /// Speak this language (`None`: the system's) from now on.
+    pub fn set_language(&mut self, language: Option<String>) {
+        self.prefs.language = language;
+        self.save_prefs();
+        self.apply_language();
+    }
+
+    /// Use the chosen language's words, or the system's.
+    pub fn apply_language(&self) {
+        let system = rtveli_i18n::system_languages();
+        rtveli_i18n::use_language(rtveli_i18n::pick(self.prefs.language.as_deref(), &system));
     }
 
     pub(super) fn save_prefs(&self) {

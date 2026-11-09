@@ -10,6 +10,7 @@ mod usage;
 
 use rtveli_core::Place;
 use rtveli_core::model::ProviderKind;
+use rtveli_i18n::{mark, tr};
 use rune::{El, col, icon, row, text};
 use rune_kit::{Button, ButtonVariant, Kit, Spinner, TextInput};
 
@@ -26,9 +27,9 @@ pub fn view(app: &App, k: &Kit) -> El {
         },
         SettingsTab::Providers => vec![providers(app, k)],
         SettingsTab::Usage => usage::view(app, k),
-        SettingsTab::Skills => vec![section("Skills", card(k).child(super::skills::view(app, k)), k)],
+        SettingsTab::Skills => vec![section(mark("Skills"), card(k).child(super::skills::view(app, k)), k)],
         SettingsTab::Memory => {
-            vec![section("What every agent knows", card(k).child(super::memory::view(app, None, k)), k)]
+            vec![section(mark("What every agent knows"), card(k).child(super::memory::view(app, None, k)), k)]
         }
         SettingsTab::Permissions => vec![permission_rules(app, k)],
         SettingsTab::Webhooks => vec![people::webhooks(app, k)],
@@ -72,7 +73,7 @@ pub fn nav(app: &App, k: &Kit) -> El {
         let line = row()
             .key(format!("settings-tab-{}", tab.id()))
             .role("tab")
-            .label(tab.label())
+            .label(tr(tab.label()))
             .focusable(true)
             .checked(chosen)
             .w_full()
@@ -82,15 +83,15 @@ pub fn nav(app: &App, k: &Kit) -> El {
             .radius(k.radius.lg)
             .center_y()
             .child(icon(glyph, 16.0).color(if chosen { k.c.text_base } else { k.c.text_muted }))
-            .child(text(tab.label()).font(k.ty.ui).color(k.c.text_base))
+            .child(text(tr(tab.label())).font(k.ty.ui).color(k.c.text_base))
             .on_press(move |s: &mut App| s.choose_settings_tab(tab));
         list = list.child(if chosen { line.fill(tone(k, 0.08)) } else { k.interactive(line) });
     }
     let back = row()
         .key("settings-back")
         .role("button")
-        .label("Back to the chats")
-        .help("Back to the chats")
+        .label(tr("Back to the chats"))
+        .help(tr("Back to the chats"))
         .focusable(true)
         .size(28.0, 28.0)
         .radius(8.0)
@@ -107,14 +108,14 @@ pub fn nav(app: &App, k: &Kit) -> El {
                 .px(12.0)
                 .gap(6.0)
                 .child(k.interactive(back))
-                .child(text("Settings").font(k.ty.ui_medium).color(k.c.text_base).grow(1.0))
+                .child(text(tr("Settings")).font(k.ty.ui_medium).color(k.c.text_base).grow(1.0))
                 .child(super::panes::left_toggle(app, k)),
         )
         .child(super::scrolling("settings-nav-scroll", list))
 }
 
 pub(super) fn section(title: &str, body: El, k: &Kit) -> El {
-    col().w_full().gap(10.0).child(text(title.to_string()).font(k.ty.small_medium).color(k.c.text_muted)).child(body)
+    col().w_full().gap(10.0).child(text(tr(title)).font(k.ty.small_medium).color(k.c.text_muted)).child(body)
 }
 
 pub(super) fn card(k: &Kit) -> El {
@@ -142,7 +143,7 @@ fn workspace(app: &App, k: &Kit) -> El {
             ));
             if app.places.is_some() {
                 body = body.child(row().child(
-                    Button::new("Connect to a server…").on_press(App::open_connect).build(k).key("open-connect"),
+                    Button::new(tr("Connect to a server…")).on_press(App::open_connect).build(k).key("open-connect"),
                 ));
             }
             body
@@ -154,8 +155,8 @@ fn workspace(app: &App, k: &Kit) -> El {
             };
             card(k).child(line(avatar::person(me.id, &me.name, 32.0, k), address.clone(), under)).child(
                 row().child(
-                    Button::new("Disconnect")
-                        .help("Back to this computer's agents")
+                    Button::new(tr("Disconnect"))
+                        .help(tr("Back to this computer's agents"))
                         .on_press(App::disconnect)
                         .build(k)
                         .key("disconnect"),
@@ -163,9 +164,9 @@ fn workspace(app: &App, k: &Kit) -> El {
             )
         }
     };
-    let mut out = col().w_full().gap(24.0).child(section("Workspace", body, k));
+    let mut out = col().w_full().gap(24.0).child(section(mark("Workspace"), body, k));
     if matches!(place, Place::Here) {
-        out = out.child(section("Backups", backups(app, k), k));
+        out = out.child(section(mark("Backups"), backups(app, k), k));
     }
     out
 }
@@ -176,10 +177,8 @@ fn backups(app: &App, k: &Kit) -> El {
     let mut body = card(k)
         .key("backups")
         .child(
-            text(
-                "A backup is a folder with your chats, agents, tasks and settings, and the files attached to \
-                 messages. Agents' folders and branches stay in your repositories.",
-            )
+            text(tr("A backup is a folder with your chats, agents, tasks and settings, and the files attached to \
+                 messages. Agents' folders and branches stay in your repositories."))
             .font(k.ty.small)
             .color(k.c.text_muted)
             .wrap()
@@ -188,9 +187,9 @@ fn backups(app: &App, k: &Kit) -> El {
         .child(
             row()
                 .gap(8.0)
-                .child(Button::new("Back up…").on_press_tx(App::choose_backup_place).build(k).key("backup-make"))
+                .child(Button::new(tr("Back up…")).on_press_tx(App::choose_backup_place).build(k).key("backup-make"))
                 .children(app.places.is_some().then(|| {
-                    Button::new("Restore from a backup…")
+                    Button::new(tr("Restore from a backup…"))
                         .variant(ButtonVariant::Neutral)
                         .on_press_tx(App::choose_backup_to_restore)
                         .build(k)
@@ -216,14 +215,14 @@ fn backups(app: &App, k: &Kit) -> El {
                     .shrink(),
                 )
                 .child(
-                    Button::new("Cancel")
+                    Button::new(tr("Cancel"))
                         .variant(ButtonVariant::GhostMuted)
                         .on_press(App::cancel_restore)
                         .build(k)
                         .key("backup-cancel"),
                 )
                 .child(
-                    Button::new("Restore")
+                    Button::new(tr("Restore"))
                         .variant(ButtonVariant::Danger)
                         .on_press(App::restore_backup)
                         .build(k)
@@ -260,12 +259,12 @@ fn providers(app: &App, k: &Kit) -> El {
                 .gap(6.0)
                 .center_y()
                 .child(Spinner::new().size(12.0).color(k.c.text_muted).build(k))
-                .child(text("Asking…").font(k.ty.small).color(k.c.text_muted))
+                .child(text(tr("Asking…")).font(k.ty.small).color(k.c.text_muted))
         } else if models > 0 {
             row().child(text(format!("{models} models")).font(k.ty.small).color(k.c.text_muted))
         } else if listable && manage {
             row().child(
-                Button::new("List models")
+                Button::new(tr("List models"))
                     .variant(ButtonVariant::GhostMuted)
                     .on_press(move |s: &mut App| s.load_models(kind))
                     .build(k)
@@ -319,7 +318,7 @@ fn providers(app: &App, k: &Kit) -> El {
             body = body.child(rune::el().w_full().h(1.0).fill(k.c.border_weak));
         }
     }
-    section("Providers", body, k)
+    section(mark("Providers"), body, k)
 }
 
 /// What checking the provider's program found: a dot for how it stands, its version, and what it
@@ -333,7 +332,7 @@ fn checked(app: &App, kind: ProviderKind, k: &Kit) -> Option<El> {
                 .gap(6.0)
                 .center_y()
                 .child(Spinner::new().size(12.0).color(k.c.text_muted).build(k))
-                .child(text("Checking…").font(k.ty.small).color(k.c.text_muted)),
+                .child(text(tr("Checking…")).font(k.ty.small).color(k.c.text_muted)),
         );
     }
     let check = app.core.provider_check(kind)?;
@@ -364,7 +363,7 @@ fn checked(app: &App, kind: ProviderKind, k: &Kit) -> Option<El> {
 /// Standing answers to agents' questions, and a form for one that answers every agent.
 fn permission_rules(app: &App, k: &Kit) -> El {
     let mut body = card(k).child(
-        text("Rtveli answers questions these match without asking you. A * matches anything: Run `cargo test*.")
+        text(tr("Rtveli answers questions these match without asking you. A * matches anything: Run `cargo test*."))
             .font(k.ty.small)
             .color(k.c.text_muted)
             .wrap()
@@ -373,7 +372,7 @@ fn permission_rules(app: &App, k: &Kit) -> El {
     body = body.child(rules::list(app, None, k));
     if app.core.place().can_manage() {
         let field = TextInput::new(&app.rule_form.pattern)
-            .placeholder("Run `cargo test*")
+            .placeholder(tr("Run `cargo test*"))
             .width(None)
             .on_edit(|s: &mut App| &mut s.rule_form.pattern)
             .build(k)
@@ -384,9 +383,9 @@ fn permission_rules(app: &App, k: &Kit) -> El {
                 .gap(8.0)
                 .center_y()
                 .child(row().grow(1.0).shrink().child(field))
-                .child(Button::new("Allow").on_press(|s: &mut App| s.add_rule(true)).build(k).key("rule-allow"))
+                .child(Button::new(tr("Allow")).on_press(|s: &mut App| s.add_rule(true)).build(k).key("rule-allow"))
                 .child(
-                    Button::new("Refuse")
+                    Button::new(tr("Refuse"))
                         .variant(ButtonVariant::GhostMuted)
                         .on_press(|s: &mut App| s.add_rule(false))
                         .build(k)
@@ -397,7 +396,7 @@ fn permission_rules(app: &App, k: &Kit) -> El {
             body = body.child(form::error("rule-error", error, k));
         }
     }
-    section("Permission rules", body, k)
+    section(mark("Permission rules"), body, k)
 }
 
 /// Rtveli's version, and where it keeps this computer's workspace.
@@ -420,12 +419,12 @@ fn about(app: &App, k: &Kit) -> El {
         );
     }
     body = body.child(
-        text("Icons from Lucide (ISC). Provider marks from Simple Icons (CC0); they are their owners' trademarks.")
+        text(tr("Icons from Lucide (ISC). Provider marks from Simple Icons (CC0); they are their owners' trademarks."))
             .key("credits")
             .font(k.ty.small)
             .color(k.c.text_faint)
             .wrap()
             .w_full(),
     );
-    section("Rtveli", body, k)
+    section(mark("Rtveli"), body, k)
 }

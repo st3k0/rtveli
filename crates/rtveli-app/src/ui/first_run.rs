@@ -2,6 +2,7 @@
 //! installed and signed in, the one to start with, and a demo agent to try first.
 
 use rtveli_core::model::{CheckState, ProviderKind};
+use rtveli_i18n::tr;
 use rune::{El, col, el, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, Kit, Spinner};
 
@@ -28,10 +29,10 @@ pub fn checklist(app: &App, k: &Kit, width: f32) -> El {
             row()
                 .w_full()
                 .center_y()
-                .child(text("Get set up").font(k.ty.ui_medium).color(k.c.text_base))
+                .child(text(tr("Get set up")).font(k.ty.ui_medium).color(k.c.text_base))
                 .child(spacer())
                 .child(
-                    Button::new("Check again")
+                    Button::new(tr("Check again"))
                         .variant(ButtonVariant::GhostMuted)
                         .disabled(checking)
                         .on_press(App::recheck_programs)
@@ -40,10 +41,8 @@ pub fn checklist(app: &App, k: &Kit, width: f32) -> El {
                 ),
         )
         .child(
-            text(
-                "Agents run on the programs you already use, signed in as they are in a terminal. \
-                 Here's what this computer has; pick one that's ready for your first agent.",
-            )
+            text(tr("Agents run on the programs you already use, signed in as they are in a terminal. \
+                 Here's what this computer has; pick one that's ready for your first agent."))
             .font(k.ty.small)
             .color(k.c.text_muted)
             .wrap()
@@ -57,7 +56,7 @@ pub fn checklist(app: &App, k: &Kit, width: f32) -> El {
                 .gap(12.0)
                 .center_y()
                 .child(
-                    text("Not ready to choose? A demo agent answers and pretends to work, spending nothing.")
+                    text(tr("Not ready to choose? A demo agent answers and pretends to work, spending nothing."))
                         .font(k.ty.small)
                         .color(k.c.text_muted)
                         .wrap()
@@ -65,7 +64,7 @@ pub fn checklist(app: &App, k: &Kit, width: f32) -> El {
                         .shrink(),
                 )
                 .child(
-                    Button::new("Try a demo agent")
+                    Button::new(tr("Try a demo agent"))
                         .variant(ButtonVariant::Neutral)
                         .on_press(App::make_demo_agent)
                         .build(k)
@@ -82,7 +81,7 @@ fn program(app: &App, kind: ProviderKind, chosen: bool, k: &Kit) -> El {
                 .gap(6.0)
                 .center_y()
                 .child(Spinner::new().size(11.0).color(k.c.text_muted).build(k))
-                .child(text("Checking…").font(k.ty.small).color(k.c.text_muted)),
+                .child(text(tr("Checking…")).font(k.ty.small).color(k.c.text_muted)),
             k.c.text_muted,
             false,
         )
@@ -107,7 +106,7 @@ fn program(app: &App, kind: ProviderKind, chosen: bool, k: &Kit) -> El {
             matches!(check.state, CheckState::Ready | CheckState::Unclear),
         )
     } else {
-        (text("Not checked").font(k.ty.small).color(k.c.text_faint), k.c.text_faint, false)
+        (text(tr("Not checked")).font(k.ty.small).color(k.c.text_faint), k.c.text_faint, false)
     };
     let mut line = row()
         .key(format!("first-run-{}", kind.id()))

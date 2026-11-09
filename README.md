@@ -157,6 +157,9 @@ cargo run -p rtveli-app
 - **Keys.** ⌘/ lists them all (`?` in the web client). ⌘1–⌘9 open the list's first nine chats, ⌘N
   makes an agent, ⌘F searches what was said, and Esc goes back from a page (from a field, press it
   twice: the first leaves the field). Ctrl instead of ⌘ off macOS.
+- **Languages.** Settings → General → Language: the system's (or the browser's), or one chosen.
+  Rtveli is in English for now; the main screens' words are ready to translate, and adding a
+  language is one JSON file ([locales/README.md](locales/README.md)).
 - **Backups and exports.** Settings → Workspace → **Back up…** writes a folder with your chats,
   agents, tasks and settings and the files attached to messages; **Restore from a backup…** puts one
   back, setting what was there aside. On a server, `rtveli-server backup FOLDER`. **Export chat**,
@@ -259,6 +262,7 @@ cargo run -p rtveli-app -- --snap team.png --scene team
 | [`rtveli-core`](crates/rtveli-core) | Agents, channels, sessions and history behind one `Core`: commands in, state out. |
 | [`rtveli-app`](crates/rtveli-app) | The Rune window (and `rtveli --mcp`). |
 | [`rtveli-server`](crates/rtveli-server) | The core over HTTP and WebSocket, people and their tokens, and the web client. |
+| [`rtveli-i18n`](crates/rtveli-i18n) | Translations, keyed by the English, shared by the desktop app and the web client. |
 | [`rtveli-remote`](crates/rtveli-remote) | A server's workspace for the desktop app, behind the same `Workspace` trait as the core. |
 
 How the pieces fit, and why: [docs/architecture.md](docs/architecture.md). Conventions:

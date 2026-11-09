@@ -1,5 +1,6 @@
 //! The shortcut sheet (⌘/): every key the window answers, over everything else.
 
+use rtveli_i18n::tr;
 use rune::{El, ScrollSpec, col, el, row, text};
 use rune_kit::{Kit, popover};
 
@@ -12,11 +13,9 @@ pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
     let mac = cfg!(target_os = "macos");
     let mut list = col().key("shortcut-list").w_full().gap(2.0).padding(6.0);
     for (i, (keys, what)) in SHORTCUTS.iter().enumerate() {
-        let keys = if mac {
-            (*keys).to_string()
-        } else {
-            keys.replace('⌘', "Ctrl+").replace('⇧', "Shift+").replace('⌥', "Alt+")
-        };
+        let keys = tr(keys);
+        let keys =
+            if mac { keys } else { keys.replace('⌘', "Ctrl+").replace('⇧', "Shift+").replace('⌥', "Alt+") };
         list = list.child(
             row()
                 .key(format!("shortcut-{i}"))
@@ -36,13 +35,13 @@ pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
                             .fill(super::tone(k, 0.08)),
                     ),
                 )
-                .child(text(*what).font(k.ty.small).color(k.c.text_muted).wrap().grow(1.0).shrink()),
+                .child(text(tr(what)).font(k.ty.small).color(k.c.text_muted).wrap().grow(1.0).shrink()),
         );
     }
     let panel = col()
         .key("shortcuts")
         .role("dialog")
-        .label("Keyboard shortcuts")
+        .label(tr("Keyboard shortcuts"))
         .w_full()
         .max_w(560.0)
         .child(
@@ -50,7 +49,7 @@ pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
                 .w_full()
                 .px(16.0)
                 .py(12.0)
-                .child(text("Keyboard shortcuts").font(k.ty.ui_medium).color(k.c.text_base)),
+                .child(text(tr("Keyboard shortcuts")).font(k.ty.ui_medium).color(k.c.text_base)),
         )
         .child(el().w_full().h(1.0).fill(k.c.border_weak))
         .child(col().w_full().child(list).scroll(ScrollSpec { stick_bottom: false }).max_h(460.0))

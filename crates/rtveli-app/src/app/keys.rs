@@ -2,21 +2,22 @@
 //! order ⌘1–⌘9 count chats in.
 
 use rtveli_core::model::{AgentId, ChannelId, ChannelKind, Timestamp};
+use rtveli_i18n::mark;
 
 use super::{App, Pane, Section};
 
 /// What the sheet lists: the keys, then what they do. "⌘" reads "Ctrl" off macOS.
 pub const SHORTCUTS: &[(&str, &str)] = &[
-    ("⌘K", "Go to a chat, agent or workflow, or start something new"),
-    ("⌘F", "Search what was said"),
-    ("⌘1 – ⌘9", "Open the first nine chats in the list"),
-    ("⌘N", "New agent"),
-    ("Return", "Send; ⇧Return starts a new line"),
-    ("↑", "In an empty message box, bring back your last message"),
-    ("Esc", "Leave a field; again, close the open page. In an empty message box, stop the agents"),
-    ("⇧⌘B", "Show or hide the list"),
-    ("⌥⌘I", "Show or hide the details"),
-    ("⌘/", "These shortcuts"),
+    (mark("⌘K"), mark("Go to a chat, agent or workflow, or start something new")),
+    (mark("⌘F"), mark("Search what was said")),
+    (mark("⌘1 – ⌘9"), mark("Open the first nine chats in the list")),
+    (mark("⌘N"), mark("New agent")),
+    (mark("Return"), mark("Send; ⇧Return starts a new line")),
+    (mark("↑"), mark("In an empty message box, bring back your last message")),
+    (mark("Esc"), mark("Leave a field; again, close the open page. In an empty message box, stop the agents")),
+    (mark("⇧⌘B"), mark("Show or hide the list")),
+    (mark("⌥⌘I"), mark("Show or hide the details")),
+    (mark("⌘/"), mark("These shortcuts")),
 ];
 
 /// A chat in the list: a group channel, or an agent's direct messages.

@@ -3,6 +3,7 @@
 
 use rtveli_core::model::{Agent, AgentId, Channel, ChannelKind, PermissionRequest, Timestamp};
 use rtveli_core::{Status, Usage};
+use rtveli_i18n::{tr, trf};
 use rune::{El, ScrollSpec, col, row, spacer, text, text_input};
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit};
 
@@ -162,7 +163,7 @@ fn earlier(k: &Kit) -> El {
     let row = row()
         .key("earlier")
         .role("button")
-        .label("Earlier messages")
+        .label(tr("Earlier messages"))
         .focusable(true)
         .w_full()
         .h(32.0)
@@ -171,7 +172,7 @@ fn earlier(k: &Kit) -> El {
         .justify_center()
         .center_y()
         .child(rune::icon(&super::icons::ARROW_UP, 14.0).color(k.c.text_muted))
-        .child(text("Earlier messages").font(k.ty.small_medium).color(k.c.text_muted))
+        .child(text(tr("Earlier messages")).font(k.ty.small_medium).color(k.c.text_muted))
         .on_press_tx(App::load_earlier)
         .on_visible(|s: &mut App, shown, tx| {
             if shown {
@@ -193,8 +194,8 @@ fn jump(app: &App, k: &Kit) -> El {
     let mut button = row()
         .key("jump-latest")
         .role("button")
-        .label("Jump to the latest")
-        .help("Jump to the latest")
+        .label(tr("Jump to the latest"))
+        .help(tr("Jump to the latest"))
         .focusable(true)
         .h(32.0)
         .px(10.0)
@@ -222,32 +223,34 @@ pub fn menu_overlays(app: &App, k: &Kit) -> Vec<El> {
         let text = said.text.clone();
         let key = format!("copy-{}", anchor.0);
         m = m.item(
-            rune_kit::MenuItem::new("Copy")
+            rune_kit::MenuItem::new(tr("Copy"))
                 .icon(&super::icons::COPY)
                 .on_select_tx(move |s: &mut App, tx| s.copy(key.clone(), &text, tx)),
         );
         let quoted = said.text.clone();
         m = m.item(
-            rune_kit::MenuItem::new("Quote").icon(&super::icons::QUOTE).on_select(move |s: &mut App| s.quote(&quoted)),
+            rune_kit::MenuItem::new(tr("Quote"))
+                .icon(&super::icons::QUOTE)
+                .on_select(move |s: &mut App| s.quote(&quoted)),
         );
     }
     if let Some(message) = said.reply {
         m = m.item(
-            rune_kit::MenuItem::new("Reply")
+            rune_kit::MenuItem::new(tr("Reply"))
                 .icon(&super::icons::REPLY)
                 .on_select(move |s: &mut App| s.reply_to(message)),
         );
     }
     if let Some(again) = said.retry.clone() {
         m = m.item(
-            rune_kit::MenuItem::new("Ask again")
+            rune_kit::MenuItem::new(tr("Ask again"))
                 .icon(&super::icons::ROTATE_CCW)
                 .on_select(move |s: &mut App| s.retry(again.clone())),
         );
     }
     if let Some(mine) = said.edit.clone() {
         m = m.item(
-            rune_kit::MenuItem::new("Edit")
+            rune_kit::MenuItem::new(tr("Edit"))
                 .icon(&super::icons::PENCIL)
                 .on_select(move |s: &mut App| s.begin_edit(anchor, &mine)),
         );
@@ -306,7 +309,7 @@ fn working(app: &App, channel: &Channel, k: &Kit) -> El {
             .child(text(format!("{reason} {what}")).font(k.ty.small).color(k.c.text_base).wrap().shrink());
         if app.core.place().can_manage() {
             bubble = bubble.child(
-                rune_kit::Button::new("Continue once")
+                rune_kit::Button::new(tr("Continue once"))
                     .on_press(move |s: &mut App| s.continue_once(id))
                     .build(k)
                     .key(format!("continue-once-{}", id.0)),
@@ -340,7 +343,7 @@ fn working(app: &App, channel: &Channel, k: &Kit) -> El {
                     .child(rune::icon(&super::icons::CIRCLE_ALERT, 14.0).color(k.c.danger.fg))
                     .child(text(format!("{} stopped. {what}", agent.name())).font(k.ty.small).color(k.c.text_base))
                     .child(
-                        rune_kit::Button::new("Restart")
+                        rune_kit::Button::new(tr("Restart"))
                             .icon(&super::icons::ROTATE_CCW)
                             .on_press(move |s: &mut App| s.restart_agent(id, channel_id))
                             .build(k)
@@ -448,7 +451,7 @@ fn permission(app: &App, agent: &Agent, request: &PermissionRequest, k: &Kit) ->
         buttons = buttons.child(
             Button::new(format!("Always allow for {}", agent.name()))
                 .variant(ButtonVariant::GhostMuted)
-                .help("Saves a rule: Rtveli says yes to this for it from now on, in every session.")
+                .help(tr("Saves a rule: Rtveli says yes to this for it from now on, in every session."))
                 .on_press(move |s: &mut App| s.always_allow(id, title.clone()))
                 .build(k)
                 .key(format!("perm-{}-rule", id.0)),
@@ -484,24 +487,27 @@ fn route_hint(app: &App, channel: &Channel) -> String {
             app.core.messages(channel.id).iter().find(|m| m.id == reply.message).and_then(|m| m.author.agent())
         && channel.spec.members.contains(&agent)
     {
-        return format!("Goes to {}, whose message it answers. Type @ to reach someone else.", reply.author);
+        return trf(
+            "Goes to {name}, whose message it answers. Type @ to reach someone else.",
+            &[("name", &reply.author)],
+        );
     }
     match channel.kind {
         ChannelKind::Direct => match channel.spec.members.first().and_then(|&a| app.core.agent(a)) {
-            Some(agent) => format!("Goes to {}.", agent.name()),
+            Some(agent) => trf("Goes to {name}.", &[("name", agent.name())]),
             None => String::new(),
         },
         ChannelKind::Group => match channel.spec.members.as_slice() {
-            [] => "Nobody's here to answer yet.".into(),
+            [] => tr("Nobody's here to answer yet."),
             _ if channel.spec.lead.is_some() => match channel.spec.lead.and_then(|l| app.core.agent(l)) {
-                Some(lead) => format!("Goes to {}, who leads. Type @ to reach someone else.", lead.name()),
+                Some(lead) => trf("Goes to {name}, who leads. Type @ to reach someone else.", &[("name", lead.name())]),
                 None => String::new(),
             },
             [only] => match app.core.agent(*only) {
-                Some(agent) => format!("Goes to {}. Type @ to reach someone else.", agent.name()),
+                Some(agent) => trf("Goes to {name}. Type @ to reach someone else.", &[("name", agent.name())]),
                 None => String::new(),
             },
-            _ => "Type @ to ask an agent (@all for everyone) or to name a file.".into(),
+            _ => tr("Type @ to ask an agent (@all for everyone) or to name a file."),
         },
     }
 }
@@ -525,8 +531,8 @@ fn replying(app: &App, k: &Kit) -> Option<El> {
             .child(
                 IconButton::new(&super::icons::X)
                     .variant(IconButtonVariant::GhostMuted)
-                    .label("Don't reply")
-                    .help("Don't reply (Esc)")
+                    .label(tr("Don't reply"))
+                    .help(tr("Don't reply (Esc)"))
                     .on_press(App::cancel_reply)
                     .build(k)
                     .key("replying-cancel"),
@@ -536,8 +542,8 @@ fn replying(app: &App, k: &Kit) -> Option<El> {
 
 fn composer(app: &App, channel: &Channel, k: &Kit) -> El {
     let placeholder = match channel.kind {
-        ChannelKind::Direct => format!("Message {}", channel.name()),
-        ChannelKind::Group => format!("Message #{}", channel.name()),
+        ChannelKind::Direct => trf("Message {name}", &[("name", channel.name())]),
+        ChannelKind::Group => trf("Message #{name}", &[("name", channel.name())]),
     };
     let field = text_input(&app.composer, k.ty.body)
         .key("composer")
@@ -556,8 +562,8 @@ fn composer(app: &App, channel: &Channel, k: &Kit) -> El {
         .child(
             IconButton::new(&super::icons::PAPERCLIP)
                 .variant(IconButtonVariant::Ghost)
-                .label("Attach a file")
-                .help("Attach a file (or drop it here)")
+                .label(tr("Attach a file"))
+                .help(tr("Attach a file (or drop it here)"))
                 .on_press_tx(App::choose_attachment)
                 .build(k)
                 .key("attach"),
@@ -567,13 +573,13 @@ fn composer(app: &App, channel: &Channel, k: &Kit) -> El {
     // Messages sent while agents work wait their turn, so Send stays; Stop appears beside it.
     if !app.core.busy(channel.id).is_empty() {
         actions = actions
-            .child(Button::new("Stop").variant(ButtonVariant::GhostMuted).on_press(App::stop).build(k).key("stop"));
+            .child(Button::new(tr("Stop")).variant(ButtonVariant::GhostMuted).on_press(App::stop).build(k).key("stop"));
     }
     actions = actions.child(
         IconButton::new(&super::icons::ARROW_UP)
             .variant(IconButtonVariant::Submit)
-            .label("Send")
-            .help("Send (Return)")
+            .label(tr("Send"))
+            .help(tr("Send (Return)"))
             .disabled(empty)
             .on_press(App::submit)
             .build(k)

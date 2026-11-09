@@ -1,5 +1,6 @@
 //! Shared pieces of the agent and channel forms.
 
+use rtveli_i18n::tr;
 use rune::{El, col, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, Field, Kit};
 
@@ -19,10 +20,7 @@ pub fn page(key: &str, title: &str, fields: Vec<El>, k: &Kit) -> El {
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .child(
-            header_bar(&format!("{key}-header"))
-                .child(text(title.to_string()).font(k.ty.ui_medium).color(k.c.text_base)),
-        )
+        .child(header_bar(&format!("{key}-header")).child(text(tr(title)).font(k.ty.ui_medium).color(k.c.text_base)))
         .child(separator(k))
         .child(super::scrolling(format!("{key}-scroll"), col().w_full().padding(24.0).child(form)))
 }
@@ -64,22 +62,19 @@ pub fn field(label: &str, help: &str, control: El, k: &Kit) -> El {
     col()
         .w_full()
         .gap(6.0)
-        .child(Field::new().label(label).control(control).build(k))
-        .child(text(help.to_string()).font(k.ty.small).color(k.c.text_muted).wrap().w_full())
+        .child(Field::new().label(tr(label)).control(control).build(k))
+        .child(text(tr(help)).font(k.ty.small).color(k.c.text_muted).wrap().w_full())
 }
 
 /// A labelled group of controls (checkboxes). Unlike [`field`], no `Field` wraps it: a field
 /// takes presses to focus its one control, which would swallow presses on the group's controls.
 pub fn group(label: &str, help: &str, controls: El, k: &Kit) -> El {
-    let group = col()
-        .w_full()
-        .gap(8.0)
-        .child(text(label.to_string()).font(k.ty.ui_medium).color(k.c.text_base))
-        .child(controls);
+    let group =
+        col().w_full().gap(8.0).child(text(tr(label)).font(k.ty.ui_medium).color(k.c.text_base)).child(controls);
     if help.is_empty() {
         return group;
     }
-    group.child(text(help.to_string()).font(k.ty.small).color(k.c.text_muted).wrap().w_full())
+    group.child(text(tr(help)).font(k.ty.small).color(k.c.text_muted).wrap().w_full())
 }
 
 pub fn error(key: &str, message: &str, k: &Kit) -> El {

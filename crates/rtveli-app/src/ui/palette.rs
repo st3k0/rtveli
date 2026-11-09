@@ -2,6 +2,7 @@
 //! match, with the words that matched in bold.
 
 use rtveli_core::model::SearchHit;
+use rtveli_i18n::tr;
 use rune::{El, Key, ScrollSpec, Span, col, el, icon, row, text};
 use rune_kit::glyphs::SEARCH;
 use rune_kit::{Kit, TextInput, popover};
@@ -32,7 +33,7 @@ pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
     let panel = col()
         .key("palette")
         .role("dialog")
-        .label("Go to or search")
+        .label(tr("Go to or search"))
         .w_full()
         .max_w(600.0)
         .child(row().w_full().padding(10.0).child(field(palette, k)))
@@ -57,7 +58,7 @@ pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
 
 fn field(palette: &Palette, k: &Kit) -> El {
     TextInput::new(&palette.query)
-        .placeholder("Go to a chat, agent or workflow, or search what was said")
+        .placeholder(tr("Go to a chat, agent or workflow, or search what was said"))
         .leading_icon(&SEARCH)
         .plain()
         .width(None)

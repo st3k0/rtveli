@@ -52,6 +52,7 @@ fn init() -> App {
         return preview();
     }
     let mut app = open();
+    app.apply_language();
     app.notifier = if app.prefs.notifications { Notifier::System } else { Notifier::Off };
     app.opener = Opener::System;
     if app.first_run() {

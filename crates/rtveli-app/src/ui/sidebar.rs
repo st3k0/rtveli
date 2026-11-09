@@ -4,6 +4,7 @@
 
 use rtveli_core::Place;
 use rtveli_core::model::{Agent, Channel, ChannelId, RunStatus, Timestamp, Workflow};
+use rtveli_i18n::tr;
 use rune::{Color, El, col, el, icon, oklch, row, spacer, text};
 use rune_kit::glyphs::SEARCH;
 use rune_kit::{Button, ButtonVariant, Kit, TextInput};
@@ -64,7 +65,11 @@ pub fn view(app: &App, k: &Kit) -> El {
     let mut bar = header_bar("sidebar-header").px(12.0).gap(4.0).child(titles);
     if app.core.any_busy() {
         bar = bar.child(
-            Button::new("Stop all").variant(ButtonVariant::GhostMuted).on_press(App::stop_all).build(k).key("stop-all"),
+            Button::new(tr("Stop all"))
+                .variant(ButtonVariant::GhostMuted)
+                .on_press(App::stop_all)
+                .build(k)
+                .key("stop-all"),
         );
     }
     let bar = bar.children(actions).child(panes::left_toggle(app, k));
@@ -122,11 +127,11 @@ pub fn logo(size: f32, k: &Kit) -> El {
         .radius(size * 0.3)
         .linear_gradient(135.0, [(0.0, oklch(0.6, 0.16, 320.0)), (1.0, oklch(0.5, 0.17, 290.0))])
         .center()
-        .child(text("R").font(style).color(Color::WHITE))
+        .child(text(tr("R")).font(style).color(Color::WHITE))
 }
 
 fn search(app: &App, k: &Kit) -> El {
-    let mut field = TextInput::new(&app.search).placeholder("Search").leading_icon(&SEARCH);
+    let mut field = TextInput::new(&app.search).placeholder(tr("Search")).leading_icon(&SEARCH);
     if !app.search.text.is_empty() {
         field = field.clear_button();
     }
