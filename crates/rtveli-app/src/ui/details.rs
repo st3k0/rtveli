@@ -3,7 +3,7 @@
 //! permissions. For a group channel: its topic, members, tasks and workflows. Each part folds.
 
 use rtveli_core::model::{Agent, AgentId, Channel, ChannelKind, Task, TaskStatus};
-use rtveli_i18n::{mark, tr};
+use rtveli_i18n::{mark, tr, trf, trn};
 use rune::{El, col, icon, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 
@@ -36,28 +36,25 @@ fn agent_parts(app: &App, agent: &Agent, channel: &Channel, k: &Kit) -> Vec<El> 
     let id = agent.id;
     let manage = app.core.place().can_manage();
     let status = app.core.status(id, channel.id);
-    let mut card = col().key("details-agent").w_full().gap(10.0).child(
-        row()
-            .w_full()
-            .gap(10.0)
-            .center_y()
-            .child(avatar::agent_with_status(app, id, status, 40.0, k.c.surface_base, k))
-            .child(
-                col()
-                    .grow(1.0)
-                    .shrink()
-                    .min_w(0.0)
-                    .gap(2.0)
-                    .child(text(agent.name().to_string()).font(k.ty.ui_medium).color(k.c.text_base).truncate())
-                    .child(
-                        row()
-                            .gap(6.0)
-                            .center_y()
-                            .child(super::dot(status_color(status, k), 7.0))
-                            .child(text(status_label(status)).key("status").font(k.ty.small).color(k.c.text_muted)),
-                    ),
-            ),
-    );
+    let mut card =
+        col().key("details-agent").w_full().gap(10.0).child(
+            row()
+                .w_full()
+                .gap(10.0)
+                .center_y()
+                .child(avatar::agent_with_status(app, id, status, 40.0, k.c.surface_base, k))
+                .child(
+                    col()
+                        .grow(1.0)
+                        .shrink()
+                        .min_w(0.0)
+                        .gap(2.0)
+                        .child(text(agent.name().to_string()).font(k.ty.ui_medium).color(k.c.text_base).truncate())
+                        .child(row().gap(6.0).center_y().child(super::dot(status_color(status, k), 7.0)).child(
+                            text(tr(status_label(status))).key("status").font(k.ty.small).color(k.c.text_muted),
+                        )),
+                ),
+        );
     if !agent.role().is_empty() {
         card = card.child(text(agent.role().to_string()).font(k.ty.small).color(k.c.text_muted).wrap().w_full());
     }
@@ -65,12 +62,14 @@ fn agent_parts(app: &App, agent: &Agent, channel: &Channel, k: &Kit) -> Vec<El> 
         .child(fact(&icons::BOT, chat::provider_line(app, id), k))
         .child(fact(&icons::FOLDER_OPEN, super::tidy_path(&agent.spec.folder), k).key("details-folder"));
     if let Some(usage) = app.core.usage(id, channel.id) {
-        card = card.child(fact(&icons::BRAIN, format!("Context: {}", chat::usage_label(usage)), k).key("usage"));
+        card = card.child(
+            fact(&icons::BRAIN, trf("Context: {usage}", &[("usage", &chat::usage_label(usage))]), k).key("usage"),
+        );
     }
     if let Some(kind) = app.core.active_provider(id).map(|p| p.kind())
         && let Some(plan) = super::plan_usage_text(app, kind)
     {
-        card = card.child(fact(&icons::INFO, format!("Plan used: {plan}"), k).key("details-plan"));
+        card = card.child(fact(&icons::INFO, trf("Plan used: {plan}", &[("plan", &plan)]), k).key("details-plan"));
     }
     let mut buttons = row().gap(8.0).flex_wrap();
     if manage {
@@ -89,9 +88,14 @@ fn agent_parts(app: &App, agent: &Agent, channel: &Channel, k: &Kit) -> Vec<El> 
         let changes = branch.changes;
         let mut body = col().w_full().gap(8.0).child(chat::branch_pill(&branch, k).key("details-branch"));
         let summary = if changes.files == 0 {
-            format!("Nothing changed since it forked from {}.", branch.base)
+            trf("Nothing changed since it forked from {base}.", &[("base", &branch.base)])
         } else {
-            format!("{} files changed since it forked from {}.", changes.files, branch.base)
+            trn(
+                u64::from(changes.files),
+                "{n} file changed since it forked from {base}.",
+                "{n} files changed since it forked from {base}.",
+                &[("base", &branch.base)],
+            )
         };
         body = body.child(text(summary).font(k.ty.small).color(k.c.text_muted).wrap().w_full());
         body = body.child(
@@ -123,7 +127,7 @@ fn agent_parts(app: &App, agent: &Agent, channel: &Channel, k: &Kit) -> Vec<El> 
 
 fn channel_parts(app: &App, channel: &Channel, k: &Kit) -> Vec<El> {
     let manage = app.core.place().can_manage();
-    let topic = if channel.spec.topic.is_empty() { "No topic".to_string() } else { channel.spec.topic.clone() };
+    let topic = if channel.spec.topic.is_empty() { tr("No topic") } else { channel.spec.topic.clone() };
     let mut card = col()
         .key("details-channel")
         .w_full()
@@ -208,7 +212,7 @@ fn member(app: &App, agent: AgentId, channel: &Channel, k: &Kit) -> El {
                 .help(tr("Messages that mention nobody go to it.")),
         );
     }
-    line.child(text(status_label(status)).font(k.ty.small).color(k.c.text_faint))
+    line.child(text(tr(status_label(status))).font(k.ty.small).color(k.c.text_faint))
 }
 
 fn task_list(app: &App, tasks: &[&Task], k: &Kit) -> El {
@@ -220,7 +224,11 @@ fn task_list(app: &App, tasks: &[&Task], k: &Kit) -> El {
             TaskStatus::Doing => k.c.info.fg,
             _ => k.c.text_faint,
         };
-        let who = task.spec.assignee.and_then(|a| app.core.agent(a)).map_or("nobody yet", |a| a.name());
+        let who = task
+            .spec
+            .assignee
+            .and_then(|a| app.core.agent(a))
+            .map_or_else(|| tr("nobody yet"), |a| a.name().to_string());
         list = list.child(
             link_row(
                 format!("details-task-{}", id.0),
@@ -229,7 +237,7 @@ fn task_list(app: &App, tasks: &[&Task], k: &Kit) -> El {
                 move |s: &mut App| s.edit_task(id),
                 k,
             )
-            .help(format!("{} · {who}", task.status.label())),
+            .help(format!("{} · {who}", super::plan::status_word(task.status))),
         );
     }
     list
