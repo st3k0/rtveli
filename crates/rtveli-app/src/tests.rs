@@ -1147,6 +1147,39 @@ fn the_main_screens_go_through_translation() {
     assert_eq!(rtveli_i18n::tr("General"), "General", "English again");
 }
 
+/// No screen shows a string the translators have unmarked: with every translated string marked,
+/// none of the template's strings is on screen as plain English. (A string drawn without `tr`
+/// would be.)
+#[test]
+fn every_screen_shows_its_words_translated() {
+    let template: std::collections::BTreeMap<String, serde_json::Value> =
+        serde_json::from_str(include_str!("../../../locales/template.json")).unwrap();
+    // Data that happens to read like a string the clients translate: the demo's tasks and
+    // workflows (also used as placeholder examples), a permission's options (the agent's own
+    // words), and who did what as the activity log keeps it.
+    let data = |scene: &str, said: &str| {
+        ["Ship v2 by Friday", "Weekly report", "Fix the failing sign-in test"].contains(&said)
+            || (scene, said) == ("permission", "Reject")
+            || (scene, said) == ("activity", "You")
+    };
+    rtveli_i18n::use_marked();
+    let mut plain = Vec::new();
+    for (name, scene) in scenes::SCENES {
+        let rt = preview(*scene);
+        for e in rt.elements() {
+            for said in [e.text, e.label].into_iter().flatten() {
+                if template.get(&said).is_some_and(serde_json::Value::is_string) && !data(name, &said) {
+                    plain.push(format!("{name}: {said:?} ({})", e.key.clone().unwrap_or_default()));
+                }
+            }
+        }
+    }
+    rtveli_i18n::use_language(&rtveli_i18n::LANGUAGES[0]);
+    plain.sort();
+    plain.dedup();
+    assert!(plain.is_empty(), "shown untranslated:\n{}", plain.join("\n"));
+}
+
 /// The language chosen is kept with the window's preferences.
 #[test]
 fn the_language_choice_is_kept() {
