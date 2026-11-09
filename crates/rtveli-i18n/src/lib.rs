@@ -310,14 +310,10 @@ mod tests {
                 "{n} files": "файлов: {n}", "{n} days": {"one": "", "other": ""}}"#,
         );
         let tasks = |n| trn(n, "{n} task", "{n} tasks", &[]);
-        assert_eq!([tasks(1), tasks(3), tasks(5), tasks(11), tasks(21), tasks(22)], [
-            "1 задача",
-            "3 задачи",
-            "5 задач",
-            "11 задач",
-            "21 задача",
-            "22 задачи"
-        ]);
+        assert_eq!(
+            [tasks(1), tasks(3), tasks(5), tasks(11), tasks(21), tasks(22)],
+            ["1 задача", "3 задачи", "5 задач", "11 задач", "21 задача", "22 задачи"]
+        );
         assert_eq!(trn(4, "{n} file", "{n} files", &[]), "файлов: 4", "one text serves every count");
         assert_eq!(trn(1, "{n} day", "{n} days", &[]), "1 day", "empty forms stay English");
         assert_eq!(trn(1, "{n} hour", "{n} hours", &[]), "1 hour", "untranslated stays English");

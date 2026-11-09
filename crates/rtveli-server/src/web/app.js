@@ -92,6 +92,8 @@ function trn(n, one, other, vars = {}) {
   return fillIn(text, { n, ...vars });
 }
 const mark = (text) => text;
+// Dates in the language chosen here, or (none chosen) in the browser's own way.
+const dateLocale = () => (localStorage.getItem(LANGUAGE_KEY) ? i18n.id : undefined);
 async function loadLanguage() {
   try {
     i18n.languages = await (await fetch("/locales.json")).json();
@@ -441,13 +443,13 @@ const HAS_EFFORT = ["claude_code", "codex", "gemini", "grok"];
 const logo = (kind, size) => (LOGOS[kind] ? svg(24, LOGOS[kind].parts, size, LOGOS[kind].color) : null);
 
 // Times in this browser's time zone.
-const clock = (at) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+const clock = (at) => new Date(at).toLocaleTimeString(dateLocale(), { hour: "2-digit", minute: "2-digit" });
 const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateString();
 function dayLabel(at) {
   const now = Date.now();
   if (sameDay(at, now)) return tr("Today");
   if (sameDay(at, now - 86400000)) return tr("Yesterday");
-  return new Date(at).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
+  return new Date(at).toLocaleDateString(dateLocale(), { weekday: "short", day: "numeric", month: "short" });
 }
 const short = (at) => (sameDay(at, Date.now()) ? clock(at) : dayLabel(at));
 
@@ -533,7 +535,7 @@ function planText(kind) {
   return windows.length ? windows.map((w) => {
     const vars = { label: w.label, percent: Math.round(w.used_percent) };
     if (!w.resets_at) return `${vars.label} ${vars.percent}%`;
-    const time = new Date(w.resets_at).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+    const time = new Date(w.resets_at).toLocaleString(dateLocale(), { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
     return trf("{label} {percent}% (until {time})", { ...vars, time });
   }).join(" · ") : null;
 }
@@ -682,7 +684,7 @@ async function loadRuns(w) {
 }
 
 const RUN_WORDS = { running: [mark("Running"), "info"], awaiting_approval: [mark("Waiting for approval"), "warn"], done: [mark("Done"), "ok"], rejected: [mark("Rejected"), ""], failed: [mark("Failed"), "bad"], cancelled: [mark("Stopped"), ""] };
-const startedAt = (at) => new Date(at).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const startedAt = (at) => new Date(at).toLocaleString(dateLocale(), { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 function took(ms) {
   const s = Math.max(0, Math.round(ms / 1000));
   return s < 60 ? trf("{n} s", { n: s }) : s < 3600 ? trf("{n} min", { n: Math.floor(s / 60) })
@@ -1895,7 +1897,7 @@ function editDialog(message, text) {
   });
   words.focus();
 }
-const editedMark = (m) => (m.body.edited ? el("span", { class: "time edited", id: `edited-${m.id}`, title: trf("Changed {time}", { time: new Date(m.body.edited).toLocaleString() }) }, tr("edited")) : null);
+const editedMark = (m) => (m.body.edited ? el("span", { class: "time edited", id: `edited-${m.id}`, title: trf("Changed {time}", { time: new Date(m.body.edited).toLocaleString(dateLocale()) }) }, tr("edited")) : null);
 
 // What a reply answers, above it; pressing it goes there, as a search does.
 function replyQuote(m) {
@@ -1928,7 +1930,7 @@ function block(b, channel) {
   switch (b.type) {
     case "day": return el("div", { class: "day" }, b.label);
     case "mine": return tag(el("div", { class: "mine" }, replyQuote(b.m), b.m.body.text ? el("div", { class: "bubble" }, b.m.body.text) : null,
-      files(b.m.body.attachments), el("span", { class: "time-row" }, editedMark(b.m), el("span", { class: "time", title: new Date(b.m.at).toLocaleString() }, clock(b.m.at)))), b.m);
+      files(b.m.body.attachments), el("span", { class: "time-row" }, editedMark(b.m), el("span", { class: "time", title: new Date(b.m.at).toLocaleString(dateLocale()) }, clock(b.m.at)))), b.m);
     case "event": return tag(event(b.m), b.m);
     default: {
       const a = b.author;
@@ -1938,7 +1940,7 @@ function block(b, channel) {
       const spent = b.items.flatMap((item) => (item.steps ? item.steps : [item.m])).map((m) => m.spent).filter(Boolean)
         .reduce((sum, s) => (sum ? addSpend(sum, s) : s), null);
       return el("div", { class: "turn" }, face, el("div", { class: "turn-body" },
-        el("div", { class: "turn-head" }, el("span", { class: "who" }, name), el("span", { class: "time", title: new Date(b.at).toLocaleString() }, clock(b.at)),
+        el("div", { class: "turn-head" }, el("span", { class: "who" }, name), el("span", { class: "time", title: new Date(b.at).toLocaleString(dateLocale()) }, clock(b.at)),
           spent ? el("span", { class: "time spent", title: tr("What this turn spent") }, spendLabel(spent)) : null),
         b.items.map((item) => (item.steps ? steps(item.steps) : tag(entry(item.m, channel), item.m)))));
     }
@@ -2920,7 +2922,7 @@ function agentDialog(agent) {
 
 // A new group channel, or one to change (owners).
 function channelDialog(channel) {
-  const name = el("input", { id: "channel-name", placeholder: tr("launch"), autocomplete: "off", value: channel?.name || "" });
+  const name = el("input", { id: "channel-name", placeholder: "launch", autocomplete: "off", value: channel?.name || "" });
   const topic = el("input", { id: "channel-topic", placeholder: tr("Ship v2 by Friday"), value: channel?.topic || "" });
   const checks = el("div", { class: "checks", id: "channel-members" }, state.data.agents.map((a) => {
     const box = el("input", { type: "checkbox", value: a.id });

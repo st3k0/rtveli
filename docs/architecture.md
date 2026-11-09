@@ -560,17 +560,21 @@ quoted so spreadsheets don't run them; the web client writes the same CSV in the
 
 `rtveli-i18n` keys translations by the English: `tr("Settings")` gives the language in use's words,
 or the English where it has none; `trf("Goes to {name}.", &[("name", …)])` fills named placeholders
-after translating, so a language can move them; `mark("…")` marks a string defined in one place
-and translated where it's shown (a tab's label, a section's title: the drawing helpers call `tr`).
-The language in use is per thread, the window's, so tests can switch it on their own: `use_marked`
-makes every string come out ⟦marked⟧, which a desktop test uses to check the main screens go
-through it. Each language is `locales/<id>.json`, built in and listed in `LANGUAGES`; the server
-serves them (`/locales.json`, `/locales/<id>.json`) to the web client, whose `tr`, `trf` and `mark`
-work the same way. `locales/template.json` lists every string either client passes to them; a test
-in `rtveli-i18n` keeps it current and refuses languages with words for strings gone from the code.
-English only for now: the main screens are wrapped (navigation, Settings' General part and tabs,
-the message box, details, the shortcut sheet, the first start), the rest still to come. What
-agents are told stays English.
+after translating, so a language can move them; `trn(n, "{n} task", "{n} tasks", …)` picks a count's
+form by the language's CLDR plural rules (`plural()` on the desktop, the browser's
+`Intl.PluralRules` on the web), its words keyed by the English plural; `mark("…")` marks a string
+defined in one place and translated where it's shown (a tab's label, a section's title: the drawing
+helpers call `tr`). The language in use is per thread, the window's, so tests can switch it on their
+own: `use_marked` makes every string come out ⟦marked⟧, which a desktop test uses to open every
+preview scene and check none shows a template string as plain English. Each language is
+`locales/<id>.json`, built in and listed in `LANGUAGES`; the server serves them (`/locales.json`,
+`/locales/<id>.json`) to the web client, whose `tr`, `trf`, `trn` and `mark` work the same way; the
+web's dates follow the language chosen there. `locales/template.json` lists every string either
+client passes to them (comment lines aside); a test in `rtveli-i18n` keeps it current and refuses
+languages with words for strings gone from the code, or forms for strings that aren't counts.
+English only for now, with every screen wrapped. What stays English: what agents are told, names (of
+programs, models, the demo's agents and suggestions), what Core and the server write (errors, the
+schedule line, the activity log's summaries, Rtveli's notes in a chat), and the Activity CSV.
 
 ## Rate limits
 

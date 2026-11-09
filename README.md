@@ -158,8 +158,9 @@ cargo run -p rtveli-app
   makes an agent, ⌘F searches what was said, and Esc goes back from a page (from a field, press it
   twice: the first leaves the field). Ctrl instead of ⌘ off macOS.
 - **Languages.** Settings → General → Language: the system's (or the browser's), or one chosen.
-  Rtveli is in English for now; the main screens' words are ready to translate, and adding a
-  language is one JSON file ([locales/README.md](locales/README.md)).
+  Rtveli is in English for now; every screen's words are ready to translate (counts too, in each
+  language's own plural forms), and adding a language is one JSON file
+  ([locales/README.md](locales/README.md)).
 - **Backups and exports.** Settings → Workspace → **Back up…** writes a folder with your chats,
   agents, tasks and settings and the files attached to messages; **Restore from a backup…** puts one
   back, setting what was there aside. On a server, `rtveli-server backup FOLDER`. **Export chat**,
