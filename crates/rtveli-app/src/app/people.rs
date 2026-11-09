@@ -5,6 +5,7 @@
 use rtveli_core::Command;
 use rtveli_core::Outcome;
 use rtveli_core::model::{AgentId, HookId, HookSpec, PersonId};
+use rtveli_i18n::trf;
 use rune::{TextEdit, Tx};
 
 use super::App;
@@ -101,7 +102,9 @@ impl App {
                 self.hooks = Hooks { made: Some(Secret { name, address }), ..Hooks::default() };
                 self.copied = None;
             }
-            Ok(other) => self.hooks.error = Some(format!("The server answered {other:?}.")),
+            Ok(other) => {
+                self.hooks.error = Some(trf("The server answered {answer}.", &[("answer", &format!("{other:?}"))]))
+            }
             Err(e) => self.hooks.error = Some(e.to_string()),
         }
     }

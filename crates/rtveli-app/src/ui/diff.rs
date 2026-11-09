@@ -5,6 +5,7 @@ use std::path::Path;
 use std::rc::Rc;
 
 use rtveli_core::model::{FileEdit, MessageId};
+use rtveli_i18n::{tr, trf, trn};
 use rune::{El, col, row, spacer, text};
 use rune_kit::Kit;
 use rune_kit::diff::{FileDiff, LineKind};
@@ -122,8 +123,8 @@ pub fn view(app: &App, message: MessageId, index: usize, edit: &FileEdit, folder
     let name = text(shown_path.clone())
         .key(format!("diff-path-{}-{index}", message.0))
         .role("link")
-        .label(format!("Open {shown_path}"))
-        .help(format!("Open {}", whole.display()))
+        .label(trf("Open {file}", &[("file", &shown_path)]))
+        .help(trf("Open {file}", &[("file", &whole.display().to_string())]))
         .focusable(true)
         .font(k.ty.mono)
         .color(k.c.text_base)
@@ -141,7 +142,7 @@ pub fn view(app: &App, message: MessageId, index: usize, edit: &FileEdit, folder
             row()
                 .key(format!("diff-fold-{}-{index}", message.0))
                 .role("button")
-                .label(if folded { "Show the changes" } else { "Fold the changes" })
+                .label(if folded { tr("Show the changes") } else { tr("Fold the changes") })
                 .focusable(true)
                 .expanded(!folded)
                 .child(
@@ -152,7 +153,7 @@ pub fn view(app: &App, message: MessageId, index: usize, edit: &FileEdit, folder
         )
         .child(name)
         .child(spacer())
-        .child(text(if new_file { "new file".into() } else { String::new() }).font(k.ty.small).color(k.c.text_muted))
+        .child(text(if new_file { tr("new file") } else { String::new() }).font(k.ty.small).color(k.c.text_muted))
         .child(text(format!("+{}", diff.added)).font(k.ty.small).color(k.c.success.fg))
         .child(text(format!("−{}", diff.removed)).font(k.ty.small).color(k.c.danger.fg));
 
@@ -173,7 +174,11 @@ pub fn view(app: &App, message: MessageId, index: usize, edit: &FileEdit, folder
         body = body.child(line_row);
     }
     if diff.hidden > 0 || full {
-        let label = if full { "Show less".to_string() } else { format!("\u{2026} {} more lines", diff.hidden) };
+        let label = if full {
+            tr("Show less")
+        } else {
+            trn(diff.hidden as u64, "\u{2026} {n} more line", "\u{2026} {n} more lines", &[])
+        };
         body = body.child(
             text(label)
                 .key(format!("diff-more-{}-{index}", message.0))

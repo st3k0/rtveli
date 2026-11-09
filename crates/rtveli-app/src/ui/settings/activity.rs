@@ -1,6 +1,7 @@
 //! Settings → Activity: who answered, approved, merged, invited, and what webhooks posted.
 
 use rtveli_core::model::ActivityKind;
+use rtveli_i18n::{mark, tr, trf};
 use rune::{El, col, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 
@@ -12,7 +13,7 @@ pub fn view(app: &App, k: &Kit) -> Vec<El> {
     let view = &app.activity;
     let mut filters = row().key("activity-filters").gap(6.0).flex_wrap().child(form::chip(
         "activity-kind-all".into(),
-        "All".into(),
+        tr("All"),
         view.kind.is_none(),
         None,
         Box::new(|s| s.filter_activity(None)),
@@ -21,7 +22,7 @@ pub fn view(app: &App, k: &Kit) -> Vec<El> {
     for kind in ActivityKind::ALL {
         filters = filters.child(form::chip(
             format!("activity-kind-{}", kind.id()),
-            kind.label().into(),
+            tr(label(kind)),
             view.kind == Some(kind),
             None,
             Box::new(move |s| s.filter_activity(Some(kind))),
@@ -29,7 +30,7 @@ pub fn view(app: &App, k: &Kit) -> Vec<El> {
         ));
     }
     let shown = app.shown_activity();
-    let export = Button::new("Export CSV…")
+    let export = Button::new(tr("Export CSV…"))
         .variant(ButtonVariant::Neutral)
         .disabled(shown.is_empty())
         .on_press_tx(|s: &mut App, tx| s.export_activity(tx))
@@ -41,7 +42,7 @@ pub fn view(app: &App, k: &Kit) -> Vec<El> {
             .gap(10.0)
             .center_y()
             .child(
-                text("The latest 500, newest first. Export saves what's shown.")
+                text(tr("The latest 500, newest first. Export saves what's shown."))
                     .font(k.ty.small)
                     .color(k.c.text_muted)
                     .grow(1.0)
@@ -51,7 +52,7 @@ pub fn view(app: &App, k: &Kit) -> Vec<El> {
     );
     if let Some(path) = &view.saved {
         top = top.child(
-            text(format!("Saved to {}", tidy_path(path)))
+            text(trf("Saved to {file}", &[("file", &tidy_path(path))]))
                 .key("activity-saved")
                 .font(k.ty.small)
                 .color(k.c.success.fg)
@@ -65,12 +66,14 @@ pub fn view(app: &App, k: &Kit) -> Vec<El> {
 
     let mut list = card(k).key("activity-list").gap(0.0).padding(0.0);
     if view.entries.is_none() && view.error.is_none() {
-        list = list.child(row().px(14.0).py(12.0).child(text("Reading…").font(k.ty.small).color(k.c.text_muted)));
+        list = list.child(row().px(14.0).py(12.0).child(text(tr("Reading…")).font(k.ty.small).color(k.c.text_muted)));
     } else if shown.is_empty() {
         let note = if view.kind.is_some() {
-            "Nothing of this kind yet."
+            tr("Nothing of this kind yet.")
         } else {
-            "Nothing yet. Permission answers, approvals, reviews, merges, invites and webhook tasks show here, with who did each."
+            tr(
+                "Nothing yet. Permission answers, approvals, reviews, merges, invites and webhook tasks show here, with who did each.",
+            )
         };
         list = list
             .child(row().px(14.0).py(12.0).child(text(note).font(k.ty.small).color(k.c.text_muted).wrap().w_full()));
@@ -87,7 +90,7 @@ pub fn view(app: &App, k: &Kit) -> Vec<El> {
                     .w(130.0)
                     .gap(2.0)
                     .child(text(app.core.local_time(entry.at)).font(k.ty.small).color(k.c.text_muted))
-                    .child(text(entry.kind.label()).font(k.ty.small).color(k.c.text_faint)),
+                    .child(text(tr(label(entry.kind))).font(k.ty.small).color(k.c.text_faint)),
             )
             .child(
                 col()
@@ -100,5 +103,20 @@ pub fn view(app: &App, k: &Kit) -> Vec<El> {
             );
         list = list.child(super::usage::divided(i, line, k));
     }
-    vec![section("Activity", col().w_full().gap(12.0).child(top).child(list), k)]
+    vec![section(mark("Activity"), col().w_full().gap(12.0).child(top).child(list), k)]
+}
+
+/// A kind's name, as the filters and the list show it. The CSV export keeps the model's English.
+fn label(kind: ActivityKind) -> &'static str {
+    match kind {
+        ActivityKind::Permission => mark("Permission"),
+        ActivityKind::Approval => mark("Approval"),
+        ActivityKind::Review => mark("Review"),
+        ActivityKind::Merge => mark("Merge"),
+        ActivityKind::Discard => mark("Discard"),
+        ActivityKind::PullRequest => mark("Pull request"),
+        ActivityKind::Invite => mark("Invite"),
+        ActivityKind::Removal => mark("Removal"),
+        ActivityKind::Webhook => mark("Webhook"),
+    }
 }

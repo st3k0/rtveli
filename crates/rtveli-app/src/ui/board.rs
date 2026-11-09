@@ -2,6 +2,7 @@
 //! branch their work is on), and what can happen to it next. A form above writes a task.
 
 use rtveli_core::model::{ChannelKind, Task, TaskStatus};
+use rtveli_i18n::{mark, tr};
 use rune::{El, col, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, Kit, TextArea, TextInput};
 
@@ -10,17 +11,21 @@ use crate::app::App;
 
 pub fn view(app: &App, k: &Kit) -> El {
     let header = header_bar("board-header")
-        .child(text("Board").font(k.ty.ui_medium).color(k.c.text_base))
+        .child(text(tr("Board")).font(k.ty.ui_medium).color(k.c.text_base))
         .child(spacer())
         .children(app.core.place().can_manage().then(|| {
-            Button::new("Import GitHub issues")
+            Button::new(tr("Import GitHub issues"))
                 .variant(ButtonVariant::GhostMuted)
                 .on_press(App::toggle_import)
                 .build(k)
                 .key("board-import")
         }))
         .child(
-            Button::new("New task").variant(ButtonVariant::Submit).on_press(App::new_task).build(k).key("board-new"),
+            Button::new(tr("New task"))
+                .variant(ButtonVariant::Submit)
+                .on_press(App::new_task)
+                .build(k)
+                .key("board-new"),
         );
     let mut body = col().key("board").w_full().padding(20.0).gap(16.0);
     if app.import.choosing {
@@ -30,7 +35,7 @@ pub fn view(app: &App, k: &Kit) -> El {
             .gap(6.0)
             .flex_wrap()
             .center_y()
-            .child(text("The open issues of the repository of").font(k.ty.small).color(k.c.text_muted));
+            .child(text(tr("The open issues of the repository of")).font(k.ty.small).color(k.c.text_muted));
         for agent in app.core.agents() {
             let id = agent.id;
             whose = whose.child(
@@ -63,11 +68,11 @@ pub fn view(app: &App, k: &Kit) -> El {
                 row()
                     .gap(6.0)
                     .center_y()
-                    .child(text(status.label()).font(k.ty.small_medium).color(k.c.text_muted))
+                    .child(text(tr(status_label(status))).font(k.ty.small_medium).color(k.c.text_muted))
                     .child(text(tasks.len().to_string()).font(k.ty.small).color(k.c.text_faint)),
             );
         if tasks.is_empty() {
-            column = column.child(text("Nothing here.").font(k.ty.small).color(k.c.text_faint).py(6.0));
+            column = column.child(text(tr("Nothing here.")).font(k.ty.small).color(k.c.text_faint).py(6.0));
         }
         for task in tasks {
             column = column.child(card(app, task, k));
@@ -91,7 +96,7 @@ fn card(app: &App, task: &Task, k: &Kit) -> El {
         .key(format!("task-{}", id.0))
         .role("button")
         .label(task.spec.title.clone())
-        .help("Edit")
+        .help(tr("Edit"))
         .w_full()
         .padding(10.0)
         .gap(8.0)
@@ -113,13 +118,13 @@ fn card(app: &App, task: &Task, k: &Kit) -> El {
                 who = who.child(chat::branch_pill(&branch, k));
             }
         }
-        None => who = who.child(text("Nobody yet").font(k.ty.small).color(k.c.text_faint)),
+        None => who = who.child(text(tr("Nobody yet")).font(k.ty.small).color(k.c.text_faint)),
     }
     out = out.child(who);
     if let Some(source) = &task.spec.source {
         out = out.child(text(source.clone()).font(k.ty.small).color(k.c.text_faint).truncate().w_full());
     }
-    let button = |label: &str, key: &str, variant: ButtonVariant, press: Box<dyn Fn(&mut App)>| {
+    let button = |label: String, key: &str, variant: ButtonVariant, press: Box<dyn Fn(&mut App)>| {
         Button::new(label)
             .variant(variant)
             .on_press(move |s: &mut App| press(s))
@@ -130,12 +135,12 @@ fn card(app: &App, task: &Task, k: &Kit) -> El {
     match task.status {
         TaskStatus::Todo if task.spec.assignee.is_some() => {
             actions =
-                actions.child(button("Start", "start", ButtonVariant::Submit, Box::new(move |s| s.start_task(id))));
+                actions.child(button(tr("Start"), "start", ButtonVariant::Submit, Box::new(move |s| s.start_task(id))));
         }
         TaskStatus::Todo => {}
         TaskStatus::Doing => {
             actions = actions.child(button(
-                "Open chat",
+                tr("Open chat"),
                 "chat",
                 ButtonVariant::Neutral,
                 Box::new(move |s| s.open_task_chat(id)),
@@ -144,14 +149,14 @@ fn card(app: &App, task: &Task, k: &Kit) -> El {
         TaskStatus::Review => {
             actions = actions
                 .child(button(
-                    "Done",
+                    tr("Done"),
                     "done",
                     ButtonVariant::Submit,
                     Box::new(move |s| s.move_task(id, TaskStatus::Done)),
                 ))
-                .child(button("Open chat", "chat", ButtonVariant::Neutral, Box::new(move |s| s.open_task_chat(id))))
+                .child(button(tr("Open chat"), "chat", ButtonVariant::Neutral, Box::new(move |s| s.open_task_chat(id))))
                 .child(button(
-                    "Back to To do",
+                    tr("Back to To do"),
                     "todo",
                     ButtonVariant::GhostMuted,
                     Box::new(move |s| s.move_task(id, TaskStatus::Todo)),
@@ -159,7 +164,7 @@ fn card(app: &App, task: &Task, k: &Kit) -> El {
         }
         TaskStatus::Done => {
             actions = actions.child(button(
-                "Reopen",
+                tr("Reopen"),
                 "reopen",
                 ButtonVariant::GhostMuted,
                 Box::new(move |s| s.move_task(id, TaskStatus::Todo)),
@@ -174,14 +179,14 @@ fn card(app: &App, task: &Task, k: &Kit) -> El {
 fn task_form(app: &App, k: &Kit) -> El {
     let editor = &app.task_form;
     let title = TextInput::new(&editor.title)
-        .placeholder("Fix the failing sign-in test")
+        .placeholder(tr("Fix the failing sign-in test"))
         .width(None)
         .on_edit(|s: &mut App| &mut s.task_form.title)
         .on_submit(|s: &mut App, _| s.save_task())
         .build(k)
         .key("task-title");
     let notes = TextArea::new(&editor.notes)
-        .placeholder("Where, how, and what done looks like.")
+        .placeholder(tr("Where, how, and what done looks like."))
         .rows(3)
         .width(None)
         .on_edit(|s: &mut App| &mut s.task_form.notes)
@@ -192,7 +197,7 @@ fn task_form(app: &App, k: &Kit) -> El {
     };
     let mut who = row().gap(6.0).flex_wrap().child(chip(
         "task-nobody".into(),
-        "Nobody yet".into(),
+        tr("Nobody yet"),
         editor.assignee.is_none(),
         None,
         Box::new(|s| s.choose_task_assignee(None)),
@@ -209,7 +214,7 @@ fn task_form(app: &App, k: &Kit) -> El {
     }
     let mut place = row().gap(6.0).flex_wrap().child(chip(
         "task-place-own".into(),
-        "Its agent's own chat".into(),
+        tr("Its agent's own chat"),
         editor.channel.is_none(),
         None,
         Box::new(|s| s.choose_task_channel(None)),
@@ -235,9 +240,9 @@ fn task_form(app: &App, k: &Kit) -> El {
         .border(1.0, k.c.border_weak)
         .child(title)
         .child(notes)
-        .child(text("Who does it").font(k.ty.small_medium).color(k.c.text_muted))
+        .child(text(tr("Who does it")).font(k.ty.small_medium).color(k.c.text_muted))
         .child(who)
-        .child(text("Where it's worked on").font(k.ty.small_medium).color(k.c.text_muted))
+        .child(text(tr("Where it's worked on")).font(k.ty.small_medium).color(k.c.text_muted))
         .child(place);
     if let Some(error) = &editor.error {
         out = out.child(form::error("task-error", error, k));
@@ -245,7 +250,7 @@ fn task_form(app: &App, k: &Kit) -> El {
     let mut buttons = row().w_full().gap(8.0);
     if let Some(id) = editor.editing.filter(|_| app.core.place().can_manage()) {
         buttons = buttons.child(
-            Button::new("Delete task")
+            Button::new(tr("Delete task"))
                 .variant(ButtonVariant::GhostMuted)
                 .on_press(move |s: &mut App| {
                     s.delete_task(id);
@@ -259,18 +264,28 @@ fn task_form(app: &App, k: &Kit) -> El {
         buttons
             .child(spacer())
             .child(
-                Button::new("Cancel")
+                Button::new(tr("Cancel"))
                     .variant(ButtonVariant::GhostMuted)
                     .on_press(App::cancel_task)
                     .build(k)
                     .key("task-cancel"),
             )
             .child(
-                Button::new(if editor.editing.is_some() { "Save" } else { "Put it on the board" })
+                Button::new(if editor.editing.is_some() { tr("Save") } else { tr("Put it on the board") })
                     .variant(ButtonVariant::Submit)
                     .on_press(App::save_task)
                     .build(k)
                     .key("task-save"),
             ),
     )
+}
+
+/// A column's name, as the board shows it.
+pub(crate) fn status_label(status: TaskStatus) -> &'static str {
+    match status {
+        TaskStatus::Todo => mark("To do"),
+        TaskStatus::Doing => mark("Doing"),
+        TaskStatus::Review => mark("In review"),
+        TaskStatus::Done => mark("Done"),
+    }
 }
