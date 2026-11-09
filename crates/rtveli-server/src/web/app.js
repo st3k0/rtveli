@@ -75,8 +75,22 @@ function showError(message) {
 // come from /locales/<id>.json; what it lacks stays English. The choice is kept per browser.
 const LANGUAGE_KEY = "rtveli.language";
 const i18n = { words: {}, id: "en", languages: [{ id: "en", name: "English" }] };
-const tr = (text) => i18n.words[text] || text;
-const trf = (text, vars) => tr(text).replace(/\{(\w+)\}/g, (all, name) => (name in vars ? String(vars[name]) : all));
+const said = (text) => (typeof i18n.words[text] === "string" && i18n.words[text].trim() ? i18n.words[text] : null);
+const tr = (text) => said(text) || text;
+const fill = (text, vars) => text.replace(/\{(\w+)\}/g, (all, name) => (name in vars ? String(vars[name]) : all));
+const trf = (text, vars) => fill(tr(text), vars);
+// A count's words, as trn(3, "{n} task", "{n} tasks"): the language's form for n, by its
+// plural rules; {n} is the count unless vars gives its own n ("1,204").
+function trn(n, one, other, vars = {}) {
+  const forms = i18n.words[other];
+  let text = n === 1 ? one : other;
+  if (typeof forms === "string" && forms.trim()) text = forms;
+  else if (forms && typeof forms === "object") {
+    const form = forms[new Intl.PluralRules(i18n.id).select(n)] || forms.other;
+    if (form && form.trim()) text = form;
+  }
+  return fill(text, { n, ...vars });
+}
 const mark = (text) => text;
 async function loadLanguage() {
   try {
