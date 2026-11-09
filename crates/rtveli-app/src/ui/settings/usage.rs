@@ -2,6 +2,7 @@
 //! each model's price (owners set them).
 
 use rtveli_core::model::{ModelPrice, Share, Spend};
+use rtveli_i18n::{mark, tr, trf};
 use rune::{El, col, el, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, Kit, TextInput};
 
@@ -14,13 +15,13 @@ const CHART_HEIGHT: f32 = 96.0;
 
 pub fn view(app: &App, k: &Kit) -> Vec<El> {
     let Some(report) = &app.usage.report else {
-        let message = app.usage.error.clone().unwrap_or_else(|| "Loading…".into());
-        return vec![section("Usage", card(k).child(text(message).font(k.ty.small).color(k.c.text_muted)), k)];
+        let message = app.usage.error.clone().unwrap_or_else(|| tr("Loading…"));
+        return vec![section(mark("Usage"), card(k).child(text(message).font(k.ty.small).color(k.c.text_muted)), k)];
     };
     let mut parts = vec![last_days(app, k)];
     if !report.agents.is_empty() {
-        parts.push(section("By agent", shares("usage-agent", &report.agents, k), k));
-        parts.push(section("By channel", shares("usage-channel", &report.channels, k), k));
+        parts.push(section(mark("By agent"), shares("usage-agent", &report.agents, k), k));
+        parts.push(section(mark("By channel"), shares("usage-channel", &report.channels, k), k));
     }
     parts.push(budgets(app, k));
     parts.push(models(app, k));
@@ -33,10 +34,8 @@ fn budgets(app: &App, k: &Kit) -> El {
     let manage = app.core.place().can_manage();
     let mut list = card(k).key("budgets").gap(0.0).padding(0.0);
     for (i, state) in report.budgets.iter().enumerate() {
-        let (title, period) = match &state.name {
-            Some(name) => (name.clone(), "today"),
-            None => ("The workspace".to_string(), "this month"),
-        };
+        let today = state.name.is_some();
+        let title = state.name.clone().unwrap_or_else(|| tr("The workspace"));
         let limit = state.budget.limit;
         let amount = match limit {
             rtveli_core::model::Limit::Tokens(n) | rtveli_core::model::Limit::Dollars(n) => n.max(1),
@@ -69,9 +68,17 @@ fn budgets(app: &App, k: &Kit) -> El {
                         .center_y()
                         .child(text(title).font(k.ty.ui_medium).color(k.c.text_base))
                         .child(
-                            text(format!("{} of {} {period}", limit.spent_label(state.spent), limit.label()))
-                                .font(k.ty.small)
-                                .color(if reached { k.c.danger.fg } else { k.c.text_muted }),
+                            text({
+                                let (spent, limit) = (limit.spent_label(state.spent), limit.label());
+                                let args = [("spent", spent.as_str()), ("limit", limit.as_str())];
+                                if today {
+                                    trf("{spent} of {limit} today", &args)
+                                } else {
+                                    trf("{spent} of {limit} this month", &args)
+                                }
+                            })
+                            .font(k.ty.small)
+                            .color(if reached { k.c.danger.fg } else { k.c.text_muted }),
                         ),
                 )
                 .child(bar),
@@ -79,7 +86,7 @@ fn budgets(app: &App, k: &Kit) -> El {
         if manage {
             let agent = state.budget.agent;
             line = line.child(
-                Button::new("Remove")
+                Button::new(tr("Remove"))
                     .variant(ButtonVariant::GhostMuted)
                     .on_press(move |s: &mut App| s.remove_budget(agent))
                     .build(k)
@@ -93,14 +100,14 @@ fn budgets(app: &App, k: &Kit) -> El {
             row()
                 .px(14.0)
                 .py(12.0)
-                .child(text("No budgets: agents spend as they need.").font(k.ty.small).color(k.c.text_muted)),
+                .child(text(tr("No budgets: agents spend as they need.")).font(k.ty.small).color(k.c.text_muted)),
         );
     }
     let mut part = col().w_full().gap(10.0).child(list);
     if manage {
         part = part.child(budget_form(app, k));
     }
-    section("Budgets", part, k)
+    section(mark("Budgets"), part, k)
 }
 
 /// Whose cap (the workspace this month, or an agent today), in tokens or dollars, how much.
@@ -108,7 +115,7 @@ fn budget_form(app: &App, k: &Kit) -> El {
     let form = &app.usage.budget;
     let mut whose = row().gap(6.0).flex_wrap().child(form::chip(
         "budget-scope-workspace".into(),
-        "The workspace, monthly".into(),
+        tr("The workspace, monthly"),
         form.agent.is_none(),
         None,
         Box::new(|s| s.choose_budget_scope(None)),
@@ -118,17 +125,19 @@ fn budget_form(app: &App, k: &Kit) -> El {
         let id = agent.id;
         whose = whose.child(form::chip(
             format!("budget-scope-{}", id.0),
-            format!("{}, daily", agent.name()),
+            trf("{name}, daily", &[("name", agent.name())]),
             form.agent == Some(id),
             Some(crate::ui::avatar::agent(app, id, 16.0)),
             Box::new(move |s| s.choose_budget_scope(Some(id))),
             k,
         ));
     }
-    let unit = rune_kit::SegmentedControl::new(&["Tokens", "Dollars"], Some(usize::from(form.dollars)))
-        .on_pick(|s: &mut App, i: usize, _| s.usage.budget.dollars = i == 1)
-        .build(k)
-        .key("budget-unit");
+    let units = [tr("Tokens"), tr("Dollars")];
+    let unit =
+        rune_kit::SegmentedControl::new(&[units[0].as_str(), units[1].as_str()], Some(usize::from(form.dollars)))
+            .on_pick(|s: &mut App, i: usize, _| s.usage.budget.dollars = i == 1)
+            .build(k)
+            .key("budget-unit");
     let amount = TextInput::new(&form.amount)
         .placeholder(if form.dollars { "20" } else { "2M" })
         .width(None)
@@ -138,7 +147,7 @@ fn budget_form(app: &App, k: &Kit) -> El {
         .key("budget-amount");
     let mut body = card(k)
         .key("budget-form")
-        .child(text("Set a budget").font(k.ty.small_medium).color(k.c.text_muted))
+        .child(text(tr("Set a budget")).font(k.ty.small_medium).color(k.c.text_muted))
         .child(whose)
         .child(
             row()
@@ -147,13 +156,13 @@ fn budget_form(app: &App, k: &Kit) -> El {
                 .center_y()
                 .child(unit)
                 .child(row().grow(1.0).shrink().child(amount))
-                .child(Button::new("Save budget").on_press(App::save_budget).build(k).key("budget-save")),
+                .child(Button::new(tr("Save budget")).on_press(App::save_budget).build(k).key("budget-save")),
         )
         .child(
-            text(
+            text(tr(
                 "Reached, an agent's next turns wait (they aren't dropped) until the day or month turns over, the \
                  budget is raised, or you let one more through. Dollars count priced turns only.",
-            )
+            ))
             .font(k.ty.small)
             .color(k.c.text_faint)
             .wrap()
@@ -170,7 +179,7 @@ fn last_days(app: &App, k: &Kit) -> El {
     let Some(report) = &app.usage.report else { return col() };
     let mut body = card(k).key("usage-total");
     if report.total.tokens.is_empty() {
-        body = body.child(text("Nothing spent in the last 30 days.").font(k.ty.ui).color(k.c.text_muted));
+        body = body.child(text(tr("Nothing spent in the last 30 days.")).font(k.ty.ui).color(k.c.text_muted));
     } else {
         body =
             body.child(text(report.total.label()).key("usage-total-label").font(k.ty.ui_medium).color(k.c.text_base));
@@ -198,19 +207,19 @@ fn last_days(app: &App, k: &Kit) -> El {
                     .color(k.c.text_faint),
             )
             .child(spacer())
-            .child(text("Today").font(k.ty.small).color(k.c.text_faint));
+            .child(text(tr("Today")).font(k.ty.small).color(k.c.text_faint));
         body = body.child(bars).child(ends);
     }
     body = body.child(
-        text(
+        text(tr(
             "Agents on Claude Code, Codex and the other programs spend from their plans, so they count tokens; price a model below to count money too. Ollama runs on this computer, free.",
-        )
+        ))
         .font(k.ty.small)
         .color(k.c.text_muted)
         .wrap()
         .w_full(),
     );
-    section("Last 30 days", body, k)
+    section(mark("Last 30 days"), body, k)
 }
 
 /// Rows of names and what each spent.
@@ -245,14 +254,15 @@ fn models(app: &App, k: &Kit) -> El {
         }
     }
     if priced.is_empty() {
-        list = list
-            .child(row().px(14.0).py(12.0).child(text("No models used yet.").font(k.ty.small).color(k.c.text_muted)));
+        list = list.child(
+            row().px(14.0).py(12.0).child(text(tr("No models used yet.")).font(k.ty.small).color(k.c.text_muted)),
+        );
     }
     for (i, (model, provider, spend, price)) in priced.into_iter().enumerate() {
         let under = match (&price, provider.is_empty()) {
             (Some(p), _) => price_label(p),
-            (None, false) => format!("{} · no price", provider_label(&provider)),
-            (None, true) => "No price".into(),
+            (None, false) => trf("{provider} · no price", &[("provider", &provider_label(&provider))]),
+            (None, true) => tr("No price"),
         };
         let mut line = row()
             .key(format!("usage-model-{}", key_of(&model)))
@@ -277,7 +287,7 @@ fn models(app: &App, k: &Kit) -> El {
         if manage {
             let edited = model.clone();
             line = line.child(
-                Button::new(if price.is_some() { "Change" } else { "Price…" })
+                Button::new(if price.is_some() { tr("Change") } else { tr("Price…") })
                     .variant(ButtonVariant::GhostMuted)
                     .on_press(move |s: &mut App| s.edit_price(&edited))
                     .build(k)
@@ -286,7 +296,7 @@ fn models(app: &App, k: &Kit) -> El {
             if price.is_some() {
                 let removed = model.clone();
                 line = line.child(
-                    Button::new("Remove")
+                    Button::new(tr("Remove"))
                         .variant(ButtonVariant::GhostMuted)
                         .on_press(move |s: &mut App| s.remove_price(removed.clone()))
                         .build(k)
@@ -303,14 +313,20 @@ fn models(app: &App, k: &Kit) -> El {
     if let Some(error) = &app.usage.error {
         part = part.child(form::error("usage-error", error, k));
     }
-    section("By model", part, k)
+    section(mark("By model"), part, k)
 }
 
 /// "$3 in · $15 out · $0.3 cached, per M tokens".
 fn price_label(price: &ModelPrice) -> String {
     let money = |n: f64| if n.fract() == 0.0 { format!("${n:.0}") } else { format!("${n}") };
-    let cached = price.cached.map(|c| format!(" · {} cached", money(c))).unwrap_or_default();
-    format!("{} in · {} out{cached}, per M tokens", money(price.input), money(price.output))
+    let (input, output) = (money(price.input), money(price.output));
+    match price.cached {
+        Some(cached) => trf(
+            "{input} in · {output} out · {cached} cached, per M tokens",
+            &[("input", &input), ("output", &output), ("cached", &money(cached))],
+        ),
+        None => trf("{input} in · {output} out, per M tokens", &[("input", &input), ("output", &output)]),
+    }
 }
 
 /// "Claude Code" for `claude_code`.
@@ -318,7 +334,7 @@ fn provider_label(id: &str) -> String {
     rtveli_core::model::ProviderKind::ALL
         .iter()
         .find(|k| k.id() == id)
-        .map_or_else(|| id.to_string(), |&k| crate::app::short_label(k).to_string())
+        .map_or_else(|| id.to_string(), |&k| tr(crate::app::short_label(k)))
 }
 
 /// A model's prices, in dollars per million tokens.
@@ -327,31 +343,31 @@ fn price_form(app: &App, k: &Kit) -> El {
     let input = |edit: &rune::TextEdit, placeholder: &str, key: &str, field: fn(&mut App) -> &mut rune::TextEdit| {
         TextInput::new(edit).placeholder(placeholder).width(None).on_edit(field).build(k).key(key.to_string())
     };
-    let labelled = |label: &str, field: El| {
+    let labelled = |label: String, field: El| {
         col()
             .grow(1.0)
             .shrink()
             .min_w(0.0)
             .gap(4.0)
-            .child(text(label.to_string()).font(k.ty.small).color(k.c.text_muted))
+            .child(text(label).font(k.ty.small).color(k.c.text_muted))
             .child(field)
     };
     let mut body = card(k)
         .key("price-form")
-        .child(text("Price a model, in dollars per million tokens").font(k.ty.small_medium).color(k.c.text_muted))
-        .child(labelled("Model", input(&f.model, "gpt-5", "price-model", |s| &mut s.usage.form.model)))
+        .child(text(tr("Price a model, in dollars per million tokens")).font(k.ty.small_medium).color(k.c.text_muted))
+        .child(labelled(tr("Model"), input(&f.model, "gpt-5", "price-model", |s| &mut s.usage.form.model)))
         .child(
             row()
                 .w_full()
                 .gap(8.0)
-                .child(labelled("Input", input(&f.input, "3", "price-input", |s| &mut s.usage.form.input)))
-                .child(labelled("Output", input(&f.output, "15", "price-output", |s| &mut s.usage.form.output)))
+                .child(labelled(tr("Input"), input(&f.input, "3", "price-input", |s| &mut s.usage.form.input)))
+                .child(labelled(tr("Output"), input(&f.output, "15", "price-output", |s| &mut s.usage.form.output)))
                 .child(labelled(
-                    "Cached (optional)",
+                    tr("Cached (optional)"),
                     input(&f.cached, "0.3", "price-cached", |s| &mut s.usage.form.cached),
                 )),
         )
-        .child(row().child(Button::new("Save price").on_press(App::save_price).build(k).key("price-save")));
+        .child(row().child(Button::new(tr("Save price")).on_press(App::save_price).build(k).key("price-save")));
     if let Some(error) = &f.error {
         body = body.child(form::error("price-error", error, k));
     }

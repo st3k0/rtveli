@@ -2,6 +2,7 @@
 //! Merge, Open a PR and Discard for those who manage the workspace.
 
 use rtveli_core::model::MessageId;
+use rtveli_i18n::{tr, trf};
 use rune::{El, ScrollSpec, col, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 
@@ -11,14 +12,14 @@ use crate::app::{App, BranchAction};
 pub fn view(app: &App, k: &Kit) -> El {
     let Some(view) = &app.changes else { return col() };
     let agent = view.agent;
-    let name = app.core.agent(agent).map_or("The agent", |a| a.name()).to_string();
+    let name = app.core.agent(agent).map_or_else(|| tr("The agent"), |a| a.name().to_string());
     let branch = app.core.branch_of(agent);
     let mut header = header_bar("changes-header").child(avatar::agent(app, agent, 26.0)).child(
         col()
             .gap(1.0)
             .grow(1.0)
             .shrink()
-            .child(text(format!("{name}'s changes")).font(k.ty.ui_medium).color(k.c.text_base))
+            .child(text(trf("{name}'s changes", &[("name", &name)])).font(k.ty.ui_medium).color(k.c.text_base))
             .child(
                 text(branch.as_ref().map_or_else(String::new, |b| format!("{} \u{2192} {}", b.name, b.base)))
                     .font(k.ty.small)
@@ -29,7 +30,7 @@ pub fn view(app: &App, k: &Kit) -> El {
         header = header.child(chat::branch_pill(branch, k));
     }
     header = header.child(
-        Button::new("Back")
+        Button::new(tr("Back"))
             .variant(ButtonVariant::GhostMuted)
             .on_press(move |s: &mut App| s.open_agent(agent))
             .build(k)
@@ -52,7 +53,7 @@ pub fn view(app: &App, k: &Kit) -> El {
         );
         if view.conflict {
             line = line.child(
-                Button::new(format!("Ask {name} to rebase"))
+                Button::new(trf("Ask {name} to rebase", &[("name", &name)]))
                     .on_press(App::ask_to_rebase)
                     .build(k)
                     .key("changes-rebase"),
@@ -64,7 +65,7 @@ pub fn view(app: &App, k: &Kit) -> El {
         Err(error) => body = body.child(text(error.clone()).font(k.ty.ui).color(k.c.text_muted).wrap().w_full()),
         Ok(files) if files.is_empty() => {
             body = body.child(
-                text(format!("No changes yet. What {name} changes on its branch shows here."))
+                text(trf("No changes yet. What {name} changes on its branch shows here.", &[("name", &name)]))
                     .key("changes-empty")
                     .font(k.ty.ui)
                     .color(k.c.text_muted),
@@ -94,12 +95,14 @@ pub fn view(app: &App, k: &Kit) -> El {
 pub fn pull_request(pull: &rtveli_core::model::PullRequest, k: &Kit) -> El {
     use rtveli_core::model::{Checks, PullState};
     let (line, color) = match (pull.state, pull.checks) {
-        (PullState::Merged, _) => ("merged".to_string(), k.c.success.fg),
-        (PullState::Closed, _) => ("closed without merging".to_string(), k.c.text_muted),
-        (PullState::Open, Checks::Failing) => (format!("checks failing: {}", pull.failing.join(", ")), k.c.danger.fg),
-        (PullState::Open, Checks::Pending) => ("checks running".to_string(), k.c.warning.fg),
-        (PullState::Open, Checks::Passing) => ("checks pass".to_string(), k.c.success.fg),
-        (PullState::Open, Checks::None) => ("open, no checks yet".to_string(), k.c.text_muted),
+        (PullState::Merged, _) => (tr("merged"), k.c.success.fg),
+        (PullState::Closed, _) => (tr("closed without merging"), k.c.text_muted),
+        (PullState::Open, Checks::Failing) => {
+            (trf("checks failing: {checks}", &[("checks", &pull.failing.join(", "))]), k.c.danger.fg)
+        }
+        (PullState::Open, Checks::Pending) => (tr("checks running"), k.c.warning.fg),
+        (PullState::Open, Checks::Passing) => (tr("checks pass"), k.c.success.fg),
+        (PullState::Open, Checks::None) => (tr("open, no checks yet"), k.c.text_muted),
     };
     let url = pull.url.clone();
     row()
@@ -112,10 +115,14 @@ pub fn pull_request(pull: &rtveli_core::model::PullRequest, k: &Kit) -> El {
         .fill(super::tone(k, 0.04))
         .border(1.0, k.c.border_weak)
         .child(rune::el().size(8.0, 8.0).radius(4.0).fill(color))
-        .child(text(format!("Pull request #{}", pull.number)).font(k.ty.ui_medium).color(k.c.text_base))
+        .child(
+            text(trf("Pull request #{number}", &[("number", &pull.number.to_string())]))
+                .font(k.ty.ui_medium)
+                .color(k.c.text_base),
+        )
         .child(text(line).key("pull-request-state").font(k.ty.small).color(color).wrap().grow(1.0).shrink())
         .child(
-            Button::new("Open on GitHub")
+            Button::new(tr("Open on GitHub"))
                 .variant(ButtonVariant::GhostMuted)
                 .on_press_tx(move |s: &mut App, tx| s.open_link(&url, tx))
                 .build(k)
@@ -128,17 +135,22 @@ fn review(app: &App, name: &str, branch: Option<&rtveli_core::BranchState>, k: &
     let needs = branch.is_some_and(|b| b.needs_review);
     let (status, color) = match branch.and_then(|b| b.review.as_ref()) {
         Some(r) if r.approved => {
-            let said = if r.note.is_empty() { String::new() } else { format!(": {}", r.note) };
-            (format!("{} approved it as it is{said}", r.by), k.c.success.fg)
+            let said = if r.note.is_empty() {
+                trf("{name} approved it as it is", &[("name", &r.by)])
+            } else {
+                trf("{name} approved it as it is: {note}", &[("name", &r.by), ("note", &r.note)])
+            };
+            (said, k.c.success.fg)
         }
-        Some(r) => (format!("{} asked for changes: {}", r.by, r.note), k.c.warning.fg),
-        None if needs => {
-            (format!("Not reviewed as it is. {name}'s branch merges only once a review approves it."), k.c.warning.fg)
-        }
-        None => ("Not reviewed as it is.".to_string(), k.c.text_muted),
+        Some(r) => (trf("{name} asked for changes: {note}", &[("name", &r.by), ("note", &r.note)]), k.c.warning.fg),
+        None if needs => (
+            trf("Not reviewed as it is. {name}'s branch merges only once a review approves it.", &[("name", name)]),
+            k.c.warning.fg,
+        ),
+        None => (tr("Not reviewed as it is."), k.c.text_muted),
     };
     let note = rune_kit::TextInput::new(&app.review_note)
-        .placeholder("What you found, or what to change")
+        .placeholder(tr("What you found, or what to change"))
         .width(None)
         .on_edit(|s: &mut App| &mut s.review_note)
         .build(k)
@@ -155,7 +167,7 @@ fn review(app: &App, name: &str, branch: Option<&rtveli_core::BranchState>, k: &
             row()
                 .gap(6.0)
                 .center_y()
-                .child(text("Review").font(k.ty.small_medium).color(k.c.text_muted))
+                .child(text(tr("Review")).font(k.ty.small_medium).color(k.c.text_muted))
                 .child(text(status).key("review-status").font(k.ty.small).color(color).wrap().grow(1.0).shrink()),
         )
         .child(
@@ -165,14 +177,14 @@ fn review(app: &App, name: &str, branch: Option<&rtveli_core::BranchState>, k: &
                 .center_y()
                 .child(row().grow(1.0).shrink().child(note))
                 .child(
-                    Button::new("Approve")
+                    Button::new(tr("Approve"))
                         .variant(ButtonVariant::Submit)
                         .on_press(|s: &mut App| s.review_branch(true))
                         .build(k)
                         .key("review-approve"),
                 )
                 .child(
-                    Button::new("Ask for changes")
+                    Button::new(tr("Ask for changes"))
                         .variant(ButtonVariant::Neutral)
                         .on_press(|s: &mut App| s.review_branch(false))
                         .build(k)
@@ -185,16 +197,18 @@ fn review(app: &App, name: &str, branch: Option<&rtveli_core::BranchState>, k: &
 fn actions(app: &App, name: &str, base: &str, k: &Kit) -> El {
     let confirm = app.changes.as_ref().and_then(|c| c.confirm);
     let question = match confirm {
-        Some(BranchAction::Discard) => Some(format!("Throw away all of {name}'s changes? This can't be undone.")),
+        Some(BranchAction::Discard) => {
+            Some(trf("Throw away all of {name}'s changes? This can't be undone.", &[("name", name)]))
+        }
         Some(BranchAction::PullRequest) => {
-            Some(format!("Push {name}'s branch to your remote and open a pull request on GitHub?"))
+            Some(trf("Push {name}'s branch to your remote and open a pull request on GitHub?", &[("name", name)]))
         }
         _ => None,
     };
     if let (Some(question), Some(action)) = (question, confirm) {
         let (label, variant) = match action {
-            BranchAction::Discard => ("Discard", ButtonVariant::Danger),
-            _ => ("Push and open", ButtonVariant::Submit),
+            BranchAction::Discard => (tr("Discard"), ButtonVariant::Danger),
+            _ => (tr("Push and open"), ButtonVariant::Submit),
         };
         return row()
             .key("changes-confirm")
@@ -203,7 +217,7 @@ fn actions(app: &App, name: &str, base: &str, k: &Kit) -> El {
             .center_y()
             .child(text(question).font(k.ty.ui).color(k.c.text_base).wrap().grow(1.0).shrink())
             .child(
-                Button::new("Cancel")
+                Button::new(tr("Cancel"))
                     .variant(ButtonVariant::GhostMuted)
                     .on_press(App::cancel_branch_action)
                     .build(k)
@@ -226,23 +240,23 @@ fn actions(app: &App, name: &str, base: &str, k: &Kit) -> El {
             let branch = app.changes.as_ref().and_then(|c| app.core.branch_of(c.agent));
             let waiting =
                 branch.as_ref().is_some_and(|b| b.needs_review && !b.review.as_ref().is_some_and(|r| r.approved));
-            Button::new(format!("Merge into {base}"))
+            Button::new(trf("Merge into {branch}", &[("branch", base)]))
                 .variant(ButtonVariant::Submit)
                 .disabled(waiting)
-                .help(if waiting { "Needs an approved review first" } else { "" })
+                .help(if waiting { tr("Needs an approved review first") } else { String::new() })
                 .on_press(|s: &mut App| s.branch_action(BranchAction::Merge))
                 .build(k)
                 .key("changes-merge")
         })
         .child(
-            Button::new("Open a pull request")
+            Button::new(tr("Open a pull request"))
                 .on_press(|s: &mut App| s.branch_action(BranchAction::PullRequest))
                 .build(k)
                 .key("changes-pr"),
         )
         .child(spacer())
         .child(
-            Button::new("Discard")
+            Button::new(tr("Discard"))
                 .variant(ButtonVariant::GhostMuted)
                 .on_press(|s: &mut App| s.branch_action(BranchAction::Discard))
                 .build(k)

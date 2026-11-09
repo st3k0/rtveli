@@ -4,7 +4,7 @@
 
 use rtveli_core::Status;
 use rtveli_core::model::{ProviderKind, RunStatus};
-use rtveli_i18n::{mark, tr};
+use rtveli_i18n::{mark, tr, trf};
 use rune::{Color, El, Icon, col, el, icon, row, spacer};
 use rune_kit::Kit;
 
@@ -38,7 +38,7 @@ pub fn view(app: &App, k: &Kit) -> El {
     let settings = app.pane == Pane::Settings;
     rail.child(el().w(28.0).h(1.0).my(4.0).fill(k.c.border_weak)).child(button(
         "rail-settings",
-        "Settings",
+        &tr("Settings"),
         icon(&icons::SETTINGS, 21.0).color(if settings { k.c.text_base } else { k.c.text_muted }),
         settings,
         App::open_settings,
@@ -150,16 +150,17 @@ fn provider(app: &App, kind: ProviderKind, k: &Kit) -> El {
     let working = on_it.iter().any(|a| core.agent_status(a.id) == Status::Working)
         || on_it.iter().any(|a| core.agent_status(a.id) == Status::Starting);
     let (ring, state) = if out_of_plan {
-        (k.c.warning.fg, "its plan ran out; agents moved to their fallback")
+        (k.c.warning.fg, tr("its plan ran out; agents moved to their fallback"))
     } else if working {
-        (k.c.info.fg, "working")
+        (k.c.info.fg, tr("working"))
     } else {
-        (k.c.success.fg, "ready")
+        (k.c.success.fg, tr("ready"))
     };
     let names: Vec<&str> = on_it.iter().map(|a| a.name()).collect();
-    let mut help = format!("{} · {} · {state}", short_label(kind), names.join(", "));
+    let mut help = format!("{} · {} · {state}", tr(short_label(kind)), names.join(", "));
     if let Some(usage) = super::plan_usage_text(app, kind) {
-        help.push_str(&format!("\nPlan used: {usage}"));
+        help.push('\n');
+        help.push_str(&trf("Plan used: {usage}", &[("usage", &usage)]));
     }
     let mut face = el().size(34.0, 34.0);
     // Inside the ring: how much of the plan is used, where the provider says.

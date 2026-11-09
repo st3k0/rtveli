@@ -87,14 +87,14 @@ fn program(app: &App, kind: ProviderKind, chosen: bool, k: &Kit) -> El {
         )
     } else if let Some(check) = app.core.provider_check(kind) {
         let (word, color) = match check.state {
-            CheckState::Ready => ("Ready", k.c.success.fg),
-            CheckState::SignedOut => ("Needs signing in", k.c.warning.fg),
-            CheckState::Missing => ("Not installed", k.c.text_faint),
-            CheckState::Unclear => ("Installed", k.c.text_muted),
+            CheckState::Ready => (tr("Ready"), k.c.success.fg),
+            CheckState::SignedOut => (tr("Needs signing in"), k.c.warning.fg),
+            CheckState::Missing => (tr("Not installed"), k.c.text_faint),
+            CheckState::Unclear => (tr("Installed"), k.c.text_muted),
         };
         // How to install it is long: it shows on hover, so the list stays short.
         let line = match check.state {
-            CheckState::Ready | CheckState::Missing => word.to_string(),
+            CheckState::Ready | CheckState::Missing => word,
             // It says what to do, which says it isn't signed in.
             CheckState::SignedOut => check.detail.clone(),
             CheckState::Unclear => format!("{word}. {}", check.detail),
@@ -122,12 +122,12 @@ fn program(app: &App, kind: ProviderKind, chosen: bool, k: &Kit) -> El {
                 .shrink()
                 .min_w(0.0)
                 .gap(1.0)
-                .child(text(short_label(kind)).font(k.ty.small_medium).color(k.c.text_base))
+                .child(text(tr(short_label(kind))).font(k.ty.small_medium).color(k.c.text_base))
                 .child(status),
         );
     if ready {
         line = line.child(
-            Button::new(if chosen { "Chosen" } else { "Use" })
+            Button::new(if chosen { tr("Chosen") } else { tr("Use") })
                 .variant(if chosen { ButtonVariant::Submit } else { ButtonVariant::GhostMuted })
                 .on_press(move |s: &mut App| s.use_provider(kind))
                 .build(k)

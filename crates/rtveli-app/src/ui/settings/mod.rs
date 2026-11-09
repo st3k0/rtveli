@@ -10,7 +10,7 @@ mod usage;
 
 use rtveli_core::Place;
 use rtveli_core::model::ProviderKind;
-use rtveli_i18n::{mark, tr};
+use rtveli_i18n::{mark, tr, trf, trn};
 use rune::{El, col, icon, row, text};
 use rune_kit::{Button, ButtonVariant, Kit, Spinner, TextInput};
 
@@ -138,8 +138,8 @@ fn workspace(app: &App, k: &Kit) -> El {
         Place::Here => {
             let mut body = card(k).child(line(
                 sidebar::logo(32.0, k),
-                "This computer".into(),
-                "Agents run here, on the plans signed in on this computer.".into(),
+                tr("This computer"),
+                tr("Agents run here, on the plans signed in on this computer."),
             ));
             if app.places.is_some() {
                 body = body.child(row().child(
@@ -151,7 +151,10 @@ fn workspace(app: &App, k: &Kit) -> El {
         Place::Server { address, me, problem } => {
             let under = match problem {
                 Some(problem) => problem.clone(),
-                None => format!("{} on {address}. Agents run on the server's plans.", me.name),
+                None => trf(
+                    "{name} on {address}. Agents run on the server's plans.",
+                    &[("name", &me.name), ("address", address)],
+                ),
             };
             card(k).child(line(avatar::person(me.id, &me.name, 32.0, k), address.clone(), under)).child(
                 row().child(
@@ -204,9 +207,9 @@ fn backups(app: &App, k: &Kit) -> El {
                 .gap(8.0)
                 .center_y()
                 .child(
-                    text(format!(
-                        "Restore {}? Your agents stop, and what's here now is set aside in the data folder.",
-                        tidy_path(folder)
+                    text(trf(
+                        "Restore {folder}? Your agents stop, and what's here now is set aside in the data folder.",
+                        &[("folder", &tidy_path(folder))],
                     ))
                     .font(k.ty.small)
                     .color(k.c.warning.fg)
@@ -251,7 +254,7 @@ fn providers(app: &App, k: &Kit) -> El {
             .filter(|a| app.core.active_provider(a.id).is_some_and(|p| p.kind() == kind))
             .map(|a| a.name())
             .collect();
-        let used = if agents.is_empty() { "No agents".to_string() } else { agents.join(", ") };
+        let used = if agents.is_empty() { tr("No agents") } else { agents.join(", ") };
         let models = app.core.models(kind).iter().filter(|m| m.id != "default").count();
         let listable = kind.is_program();
         let models_el = if app.core.loading_models(kind) {
@@ -261,7 +264,7 @@ fn providers(app: &App, k: &Kit) -> El {
                 .child(Spinner::new().size(12.0).color(k.c.text_muted).build(k))
                 .child(text(tr("Asking…")).font(k.ty.small).color(k.c.text_muted))
         } else if models > 0 {
-            row().child(text(format!("{models} models")).font(k.ty.small).color(k.c.text_muted))
+            row().child(text(trn(models as u64, "{n} model", "{n} models", &[])).font(k.ty.small).color(k.c.text_muted))
         } else if listable && manage {
             row().child(
                 Button::new(tr("List models"))
@@ -274,7 +277,7 @@ fn providers(app: &App, k: &Kit) -> El {
             row()
         };
         let check_button = (listable && manage).then(|| {
-            Button::new(if app.core.provider_check(kind).is_some() { "Check again" } else { "Check sign-in" })
+            Button::new(if app.core.provider_check(kind).is_some() { tr("Check again") } else { tr("Check sign-in") })
                 .variant(ButtonVariant::GhostMuted)
                 .disabled(app.core.checking_provider(kind))
                 .on_press(move |s: &mut App| s.check_provider(kind))
@@ -298,12 +301,12 @@ fn providers(app: &App, k: &Kit) -> El {
                         row()
                             .gap(8.0)
                             .center_y()
-                            .child(text(short_label(kind)).font(k.ty.ui_medium).color(k.c.text_base))
+                            .child(text(tr(short_label(kind))).font(k.ty.ui_medium).color(k.c.text_base))
                             .child(text(used).font(k.ty.small).color(k.c.text_faint).truncate().shrink()),
                     )
-                    .child(text(hint(kind)).font(k.ty.small).color(k.c.text_muted).wrap().w_full())
+                    .child(text(tr(hint(kind))).font(k.ty.small).color(k.c.text_muted).wrap().w_full())
                     .children(super::plan_usage_text(app, kind).map(|usage| {
-                        text(format!("Plan used: {usage}"))
+                        text(trf("Plan used: {usage}", &[("usage", &usage)]))
                             .key(format!("provider-usage-{}", kind.id()))
                             .font(k.ty.small_medium)
                             .color(k.c.text_base)
@@ -337,10 +340,10 @@ fn checked(app: &App, kind: ProviderKind, k: &Kit) -> Option<El> {
     }
     let check = app.core.provider_check(kind)?;
     let (word, color) = match check.state {
-        CheckState::Ready => ("Ready", k.c.success.fg),
-        CheckState::SignedOut => ("Needs setting up", k.c.warning.fg),
-        CheckState::Missing => ("Not installed", k.c.danger.fg),
-        CheckState::Unclear => ("Installed", k.c.text_muted),
+        CheckState::Ready => (tr("Ready"), k.c.success.fg),
+        CheckState::SignedOut => (tr("Needs setting up"), k.c.warning.fg),
+        CheckState::Missing => (tr("Not installed"), k.c.danger.fg),
+        CheckState::Unclear => (tr("Installed"), k.c.text_muted),
     };
     let version = check.version.as_deref().map(|v| format!(" {v}")).unwrap_or_default();
     Some(
@@ -410,7 +413,7 @@ fn about(app: &App, k: &Kit) -> El {
     );
     if let Some(places) = &app.places {
         body = body.child(
-            text(format!("This computer's workspace is in {}.", tidy_path(places.data())))
+            text(trf("This computer's workspace is in {folder}.", &[("folder", &tidy_path(places.data()))]))
                 .key("data-folder")
                 .font(k.ty.small)
                 .color(k.c.text_muted)

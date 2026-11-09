@@ -3,7 +3,7 @@
 //! server's; this module only holds what the window itself needs (selection, form fields, the
 //! composer, a message to show).
 
-use rtveli_i18n::mark;
+use rtveli_i18n::{mark, tr};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -437,8 +437,7 @@ impl App {
             (Followup::Send { channel, .. }, Ok(Outcome::Sent { to })) => {
                 let group = self.core.channel(channel).is_some_and(|c| c.kind == ChannelKind::Group);
                 if to.is_empty() && group && self.selected == Some(channel) {
-                    self.hint =
-                        Some("No agent was mentioned, so nobody will answer. Type @ and a name, or @all.".into());
+                    self.hint = Some(tr("No agent was mentioned, so nobody will answer. Type @ and a name, or @all."));
                 }
             }
             (_, Ok(_)) => {}
@@ -735,7 +734,7 @@ impl App {
     /// Connect to the server in the form's link. This computer's agents stop.
     pub fn connect(&mut self) {
         let Some(places) = self.places.clone() else {
-            self.connect.error = Some("Connecting isn't available here.".into());
+            self.connect.error = Some(tr("Connecting isn't available here."));
             return;
         };
         let link = match rtveli_remote::Link::parse(&self.connect.link.text) {

@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use rtveli_core::Core;
 use rtveli_core::backup::{self, BackupMade};
+use rtveli_i18n::{tr, trf, trn};
 use rune::{FileDialogOptions, Tx};
 
 use super::App;
@@ -26,8 +27,7 @@ fn stamp() -> String {
 impl App {
     /// Ask where the backup goes: a folder of its own is made there.
     pub fn choose_backup_place(&mut self, tx: &mut Tx) {
-        let options =
-            FileDialogOptions { title: "Choose where the backup goes".into(), ..FileDialogOptions::default() };
+        let options = FileDialogOptions { title: tr("Choose where the backup goes"), ..FileDialogOptions::default() };
         tx.open_folder(options, |s: &mut App, answer, _| match answer {
             Ok(Some(parent)) => s.back_up_into(&parent),
             Ok(None) => {}
@@ -39,14 +39,17 @@ impl App {
     pub fn back_up_into(&mut self, parent: &Path) {
         let folder = parent.join(format!("Rtveli backup {}", stamp()));
         let Some(core) = self.core.local() else {
-            self.backup.error = Some("Only this computer's workspace backs up from here.".into());
+            self.backup.error = Some(tr("Only this computer's workspace backs up from here."));
             return;
         };
         match core.backup(&folder) {
             Ok(BackupMade { folder, files, .. }) => {
-                let attached =
-                    if files == 1 { "1 attached file".to_string() } else { format!("{files} attached files") };
-                self.backup.done = Some(format!("Backed up, with {attached}, to {}.", folder.display()));
+                self.backup.done = Some(trn(
+                    files as u64,
+                    "Backed up, with {n} attached file, to {folder}.",
+                    "Backed up, with {n} attached files, to {folder}.",
+                    &[("folder", &folder.display().to_string())],
+                ));
                 self.backup.error = None;
             }
             Err(e) => self.backup.error = Some(e.to_string()),
@@ -55,8 +58,7 @@ impl App {
 
     /// Ask which backup to restore. Restoring waits for a second press.
     pub fn choose_backup_to_restore(&mut self, tx: &mut Tx) {
-        let options =
-            FileDialogOptions { title: "Choose a Rtveli backup folder".into(), ..FileDialogOptions::default() };
+        let options = FileDialogOptions { title: tr("Choose a Rtveli backup folder"), ..FileDialogOptions::default() };
         tx.open_folder(options, |s: &mut App, answer, _| match answer {
             Ok(Some(folder)) => s.pick_backup(folder),
             Ok(None) => {}
@@ -69,7 +71,10 @@ impl App {
             self.backup.restoring = Some(folder);
             self.backup.error = None;
         } else {
-            self.backup.error = Some(format!("{} isn't a Rtveli backup: it has no rtveli.db.", folder.display()));
+            self.backup.error = Some(trf(
+                "{folder} isn't a Rtveli backup: it has no rtveli.db.",
+                &[("folder", &folder.display().to_string())],
+            ));
         }
     }
 
@@ -102,7 +107,10 @@ impl App {
         }
         match restored {
             Ok(aside) => {
-                self.backup.done = Some(format!("Restored. What was here before is kept in {}.", aside.display()));
+                self.backup.done = Some(trf(
+                    "Restored. What was here before is kept in {folder}.",
+                    &[("folder", &aside.display().to_string())],
+                ));
                 self.backup.error = None;
             }
             Err(e) => self.backup.error = Some(e),

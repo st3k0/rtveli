@@ -3,6 +3,7 @@
 
 use rtveli_core::model::{AgentSpec, Look, Provider, ProviderKind, Shape, Swatch};
 use rtveli_core::{Command, Outcome, Place, demo, paths};
+use rtveli_i18n::trf;
 use rune::TextEdit;
 
 use super::App;
@@ -53,7 +54,8 @@ impl App {
         let program = match std::env::current_exe() {
             Ok(program) => program,
             Err(e) => {
-                self.agent_editor.error = Some(format!("Could not find Rtveli's own program: {e}"));
+                self.agent_editor.error =
+                    Some(trf("Could not find Rtveli's own program: {error}", &[("error", &e.to_string())]));
                 return;
             }
         };
