@@ -3,7 +3,7 @@
 
 use rtveli_core::model::{Agent, AgentId, Channel, ChannelKind, PermissionRequest, Timestamp};
 use rtveli_core::{Status, Usage};
-use rtveli_i18n::{tr, trf};
+use rtveli_i18n::{tr, trf, trn};
 use rune::{El, ScrollSpec, col, row, spacer, text, text_input};
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit};
 
@@ -50,14 +50,14 @@ fn direct_header(app: &App, channel: &Channel, k: &Kit) -> El {
     };
     let status = app.core.status(agent.id, channel.id);
     let id = agent.id;
-    let subtitle = format!("{} \u{b7} {}", provider_line(app, agent.id), status_label(status));
+    let subtitle = format!("{} \u{b7} {}", provider_line(app, agent.id), tr(status_label(status)));
     let mut bar = leading(app, header_bar("chat-header"), k)
         .child(avatar::agent_with_status(app, id, status, 30.0, k.c.bg_base, k))
         .child(titles(agent.name(), &subtitle, k));
     if let Some(branch) = app.core.branch_of(id) {
         let pill = branch_pill(&branch, k)
             .role("button")
-            .label(format!("Review {}'s changes", agent.name()))
+            .label(trf("Review {name}'s changes", &[("name", agent.name())]))
             .focusable(true)
             .on_press(move |s: &mut App| s.open_changes(id));
         bar = bar.child(k.interactive(pill));
@@ -66,7 +66,7 @@ fn direct_header(app: &App, channel: &Channel, k: &Kit) -> El {
 }
 
 fn group_header(app: &App, channel: &Channel, k: &Kit) -> El {
-    let topic = if channel.spec.topic.is_empty() { "No topic".to_string() } else { channel.spec.topic.clone() };
+    let topic = if channel.spec.topic.is_empty() { tr("No topic") } else { channel.spec.topic.clone() };
     let members: Vec<&Agent> = channel.spec.members.iter().filter_map(|&a| app.core.agent(a)).collect();
     let faces = members
         .iter()
@@ -99,7 +99,12 @@ pub fn branch_pill(branch: &rtveli_core::BranchState, k: &Kit) -> El {
     let changes = branch.changes;
     let mut pill = row()
         .key("branch")
-        .help(format!("{} files changed since it forked from {}", changes.files, branch.base))
+        .help(trn(
+            u64::from(changes.files),
+            "{n} file changed since it forked from {base}",
+            "{n} files changed since it forked from {base}",
+            &[("base", &branch.base)],
+        ))
         .gap(6.0)
         .center_y()
         .px(8.0)
@@ -208,7 +213,8 @@ fn jump(app: &App, k: &Kit) -> El {
         .child(rune::icon(&super::icons::ARROW_DOWN, 15.0).color(k.c.text_base))
         .on_press_tx(App::jump_to_latest);
     if unseen > 0 {
-        button = button.child(text(format!("{unseen} new")).font(k.ty.small_medium).color(k.c.text_base));
+        button = button
+            .child(text(trn(unseen as u64, "{n} new", "{n} new", &[])).font(k.ty.small_medium).color(k.c.text_base));
     }
     k.interactive(button)
 }
@@ -271,11 +277,14 @@ fn working(app: &App, channel: &Channel, k: &Kit) -> El {
         }
         let Some(agent) = app.core.agent(agent) else { continue };
         let waiting = app.core.queued(agent.id, channel.id);
-        let more = if waiting > 0 { format!(" · {waiting} more waiting") } else { String::new() };
-        let doing = match status {
-            Status::Starting => format!("Starting {}…{more}", provider_line(app, agent.id)),
-            _ => format!("{} is working…{more}", agent.name()),
+        let mut doing = match status {
+            Status::Starting => trf("Starting {provider}…", &[("provider", &provider_line(app, agent.id))]),
+            _ => trf("{name} is working…", &[("name", agent.name())]),
         };
+        if waiting > 0 {
+            let more = trn(waiting as u64, "{n} more waiting", "{n} more waiting", &[]);
+            doing = format!("{doing} \u{b7} {more}");
+        }
         out = out.child(
             row().gap(12.0).center_y().child(avatar::agent(app, agent.id, 32.0)).child(
                 row()
@@ -296,7 +305,7 @@ fn working(app: &App, channel: &Channel, k: &Kit) -> El {
         let Some(reason) = app.core.budget_hold(agent).filter(|_| waiting > 0) else { continue };
         let Some(agent) = app.core.agent(agent) else { continue };
         let id = agent.id;
-        let what = if waiting == 1 { "1 thing waits.".to_string() } else { format!("{waiting} things wait.") };
+        let what = trn(waiting as u64, "{n} thing waits.", "{n} things wait.", &[]);
         let mut bubble = row()
             .gap(10.0)
             .center_y()
@@ -328,8 +337,16 @@ fn working(app: &App, channel: &Channel, k: &Kit) -> El {
         let Some(agent) = app.core.agent(agent) else { continue };
         let id = agent.id;
         let channel_id = channel.id;
-        let what =
-            if waiting == 1 { "What it was doing waits.".to_string() } else { format!("{waiting} things wait.") };
+        let said = if waiting == 1 {
+            trf("{name} stopped. What it was doing waits.", &[("name", agent.name())])
+        } else {
+            trn(
+                waiting as u64,
+                "{name} stopped. {n} thing waits.",
+                "{name} stopped. {n} things wait.",
+                &[("name", agent.name())],
+            )
+        };
         out = out.child(
             row().key(format!("stopped-{}", id.0)).gap(12.0).center_y().child(avatar::agent(app, id, 32.0)).child(
                 row()
@@ -341,7 +358,7 @@ fn working(app: &App, channel: &Channel, k: &Kit) -> El {
                     .radius(16.0)
                     .fill(k.c.danger.bg)
                     .child(rune::icon(&super::icons::CIRCLE_ALERT, 14.0).color(k.c.danger.fg))
-                    .child(text(format!("{} stopped. {what}", agent.name())).font(k.ty.small).color(k.c.text_base))
+                    .child(text(said).font(k.ty.small).color(k.c.text_base))
                     .child(
                         rune_kit::Button::new(tr("Restart"))
                             .icon(&super::icons::ROTATE_CCW)
@@ -363,33 +380,29 @@ fn empty_state(app: &App, channel: &Channel, k: &Kit) -> El {
         ChannelKind::Direct => match members.first() {
             Some(agent) => (
                 agent.name().to_string(),
-                format!(
-                    "Ask {0} something. {0} works in the \u{201c}{1}\u{201d} folder.",
-                    agent.name(),
-                    message::folder_name(&agent.spec.folder)
+                trf(
+                    "Ask {name} something. {name} works in the \u{201c}{folder}\u{201d} folder.",
+                    &[("name", agent.name()), ("folder", &message::folder_name(&agent.spec.folder))],
                 ),
             ),
             None => (String::new(), String::new()),
         },
         ChannelKind::Group if members.is_empty() => {
-            (format!("# {}", channel.name()), "No agents here yet. Press Edit to add some.".to_string())
+            (format!("# {}", channel.name()), tr("No agents here yet. Press Edit to add some."))
         }
         ChannelKind::Group => {
             let names: Vec<String> = members.iter().map(|a| format!("@{}", a.name())).collect();
             let lead = channel.spec.lead.and_then(|l| app.core.agent(l));
             let hint = match lead {
-                Some(lead) => format!(
-                    "Write here and {} takes it: it leads, and splits bigger work into tasks for the others. Or \
-                     mention someone: {}.",
-                    lead.name(),
-                    names.join(", ")
+                Some(lead) => trf(
+                    "Write here and {lead} takes it: it leads, and splits bigger work into tasks for the others. \
+                     Or mention someone: {names}.",
+                    &[("lead", lead.name()), ("names", &names.join(", "))],
                 ),
-                None => {
-                    format!(
-                        "Mention an agent to ask them: {}. They can hand work to each other here.",
-                        names.join(", ")
-                    )
-                }
+                None => trf(
+                    "Mention an agent to ask them: {names}. They can hand work to each other here.",
+                    &[("names", &names.join(", "))],
+                ),
             };
             (format!("# {}", channel.name()), hint)
         }
@@ -401,7 +414,7 @@ fn empty_state(app: &App, channel: &Channel, k: &Kit) -> El {
         let card = col()
             .key(format!("start-{}", id.0))
             .role("button")
-            .label(format!("Message {}", agent.name()))
+            .label(trf("Message {name}", &[("name", agent.name())]))
             .focusable(true)
             .w(180.0)
             .padding(12.0)
@@ -449,7 +462,7 @@ fn permission(app: &App, agent: &Agent, request: &PermissionRequest, k: &Kit) ->
     if app.core.place().can_manage() {
         let title = request.title.clone();
         buttons = buttons.child(
-            Button::new(format!("Always allow for {}", agent.name()))
+            Button::new(trf("Always allow for {name}", &[("name", agent.name())]))
                 .variant(ButtonVariant::GhostMuted)
                 .help(tr("Saves a rule: Rtveli says yes to this for it from now on, in every session."))
                 .on_press(move |s: &mut App| s.always_allow(id, title.clone()))
@@ -472,7 +485,11 @@ fn permission(app: &App, agent: &Agent, request: &PermissionRequest, k: &Kit) ->
                 .gap(8.0)
                 .grow(1.0)
                 .shrink()
-                .child(text(format!("{} asks to", agent.name())).font(k.ty.small_medium).color(k.c.text_muted))
+                .child(
+                    text(trf("{name} asks to", &[("name", agent.name())]))
+                        .font(k.ty.small_medium)
+                        .color(k.c.text_muted),
+                )
                 .child(text(request.title.clone()).font(k.ty.mono).color(k.c.text_base).wrap().w_full())
                 .child(buttons),
         )
@@ -526,7 +543,11 @@ fn replying(app: &App, k: &Kit) -> Option<El> {
             .radius(k.radius.md)
             .fill(k.c.info.bg)
             .child(rune::icon(&super::icons::REPLY, 13.0).color(k.c.info.fg))
-            .child(text(format!("Replying to {}", reply.author)).font(k.ty.small_medium).color(k.c.text_base))
+            .child(
+                text(trf("Replying to {name}", &[("name", &reply.author)]))
+                    .font(k.ty.small_medium)
+                    .color(k.c.text_base),
+            )
             .child(text(reply.text.clone()).font(k.ty.small).color(k.c.text_muted).truncate().grow(1.0).shrink())
             .child(
                 IconButton::new(&super::icons::X)
@@ -628,15 +649,15 @@ fn suggestions(app: &App, k: &Kit) -> Option<El> {
         .border(1.0, k.c.border_weak);
     for (i, item) in items.iter().enumerate() {
         let (face, label, detail) = match item {
-            Suggestion::Agent(agent, name) => (avatar::agent(app, *agent, 20.0), name.clone(), "Agent"),
+            Suggestion::Agent(agent, name) => (avatar::agent(app, *agent, 20.0), name.clone(), tr("Agent")),
             Suggestion::All => {
-                (rune::icon(&super::icons::USERS, 16.0).color(k.c.text_muted), "all".into(), "Everyone here")
+                (rune::icon(&super::icons::USERS, 16.0).color(k.c.text_muted), "all".into(), tr("Everyone here"))
             }
             Suggestion::File(path) => {
-                (rune::icon(&rune_kit::glyphs::FILE, 14.0).color(k.c.text_muted), path.clone(), "File")
+                (rune::icon(&rune_kit::glyphs::FILE, 14.0).color(k.c.text_muted), path.clone(), tr("File"))
             }
             Suggestion::Skill(name, about) => {
-                let about = if about.is_empty() { "Skill" } else { about.as_str() };
+                let about = if about.is_empty() { tr("Skill") } else { about.clone() };
                 (rune::icon(&rune_kit::glyphs::SPARKLE, 14.0).color(k.c.text_muted), format!("/{name}"), about)
             }
         };
@@ -666,7 +687,7 @@ fn attaching(app: &App, k: &Kit) -> El {
         let id = attachment.id;
         let remove = IconButton::new(&super::icons::X)
             .variant(IconButtonVariant::Ghost)
-            .label(format!("Remove {}", attachment.name))
+            .label(trf("Remove {name}", &[("name", &attachment.name)]))
             .on_press(move |s: &mut App| s.remove_attachment(id))
             .build(k)
             .key(format!("attaching-remove-{}", id.0));
@@ -678,11 +699,11 @@ fn attaching(app: &App, k: &Kit) -> El {
 /// The provider the agent runs on now, marked when it is the fallback.
 pub fn provider_line(app: &App, agent: AgentId) -> String {
     let provider = app.core.active_provider(agent).map(|p| p.describe()).unwrap_or_default();
-    if app.core.on_fallback(agent) { format!("{provider}, fallback") } else { provider }
+    if app.core.on_fallback(agent) { trf("{provider}, fallback", &[("provider", &provider)]) } else { provider }
 }
 
 pub fn usage_label(usage: Usage) -> String {
     let short =
         |n: u64| if n >= 1_000_000 { format!("{:.1}M", n as f64 / 1e6) } else { format!("{:.1}k", n as f64 / 1e3) };
-    format!("{} / {} tokens", short(usage.used), short(usage.size))
+    trf("{used} / {size} tokens", &[("used", &short(usage.used)), ("size", &short(usage.size))])
 }

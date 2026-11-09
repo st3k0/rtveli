@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use rtveli_core::model::{AgentId, Attachment, ChannelId, MessageBody, MessageId};
 use rtveli_core::{Command, Place};
+use rtveli_i18n::{tr, trf};
 use rune::FileDialogOptions;
 use rune::{ClipboardContent, Key, KeyEvent, PointerPress, Tx};
 
@@ -63,11 +64,12 @@ impl Opener {
                 } else {
                     "xdg-open"
                 };
-                std::process::Command::new(program)
-                    .arg(path)
-                    .spawn()
-                    .map(|_| ())
-                    .map_err(|e| format!("Could not open {}: {e}", path.display()))
+                std::process::Command::new(program).arg(path).spawn().map(|_| ()).map_err(|e| {
+                    trf(
+                        "Could not open {name}: {error}",
+                        &[("name", &path.display().to_string()), ("error", &e.to_string())],
+                    )
+                })
             }
         }
     }
@@ -122,7 +124,7 @@ impl App {
         let name: String =
             channel.name().chars().map(|c| if c.is_alphanumeric() || c == '-' { c } else { '_' }).collect();
         let options = FileDialogOptions {
-            title: "Save the chat".into(),
+            title: tr("Save the chat"),
             file_name: Some(format!("{name}.md")),
             ..FileDialogOptions::default()
         }
@@ -136,10 +138,14 @@ impl App {
 
     pub fn save_chat(&mut self, path: &std::path::Path) {
         let Some(channel) = self.selected else { return };
-        let saved =
-            self.core.export_chat(channel).map_err(|e| e.to_string()).and_then(|text| {
-                std::fs::write(path, text).map_err(|e| format!("Could not save {}: {e}", path.display()))
-            });
+        let saved = self.core.export_chat(channel).map_err(|e| e.to_string()).and_then(|text| {
+            std::fs::write(path, text).map_err(|e| {
+                trf(
+                    "Could not save {name}: {error}",
+                    &[("name", &path.display().to_string()), ("error", &e.to_string())],
+                )
+            })
+        });
         if let Err(e) = saved {
             self.error = Some(e);
         }
@@ -229,7 +235,7 @@ impl App {
         } else if (url.starts_with("http://") || url.starts_with("https://") || url.starts_with("mailto:"))
             && let Err(e) = tx.open_url(url)
         {
-            self.error = Some(format!("Could not open {url}: {e}"));
+            self.error = Some(trf("Could not open {name}: {error}", &[("name", url), ("error", &e.to_string())]));
         }
     }
 
@@ -241,7 +247,12 @@ impl App {
                     self.error = Some(e);
                 }
             }
-            Err(e) => self.error = Some(format!("Could not open {}: {e}", attachment.name)),
+            Err(e) => {
+                self.error = Some(trf(
+                    "Could not open {name}: {error}",
+                    &[("name", &attachment.name), ("error", &e.to_string())],
+                ))
+            }
         }
     }
 
@@ -274,7 +285,7 @@ impl App {
             }
         } else {
             tx.copy(path.display().to_string());
-            self.hint = Some(format!("Copied {}: it's on the server.", path.display()));
+            self.hint = Some(trf("Copied {path}: it's on the server.", &[("path", &path.display().to_string())]));
         }
     }
 
@@ -399,7 +410,7 @@ impl App {
         let path = std::env::temp_dir().join(name);
         match std::fs::write(&path, image.png()) {
             Ok(()) => self.attach_files(&[path]),
-            Err(e) => self.error = Some(format!("Could not keep the pasted image: {e}")),
+            Err(e) => self.error = Some(trf("Could not keep the pasted image: {error}", &[("error", &e.to_string())])),
         }
         true
     }

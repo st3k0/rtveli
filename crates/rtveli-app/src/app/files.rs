@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use rtveli_core::model::{Attachment, AttachmentId};
+use rtveli_i18n::{tr, trf};
 use rune::{FileDialogOptions, Tx};
 
 use super::App;
@@ -11,7 +12,7 @@ use super::App;
 impl App {
     /// Ask for a file to attach.
     pub fn choose_attachment(&mut self, tx: &mut Tx) {
-        let options = FileDialogOptions { title: "Attach a file".into(), ..FileDialogOptions::default() };
+        let options = FileDialogOptions { title: tr("Attach a file"), ..FileDialogOptions::default() };
         tx.open_file(options, |s: &mut App, answer, _| match answer {
             Ok(Some(path)) => s.attach_files(&[path]),
             Ok(None) => {}
@@ -32,15 +33,21 @@ impl App {
 
     fn attach_file(&mut self, path: &Path) -> Result<Attachment, String> {
         let name = path.file_name().map_or_else(|| "file".into(), |n| n.to_string_lossy().into_owned());
-        let size = std::fs::metadata(path).map_err(|e| format!("Could not read {name}: {e}"))?.len();
+        let size = std::fs::metadata(path)
+            .map_err(|e| trf("Could not read {name}: {error}", &[("name", &name), ("error", &e.to_string())]))?
+            .len();
         if path.is_dir() {
-            return Err(format!("{name} is a folder; attach the files in it."));
+            return Err(trf("{name} is a folder; attach the files in it.", &[("name", &name)]));
         }
         if size > Attachment::MAX_SIZE {
             let max = Attachment::MAX_SIZE / (1024 * 1024);
-            return Err(format!("{name} is too big to attach: files can be up to {max} MB."));
+            return Err(trf(
+                "{name} is too big to attach: files can be up to {max} MB.",
+                &[("name", &name), ("max", &max.to_string())],
+            ));
         }
-        let bytes = std::fs::read(path).map_err(|e| format!("Could not read {name}: {e}"))?;
+        let bytes = std::fs::read(path)
+            .map_err(|e| trf("Could not read {name}: {error}", &[("name", &name), ("error", &e.to_string())]))?;
         self.core.attach(&name, &bytes).map_err(|e| e.to_string())
     }
 
