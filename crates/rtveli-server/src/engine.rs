@@ -5,9 +5,13 @@
 //!
 //! Only [`Engine::change`] and the agents' news bump the version, never [`Engine::read`]:
 //! clients read when the version moves, so a read that moved it would make them read forever.
+//!
+//! A program that already has a core on a thread of its own (the desktop app, whose window owns
+//! one) hosts the engine instead ([`Engine::hosted`]): jobs wait for that thread to run them
+//! with [`Host::serve`], and it says when something changed with [`Host::publish`].
 
-use std::sync::Arc;
-use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
@@ -25,6 +29,57 @@ enum Message {
 pub struct Engine {
     jobs: Sender<Message>,
     versions: broadcast::Sender<u64>,
+    /// Hosted: what tells the host's thread a job waits.
+    wake: Option<Arc<Mutex<rtveli_core::Wake>>>,
+}
+
+/// The other end of a hosted engine, kept by the thread that owns the core. Dropping it ends
+/// the engine: requests are answered that the core has stopped.
+pub struct Host {
+    inbox: Receiver<Message>,
+    versions: broadcast::Sender<u64>,
+    version: u64,
+    wake: Arc<Mutex<rtveli_core::Wake>>,
+}
+
+/// The most jobs one [`Host::serve`] runs, so a flood of requests can't hold the host's thread.
+const JOBS_PER_SERVE: usize = 64;
+
+impl Host {
+    /// Run the jobs that wait, on this thread. `true` when one of them was a change: the host
+    /// then publishes, once it has polled the core.
+    pub fn serve(&mut self, core: &mut Core) -> bool {
+        let mut changed = false;
+        for _ in 0..JOBS_PER_SERVE {
+            match self.inbox.try_recv() {
+                Ok(Message::Job { run, changes }) => {
+                    run(core);
+                    changed |= changes;
+                }
+                Ok(Message::Wake) => {}
+                Err(_) => return changed,
+            }
+        }
+        // More may wait: come back for them.
+        self.waker()();
+        changed
+    }
+
+    /// Tell every client something changed.
+    pub fn publish(&mut self) {
+        self.version += 1;
+        // Nobody listening is fine.
+        let _ = self.versions.send(self.version);
+    }
+
+    /// What tells the host's thread a job waits, from now on.
+    pub fn set_wake(&self, wake: rtveli_core::Wake) {
+        *self.wake.lock().unwrap_or_else(PoisonError::into_inner) = wake;
+    }
+
+    fn waker(&self) -> rtveli_core::Wake {
+        self.wake.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
 }
 
 /// The longest the core thread sleeps without polling: schedules need a clock.
@@ -76,7 +131,23 @@ impl Engine {
             })
             .map_err(|e| format!("could not start the core: {e}"))?;
         ready.recv().map_err(|_| "the core stopped while starting".to_string())??;
-        Ok(Engine { jobs, versions })
+        Ok(Engine { jobs, versions, wake: None })
+    }
+
+    /// An engine for a core that lives on its owner's thread. Requests become jobs and call
+    /// `wake`; the owner then runs them with [`Host::serve`] and publishes what changed.
+    pub fn hosted(wake: rtveli_core::Wake) -> (Engine, Host) {
+        let (jobs, inbox) = mpsc::channel::<Message>();
+        let (versions, _) = broadcast::channel(64);
+        let wake = Arc::new(Mutex::new(wake));
+        let host = Host { inbox, versions: versions.clone(), version: 0, wake: wake.clone() };
+        (Engine { jobs, versions, wake: Some(wake) }, host)
+    }
+
+    /// Whether the core is a program's own, shared with these clients (the desktop app's):
+    /// what its own person writes is the core's local user's.
+    pub fn is_hosted(&self) -> bool {
+        self.wake.is_some()
     }
 
     /// Read from the core and wait for the answer. Clients aren't told.
@@ -99,6 +170,10 @@ impl Engine {
             let _ = tx.send(f(core));
         });
         self.jobs.send(Message::Job { run, changes }).map_err(|_| Gone)?;
+        if let Some(wake) = &self.wake {
+            let wake = wake.lock().unwrap_or_else(PoisonError::into_inner).clone();
+            wake();
+        }
         rx.await.map_err(|_| Gone)
     }
 
