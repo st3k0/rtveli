@@ -23,9 +23,11 @@ public enum Command: Encodable, Equatable, Sendable {
     case continueOnce(agent: AgentID)
     /// Stop everything, everywhere (owners).
     case stopAll
+    /// Start a workflow now.
+    case runWorkflow(workflow: WorkflowID)
 
     enum CodingKeys: String, CodingKey {
-        case command, channel, text, attachments, message, agent, pattern, allow, run, approve, answer
+        case command, channel, text, attachments, message, agent, pattern, allow, run, approve, answer, workflow
         case replyTo = "reply_to"
         case optionID = "option_id"
     }
@@ -80,6 +82,9 @@ public enum Command: Encodable, Equatable, Sendable {
             try c.encode(agent, forKey: .agent)
         case .stopAll:
             try c.encode("stop_all", forKey: .command)
+        case .runWorkflow(let workflow):
+            try c.encode("run_workflow", forKey: .command)
+            try c.encode(workflow, forKey: .workflow)
         }
     }
 }

@@ -377,7 +377,8 @@ client of a running Rtveli: `rtveli-server`, or the desktop app with "Let phones
   port of the web client's. It is tested on a Mac with `swift test`.
 - **The wire types are written by hand**, so a test keeps them honest:
   `crates/rtveli-core/tests/wire.rs` builds a snapshot, a channel's messages (whole, and only what
-  changed), an earlier page, the commands a phone sends and every outcome, and keeps them as JSON
+  changed), an earlier page, a usage report, the commands a phone sends and every outcome, and
+  keeps them as JSON
   in the package's fixtures, failing when they're out of date. The Swift tests read them with
   nothing left unknown, and check that the commands Swift writes are the commands in the file.
   Going the other way, the Swift types keep what they don't know (a new kind of entry, a new
@@ -387,6 +388,11 @@ client of a running Rtveli: `rtveli-server`, or the desktop app with "Let phones
 - **Plain http only nearby.** The app allows local networking and nothing else, so `http://` works
   for an IP address, a bare name or a `.local` name, and anything else needs https. Invite links
   also open under the app's own schemes: `rtveli://` for https and `rtveli-http://` for http.
+- **Plan limits and usage are read, not kept.** The rings over the list of chats and the sheet
+  behind them draw `plan_usage` from the snapshot, as what's left rather than what's used; a
+  provider shows once one of its agents has run, as on the desktop. The usage page asks
+  `/api/usage` each time it opens. Providers' marks are the desktop app's (`ui/logos.rs`), kept as
+  images in the app's assets: change both together.
 - **Notifications are local.** The app compares each state with the one before, as the web client
   does, and notifies while it's in the background of an agent asking, a workflow waiting, and
   news once a turn is over. The server can't wake a phone, so that lasts only as long as iOS lets

@@ -9,8 +9,11 @@ code it shows.
 What it does today: sign in (paste a link, scan its QR code, or open a `rtveli://` link), the list of
 chats, a chat with replies streaming in, steps, diffs, handoffs and checkpoints, permission
 questions, workflow approvals, agents' questions, attachments, `@` mentions, Stop, and notifications
-while the app is open or just left. Not yet: the task board, branch review, editing agents, channels
-and workflows, usage, people.
+while the app is open or just left. A drawer over the chats opens the workflows (when each runs,
+and a button to start it), usage (the last thirty days, budgets, who spent it) and the people
+here; the rings at the top of the list show how much of each provider's plan is left, and open
+every window of it. Not yet: the task board, branch review, and editing agents, channels,
+workflows, budgets and people.
 
 ## Layout
 
@@ -84,8 +87,9 @@ demo each time, a server's or the desktop app's: it expects the demo's empty cha
   comes first and is a plain literal: no `\(…)` in it, no argument label, no constant in its place.
   After adding or changing one: `RTVELI_UPDATE_LOCALES=1 cargo test -p rtveli-i18n`.
 - **Shared with the other clients:** the history's grouping (`Present/Blocks.swift`, `ui::message::blocks`,
-  `blocks()` in `app.js`) and agents' avatars (`Present/Avatar.swift`, `ui::avatar`, `SHAPES` and
-  `SWATCHES` in `app.js`). Change all three together.
+  `blocks()` in `app.js`), agents' avatars (`Present/Avatar.swift`, `ui::avatar`, `SHAPES` and
+  `SWATCHES` in `app.js`) and providers' marks (`Assets.xcassets/Providers`, `ui::logos`, `LOGOS` in
+  `app.js`). Change all three together.
 - **After adding a target or a build setting,** change `project.yml` and run `xcodegen` in `ios/`
   (`brew install xcodegen`). Files added to `Rtveli/` need nothing: the folder is the target.
 

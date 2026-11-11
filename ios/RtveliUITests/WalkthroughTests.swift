@@ -59,9 +59,11 @@ final class WalkthroughTests: XCTestCase {
 
         // Signed in from an earlier run: start from the beginning.
         if !element("connect-link").waitForExistence(timeout: 5) {
+            element("open-menu").tap()
             element("open-settings").tap()
             element("sign-out").tap()
-            app.buttons["Sign out"].firstMatch.tap()
+            // The question's own button, not the one that asked it: both read "Sign out".
+            app.buttons.matching(NSPredicate(format: "label == 'Sign out' AND identifier != 'sign-out'")).firstMatch.tap()
         }
         let field = element("connect-link")
         XCTAssertTrue(field.waitForExistence(timeout: 10), "the sign-in screen")

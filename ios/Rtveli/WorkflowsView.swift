@@ -1,0 +1,75 @@
+import RtveliKit
+import SwiftUI
+
+/// The workflows: when each runs, how it stands now, and a button to start it. Pressing one opens
+/// the channel it runs in.
+struct WorkflowsView: View {
+    @Environment(WorkspaceStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let workflows = store.snapshot?.workflows ?? []
+        NavigationStack {
+            List(workflows) { workflow in
+                HStack(spacing: 12) {
+                    Button {
+                        store.open(workflow.channel)
+                        dismiss()
+                    } label: {
+                        WorkflowLabel(workflow: workflow, channel: store.snapshot?.channel(workflow.channel)?.name)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    if workflow.run == nil {
+                        Button(tr("Run")) { Task { await store.run(.runWorkflow(workflow: workflow.id)) } }
+                            .buttonStyle(.bordered)
+                            .accessibilityIdentifier("run-\(workflow.name)")
+                    }
+                }
+                .accessibilityIdentifier("workflow-\(workflow.name)")
+            }
+            .overlay {
+                if workflows.isEmpty {
+                    ContentUnavailableView {
+                        Label(tr("No workflows yet"), systemImage: "point.3.connected.trianglepath.dotted")
+                    } description: {
+                        Text(tr("Workflows run steps for agents, by hand or on a schedule."))
+                    }
+                }
+            }
+            .navigationTitle(tr("Workflows"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button(tr("Done")) { dismiss() } }
+            }
+        }
+    }
+}
+
+/// A workflow's name, how it stands (running, waiting, or when it runs next), and its channel.
+private struct WorkflowLabel: View {
+    let workflow: WorkflowState
+    let channel: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(workflow.name).font(.headline).lineLimit(1)
+            if let run = workflow.run {
+                Text(run.awaitsApproval ? tr("Waiting for approval") : tr("Running"))
+                    .font(.subheadline).foregroundStyle(run.awaitsApproval ? Theme.warn : Theme.info)
+            } else if let schedule = workflow.scheduleText {
+                Text(schedule).font(.subheadline).foregroundStyle(.secondary)
+            }
+            Text(detail).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+        }
+        .padding(.vertical, 2)
+    }
+
+    /// "# launch · Next run Mon 17 Nov 09:00"
+    private var detail: String {
+        let next = workflow.run == nil && workflow.enabled ? workflow.nextRunText.map { trf("Next run {time}", ["time": $0]) } : nil
+        let paused = workflow.scheduleText != nil && !workflow.enabled ? tr("Paused") : nil
+        return [channel.map { "# " + $0 }, next, paused].compactMap { $0 }.joined(separator: " · ")
+    }
+}

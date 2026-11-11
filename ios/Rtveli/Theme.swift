@@ -138,3 +138,88 @@ struct Card<Content: View>: View {
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(waiting ? Color.accentColor : Theme.border, lineWidth: waiting ? 1.5 : 0.5))
     }
 }
+
+extension PlanLevel {
+    /// Green while there's plenty, amber when it runs low, red when it's nearly gone.
+    var color: Color {
+        switch self {
+        case .plenty: Theme.ok
+        case .low: Theme.warn
+        case .out: Theme.bad
+        }
+    }
+}
+
+/// A provider's mark, so it's known at a glance: the same marks as the desktop app's and the web
+/// client's (`ui/logos.rs`), in the brand's colour where it reads on both themes.
+struct ProviderMark: View {
+    let kind: String
+    var size: CGFloat = 16
+
+    private static let known: Set<String> = [
+        "claude_code", "codex", "gemini", "opencode", "cursor", "grok", "cline", "hermes", "ollama", "open_ai", "custom",
+    ]
+
+    private var tint: Color {
+        switch kind {
+        case "claude_code": Color(red: 0.858, green: 0.479, blue: 0.345)
+        case "gemini": Color(red: 0.571, green: 0.513, blue: 0.862)
+        default: .primary
+        }
+    }
+
+    var body: some View {
+        Group {
+            if Self.known.contains(kind) {
+                Image("provider-\(kind)").resizable().scaledToFit()
+            } else {
+                Image(systemName: "sparkle").resizable().scaledToFit()
+            }
+        }
+        .frame(width: size, height: size)
+        .foregroundStyle(tint)
+        .accessibilityHidden(true)
+    }
+}
+
+/// A provider's mark inside a ring that shows how much of its plan is left: the window that runs
+/// out first. No ring at all for a provider that hasn't said.
+struct PlanRing: View {
+    let usage: ProviderUsage
+    var size: CGFloat = 30
+
+    var body: some View {
+        let line = max(size * 0.09, 2)
+        ZStack {
+            Circle().stroke(Color.primary.opacity(0.14), lineWidth: line)
+            if let window = usage.tightest {
+                Circle().trim(from: 0, to: window.left / 100)
+                    .stroke(window.level.color, style: StrokeStyle(lineWidth: line, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+            }
+            ProviderMark(kind: usage.kind, size: size * 0.44)
+        }
+        .padding(line / 2)
+        .frame(width: size, height: size)
+        .accessibilityElement()
+        .accessibilityLabel(providerName(usage.kind) + (usage.tightest.map { ", " + $0.leftText } ?? ""))
+    }
+}
+
+/// How far along something is, as a bar: a plan's window, a budget.
+struct Meter: View {
+    /// 0 to 1.
+    let fraction: Double
+    var tint: Color = Theme.ok
+
+    var body: some View {
+        GeometryReader { box in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.primary.opacity(0.14))
+                Capsule().fill(tint).frame(width: max(box.size.width * min(max(fraction, 0), 1), fraction > 0 ? 6 : 0))
+            }
+        }
+        .frame(height: 6)
+        .accessibilityHidden(true)
+    }
+}

@@ -359,3 +359,35 @@ private func snapshotFixture() throws -> Snapshot { try decode(Snapshot.self, "s
     #expect(I18n.pick(["de-DE", "en_GB.UTF-8"], from: has) == "en")
     #expect(I18n.pick(["zz"], from: has) == "en" && I18n.pick([], from: has) == "en")
 }
+
+// Plan limits and budgets
+
+@Test func aPlanSaysWhatIsLeftAndHowWorryingThatIs() {
+    let fiveHour = UsageWindow(label: "5-hour", usedPercent: 48.4, resetsAt: noon)
+    #expect(fiveHour.left == 51.6 && fiveHour.leftText == "52% left" && fiveHour.level == .plenty)
+    #expect(UsageWindow(label: "Weekly", usedPercent: 80).level == .low)
+    #expect(UsageWindow(label: "Weekly", usedPercent: 95).level == .out)
+    // A provider that counts past its allowance is out, not below nothing.
+    #expect(UsageWindow(label: "Weekly", usedPercent: 130).left == 0)
+    #expect(UsageWindow(label: "Weekly", usedPercent: -4).left == 100)
+    #expect(UsageWindow(label: "Weekly", usedPercent: 10).resetText == nil)
+    #expect(fiveHour.resetText?.hasPrefix("Resets ") == true)
+
+    let claude = ProviderUsage(kind: "claude_code", windows: [fiveHour, UsageWindow(label: "Weekly", usedPercent: 16)])
+    #expect(claude.tightest?.label == "5-hour", "the ring shows the window that stops work first")
+    #expect(ProviderUsage(kind: "codex", windows: []).tightest == nil)
+    #expect(providerName("claude_code") == "Claude Code" && providerName("codex") == "Codex" && providerName("warp") == "warp")
+}
+
+@Test func aBudgetSaysWhatWasSpentOfIt() {
+    let spent = Spend(tokens: .init(input: 480_000, output: 20_000), costMicros: 2_170_000)
+    let dollars = Limit(kind: "dollars", amount: 20_000_000)
+    #expect(dollars.label == "$20.00" && dollars.spentLabel(spent) == "$2.17")
+    #expect(abs(dollars.fraction(of: spent) - 0.1085) < 0.0001 && !dollars.reached(spent))
+    let tokens = Limit(kind: "tokens", amount: 500_000)
+    #expect(tokens.label == "500k tokens" && tokens.spentLabel(spent) == "500k tokens")
+    #expect(tokens.fraction(of: spent) == 1 && tokens.reached(spent))
+    #expect(Limit(kind: "tokens", amount: 0).fraction(of: spent) == 1)
+    #expect(BudgetState(agent: nil, limit: dollars, name: nil, spent: spent).text == "$2.17 of $20.00 this month")
+    #expect(BudgetState(agent: 3, limit: tokens, name: "Grace", spent: spent).text == "500k tokens of 500k tokens today")
+}
