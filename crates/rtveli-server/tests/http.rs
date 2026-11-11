@@ -419,7 +419,9 @@ fn members_work_the_board_and_owners_delete_from_it() {
     let task = body["outcome"]["TaskCreated"].clone();
     assert_eq!(server.command(&server.nino, json!({ "command": "start_task", "task": task })).0, 200);
     let (_, state) = server.get(&server.nino, "/api/state");
-    assert_eq!(state["tasks"][0]["status"], "doing");
+    // Started, and Ada may have finished it already: her turn ending moves it on to review.
+    let started = state["tasks"][0]["status"].as_str();
+    assert!(matches!(started, Some("doing" | "review")), "{started:?}");
     assert_eq!(server.command(&server.nino, json!({ "command": "move_task", "task": task, "status": "done" })).0, 200);
     assert_eq!(server.command(&server.nino, json!({ "command": "delete_task", "task": task })).0, 403);
     assert_eq!(server.command(&server.owner, json!({ "command": "delete_task", "task": task })).0, 200);

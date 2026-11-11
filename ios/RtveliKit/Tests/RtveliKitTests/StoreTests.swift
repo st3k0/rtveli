@@ -95,6 +95,8 @@ private func changed(_ messages: [Message], epoch: UInt64 = 7, rev: UInt64) -> C
     loop.start()
     try await Task.sleep(for: .milliseconds(150))
     loop.stop()
+    // Stopping ends the asking, not a pass asked for a moment before: let that one run, then count.
+    try await Task.sleep(for: .milliseconds(30))
     let ran = passes
     #expect(ran >= 2)
     try await Task.sleep(for: .milliseconds(100))
