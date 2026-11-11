@@ -12,7 +12,9 @@ time, even mid-task, and it carries on; give it a fallback, and it moves there b
 hits a limit. Save **workflows**: steps for agents with approval gates, run by hand or on a schedule
 ("every Monday at 9:00, write the weekly report"). Everything is stored in SQLite, so history and
 waiting approvals survive a restart. Or run it on a **server** for your team: `rtveli-server` serves a
-web client where teammates, each with their own invite link, share channels with the agents.
+web client where teammates, each with their own invite link, share channels with the agents. And
+your **iPhone or iPad** can open the workspace on your computer: switch on "Let phones connect"
+and scan the code.
 
 ![Ada hands the review to Linus in #launch](docs/shots/team.png)
 
@@ -171,6 +173,17 @@ cargo run -p rtveli-app
   Rtveli is in English for now; every screen's words are ready to translate (counts too, in each
   language's own plural forms), and adding a language is one JSON file
   ([locales/README.md](locales/README.md)).
+- **Phones.** Settings → Workspace → **Let phones connect** lets Rtveli for iPhone and iPad
+  ([`ios`](ios/README.md)) open this computer's workspace while the computer is awake and on the
+  same network. Name a phone and press **Pair a phone**; scan the QR code with the phone, or send
+  it the link. **Remove** ends a phone's link at once; switching off closes the port and keeps the
+  links. It is off until you switch it on, and for a network you trust only: nothing is encrypted
+  on the way, and a paired phone can talk to your agents, which run commands on your computer.
+  Only devices on your own network (or your Tailscale one) are answered. The port is 7421;
+  `prefs.json` in the data folder can change it (`"phones": {"port": 7500}`) or name the address
+  links should carry when the one found is wrong, as behind a VPN (`"host": "192.168.1.23"`).
+
+  ![Pairing a phone: the switch, the phones paired, and a new one's QR code and link](docs/shots/phones.png)
 - **Backups and exports.** Settings → Workspace → **Back up…** writes a folder with your chats,
   agents, tasks and settings and the files attached to messages; **Restore from a backup…** puts one
   back, setting what was there aside. On a server, `rtveli-server backup FOLDER`. **Export chat**,
@@ -232,7 +245,8 @@ The app then shows the server's workspace and goes back there on the next start.
 Settings returns to this computer's agents (which stop while you're connected).
 
 Or on an iPhone or iPad, with the app in [`ios`](ios/README.md): paste the link there, scan its QR
-code, or open it as `rtveli://rtveli.example.com/#token=…`. The phone has the chats: replies as
+code, or open it as `rtveli://rtveli.example.com/#token=…`. (Without a server, the phone pairs
+with the desktop app instead: Settings → Workspace → Let phones connect.) The phone has the chats: replies as
 they stream in, steps and diffs, agents' permission questions and workflows' approvals to answer,
 attachments, and Stop. Making agents, the task board and reviewing branches stay on the desktop and
 the web for now.
@@ -263,7 +277,7 @@ Preview scenes render headless, without data or agents:
 
 ```sh
 cargo run -p rtveli-app -- --snap team.png --scene team
-# also: welcome, chat, permission, agent-editor, channel-editor, workflow, approval
+# also: welcome, chat, permission, agent-editor, channel-editor, workflow, approval, phones
 ```
 
 `RTVELI_LOG=debug` logs what the core, the hub and agents do, including each agent program's own output.
@@ -277,11 +291,11 @@ cargo run -p rtveli-app -- --snap team.png --scene team
 | [`rtveli-agents`](crates/rtveli-agents) | Agent sessions: ACP programs, Codex, and HTTP chat APIs. Also the fake agent and the probe. |
 | [`rtveli-hub`](crates/rtveli-hub) | The team tools: the MCP server agents start, and the core's end of it. |
 | [`rtveli-core`](crates/rtveli-core) | Agents, channels, sessions and history behind one `Core`: commands in, state out. |
-| [`rtveli-app`](crates/rtveli-app) | The Rune window (and `rtveli --mcp`). |
-| [`rtveli-server`](crates/rtveli-server) | The core over HTTP and WebSocket, people and their tokens, and the web client. |
+| [`rtveli-app`](crates/rtveli-app) | The Rune window (and `rtveli --mcp`). Serves its workspace to phones nearby when asked. |
+| [`rtveli-server`](crates/rtveli-server) | The core over HTTP and WebSocket, people and their tokens, and the web client: a program, and the library the desktop app serves phones with. |
 | [`rtveli-i18n`](crates/rtveli-i18n) | Translations, keyed by the English, shared by the desktop app and the web client. |
 | [`rtveli-remote`](crates/rtveli-remote) | A server's workspace for the desktop app, behind the same `Workspace` trait as the core. |
-| [`ios`](ios) | Rtveli for iPhone and iPad, in SwiftUI: a client of a server, like the web client. |
+| [`ios`](ios) | Rtveli for iPhone and iPad, in SwiftUI: a client of a server or of the desktop app, like the web client. |
 
 How the pieces fit, and why: [docs/architecture.md](docs/architecture.md). Conventions:
 [CONTRIBUTING.md](CONTRIBUTING.md).
