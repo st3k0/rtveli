@@ -293,6 +293,24 @@ private func snapshotFixture() throws -> Snapshot { try decode(Snapshot.self, "s
     #expect(snapshot.previewLine(launch.preview) == "Linus: Reading the diff")
 }
 
+@Test func whatIsTypedAtAPairedComputerIsTheComputers() throws {
+    var snapshot = try snapshotFixture()
+    let typed = Preview(author: .user, text: "Ship it", at: noon)
+    // On a server, whoever sits at it has no name there.
+    #expect(!snapshot.desktop)
+    #expect(snapshot.previewLine(typed) == "Someone: Ship it")
+    #expect(snapshot.userTitle == "Someone at the server")
+    // Paired with the desktop app, it's the person at that computer.
+    snapshot.desktop = true
+    #expect(snapshot.previewLine(typed) == "The computer: Ship it")
+    #expect(snapshot.userTitle == "The computer")
+    // The desktop app says so itself; an older server says nothing, and isn't one.
+    let said = Data(#"{"me":null,"agents":[],"channels":[],"desktop":true}"#.utf8)
+    #expect(try JSONDecoder().decode(Snapshot.self, from: said).desktop)
+    let unsaid = Data(#"{"me":null,"agents":[],"channels":[]}"#.utf8)
+    #expect(try !JSONDecoder().decode(Snapshot.self, from: unsaid).desktop)
+}
+
 @Test func daysAreNamedFromToday() {
     let now = Date(timestamp: noon)
     #expect(Clock.day(noon - 3 * 60 * minute, now: now, calendar: utc) == "Today")

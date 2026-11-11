@@ -69,6 +69,17 @@ extension Snapshot {
         agent(id)?.name ?? tr("An agent")
     }
 
+    /// Who wrote what `Author.user` did, in a word or two: the computer this phone is paired
+    /// with, where its own person types; on a server, someone at it, who has no name there.
+    public var userName: String {
+        desktop ? tr("The computer") : tr("Someone")
+    }
+
+    /// The same, as the name over a turn in a chat.
+    public var userTitle: String {
+        desktop ? tr("The computer") : tr("Someone at the server")
+    }
+
     /// A channel's latest entry as a list's line: "Ada: Fixed it."
     public func previewLine(_ preview: Preview?) -> String {
         guard let preview else { return "" }
@@ -76,7 +87,7 @@ extension Snapshot {
             switch preview.author {
             case .agent(_, let name): name
             case .person(let id, let name): id == me?.id ? tr("You") : name
-            case .user: tr("Someone")
+            case .user: userName
             case .system, .unknown: nil
             }
         return who.map { "\($0): \(preview.text)" } ?? preview.text
