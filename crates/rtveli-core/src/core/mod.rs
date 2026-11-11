@@ -115,6 +115,8 @@ pub struct Core {
     epoch: u64,
     /// Who the command being run is for ([`Core::execute_as`]); the local user otherwise.
     actor: rtveli_model::Author,
+    /// How many commands have run and succeeded ([`Core::commands_run`]).
+    commands_run: u64,
     wake: Arc<Mutex<Wake>>,
 }
 
@@ -185,6 +187,7 @@ impl Core {
             clock_stop: Arc::new(AtomicBool::new(false)),
             epoch: new_epoch(),
             actor: rtveli_model::Author::User,
+            commands_run: 0,
             wake: Arc::new(Mutex::new(wake)),
         };
         core.reload_channels()?;
@@ -382,6 +385,18 @@ impl Core {
     // Changing
 
     pub fn execute(&mut self, command: Command) -> Result<Outcome, CoreError> {
+        let outcome = self.run_command(command)?;
+        self.commands_run += 1;
+        Ok(outcome)
+    }
+
+    /// How many commands have run and succeeded since the core opened. Whoever shares this core
+    /// with other clients (the desktop app, with phones) compares it to know when to tell them.
+    pub fn commands_run(&self) -> u64 {
+        self.commands_run
+    }
+
+    fn run_command(&mut self, command: Command) -> Result<Outcome, CoreError> {
         let done = |()| Outcome::Done;
         match command {
             Command::CreateAgent { spec } => self.create_agent(&spec).map(Outcome::AgentCreated),
