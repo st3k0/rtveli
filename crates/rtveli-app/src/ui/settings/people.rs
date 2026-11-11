@@ -204,12 +204,19 @@ pub fn webhooks(app: &App, k: &Kit) -> El {
 }
 
 /// A row in a card, under a line unless it's the first.
-fn divided(i: usize, line: El, k: &Kit) -> El {
+pub(super) fn divided(i: usize, line: El, k: &Kit) -> El {
     if i == 0 { line } else { col().w_full().child(rune::el().w_full().h(1.0).fill(k.c.border_weak)).child(line) }
 }
 
 /// A secret just made: what it is, then the address in one line with Copy.
-fn shown_once(key: &str, note: &str, secret: &Secret, copied: bool, copy: fn(&mut App, &mut Tx), k: &Kit) -> El {
+pub(super) fn shown_once(
+    key: &str,
+    note: &str,
+    secret: &Secret,
+    copied: bool,
+    copy: fn(&mut App, &mut Tx),
+    k: &Kit,
+) -> El {
     col()
         .key(key.to_string())
         .w_full()

@@ -48,6 +48,7 @@ impl App {
     pub fn reset_secrets(&mut self) {
         self.people = People::default();
         self.hooks = Hooks::default();
+        self.reset_phone_secret();
     }
 
     /// Invite the person named in the form; their link shows until the part closes.

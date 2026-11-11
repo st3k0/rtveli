@@ -32,6 +32,7 @@ pub const SCENES: &[Scene] = &[
     ("activity", activity),
     ("providers", providers),
     ("people", people),
+    ("phones", phones),
     ("light", light),
     ("channel-editor", channel_editor),
     ("workflow", workflow),
@@ -556,6 +557,18 @@ pub fn people(app: &mut App) {
         app.people.name = rune::TextEdit::new("Tamar");
         app.invite();
     }
+}
+
+/// Settings → Workspace on this computer, with phones let in: one paired before, and one just
+/// now, with its QR code and link. Nothing listens; the address and the link are made up.
+pub fn phones(app: &mut App) {
+    team(app);
+    if let Some(core) = app.core.local() {
+        let _ = core.invite("Mirian's iPad", rtveli_core::model::Role::Owner);
+    }
+    app.open_settings_tab(crate::app::SettingsTab::Workspace);
+    let token = "3f9a52c81d07e64b".repeat(4);
+    app.preview_phones("http://192.168.1.23:7421", "Mirian's iPhone", &token);
 }
 
 /// Editing #launch.

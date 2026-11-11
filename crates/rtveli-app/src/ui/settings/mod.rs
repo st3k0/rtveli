@@ -1,11 +1,12 @@
 //! Settings, a part at a time: a nav takes the list's place beside the rail, and the main pane
 //! shows the chosen part. General (appearance, text size, notifications), where the workspace
-//! lives (and on a server, its people), the providers agents run on, skills, the team's memory,
+//! lives (on this computer, the phones that may connect; on a server, its people), the providers agents run on, skills, the team's memory,
 //! permission rules, a server's webhooks, and Rtveli itself.
 
 mod activity;
 mod general;
 mod people;
+mod phones;
 mod usage;
 
 use rtveli_core::Place;
@@ -22,7 +23,7 @@ pub fn view(app: &App, k: &Kit) -> El {
     let fields = match tab {
         SettingsTab::General => general::view(app, k),
         SettingsTab::Workspace => match app.core.place() {
-            Place::Here => vec![workspace(app, k)],
+            Place::Here => vec![workspace(app, k), phones::view(app, k)],
             Place::Server { .. } => vec![workspace(app, k), people::people(app, k)],
         },
         SettingsTab::Providers => vec![providers(app, k)],

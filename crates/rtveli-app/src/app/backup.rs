@@ -100,6 +100,8 @@ impl App {
                 self.core = Box::new(core);
                 self.start();
                 self.error = problem;
+                // The restored workspace has its own phones, and its own count of commands.
+                self.phones_changed_workspace();
                 // Stay where the restore was asked for, to see how it went.
                 self.open_settings_tab(super::SettingsTab::Workspace);
             }
