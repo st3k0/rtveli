@@ -21,11 +21,12 @@ fixtures again; then make its tests pass.
   imports `rtveli-store` or `rtveli-agents`; it goes through `rtveli-core`, which re-exports the model as
   `rtveli_core::model`. (It uses `rtveli-hub` only to serve `rtveli --mcp`, and `rtveli-agents` only to
   serve `rtveli --demo-agent`.) `rtveli-server` follows the same rule. `rtveli-remote` depends on
-  `rtveli-core` only (and on the server in its tests); the app and the server never depend on each
-  other outside tests.
+  `rtveli-core` only (and on the server in its tests). The app depends on the server's library for
+  one thing, serving its own core to phones (`app/phones.rs`): nothing else in the app imports it,
+  and the server never depends on the app.
 - **The app reads a `Workspace`, not a `Core`.** Add a read to the `Workspace` trait (and to
   `Snapshot`, so a server sends it) rather than reaching for `Core`; `Workspace::local()` is for
-  previews and tests only.
+  previews, tests, and what only this computer's workspace can do: being shared with phones.
 - **Agent-facing text.** Prompts and team tool answers are read by models. Keep them short, specific and
   self-contained, and test their exact wording where it matters.
 - **State changes go through `Command`.** Add a variant rather than a new public method that mutates

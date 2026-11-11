@@ -55,6 +55,8 @@ fn init() -> App {
     app.apply_language();
     app.notifier = if app.prefs.notifications { Notifier::System } else { Notifier::Off };
     app.opener = Opener::System;
+    // Phones paired before come back when the switch was left on.
+    app.resume_phones();
     if app.first_run() {
         app.check_programs();
     }

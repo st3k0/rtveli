@@ -179,6 +179,79 @@ fn changes_bump_the_version_and_reads_do_not() {
     });
 }
 
+/// Run a hosted engine's jobs on this thread, as each wake comes, until `request` is answered.
+fn answer<T>(
+    host: &mut rtveli_server::Host,
+    core: &mut Core,
+    wakes: &std::sync::mpsc::Receiver<()>,
+    request: std::thread::JoinHandle<T>,
+) -> (T, bool) {
+    let start = Instant::now();
+    let mut changed = false;
+    while !request.is_finished() {
+        assert!(start.elapsed() < Duration::from_secs(20), "the request was never answered");
+        if wakes.recv_timeout(Duration::from_millis(20)).is_ok() {
+            changed |= host.serve(core);
+        }
+    }
+    (request.join().unwrap(), changed)
+}
+
+#[test]
+fn a_hosted_engine_runs_its_jobs_on_the_callers_thread() {
+    let mut core = Core::in_memory(std::sync::Arc::new(|| {})).unwrap();
+    let (_, token) = core.invite("Phone", Role::Owner).unwrap();
+    let (woken, wakes) = std::sync::mpsc::channel();
+    let (engine, mut host) = Engine::hosted(std::sync::Arc::new(move || {
+        let _ = woken.send(());
+    }));
+    let mut versions = engine.subscribe();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let app = rtveli_server::api::router_nearby(engine, rtveli_server::limits::Rates::default());
+    let serving = rtveli_server::serve(listener, app).unwrap();
+    let url = format!("http://{}", serving.address());
+    let get = |path: &str| {
+        let (address, token) = (format!("{url}{path}"), token.clone());
+        std::thread::spawn(move || {
+            let mut response = http().get(address).header("Authorization", format!("Bearer {token}")).call().unwrap();
+            (response.status().as_u16(), response.body_mut().read_json().unwrap_or(Value::Null))
+        })
+    };
+
+    // A request waits for the thread that has the core, and wakes it.
+    let request = get("/api/state");
+    wakes.recv_timeout(Duration::from_secs(10)).expect("a request wakes the host");
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(!request.is_finished(), "nothing answers until the host serves");
+    host.serve(&mut core);
+    let ((status, state), changed) = answer(&mut host, &mut core, &wakes, request);
+    assert_eq!((status, &state["me"]["name"], &state["me"]["role"]), (200, &json!("Phone"), &json!("owner")));
+    assert_eq!(state["desktop"], true, "clients learn this is someone's own computer");
+    assert!(!changed, "reading changes nothing");
+
+    // A command runs here too, on the host's own core, and the host says so when it publishes.
+    let (address, bearer) = (format!("{url}/api/command"), format!("Bearer {token}"));
+    let command = std::thread::spawn(move || {
+        let spec = json!({ "name": "plans", "topic": "", "members": [] });
+        let body = json!({ "command": "create_channel", "spec": spec });
+        http().post(address).header("Authorization", bearer).send_json(body).unwrap().status().as_u16()
+    });
+    let (status, changed) = answer(&mut host, &mut core, &wakes, command);
+    assert_eq!((status, changed), (200, true));
+    assert_eq!(core.channels().iter().map(|c| c.name()).collect::<Vec<_>>(), ["plans"]);
+    assert_eq!(core.commands_run(), 1);
+    assert!(versions.try_recv().is_err(), "the host decides when clients are told");
+    host.publish();
+    assert_eq!(versions.try_recv().ok(), Some(1));
+
+    // Without its host, the engine says the core is gone.
+    drop(host);
+    assert_eq!(get("/api/state").join().unwrap().0, 503);
+    // And once serving stops, nothing listens.
+    drop(serving);
+    assert!(http().get(format!("{url}/api/state")).call().is_err());
+}
+
 #[test]
 fn members_review_branches_but_only_owners_merge_them() {
     let server = server();

@@ -77,6 +77,12 @@ pub fn router_with(engine: Engine, rates: crate::limits::Rates) -> Router {
         .layer(axum::middleware::from_fn(move |request, next| crate::limits::limit(limits.clone(), request, next)))
 }
 
+/// The router for a workspace shared from someone's own computer: the same API, for devices on
+/// the networks nearby only.
+pub fn router_nearby(engine: Engine, rates: crate::limits::Rates) -> Router {
+    router_with(engine, rates).layer(axum::middleware::from_fn(crate::limits::nearby_only))
+}
+
 /// The languages Rtveli speaks, for the web client's picker: `[{"id": "en", "name": "English"}]`.
 async fn locales() -> Response {
     let list: Vec<Value> = rtveli_i18n::LANGUAGES.iter().map(|l| json!({ "id": l.id, "name": l.name })).collect();
@@ -177,6 +183,7 @@ async fn state(State(engine): State<Engine>, Me(me): Me) -> Result<Json<Snapshot
     let reader = me.id;
     let mut snapshot = engine.read(move |core| core.snapshot_for(Some(reader))).await.map_err(|_| gone())?;
     snapshot.me = Some(me);
+    snapshot.desktop = engine.is_hosted();
     Ok(Json(snapshot))
 }
 

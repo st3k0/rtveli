@@ -119,6 +119,41 @@ pub async fn limit(limits: Limits, request: Request, next: Next) -> Response {
     }
 }
 
+/// Whether an address is on this machine or a network next to it: loopback, a private network
+/// (RFC 1918, or IPv6's unique local addresses), link-local, or the shared range Tailscale
+/// hands out (100.64.0.0/10). Nothing the wider internet can come from.
+pub fn is_nearby(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let [a, b, ..] = v4.octets();
+            v4.is_loopback() || v4.is_private() || v4.is_link_local() || (a == 100 && (64..128).contains(&b))
+        }
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => is_nearby(IpAddr::V4(v4)),
+            None => {
+                let first = v6.segments()[0];
+                v6.is_loopback() || first & 0xfe00 == 0xfc00 || first & 0xffc0 == 0xfe80
+            }
+        },
+    }
+}
+
+/// Middleware: refuse anyone who isn't [nearby](is_nearby), going by the connection itself (a
+/// header can say anything). For a workspace shared from someone's own computer.
+pub async fn nearby_only(request: Request, next: Next) -> Response {
+    let peer = request.extensions().get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip());
+    if peer.is_some_and(is_nearby) {
+        next.run(request).await
+    } else {
+        tracing::warn!(?peer, "refused a connection from outside the networks nearby");
+        (
+            StatusCode::FORBIDDEN,
+            axum::Json(json!({ "error": "This computer only answers devices on its own network." })),
+        )
+            .into_response()
+    }
+}
+
 fn too_many(wait: Duration) -> Response {
     let seconds = wait.as_secs().max(1);
     (
@@ -172,6 +207,41 @@ mod tests {
         assert!(limiter.take("b", start).is_ok(), "each key has its own");
         assert!(limiter.take("a", start + Duration::from_millis(1_100)).is_ok(), "one a second comes back");
         assert!(limiter.take("a", start + Duration::from_millis(1_200)).is_err());
+    }
+
+    #[test]
+    fn only_nearby_addresses_are_let_in() {
+        let nearby = [
+            "127.0.0.1",
+            "10.0.0.7",
+            "172.16.4.1",
+            "172.31.255.254",
+            "192.168.1.23",
+            "169.254.10.2",
+            "100.64.0.1",
+            "100.127.255.254",
+            "::1",
+            "::ffff:192.168.1.23",
+            "fe80::1",
+            "fd12:3456:789a::1",
+        ];
+        for address in nearby {
+            assert!(is_nearby(address.parse().unwrap()), "{address} is nearby");
+        }
+        let far = [
+            "8.8.8.8",
+            "172.32.0.1",
+            "172.15.255.255",
+            "192.169.0.1",
+            "100.63.255.255",
+            "100.128.0.1",
+            "0.0.0.0",
+            "2001:4860:4860::8888",
+            "::ffff:8.8.8.8",
+        ];
+        for address in far {
+            assert!(!is_nearby(address.parse().unwrap()), "{address} is not nearby");
+        }
     }
 
     #[test]

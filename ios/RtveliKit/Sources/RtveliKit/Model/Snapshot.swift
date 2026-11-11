@@ -35,9 +35,12 @@ public struct Snapshot: Decodable, Equatable, Sendable {
     public var skills: [Skill]
     /// Whether anything runs or waits anywhere.
     public var busy: Bool
+    /// Whether this is someone's own computer, sharing its workspace from the desktop app: what
+    /// `Author.user` wrote was written at that computer. A server never says so.
+    public var desktop: Bool
 
     enum CodingKeys: String, CodingKey {
-        case me, people, agents, channels, workflows, skills, busy
+        case me, people, agents, channels, workflows, skills, busy, desktop
     }
 
     public init(from decoder: Decoder) throws {
@@ -49,11 +52,12 @@ public struct Snapshot: Decodable, Equatable, Sendable {
         workflows = try c.decodeIfPresent(Lossy<WorkflowState>.self, forKey: .workflows)?.items ?? []
         skills = try c.decodeIfPresent(Lossy<Skill>.self, forKey: .skills)?.items ?? []
         busy = try c.decodeIfPresent(Bool.self, forKey: .busy) ?? false
+        desktop = try c.decodeIfPresent(Bool.self, forKey: .desktop) ?? false
     }
 
     init(
         me: Person?, people: [Person] = [], agents: [AgentState] = [], channels: [ChannelState] = [],
-        workflows: [WorkflowState] = [], skills: [Skill] = [], busy: Bool = false
+        workflows: [WorkflowState] = [], skills: [Skill] = [], busy: Bool = false, desktop: Bool = false
     ) {
         self.me = me
         self.people = people
@@ -62,6 +66,7 @@ public struct Snapshot: Decodable, Equatable, Sendable {
         self.workflows = workflows
         self.skills = skills
         self.busy = busy
+        self.desktop = desktop
     }
 
     public var isOwner: Bool { me?.role == .owner }

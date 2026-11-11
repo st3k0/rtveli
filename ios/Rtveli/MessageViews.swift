@@ -138,7 +138,7 @@ private struct TurnView: View {
     private var name: String {
         switch turn.author {
         case .agent(_, let name), .person(_, let name): name
-        default: tr("Someone at the server")
+        default: store.snapshot?.userTitle ?? tr("Someone at the server")
         }
     }
 }
@@ -439,7 +439,7 @@ private struct EventView: View {
     private var by: String {
         switch message.author {
         case .agent(_, let name), .person(_, let name): name
-        case .user: tr("Someone")
+        case .user: store.snapshot?.userName ?? tr("Someone")
         default: "Rtveli"
         }
     }

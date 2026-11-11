@@ -436,6 +436,21 @@ fn bad_specs_and_messages_are_refused_with_a_reason() {
 }
 
 #[test]
+fn commands_are_counted_when_they_succeed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    assert_eq!(core.commands_run(), 0);
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    assert_eq!(core.commands_run(), 1);
+    // A refused command changed nothing, so there is nothing to tell anyone.
+    assert!(core.execute(Command::CreateAgent { spec: spec("Ada", dir.path(), "") }).is_err());
+    assert_eq!(core.commands_run(), 1);
+    let direct = dm(&core, ada);
+    send(&mut core, direct, "hello");
+    assert_eq!(core.commands_run(), 2);
+}
+
+#[test]
 fn an_agent_that_cannot_start_says_why_in_the_channel() {
     let dir = tempfile::tempdir().unwrap();
     let mut core = Core::in_memory(Arc::new(|| {})).unwrap();

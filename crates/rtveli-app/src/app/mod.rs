@@ -28,6 +28,7 @@ mod keys;
 mod memory;
 mod palette;
 mod people;
+mod phones;
 mod places;
 mod prefs;
 mod rules;
@@ -48,6 +49,7 @@ pub use keys::{ChatRef, SHORTCUTS};
 pub use memory::MemoryForm;
 pub use palette::{Item, Palette, Target};
 pub use people::{HOOK_COPIED, Hooks, INVITE_COPIED, People, Secret};
+pub use phones::{PHONE_COPIED, Paired, Phones};
 pub use places::{MCP_FLAG, Places};
 pub use prefs::{Prefs, TextSize, Theme};
 pub use rules::RuleForm;
@@ -179,6 +181,8 @@ pub struct App {
     /// A server's invite form, and its webhook form, in Settings.
     pub people: People,
     pub hooks: Hooks,
+    /// This computer's workspace, shared with phones: the pairing form, and what serves them.
+    pub phones: Phones,
     /// Settings → Usage: the report, fetched when it opens, and the price form.
     pub usage: UsageView,
     pub activity: ActivityView,
@@ -354,6 +358,7 @@ impl App {
             rule_form: RuleForm::default(),
             people: People::default(),
             hooks: Hooks::default(),
+            phones: Phones::default(),
             usage: UsageView::default(),
             activity: ActivityView::default(),
             backup: BackupView::default(),
@@ -452,12 +457,14 @@ impl App {
     pub fn set_wake(&mut self, wake: Wake) {
         self.core.set_wake(wake.clone());
         self.wake = wake;
+        self.set_phones_wake();
     }
 
-    /// Take in the workspace's news and posted commands' answers. A channel someone else
-    /// deleted closes.
+    /// Take in the workspace's news and posted commands' answers, running first what phones
+    /// asked for and telling them afterwards what changed. A channel someone else deleted closes.
     pub fn poll(&mut self) -> bool {
-        let mut changed = self.core.poll();
+        let mut changed = self.serve_phones();
+        changed |= self.core.poll();
         for (ticket, answer) in self.core.answers() {
             if let Some(followup) = self.pending.remove(&ticket) {
                 self.answered(followup, answer);
@@ -474,6 +481,8 @@ impl App {
         }
         // Cheap when nothing moved: it compares the latest run with the list's first.
         changed |= self.follow_workflow_runs();
+        // Last, so what the window itself just did (marking a chat read) is told too.
+        self.tell_phones(changed);
         changed
     }
 
@@ -681,6 +690,9 @@ impl App {
         self.settings_tab = tab;
         self.confirming = None;
         self.reset_secrets();
+        if tab == SettingsTab::Workspace {
+            self.find_phone_address();
+        }
         if tab == SettingsTab::Usage {
             self.load_usage();
         }
@@ -956,6 +968,8 @@ impl App {
                 if let Err(e) = places.save_link(&link) {
                     tracing::warn!("could not remember the server: {e}");
                 }
+                // A server's workspace isn't this computer's to share.
+                self.stop_phones();
                 self.core = remote;
                 self.connect = ConnectForm::default();
                 self.error = None;
@@ -974,6 +988,7 @@ impl App {
                 self.core = Box::new(core);
                 self.start();
                 self.error = problem;
+                self.resume_phones();
             }
             Err(e) => self.error = Some(e),
         }

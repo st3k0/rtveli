@@ -3,16 +3,17 @@
 Rtveli is a Rust workspace of small crates around one core. Dependencies point one way:
 
 ```
-rtveli-app ───────► rtveli-remote
-     │                   │
-     └────────┐ ┌────────┘
-              ▼ ▼
-          rtveli-core ◄──────── rtveli-server
-               │
-     ┌─────────┼──────────┐
-     ▼         ▼          ▼
-rtveli-store rtveli-agents rtveli-hub
-     └─────────┴──────────┴──► rtveli-model
+     ┌──────────── rtveli-app ────────────┐
+     ▼                  │                 ▼
+rtveli-remote           │           rtveli-server
+     └────────────┐     │     ┌───────────┘
+                  ▼     ▼     ▼
+                    rtveli-core
+                         │
+               ┌─────────┼──────────┐
+               ▼         ▼          ▼
+         rtveli-store rtveli-agents rtveli-hub
+               └─────────┴──────────┴──► rtveli-model
 ```
 
 - **model** holds plain data (serde, validation, no I/O): agents, providers, channels, messages, tool
@@ -28,7 +29,8 @@ rtveli-store rtveli-agents rtveli-hub
 - **core** ties them together behind `Core`.
 - **app** draws a `Workspace` with Rune and turns presses into commands: this computer's `Core`, or
   a server's through `rtveli-remote`. The same binary is the team tools' MCP server when started as
-  `rtveli --mcp`, so the app is one program to ship.
+  `rtveli --mcp`, so the app is one program to ship. While phones may connect it serves its own core
+  with the server's library: see [The desktop app, serving phones](#the-desktop-app-serving-phones).
 - **server** is the other host of a `Core`: an HTTP and WebSocket API, people with tokens, and a web
   client. See [Server](#server).
 - **remote** is a server's workspace for the app: the server's state, mirrored behind the same
@@ -310,11 +312,59 @@ client of it like the window.
 - **Its tests** run against `demo_server()`: a member works with the team, the owner manages, bad
   links and revoked tokens are refused; the app's tests connect the window, work, and disconnect.
 
+## The desktop app, serving phones
+
+Settings → Workspace → Phones has a switch, off by default: "Let phones connect". While it's on,
+the desktop app serves the server's API for its own workspace, so the iOS app (or a browser, which
+gets the web client) on the same network can open it.
+
+- **The window keeps its core.** The server's `Engine` normally owns a core on a thread of its own;
+  here it is *hosted* (`Engine::hosted`): a job queue and nothing else. A request becomes a job and
+  wakes the window; `App::poll`, the one place the core is polled, first runs the waiting jobs on
+  it (`Host::serve`, at most 64 a poll), then polls it. The router and its handlers are the
+  server's own, unchanged (`api::router_nearby`), served from a small thread pool
+  (`rtveli_server::serve`) that stops when the switch goes off.
+- **Telling phones.** The server's engine bumps a version after every change. Here the window's
+  own commands change the core too, without passing through the engine, so `Core` counts the
+  commands that succeed (`commands_run`). At the end of each `poll`, when the count moved or
+  agents had news, the window publishes a version (`Host::publish`) and the phones' sockets say
+  so. Reads never publish.
+- **A phone is a person.** Pairing makes a row in `people` with `Role::Owner` and a token
+  (`Core::invite`), exactly as the server's invites do; Remove deletes it (`Core::remove_person`),
+  and since every request looks its token up, the link stops working at once. What a phone sends
+  shows on the desktop under the phone's name. What's typed at the computer is `Author::User`,
+  as ever; the snapshot says `desktop: true` so a client can call that "the computer" instead of
+  "someone at the server".
+- **The link** is `http://<address>:7421/#token=…`, shown once with its QR code (`qrcodegen`,
+  drawn with `rune::Pixels`). The address is an IPv4 literal: this computer's on its network,
+  found by aiming a UDP socket outward and reading its own end. Plain http to an IP address is
+  what iOS lets an app do without encryption, and it's what the system Camera will open in Safari
+  when the app isn't installed. `prefs.json` holds the switch and the port, and may name another
+  `host` for when the address found is wrong (a VPN that takes all traffic): an IP address, a
+  bare name or a `.local` name, nothing else.
+- **Who gets in.** The port is open on every interface only while the switch is on. A middleware
+  (`limits::nearby_only`) refuses peers that aren't on this machine, a private network (RFC 1918,
+  or IPv6's unique local range), link-local, or 100.64.0.0/10 (Tailscale), judged by the socket's
+  own peer address. Traffic is not encrypted, and a paired phone can talk to agents, which run
+  commands on this computer: the card says both.
+- **Connected to a server**, the window has no core of its own to share: connecting closes the
+  port, and Disconnect opens it again if the switch was left on. Sleep or quitting ends serving;
+  the links survive and work again afterwards.
+- **What it costs.** Each request runs on the window's thread: the token's lookup and then the
+  request itself, a wake each, so about two frames while the window is drawing (and less when
+  it's hidden, where a wake polls without a frame). Heavy reads (`files`, `changes`, `usage`) run
+  there too.
+- **Its tests**: a hosted engine answering over real HTTP on the caller's thread
+  (`crates/rtveli-server/tests/http.rs`), and the window end to end with a phone on another
+  thread: it signs in as an owner, its message runs this computer's agent and shows under its
+  name, a message typed at the computer is pushed to its socket, Remove gives 401, and switching
+  off refuses connections.
+
 ## The iOS app
 
 `ios/` holds Rtveli for iPhone and iPad: a third client of the server's API, in SwiftUI, with no
 Rust in it. Agents are programs on a computer, which a phone can't start, so the app is always a
-client of a running Rtveli.
+client of a running Rtveli: `rtveli-server`, or the desktop app with "Let phones connect" on.
 
 - **The same API as the web client**, and the same way of following it: the events socket says
   something changed, and the app fetches `/api/state` and the open chat's changes (`?epoch=…&since=…`),
@@ -341,9 +391,9 @@ client of a running Rtveli.
   does, and notifies while it's in the background of an agent asking, a workflow waiting, and
   news once a turn is over. The server can't wake a phone, so that lasts only as long as iOS lets
   the app run after it's left.
-- **A walkthrough** (`RtveliUITests`) drives the real app against a demo server: sign in, a
-  streamed turn with a handoff, a permission question, a workflow's approval. It needs a server,
-  so it's skipped unless given a link.
+- **A walkthrough** (`RtveliUITests`) drives the real app against a demo workspace, a server's or
+  the desktop app's: sign in, a streamed turn with a handoff, a permission question, a workflow's
+  approval. It needs one running, so it's skipped unless given a link.
 
 ## Agents on branches of their own
 

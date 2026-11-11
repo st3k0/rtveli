@@ -16,6 +16,7 @@ pub struct TestServer {
     pub url: String,
     pub owner: String,
     pub member: String,
+    _serving: crate::Serving,
     _dir: tempfile::TempDir,
 }
 
@@ -26,7 +27,7 @@ impl TestServer {
     }
 }
 
-/// Start a server with the demo team on a thread of its own. It runs until the test ends.
+/// Start a server with the demo team on a thread of its own. It runs until the answer is dropped.
 pub fn demo_server() -> TestServer {
     demo_server_with(crate::limits::Rates::default())
 }
@@ -48,15 +49,7 @@ pub fn demo_server_with(rates: crate::limits::Rates) -> TestServer {
     .unwrap();
     let (owner, member) = tokens.recv().unwrap();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    listener.set_nonblocking(true).unwrap();
-    std::thread::spawn(move || {
-        let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
-        runtime.block_on(async move {
-            let listener = tokio::net::TcpListener::from_std(listener).unwrap();
-            let app = crate::api::router_with(engine, rates);
-            axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await.unwrap();
-        });
-    });
-    TestServer { url, owner, member, _dir: dir }
+    let serving = crate::serve(listener, crate::api::router_with(engine, rates)).unwrap();
+    let url = format!("http://{}", serving.address());
+    TestServer { url, owner, member, _serving: serving, _dir: dir }
 }

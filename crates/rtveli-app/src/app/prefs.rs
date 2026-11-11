@@ -75,6 +75,30 @@ impl PaneLayout {
     }
 }
 
+/// Whether phones may connect to this computer's workspace, and where they reach it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PhonePrefs {
+    pub on: bool,
+    /// The port listened on.
+    pub port: u16,
+    /// The address links carry, for when the one found is wrong (behind a VPN, say): an IP
+    /// address, a bare name or a `.local` name. `None`: this computer's address on its network.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+}
+
+impl PhonePrefs {
+    /// One above the server's, so both can run on a computer.
+    pub const PORT: u16 = 7421;
+}
+
+impl Default for PhonePrefs {
+    fn default() -> Self {
+        PhonePrefs { on: false, port: PhonePrefs::PORT, host: None }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
@@ -86,6 +110,7 @@ pub struct Prefs {
     /// The language chosen ("en"); `None`: the system's, where Rtveli has it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
+    pub phones: PhonePrefs,
 }
 
 impl Default for Prefs {
@@ -97,6 +122,7 @@ impl Default for Prefs {
             left: None,
             right: None,
             language: None,
+            phones: PhonePrefs::default(),
         }
     }
 }
@@ -117,6 +143,9 @@ mod tests {
     fn missing_fields_take_their_defaults() {
         let prefs: Prefs = serde_json::from_str(r#"{"theme":"dark"}"#).unwrap();
         assert_eq!((prefs.theme, prefs.text_size, prefs.notifications), (Theme::Dark, TextSize::Default, true));
+        assert_eq!(prefs.phones, PhonePrefs { on: false, port: 7421, host: None }, "phones stay out until asked in");
+        let prefs: Prefs = serde_json::from_str(r#"{"phones":{"on":true}}"#).unwrap();
+        assert_eq!((prefs.phones.on, prefs.phones.port), (true, 7421));
     }
 
     #[test]

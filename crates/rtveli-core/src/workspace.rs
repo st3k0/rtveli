@@ -508,6 +508,11 @@ pub struct Snapshot {
     pub agents_folder: PathBuf,
     /// Whether anything runs or waits anywhere.
     pub busy: bool,
+    /// Whether this is someone's own computer, sharing its workspace from the desktop app: what
+    /// [`Author::User`](rtveli_model::Author::User) wrote was written at that computer. Set by
+    /// whoever serves it.
+    #[serde(default)]
+    pub desktop: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -746,6 +751,7 @@ impl Core {
             hooks: Core::hooks(self).to_vec(),
             agents_folder: paths::agents_folder(),
             busy: Core::any_busy(self),
+            desktop: false,
         }
     }
 

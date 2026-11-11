@@ -282,6 +282,7 @@ fn snapshot() -> Snapshot {
         hooks: Vec::new(),
         agents_folder: PathBuf::from("/srv/rtveli/agents"),
         busy: true,
+        desktop: false,
     }
 }
 

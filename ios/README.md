@@ -1,7 +1,10 @@
 # Rtveli for iPhone and iPad
 
 A client of a running Rtveli: it signs in with an invite link and speaks the same HTTP and WebSocket
-API as the web client. Agents are programs on a computer, so nothing runs on the phone itself.
+API as the web client. Agents are programs on a computer, so nothing runs on the phone itself. The
+Rtveli it connects to is a server (`rtveli-server`), or the desktop app on your own computer: in
+its Settings → Workspace, switch on **Let phones connect**, pair the phone by name, and scan the QR
+code it shows.
 
 What it does today: sign in (paste a link, scan its QR code, or open a `rtveli://` link), the list of
 chats, a chat with replies streaming in, steps, diffs, handoffs and checkpoints, permission
@@ -48,6 +51,11 @@ plain `http://` one. Plain http reaches only a computer nearby (an IP address, a
 `.local` name): iOS allows an app that much without encryption and no more, so anything else needs
 https in front.
 
+The desktop app's demo works the same way, on port 7421: `cargo run -p rtveli-app -- --demo`, then
+Settings → Workspace → Let phones connect → Pair a phone, and open the link it shows (from a
+simulator on the same Mac, with `127.0.0.1` in place of the address). What's typed at the computer
+shows on the phone as "The computer".
+
 The walkthrough signs in, asks Ada in #launch, answers her permission question and approves a
 workflow, pressing the real buttons. It is skipped unless it's given a link:
 
@@ -57,7 +65,7 @@ TEST_RUNNER_RTVELI_LINK="http://127.0.0.1:7420/#token=…" xcodebuild test -proj
 ```
 
 `TEST_RUNNER_RTVELI_SHOTS=/some/folder` keeps a screenshot of each stage there. Give it a fresh
-demo server each time: it expects the demo's empty chats.
+demo each time, a server's or the desktop app's: it expects the demo's empty chats.
 
 ## Conventions
 
@@ -86,3 +94,5 @@ demo server each time: it expects the demo's empty chats.
 - **No push notifications.** The server can't wake a phone, so you're told of things only while the
   app is open, or for the half-minute or so iOS lets it run after you leave it.
 - Plain http on a local network sends the link's token unencrypted, as the web client does there.
+  That is always so with the desktop app, which has no https: pair on a network you trust.
+- The desktop app answers only while it runs and the computer is awake.

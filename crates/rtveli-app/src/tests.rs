@@ -11,6 +11,7 @@ use rtveli_core::model::{
 };
 use rtveli_core::{Command, Core, Outcome};
 use rune::{Env, Runtime, TextEdit};
+use serde_json::json;
 
 use crate::app::{App, Pane, Places};
 use crate::{poll, scenes, ui};
@@ -91,6 +92,10 @@ fn every_scene_lays_out_its_parts() {
     assert_on_screen(
         &preview(scenes::channel_editor),
         &["channel-name", "channel-topic", "member-1", "member-2", "channel-delete"],
+    );
+    assert_on_screen(
+        &preview(scenes::phones),
+        &["phones-switch", "phones-warning", "phones-address", "phone-1", "phone-2", "phone-pair", "phone-code"],
     );
 }
 
@@ -2526,4 +2531,178 @@ fn a_chat_says_who_is_at_work_once_and_has_one_stop() {
     assert_on_screen(&rt, &["permission-1", "stop"]);
     assert!(rt.find("team-strip").is_none() && rt.find("team-1").is_none());
     assert!(rt.find("stop-all").is_none());
+}
+
+/// What a phone does, from a thread of its own, while the window keeps drawing: its requests
+/// are answered on the window's thread.
+fn phone<T: Send + 'static>(rt: &mut Runtime<App>, ask: impl FnOnce() -> T + Send + 'static) -> T {
+    let asking = std::thread::spawn(ask);
+    let start = Instant::now();
+    while !asking.is_finished() {
+        assert!(start.elapsed() < Duration::from_secs(20), "the phone was never answered");
+        rt.frame(1.0 / 60.0);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    asking.join().unwrap()
+}
+
+/// A request as a phone sends it: the answer's status and JSON.
+fn phone_asks(
+    rt: &mut Runtime<App>,
+    link: &rtveli_remote::Link,
+    path: &str,
+    body: Option<serde_json::Value>,
+) -> (u16, serde_json::Value) {
+    let (address, bearer) = (format!("{}{path}", link.server), format!("Bearer {}", link.token));
+    phone(rt, move || {
+        let http: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).build().into();
+        let mut response = match body {
+            Some(body) => http.post(address).header("Authorization", bearer).send_json(body).unwrap(),
+            None => http.get(address).header("Authorization", bearer).call().unwrap(),
+        };
+        (response.status().as_u16(), response.body_mut().read_json().unwrap_or(serde_json::Value::Null))
+    })
+}
+
+/// The desktop app, shared with a phone: the phone signs in with its link as an owner, what it
+/// sends runs this computer's agents and shows in the window under its name, what's typed at
+/// the computer reaches the phone, and removing the phone or switching off ends it.
+#[test]
+fn a_paired_phone_works_with_this_computers_agents() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::new(Core::in_memory(Arc::new(|| {})).unwrap());
+    let ada = add_agent(&mut app, "Ada", fake(), dir.path());
+    let spec = ChannelSpec { name: "notes".into(), topic: String::new(), members: vec![ada], lead: None };
+    let Ok(Outcome::ChannelCreated(notes)) = app.core.execute(Command::CreateChannel { spec }) else {
+        panic!("channel")
+    };
+    app.open_agent(ada);
+    let direct = app.selected.unwrap();
+    let mut rt = runtime(app);
+
+    set(&mut rt, |app| {
+        app.share_with_phones("127.0.0.1:0".parse().unwrap());
+        app.phones.name = TextEdit::new("Mirian's iPhone");
+        app.pair_phone();
+    });
+    let link = rtveli_remote::Link::parse(&rt.state.phones.paired.as_ref().unwrap().link).unwrap();
+
+    // The phone signs in: an owner, on someone's own computer.
+    let (status, state) = phone_asks(&mut rt, &link, "/api/state", None);
+    assert_eq!(status, 200, "{state}");
+    assert_eq!((&state["me"]["name"], &state["me"]["role"]), (&json!("Mirian's iPhone"), &json!("owner")));
+    assert_eq!(state["desktop"], true);
+    assert_eq!(phone_asks(&mut rt, &link, "/", None).0, 200, "a browser gets the web client");
+
+    // What it sends runs the agent here, and the window shows it under the phone's name.
+    let send = json!({ "command": "send", "channel": direct.0, "text": "hello from the phone" });
+    assert_eq!(phone_asks(&mut rt, &link, "/api/command", Some(send)).0, 200);
+    pump(&mut rt, Duration::from_secs(20), |app| {
+        !app.core.any_busy()
+            && app
+                .core
+                .messages(direct)
+                .iter()
+                .any(|m| matches!(&m.body, MessageBody::Agent { text } if text.contains("hello from the phone")))
+    });
+    let first = rt.state.core.messages(direct).first().cloned().unwrap();
+    assert_eq!(first.author.person_name(), Some("Mirian's iPhone"));
+    assert!(rt.elements().into_iter().any(|e| e.text.as_deref() == Some("Mirian's iPhone")), "its name is on screen");
+    let (_, history) = phone_asks(&mut rt, &link, &format!("/api/channels/{}", direct.0), None);
+    assert!(history["messages"].as_array().is_some_and(|m| m.len() >= 2), "the phone reads the reply: {history}");
+
+    // What's typed at the computer is pushed to the phone's events socket.
+    let events = format!("{}/api/events?token={}", link.server.replacen("http://", "ws://", 1), link.token);
+    let (connected, on_connect) = std::sync::mpsc::channel();
+    let listening = std::thread::spawn(move || {
+        let (mut socket, _) = tungstenite::connect(events).unwrap();
+        connected.send(()).unwrap();
+        loop {
+            if let tungstenite::Message::Text(frame) = socket.read().unwrap() {
+                return frame.to_string();
+            }
+        }
+    });
+    pump(&mut rt, Duration::from_secs(20), |_| on_connect.try_recv().is_ok());
+    // Nobody is mentioned in #notes, so no agent stirs: only the command itself is news.
+    for _ in 0..10 {
+        rt.frame(1.0 / 60.0);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!listening.is_finished(), "nothing is pushed while nothing changes");
+    set(&mut rt, |app| app.open_channel(notes));
+    set(&mut rt, |app| app.composer = TextEdit::new("typed at the computer"));
+    press(&mut rt, "send");
+    let frame: serde_json::Value = serde_json::from_str(&phone(&mut rt, move || listening.join().unwrap())).unwrap();
+    assert!(frame["version"].as_u64().is_some_and(|v| v > 0), "{frame}");
+    let (_, history) = phone_asks(&mut rt, &link, &format!("/api/channels/{}", notes.0), None);
+    assert_eq!(history["messages"][0]["author"]["kind"], "user", "the computer's own person wrote it: {history}");
+
+    // Removing the phone ends its link at once.
+    let id = rt.state.phones.people[0].id;
+    set(&mut rt, |app| {
+        app.unpair_phone(id);
+        app.unpair_phone(id);
+    });
+    assert_eq!(phone_asks(&mut rt, &link, "/api/state", None).0, 401);
+
+    // And switched off, nothing listens.
+    set(&mut rt, App::stop_phones);
+    let refused = ureq::get(format!("{}/api/state", link.server)).call();
+    assert!(matches!(refused, Err(ureq::Error::Io(_) | ureq::Error::ConnectionFailed)), "{refused:?}");
+}
+
+/// Settings → Workspace → Phones, by its buttons: off until switched on, a phone paired by
+/// name with its code and link shown once, removed in two presses, and switched off again.
+#[test]
+fn the_phones_card_pairs_and_removes() {
+    let dir = tempfile::tempdir().unwrap();
+    let places = Places::new(dir.path().to_path_buf(), false);
+    let (here, _) = places.open_here(Arc::new(|| {})).unwrap();
+    let mut app = App::with(Box::new(here), Some(places.clone()));
+    // Any free port, on this computer only: a test opens nothing to the network.
+    app.prefs.phones.port = 0;
+    app.phones.local_only = true;
+    let mut rt = runtime(app);
+    press(&mut rt, "rail-settings");
+    press(&mut rt, "settings-tab-workspace");
+    assert_on_screen(&rt, &["phones-switch", "phones-warning"]);
+    assert!(!rt.state.phones.serving() && rt.find("phone-pair").is_none(), "off until asked for");
+
+    press(&mut rt, "phones-switch");
+    assert!(rt.state.phones.serving(), "{:?}", rt.state.phones.error);
+    assert!(places.prefs().phones.on, "the next start lets phones in again");
+    assert_on_screen(&rt, &["phones-address", "phone-name", "phone-pair"]);
+    assert!(rt.state.phones.address.as_deref().is_some_and(|a| a.starts_with("http://127.0.0.1:")));
+
+    press(&mut rt, "phone-pair");
+    assert!(rt.state.phones.error.is_some() && rt.state.phones.paired.is_none(), "a phone needs a name");
+    set(&mut rt, |app| app.phones.name = TextEdit::new("Mirian's iPhone"));
+    press(&mut rt, "phone-pair");
+    let paired = rt.state.phones.paired.clone().unwrap_or_else(|| panic!("not paired: {:?}", rt.state.phones.error));
+    let id = rt.state.phones.people[0].id;
+    let row = format!("phone-{}", id.0);
+    assert_on_screen(&rt, &[row.as_str(), "phone-code", "phone-link", "phone-link-copy"]);
+    press(&mut rt, "phone-link-copy");
+    assert_eq!(rt.state.copied.as_deref(), Some(crate::app::PHONE_COPIED));
+    let link = rtveli_remote::Link::parse(&paired.link).unwrap();
+    assert_eq!(phone_asks(&mut rt, &link, "/api/state", None).0, 200);
+
+    // The code and the link are shown once: leaving the part forgets them, not the phone.
+    press(&mut rt, "settings-tab-general");
+    press(&mut rt, "settings-tab-workspace");
+    assert!(rt.find("phone-code").is_none() && rt.find("phone-link").is_none());
+    assert_on_screen(&rt, &[row.as_str()]);
+
+    // Removing takes two presses, and ends the link.
+    let remove = format!("phone-remove-{}", id.0);
+    press(&mut rt, &remove);
+    assert_eq!(phone_asks(&mut rt, &link, "/api/state", None).0, 200, "the first press only asks");
+    press(&mut rt, &remove);
+    assert!(rt.find(&row).is_none());
+    assert_eq!(phone_asks(&mut rt, &link, "/api/state", None).0, 401);
+
+    press(&mut rt, "phones-switch");
+    assert!(!rt.state.phones.serving() && !places.prefs().phones.on);
+    assert!(rt.find("phone-pair").is_none());
 }

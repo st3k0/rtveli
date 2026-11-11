@@ -16,9 +16,12 @@ rtveli-agents.workspace = true
 jiff.workspace = true
 rtveli-i18n.workspace = true
 notify-rust.workspace = true
+qrcodegen.workspace = true
 rtveli-core.workspace = true
 rtveli-hub.workspace = true
 rtveli-remote.workspace = true
+# The same API the server speaks, served from this window's core while phones may connect.
+rtveli-server.workspace = true
 rune.workspace = true
 rune-kit.workspace = true
 serde.workspace = true
@@ -30,6 +33,7 @@ tracing-subscriber.workspace = true
 rtveli-agents = { workspace = true, features = ["test-support"] }
 rtveli-server = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
+tungstenite.workspace = true
 ureq.workspace = true
 
 [lints]
