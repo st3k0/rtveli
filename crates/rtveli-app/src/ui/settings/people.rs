@@ -41,7 +41,7 @@ pub fn people(app: &App, k: &Kit) -> El {
                     .child(text(role).font(k.ty.small).color(k.c.text_muted)),
             );
         if manage && !you {
-            line = line.child(remove_button(
+            line = line.child(form::remove_button(
                 mark("Remove"),
                 format!("person-remove-{}", id.0),
                 form_state.confirm_remove == Some(id),
@@ -120,7 +120,7 @@ pub fn webhooks(app: &App, k: &Kit) -> El {
                     .child(text(hook.spec.name.clone()).font(k.ty.ui_medium).color(k.c.text_base).truncate())
                     .child(text(under).font(k.ty.small).color(k.c.text_muted)),
             )
-            .child(remove_button(
+            .child(form::remove_button(
                 mark("Delete"),
                 format!("hook-delete-{}", id.0),
                 hooks.confirm_delete == Some(id),
@@ -206,23 +206,6 @@ pub fn webhooks(app: &App, k: &Kit) -> El {
 /// A row in a card, under a line unless it's the first.
 fn divided(i: usize, line: El, k: &Kit) -> El {
     if i == 0 { line } else { col().w_full().child(rune::el().w_full().h(1.0).fill(k.c.border_weak)).child(line) }
-}
-
-/// `label`, then a red "Sure? Press again" until the second press.
-fn remove_button(
-    label: &'static str,
-    key: String,
-    asking: bool,
-    help: &str,
-    press: impl Fn(&mut App) + 'static,
-    k: &Kit,
-) -> El {
-    Button::new(if asking { tr("Sure? Press again") } else { tr(label) })
-        .variant(if asking { ButtonVariant::Danger } else { ButtonVariant::GhostMuted })
-        .help(tr(help))
-        .on_press(press)
-        .build(k)
-        .key(key)
 }
 
 /// A secret just made: what it is, then the address in one line with Copy.

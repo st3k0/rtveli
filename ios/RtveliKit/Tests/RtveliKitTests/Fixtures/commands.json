@@ -1,0 +1,73 @@
+[
+  {
+    "command": "send",
+    "channel": 1,
+    "text": "@Ada deploy"
+  },
+  {
+    "command": "send",
+    "channel": 1,
+    "text": "Here it is.",
+    "attachments": [
+      9,
+      10
+    ],
+    "reply_to": 107
+  },
+  {
+    "command": "edit_message",
+    "channel": 1,
+    "message": 102,
+    "text": "@Ada fix it"
+  },
+  {
+    "command": "mark_read",
+    "channel": 1,
+    "message": 117
+  },
+  {
+    "command": "answer_permission",
+    "channel": 1,
+    "agent": 1,
+    "option_id": "allow"
+  },
+  {
+    "command": "answer_permission",
+    "channel": 1,
+    "agent": 1,
+    "option_id": null
+  },
+  {
+    "command": "add_permission_rule",
+    "agent": 1,
+    "pattern": "Run `cargo test`",
+    "allow": true
+  },
+  {
+    "command": "answer_approval",
+    "run": 5,
+    "approve": true
+  },
+  {
+    "command": "answer_question",
+    "channel": 1,
+    "message": 112,
+    "answer": "Squash"
+  },
+  {
+    "command": "cancel",
+    "channel": 1
+  },
+  {
+    "command": "restart_agent",
+    "agent": 3,
+    "channel": 4
+  },
+  {
+    "command": "continue_once",
+    "agent": 3
+  },
+  {
+    "command": "stop_all"
+  }
+]

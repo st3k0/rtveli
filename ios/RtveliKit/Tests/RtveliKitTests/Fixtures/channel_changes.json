@@ -1,0 +1,35 @@
+{
+  "channel": 1,
+  "epoch": 17293822569102704642,
+  "rev": 42,
+  "complete": false,
+  "messages": [
+    {
+      "id": 117,
+      "channel": 1,
+      "author": {
+        "kind": "agent",
+        "id": 2,
+        "name": "Linus"
+      },
+      "at": 1762856220000,
+      "body": {
+        "type": "agent",
+        "text": "Reading the diff. It looks right."
+      }
+    },
+    {
+      "id": 118,
+      "channel": 1,
+      "author": {
+        "kind": "system"
+      },
+      "at": 1762856280000,
+      "body": {
+        "type": "notice",
+        "text": "Linus finished the review."
+      }
+    }
+  ],
+  "earlier": false
+}

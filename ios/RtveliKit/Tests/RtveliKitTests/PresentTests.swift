@@ -1,0 +1,343 @@
+import Foundation
+import Testing
+
+@testable import RtveliKit
+
+private let ada = Author.agent(id: 1, name: "Ada")
+private let linus = Author.agent(id: 2, name: "Linus")
+private let me = Author.person(id: 1, name: "Mirian")
+private let minute: Timestamp = 60_000
+/// Noon, so a few minutes either way stay within the day in any time zone's calendar below.
+private let noon: Timestamp = 1_762_862_400_000
+
+private var utc: Calendar {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "UTC")!
+    return calendar
+}
+
+private func tool(_ id: MessageID, _ title: String, at: Timestamp, status: ToolStatus = .completed) -> Message {
+    Message(id: id, author: ada, at: at, body: .tool(ToolCall(title: title, status: status)))
+}
+
+// Grouping
+
+@Test func historyIsGroupedIntoDaysMineTurnsAndEvents() {
+    let messages = [
+        Message(id: 1, author: me, at: noon, body: .user(text: "@Ada fix it", attachments: [], replyTo: nil, edited: nil)),
+        Message(id: 2, author: ada, at: noon + minute, body: .thought(text: "Hm.")),
+        tool(3, "Read src/session.rs", at: noon + minute),
+        tool(4, "Edit src/session.rs", at: noon + 2 * minute),
+        Message(id: 5, author: ada, at: noon + 3 * minute, body: .agent(text: "Fixed.")),
+        tool(6, "Run `cargo test`", at: noon + 3 * minute),
+        Message(id: 7, author: ada, at: noon + 4 * minute, body: .handoff(to: AgentRef(id: 2, name: "Linus"), task: "Review", branch: nil)),
+        Message(id: 8, author: linus, at: noon + 5 * minute, body: .agent(text: "Looks right.")),
+        Message(id: 9, author: .system, at: noon + 6 * minute, body: .notice(text: "Stopped.")),
+        Message(id: 10, author: .person(id: 2, name: "Nino"), at: noon + 7 * minute, body: .user(text: "Thanks", attachments: [], replyTo: nil, edited: nil)),
+        Message(id: 11, author: linus, at: noon + 24 * 60 * minute, body: .agent(text: "Morning.")),
+    ]
+    let grouped = blocks(messages, me: 1, calendar: utc)
+    #expect(grouped.map(\.id) == [
+        "day-\(noon)", "message-1", "turn-2", "message-7", "turn-8", "message-9", "turn-10",
+        "day-\(noon + 24 * 60 * minute)", "turn-11",
+    ])
+    guard case .mine(let mine) = grouped[1], case .turn(let turn) = grouped[2], case .event(let handoff) = grouped[3],
+        case .turn(let nino) = grouped[6]
+    else {
+        Issue.record("\(grouped.map(\.id))")
+        return
+    }
+    #expect(mine.id == 1 && handoff.id == 7)
+    // Ada's turn: a thought, two steps in a row, her words, one more step.
+    #expect(turn.author == ada && turn.at == noon + minute)
+    #expect(turn.items.map(\.id) == [2, 3, 5, 6])
+    guard case .steps(let steps) = turn.items[1] else {
+        Issue.record("steps fold together")
+        return
+    }
+    #expect(steps.map(\.id) == [3, 4])
+    #expect(turn.words == "Fixed.")
+    #expect(grouped[2].messageIDs == [2, 3, 4, 5, 6])
+    // Someone else's message is a turn of theirs, not a bubble of mine.
+    #expect(nino.author == .person(id: 2, name: "Nino"))
+}
+
+@Test func aLongPauseStartsANewTurn() {
+    let said = { (id: MessageID, at: Timestamp) in Message(id: id, author: ada, at: at, body: .agent(text: "…")) }
+    let near = blocks([said(1, noon), said(2, noon + 9 * minute)], me: 1, calendar: utc)
+    #expect(near.map(\.id) == ["day-\(noon)", "turn-1"])
+    let far = blocks([said(1, noon), said(2, noon + 11 * minute)], me: 1, calendar: utc)
+    #expect(far.map(\.id) == ["day-\(noon)", "turn-1", "turn-2"])
+}
+
+@Test func aTurnAddsUpWhatItSpent() throws {
+    let complete = try decode(ChannelMessages.self, "channel_complete")
+    let turns = blocks(complete.messages, me: 1, calendar: utc).compactMap { block -> Turn? in
+        if case .turn(let turn) = block { turn } else { nil }
+    }
+    let adas = try #require(turns.first { $0.author == ada })
+    #expect(adas.spent?.tokens.total == 12_780 && adas.spent?.costMicros == 31_000)
+    #expect(spendLabel(try #require(adas.spent)) == "12.8k tokens · $0.031")
+}
+
+@Test func stepsFoldToOneLine() {
+    let steps = [tool(1, "Read a.rs", at: noon), tool(2, "mcp__github__create_issue", at: noon, status: .failed), tool(3, "", at: noon, status: .inProgress)]
+    let summary = StepsSummary(steps)
+    #expect(summary.count == 3 && summary.failed == 1 && summary.running)
+    #expect(summary.last == "other")
+    #expect(toolTitle(ToolCall(title: "mcp__github__create_issue")) == "create_issue · github")
+    #expect(toolTitle(ToolCall(title: "mcp__odd")) == "mcp__odd")
+}
+
+// Diffs
+
+@Test func wholeTextsAreComparedLineByLine() {
+    let edit = FileEdit(path: "/a/b/c/src/session.rs", oldText: "one\ntwo\nthree\n", newText: "one\n2\nthree\nfour\n")
+    let diff = FileDiff(edit)
+    #expect(diff.lines == [
+        DiffLine(.same, "one"), DiffLine(.removed, "two"), DiffLine(.added, "2"), DiffLine(.same, "three"),
+        DiffLine(.added, "four"),
+    ])
+    #expect(diff.added == 2 && diff.removed == 1)
+    #expect(FileDiff.shortPath(edit.path) == "c/src/session.rs")
+}
+
+@Test func aNewFileIsAllAdded() {
+    let diff = FileDiff(FileEdit(path: "notes.md", oldText: nil, newText: "Off by one.\nReally.\n"))
+    #expect(diff.lines == [DiffLine(.added, "Off by one."), DiffLine(.added, "Really.")])
+}
+
+@Test func aPatchShowsItsHunks() {
+    let patch = "--- a/x.rs\n+++ b/x.rs\n@@ -1,3 +1,3 @@\n fn expires() {\n-    wait(1);\n+    wait(2);\n }\n\\ No newline at end of file\n"
+    let diff = FileDiff(FileEdit(path: "x.rs", oldText: nil, newText: "", diff: patch))
+    #expect(diff.lines == [
+        DiffLine(.same, "⋯"), DiffLine(.same, "fn expires() {"), DiffLine(.removed, "    wait(1);"),
+        DiffLine(.added, "    wait(2);"), DiffLine(.same, "}"),
+    ])
+}
+
+@Test func theFixturesEditsDiff() throws {
+    let complete = try decode(ChannelMessages.self, "channel_complete")
+    let edits = try #require(complete.messages.first { $0.id == 105 }?.body.toolCall?.edits)
+    #expect(edits.map { FileDiff($0) }.map { [$0.added, $0.removed] } == [[1, 1], [1, 0], [1, 1]])
+}
+
+// Markdown
+
+@Test func markdownSplitsIntoBlocks() {
+    let text = """
+        # Fixed
+
+        The expiry check was off by one,
+        so tokens lived a second too long.
+
+        - `src/session.rs`
+        - **one** test
+          that was wrong
+          1. nested
+
+        ```rust
+        if now >= expires_at {
+
+        }
+        ```
+        > Careful:
+        > it ships today.
+
+        ---
+        | File | Lines |
+        |------|------:|
+        | a.rs | 3 |
+        | b.rs | 12 |
+        Done.
+        """
+    #expect(markdownBlocks(text) == [
+        .heading(level: 1, text: "Fixed"),
+        .paragraph("The expiry check was off by one,\nso tokens lived a second too long."),
+        .list([
+            .init(marker: "•", text: "`src/session.rs`", depth: 0),
+            .init(marker: "•", text: "**one** test\nthat was wrong", depth: 0),
+            .init(marker: "1.", text: "nested", depth: 1),
+        ]),
+        .code(language: "rust", text: "if now >= expires_at {\n\n}"),
+        .quote("Careful:\nit ships today."),
+        .rule,
+        .table(header: ["File", "Lines"], rows: [["a.rs", "3"], ["b.rs", "12"]]),
+        .paragraph("Done."),
+    ])
+}
+
+@Test func aFenceStillOpenHoldsWhatThereIs() {
+    #expect(markdownBlocks("Here:\n```swift\nlet a = 1\nlet b") == [.paragraph("Here:"), .code(language: "swift", text: "let a = 1\nlet b")])
+    #expect(markdownBlocks("```\n") == [.code(language: nil, text: "")])
+    #expect(markdownBlocks("") == [])
+}
+
+@Test func onlyTheLastBlockChangesWhileAReplyStreams() {
+    let before = markdownBlocks("First paragraph.\n\n- one\n\nThe end is ne")
+    let after = markdownBlocks("First paragraph.\n\n- one\n\nThe end is near.")
+    #expect(before.dropLast() == after.dropLast() && before.last != after.last)
+}
+
+@Test func whatIsInsideALineIsRead() {
+    let line = inlineMarkdown("Run **cargo** `test` and see [the docs](https://example.com).")
+    #expect(String(line.characters) == "Run cargo test and see the docs.")
+    #expect(line.runs.contains { $0.link?.absoluteString == "https://example.com" })
+    // A reply mid-stream, with its bold still open, shows as it is.
+    #expect(String(inlineMarkdown("It is **almost").characters) == "It is **almost")
+}
+
+// Mentions
+
+private func snapshotFixture() throws -> Snapshot { try decode(Snapshot.self, "snapshot") }
+
+@Test func aMentionIsWhatFollowsAnAtTheCaretIsAfter() {
+    let text = "ask @Li about (@src"
+    #expect(mentionQuery(in: text, caret: text.endIndex)?.typed == "src")
+    let middle = text.index(text.startIndex, offsetBy: 7)
+    let query = mentionQuery(in: text, caret: middle)
+    #expect(query?.typed == "Li" && query.map { String(text[$0.range]) } == "@Li")
+    #expect(mentionQuery(in: "mail@example", caret: "mail@example".endIndex) == nil, "an address isn't a mention")
+    #expect(mentionQuery(in: "@Ada fix", caret: "@Ada fix".endIndex) == nil, "past the name")
+    #expect(mentionQuery(in: "no sign", caret: "no sign".endIndex) == nil)
+    let skill = mentionQuery(in: "/rev", caret: "/rev".endIndex)
+    #expect(skill?.isSkill == true && skill?.typed == "rev")
+    #expect(mentionQuery(in: "/review src", caret: "/review src".endIndex) == nil)
+}
+
+@Test func suggestionsAreTheChannelsAgentsThenFiles() throws {
+    let snapshot = try snapshotFixture()
+    let launch = try #require(snapshot.channel(1))
+    let files = ["src/session.rs", "src/lib.rs", "docs/sessions.md", "tests/sign_in.rs"]
+    func offered(_ text: String, in channel: ChannelState = launch) -> [String] {
+        guard let query = mentionQuery(in: text, caret: text.endIndex) else { return [] }
+        return suggestions(for: query, in: channel, snapshot: snapshot, files: files).map(\.id)
+    }
+    #expect(offered("@") == ["@Ada", "@Linus", "@all"])
+    #expect(offered("@l") == ["@Linus", "@src/lib.rs"])
+    #expect(offered("@a") == ["@Ada", "@all"])
+    #expect(offered("@ses") == ["@src/session.rs", "@docs/sessions.md"], "a name starting with it, the shorter first")
+    #expect(offered("@sgn") == ["@tests/sign_in.rs"], "its letters in order")
+    #expect(offered("/re") == ["/review"])
+    // In an agent's own chat there's no one to choose: only files.
+    #expect(offered("@", in: try #require(snapshot.channel(2))) == [])
+    #expect(offered("@lib", in: try #require(snapshot.channel(2))) == ["@src/lib.rs"])
+}
+
+@Test func acceptingASuggestionPutsItInWithASpace() throws {
+    let text = "ask @Li   about it"
+    let caret = text.index(text.startIndex, offsetBy: 7)
+    let query = try #require(mentionQuery(in: text, caret: caret))
+    let (now, at) = accept(Suggestion(kind: .agent(2), text: "Linus", detail: ""), for: query, in: text)
+    #expect(now == "ask @Linus about it")
+    #expect(String(now[..<at]) == "ask @Linus ")
+    let skill = try #require(mentionQuery(in: "/re", caret: "/re".endIndex))
+    #expect(accept(Suggestion(kind: .skill, text: "review", detail: ""), for: skill, in: "/re").text == "/review ")
+}
+
+// Avatars
+
+@Test func anAgentWithoutALookGetsRtvelisOwn() throws {
+    // The same as `Look::for_id` in the core: the fixture's Ada (id 1) has no look of her own.
+    #expect(Avatar.look(forID: 1) == Look(shape: "square", color: "green"))
+    #expect(Avatar.look(forID: 0) == Look(shape: "round", color: "violet"))
+    #expect(Avatar.look(forID: 12) == Look(shape: "round", color: "teal"))
+    #expect(Avatar.look(forID: -3) == Avatar.look(forID: 65533))
+    #expect(try snapshotFixture().agents.map(\.face) == [Avatar.look(forID: 1), Look(shape: "gem", color: "teal"), Avatar.look(forID: 3)])
+}
+
+@Test func everyShapeAndColourCanBeDrawn() {
+    #expect(Avatar.shapeOrder.count == 12 && Avatar.swatchOrder.count == 18)
+    for shape in Avatar.shapeOrder {
+        #expect(!Avatar.parts(shape: shape).isEmpty)
+        #expect(shape == "round" || Avatar.parts(shape: shape) != Avatar.parts(shape: "round"), "\(shape) has its own drawing")
+    }
+    for swatch in Avatar.swatchOrder where swatch != "violet" {
+        #expect(Avatar.color(swatch: swatch) != Avatar.color(swatch: "violet"), "\(swatch) has its own colour")
+    }
+    #expect(Avatar.parts(shape: "octagon") == Avatar.parts(shape: "round"))
+    #expect(Avatar.darkEyes(swatch: "amber") && !Avatar.darkEyes(swatch: "navy"))
+}
+
+@Test func oklchBecomesTheSameSRGBABrowserShows() {
+    func close(_ color: RGB, _ r: Double, _ g: Double, _ b: Double) -> Bool {
+        abs(color.red - r) < 0.006 && abs(color.green - g) < 0.006 && abs(color.blue - b) < 0.006
+    }
+    #expect(close(RGB(oklchLightness: 100, chroma: 0, hue: 0), 1, 1, 1))
+    #expect(close(RGB(oklchLightness: 0, chroma: 0, hue: 0), 0, 0, 0))
+    // oklch(70% 0 0) is #9e9e9e; oklch(62.8% 0.2577 29.23) is pure red.
+    #expect(close(Avatar.color(swatch: "gray"), 0.62, 0.62, 0.62))
+    #expect(close(RGB(oklchLightness: 62.8, chroma: 0.2577, hue: 29.23), 1, 0, 0))
+}
+
+@Test func peopleGetALetterAndAColour() {
+    #expect(Avatar.initial(of: "nino") == "N" && Avatar.initial(of: "  #7up") == "7" && Avatar.initial(of: "") == "?")
+    #expect(Avatar.personColor(id: 1) != Avatar.personColor(id: 2))
+}
+
+// Words
+
+@Test func countsAndMoneyReadShort() {
+    #expect([0, 940, 1000, 12_400, 999_999, 3_000_000].map { countLabel($0) } == ["0", "940", "1k", "12.4k", "1000k", "3M"])
+    #expect([0, 999, 31_000, 1_200_000].map { dollars($0) } == ["$0", "<$0.001", "$0.031", "$1.20"])
+    #expect([512, 245_760, 3_250_586].map { sizeLabel($0) } == ["512 B", "240 KB", "3.1 MB"])
+}
+
+@Test func aMessageSaysWhereItGoes() throws {
+    let snapshot = try snapshotFixture()
+    let launch = try #require(snapshot.channel(1))
+    #expect(snapshot.routeText(launch, replyingTo: nil) == "Goes to Ada, who leads. Type @ to reach someone else.")
+    let reply = WorkspaceStore.ReplyTarget(message: 117, author: "Linus", text: "Reading", agent: 2)
+    #expect(snapshot.routeText(launch, replyingTo: reply) == "Goes to Linus, whose message it answers. Type @ to reach someone else.")
+    #expect(snapshot.routeText(try #require(snapshot.channel(3)), replyingTo: nil) == "Goes to Linus.")
+    #expect(snapshot.previewLine(launch.preview) == "Linus: Reading the diff")
+}
+
+@Test func daysAreNamedFromToday() {
+    let now = Date(timestamp: noon)
+    #expect(Clock.day(noon - 3 * 60 * minute, now: now, calendar: utc) == "Today")
+    #expect(Clock.day(noon - 24 * 60 * minute, now: now, calendar: utc) == "Yesterday")
+    #expect(Clock.day(noon - 72 * 60 * minute, now: now, calendar: utc) != "Yesterday")
+}
+
+@Test func translationsFillPlaceholdersAndPickPluralForms() {
+    let russian = I18n.Words(
+        id: "ru",
+        json: Data(
+            #"""
+            {"Settings": "Настройки", "Empty": " ", "Goes to {name}.": "Для {name}.",
+             "{n} tasks": {"one": "{n} задача", "few": "{n} задачи", "many": "{n} задач", "other": "{n} задачи"},
+             "{n} files": "файлов: {n}", "{n} days": {"one": "", "other": ""}, "odd": 7}
+            """#.utf8))
+    #expect(russian.say("Settings") == "Настройки")
+    #expect(russian.say("Empty") == "Empty" && russian.say("Unknown") == "Unknown" && russian.say("odd") == "odd")
+    #expect(russian.say("{n} tasks") == "{n} tasks", "a count's forms aren't a plain string")
+    #expect(fill(russian.say("Goes to {name}."), ["name": "Ада"]) == "Для Ада.")
+    let tasks = { (n: Int) in russian.count(n, "{n} task", "{n} tasks", [:]) }
+    #expect([1, 3, 5, 11, 21, 22].map(tasks) == ["1 задача", "3 задачи", "5 задач", "11 задач", "21 задача", "22 задачи"])
+    #expect(russian.count(4, "{n} file", "{n} files", [:]) == "файлов: 4", "one text serves every count")
+    #expect(russian.count(1, "{n} day", "{n} days", [:]) == "1 day", "empty forms stay English")
+    #expect(russian.count(1204, "{n} token", "{n} tokens", ["n": "1,204"]) == "1,204 tokens")
+
+    let english = I18n.Words()
+    #expect(english.count(1, "{n} task", "{n} tasks", [:]) == "1 task" && english.count(0, "{n} task", "{n} tasks", [:]) == "0 tasks")
+    #expect(I18n.Words(marked: true).say("Send") == "⟦Send⟧")
+}
+
+@Test func pluralRulesFollowTheDesktopApps() {
+    let cases: [(String, Int, String)] = [
+        ("en", 1, "one"), ("en", 0, "other"), ("ka", 1, "one"), ("fr", 0, "one"), ("ja", 1, "other"), ("pl", 22, "few"),
+        ("pl", 21, "many"), ("uk", 111, "many"), ("cs", 3, "few"), ("ar", 102, "other"), ("ar", 105, "few"),
+        ("ar", 111, "many"), ("he", 2, "two"),
+    ]
+    for (language, n, form) in cases {
+        #expect(plural(language, n) == form, "\(language) \(n)")
+    }
+}
+
+@Test func aLanguageIsPickedChosenFirstThenThePhones() {
+    let has = [Language.english, Language(id: "ka", name: "ქართული")]
+    #expect(I18n.pick(["ka-GE", "en-US"], from: has) == "ka")
+    #expect(I18n.pick(["de-DE", "en_GB.UTF-8"], from: has) == "en")
+    #expect(I18n.pick(["zz"], from: has) == "en" && I18n.pick([], from: has) == "en")
+}

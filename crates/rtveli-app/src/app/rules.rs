@@ -5,7 +5,7 @@ use rtveli_core::Command;
 use rtveli_core::model::{AgentId, RuleId};
 use rune::TextEdit;
 
-use super::{App, Followup};
+use super::{App, Confirm, Followup};
 
 /// Settings' form for a rule that answers every agent.
 #[derive(Default)]
@@ -29,7 +29,11 @@ impl App {
         }
     }
 
+    /// The first press asks; the second removes the rule.
     pub fn remove_rule(&mut self, rule: RuleId) {
+        if !self.confirmed(Confirm::Rule(rule)) {
+            return;
+        }
         self.rule_form.error = self.core.execute(Command::RemovePermissionRule { rule }).err().map(|e| e.to_string());
     }
 }

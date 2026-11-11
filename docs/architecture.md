@@ -310,6 +310,41 @@ client of it like the window.
 - **Its tests** run against `demo_server()`: a member works with the team, the owner manages, bad
   links and revoked tokens are refused; the app's tests connect the window, work, and disconnect.
 
+## The iOS app
+
+`ios/` holds Rtveli for iPhone and iPad: a third client of the server's API, in SwiftUI, with no
+Rust in it. Agents are programs on a computer, which a phone can't start, so the app is always a
+client of a running Rtveli.
+
+- **The same API as the web client**, and the same way of following it: the events socket says
+  something changed, and the app fetches `/api/state` and the open chat's changes (`?epoch=…&since=…`),
+  one pass at a time and at most every 150 ms, with a 15-second timer in case the socket is
+  blocked. A reply streaming in is one message whose text grows. The token goes in the
+  `Authorization` header, on the socket too, and is kept in the Keychain.
+- **`RtveliKit`** (a Swift package, no dependencies) is everything but the views: wire types, the
+  client, the store (`WorkspaceStore`, which views read and act through, as the window does with
+  `App`), and what shapes the history: grouping, diffs, Markdown, mentions and avatars, each a
+  port of the web client's. It is tested on a Mac with `swift test`.
+- **The wire types are written by hand**, so a test keeps them honest:
+  `crates/rtveli-core/tests/wire.rs` builds a snapshot, a channel's messages (whole, and only what
+  changed), an earlier page, the commands a phone sends and every outcome, and keeps them as JSON
+  in the package's fixtures, failing when they're out of date. The Swift tests read them with
+  nothing left unknown, and check that the commands Swift writes are the commands in the file.
+  Going the other way, the Swift types keep what they don't know (a new kind of entry, a new
+  status) rather than fail, so a newer server never blanks an older app.
+- **`epoch` is read as an unsigned 64-bit number.** It is random over the whole range, which is
+  more than a signed one (or a JavaScript number) holds.
+- **Plain http only nearby.** The app allows local networking and nothing else, so `http://` works
+  for an IP address, a bare name or a `.local` name, and anything else needs https. Invite links
+  also open under the app's own schemes: `rtveli://` for https and `rtveli-http://` for http.
+- **Notifications are local.** The app compares each state with the one before, as the web client
+  does, and notifies while it's in the background of an agent asking, a workflow waiting, and
+  news once a turn is over. The server can't wake a phone, so that lasts only as long as iOS lets
+  the app run after it's left.
+- **A walkthrough** (`RtveliUITests`) drives the real app against a demo server: sign in, a
+  streamed turn with a handoff, a permission question, a workflow's approval. It needs a server,
+  so it's skipped unless given a link.
+
 ## Agents on branches of their own
 
 An agent whose folder is in a git repository can be *isolated* (`AgentSpec.isolated`, on by default
@@ -568,9 +603,9 @@ helpers call `tr`). The language in use is per thread, the window's, so tests ca
 own: `use_marked` makes every string come out ⟦marked⟧, which a desktop test uses to open every
 preview scene and check none shows a template string as plain English. Each language is
 `locales/<id>.json`, built in and listed in `LANGUAGES`; the server serves them (`/locales.json`,
-`/locales/<id>.json`) to the web client, whose `tr`, `trf`, `trn` and `mark` work the same way; the
-web's dates follow the language chosen there. `locales/template.json` lists every string either
-client passes to them (comment lines aside); a test in `rtveli-i18n` keeps it current and refuses
+`/locales/<id>.json`) to the web client and the iOS app, whose `tr`, `trf`, `trn` and `mark` work the
+same way; the web's dates follow the language chosen there. `locales/template.json` lists every
+string any client passes to them (comment lines aside); a test in `rtveli-i18n` keeps it current and refuses
 languages with words for strings gone from the code, or forms for strings that aren't counts.
 English only for now, with every screen wrapped. What stays English: what agents are told, names (of
 programs, models, the demo's agents and suggestions), what Core and the server write (errors, the

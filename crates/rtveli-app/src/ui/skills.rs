@@ -1,11 +1,11 @@
 //! Skills in Settings: each `/name` with what it's for, and a form to write one.
 
-use rtveli_i18n::tr;
+use rtveli_i18n::{mark, tr};
 use rune::{El, col, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, Kit, TextArea, TextInput};
 
 use super::form;
-use crate::app::App;
+use crate::app::{App, Confirm};
 
 pub fn view(app: &App, k: &Kit) -> El {
     let manage = app.core.place().can_manage();
@@ -43,13 +43,14 @@ pub fn view(app: &App, k: &Kit) -> El {
                         .build(k)
                         .key(format!("skill-edit-{}", id.0)),
                 )
-                .child(
-                    Button::new(tr("Delete"))
-                        .variant(ButtonVariant::GhostMuted)
-                        .on_press(move |s: &mut App| s.delete_skill(id))
-                        .build(k)
-                        .key(format!("skill-delete-{}", id.0)),
-                );
+                .child(form::remove_button(
+                    mark("Delete"),
+                    format!("skill-delete-{}", id.0),
+                    app.confirming == Some(Confirm::Skill(id)),
+                    "",
+                    move |s: &mut App| s.delete_skill(id),
+                    k,
+                ));
         }
         body = body.child(rune::el().w_full().h(1.0).fill(k.c.border_weak)).child(line);
     }

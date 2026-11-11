@@ -102,7 +102,6 @@ pub fn nav(app: &App, k: &Kit) -> El {
         .key("sidebar")
         .w_full()
         .h_full()
-        .fill(k.c.surface_base)
         .child(
             header_bar("settings-nav-header")
                 .px(12.0)

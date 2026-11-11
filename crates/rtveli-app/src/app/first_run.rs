@@ -68,7 +68,11 @@ impl App {
             ..AgentSpec::default()
         };
         match self.core.execute(Command::CreateAgent { spec }) {
-            Ok(Outcome::AgentCreated(agent)) => self.open_agent(agent),
+            Ok(Outcome::AgentCreated(agent)) => {
+                // The demo agent stands in for the form's: what was typed there isn't asked about.
+                self.form_done();
+                self.open_agent(agent);
+            }
             Ok(_) => {}
             Err(e) => self.agent_editor.error = Some(e.to_string()),
         }

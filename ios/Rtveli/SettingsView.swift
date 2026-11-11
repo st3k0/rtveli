@@ -1,0 +1,84 @@
+import RtveliKit
+import SwiftUI
+import UserNotifications
+
+/// Settings: who you are and where, the language, notifications, and signing out.
+struct SettingsView: View {
+    @Environment(WorkspaceStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage(Preference.language) private var language = ""
+    @AppStorage(Preference.notify) private var notify = false
+    @State private var blocked = false
+    @State private var confirming = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section(tr("Workspace")) {
+                    if let me = store.snapshot?.me {
+                        LabeledContent(tr("Signed in as")) {
+                            Text(me.name + " · " + (me.role == .owner ? tr("owner") : tr("member")))
+                        }
+                    }
+                    if let link = store.link {
+                        LabeledContent(tr("Address")) { Text(link.host).textSelection(.enabled) }
+                        if !link.isSecure {
+                            Label(tr("This connection isn't encrypted. Use it only on a network you trust."), systemImage: "lock.open")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+
+                Section {
+                    Picker(tr("Language"), selection: $language) {
+                        Text(tr("As the phone is")).tag("")
+                        ForEach(store.languages) { Text($0.name).tag($0.id) }
+                    }
+                } footer: {
+                    if store.languages.count < 2 { Text(tr("Rtveli is in English for now.")) }
+                }
+
+                Section {
+                    Toggle(tr("Notifications"), isOn: $notify)
+                        .onChange(of: notify) { _, on in
+                            guard on else { return }
+                            Task {
+                                // Asked for once; after a no, only the phone's Settings can change it.
+                                if await Notifier.shared.allow() {
+                                    blocked = false
+                                } else {
+                                    notify = false
+                                    blocked = true
+                                }
+                            }
+                        }
+                } footer: {
+                    Text(
+                        blocked
+                            ? tr("Notifications are off for Rtveli in the phone's Settings. Allow them there first.")
+                            : tr("You're told when an agent asks, a workflow waits for approval, or an agent replies or fails. Only while Rtveli is open, or for a short while after you leave it: a server can't wake a phone yet."))
+                }
+
+                Section {
+                    Button(tr("Sign out"), role: .destructive) { confirming = true }
+                        .accessibilityIdentifier("sign-out")
+                } footer: {
+                    Text(trf("Rtveli {version}", ["version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""]))
+                }
+            }
+            .navigationTitle(tr("Settings"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button(tr("Done")) { dismiss() } }
+            }
+            .confirmationDialog(tr("Sign out of this workspace?"), isPresented: $confirming, titleVisibility: .visible) {
+                Button(tr("Sign out"), role: .destructive) {
+                    dismiss()
+                    store.signOut()
+                }
+            } message: {
+                Text(tr("This phone forgets the link. Open it again to come back."))
+            }
+        }
+    }
+}

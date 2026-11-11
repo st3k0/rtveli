@@ -1,8 +1,8 @@
-//! A channel: header, the conversation, who's working, the agents' permission questions and the
-//! composer. The conversation keeps to a readable width, centered.
+//! A channel: header, the conversation, who's working, the agents' permission questions, the
+//! strip of who's doing what, and the composer. The conversation keeps to a readable width, centered.
 
+use rtveli_core::Usage;
 use rtveli_core::model::{Agent, AgentId, Channel, ChannelKind, PermissionRequest, Timestamp};
-use rtveli_core::{Status, Usage};
 use rtveli_i18n::{tr, trf, trn};
 use rune::{El, ScrollSpec, col, row, spacer, text, text_input};
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit};
@@ -27,6 +27,9 @@ pub fn view(app: &App, channel: &Channel, k: &Kit) -> El {
         if let Some(agent) = app.core.agent(agent) {
             pane = pane.child(column(permission(app, agent, request, k)));
         }
+    }
+    if let Some(strip) = super::activity::strip(app, channel, k) {
+        pane = pane.child(column(strip));
     }
     // Files dropped anywhere on the chat are attached to the message being written.
     pane.child(column(composer(app, channel, k))).on_drop_files(|s: &mut App, paths, _| s.attach_files(paths))
@@ -147,7 +150,6 @@ fn conversation(app: &App, channel: &Channel, k: &Kit) -> El {
             list = list.child(plan);
         }
     }
-    list = list.child(working(app, channel, k));
     // Past what the window holds the list scrolls, following new text as it streams in. The list
     // keeps its own height (not stretched to the window's), so the scroller knows how far it goes.
     row()
@@ -264,112 +266,6 @@ pub fn menu_overlays(app: &App, k: &Kit) -> Vec<El> {
     let mut layer = Vec::new();
     let _ = m.build(k, &mut layer);
     layer
-}
-
-/// Agents that are busy but quiet (no text streaming in, no question waiting): their avatar and
-/// a "working" bubble.
-fn working(app: &App, channel: &Channel, k: &Kit) -> El {
-    let asking: Vec<AgentId> = app.core.permissions(channel.id).iter().map(|(a, _)| *a).collect();
-    let mut out = col().key("busy").w_full().gap(10.0);
-    for (agent, status) in app.core.busy(channel.id) {
-        if asking.contains(&agent) || app.core.is_streaming_from(channel.id, agent) {
-            continue;
-        }
-        let Some(agent) = app.core.agent(agent) else { continue };
-        let waiting = app.core.queued(agent.id, channel.id);
-        let mut doing = match status {
-            Status::Starting => trf("Starting {provider}…", &[("provider", &provider_line(app, agent.id))]),
-            _ => trf("{name} is working…", &[("name", agent.name())]),
-        };
-        if waiting > 0 {
-            let more = trn(waiting as u64, "{n} more waiting", "{n} more waiting", &[]);
-            doing = format!("{doing} \u{b7} {more}");
-        }
-        out = out.child(
-            row().gap(12.0).center_y().child(avatar::agent(app, agent.id, 32.0)).child(
-                row()
-                    .gap(8.0)
-                    .center_y()
-                    .px(12.0)
-                    .py(8.0)
-                    .radius(16.0)
-                    .fill(k.c.surface_weak)
-                    .child(rune_kit::Spinner::new().size(12.0).color(k.c.text_muted).build(k))
-                    .child(text(doing).font(k.ty.small).color(k.c.text_muted)),
-            ),
-        );
-    }
-    // Agents whose work waits on a budget.
-    for &agent in &channel.spec.members {
-        let waiting = app.core.queued(agent, channel.id);
-        let Some(reason) = app.core.budget_hold(agent).filter(|_| waiting > 0) else { continue };
-        let Some(agent) = app.core.agent(agent) else { continue };
-        let id = agent.id;
-        let what = trn(waiting as u64, "{n} thing waits.", "{n} things wait.", &[]);
-        let mut bubble = row()
-            .gap(10.0)
-            .center_y()
-            .pl(12.0)
-            .pr(6.0)
-            .py(6.0)
-            .radius(16.0)
-            .fill(k.c.warning.bg)
-            .child(rune::icon(&super::icons::CHART_COLUMN, 14.0).color(k.c.warning.fg))
-            .child(text(format!("{reason} {what}")).font(k.ty.small).color(k.c.text_base).wrap().shrink());
-        if app.core.place().can_manage() {
-            bubble = bubble.child(
-                rune_kit::Button::new(tr("Continue once"))
-                    .on_press(move |s: &mut App| s.continue_once(id))
-                    .build(k)
-                    .key(format!("continue-once-{}", id.0)),
-            );
-        }
-        out = out.child(
-            row().key(format!("held-{}", id.0)).gap(12.0).center_y().child(avatar::agent(app, id, 32.0)).child(bubble),
-        );
-    }
-    // Agents that stopped mid-work twice and wait for someone to start them again.
-    for &agent in &channel.spec.members {
-        let waiting = app.core.queued(agent, channel.id);
-        if waiting == 0 || app.core.status(agent, channel.id) != Status::Stopped {
-            continue;
-        }
-        let Some(agent) = app.core.agent(agent) else { continue };
-        let id = agent.id;
-        let channel_id = channel.id;
-        let said = if waiting == 1 {
-            trf("{name} stopped. What it was doing waits.", &[("name", agent.name())])
-        } else {
-            trn(
-                waiting as u64,
-                "{name} stopped. {n} thing waits.",
-                "{name} stopped. {n} things wait.",
-                &[("name", agent.name())],
-            )
-        };
-        out = out.child(
-            row().key(format!("stopped-{}", id.0)).gap(12.0).center_y().child(avatar::agent(app, id, 32.0)).child(
-                row()
-                    .gap(10.0)
-                    .center_y()
-                    .pl(12.0)
-                    .pr(6.0)
-                    .py(6.0)
-                    .radius(16.0)
-                    .fill(k.c.danger.bg)
-                    .child(rune::icon(&super::icons::CIRCLE_ALERT, 14.0).color(k.c.danger.fg))
-                    .child(text(said).font(k.ty.small).color(k.c.text_base))
-                    .child(
-                        rune_kit::Button::new(tr("Restart"))
-                            .icon(&super::icons::ROTATE_CCW)
-                            .on_press(move |s: &mut App| s.restart_agent(id, channel_id))
-                            .build(k)
-                            .key(format!("restart-{}", id.0)),
-                    ),
-            ),
-        );
-    }
-    out
 }
 
 /// A channel with nothing in it yet: who's here, and a card for each agent that starts a message
@@ -591,8 +487,9 @@ fn composer(app: &App, channel: &Channel, k: &Kit) -> El {
         )
         .child(text(route_hint(app, channel)).key("route").font(k.ty.small).color(k.c.text_faint).truncate().shrink())
         .child(spacer());
-    // Messages sent while agents work wait their turn, so Send stays; Stop appears beside it.
-    if !app.core.busy(channel.id).is_empty() {
+    // Messages sent while agents work wait their turn, so Send stays. The chat has one Stop: the
+    // strip's while it lists who's at work, else this one (an agent that only asks isn't listed).
+    if !app.core.busy(channel.id).is_empty() && !super::activity::has_stop(app, channel) {
         actions = actions
             .child(Button::new(tr("Stop")).variant(ButtonVariant::GhostMuted).on_press(App::stop).build(k).key("stop"));
     }

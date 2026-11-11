@@ -6,7 +6,7 @@ use rtveli_core::model::{AgentId, Budget, Limit, ModelPrice, UsageReport};
 use rtveli_i18n::{mark, tr};
 use rune::TextEdit;
 
-use super::App;
+use super::{App, Confirm};
 
 #[derive(Default)]
 pub struct UsageView {
@@ -151,7 +151,11 @@ impl App {
         }
     }
 
+    /// The first press asks; the second removes the budget.
     pub fn remove_budget(&mut self, agent: Option<AgentId>) {
+        if !self.confirmed(Confirm::Budget(agent)) {
+            return;
+        }
         match self.core.execute(Command::RemoveBudget { agent }) {
             Ok(_) => self.load_usage(),
             Err(e) => self.usage.error = Some(e.to_string()),
@@ -165,7 +169,11 @@ impl App {
         }
     }
 
+    /// The first press asks; the second removes the price.
     pub fn remove_price(&mut self, model: String) {
+        if !self.confirmed(Confirm::Price(model.clone())) {
+            return;
+        }
         match self.core.execute(Command::RemovePrice { model }) {
             Ok(_) => self.load_usage(),
             Err(e) => self.usage.error = Some(e.to_string()),

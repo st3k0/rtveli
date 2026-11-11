@@ -1,0 +1,7 @@
+// The app's identity and version. Signing for a real device goes in Local.xcconfig, which is
+// not committed: DEVELOPMENT_TEAM = ABCDE12345
+PRODUCT_BUNDLE_IDENTIFIER = run.rtveli.Rtveli
+MARKETING_VERSION = 0.0.1
+CURRENT_PROJECT_VERSION = 1
+
+#include? "Local.xcconfig"

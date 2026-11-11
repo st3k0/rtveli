@@ -1,0 +1,42 @@
+[
+  "Done",
+  {
+    "AgentCreated": 7
+  },
+  {
+    "ChannelCreated": 8
+  },
+  {
+    "WorkflowCreated": 3
+  },
+  {
+    "RunStarted": 6
+  },
+  {
+    "TaskCreated": 11
+  },
+  {
+    "HookCreated": {
+      "hook": 2,
+      "token": "4f1d"
+    }
+  },
+  {
+    "Imported": {
+      "count": 3
+    }
+  },
+  {
+    "Sent": {
+      "to": [
+        1,
+        2
+      ]
+    }
+  },
+  {
+    "Sent": {
+      "to": []
+    }
+  }
+]

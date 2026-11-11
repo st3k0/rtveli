@@ -5,7 +5,7 @@ use rtveli_core::Command;
 use rtveli_core::model::{AgentId, MemoryId};
 use rune::TextEdit;
 
-use super::App;
+use super::{App, Confirm};
 
 #[derive(Default)]
 pub struct MemoryForm {
@@ -23,7 +23,11 @@ impl App {
         }
     }
 
+    /// The first press asks; the second forgets it.
     pub fn forget(&mut self, memory: MemoryId) {
+        if !self.confirmed(Confirm::Memory(memory)) {
+            return;
+        }
         self.memory_form.error = self.core.execute(Command::Forget { memory }).err().map(|e| e.to_string());
     }
 }

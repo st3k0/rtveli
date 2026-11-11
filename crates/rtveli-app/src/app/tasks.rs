@@ -6,7 +6,7 @@ use rtveli_core::model::{AgentId, ChannelId, TaskId, TaskSpec, TaskStatus};
 use rtveli_i18n::{tr, trn};
 use rune::TextEdit;
 
-use super::{App, Followup, Pane, Section, focused};
+use super::{App, Confirm, Followup, Pane, Section, focused};
 
 /// The task being written: a new one, or (`editing`) one on the board.
 #[derive(Default)]
@@ -30,6 +30,9 @@ pub struct Import {
 
 impl App {
     pub fn open_board(&mut self) {
+        if !self.may_leave() {
+            return;
+        }
         self.section = Section::Tasks;
         self.pane = Pane::Board;
         self.error = None;
@@ -37,6 +40,9 @@ impl App {
 
     pub fn new_task(&mut self) {
         self.open_board();
+        if self.pane != Pane::Board {
+            return;
+        }
         self.task_form = TaskForm { open: true, title: focused(""), ..TaskForm::default() };
     }
 
@@ -44,6 +50,9 @@ impl App {
         let Some(task) = self.core.tasks().iter().find(|t| t.id == id) else { return };
         let spec = task.spec.clone();
         self.open_board();
+        if self.pane != Pane::Board {
+            return;
+        }
         self.task_form = TaskForm {
             open: true,
             editing: Some(id),
@@ -105,6 +114,7 @@ impl App {
 
     pub fn cancel_task(&mut self) {
         self.task_form = TaskForm::default();
+        self.confirming = None;
     }
 
     pub fn start_task(&mut self, task: TaskId) {
@@ -115,8 +125,13 @@ impl App {
         self.post(Command::MoveTask { task, status }, Followup::Chat);
     }
 
+    /// The first press asks; the second deletes the task and closes its form.
     pub fn delete_task(&mut self, task: TaskId) {
+        if !self.confirmed(Confirm::Task(task)) {
+            return;
+        }
         self.post(Command::DeleteTask { task }, Followup::Chat);
+        self.cancel_task();
     }
 
     /// Where the task is worked on: its channel, or its agent's direct one.

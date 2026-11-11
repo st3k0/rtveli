@@ -1128,7 +1128,7 @@ fn status_word(status: ToolStatus) -> String {
 }
 
 /// The call's title; MCP tools (`mcp__rtveli__handoff`) read as `handoff · rtveli`.
-fn tool_title(call: &ToolCall) -> String {
+pub(super) fn tool_title(call: &ToolCall) -> String {
     let title = if call.title.is_empty() { call.kind.as_str() } else { call.title.as_str() };
     match title.strip_prefix("mcp__").and_then(|rest| rest.split_once("__")) {
         Some((server, tool)) => format!("{tool} · {server}"),

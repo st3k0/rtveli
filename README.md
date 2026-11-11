@@ -45,14 +45,24 @@ are installed and signed in, without starting an agent. For local models, run
 cargo run -p rtveli-app
 ```
 
-- **The rail** down the left switches between Chats (channels and agents' direct messages, the
-  latest first), the task board and Workflows. Below them sit the providers your agents run on,
-  ringed green when ready, blue while working, amber when a plan ran out, with how much of each plan
-  is used inside the ring; then Settings.
+- **The top bar** says whose workspace this is: this computer, or a server's address with who you
+  are there (owner or member) and whether it answers. Press it for the workspace's settings,
+  connecting to a server, copying its address or going back to this computer. Stop all sits at its
+  right while anything runs.
+- **The rail** down the left starts with **+** (a new channel, agent, task or workflow), then
+  switches between Chats (channels and agents' direct messages, the latest first), Agents (every
+  agent, with what each is on now), the task board and Workflows. Below them sit the providers your
+  agents run on, ringed green when ready, blue while working, amber when a plan ran out, with how
+  much of each plan is used inside the ring; then Settings.
+- **Who's doing what.** Above the composer, a strip lists each agent at work in the channel, waiting
+  there, or holding a task of the latest plan, with the step it's running (or its task) and where it
+  stands: working, waiting, in review, done. It counts the plan's tasks done, folds to one line, and
+  has Stop.
 - **Two side panes fold away.** The list beside the rail (⇧⌘B) and the **details** beside a chat
-  (⌥⌘I): for an agent, what it runs on, its context and plan use, its branch, tasks, memory and
-  permission rules; for a channel, its members, tasks and workflows. Drag a pane's edge to resize
-  it. In a narrow window the details float over the chat.
+  (⌥⌘I), which share the chat's card: for an agent, how it is and what it's on now, an About card
+  (what it runs on, its folder, its context and each plan window as a bar), its branch, tasks,
+  memory and permission rules; for a channel, its members with what each is on, tasks and
+  workflows. Drag a pane's edge to resize it. In a narrow window the details float over the chat.
 - **The chat answers back.** Point at a message for Copy, Quote, Reply, Ask again (an agent's
   latest answer) and Edit (what you wrote), or right-click it. An edit changes the message in place,
   marked edited: work it asked for that hasn't started takes the new words, and agents that already
@@ -221,6 +231,12 @@ cargo run -p rtveli-app -- --connect "https://rtveli.example.com/#token=…"
 The app then shows the server's workspace and goes back there on the next start. **Disconnect** in
 Settings returns to this computer's agents (which stop while you're connected).
 
+Or on an iPhone or iPad, with the app in [`ios`](ios/README.md): paste the link there, scan its QR
+code, or open it as `rtveli://rtveli.example.com/#token=…`. The phone has the chats: replies as
+they stream in, steps and diffs, agents' permission questions and workflows' approvals to answer,
+attachments, and Stop. Making agents, the task board and reviewing branches stay on the desktop and
+the web for now.
+
 ## Develop
 
 ```sh
@@ -265,6 +281,7 @@ cargo run -p rtveli-app -- --snap team.png --scene team
 | [`rtveli-server`](crates/rtveli-server) | The core over HTTP and WebSocket, people and their tokens, and the web client. |
 | [`rtveli-i18n`](crates/rtveli-i18n) | Translations, keyed by the English, shared by the desktop app and the web client. |
 | [`rtveli-remote`](crates/rtveli-remote) | A server's workspace for the desktop app, behind the same `Workspace` trait as the core. |
+| [`ios`](ios) | Rtveli for iPhone and iPad, in SwiftUI: a client of a server, like the web client. |
 
 How the pieces fit, and why: [docs/architecture.md](docs/architecture.md). Conventions:
 [CONTRIBUTING.md](CONTRIBUTING.md).

@@ -69,7 +69,7 @@ fn assert_on_screen(rt: &Runtime<App>, keys: &[&str]) {
 fn every_scene_lays_out_its_parts() {
     assert_on_screen(
         &preview(scenes::welcome),
-        &["sidebar", "new-agent", "new-channel", "agent-editor", "agent-name", "agent-save"],
+        &["sidebar", "rail-new", "topbar", "workspace-menu", "agent-editor", "agent-name", "agent-save"],
     );
     assert_on_screen(
         &preview(scenes::chat),
@@ -77,7 +77,7 @@ fn every_scene_lays_out_its_parts() {
     );
     assert_on_screen(
         &preview(scenes::permission),
-        &["permission-1", "perm-1-allow", "perm-1-always", "perm-1-reject", "perm-1-rule", "stop", "stop-all"],
+        &["permission-1", "perm-1-allow", "perm-1-always", "perm-1-reject", "perm-1-rule", "stop"],
     );
     assert_on_screen(&preview(scenes::team), &["channel-3", "members", "edit-channel", "steps-toggle-2", "diff-2-0"]);
     assert_on_screen(
@@ -190,6 +190,8 @@ fn always_allow_saves_a_rule_that_settings_lists_and_removes() {
     press(&mut rt, "rule-refuse");
     assert_eq!(rt.state.rule_form.error, None);
     assert_eq!(rt.state.core.rules().len(), 2);
+    press(&mut rt, &format!("rule-remove-{}", rule.id.0));
+    assert_eq!(rt.state.core.rules().len(), 2, "the first press only asks");
     press(&mut rt, &format!("rule-remove-{}", rule.id.0));
     let left: Vec<_> = rt.state.core.rules().iter().map(|r| (r.agent, r.allow)).collect();
     assert_eq!(left, [(None, false)]);
@@ -378,6 +380,7 @@ fn the_form_shows_why_it_cannot_save() {
 #[test]
 fn the_channel_form_creates_a_channel_with_the_chosen_agents() {
     let mut rt = preview(scenes::chat);
+    press(&mut rt, "rail-new");
     press(&mut rt, "new-channel");
     set(&mut rt, |app| app.channel_editor.name = TextEdit::new("#review"));
     press(&mut rt, "member-2");
@@ -424,16 +427,24 @@ fn an_empty_channel_offers_its_agents() {
 #[test]
 fn the_rail_switches_the_list_and_shows_providers_and_settings() {
     let mut rt = preview(scenes::team);
-    assert_on_screen(&rt, &["rail", "rail-chats", "rail-tasks", "rail-workflows", "rail-settings"]);
-    assert!(rt.find("rail-agents").is_none() && rt.find("rail-workspace").is_none(), "agents live in Chats");
+    assert_on_screen(
+        &rt,
+        &["rail", "rail-new", "rail-chats", "rail-agents", "rail-tasks", "rail-workflows", "rail-settings"],
+    );
     // Ada runs on Claude Code and Linus on Codex: their providers sit on the rail.
     assert_on_screen(&rt, &["rail-provider-claude_code", "rail-provider-codex"]);
     assert!(rt.find("rail-provider-gemini").is_none(), "nobody runs on Gemini");
     assert_on_screen(&rt, &["channel-3", "agent-1"]);
 
-    press(&mut rt, "rail-workflows");
-    assert_on_screen(&rt, &["new-workflow"]);
+    // Agents: every agent, not the chats.
+    press(&mut rt, "rail-agents");
+    assert_on_screen(&rt, &["roster-1", "roster-2"]);
     assert!(rt.find("channel-3").is_none());
+    press(&mut rt, "roster-2");
+    assert_eq!(rt.state.selected, rt.state.core.direct_channel(AgentId(2)), "an agent opens its direct messages");
+
+    press(&mut rt, "rail-workflows");
+    assert!(rt.find("channel-3").is_none() && rt.find("roster-1").is_none());
     press(&mut rt, "rail-provider-codex");
     assert_eq!(rt.state.pane, Pane::Settings);
     assert_on_screen(
@@ -487,6 +498,75 @@ fn dragging_a_pane_edge_resizes_it_and_far_enough_folds_it() {
     assert!(!rt.state.left.is_open(), "dragged below half its narrowest, it folds away");
 }
 
+/// What's being written stays with its chat: another chat starts empty, the list says a draft
+/// waits, and coming back brings the words back.
+#[test]
+fn a_message_being_written_waits_in_its_chat() {
+    let said = |rt: &Runtime<App>, words: &str| rt.elements().into_iter().any(|e| e.text.as_deref() == Some(words));
+    let mut rt = preview(scenes::team);
+    press(&mut rt, "channel-3");
+    set(&mut rt, |app| app.composer = TextEdit::new("Ship it on Friday"));
+    press(&mut rt, "agent-2");
+    assert_eq!(rt.state.composer.text, "", "another chat starts with an empty box");
+    assert!(said(&rt, "Draft: Ship it on Friday"), "the list says what waits in #launch");
+
+    set(&mut rt, |app| app.composer = TextEdit::new("Review it first"));
+    press(&mut rt, "channel-3");
+    assert_eq!(rt.state.composer.text, "Ship it on Friday");
+    assert!(said(&rt, "Draft: Review it first"), "and what waits with Linus");
+    assert!(!said(&rt, "Draft: Ship it on Friday"), "the open chat's words are in its box, not in the list");
+
+    // Emptied, nothing waits.
+    set(&mut rt, |app| app.composer = TextEdit::new(""));
+    press(&mut rt, "agent-2");
+    assert_eq!(rt.state.composer.text, "Review it first");
+    assert!(rt.state.drafts.is_empty());
+}
+
+/// Leaving a form that changed takes two tries, by any way out; one that didn't change, or was
+/// saved, just closes.
+#[test]
+fn leaving_a_changed_form_asks_first() {
+    let mut rt = preview(scenes::channel_editor);
+    press(&mut rt, "channel-cancel");
+    assert_eq!(rt.state.pane, Pane::Chat, "nothing changed, nothing to ask");
+
+    let mut rt = preview(scenes::channel_editor);
+    set(&mut rt, |app| app.channel_editor.topic = TextEdit::new("Ship v3"));
+    press(&mut rt, "channel-cancel");
+    assert_eq!(rt.state.pane, Pane::ChannelEditor, "the first try only asks");
+    assert_on_screen(&rt, &["unsaved", "unsaved-keep", "unsaved-discard"]);
+    press(&mut rt, "unsaved-keep");
+    assert!(rt.find("unsaved").is_none());
+    assert_eq!(rt.state.channel_editor.topic.text, "Ship v3", "the words are still there");
+
+    // Another way out asks too; the same way again discards.
+    press(&mut rt, "agent-2");
+    assert_eq!(rt.state.pane, Pane::ChannelEditor);
+    assert_on_screen(&rt, &["unsaved"]);
+    press(&mut rt, "agent-2");
+    assert_eq!(rt.state.pane, Pane::Chat);
+    assert_eq!(rt.state.selected_channel().map(|c| c.name()), Some("Linus"));
+    assert!(rt.find("unsaved").is_none());
+
+    // Changing it more after being asked is asked about again.
+    let mut rt = preview(scenes::agent_editor);
+    set(&mut rt, |app| app.agent_editor.instructions = TextEdit::new("You fix failing tests."));
+    press(&mut rt, "rail-settings");
+    set(&mut rt, |app| app.agent_editor.instructions = TextEdit::new("You fix failing tests, fast."));
+    press(&mut rt, "rail-settings");
+    assert_eq!(rt.state.pane, Pane::AgentEditor);
+    press(&mut rt, "unsaved-discard");
+    assert_eq!(rt.state.pane, Pane::Chat);
+
+    // Saving isn't leaving.
+    let mut rt = preview(scenes::channel_editor);
+    set(&mut rt, |app| app.channel_editor.topic = TextEdit::new("Ship v3"));
+    press(&mut rt, "channel-save");
+    assert_eq!(rt.state.pane, Pane::Chat);
+    assert_eq!(rt.state.selected_channel().map(|c| c.spec.topic.as_str()), Some("Ship v3"));
+}
+
 #[test]
 fn the_details_float_over_the_chat_in_a_narrow_window() {
     let mut app = App::new(Core::in_memory(Arc::new(|| {})).unwrap());
@@ -499,6 +579,8 @@ fn the_details_float_over_the_chat_in_a_narrow_window() {
     press(&mut rt, "toggle-right");
     assert_on_screen(&rt, &["details"]);
     assert!(rt.state.right.is_open(), "the wide-window choice stays");
+    key(&mut rt, rune::Key::Escape, false);
+    assert!(rt.find("details").is_none(), "Escape puts them away");
 }
 
 #[test]
@@ -897,6 +979,8 @@ fn people_add_and_forget_what_agents_remember() {
     press(&mut rt, "memory-add");
     let team = rt.state.core.memories().iter().find(|m| m.agent.is_none()).cloned().unwrap_or_else(|| panic!("none"));
     press(&mut rt, &format!("memory-forget-{}", team.id.0));
+    assert_eq!(rt.state.core.memories().len(), 2, "the first press only asks");
+    press(&mut rt, &format!("memory-forget-{}", team.id.0));
     assert_eq!(rt.state.core.memories().len(), 1);
 }
 
@@ -936,7 +1020,11 @@ fn tasks_are_put_up_started_finished_and_deleted_on_the_board() {
     press(&mut rt, &format!("task-{}", task.id.0));
     assert_eq!(rt.state.task_form.editing, Some(task.id));
     press(&mut rt, "task-delete");
+    assert_eq!(rt.state.core.tasks().len(), 1, "the first press only asks");
+    assert_eq!(rt.state.task_form.editing, Some(task.id), "and its form stays open");
+    press(&mut rt, "task-delete");
     assert!(rt.state.core.tasks().is_empty());
+    assert_eq!(rt.state.task_form.editing, None);
 }
 
 #[test]
@@ -1031,6 +1119,8 @@ fn skills_are_written_in_settings_and_suggested_after_a_slash() {
         rt.state.core.skills().iter().find(|s| s.id == deploy).map(|s| s.spec.description.as_str()),
         Some("Ship to production")
     );
+    press(&mut rt, &format!("skill-delete-{}", deploy.0));
+    assert_eq!(rt.state.core.skills().len(), 4, "the first press only asks");
     press(&mut rt, &format!("skill-delete-{}", deploy.0));
     assert_eq!(rt.state.core.skills().len(), 3);
 }
@@ -1331,7 +1421,7 @@ fn a_message_streams_a_reply_and_the_conversation_survives_a_restart() {
     press(&mut rt, "send");
     assert!(rt.state.core.status(ada, channel).is_busy(), "not sent: {:?}", rt.state.error);
     assert!(rt.state.composer.text.is_empty(), "the composer clears on send");
-    assert_on_screen(&rt, &["stop"]);
+    assert_on_screen(&rt, &["team-strip", "team-stop"]);
 
     pump(&mut rt, limit, |app| !app.core.any_busy());
     let reply = |app: &App| {
@@ -1390,7 +1480,7 @@ fn the_window_connects_to_a_server_and_back() {
     let places = Places::new(dir.path().to_path_buf(), false);
     let (here, _) = places.open_here(Arc::new(|| {})).unwrap();
     let mut rt = runtime(App::with(Box::new(here), Some(places.clone())));
-    assert_on_screen(&rt, &["rail-settings", "new-agent"]);
+    assert_on_screen(&rt, &["rail-settings", "rail-new"]);
 
     press(&mut rt, "rail-settings");
     press(&mut rt, "settings-tab-workspace");
@@ -1403,7 +1493,7 @@ fn the_window_connects_to_a_server_and_back() {
     press(&mut rt, "connect-save");
     assert_eq!(rt.state.pane, Pane::Chat, "connected: {:?}", rt.state.connect.error);
     assert!(places.saved_link().is_some(), "the next start goes back there");
-    assert!(rt.find("new-agent").is_none() && rt.find("edit-channel").is_none(), "members don't manage");
+    assert!(rt.find("rail-new").is_none() && rt.find("edit-channel").is_none(), "members don't manage");
     press(&mut rt, "rail-settings");
     press(&mut rt, "settings-tab-workspace");
     assert_on_screen(&rt, &["server", "disconnect"]);
@@ -1795,11 +1885,12 @@ fn the_action_strip_follows_a_real_mouse() {
 fn every_scroller_reaches_its_end() {
     /// The least room left under the last thing, scrolled to the end.
     const MARGIN: f32 = 6.0;
-    // An open popover holds the wheel, as it should: the model picker's, and the palette's.
+    // An open popover holds the wheel, as it should: the model picker's, the palette's, and the
+    // shortcut sheet's.
     type Case = (String, Box<dyn Fn(&mut App)>);
     let mut cases: Vec<Case> = scenes::SCENES
         .iter()
-        .filter(|(name, _)| !matches!(*name, "model-picker" | "palette"))
+        .filter(|(name, _)| !matches!(*name, "model-picker" | "palette" | "shortcuts"))
         .map(|&(name, scene)| (name.to_string(), Box::new(scene) as Box<dyn Fn(&mut App)>))
         .collect();
     for tab in crate::app::SettingsTab::ALL {
@@ -2043,13 +2134,13 @@ fn an_agent_that_stopped_twice_is_restarted_from_the_chat() {
     let mut rt = runtime(app);
     set(&mut rt, |app| app.composer = TextEdit::new("[crash:2] fix the failing test"));
     press(&mut rt, "send");
-    let stopped = format!("stopped-{}", ada.0);
+    let stopped = format!("team-{}", ada.0);
     pump(&mut rt, Duration::from_secs(20), |app| {
         let channel = app.selected.unwrap();
         app.core.status(ada, channel) == rtveli_core::Status::Stopped && app.core.queued(ada, channel) == 1
     });
     rt.frame(1.0 / 60.0);
-    assert!(visible(&rt, &stopped), "the chat says it stopped");
+    assert!(visible(&rt, &stopped), "the strip says it stopped");
 
     press(&mut rt, &format!("restart-{}", ada.0));
     pump(&mut rt, Duration::from_secs(20), |app| {
@@ -2154,7 +2245,7 @@ fn a_budget_holds_work_and_continue_once_lets_one_turn_through() {
 
     // 1,500 spent: the next one waits, and the chat says why.
     send(&mut rt, "and the docs");
-    let held = format!("held-{}", ada.0);
+    let held = format!("team-{}", ada.0);
     let once = format!("continue-once-{}", ada.0);
     pump(&mut rt, Duration::from_secs(5), |app| app.core.budget_hold(ada).is_some());
     rt.frame(1.0 / 60.0);
@@ -2169,6 +2260,8 @@ fn a_budget_holds_work_and_continue_once_lets_one_turn_through() {
     // Removed, nothing holds it.
     press(&mut rt, "rail-settings");
     press(&mut rt, "settings-tab-usage");
+    press(&mut rt, &format!("budget-remove-{}", ada.0));
+    assert_eq!(rt.state.usage.report.as_ref().unwrap().budgets.len(), 1, "the first press only asks");
     press(&mut rt, &format!("budget-remove-{}", ada.0));
     assert!(rt.state.usage.report.as_ref().unwrap().budgets.is_empty());
     press(&mut rt, "rail-chats");
@@ -2337,4 +2430,100 @@ fn a_branch_is_reviewed_and_merged_from_the_changes_pane() {
     );
     press(&mut rt, "changes-merge");
     assert_eq!(std::fs::read_to_string(repo.join("app.txt")).unwrap(), "changed\n", "approved, it merges");
+}
+
+/// The text of the element keyed `key`, as laid out.
+fn text_of(rt: &Runtime<App>, key: &str) -> Option<String> {
+    rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).and_then(|e| e.text)
+}
+
+/// The rail's + opens a menu of what can be made; choosing one closes it and opens its form.
+#[test]
+fn the_rail_plus_makes_channels_agents_tasks_and_workflows() {
+    let mut rt = preview(scenes::chat);
+    assert!(rt.find("new-agent").is_none(), "the menu is closed until + is pressed");
+    press(&mut rt, "rail-new");
+    assert_on_screen(&rt, &["new-channel", "new-agent", "new-task", "new-workflow"]);
+    press(&mut rt, "new-agent");
+    assert_eq!(rt.state.pane, Pane::AgentEditor);
+    assert!(!rt.state.create_menu && rt.find("new-channel").is_none(), "choosing closes the menu");
+    press(&mut rt, "rail-new");
+    press(&mut rt, "create-scrim");
+    assert!(!rt.state.create_menu, "a press outside closes it");
+
+    // The keyboard works it too: Escape closes it, the arrows and Return choose from it.
+    press(&mut rt, "rail-new");
+    key(&mut rt, rune::Key::Escape, false);
+    assert!(!rt.state.create_menu && rt.find("new-channel").is_none(), "Escape closes it");
+    set(&mut rt, |app| app.discard_form());
+    press(&mut rt, "rail-new");
+    key(&mut rt, rune::Key::Down, false);
+    key(&mut rt, rune::Key::Enter, false);
+    assert!(!rt.state.create_menu, "Return chose a row");
+    assert_ne!(rt.state.pane, Pane::Chat, "and its page opened");
+    let titles: Vec<String> = {
+        set(&mut rt, |app| app.discard_form());
+        key(&mut rt, rune::Key::Command('k'), true);
+        rt.state.palette_items().into_iter().map(|i| i.title).collect()
+    };
+    assert!(titles.contains(&"New task".to_string()), "the palette makes tasks too: {titles:?}");
+}
+
+/// The top bar names the workspace; its menu goes to the workspace's settings.
+#[test]
+fn the_top_bar_names_the_workspace_and_opens_its_settings() {
+    let mut rt = preview(scenes::chat);
+    assert_eq!(text_of(&rt, "sidebar-server").as_deref(), Some("This computer"));
+    press(&mut rt, "workspace-menu");
+    assert_on_screen(&rt, &["workspace", "workspace-settings"]);
+    press(&mut rt, "workspace-settings");
+    assert_eq!((rt.state.pane, rt.state.settings_tab), (Pane::Settings, crate::app::SettingsTab::Workspace));
+    assert!(!rt.state.workspace_menu);
+    press(&mut rt, "workspace-menu");
+    key(&mut rt, rune::Key::Escape, false);
+    assert!(!rt.state.workspace_menu, "Escape closes it");
+}
+
+/// Above the composer, a row for each agent at work or holding a task of the latest plan, with
+/// the step it's running; it folds to its header, and goes when nothing is under way.
+#[test]
+fn the_strip_above_the_composer_says_who_is_at_work() {
+    let mut rt = preview(scenes::at_work);
+    assert_on_screen(&rt, &["team-strip", "team-1", "team-2", "team-stop", "team-progress"]);
+    let doing = text_of(&rt, "team-doing-2").unwrap_or_default();
+    assert!(doing.contains("cargo test sign_in"), "Linus's running step: {doing:?}");
+    assert_eq!(text_of(&rt, "team-progress").as_deref(), Some("1/2 done"));
+    press(&mut rt, "team-toggle");
+    assert!(rt.find("team-2").is_none() && rt.find("team-strip").is_some(), "folded to its header");
+    press(&mut rt, "team-toggle");
+    assert_on_screen(&rt, &["team-2"]);
+    // The Agents list says what each is on, too.
+    press(&mut rt, "rail-agents");
+    assert_on_screen(&rt, &["roster-2"]);
+
+    assert!(preview(scenes::chat).find("team-strip").is_none(), "nothing under way, no strip");
+}
+
+/// A chat has one Stop, and says who's at work once: the strip's while it lists someone working,
+/// the message box's otherwise. An agent that asks is its card, not a row too. Stop all shows
+/// only where it would stop more than the chat's own.
+#[test]
+fn a_chat_says_who_is_at_work_once_and_has_one_stop() {
+    let rt = preview(scenes::at_work);
+    assert_on_screen(&rt, &["team-stop"]);
+    assert!(rt.find("stop").is_none(), "the message box doesn't repeat the strip's Stop");
+    assert!(rt.find("busy").is_none(), "nor the conversation the strip's rows");
+    assert!(rt.find("stop-all").is_none(), "nothing is at work outside this chat");
+
+    // Looking at another chat, Stop all is what reaches the one at work.
+    let mut rt = preview(scenes::at_work);
+    press(&mut rt, "agent-1");
+    assert_on_screen(&rt, &["stop-all"]);
+    assert!(rt.find("team-stop").is_none() && rt.find("stop").is_none(), "nobody works here");
+
+    // Ada asks: her card says so, the strip doesn't list her, and Stop is in the message box.
+    let rt = preview(scenes::permission);
+    assert_on_screen(&rt, &["permission-1", "stop"]);
+    assert!(rt.find("team-strip").is_none() && rt.find("team-1").is_none());
+    assert!(rt.find("stop-all").is_none());
 }

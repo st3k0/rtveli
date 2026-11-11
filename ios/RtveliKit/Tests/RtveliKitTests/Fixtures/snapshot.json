@@ -1,0 +1,346 @@
+{
+  "me": {
+    "id": 1,
+    "name": "Mirian",
+    "role": "owner"
+  },
+  "people": [
+    {
+      "id": 1,
+      "name": "Mirian",
+      "role": "owner"
+    },
+    {
+      "id": 2,
+      "name": "Nino",
+      "role": "member"
+    }
+  ],
+  "agents": [
+    {
+      "id": 1,
+      "name": "Ada",
+      "instructions": "You fix failing tests.\nKeep changes small.",
+      "provider": {
+        "kind": "claude_code",
+        "model": "claude-sonnet-4-5"
+      },
+      "folder": "/srv/rtveli/agents/Ada",
+      "isolated": false,
+      "role": "You fix failing tests.",
+      "runs_on": "Claude Code (claude-sonnet-4-5)",
+      "on_fallback": false,
+      "status": "Working",
+      "direct_channel": 2,
+      "face": {
+        "shape": "square",
+        "color": "green"
+      },
+      "branch": {
+        "name": "rtveli/ada",
+        "base": "main",
+        "changes": {
+          "files": 2,
+          "insertions": 12,
+          "deletions": 3
+        },
+        "needs_review": false
+      }
+    },
+    {
+      "id": 2,
+      "name": "Linus",
+      "instructions": "You review changes.",
+      "provider": {
+        "kind": "codex"
+      },
+      "folder": "/srv/rtveli/agents/Linus",
+      "look": {
+        "shape": "gem",
+        "color": "teal"
+      },
+      "isolated": false,
+      "role": "You review changes.",
+      "runs_on": "Codex",
+      "on_fallback": false,
+      "status": "Idle",
+      "direct_channel": 3,
+      "face": {
+        "shape": "gem",
+        "color": "teal"
+      },
+      "branch": null
+    },
+    {
+      "id": 3,
+      "name": "Grace",
+      "instructions": "You write the docs.",
+      "provider": {
+        "kind": "ollama",
+        "model": "llama3.2"
+      },
+      "folder": "/srv/rtveli/agents/Grace",
+      "isolated": false,
+      "role": "You write the docs.",
+      "runs_on": "Ollama (llama3.2)",
+      "on_fallback": false,
+      "status": "Stopped",
+      "direct_channel": 4,
+      "face": {
+        "shape": "flower",
+        "color": "brown"
+      },
+      "branch": null,
+      "held": "Grace reached today's budget."
+    }
+  ],
+  "channels": [
+    {
+      "id": 1,
+      "kind": "group",
+      "name": "launch",
+      "topic": "Ship v2",
+      "members": [
+        1,
+        2
+      ],
+      "lead": 1,
+      "sessions": [
+        {
+          "agent": 1,
+          "status": "Working",
+          "queued": 1,
+          "usage": {
+            "used": 41200,
+            "size": 200000
+          },
+          "streaming": false
+        },
+        {
+          "agent": 2,
+          "status": "Ready",
+          "queued": 0,
+          "usage": null,
+          "streaming": true
+        }
+      ],
+      "permissions": [
+        {
+          "agent": 1,
+          "request": {
+            "request_id": "req-7",
+            "title": "Run `cargo test`",
+            "options": [
+              {
+                "id": "allow",
+                "name": "Allow",
+                "kind": "allow_once"
+              },
+              {
+                "id": "always",
+                "name": "Always allow",
+                "kind": "allow_always"
+              },
+              {
+                "id": "reject",
+                "name": "Reject",
+                "kind": "reject_once"
+              }
+            ]
+          }
+        }
+      ],
+      "streaming": [
+        117
+      ],
+      "asking": true,
+      "preview": {
+        "author": {
+          "kind": "agent",
+          "id": 2,
+          "name": "Linus"
+        },
+        "text": "Reading the diff",
+        "at": 1762856220000
+      },
+      "unread": 2
+    },
+    {
+      "id": 2,
+      "kind": "direct",
+      "name": "Ada",
+      "topic": "",
+      "members": [
+        1
+      ],
+      "sessions": [
+        {
+          "agent": 1,
+          "status": "Idle",
+          "queued": 0,
+          "usage": null,
+          "streaming": false
+        }
+      ],
+      "permissions": [],
+      "streaming": [],
+      "asking": false,
+      "preview": null,
+      "unread": 0
+    },
+    {
+      "id": 3,
+      "kind": "direct",
+      "name": "Linus",
+      "topic": "",
+      "members": [
+        2
+      ],
+      "sessions": [
+        {
+          "agent": 2,
+          "status": "Idle",
+          "queued": 0,
+          "usage": null,
+          "streaming": false
+        }
+      ],
+      "permissions": [],
+      "streaming": [],
+      "asking": false,
+      "preview": null,
+      "unread": 0
+    },
+    {
+      "id": 4,
+      "kind": "direct",
+      "name": "Grace",
+      "topic": "",
+      "members": [
+        3
+      ],
+      "sessions": [
+        {
+          "agent": 3,
+          "status": "Stopped",
+          "queued": 0,
+          "usage": null,
+          "streaming": false
+        }
+      ],
+      "permissions": [],
+      "streaming": [],
+      "asking": false,
+      "preview": null,
+      "unread": 0
+    }
+  ],
+  "workflows": [
+    {
+      "id": 1,
+      "name": "Release",
+      "channel": 1,
+      "schedule": null,
+      "steps": [
+        {
+          "type": "ask",
+          "agent": 1,
+          "text": "Run the release checks."
+        },
+        {
+          "type": "approve",
+          "text": "Ship it?"
+        }
+      ],
+      "enabled": true,
+      "run": {
+        "id": 5,
+        "workflow": 1,
+        "trigger": "manual",
+        "status": "awaiting_approval",
+        "step": 1,
+        "started_at": 1762855740000,
+        "finished_at": null
+      },
+      "last_run": null,
+      "next_run_at": null,
+      "schedule_text": null,
+      "next_run_text": null
+    },
+    {
+      "id": 2,
+      "name": "Weekly report",
+      "channel": 1,
+      "schedule": {
+        "days": [
+          "monday"
+        ],
+        "hour": 9,
+        "minute": 0
+      },
+      "steps": [
+        {
+          "type": "ask",
+          "agent": 3,
+          "text": "Write the weekly report."
+        }
+      ],
+      "enabled": true,
+      "run": null,
+      "last_run": {
+        "id": 4,
+        "workflow": 2,
+        "trigger": "schedule",
+        "status": "done",
+        "step": 0,
+        "started_at": 1762851600000,
+        "finished_at": 1762851900000
+      },
+      "next_run_at": 1763460000000,
+      "schedule_text": "Mondays at 09:00",
+      "next_run_text": "Mon 17 Nov 09:00"
+    }
+  ],
+  "models": [
+    {
+      "kind": "codex",
+      "models": [
+        {
+          "id": "gpt-6-luna",
+          "name": "GPT-6-Luna"
+        }
+      ]
+    }
+  ],
+  "plan_usage": [
+    {
+      "kind": "claude_code",
+      "windows": [
+        {
+          "label": "5-hour",
+          "used_percent": 42.5,
+          "resets_at": 1762862400000
+        }
+      ]
+    }
+  ],
+  "loading_models": [
+    "gemini"
+  ],
+  "checks": [],
+  "checking": [],
+  "rules": [],
+  "memories": [],
+  "skills": [
+    {
+      "id": 1,
+      "name": "review",
+      "description": "Review a change.",
+      "text": "Read the change and say what's wrong."
+    }
+  ],
+  "tasks": [],
+  "hooks": [],
+  "agents_folder": "/srv/rtveli/agents",
+  "busy": true
+}

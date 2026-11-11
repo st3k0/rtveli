@@ -1,0 +1,186 @@
+import Foundation
+import Testing
+
+@testable import RtveliKit
+
+// The fixtures are written by the Rust side (`crates/rtveli-core/tests/wire.rs`): what a server
+// really sends and takes. These tests are what keeps the hand-written Swift types honest.
+
+func fixture(_ name: String) throws -> Data {
+    let url = try #require(Bundle.module.url(forResource: name, withExtension: "json", subdirectory: "Fixtures"))
+    return try Data(contentsOf: url)
+}
+
+func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
+    try JSONDecoder().decode(type, from: try fixture(name))
+}
+
+@Test func aSnapshotReadsAsTheServerWroteIt() throws {
+    let snapshot = try decode(Snapshot.self, "snapshot")
+    #expect(snapshot.me == Person(id: 1, name: "Mirian", role: .owner))
+    #expect(snapshot.isOwner)
+    #expect(snapshot.people.map(\.name) == ["Mirian", "Nino"])
+    #expect(snapshot.busy)
+
+    // Agents: their own fields sit beside the state's, and the status is capitalised.
+    #expect(snapshot.agents.map(\.name) == ["Ada", "Linus", "Grace"])
+    let ada = try #require(snapshot.agent(1))
+    #expect(ada.status == .working && ada.status.isBusy)
+    #expect(ada.role == "You fix failing tests.")
+    #expect(ada.runsOn == "Claude Code (claude-sonnet-4-5)")
+    #expect(ada.providerKind == "claude_code")
+    #expect(ada.directChannel == 2)
+    #expect(ada.face == Look(shape: "square", color: "green"))
+    #expect(ada.branch?.name == "rtveli/ada" && ada.branch?.changes.insertions == 12)
+    #expect(snapshot.agent(2)?.face == Look(shape: "gem", color: "teal"))
+    #expect(snapshot.agent(2)?.branch == nil)
+    #expect(snapshot.agent(3)?.status == .stopped)
+    #expect(snapshot.agent(3)?.held == "Grace reached today's budget.")
+
+    // Channels, flattened the same way.
+    #expect(snapshot.channels.map(\.name) == ["launch", "Ada", "Linus", "Grace"])
+    let launch = try #require(snapshot.channel(1))
+    #expect(launch.kind == .group && launch.topic == "Ship v2")
+    #expect(launch.members == [1, 2] && launch.lead == 1)
+    #expect(launch.streaming == [117] && launch.asking && launch.unread == 2)
+    #expect(launch.sessions.map(\.status) == [.working, .ready])
+    #expect(launch.sessions[0].queued == 1 && launch.sessions[1].streaming)
+    #expect(launch.busySessions.map(\.agent) == [1])
+    #expect(launch.preview?.author == .agent(id: 2, name: "Linus"))
+    let ask = try #require(launch.permissions.first)
+    #expect(ask.agent == 1 && ask.request.title == "Run `cargo test`")
+    #expect(ask.request.options.map(\.id) == ["allow", "always", "reject"])
+    #expect(ask.request.options.map(\.allows) == [true, true, false])
+    #expect(snapshot.channel(2)?.kind == .direct)
+
+    // Workflows and the run that waits.
+    #expect(snapshot.workflows.map(\.name) == ["Release", "Weekly report"])
+    #expect(snapshot.workflows[0].run?.awaitsApproval == true)
+    #expect(snapshot.workflows[1].run == nil)
+    #expect(snapshot.isWaiting(run: 5) && !snapshot.isWaiting(run: 4))
+    #expect(snapshot.skills.map(\.name) == ["review"])
+}
+
+@Test func everyKindOfEntryReads() throws {
+    let channel = try decode(ChannelMessages.self, "channel_complete")
+    #expect(channel.channel == 1 && channel.complete && channel.earlier && channel.rev == 40)
+    // A run of the server is a number over the whole 64 bits: more than a signed one holds.
+    #expect(channel.epoch == 17_293_822_569_102_704_642)
+    #expect(channel.messages.map(\.id) == Array(100...117))
+
+    // Nothing the server sends today is unknown to the app.
+    for message in channel.messages {
+        if case .unknown = message.body { Issue.record("message \(message.id) has a body the app doesn't know") }
+        if case .unknown = message.author { Issue.record("message \(message.id) has an author the app doesn't know") }
+    }
+    let kinds = Set(channel.messages.map(\.body.type))
+    #expect(
+        kinds == [
+            "user", "agent", "thought", "tool", "handoff", "checkpoint", "workflow_step", "approval", "question",
+            "notice", "error",
+        ])
+
+    let byID = Dictionary(uniqueKeysWithValues: channel.messages.map { ($0.id, $0) })
+    let first = try #require(byID[100])
+    #expect(first.author == .person(id: 2, name: "Nino"))
+    #expect(first.at == 1_762_855_200_000)
+    guard case .user(let text, let attachments, let reply, let edited) = first.body else {
+        Issue.record("100 is a person's message")
+        return
+    }
+    #expect(text == "Here's the failing log.")
+    #expect(attachments == [Attachment(id: 9, name: "sign-in.png", size: 245_760)])
+    #expect(attachments[0].isImage)
+    #expect(reply == Reply(message: 90, author: "Ada", text: "Which test fails?"))
+    #expect(edited == 1_762_855_260_000)
+    #expect(byID[101]?.author == .user)
+
+    let ran = try #require(byID[104]?.body.toolCall)
+    #expect(ran.title == "Run `cargo test sign_in`" && ran.kind == "execute" && ran.status == .completed)
+    #expect(ran.input == "cargo test sign_in" && ran.output == "test sign_in ... FAILED")
+    let edit = try #require(byID[105]?.body.toolCall)
+    #expect(edit.edits.count == 3)
+    #expect(edit.edits[0].oldText != nil && edit.edits[1].oldText == nil && edit.edits[2].diff != nil)
+    #expect(byID[106]?.body.toolCall?.status == .failed)
+
+    #expect(byID[107]?.spent?.tokens.total == 12_780 && byID[107]?.spent?.costMicros == 31_000)
+    #expect(byID[108]?.body == .handoff(to: AgentRef(id: 2, name: "Linus"), task: "Review the expiry fix.", branch: "rtveli/ada"))
+    #expect(byID[109]?.body == .checkpoint(commit: "3f9c2ab71d0e", files: 2, insertions: 12, deletions: 3))
+    #expect(byID[110]?.author == .system)
+    #expect(byID[111]?.body == .approval(workflow: "Release", run: 5, text: "Ship it?", approved: nil))
+    #expect(byID[112]?.body == .question(text: "Squash the commits?", options: ["Squash", "Keep them"], answer: nil))
+    #expect(byID[113]?.body == .approval(workflow: "Release", run: 4, text: "Ship last week's?", approved: true))
+    #expect(byID[114]?.body == .question(text: "Which branch?", options: [], answer: Answer(text: "main", by: "Mirian")))
+    #expect(byID[115]?.body == .notice(text: "Stopped."))
+    #expect(byID[116]?.body == .error(text: "Claude Code stopped (exit code 1)"))
+}
+
+@Test func changesAndEarlierPagesRead() throws {
+    let changes = try decode(ChannelMessages.self, "channel_changes")
+    #expect(!changes.complete && changes.rev == 42 && changes.messages.map(\.id) == [117, 118])
+    let page = try decode(EarlierMessages.self, "earlier")
+    #expect(page.more && page.messages.map(\.id) == [89, 90])
+}
+
+@Test func commandsAreWrittenAsTheCoreReadsThem() throws {
+    let ours: [Command] = [
+        .send(channel: 1, text: "@Ada deploy"),
+        .send(channel: 1, text: "Here it is.", attachments: [9, 10], replyTo: 107),
+        .editMessage(channel: 1, message: 102, text: "@Ada fix it"),
+        .markRead(channel: 1, message: 117),
+        .answerPermission(channel: 1, agent: 1, optionID: "allow"),
+        .answerPermission(channel: 1, agent: 1, optionID: nil),
+        .addPermissionRule(agent: 1, pattern: "Run `cargo test`", allow: true),
+        .answerApproval(run: 5, approve: true),
+        .answerQuestion(channel: 1, message: 112, answer: "Squash"),
+        .cancel(channel: 1),
+        .restartAgent(agent: 3, channel: 4),
+        .continueOnce(agent: 3),
+        .stopAll,
+    ]
+    let theirs = try #require(try JSONSerialization.jsonObject(with: fixture("commands")) as? [NSDictionary])
+    #expect(ours.count == theirs.count)
+    for (command, wanted) in zip(ours, theirs) {
+        let written = try JSONSerialization.jsonObject(with: JSONEncoder().encode(command)) as? NSDictionary
+        #expect(written == wanted, "\(command)")
+    }
+}
+
+@Test func outcomesReadAndUnknownOnesAreKept() throws {
+    let outcomes = try decode([Outcome].self, "outcomes")
+    #expect(
+        outcomes == [
+            .done, .other("AgentCreated"), .other("ChannelCreated"), .other("WorkflowCreated"), .other("RunStarted"),
+            .other("TaskCreated"), .other("HookCreated"), .other("Imported"), .sent(to: [1, 2]), .sent(to: []),
+        ])
+}
+
+@Test func aNewerServerDoesNotBlankAnOlderApp() throws {
+    let json = """
+        {"channel": 1, "epoch": 7, "rev": 1, "complete": true, "messages": [
+          {"id": 1, "channel": 1, "author": {"kind": "robot", "serial": 4}, "at": 5, "body": {"type": "poll", "text": "Lunch?"}},
+          {"id": 2, "channel": 1, "author": {"kind": "system"}, "at": 6, "body": {"type": "hologram"}},
+          {"id": "three"},
+          {"id": 4, "channel": 1, "author": {"kind": "agent", "id": 1, "name": "Ada"}, "at": 7,
+           "body": {"type": "tool", "call_id": "x", "title": "Fly", "kind": "soar", "status": "hovering"}, "extra": true}
+        ], "later": [1, 2]}
+        """
+    let channel = try JSONDecoder().decode(ChannelMessages.self, from: Data(json.utf8))
+    #expect(channel.messages.map(\.id) == [1, 2, 4], "one entry that can't be read doesn't lose the rest")
+    #expect(channel.messages[0].author == .unknown("robot"))
+    #expect(channel.messages[0].body == .unknown(type: "poll", text: "Lunch?"))
+    #expect(channel.messages[1].body == .unknown(type: "hologram", text: nil))
+    #expect(channel.messages[2].body.toolCall?.status == ToolStatus(rawValue: "hovering"))
+    #expect(!channel.earlier)
+
+    let state = """
+        {"me": {"id": 1, "name": "Mirian", "role": "auditor"}, "agents": [{"id": 9, "name": "Zed", "status": "Dreaming"}],
+         "channels": [{"id": 3, "kind": "thread", "name": "side"}], "agents_folder": "/x", "future": {}}
+        """
+    let snapshot = try JSONDecoder().decode(Snapshot.self, from: Data(state.utf8))
+    #expect(snapshot.me?.role == Role(rawValue: "auditor") && !snapshot.isOwner)
+    #expect(snapshot.agents[0].status == Status(rawValue: "Dreaming") && !snapshot.agents[0].status.isBusy)
+    #expect(snapshot.agents[0].face == Avatar.look(forID: 9))
+    #expect(snapshot.channels[0].kind == ChannelKind(rawValue: "thread"))
+    #expect(snapshot.workflows.isEmpty && snapshot.skills.isEmpty)
+}

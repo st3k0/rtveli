@@ -1,0 +1,122 @@
+import Foundation
+
+/// What the app asks the server to do: the core's own commands (`crates/rtveli-core/src/command.rs`),
+/// tagged by `command`. Only those a phone sends are here.
+public enum Command: Encodable, Equatable, Sendable {
+    /// Post a message. In a direct channel it goes to the agent; in a group channel to the
+    /// agents it mentions, or the lead.
+    case send(channel: ChannelID, text: String, attachments: [AttachmentID] = [], replyTo: MessageID? = nil)
+    case editMessage(channel: ChannelID, message: MessageID, text: String)
+    /// The one who asks has read the channel up to `message`.
+    case markRead(channel: ChannelID, message: MessageID)
+    /// Answer an agent's permission question: an option's id, or nil to dismiss it.
+    case answerPermission(channel: ChannelID, agent: AgentID, optionID: String?)
+    /// Answer questions titled like `pattern` without asking, from now on (owners).
+    case addPermissionRule(agent: AgentID?, pattern: String, allow: Bool)
+    case answerApproval(run: RunID, approve: Bool)
+    case answerQuestion(channel: ChannelID, message: MessageID, answer: String)
+    /// Stop every turn and workflow run in the channel.
+    case cancel(channel: ChannelID)
+    /// Start an agent that stopped again, with the work it kept.
+    case restartAgent(agent: AgentID, channel: ChannelID)
+    /// Let an agent held by a budget start one more turn (owners).
+    case continueOnce(agent: AgentID)
+    /// Stop everything, everywhere (owners).
+    case stopAll
+
+    enum CodingKeys: String, CodingKey {
+        case command, channel, text, attachments, message, agent, pattern, allow, run, approve, answer
+        case replyTo = "reply_to"
+        case optionID = "option_id"
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .send(let channel, let text, let attachments, let replyTo):
+            try c.encode("send", forKey: .command)
+            try c.encode(channel, forKey: .channel)
+            try c.encode(text, forKey: .text)
+            if !attachments.isEmpty { try c.encode(attachments, forKey: .attachments) }
+            try c.encodeIfPresent(replyTo, forKey: .replyTo)
+        case .editMessage(let channel, let message, let text):
+            try c.encode("edit_message", forKey: .command)
+            try c.encode(channel, forKey: .channel)
+            try c.encode(message, forKey: .message)
+            try c.encode(text, forKey: .text)
+        case .markRead(let channel, let message):
+            try c.encode("mark_read", forKey: .command)
+            try c.encode(channel, forKey: .channel)
+            try c.encode(message, forKey: .message)
+        case .answerPermission(let channel, let agent, let optionID):
+            try c.encode("answer_permission", forKey: .command)
+            try c.encode(channel, forKey: .channel)
+            try c.encode(agent, forKey: .agent)
+            // The core wants the field there, null to dismiss.
+            try c.encode(optionID, forKey: .optionID)
+        case .addPermissionRule(let agent, let pattern, let allow):
+            try c.encode("add_permission_rule", forKey: .command)
+            try c.encode(agent, forKey: .agent)
+            try c.encode(pattern, forKey: .pattern)
+            try c.encode(allow, forKey: .allow)
+        case .answerApproval(let run, let approve):
+            try c.encode("answer_approval", forKey: .command)
+            try c.encode(run, forKey: .run)
+            try c.encode(approve, forKey: .approve)
+        case .answerQuestion(let channel, let message, let answer):
+            try c.encode("answer_question", forKey: .command)
+            try c.encode(channel, forKey: .channel)
+            try c.encode(message, forKey: .message)
+            try c.encode(answer, forKey: .answer)
+        case .cancel(let channel):
+            try c.encode("cancel", forKey: .command)
+            try c.encode(channel, forKey: .channel)
+        case .restartAgent(let agent, let channel):
+            try c.encode("restart_agent", forKey: .command)
+            try c.encode(agent, forKey: .agent)
+            try c.encode(channel, forKey: .channel)
+        case .continueOnce(let agent):
+            try c.encode("continue_once", forKey: .command)
+            try c.encode(agent, forKey: .agent)
+        case .stopAll:
+            try c.encode("stop_all", forKey: .command)
+        }
+    }
+}
+
+/// What a command produced, beyond the state change: `"Done"`, or `{"Sent": {"to": […]}}`.
+public enum Outcome: Decodable, Equatable, Sendable {
+    case done
+    /// The message was posted and went to these agents (none: it only sits in the channel).
+    case sent(to: [AgentID])
+    /// One this app has no use for (or doesn't know yet), by its name.
+    case other(String)
+
+    private struct Name: CodingKey {
+        var stringValue: String
+        var intValue: Int? { nil }
+        init(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { nil }
+    }
+
+    private struct Sent: Decodable {
+        var to: [AgentID]
+    }
+
+    public init(from decoder: Decoder) throws {
+        if let name = try? decoder.singleValueContainer().decode(String.self) {
+            self = name == "Done" ? .done : .other(name)
+            return
+        }
+        let c = try decoder.container(keyedBy: Name.self)
+        guard let name = c.allKeys.first else {
+            self = .other("")
+            return
+        }
+        if name.stringValue == "Sent", let sent = try? c.decode(Sent.self, forKey: name) {
+            self = .sent(to: sent.to)
+        } else {
+            self = .other(name.stringValue)
+        }
+    }
+}

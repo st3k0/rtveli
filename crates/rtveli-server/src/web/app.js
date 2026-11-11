@@ -229,6 +229,8 @@ async function refresh() {
     if (!state.channel || !state.data.channels.some((c) => c.id === state.channel)) {
       state.channel = state.data.channels[0]?.id ?? null;
     }
+    // However the chat changed (a new agent's, one deleted), the message box follows it.
+    swapDraft(state.channel);
     const fresh = state.channel ? await fetchMessages(state.channel, state.view) : null;
     state.view = keepEarlier(fresh, state.view);
     // Back after losing the server: clear its banner (a command's error stays until the next command).
@@ -569,13 +571,16 @@ function previewLine(preview) {
 // How many news messages you haven't read, as a pill: "3", or "99+".
 const count = (n, cls = "count") => el("span", { class: cls }, n > 99 ? "99+" : String(n));
 
-function rowButton(current, onclick, face, name, tag, when, line, marker, unread = 0) {
+// A row of the list. A chat with something written but not sent says so in its preview's place.
+function rowButton(current, onclick, face, name, tag, when, line, marker, unread = 0, chat = null) {
+  const draft = chat == null ? null : drafts.get(chat);
+  const words = draft && [el("strong", {}, tr("Draft"), ":"), " ", draft.text.trim().replace(/\s+/g, " ") || draft.attaching.map((a) => a.name).join(", ")];
   return el("li", {}, el("button", { class: `row${unread ? " unread" : ""}`, onclick, "aria-current": String(current) },
     face,
     el("div", { class: "lines" },
       el("div", { class: "top" }, el("span", { class: "name" }, name), tag ? el("span", { class: "tag" }, tag) : null,
         when ? el("span", { class: "when" }, when) : null),
-      el("div", { class: "line" }, el("span", {}, line), marker ? el("span", { class: `dot ${marker}` }) : null,
+      el("div", { class: "line" }, el("span", {}, words || line), marker ? el("span", { class: `dot ${marker}` }) : null,
         unread ? count(unread) : null))));
 }
 
@@ -633,7 +638,7 @@ function channelRow(c) {
     : el("span", { class: "cluster" }, agentFace(members[0], 22), agentFace(members[1], 22));
   const marker = c.asking ? "warn" : busyIn(c).length ? "info" : null;
   return rowButton(!state.page && state.channel === c.id, () => openChannel(c.id), face, `# ${c.name}`, null,
-    c.preview ? short(c.preview.at) : null, previewLine(c.preview) || c.topic || "", marker, c.unread);
+    c.preview ? short(c.preview.at) : null, previewLine(c.preview) || c.topic || "", marker, c.unread, c.id);
 }
 
 const providerTag = (kind) => (kind ? [logo(kind, 11), providerLabel(kind)] : null);
@@ -642,7 +647,7 @@ function agentRow(a) {
   const direct = channelOf(a.direct_channel);
   return rowButton(!state.page && state.channel === a.direct_channel, () => openChannel(a.direct_channel), agentFace(a.id, 32, a.status), a.name, providerTag(a.provider?.kind),
     direct?.preview ? short(direct.preview.at) : null, previewLine(direct?.preview) || a.role || tr("No messages yet"), busy(a.status) ? "info" : null,
-    direct?.unread);
+    direct?.unread, a.direct_channel);
 }
 
 // An isolated agent's branch and what it changed: "rtveli/ada  +12 −3".
@@ -1123,7 +1128,7 @@ function usageParts() {
       : trf("{provider} · no price", { provider: (PROVIDER_IDS[m.provider] && tr(PROVIDER_IDS[m.provider])) || m.provider || tr("No provider") }))),
     m.spend ? el("span", { class: "note" }, spendLabel(m.spend)) : null,
     isOwner() ? el("button", { class: "ghost", id: `usage-price-${m.model.replace(/\//g, "-")}`, onclick: () => priceDialog(m.model, m.price) }, m.price ? tr("Change") : tr("Price…")) : null,
-    isOwner() && m.price ? el("button", { class: "ghost", onclick: async () => { if (await run({ command: "remove_price", model: m.model })) loadUsage(); } }, tr("Remove")) : null));
+    isOwner() && m.price ? removeButton(`price-${m.model}`, tr("Remove"), tr("Sure? Press again"), async () => { if (await run({ command: "remove_price", model: m.model })) loadUsage(); }) : null));
   return [
     section(mark("Last 30 days"), card(
       el("div", { class: "settings-row" }, el("strong", { id: "usage-total" }, empty ? tr("Nothing spent in the last 30 days.") : spendLabel(report.total))),
@@ -1156,7 +1161,7 @@ function budgetsCard(budgets) {
         el("span", { class: reached ? "note budget-reached" : "note" }, b.agent == null ? trf("{used} of {limit} this month", vars) : trf("{used} of {limit} today", vars)),
         el("div", { class: "budget-meter" }, el("div", { class: reached ? "reached" : "", style: `width:${Math.min(100, (used / Math.max(1, b.limit.amount)) * 100)}%` }))),
       isOwner() ? el("button", { class: "ghost", onclick: () => budgetDialog(b) }, tr("Change")) : null,
-      isOwner() ? el("button", { class: "ghost", id: `budget-remove-${key}`, onclick: async () => { if (await run({ command: "remove_budget", agent: b.agent ?? null })) loadUsage(); } }, tr("Remove")) : null);
+      isOwner() ? removeButton(`budget-${key}`, tr("Remove"), tr("Sure? Press again"), async () => { if (await run({ command: "remove_budget", agent: b.agent ?? null })) loadUsage(); }, { id: `budget-remove-${key}` }) : null);
   }));
 }
 
@@ -1216,7 +1221,7 @@ function hooks(data) {
   for (const h of data.hooks || []) {
     const who = h.assignee == null ? tr("Nobody yet") : agentName(h.assignee);
     out.push(el("div", { class: "settings-row" }, el("strong", {}, h.name), el("span", { class: "grow note" }, h.start ? trf("For {name}, started at once", { name: who }) : trf("For {name}", { name: who })),
-      el("button", { class: "ghost", onclick: () => run({ command: "delete_hook", hook: h.id }) }, tr("Delete"))));
+      removeButton(`hook-${h.id}`, tr("Delete"), tr("Sure? Press again"), () => run({ command: "delete_hook", hook: h.id }))));
   }
   out.push(el("div", { class: "settings-row" }, el("button", { onclick: hookDialog }, tr("New webhook"))));
   return out;
@@ -1237,7 +1242,7 @@ function hookDialog() {
     dialog(tr("Your webhook's address"), [
       el("p", {}, tr("Keep it secret: anyone with it can put tasks on the board. It isn't shown again.")),
       el("input", { readonly: true, value: address, onclick: (e) => e.target.select() }),
-      el("div", { class: "actions" }, el("button", { type: "button", onclick: () => navigator.clipboard?.writeText(address) }, tr("Copy"))),
+      el("div", { class: "actions" }, el("button", { type: "button", onclick: (event) => copyText(address, event.currentTarget) }, tr("Copy"))),
     ], tr("OK"), null);
     return false;
   });
@@ -1254,10 +1259,11 @@ function taskDialog(task) {
   const body = [
     ...field(tr("Title"), title), ...field(tr("Notes"), notes), ...field(tr("Who does it"), who), ...field(tr("Where it's worked on"), where),
   ];
-  if (task && isOwner()) body.push(el("div", { class: "actions" }, el("button", { class: "ghost", type: "button", onclick: async () => {
-    await run({ command: "delete_task", task: task.id });
-    $("dialog").close();
-  } }, tr("Delete task"))));
+  // A refusal shows in the form, which then stays open.
+  if (task && isOwner()) body.push(deleteButton("task-delete", tr("Delete task"), tr("Sure? Press again"), async () => {
+    await api("/api/command", { method: "POST", body: JSON.stringify({ command: "delete_task", task: task.id }) });
+    refresh();
+  }));
   dialog(task ? tr("Edit task") : tr("New task"), body, task ? tr("Save") : tr("Put it on the board"), async () => {
     const spec = { title: title.value, notes: notes.value, assignee: who.value ? Number(who.value) : null, channel: where.value ? Number(where.value) : null, source: task?.source || null };
     const command = task ? { command: "update_task", task: task.id, spec } : { command: "create_task", spec };
@@ -1316,7 +1322,9 @@ function renderSettings(data) {
       section(mark("Workspace"), card(el("div", { class: "settings-row" }, el("span", { class: "logo" }, "R"),
         el("div", { class: "grow" }, el("strong", {}, location.host), el("div", { class: "note" }, data.me.role === "owner"
           ? trf("You're {name}, an owner. Agents run on this server's plans.", { name: data.me.name })
-          : trf("You're {name}, a member. Agents run on this server's plans.", { name: data.me.name })))))),
+          : trf("You're {name}, a member. Agents run on this server's plans.", { name: data.me.name })))),
+        el("div", { class: "settings-row" }, el("div", { class: "grow note" }, tr("This browser forgets your invite link. Keep the link: you need it to sign in again.")),
+          removeButton("sign-out", tr("Sign out"), tr("Sure? Press again"), () => { localStorage.removeItem(TOKEN_KEY); location.reload(); }, { id: "sign-out" })))),
       section(mark("People"), card(...people, isOwner() ? el("div", { class: "settings-row" }, el("button", { onclick: invite }, tr("Invite a teammate"))) : null)),
     ],
     providers: () => [section(mark("Providers"), card(...providers))],
@@ -1447,7 +1455,7 @@ function skills(data) {
   for (const s of data.skills || []) {
     out.push(el("div", { class: "settings-row" }, el("code", {}, `/${s.name}`), el("span", { class: "grow note" }, s.description),
       isOwner() ? el("button", { class: "ghost", onclick: () => skillDialog(s) }, tr("Edit")) : null,
-      isOwner() ? el("button", { class: "ghost", onclick: () => run({ command: "delete_skill", skill: s.id }) }, tr("Delete")) : null));
+      isOwner() ? removeButton(`skill-${s.id}`, tr("Delete"), tr("Sure? Press again"), () => run({ command: "delete_skill", skill: s.id })) : null));
   }
   if (isOwner()) out.push(el("div", { class: "settings-row" }, el("button", { onclick: () => skillDialog(null) }, tr("New skill"))));
   return out;
@@ -1480,7 +1488,7 @@ function memories(data, only) {
     return el("div", { class: "settings-row" },
       agent ? agentFace(agent.id, 22) : el("span", { class: "tile everyone" }),
       el("div", { class: "grow" }, el("strong", {}, agent ? agent.name : tr("Team")), el("div", {}, m.text)),
-      isOwner() ? el("button", { class: "ghost", onclick: () => run({ command: "forget", memory: m.id }) }, tr("Forget")) : null);
+      isOwner() ? removeButton(`memory-${m.id}`, tr("Forget"), tr("Sure? Press again"), () => run({ command: "forget", memory: m.id })) : null);
   });
   const out = only === undefined ? [el("div", { class: "settings-row note" }, tr("Each session starts with what the agent and the team remember. Agents keep facts here with their remember tool."))] : [];
   out.push(...(rows.length ? rows : [el("div", { class: "settings-row note" }, tr("Nothing yet."))]));
@@ -1506,7 +1514,7 @@ function rules(data, only) {
       el("strong", {}, agent ? agent.name : tr("Every agent")),
       el("span", { class: r.allow ? "verdict yes" : "verdict no" }, r.allow ? tr("Allow") : tr("Refuse")),
       el("code", { class: "grow pattern" }, r.pattern),
-      isOwner() ? el("button", { class: "ghost", onclick: () => run({ command: "remove_permission_rule", rule: r.id }) }, tr("Remove")) : null);
+      isOwner() ? removeButton(`rule-${r.id}`, tr("Remove"), tr("Sure? Press again"), () => run({ command: "remove_permission_rule", rule: r.id })) : null);
   });
   const out = only === undefined ? [el("div", { class: "settings-row note" }, tr("Rtveli answers questions these match without asking. A * matches anything: Run `cargo test*."))] : [];
   out.push(...(rows.length ? rows : [el("div", { class: "settings-row note" }, tr("No rules yet. Press “Always allow” when an agent asks, or add one here."))]));
@@ -1642,14 +1650,9 @@ const tokens = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : `${(n / 1e3).toFi
 
 function openChannel(id) {
   if (!id) return;
-  if (id !== state.channel) {
-    state.highlight = null;
-    state.attaching = [];
-    drawAttaching();
-    state.replying = null;
-    drawReplying();
-  }
+  if (id !== state.channel) state.highlight = null;
   state.channel = id;
+  swapDraft(id);
   state.page = null;
   $("hint").hidden = true;
   refresh();
@@ -1828,11 +1831,24 @@ function messageActions(said) {
   return out;
 }
 
+// Copies, and says so on the button for a moment. A page not served over https (or from this
+// computer) has no clipboard: that, or the browser refusing, is said in the open form or the banner.
 async function copyText(text, button) {
   try {
     await navigator.clipboard.writeText(text);
-    if (button) { button.replaceChildren(icon("check", 15)); setTimeout(() => button.replaceChildren(icon("copy", 15)), 1500); }
-  } catch { showError(tr("The browser didn't allow copying.")); }
+  } catch {
+    const message = tr("The browser didn't allow copying.");
+    if ($("dialog").open) $("dialog-error").textContent = message; else showError(message);
+    return;
+  }
+  if (!button || button.dataset.copied) return;
+  const was = [...button.childNodes];
+  button.dataset.copied = "yes";
+  // A button that is only an icon stays one; one with words says "Copied" too.
+  const check = icon("check", 15);
+  if (!button.classList.contains("icon")) check.style.verticalAlign = "-2px";
+  button.replaceChildren(check, ...(button.classList.contains("icon") ? [] : [" ", tr("Copied")]));
+  setTimeout(() => { button.replaceChildren(...was); delete button.dataset.copied; }, 1500);
 }
 function putInComposer(text) {
   $("text").value = text;
@@ -1924,7 +1940,14 @@ function closeMessageMenu() {
   messageMenu = null;
 }
 document.addEventListener("click", (event) => { if (messageMenu && !messageMenu.contains(event.target)) closeMessageMenu(); });
-document.addEventListener("keydown", (event) => { if (event.key === "Escape") closeMessageMenu(); });
+// Escape lets go of what's open or asking, wherever the focus is: a message's menu, the palette,
+// a Remove button waiting for its second press.
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape") return;
+  closeMessageMenu();
+  if (palette.open) closePalette();
+  if (state.confirmRemove != null) confirmRemove(null);
+});
 
 function block(b, channel) {
   switch (b.type) {
@@ -2244,6 +2267,33 @@ function inline(text) {
   return parts;
 }
 
+// Drafts: what's being written stays with its chat. While another chat is open its words, what
+// they answer and the files on them wait here (in memory: a reload forgets them); `composing`
+// is the chat the message box holds now.
+const drafts = new Map();
+let composing = null;
+function swapDraft(to) {
+  if (to === composing) return;
+  // The first chat to open takes the box as it is: someone may have typed while the page loaded.
+  const adopt = composing == null && !drafts.has(to);
+  if (composing != null) {
+    const draft = { text: $("text").value, replying: state.replying?.channel === composing ? state.replying : null, attaching: state.attaching };
+    if ((draft.text.trim() || draft.replying || draft.attaching.length) && channelOf(composing)) drafts.set(composing, draft);
+    else drafts.delete(composing);
+  }
+  composing = to;
+  if (adopt) return;
+  const draft = drafts.get(to) || { text: "", replying: null, attaching: [] };
+  drafts.delete(to);
+  $("text").value = draft.text;
+  state.replying = draft.replying;
+  state.attaching = draft.attaching;
+  resize();
+  drawAttaching();
+  drawReplying();
+  $("suggestions").hidden = true;
+}
+
 // Composer: the message clears at once; if the server refuses it, it comes back.
 
 $("composer").addEventListener("submit", async (event) => {
@@ -2261,9 +2311,17 @@ $("composer").addEventListener("submit", async (event) => {
   stopReplying();
   const outcome = await run({ command: "send", channel, text, attachments: attached.map((a) => a.id), reply_to: replying?.message ?? null });
   if (!outcome) {
-    if (replying && !state.replying && state.channel === channel) { state.replying = replying; drawReplying(); }
-    if (!$("text").value.trim() && state.channel === channel) { $("text").value = text; resize(); }
-    if (!state.attaching.length && state.channel === channel) { state.attaching = attached; drawAttaching(); }
+    if (composing !== channel) {
+      // They've gone to another chat since: it waits in the one it was for, as its draft.
+      if (!drafts.has(channel) && channelOf(channel)) {
+        drafts.set(channel, { text, replying, attaching: attached });
+        renderSidebar(state.data);
+      }
+      return;
+    }
+    if (replying && !state.replying) { state.replying = replying; drawReplying(); }
+    if (!$("text").value.trim()) { $("text").value = text; resize(); }
+    if (!state.attaching.length) { state.attaching = attached; drawAttaching(); }
     return;
   }
   const group = channelOf(channel)?.kind === "group";
@@ -2275,6 +2333,8 @@ $("composer").addEventListener("submit", async (event) => {
 // Attachments: chosen with the paper clip, dropped on the chat or pasted; uploaded at once and
 // sent with the message. Pictures show as pictures; other files download when pressed.
 async function attachFiles(list) {
+  // The chat they're for: an upload that ends after another chat opened goes on this one's draft.
+  const channel = composing;
   for (const file of list) {
     try {
       const response = await fetch(`/api/attachments?name=${encodeURIComponent(file.name || "pasted.png")}`, {
@@ -2282,7 +2342,13 @@ async function attachFiles(list) {
       });
       const body = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
-      state.attaching.push(body);
+      if (composing === channel) state.attaching.push(body);
+      else if (channelOf(channel)) {
+        const draft = drafts.get(channel) || { text: "", replying: null, attaching: [] };
+        draft.attaching.push(body);
+        drafts.set(channel, draft);
+        renderSidebar(state.data);
+      }
       showError(null);
     } catch (e) {
       showError(e.message);
@@ -2502,10 +2568,12 @@ const typing = (target) => target instanceof HTMLElement && (target.isContentEdi
 
 document.addEventListener("keydown", (event) => {
   const command = event.metaKey || event.ctrlKey;
-  if ((command && event.key === "/") || (event.key === "?" && !command && !typing(event.target) && !$("dialog").open)) {
+  // Neither the sheet nor the palette takes an open form's place: that would lose what's in it.
+  const free = !$("dialog").open;
+  if (free && ((command && event.key === "/") || (event.key === "?" && !command && !typing(event.target)))) {
     event.preventDefault();
     shortcutsDialog();
-  } else if (command && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "k" && state.data) {
+  } else if (free && command && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "k" && state.data) {
     event.preventDefault();
     togglePalette();
   } else if (command && event.shiftKey && event.code === "KeyB") {
@@ -2677,13 +2745,17 @@ $("stop-all").addEventListener("click", () => run({ command: "stop_all" }));
 // Dialogs (owner): invite, new agent, new channel
 
 function dialog(title, body, okLabel, onOk) {
+  disarmClose();
   $("dialog-title").textContent = title;
   $("dialog-body").replaceChildren(...body.filter(Boolean));
   $("dialog-error").textContent = "";
   $("dialog-ok").textContent = okLabel;
   $("dialog-ok").hidden = !onOk;
+  // Return in a one-line field presses this, shown or not: with nothing to save, it closes.
   $("dialog-ok").onclick = async (event) => {
     event.preventDefault();
+    if (!onOk) return $("dialog").close();
+    disarmClose();
     try {
       if (await onOk()) $("dialog").close();
     } catch (e) {
@@ -2691,33 +2763,76 @@ function dialog(title, body, okLabel, onOk) {
     }
   };
   $("dialog").showModal();
+  // A form remembers what it opened with, to ask before closing loses what was changed.
+  closing.was = onOk ? formValues() : null;
 }
+
+// Closing a changed form (Close, Escape) takes two goes: the first warns, the second discards.
+// Closing after a save or a delete doesn't ask.
+const closing = { was: null, armed: false };
+const formValues = () => [...$("dialog-body").querySelectorAll("input, textarea, select, [aria-pressed]")]
+  .map((f) => (f.type === "checkbox" ? String(f.checked) : f.hasAttribute("aria-pressed") ? f.getAttribute("aria-pressed") : f.value)).join("\u0000");
+function mayClose() {
+  if (closing.was == null || closing.armed || formValues() === closing.was) return true;
+  closing.armed = true;
+  $("dialog-close").className = "danger";
+  $("dialog-close").textContent = tr("Discard");
+  $("dialog-error").textContent = tr("You have unsaved changes. Do that again to discard them.");
+  return false;
+}
+function disarmClose() {
+  if (!closing.armed) return;
+  closing.armed = false;
+  $("dialog-close").className = "";
+  $("dialog-close").textContent = tr("Close");
+  $("dialog-error").textContent = "";
+}
+$("dialog").addEventListener("cancel", (event) => { if (!mayClose()) event.preventDefault(); });
+$("dialog-close").addEventListener("click", () => { if (mayClose()) $("dialog").close(); });
+$("dialog-body").addEventListener("input", disarmClose);
+$("dialog").addEventListener("close", disarmClose);
 
 const field = (label, input, help) => [el("label", { for: input.id }, label), input, help ? el("p", { class: "help" }, help) : null];
 
-// Removing someone takes two presses; their link stops working.
-function removePersonButton(person) {
-  const asking = state.confirmRemove === person.id;
+// Removing takes two presses: the first asks (for five seconds, or until Escape), the second
+// does it. One button asks at a time; which one is in state.confirmRemove, so it's still asking
+// after the page draws again.
+let confirmTimer = null;
+function removeButton(key, label, asking, act, props = {}) {
+  const armed = state.confirmRemove === key;
   return el("button", {
-    id: `person-remove-${person.id}`,
-    class: asking ? "danger" : "ghost",
-    title: tr("Their link stops working."),
+    ...props, type: "button", class: armed ? "danger" : "ghost", "data-remove": key, "data-label": label, "data-asking": asking,
     onclick: async () => {
-      if (!asking) {
-        state.confirmRemove = person.id;
-        render();
-        return;
-      }
-      state.confirmRemove = null;
-      try {
-        await api(`/api/people/${person.id}`, { method: "DELETE" });
-        showError(null);
-      } catch (e) {
-        showError(e.message);
-      }
-      refresh();
+      if (state.confirmRemove !== key) return confirmRemove(key);
+      confirmRemove(null);
+      await act();
     },
-  }, asking ? tr("Remove them?") : tr("Remove"));
+  }, armed ? asking : label);
+}
+// Which button asks now (or none), shown on the buttons in place: drawing the page again would
+// take the focus, and what's typed beside them.
+function confirmRemove(key) {
+  clearTimeout(confirmTimer);
+  state.confirmRemove = key;
+  if (key != null) confirmTimer = setTimeout(() => confirmRemove(null), 5000);
+  for (const button of document.querySelectorAll("button[data-remove]")) {
+    const armed = button.dataset.remove === key;
+    button.className = armed ? "danger" : "ghost";
+    button.textContent = armed ? button.dataset.asking : button.dataset.label;
+  }
+}
+
+// Removing someone: their link stops working.
+function removePersonButton(person) {
+  return removeButton(`person-${person.id}`, tr("Remove"), tr("Remove them?"), async () => {
+    try {
+      await api(`/api/people/${person.id}`, { method: "DELETE" });
+      showError(null);
+    } catch (e) {
+      showError(e.message);
+    }
+    refresh();
+  }, { id: `person-remove-${person.id}`, title: tr("Their link stops working.") });
 }
 
 function invite() {
@@ -2728,7 +2843,7 @@ function invite() {
     dialog(trf("{name}'s link", { name: answer.person.name }), [
       el("p", {}, tr("Send it privately. It's shown only now, and it works until you remove them.")),
       el("div", { class: "link" }, link),
-      el("div", { class: "actions" }, el("button", { type: "button", onclick: () => navigator.clipboard?.writeText(link) }, tr("Copy"))),
+      el("div", { class: "actions" }, el("button", { type: "button", onclick: (event) => copyText(link, event.currentTarget) }, tr("Copy"))),
     ], tr("OK"), null);
     refresh();
     return false;
