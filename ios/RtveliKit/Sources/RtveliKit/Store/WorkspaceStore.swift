@@ -83,6 +83,8 @@ public final class WorkspaceStore {
     public private(set) var uploading = 0
     /// The files that can be mentioned in each chat, once asked for.
     public private(set) var files: [ChannelID: [String]] = [:]
+    /// What was spent lately, once asked for (`loadUsage`).
+    public private(set) var usage: UsageReport?
     public private(set) var languages: [Language] = [.english]
     /// The language in use. Views that read it are drawn again when it changes.
     public private(set) var languageID = "en"
@@ -202,6 +204,7 @@ public final class WorkspaceStore {
         views = [:]
         drafts = [:]
         files = [:]
+        usage = nil
         marked = [:]
         pictures = [:]
         offline = false
@@ -418,6 +421,19 @@ public final class WorkspaceStore {
             session == self.session
         {
             files[channel] = list
+        }
+    }
+
+    /// What was spent over the last thirty days: fetched each time it's about to be shown. A
+    /// failure keeps what was shown before and says why.
+    public func loadUsage() async {
+        guard let api else { return }
+        let session = session
+        let result = await attempt { () async throws(APIError) in try await api.usage() }
+        guard session == self.session else { return }
+        switch result {
+        case .success(let report): usage = report
+        case .failure(let error): fail(error)
         }
     }
 

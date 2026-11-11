@@ -110,11 +110,8 @@ input, textarea, select {
 .stack .avatar { box-shadow: 0 0 0 2px var(--bg); }
 .stack .avatar + .avatar { margin-left: -7px; }
 .stack .more { color: var(--muted); font-size: 12px; margin-left: 6px; }
-.logo {
-  width: 24px; height: 24px; border-radius: 7px; flex: none; display: flex; align-items: center; justify-content: center;
-  color: #fff; font-weight: 700; font-size: 13px; background: linear-gradient(135deg, oklch(60% 0.16 320), oklch(50% 0.17 290));
-}
-.logo.big { width: 48px; height: 48px; border-radius: 14px; font-size: 26px; }
+.logo { width: 28px; height: 28px; flex: none; display: block; }
+.logo.big { width: 64px; height: 64px; }
 
 .signin { max-width: 440px; margin: 15vh auto; padding: 0 16px; }
 .signin form { display: flex; gap: 8px; }

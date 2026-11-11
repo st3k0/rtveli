@@ -58,7 +58,49 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
     #expect(snapshot.workflows[0].run?.awaitsApproval == true)
     #expect(snapshot.workflows[1].run == nil)
     #expect(snapshot.isWaiting(run: 5) && !snapshot.isWaiting(run: 4))
+    #expect(snapshot.workflows[0].enabled && snapshot.workflows[0].scheduleText == nil)
+    #expect(snapshot.workflows[1].scheduleText == "Mondays at 09:00")
+    #expect(snapshot.workflows[1].nextRunText == "Mon 17 Nov 09:00")
+    #expect(snapshot.workflows[1].lastRun?.status == "done")
     #expect(snapshot.skills.map(\.name) == ["review"])
+
+    // How much of each provider's plan is used.
+    #expect(snapshot.planUsage == [
+        ProviderUsage(kind: "claude_code", windows: [UsageWindow(label: "5-hour", usedPercent: 42.5, resetsAt: 1_762_862_400_000)])
+    ])
+}
+
+@Test func theUsageReportReads() throws {
+    let usage = try decode(UsageReport.self, "usage")
+    #expect(usage.days.map(\.day) == ["Nov 10", "Nov 11"])
+    #expect(usage.total.tokens.total == 1_302_000 && usage.total.costMicros == 2_170_000)
+    #expect(usage.agents.map(\.name) == ["Ada", "Margaret"])
+    #expect(usage.agents[1].id == nil && usage.agents[1].spend.costMicros == nil, "a deleted agent, on a model with no price")
+    #expect(usage.channels.map(\.name) == ["launch"])
+    #expect(usage.budgets.map(\.limit) == [Limit(kind: "dollars", amount: 20_000_000), Limit(kind: "tokens", amount: 500_000)])
+    #expect(usage.budgets[0].agent == nil && usage.budgets[1].agent == 3 && usage.budgets[1].name == "Grace")
+}
+
+@Test func aNewerServersPlanAndBudgetsStillRead() throws {
+    let json = """
+        {"me": null, "agents": [], "channels": [], "plan_usage": [
+          {"kind": "warp", "windows": [{"label": "Daily", "used_percent": 12, "extra": 1}]},
+          {"kind": 7}
+        ], "workflows": [{"id": 1, "name": "Tidy", "channel": 2}]}
+        """
+    let snapshot = try JSONDecoder().decode(Snapshot.self, from: Data(json.utf8))
+    #expect(snapshot.planUsage == [ProviderUsage(kind: "warp", windows: [UsageWindow(label: "Daily", usedPercent: 12)])])
+    #expect(snapshot.workflows.first?.enabled == true, "an older server doesn't say whether a workflow is on")
+
+    let report = """
+        {"total": {"tokens": {"input": 1, "output": 2}}, "budgets": [
+          {"agent": null, "limit": {"kind": "minutes", "amount": 90}, "spent": {"tokens": {"input": 0, "output": 0}}},
+          {"agent": null, "limit": "none"}
+        ]}
+        """
+    let usage = try JSONDecoder().decode(UsageReport.self, from: Data(report.utf8))
+    #expect(usage.budgets.map(\.limit) == [Limit(kind: "minutes", amount: 90)], "a kind of limit this app doesn't know is kept")
+    #expect(usage.days.isEmpty && usage.total.tokens.total == 3)
 }
 
 @Test func everyKindOfEntryReads() throws {
@@ -137,6 +179,7 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
         .restartAgent(agent: 3, channel: 4),
         .continueOnce(agent: 3),
         .stopAll,
+        .runWorkflow(workflow: 2),
     ]
     let theirs = try #require(try JSONSerialization.jsonObject(with: fixture("commands")) as? [NSDictionary])
     #expect(ours.count == theirs.count)

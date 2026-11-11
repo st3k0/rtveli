@@ -33,6 +33,9 @@ public struct Snapshot: Decodable, Equatable, Sendable {
     public var channels: [ChannelState]
     public var workflows: [WorkflowState]
     public var skills: [Skill]
+    /// How much of each provider's plan is used, as its sessions last said. Empty until an agent
+    /// on that provider has run: the server doesn't keep it.
+    public var planUsage: [ProviderUsage]
     /// Whether anything runs or waits anywhere.
     public var busy: Bool
     /// Whether this is someone's own computer, sharing its workspace from the desktop app: what
@@ -41,6 +44,7 @@ public struct Snapshot: Decodable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case me, people, agents, channels, workflows, skills, busy, desktop
+        case planUsage = "plan_usage"
     }
 
     public init(from decoder: Decoder) throws {
@@ -51,13 +55,15 @@ public struct Snapshot: Decodable, Equatable, Sendable {
         channels = try c.decode(Lossy<ChannelState>.self, forKey: .channels).items
         workflows = try c.decodeIfPresent(Lossy<WorkflowState>.self, forKey: .workflows)?.items ?? []
         skills = try c.decodeIfPresent(Lossy<Skill>.self, forKey: .skills)?.items ?? []
+        planUsage = try c.decodeIfPresent(Lossy<ProviderUsage>.self, forKey: .planUsage)?.items ?? []
         busy = try c.decodeIfPresent(Bool.self, forKey: .busy) ?? false
         desktop = try c.decodeIfPresent(Bool.self, forKey: .desktop) ?? false
     }
 
     init(
         me: Person?, people: [Person] = [], agents: [AgentState] = [], channels: [ChannelState] = [],
-        workflows: [WorkflowState] = [], skills: [Skill] = [], busy: Bool = false, desktop: Bool = false
+        workflows: [WorkflowState] = [], skills: [Skill] = [], planUsage: [ProviderUsage] = [], busy: Bool = false,
+        desktop: Bool = false
     ) {
         self.me = me
         self.people = people
@@ -65,6 +71,7 @@ public struct Snapshot: Decodable, Equatable, Sendable {
         self.channels = channels
         self.workflows = workflows
         self.skills = skills
+        self.planUsage = planUsage
         self.busy = busy
         self.desktop = desktop
     }
@@ -320,8 +327,49 @@ public struct WorkflowState: Decodable, Hashable, Sendable, Identifiable {
     public var id: WorkflowID
     public var name: String
     public var channel: ChannelID
+    /// Whether its schedule starts it. An older server doesn't say: taken as on.
+    public var enabled: Bool
     /// The run under way or waiting for approval.
     public var run: Run?
+    /// The run before, once it ended.
+    public var lastRun: Run?
+    /// "Every Monday at 09:00"; nil for a workflow started only by hand.
+    public var scheduleText: String?
+    /// The next run in the server's time zone: "Mon 9 Nov 09:00".
+    public var nextRunText: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, channel, enabled, run
+        case lastRun = "last_run"
+        case scheduleText = "schedule_text"
+        case nextRunText = "next_run_text"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(WorkflowID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        channel = try c.decode(ChannelID.self, forKey: .channel)
+        enabled = (try? c.decodeIfPresent(Bool.self, forKey: .enabled)) ?? true
+        run = try c.decodeIfPresent(Run.self, forKey: .run)
+        lastRun = try? c.decodeIfPresent(Run.self, forKey: .lastRun)
+        scheduleText = try? c.decodeIfPresent(String.self, forKey: .scheduleText)
+        nextRunText = try? c.decodeIfPresent(String.self, forKey: .nextRunText)
+    }
+
+    init(
+        id: WorkflowID, name: String, channel: ChannelID, enabled: Bool = true, run: Run? = nil, lastRun: Run? = nil,
+        scheduleText: String? = nil, nextRunText: String? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.channel = channel
+        self.enabled = enabled
+        self.run = run
+        self.lastRun = lastRun
+        self.scheduleText = scheduleText
+        self.nextRunText = nextRunText
+    }
 }
 
 public struct Run: Decodable, Hashable, Sendable {
@@ -330,6 +378,42 @@ public struct Run: Decodable, Hashable, Sendable {
     public var status: String
 
     public var awaitsApproval: Bool { status == "awaiting_approval" }
+}
+
+/// How much of a provider's plan is used: one window each for the five hours and the week, as
+/// the provider counts them.
+public struct ProviderUsage: Decodable, Hashable, Sendable, Identifiable {
+    /// The provider's id: "claude_code", "codex". A string, so one this app doesn't know still shows.
+    public var kind: String
+    public var windows: [UsageWindow]
+
+    public var id: String { kind }
+
+    public init(kind: String, windows: [UsageWindow]) {
+        self.kind = kind
+        self.windows = windows
+    }
+}
+
+public struct UsageWindow: Decodable, Hashable, Sendable {
+    /// "5-hour", "Weekly", "Weekly Opus".
+    public var label: String
+    /// 0 to 100.
+    public var usedPercent: Double
+    /// When the window starts again, if the provider says.
+    public var resetsAt: Timestamp?
+
+    enum CodingKeys: String, CodingKey {
+        case label
+        case usedPercent = "used_percent"
+        case resetsAt = "resets_at"
+    }
+
+    public init(label: String, usedPercent: Double, resetsAt: Timestamp? = nil) {
+        self.label = label
+        self.usedPercent = usedPercent
+        self.resetsAt = resetsAt
+    }
 }
 
 /// Instructions used by starting a message with `/name`.

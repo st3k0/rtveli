@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- Rtveli's icon for a Dock or a browser tab: the bunch of rtveli-chat-cluster.svg on a pale
+       tile, with the margin and corners a Mac's icons have. Change the two together. -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#F6F1FF"/>
+  <g transform="translate(512 512) scale(0.62) translate(-512 -511)">
+    <path d="M512 252 C510 204 520 168 550 136" fill="none" stroke="#4E7F45" stroke-width="28" stroke-linecap="round"/>
+    <path d="M534 204 C566 112 676 84 778 112 C764 204 660 262 534 204 Z" fill="#6BAA5B"/>
+    <circle cx="260" cy="366" r="120" fill="#7C4DDB"/>
+    <circle cx="512" cy="366" r="120" fill="#5B2A9E"/>
+    <circle cx="764" cy="366" r="120" fill="#9B74F0"/>
+    <circle cx="386" cy="584" r="120" fill="#A78BFA"/>
+    <circle cx="638" cy="584" r="120" fill="#6D3FC4"/>
+    <g fill="#F5A623" stroke="#F5A623" stroke-linejoin="round" stroke-width="14">
+      <path d="M492 896 L420 850 L408 930 Z"/>
+    </g>
+    <circle cx="512" cy="802" r="120" fill="#F5A623"/>
+    <g fill="#FFFFFF">
+      <circle cx="466" cy="802" r="15"/>
+      <circle cx="512" cy="802" r="15"/>
+      <circle cx="558" cy="802" r="15"/>
+    </g>
+  </g>
+</svg>

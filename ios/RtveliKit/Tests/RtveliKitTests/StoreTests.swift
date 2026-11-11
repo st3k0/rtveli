@@ -144,6 +144,7 @@ final class FakeServer: WorkspaceAPI, EventSource {
         var snapshot: Snapshot
         var messages: [ChannelID: ChannelMessages] = [:]
         var commands: [Command] = []
+        var usage: UsageReport?
         var asked: [String] = []
         /// What the next command is refused with.
         var refusal: APIError?
@@ -216,6 +217,8 @@ final class FakeServer: WorkspaceAPI, EventSource {
     }
 
     func attachment(_ id: AttachmentID) async throws(APIError) -> Data { try answer("attachment \(id)") { _ in Data([1, 2]) } }
+
+    func usage() async throws(APIError) -> UsageReport { try answer("usage") { $0.usage } }
 
     func languages() async throws(APIError) -> [Language] {
         try answer("languages") { _ in [.english, Language(id: "ka", name: "ქართული")] }
@@ -473,4 +476,26 @@ private func until(_ done: @MainActor () -> Bool) async {
     server.signal()
     await until { store.selected == nil }
     #expect(store.selected == nil && store.drafts[4] == nil)
+}
+
+@Test @MainActor func usageIsFetchedWhenAskedAndKeptThroughAFailure() async throws {
+    let (store, server, _) = try await signedIn()
+    #expect(store.usage == nil)
+    let report = try decode(UsageReport.self, "usage")
+    server.change { $0.usage = report }
+    await store.loadUsage()
+    #expect(store.usage == report && server.asked.contains("usage"))
+
+    server.change { $0.failing = .refused("Not now.") }
+    await store.loadUsage()
+    #expect(store.usage == report && store.banner == "Not now.", "what was shown stays, and the reason is said")
+
+    store.signOut()
+    #expect(store.usage == nil)
+}
+
+@Test @MainActor func aWorkflowIsStartedByItsCommand() async throws {
+    let (store, server, _) = try await signedIn()
+    await store.run(.runWorkflow(workflow: 2))
+    #expect(server.commands.last == .runWorkflow(workflow: 2))
 }

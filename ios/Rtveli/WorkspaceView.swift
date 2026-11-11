@@ -1,27 +1,56 @@
 import RtveliKit
 import SwiftUI
 
-/// The workspace: the list of chats beside the open one on an iPad, a stack on an iPhone.
+/// What opens as a sheet over the workspace: from the drawer, or the plan's rings.
+enum Destination: String, Identifiable {
+    case limits, workflows, usage, members, settings
+
+    var id: String { rawValue }
+}
+
+/// The workspace: the list of chats beside the open one on an iPad, a stack on an iPhone, with
+/// the drawer over both.
 struct WorkspaceView: View {
     @Environment(WorkspaceStore.self) private var store
-    @State private var settings = false
+    @State private var menu = false
+    @State private var showing: Destination?
 
     var body: some View {
-        NavigationSplitView {
-            ChatList(settings: $settings)
-        } detail: {
-            if let channel = store.channel {
-                // A chat of its own each time, so one chat's scrolling and folds don't leak into the next.
-                ChatView(channel: channel).id(channel.id)
-            } else {
-                ContentUnavailableView {
-                    Label(tr("No chat open"), systemImage: "bubble.left.and.bubble.right")
-                } description: {
-                    Text(tr("Choose a channel or an agent from the list."))
+        Drawer(isOpen: $menu) {
+            MenuView { destination in
+                menu = false
+                // Back to the chats: the list, on a phone showing a chat.
+                if let destination { showing = destination } else if store.selected != nil { store.open(nil) }
+            }
+        } content: {
+            NavigationSplitView {
+                ChatList(menu: $menu, showing: $showing)
+            } detail: {
+                if let channel = store.channel {
+                    // A chat of its own each time, so one chat's scrolling and folds don't leak into the next.
+                    ChatView(channel: channel).id(channel.id)
+                } else {
+                    ContentUnavailableView {
+                        Label(tr("No chat open"), systemImage: "bubble.left.and.bubble.right")
+                    } description: {
+                        Text(tr("Choose a channel or an agent from the list."))
+                    }
                 }
             }
         }
-        .sheet(isPresented: $settings) { SettingsView() }
+        // The total on the drawer's Usage row: asked for each time it's drawn open.
+        .onChange(of: menu) { _, open in
+            if open { Task { await store.loadUsage() } }
+        }
+        .sheet(item: $showing) { destination in
+            switch destination {
+            case .limits: PlanLimitsView()
+            case .workflows: WorkflowsView()
+            case .usage: UsageView()
+            case .members: MembersView()
+            case .settings: SettingsView()
+            }
+        }
     }
 }
 
@@ -52,7 +81,8 @@ struct Banner: View {
 /// The chats: channels and agents' direct messages, the latest first; those with nothing yet last.
 struct ChatList: View {
     @Environment(WorkspaceStore.self) private var store
-    @Binding var settings: Bool
+    @Binding var menu: Bool
+    @Binding var showing: Destination?
     @State private var search = ""
 
     private struct Row: Identifiable {
@@ -85,6 +115,7 @@ struct ChatList: View {
             ForEach(rows) { row in
                 ChatRow(channel: row.channel, agent: row.agent, draft: row.id == store.selected ? nil : store.drafts[row.id])
                     .tag(row.id)
+                    .listRowSeparator(.hidden)
                     .accessibilityIdentifier("chat-\(row.channel.name)")
             }
         }
@@ -103,8 +134,18 @@ struct ChatList: View {
         .navigationTitle(tr("Chats"))
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                Button { settings = true } label: { Label(tr("Settings"), systemImage: "gearshape") }
-                    .accessibilityIdentifier("open-settings")
+                // On an iPad the list's own bar already has a button with the sidebar's picture.
+                Button { menu = true } label: {
+                    Label(tr("Menu"), systemImage: UIDevice.current.userInterfaceIdiom == .pad ? "line.3.horizontal" : "sidebar.left")
+                }
+                    .accessibilityIdentifier("open-menu")
+            }
+            // How much of each provider's plan is left, once any has said.
+            if let usage = store.snapshot?.planUsage, !usage.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showing = .limits } label: { PlanPill(usage: usage) }
+                        .accessibilityIdentifier("open-limits")
+                }
             }
             if store.snapshot?.isOwner == true, store.snapshot?.busy == true {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -127,7 +168,7 @@ struct ChatRow: View {
     var body: some View {
         let snapshot = store.snapshot
         let busy = agent.map { $0.status.isBusy } ?? !channel.busySessions.isEmpty
-        HStack(spacing: 12) {
+        HStack(spacing: 14) {
             face(snapshot)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -154,20 +195,42 @@ struct ChatRow: View {
 
     @ViewBuilder private func face(_ snapshot: Snapshot?) -> some View {
         if let agent {
-            AgentFace(look: agent.face, size: 40, busy: agent.status.isBusy)
+            AgentFace(look: agent.face, size: Self.side, busy: agent.status.isBusy)
         } else if channel.members.count == 1 {
-            agentFace(channel.members[0], in: snapshot, size: 40)
+            agentFace(channel.members[0], in: snapshot, size: Self.side)
         } else if channel.members.count > 1 {
-            // Two of its agents, overlapping.
-            ZStack {
-                agentFace(channel.members[0], in: snapshot, size: 27).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                agentFace(channel.members[1], in: snapshot, size: 27).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-            }
-            .frame(width: 40, height: 40)
+            cluster(snapshot)
         } else {
-            RoundedRectangle(cornerRadius: 10).fill(Theme.tone).frame(width: 40, height: 40)
+            RoundedRectangle(cornerRadius: 12).fill(Theme.tone).frame(width: Self.side, height: Self.side)
                 .overlay { Image(systemName: "number").foregroundStyle(.secondary) }
         }
+    }
+
+    /// The avatar's side.
+    private static let side: CGFloat = 48
+
+    /// A channel's agents, huddled: two overlapping, three or four in the corners, and past four
+    /// the first three with how many more.
+    private func cluster(_ snapshot: Snapshot?) -> some View {
+        let members = channel.members
+        let corners: [Alignment] = members.count == 2 ? [.topLeading, .bottomTrailing] : [.topLeading, .topTrailing, .bottomLeading, .bottomTrailing]
+        let size = Self.side * (members.count == 2 ? 0.66 : 0.54)
+        let shown = members.count > 4 ? 3 : min(members.count, 4)
+        return ZStack {
+            ForEach(0..<shown, id: \.self) { index in
+                // The third of three sits under the middle of the two above it.
+                let corner = members.count == 3 && index == 2 ? Alignment.bottom : corners[index]
+                agentFace(members[index], in: snapshot, size: size).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: corner)
+            }
+            if members.count > 4 {
+                Text("+" + String(members.count - 3))
+                    .font(.system(size: size * 0.42, weight: .semibold)).monospacedDigit()
+                    .frame(width: size, height: size)
+                    .background(Theme.tone, in: Circle())
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            }
+        }
+        .frame(width: Self.side, height: Self.side)
     }
 
     private func line(_ snapshot: Snapshot?) -> Text {

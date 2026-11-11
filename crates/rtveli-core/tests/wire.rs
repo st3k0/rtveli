@@ -1,6 +1,7 @@
 //! What a server sends and takes, as JSON files the iOS app's tests read
 //! (`ios/RtveliKit/Tests/RtveliKitTests/Fixtures`): a snapshot, a channel's messages (complete,
-//! and only what changed), an earlier page, the commands a phone sends and every outcome. The
+//! and only what changed), an earlier page, the usage report, the commands a phone sends and every
+//! outcome. The
 //! Swift types are written by hand, so these files are what keeps them honest. This test fails
 //! when the files are out of date; `RTVELI_UPDATE_FIXTURES=1 cargo test -p rtveli-core --test wire`
 //! writes them again.
@@ -11,11 +12,12 @@ use std::path::{Path, PathBuf};
 
 use rtveli_core::git::DiffStat;
 use rtveli_core::model::{
-    Agent, AgentId, AgentRef, AgentSpec, Answer, Attachment, AttachmentId, Author, Channel, ChannelId, ChannelKind,
-    ChannelSpec, FileEdit, HookId, Look, Message, MessageBody, MessageId, ModelOption, PermissionKind,
-    PermissionOption, PermissionRequest, Person, PersonId, Provider, ProviderKind, Reply, RequestId, Role, Run, RunId,
-    RunStatus, RunTrigger, Schedule, Shape, Skill, SkillId, SkillSpec, Spend, Step, Swatch, TaskId, Timestamp, Tokens,
-    ToolCall, ToolStatus, UsageWindow, Weekday, Workflow, WorkflowId, WorkflowSpec,
+    Agent, AgentId, AgentRef, AgentSpec, Answer, Attachment, AttachmentId, Author, Budget, BudgetState, Channel,
+    ChannelId, ChannelKind, ChannelSpec, DaySpend, FileEdit, HookId, Limit, Look, Message, MessageBody, MessageId,
+    ModelOption, ModelPrice, ModelShare, PermissionKind, PermissionOption, PermissionRequest, Person, PersonId,
+    Provider, ProviderKind, Reply, RequestId, Role, Run, RunId, RunStatus, RunTrigger, Schedule, Shape, Share, Skill,
+    SkillId, SkillSpec, Spend, Step, Swatch, TaskId, Timestamp, Tokens, ToolCall, ToolStatus, UsageReport, UsageWindow,
+    Weekday, Workflow, WorkflowId, WorkflowSpec,
 };
 use rtveli_core::{
     AgentState, Asking, BranchState, ChannelMessages, ChannelState, Command, EarlierMessages, Outcome, Preview,
@@ -538,7 +540,49 @@ fn commands() -> Vec<Command> {
         Command::RestartAgent { agent: GRACE, channel: ChannelId(4) },
         Command::ContinueOnce { agent: GRACE },
         Command::StopAll,
+        Command::RunWorkflow { workflow: WorkflowId(2) },
     ]
+}
+
+/// What `/api/usage` answers: two days, a priced and an unpriced part, and both kinds of budget.
+fn usage() -> UsageReport {
+    let spend = |input, output, cost_micros| Spend { tokens: Tokens { input, output, cached: 0 }, cost_micros };
+    let price = ModelPrice { model: "gpt-6-luna".into(), input: 1.25, output: 10.0, cached: None };
+    UsageReport {
+        days: vec![
+            DaySpend { day: "Nov 10".into(), spend: spend(40_000, 2_000, Some(70_000)) },
+            DaySpend { day: "Nov 11".into(), spend: spend(1_200_000, 60_000, Some(2_100_000)) },
+        ],
+        agents: vec![
+            Share { id: Some(ADA.0), name: "Ada".into(), spend: spend(1_200_000, 60_000, Some(2_100_000)) },
+            Share { id: None, name: "Margaret".into(), spend: spend(40_000, 2_000, None) },
+        ],
+        channels: vec![Share {
+            id: Some(LAUNCH.0),
+            name: "launch".into(),
+            spend: spend(1_240_000, 62_000, Some(2_170_000)),
+        }],
+        models: vec![ModelShare {
+            provider: "codex".into(),
+            model: "gpt-6-luna".into(),
+            spend: spend(1_240_000, 62_000, Some(2_170_000)),
+            price: Some(price.clone()),
+        }],
+        total: spend(1_240_000, 62_000, Some(2_170_000)),
+        prices: vec![price],
+        budgets: vec![
+            BudgetState {
+                budget: Budget { agent: None, limit: Limit::Dollars(20_000_000) },
+                name: None,
+                spent: spend(1_240_000, 62_000, Some(2_170_000)),
+            },
+            BudgetState {
+                budget: Budget { agent: Some(GRACE), limit: Limit::Tokens(500_000) },
+                name: Some("Grace".into()),
+                spent: spend(480_000, 20_000, None),
+            },
+        ],
+    }
 }
 
 /// Every outcome. A new one doesn't compile until it's listed here; then add it to the Swift
@@ -607,6 +651,7 @@ fn the_ios_apps_fixtures_are_what_a_server_sends() {
     keep("channel_complete.json", &complete);
     keep("channel_changes.json", &changes());
     keep("earlier.json", &earlier());
+    keep("usage.json", &usage());
     keep("commands.json", &commands());
     keep("outcomes.json", &outcomes());
 }

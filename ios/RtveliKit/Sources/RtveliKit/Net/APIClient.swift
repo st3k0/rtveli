@@ -39,6 +39,8 @@ public protocol WorkspaceAPI: Sendable {
     func attach(name: String, data: Data) async throws(APIError) -> Attachment
     /// An attached file's bytes.
     func attachment(_ id: AttachmentID) async throws(APIError) -> Data
+    /// What was spent over the last thirty days, and the budgets.
+    func usage() async throws(APIError) -> UsageReport
     func languages() async throws(APIError) -> [Language]
     /// A language's words, as the server's file.
     func words(language: String) async throws(APIError) -> Data
@@ -107,6 +109,10 @@ public struct APIClient: WorkspaceAPI {
         var request = try request("GET", "/api/attachments/\(id)")
         request.timeoutInterval = 120
         return try await data(request)
+    }
+
+    public func usage() async throws(APIError) -> UsageReport {
+        try await json(request("GET", "/api/usage"))
     }
 
     public func languages() async throws(APIError) -> [Language] {

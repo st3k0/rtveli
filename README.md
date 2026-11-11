@@ -248,8 +248,9 @@ Or on an iPhone or iPad, with the app in [`ios`](ios/README.md): paste the link 
 code, or open it as `rtveli://rtveli.example.com/#token=…`. (Without a server, the phone pairs
 with the desktop app instead: Settings → Workspace → Let phones connect.) The phone has the chats: replies as
 they stream in, steps and diffs, agents' permission questions and workflows' approvals to answer,
-attachments, and Stop. Making agents, the task board and reviewing branches stay on the desktop and
-the web for now.
+attachments, and Stop; and beside them how much of each plan is left, what was spent, the people
+here, and workflows to start. Making agents, the task board and reviewing branches stay on the
+desktop and the web for now.
 
 ## Develop
 

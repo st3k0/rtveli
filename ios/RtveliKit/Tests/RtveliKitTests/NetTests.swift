@@ -77,13 +77,17 @@ private func client(_ answers: [ScriptedTransport.Answer]) throws -> (APIClient,
 }
 
 @Test func requestsCarryTheTokenInAHeaderAndNeverInTheAddress() async throws {
-    let (api, transport) = try client([.init(body: try fixture("snapshot")), .init(body: try fixture("channel_changes"))])
+    let (api, transport) = try client([
+        .init(body: try fixture("snapshot")), .init(body: try fixture("channel_changes")), .init(body: try fixture("usage")),
+    ])
     _ = try await api.state()
     _ = try await api.messages(channel: 1, seen: Seen(epoch: 17_293_822_569_102_704_642, rev: 40))
+    #expect(try await api.usage().budgets.count == 2)
     let asked = transport.asked
     #expect(asked.map(\.url?.absoluteString) == [
         "http://127.0.0.1:7420/api/state",
         "http://127.0.0.1:7420/api/channels/1?epoch=17293822569102704642&since=40",
+        "http://127.0.0.1:7420/api/usage",
     ])
     for request in asked {
         #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer abc123")

@@ -1,0 +1,133 @@
+{
+  "days": [
+    {
+      "day": "Nov 10",
+      "spend": {
+        "tokens": {
+          "input": 40000,
+          "output": 2000,
+          "cached": 0
+        },
+        "cost_micros": 70000
+      }
+    },
+    {
+      "day": "Nov 11",
+      "spend": {
+        "tokens": {
+          "input": 1200000,
+          "output": 60000,
+          "cached": 0
+        },
+        "cost_micros": 2100000
+      }
+    }
+  ],
+  "agents": [
+    {
+      "id": 1,
+      "name": "Ada",
+      "spend": {
+        "tokens": {
+          "input": 1200000,
+          "output": 60000,
+          "cached": 0
+        },
+        "cost_micros": 2100000
+      }
+    },
+    {
+      "id": null,
+      "name": "Margaret",
+      "spend": {
+        "tokens": {
+          "input": 40000,
+          "output": 2000,
+          "cached": 0
+        }
+      }
+    }
+  ],
+  "channels": [
+    {
+      "id": 1,
+      "name": "launch",
+      "spend": {
+        "tokens": {
+          "input": 1240000,
+          "output": 62000,
+          "cached": 0
+        },
+        "cost_micros": 2170000
+      }
+    }
+  ],
+  "models": [
+    {
+      "provider": "codex",
+      "model": "gpt-6-luna",
+      "spend": {
+        "tokens": {
+          "input": 1240000,
+          "output": 62000,
+          "cached": 0
+        },
+        "cost_micros": 2170000
+      },
+      "price": {
+        "model": "gpt-6-luna",
+        "input": 1.25,
+        "output": 10.0,
+        "cached": null
+      }
+    }
+  ],
+  "total": {
+    "tokens": {
+      "input": 1240000,
+      "output": 62000,
+      "cached": 0
+    },
+    "cost_micros": 2170000
+  },
+  "prices": [
+    {
+      "model": "gpt-6-luna",
+      "input": 1.25,
+      "output": 10.0,
+      "cached": null
+    }
+  ],
+  "budgets": [
+    {
+      "agent": null,
+      "limit": {
+        "kind": "dollars",
+        "amount": 20000000
+      },
+      "spent": {
+        "tokens": {
+          "input": 1240000,
+          "output": 62000,
+          "cached": 0
+        },
+        "cost_micros": 2170000
+      }
+    },
+    {
+      "agent": 3,
+      "limit": {
+        "kind": "tokens",
+        "amount": 500000
+      },
+      "name": "Grace",
+      "spent": {
+        "tokens": {
+          "input": 480000,
+          "output": 20000,
+          "cached": 0
+        }
+      }
+    }
+  ]
+}
