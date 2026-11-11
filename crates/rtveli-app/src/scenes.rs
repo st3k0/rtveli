@@ -26,6 +26,7 @@ pub const SCENES: &[Scene] = &[
     ("steps", steps),
     ("files", files),
     ("plan", plan),
+    ("at-work", at_work),
     ("settings", settings),
     ("usage", usage),
     ("activity", activity),
@@ -412,6 +413,17 @@ pub fn plan(app: &mut App) {
             panic!("preview task: {e}");
         }
     }
+}
+
+/// The plan under way: Ada's part done, Linus at work on his, mid-step, and the strip above the
+/// composer saying so.
+pub fn at_work(app: &mut App) {
+    plan(app);
+    let (Some(launch), Some(linus)) = (app.selected, app.core.agents().get(1).map(|a| a.id)) else { return };
+    event(app, linus, launch, SessionEvent::Ready { session_id: "preview".into(), resumed: false });
+    say(app, launch, "@Linus run the whole sign-in suite while you're at it.");
+    event(app, linus, launch, SessionEvent::MessageChunk("Reviewing the boundary first, then the suite.".into()));
+    event(app, linus, launch, tool("a1", "Run `cargo test sign_in`", "execute", ToolStatus::InProgress, vec![]));
 }
 
 /// Settings, with the team's providers.

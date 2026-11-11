@@ -30,6 +30,7 @@ pub enum Target {
     Message(SearchHit),
     NewAgent,
     NewChannel,
+    NewTask,
     NewWorkflow,
     Settings,
     ToggleLeft,
@@ -130,6 +131,7 @@ impl App {
         let actions = [
             (Target::NewAgent, tr("New agent"), manage),
             (Target::NewChannel, tr("New channel"), manage),
+            (Target::NewTask, tr("New task"), manage),
             (Target::NewWorkflow, tr("New workflow"), manage),
             (Target::Settings, tr("Settings"), true),
             (Target::ToggleLeft, if self.left.is_open() { tr("Hide the list") } else { tr("Show the list") }, true),
@@ -180,6 +182,7 @@ impl App {
             Target::Workflow(workflow) => self.edit_workflow(workflow),
             Target::NewAgent => self.new_agent(),
             Target::NewChannel => self.new_channel(),
+            Target::NewTask => self.new_task(),
             Target::NewWorkflow => self.new_workflow(),
             Target::Settings => self.open_settings(),
             Target::ToggleLeft => self.toggle_left(),

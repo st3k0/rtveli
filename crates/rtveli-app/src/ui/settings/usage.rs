@@ -7,7 +7,7 @@ use rune::{El, col, el, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, Kit, TextInput};
 
 use super::{card, section};
-use crate::app::App;
+use crate::app::{App, Confirm};
 use crate::ui::form;
 
 /// The tallest a day's bar grows.
@@ -85,13 +85,14 @@ fn budgets(app: &App, k: &Kit) -> El {
         );
         if manage {
             let agent = state.budget.agent;
-            line = line.child(
-                Button::new(tr("Remove"))
-                    .variant(ButtonVariant::GhostMuted)
-                    .on_press(move |s: &mut App| s.remove_budget(agent))
-                    .build(k)
-                    .key(format!("budget-remove-{key}")),
-            );
+            line = line.child(form::remove_button(
+                mark("Remove"),
+                format!("budget-remove-{key}"),
+                app.confirming == Some(Confirm::Budget(agent)),
+                "",
+                move |s: &mut App| s.remove_budget(agent),
+                k,
+            ));
         }
         list = list.child(divided(i, line, k));
     }
@@ -295,13 +296,14 @@ fn models(app: &App, k: &Kit) -> El {
             );
             if price.is_some() {
                 let removed = model.clone();
-                line = line.child(
-                    Button::new(tr("Remove"))
-                        .variant(ButtonVariant::GhostMuted)
-                        .on_press(move |s: &mut App| s.remove_price(removed.clone()))
-                        .build(k)
-                        .key(format!("usage-unprice-{}", key_of(&model))),
-                );
+                line = line.child(form::remove_button(
+                    mark("Remove"),
+                    format!("usage-unprice-{}", key_of(&model)),
+                    app.confirming == Some(Confirm::Price(model.clone())),
+                    "",
+                    move |s: &mut App| s.remove_price(removed.clone()),
+                    k,
+                ));
             }
         }
         list = list.child(divided(i, line, k));

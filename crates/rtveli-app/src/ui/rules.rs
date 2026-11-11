@@ -2,12 +2,12 @@
 //! those who manage the workspace.
 
 use rtveli_core::model::{AgentId, PermissionRule};
-use rtveli_i18n::tr;
+use rtveli_i18n::{mark, tr};
 use rune::{El, col, row, text};
-use rune_kit::{Button, ButtonVariant, Kit};
+use rune_kit::Kit;
 
-use super::{avatar, tone};
-use crate::app::App;
+use super::{avatar, form, tone};
+use crate::app::{App, Confirm};
 
 /// The rules for `agent` (and for everyone), or all of them with `None`.
 pub fn list(app: &App, agent: Option<AgentId>, k: &Kit) -> El {
@@ -42,13 +42,14 @@ pub fn list(app: &App, agent: Option<AgentId>, k: &Kit) -> El {
             .child(text(verdict).font(k.ty.small_medium).color(color))
             .child(text(rule.pattern.clone()).font(k.ty.mono).color(k.c.text_muted).truncate().grow(1.0).shrink());
         if manage {
-            line = line.child(
-                Button::new(tr("Remove"))
-                    .variant(ButtonVariant::GhostMuted)
-                    .on_press(move |s: &mut App| s.remove_rule(id))
-                    .build(k)
-                    .key(format!("rule-remove-{}", id.0)),
-            );
+            line = line.child(form::remove_button(
+                mark("Remove"),
+                format!("rule-remove-{}", id.0),
+                app.confirming == Some(Confirm::Rule(id)),
+                "",
+                move |s: &mut App| s.remove_rule(id),
+                k,
+            ));
         }
         if i > 0 {
             body = body.child(rune::el().w_full().h(1.0).fill(k.c.border_weak));

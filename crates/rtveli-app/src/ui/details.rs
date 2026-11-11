@@ -1,13 +1,14 @@
-//! The details beside a chat. For an agent: who it is and what it runs on, how much of its
-//! context and plan it has used, its branch, its tasks, what it remembers and its standing
-//! permissions. For a group channel: its topic, members, tasks and workflows. Each part folds.
+//! The details beside a chat, inside its card. For an agent: who it is and how it's doing, what
+//! it's on now, an About card (what it runs on, its folder, its context and plan use), its
+//! branch, tasks, memory and standing permissions. For a group channel: its topic, members (with
+//! what each is on), tasks and workflows. Each part folds.
 
 use rtveli_core::model::{Agent, AgentId, Channel, ChannelKind, Task, TaskStatus};
 use rtveli_i18n::{mark, tr, trf, trn};
-use rune::{El, col, icon, row, spacer, text};
+use rune::{Color, El, col, el, icon, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 
-use super::{avatar, chat, header_bar, icons, memory, panes, rules, status_color, status_label, tone};
+use super::{activity, avatar, chat, header_bar, icons, logos, memory, panes, rules, status_color, status_label, tone};
 use crate::app::App;
 
 pub fn view(app: &App, channel: &Channel, k: &Kit) -> El {
@@ -20,69 +21,130 @@ pub fn view(app: &App, channel: &Channel, k: &Kit) -> El {
     };
     let bar = header_bar("details-header")
         .px(12.0)
-        .child(text(tr("Details")).font(k.ty.ui_medium).color(k.c.text_base))
+        .child(text(tr("Details")).font(k.ty.small_medium).color(k.c.text_faint))
         .child(spacer())
         .child(panes::right_toggle(app, k));
     col()
         .key("details")
         .w_full()
         .h_full()
-        .fill(k.c.surface_base)
         .child(bar)
-        .child(super::scrolling("details-body", col().w_full().px(14.0).pb(16.0).gap(14.0).children(parts)))
+        .child(super::scrolling("details-body", col().w_full().px(14.0).pb(16.0).gap(16.0).children(parts)))
 }
 
 fn agent_parts(app: &App, agent: &Agent, channel: &Channel, k: &Kit) -> Vec<El> {
     let id = agent.id;
     let manage = app.core.place().can_manage();
     let status = app.core.status(id, channel.id);
-    let mut card =
-        col().key("details-agent").w_full().gap(10.0).child(
-            row()
-                .w_full()
-                .gap(10.0)
-                .center_y()
-                .child(avatar::agent_with_status(app, id, status, 40.0, k.c.surface_base, k))
-                .child(
-                    col()
-                        .grow(1.0)
-                        .shrink()
-                        .min_w(0.0)
-                        .gap(2.0)
-                        .child(text(agent.name().to_string()).font(k.ty.ui_medium).color(k.c.text_base).truncate())
-                        .child(row().gap(6.0).center_y().child(super::dot(status_color(status, k), 7.0)).child(
-                            text(tr(status_label(status))).key("status").font(k.ty.small).color(k.c.text_muted),
-                        )),
-                ),
-        );
+    let mut hero = col().key("details-agent").w_full().gap(10.0).child(
+        row()
+            .w_full()
+            .gap(12.0)
+            .center_y()
+            .child(avatar::agent_with_status(app, id, status, 48.0, k.c.bg_base, k))
+            .child(
+                col()
+                    .grow(1.0)
+                    .shrink()
+                    .min_w(0.0)
+                    .gap(4.0)
+                    .child(text(agent.name().to_string()).font(k.ty.body_medium).color(k.c.text_base).truncate())
+                    .child(row().child(status_pill(status_color(status, k), &tr(status_label(status)), k))),
+            ),
+    );
     if !agent.role().is_empty() {
-        card = card.child(text(agent.role().to_string()).font(k.ty.small).color(k.c.text_muted).wrap().w_full());
+        hero = hero.child(text(agent.role().to_string()).font(k.ty.small).color(k.c.text_muted).wrap().w_full());
     }
-    card = card
-        .child(fact(&icons::BOT, chat::provider_line(app, id), k))
-        .child(fact(&icons::FOLDER_OPEN, super::tidy_path(&agent.spec.folder), k).key("details-folder"));
-    if let Some(usage) = app.core.usage(id, channel.id) {
-        card = card.child(
-            fact(&icons::BRAIN, trf("Context: {usage}", &[("usage", &chat::usage_label(usage))]), k).key("usage"),
-        );
-    }
-    if let Some(kind) = app.core.active_provider(id).map(|p| p.kind())
-        && let Some(plan) = super::plan_usage_text(app, kind)
-    {
-        card = card.child(fact(&icons::INFO, trf("Plan used: {plan}", &[("plan", &plan)]), k).key("details-plan"));
-    }
-    let mut buttons = row().gap(8.0).flex_wrap();
+    let mut buttons = row().gap(6.0).flex_wrap();
     if manage {
         buttons = buttons.child(
             Button::new(tr("Edit agent"))
                 .variant(ButtonVariant::Neutral)
+                .icon(&icons::PENCIL)
                 .on_press(move |s: &mut App| s.edit_agent(id))
                 .build(k)
                 .key("edit-agent"),
         );
     }
-    card = card.child(buttons.child(export_button(k)));
-    let mut parts = vec![card];
+    hero = hero.child(buttons.child(export_button(k)));
+    let mut parts = vec![hero];
+
+    // What it's on now, while it works or work waits for it.
+    let waiting = app.core.queued(id, channel.id);
+    if status.is_busy() || waiting > 0 {
+        let doing = activity::doing_now(app, id, channel).unwrap_or_else(|| tr(status_label(status)));
+        let mut now = row()
+            .key("details-now")
+            .w_full()
+            .px(12.0)
+            .py(10.0)
+            .gap(10.0)
+            .radius(10.0)
+            .center_y()
+            .fill(k.c.info.bg)
+            .child(if status.is_busy() {
+                rune_kit::Spinner::new().size(12.0).color(k.c.info.fg).build(k)
+            } else {
+                icon(&icons::LIST_TODO, 14.0).color(k.c.info.fg)
+            })
+            .child(text(doing).font(k.ty.small).color(k.c.text_base).wrap().grow(1.0).shrink());
+        if waiting > 0 {
+            now = now.child(
+                text(trn(waiting as u64, "{n} waiting", "{n} waiting", &[])).font(k.ty.small).color(k.c.text_muted),
+            );
+        }
+        parts.push(now);
+    }
+
+    // About: what it runs on, where, and how much it has used.
+    let mut about = Vec::new();
+    let logo = match app.core.active_provider(id).map(|p| p.kind()) {
+        Some(kind) => logos::logo(kind, 15.0, k),
+        None => icon(&icons::BOT, 15.0).color(k.c.text_faint),
+    };
+    about.push(fact_row("details-provider", logo, tr("Runs on"), text_value(chat::provider_line(app, id), k), k));
+    about.push(fact_row(
+        "details-folder",
+        icon(&icons::FOLDER_OPEN, 15.0).color(k.c.text_faint),
+        tr("Folder"),
+        text_value(super::tidy_path(&agent.spec.folder), k),
+        k,
+    ));
+    if let Some(usage) = app.core.usage(id, channel.id) {
+        let used = if usage.size == 0 { 0.0 } else { usage.used as f32 / usage.size as f32 };
+        about.push(fact_row(
+            "usage",
+            icon(&icons::BRAIN, 15.0).color(k.c.text_faint),
+            tr("Context"),
+            meter(used, chat::usage_label(usage), k),
+            k,
+        ));
+    }
+    if let Some(kind) = app.core.active_provider(id).map(|p| p.kind()) {
+        let windows = app.core.plan_usage(kind);
+        if !windows.is_empty() {
+            let mut bars = col().w_full().gap(8.0);
+            for w in windows {
+                let percent = format!("{:.0}%", w.used_percent);
+                let label = match w.resets_at {
+                    Some(at) => trf(
+                        "{window} {percent} · until {time}",
+                        &[("window", &w.label), ("percent", &percent), ("time", &app.core.local_time(at))],
+                    ),
+                    None => format!("{} {percent}", w.label),
+                };
+                bars = bars.child(meter(w.used_percent / 100.0, label, k));
+            }
+            about.push(fact_row(
+                "details-plan",
+                icon(&icons::CHART_COLUMN, 15.0).color(k.c.text_faint),
+                tr("Plan used"),
+                bars,
+                k,
+            ));
+        }
+    }
+    parts.push(group(&tr("About"), card(about, k), k));
 
     if let Some(branch) = app.core.branch_of(id) {
         let changes = branch.changes;
@@ -102,12 +164,13 @@ fn agent_parts(app: &App, agent: &Agent, channel: &Channel, k: &Kit) -> Vec<El> 
             row().child(
                 Button::new(tr("Review changes"))
                     .variant(ButtonVariant::Neutral)
+                    .icon(&icons::GIT_BRANCH)
                     .on_press(move |s: &mut App| s.open_changes(id))
                     .build(k)
                     .key("details-review"),
             ),
         );
-        parts.push(section(app, mark("Branch"), body, k));
+        parts.push(section(app, mark("Branch"), None, card(vec![body.padding(12.0)], k), k));
     }
 
     let tasks: Vec<&Task> = app
@@ -118,57 +181,87 @@ fn agent_parts(app: &App, agent: &Agent, channel: &Channel, k: &Kit) -> Vec<El> 
         .filter(|t| t.spec.assignee == Some(id) || t.spec.channel == Some(channel.id))
         .collect();
     if !tasks.is_empty() {
-        parts.push(section(app, mark("Tasks"), task_list(app, &tasks, k), k));
+        parts.push(section(app, mark("Tasks"), Some(tasks.len()), task_list(app, &tasks, k), k));
     }
-    parts.push(section(app, mark("Memory"), memory::view(app, Some(id), k), k));
-    parts.push(section(app, mark("Permissions"), rules::list(app, Some(id), k), k));
+    parts.push(section(app, mark("Memory"), None, memory::view(app, Some(id), k), k));
+    parts.push(section(app, mark("Permissions"), None, rules::list(app, Some(id), k), k));
     parts
 }
 
 fn channel_parts(app: &App, channel: &Channel, k: &Kit) -> Vec<El> {
     let manage = app.core.place().can_manage();
     let topic = if channel.spec.topic.is_empty() { tr("No topic") } else { channel.spec.topic.clone() };
-    let mut card = col()
+    let mut hero = col()
         .key("details-channel")
         .w_full()
-        .gap(8.0)
+        .gap(10.0)
         .child(
             row()
-                .gap(10.0)
+                .gap(12.0)
                 .center_y()
                 .child(
                     row()
-                        .size(40.0, 40.0)
-                        .radius(12.0)
+                        .size(48.0, 48.0)
+                        .radius(14.0)
                         .fill(tone(k, 0.08))
                         .center()
-                        .child(icon(&icons::HASH, 20.0).color(k.c.text_muted)),
+                        .child(icon(&icons::HASH, 22.0).color(k.c.text_muted)),
                 )
-                .child(text(channel.name().to_string()).font(k.ty.ui_medium).color(k.c.text_base).truncate().shrink()),
+                .child(
+                    col()
+                        .grow(1.0)
+                        .shrink()
+                        .min_w(0.0)
+                        .gap(4.0)
+                        .child(text(channel.name().to_string()).font(k.ty.body_medium).color(k.c.text_base).truncate())
+                        .child(
+                            text(trn(channel.spec.members.len() as u64, "{n} agent", "{n} agents", &[]))
+                                .font(k.ty.small)
+                                .color(k.c.text_muted),
+                        ),
+                ),
         )
         .child(text(topic).font(k.ty.small).color(k.c.text_muted).wrap().w_full());
-    let mut buttons = row().gap(8.0).flex_wrap();
+    let mut buttons = row().gap(6.0).flex_wrap();
     if manage {
         buttons = buttons.child(
             Button::new(tr("Edit channel"))
                 .variant(ButtonVariant::Neutral)
+                .icon(&icons::PENCIL)
                 .on_press(App::edit_channel)
                 .build(k)
                 .key("edit-channel"),
         );
     }
-    card = card.child(buttons.child(export_button(k)));
-    let mut parts = vec![card];
+    hero = hero.child(buttons.child(export_button(k)));
+    let mut parts = vec![hero];
 
     let members: Vec<&Agent> = channel.spec.members.iter().filter_map(|&a| app.core.agent(a)).collect();
     let mut list = col().key("members").w_full().gap(1.0);
     if members.is_empty() {
-        list = list.child(text(tr("No agents here yet.")).font(k.ty.small).color(k.c.text_muted));
+        list = list.child(text(tr("No agents here yet.")).font(k.ty.small).color(k.c.text_muted).px(6.0).py(4.0));
     }
-    for agent in members {
+    for agent in &members {
         list = list.child(member(app, agent.id, channel, k));
     }
-    parts.push(section(app, mark("Members"), list, k));
+    if manage {
+        let add = row()
+            .key("add-member")
+            .role("button")
+            .label(tr("Add an agent"))
+            .focusable(true)
+            .w_full()
+            .px(6.0)
+            .py(6.0)
+            .gap(10.0)
+            .radius(8.0)
+            .center_y()
+            .child(row().size(28.0, 28.0).center().child(icon(&icons::PLUS, 15.0).color(k.c.text_muted)))
+            .child(text(tr("Add an agent")).font(k.ty.ui).color(k.c.text_muted))
+            .on_press(App::edit_channel);
+        list = list.child(k.interactive(add));
+    }
+    parts.push(section(app, mark("Members"), Some(members.len()), list, k));
 
     let tasks: Vec<&Task> = app
         .core
@@ -177,10 +270,11 @@ fn channel_parts(app: &App, channel: &Channel, k: &Kit) -> Vec<El> {
         .filter(|t| t.status != TaskStatus::Done && t.spec.channel == Some(channel.id))
         .collect();
     if !tasks.is_empty() {
-        parts.push(section(app, mark("Tasks"), task_list(app, &tasks, k), k));
+        parts.push(section(app, mark("Tasks"), Some(tasks.len()), task_list(app, &tasks, k), k));
     }
     let workflows: Vec<_> = app.core.workflows().iter().filter(|w| w.spec.channel == channel.id).collect();
     if !workflows.is_empty() {
+        let count = workflows.len();
         let mut list = col().w_full().gap(1.0);
         for workflow in workflows {
             let id = workflow.id;
@@ -192,27 +286,53 @@ fn channel_parts(app: &App, channel: &Channel, k: &Kit) -> Vec<El> {
                 k,
             ));
         }
-        parts.push(section(app, mark("Workflows"), list, k));
+        parts.push(section(app, mark("Workflows"), Some(count), list, k));
     }
     parts
 }
 
-/// A member with how they're doing; pressing one opens their direct messages.
+/// A member: face, name (and Lead), what it's on or how it is; pressing it opens its direct
+/// messages.
 fn member(app: &App, agent: AgentId, channel: &Channel, k: &Kit) -> El {
     let Some(a) = app.core.agent(agent) else { return col() };
     let status = app.core.status(agent, channel.id);
-    let face = avatar::agent_with_status(app, agent, status, 24.0, k.c.surface_base, k);
-    let mut line = link_row(format!("member-{}", agent.0), face, a.name(), move |s: &mut App| s.open_agent(agent), k);
+    let face = avatar::agent_with_status(app, agent, status, 28.0, k.c.bg_base, k);
+    let mut name = row()
+        .w_full()
+        .gap(6.0)
+        .center_y()
+        .child(text(a.name().to_string()).font(k.ty.ui_medium).color(k.c.text_base).truncate().shrink());
     if channel.spec.lead == Some(agent) {
-        line = line.child(
+        name = name.child(
             text(tr("Lead"))
                 .key(format!("lead-badge-{}", agent.0))
-                .font(k.ty.small_medium)
+                .font(k.ty.text_xsmall_medium)
                 .color(k.c.info.fg)
+                .px(6.0)
+                .py(1.0)
+                .radius(6.0)
+                .fill(k.c.info.bg)
                 .help(tr("Messages that mention nobody go to it.")),
         );
     }
-    line.child(text(tr(status_label(status))).font(k.ty.small).color(k.c.text_faint))
+    let busy = status.is_busy();
+    let line = activity::doing_now(app, agent, channel).filter(|_| busy).unwrap_or_else(|| tr(status_label(status)));
+    let line = text(line).font(k.ty.small).color(if busy { k.c.info.fg } else { k.c.text_faint }).truncate();
+    let row = row()
+        .key(format!("member-{}", agent.0))
+        .role("button")
+        .label(a.name().to_string())
+        .focusable(true)
+        .w_full()
+        .px(6.0)
+        .py(5.0)
+        .gap(10.0)
+        .radius(8.0)
+        .center_y()
+        .child(face)
+        .child(col().grow(1.0).shrink().min_w(0.0).gap(1.0).child(name).child(line))
+        .on_press(move |s: &mut App| s.open_agent(agent));
+    k.interactive(row)
 }
 
 fn task_list(app: &App, tasks: &[&Task], k: &Kit) -> El {
@@ -237,17 +357,18 @@ fn task_list(app: &App, tasks: &[&Task], k: &Kit) -> El {
                 move |s: &mut App| s.edit_task(id),
                 k,
             )
+            .child(text(super::plan::status_word(task.status)).font(k.ty.small).color(color))
             .help(format!("{} · {who}", super::plan::status_word(task.status))),
         );
     }
     list
 }
 
-/// A part that folds; its open state is kept per title.
-fn section(app: &App, title: &'static str, body: El, k: &Kit) -> El {
+/// A part that folds, with how many things it holds; its open state is kept per title.
+fn section(app: &App, title: &'static str, count: Option<usize>, body: El, k: &Kit) -> El {
     let open = !app.details_closed.contains(title);
     let key = format!("details-{}", title.to_lowercase());
-    let head = row()
+    let mut head = row()
         .key(format!("{key}-toggle"))
         .role("button")
         .label(tr(title))
@@ -255,9 +376,14 @@ fn section(app: &App, title: &'static str, body: El, k: &Kit) -> El {
         .expanded(open)
         .w_full()
         .py(4.0)
-        .gap(4.0)
+        .gap(6.0)
         .center_y()
-        .child(text(tr(title)).font(k.ty.small_medium).color(k.c.text_muted))
+        .child(text(tr(title)).font(k.ty.small_medium).color(k.c.text_muted));
+    if let Some(count) = count {
+        head = head.child(text(count.to_string()).font(k.ty.small).color(k.c.text_faint));
+    }
+    let head = head
+        .child(spacer())
         .child(icon(if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, 13.0).color(k.c.text_faint))
         .on_press(move |s: &mut App| {
             if !s.details_closed.remove(title) {
@@ -271,13 +397,77 @@ fn section(app: &App, title: &'static str, body: El, k: &Kit) -> El {
     part
 }
 
-/// An icon and a line of muted text.
-fn fact(glyph: &'static rune::Icon, line: String, k: &Kit) -> El {
-    row()
+/// A titled part that doesn't fold.
+fn group(title: &str, body: El, k: &Kit) -> El {
+    col()
         .w_full()
-        .gap(8.0)
-        .child(icon(glyph, 15.0).color(k.c.text_faint))
-        .child(text(line).font(k.ty.small).color(k.c.text_muted).wrap().grow(1.0).shrink())
+        .gap(6.0)
+        .child(text(title.to_string()).font(k.ty.small_medium).color(k.c.text_muted).py(4.0))
+        .child(body)
+}
+
+/// Rows in a bordered card, a line between each.
+fn card(rows: Vec<El>, k: &Kit) -> El {
+    let mut out = col().w_full().radius(10.0).fill(tone(k, 0.025)).border(1.0, k.c.border_weak);
+    for (i, r) in rows.into_iter().enumerate() {
+        if i > 0 {
+            out = out.child(el().w_full().h(1.0).fill(k.c.border_weak));
+        }
+        out = out.child(r);
+    }
+    out
+}
+
+/// A card row: an icon, what it is, and its value under it.
+fn fact_row(key: &str, glyph: El, label: String, value: El, k: &Kit) -> El {
+    row()
+        .key(key.to_string())
+        .w_full()
+        .px(12.0)
+        .py(10.0)
+        .gap(10.0)
+        .items_start()
+        .child(row().size(16.0, 18.0).center().child(glyph))
+        .child(
+            col()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .gap(3.0)
+                .child(text(label).font(k.ty.text_xsmall_medium).color(k.c.text_faint))
+                .child(value),
+        )
+}
+
+fn text_value(line: String, k: &Kit) -> El {
+    text(line).font(k.ty.small).color(k.c.text_base).wrap().w_full()
+}
+
+/// A thin bar `used` (0 to 1) full, with its words under it; amber past 80%.
+fn meter(used: f32, words: String, k: &Kit) -> El {
+    let used = used.clamp(0.0, 1.0);
+    let color = if used >= 0.8 { k.c.warning.fg } else { k.c.info.fg };
+    let mut bar = row().w_full().h(4.0).radius(2.0).fill(tone(k, 0.1));
+    if used > 0.0 {
+        bar = bar.child(el().h_full().grow(used).radius(2.0).fill(color));
+    }
+    if used < 1.0 {
+        bar = bar.child(el().h_full().grow(1.0 - used));
+    }
+    col().w_full().gap(4.0).child(text(words).font(k.ty.small).color(k.c.text_base).wrap().w_full()).child(bar)
+}
+
+/// How the agent is, as a dot and a word in a soft pill.
+fn status_pill(color: Color, word: &str, k: &Kit) -> El {
+    row()
+        .gap(6.0)
+        .center_y()
+        .px(8.0)
+        .py(2.0)
+        .radius(10.0)
+        .fill(tone(k, 0.06))
+        .child(super::dot(color, 7.0))
+        .child(text(word.to_string()).key("status").font(k.ty.small).color(k.c.text_muted))
 }
 
 /// A pressable row: a face, a name.

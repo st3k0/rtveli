@@ -1,6 +1,7 @@
 //! The window's views. Each function draws one area from `&App` and wires its controls to
 //! `App` actions; none of them change state directly.
 
+mod activity;
 mod agent_editor;
 pub mod avatar;
 mod board;
@@ -21,6 +22,7 @@ mod model_picker;
 mod palette;
 mod panes;
 mod plan;
+mod popmenu;
 mod rail;
 mod rules;
 mod settings;
@@ -28,13 +30,14 @@ mod shortcuts;
 mod sidebar;
 mod skills;
 pub mod time;
+mod topbar;
 mod workflow_editor;
 
 use std::sync::OnceLock;
 
 use rtveli_core::{Place, Status};
 use rtveli_i18n::{mark, tr, trf};
-use rune::{Color, Cx, El, ScrollSpec, col, el, row, text};
+use rune::{Color, Cx, El, ScrollSpec, col, el, oklch, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 
 use crate::app::{App, Pane, TextSize};
@@ -45,11 +48,36 @@ pub fn kit(dark: bool, size: TextSize) -> &'static Kit {
     let large = size == TextSize::Large;
     KITS[usize::from(dark) * 2 + usize::from(large)].get_or_init(|| {
         let mut kit = Kit::neutral(dark);
+        retone(&mut kit, dark);
         if large {
             kit.ty = larger(kit.ty);
         }
         kit
     })
+}
+
+/// Two levels and no more: the window (rail, list, top bar) on `bg_deep`, and the chat card
+/// raised on `bg_base`. The neutral kit's side panes were a translucent white over the chat's
+/// colour, lighter than the chat itself, with the rail darker again.
+fn retone(kit: &mut Kit, dark: bool) {
+    let (window, card) = if dark {
+        (oklch(0.18, 0.006, 265.0), oklch(0.27, 0.006, 265.0))
+    } else {
+        (oklch(0.952, 0.004, 265.0), oklch(1.0, 0.0, 0.0))
+    };
+    let c = &mut kit.c;
+    c.page = window;
+    c.bg_deep = window;
+    c.layer_01 = window;
+    c.bg_base = card;
+    c.surface_raised = card;
+    c.surface_raised_base = card;
+    c.bg_button_neutral = card;
+    if dark {
+        c.border_weak = Color::WHITE.alpha(0.07);
+        c.border_muted = Color::WHITE.alpha(0.07);
+        c.border_strong = Color::WHITE.alpha(0.1);
+    }
 }
 
 /// Every text style a little bigger: 13 points become 15.
@@ -77,47 +105,76 @@ fn larger(mut ty: rune_kit::Type) -> rune_kit::Type {
 
 pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     let k = kit(app.prefs.theme.is_dark(cx.system_dark()), app.prefs.text_size);
-    let mut base = row()
-        .key("root")
-        .w_full()
-        .h_full()
-        .fill(k.c.bg_base)
-        .on_layout(|s: &mut App, [_, _, width, _]| s.window_resized(width))
-        .child(rail::view(app, k));
+    // The window: the top bar across it, then the rail and the list on the window's colour, and
+    // the chat (with its details) raised on a card.
+    // The card keeps a gap to the window's right and bottom edges: padding here, so its own
+    // height (all that's left) never runs past the window.
+    let mut panes =
+        row().key("panes").w_full().grow(1.0).min_h(0.0).pr(CARD_GAP).pb(CARD_GAP).child(rail::view(app, k));
     // The board takes the list's place; it has room for every column then.
     if app.left.is_open() && app.pane != Pane::Board {
         let list = if app.pane == Pane::Settings { settings::nav(app, k) } else { sidebar::view(app, k) };
-        base = base.child(panes::docked("left", &app.left, |s: &mut App| &mut s.left, true, list, k));
+        panes = panes.child(panes::docked("left", &app.left, |s: &mut App| &mut s.left, true, list, k));
     }
     let details = match (app.pane, app.selected_channel()) {
         (Pane::Chat, Some(channel)) if app.right_shown() => Some(details::view(app, channel, k)),
         _ => None,
     };
     let main = main_pane(app, k);
-    base = match details {
+    let inside = match details {
         Some(details) if app.is_narrow() => {
             // Floating over the chat, from the right edge.
             let float = el()
                 .key("right")
                 .pin(None, Some(0.0), Some(0.0), Some(0.0))
                 .w(app.right.width())
+                .fill(k.c.bg_base)
                 .border(1.0, k.c.border_weak)
                 .shadow(8.0, 24.0, Color::BLACK.alpha(0.25))
                 .child(details);
-            base.child(col().grow(1.0).min_w(0.0).h_full().child(main).child(float))
+            row().w_full().grow(1.0).min_h(0.0).child(col().grow(1.0).min_w(0.0).h_full().child(main).child(float))
         }
-        Some(details) => {
-            base.child(main).child(panes::docked("right", &app.right, |s: &mut App| &mut s.right, false, details, k))
-        }
-        None => base.child(main),
+        Some(details) => row().w_full().grow(1.0).min_h(0.0).child(main).child(panes::docked(
+            "right",
+            &app.right,
+            |s: &mut App| &mut s.right,
+            false,
+            details,
+            k,
+        )),
+        None => row().w_full().grow(1.0).min_h(0.0).child(main),
     };
+    let card = col()
+        .key("card")
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full()
+        .radius(CARD_RADIUS)
+        .clip_rounded(CARD_RADIUS)
+        .fill(k.c.bg_base)
+        .border(1.0, k.c.border_weak)
+        .child(inside);
+    let base = col()
+        .key("root")
+        .w_full()
+        .h_full()
+        .fill(k.c.bg_deep)
+        .on_layout(|s: &mut App, [_, _, width, _]| s.window_resized(width))
+        .child(topbar::view(app, k))
+        .child(panes.child(card));
     // Popovers draw over everything: the model picker, while the agent page has it open.
     let mut overlays = if app.pane == Pane::AgentEditor { agent_editor::overlays(app, k) } else { Vec::new() };
+    overlays.extend(topbar::overlays(app, k));
+    overlays.extend(rail::overlays(app, k));
     overlays.extend(palette::overlays(app, k));
     overlays.extend(shortcuts::overlays(app, k));
     overlays.extend(chat::menu_overlays(app, k));
     rune_kit::root(base, overlays)
 }
+
+/// The chat card's distance from the window's right and bottom edges, and its corners.
+const CARD_GAP: f32 = 8.0;
+const CARD_RADIUS: f32 = 12.0;
 
 fn main_pane(app: &App, k: &Kit) -> El {
     let body = match (app.pane, app.selected_channel()) {
@@ -128,6 +185,8 @@ fn main_pane(app: &App, k: &Kit) -> El {
         (Pane::Settings, _) => settings::view(app, k),
         (Pane::Changes, _) => changes::view(app, k),
         (Pane::Board, _) => board::view(app, k),
+        // Only someone who can make agents gets the form for the first one.
+        (Pane::Chat, _) if !app.core.place().can_manage() => nothing_yet(k),
         (Pane::AgentEditor | Pane::Chat, _) => agent_editor::view(app, k),
     };
     let mut pane = col().key("main").grow(1.0).min_w(0.0).h_full();
@@ -144,6 +203,9 @@ fn main_pane(app: &App, k: &Kit) -> El {
     }
     if let Some(error) = &app.error {
         pane = pane.child(error_banner(error, k));
+    }
+    if app.leave_pending() {
+        pane = pane.child(unsaved_banner(k));
     }
     pane.child(body)
 }
@@ -164,6 +226,59 @@ fn error_banner(message: &str, k: &Kit) -> El {
                 .on_press(App::dismiss_error)
                 .build(k)
                 .key("dismiss-error"),
+        )
+}
+
+/// A workspace with no chats, for someone who can't make any.
+fn nothing_yet(k: &Kit) -> El {
+    col()
+        .key("nothing-yet")
+        .grow(1.0)
+        .w_full()
+        .center()
+        .gap(6.0)
+        .padding(24.0)
+        .child(text(tr("No chats yet")).font(k.ty.ui_medium).color(k.c.text_base))
+        .child(
+            text(tr("An owner of this workspace adds agents and channels. They show here once there are some."))
+                .font(k.ty.ui)
+                .color(k.c.text_muted)
+                .wrap()
+                .max_w(360.0),
+        )
+}
+
+/// Leaving a form that changed was tried once: what a second try does, and both ways out.
+fn unsaved_banner(k: &Kit) -> El {
+    row()
+        .key("unsaved")
+        .w_full()
+        .px(16.0)
+        .py(8.0)
+        .gap(8.0)
+        .center_y()
+        .fill(k.c.warning.bg)
+        .child(
+            text(tr("You have unsaved changes. Do that again to discard them."))
+                .font(k.ty.ui)
+                .color(k.c.warning.fg)
+                .wrap()
+                .grow(1.0)
+                .shrink(),
+        )
+        .child(
+            Button::new(tr("Keep editing"))
+                .variant(ButtonVariant::Ghost)
+                .on_press(App::keep_editing)
+                .build(k)
+                .key("unsaved-keep"),
+        )
+        .child(
+            Button::new(tr("Discard"))
+                .variant(ButtonVariant::Danger)
+                .on_press(App::discard_form)
+                .build(k)
+                .key("unsaved-discard"),
         )
 }
 
@@ -221,8 +336,8 @@ pub fn dot(color: Color, size: f32) -> El {
     el().size(size, size).radius(size / 2.0).fill(color)
 }
 
-/// A pane header that drags the window. On macOS the window buttons sit over the left end of
-/// the sidebar's header, under a transparent titlebar, so the sidebar keeps that end clear.
+/// A pane header that drags the window. The window buttons sit over the top bar's left end on
+/// macOS, so headers under it have nothing to keep clear.
 pub fn header_bar(key: &str) -> El {
     row().key(key.to_string()).w_full().h(52.0).px(16.0).gap(10.0).center_y().window_drag()
 }

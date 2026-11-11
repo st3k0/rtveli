@@ -7,7 +7,7 @@ use rune::{El, col, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, Kit, TextArea, TextInput};
 
 use super::{avatar, chat, form, header_bar, separator, tone};
-use crate::app::App;
+use crate::app::{App, Confirm};
 
 pub fn view(app: &App, k: &Kit) -> El {
     let header = header_bar("board-header")
@@ -68,7 +68,7 @@ pub fn view(app: &App, k: &Kit) -> El {
                 row()
                     .gap(6.0)
                     .center_y()
-                    .child(text(tr(status_label(status))).font(k.ty.small_medium).color(k.c.text_muted))
+                    .child(text(super::plan::status_word(status)).font(k.ty.small_medium).color(k.c.text_muted))
                     .child(text(tasks.len().to_string()).font(k.ty.small).color(k.c.text_faint)),
             );
         if tasks.is_empty() {
@@ -249,16 +249,14 @@ fn task_form(app: &App, k: &Kit) -> El {
     }
     let mut buttons = row().w_full().gap(8.0);
     if let Some(id) = editor.editing.filter(|_| app.core.place().can_manage()) {
-        buttons = buttons.child(
-            Button::new(tr("Delete task"))
-                .variant(ButtonVariant::GhostMuted)
-                .on_press(move |s: &mut App| {
-                    s.delete_task(id);
-                    s.cancel_task();
-                })
-                .build(k)
-                .key("task-delete"),
-        );
+        buttons = buttons.child(form::remove_button(
+            mark("Delete task"),
+            "task-delete".into(),
+            app.confirming == Some(Confirm::Task(id)),
+            "",
+            move |s: &mut App| s.delete_task(id),
+            k,
+        ));
     }
     out.child(
         buttons
@@ -278,14 +276,4 @@ fn task_form(app: &App, k: &Kit) -> El {
                     .key("task-save"),
             ),
     )
-}
-
-/// A column's name, as the board shows it.
-pub(crate) fn status_label(status: TaskStatus) -> &'static str {
-    match status {
-        TaskStatus::Todo => mark("To do"),
-        TaskStatus::Doing => mark("Doing"),
-        TaskStatus::Review => mark("In review"),
-        TaskStatus::Done => mark("Done"),
-    }
 }

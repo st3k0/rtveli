@@ -90,6 +90,15 @@ impl WorkflowEditor {
         }
     }
 
+    /// Every field in one line, valid or not, to tell whether the form changed since it opened.
+    pub(super) fn print(&self) -> String {
+        let steps: Vec<_> = self.steps.iter().map(|s| (s.kind, s.agent, s.text.text.as_str())).collect();
+        format!(
+            "{:?}",
+            (&self.name.text, self.channel, self.scheduled, &self.days, &self.time.text, steps, self.paused)
+        )
+    }
+
     /// The workflow the form describes, or what to fix first.
     pub fn spec(&self) -> Result<WorkflowSpec, String> {
         let channel = self.channel.ok_or_else(|| tr("Choose the channel it runs in."))?;
@@ -128,6 +137,9 @@ pub fn parse_time(text: &str) -> Option<(u8, u8)> {
 impl App {
     /// A new workflow, in the open group channel if there is one.
     pub fn new_workflow(&mut self) {
+        if !self.may_leave() {
+            return;
+        }
         self.section = super::Section::Workflows;
         let channel = self
             .selected_channel()
@@ -137,14 +149,19 @@ impl App {
         self.workflow_editor = WorkflowEditor::for_new(channel.map(|c| c.0), channel.and_then(|c| c.1));
         self.pane = Pane::WorkflowEditor;
         self.error = None;
+        self.form_kept();
     }
 
     pub fn edit_workflow(&mut self, id: WorkflowId) {
+        if !self.may_leave() {
+            return;
+        }
         self.section = super::Section::Workflows;
         if let Some(workflow) = self.core.workflow(id) {
             self.workflow_editor = WorkflowEditor::for_workflow(workflow);
             self.pane = Pane::WorkflowEditor;
             self.error = None;
+            self.form_kept();
             self.load_workflow_runs();
         }
     }
@@ -230,8 +247,12 @@ impl App {
             Ok(Outcome::WorkflowCreated(id)) => {
                 self.workflow_editor.workflow = Some(id);
                 self.workflow_editor.error = None;
+                self.form_kept();
             }
-            Ok(_) => self.workflow_editor.error = None,
+            Ok(_) => {
+                self.workflow_editor.error = None;
+                self.form_kept();
+            }
             Err(e) => self.workflow_editor.error = Some(e.to_string()),
         }
     }
@@ -263,6 +284,7 @@ impl App {
             self.workflow_editor.error = Some(e.to_string());
             return;
         }
+        self.form_done();
         self.close_editor();
     }
 }

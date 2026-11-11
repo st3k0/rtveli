@@ -81,6 +81,25 @@ pub fn error(key: &str, message: &str, k: &Kit) -> El {
     text(message.to_string()).key(key.to_string()).font(k.ty.ui).color(k.c.danger.fg).wrap().w_full()
 }
 
+/// A list row's remove button: `label`, then a red "Sure? Press again" until the second press.
+/// `label` and `help` are translated here: pass `mark("…")` literals (`help` may be empty).
+pub fn remove_button(
+    label: &'static str,
+    key: String,
+    asking: bool,
+    help: &str,
+    press: impl Fn(&mut App) + 'static,
+    k: &Kit,
+) -> El {
+    let mut button = Button::new(if asking { tr("Sure? Press again") } else { tr(label) })
+        .variant(if asking { ButtonVariant::Danger } else { ButtonVariant::GhostMuted })
+        .on_press(press);
+    if !help.is_empty() {
+        button = button.help(tr(help));
+    }
+    button.build(k).key(key)
+}
+
 /// Deleting from a form takes two presses: the first asks.
 pub struct Delete {
     /// What goes ("Delete Ada and all of its history?"), translated.

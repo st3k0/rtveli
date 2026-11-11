@@ -82,6 +82,8 @@ impl App {
             self.hovered = Some(anchor);
         } else if self.hovered == Some(anchor) {
             self.hovered = None;
+            // Its "Copied" tick has said its piece.
+            self.copied = None;
         }
     }
 
@@ -367,6 +369,10 @@ impl App {
         // Escape leaves a reply before it stops anything.
         if key.key == Key::Escape && self.replying.is_some() {
             self.replying = None;
+            return true;
+        }
+        // And puts away details lying over the chat before it stops the agents under them.
+        if key.key == Key::Escape && self.close_floating_details() {
             return true;
         }
         match key.key {

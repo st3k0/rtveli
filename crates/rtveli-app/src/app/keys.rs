@@ -14,7 +14,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     (mark("⌘N"), mark("New agent")),
     (mark("Return"), mark("Send; ⇧Return starts a new line")),
     (mark("↑"), mark("In an empty message box, bring back your last message")),
-    (mark("Esc"), mark("Leave a field; again, close the open page. In an empty message box, stop the agents")),
+    (mark("Esc"), mark("Close a menu or the open page. In an empty message box, stop the agents")),
     (mark("⇧⌘B"), mark("Show or hide the list")),
     (mark("⌥⌘I"), mark("Show or hide the details")),
     (mark("⌘/"), mark("These shortcuts")),
@@ -47,6 +47,9 @@ impl App {
     /// ⌘1 opens the list's first chat, ⌘9 its ninth.
     pub fn open_nth_chat(&mut self, n: usize) -> bool {
         let Some(chat) = n.checked_sub(1).and_then(|i| self.chat_order().get(i).copied()) else { return false };
+        if !self.may_leave() {
+            return true;
+        }
         self.section = Section::Chats;
         match chat {
             ChatRef::Channel(id) => self.open_channel(id),
@@ -66,6 +69,15 @@ impl App {
         self.shortcuts = false;
     }
 
+    /// Put away the details floating over the chat in a narrow window. Whether they were there.
+    pub fn close_floating_details(&mut self) -> bool {
+        let floating = self.pane == Pane::Chat && self.is_narrow() && self.right_floating;
+        if floating {
+            self.right_floating = false;
+        }
+        floating
+    }
+
     /// ⌘F: the palette, which searches what was said once two letters are typed.
     pub fn search(&mut self) {
         self.shortcuts = false;
@@ -81,8 +93,19 @@ impl App {
             self.shortcuts = false;
             return true;
         }
+        if self.create_menu || self.workspace_menu {
+            self.create_menu = false;
+            self.workspace_menu = false;
+            return true;
+        }
+        if self.close_floating_details() {
+            return true;
+        }
         if self.pane == Pane::Chat || self.selected_channel().is_none() {
             return false;
+        }
+        if !self.may_leave() {
+            return true;
         }
         self.close_editor();
         self.section = Section::Chats;

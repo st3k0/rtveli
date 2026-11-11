@@ -163,19 +163,27 @@ impl AgentEditor {
 
 impl App {
     pub fn new_agent(&mut self) {
+        if !self.may_leave() {
+            return;
+        }
         // A look nobody has yet, as far as the next id goes.
         let next = self.core.agents().iter().map(|a| a.id.0).max().unwrap_or(0) + 1;
         self.agent_editor = AgentEditor::for_new(self.core.agents_folder(), Look::for_id(next));
         self.pane = Pane::AgentEditor;
         self.error = None;
+        self.form_kept();
     }
 
     pub fn edit_agent(&mut self, agent: AgentId) {
+        if !self.may_leave() {
+            return;
+        }
         let base = self.core.agents_folder();
         if let Some(agent) = self.core.agent(agent) {
             self.agent_editor = AgentEditor::for_agent(agent, base);
             self.pane = Pane::AgentEditor;
             self.error = None;
+            self.form_kept();
         }
     }
 
@@ -186,8 +194,14 @@ impl App {
             None => Command::CreateAgent { spec },
         };
         match self.core.execute(command) {
-            Ok(Outcome::AgentCreated(id)) => self.open_agent(id),
-            Ok(_) => self.close_editor(),
+            Ok(Outcome::AgentCreated(id)) => {
+                self.form_done();
+                self.open_agent(id);
+            }
+            Ok(_) => {
+                self.form_done();
+                self.close_editor();
+            }
             Err(e) => self.agent_editor.error = Some(e.to_string()),
         }
     }

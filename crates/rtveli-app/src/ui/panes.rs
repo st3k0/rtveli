@@ -49,7 +49,10 @@ pub fn docked(
     k: &Kit,
 ) -> El {
     let grip = grip(key, state, access, leading);
-    let border = el().w(1.0).h_full().fill(k.c.border_weak);
+    // The list sits on the window's colour beside the chat's card, whose own edge is the line;
+    // the details divide from the chat inside the card.
+    let line = if leading { k.c.border_weak.alpha(0.0) } else { k.c.border_weak };
+    let border = el().w(1.0).h_full().fill(line);
     let body = el().w(state.width()).h_full().child(content);
     let pane = if leading {
         rune::row().h_full().child(body).child(border)

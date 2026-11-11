@@ -10,7 +10,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use rtveli_core::model::{AgentId, Channel, ChannelId, ChannelKind, ChannelSpec, MessageId};
-use rtveli_core::{Command, Outcome, Posted, Ticket, Wake, Workspace};
+use rtveli_core::{Command, Outcome, Place, Posted, Ticket, Wake, Workspace};
 use rune::TextEdit;
 use rune_kit::shell::PaneState;
 
@@ -148,6 +148,8 @@ pub enum Section {
     /// Channels and agents' direct messages, most recent first.
     #[default]
     Chats,
+    /// Every agent, with what each is doing now.
+    Agents,
     Workflows,
     /// The task board.
     Tasks,
@@ -196,12 +198,20 @@ pub struct App {
     pub suggest: Suggest,
     /// Files attached to the message being written.
     pub attaching: Vec<rtveli_core::model::Attachment>,
+    /// What was being written in the chats that aren't open: switching away loses nothing.
+    pub drafts: HashMap<ChannelId, Draft>,
     /// The sidebar's search: it lists only what matches.
     pub search: TextEdit,
     /// Step groups (by their first message) the person opened or closed, against the default.
     pub toggled: HashSet<MessageId>,
     /// The last command error, shown until dismissed or replaced.
     pub error: Option<String>,
+    /// What a first press asked about removing; pressing again removes it.
+    pub confirming: Option<Confirm>,
+    /// The open form as it was when it opened, to tell whether leaving it would lose anything.
+    form_opened: Option<String>,
+    /// The form as it was when leaving it was first tried: trying again discards it.
+    leave_asked: Option<String>,
     /// A hint about the last message ("nobody was mentioned"), shown until the next one.
     pub hint: Option<String>,
     /// Diffs are computed once per edit, not every frame.
@@ -216,6 +226,12 @@ pub struct App {
     pub palette: Option<Palette>,
     /// The shortcut sheet (⌘/) is open.
     pub shortcuts: bool,
+    /// The rail's + menu (new channel, agent, workflow, task) is open.
+    pub create_menu: bool,
+    /// The top bar's workspace menu is open.
+    pub workspace_menu: bool,
+    /// The strip above the composer that shows who's working is folded to its header.
+    pub activity_folded: bool,
     /// The message a search went to, marked until another channel opens.
     pub highlight: Option<MessageId>,
     /// The list beside the rail: its width, and whether it shows.
@@ -254,6 +270,43 @@ pub struct App {
     thumbnails: RefCell<HashMap<rtveli_core::model::AttachmentId, rune::Image>>,
     /// How the window looks and behaves on this computer.
     pub prefs: Prefs,
+}
+
+/// Something removed for good from a list, which takes two presses: the first only asks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Confirm {
+    Task(rtveli_core::model::TaskId),
+    /// An agent's budget, or the workspace's.
+    Budget(Option<AgentId>),
+    /// A model's price.
+    Price(String),
+    Rule(rtveli_core::model::RuleId),
+    Memory(rtveli_core::model::MemoryId),
+    Skill(rtveli_core::model::SkillId),
+}
+
+/// A message being written in a chat that isn't the open one: its words, files and what it answers.
+#[derive(Default)]
+pub struct Draft {
+    pub text: String,
+    pub attaching: Vec<rtveli_core::model::Attachment>,
+    pub replying: Option<rtveli_core::model::Reply>,
+}
+
+impl Draft {
+    fn is_empty(&self) -> bool {
+        self.text.trim().is_empty() && self.attaching.is_empty() && self.replying.is_none()
+    }
+
+    /// What the list says of it: its words, or its first file's name.
+    pub fn line(&self) -> String {
+        let text = self.text.trim();
+        if text.is_empty() {
+            self.attaching.first().map(|a| a.name.clone()).unwrap_or_default()
+        } else {
+            text.to_string()
+        }
+    }
 }
 
 /// Below this width the details float over the chat instead of sitting beside it.
@@ -313,10 +366,14 @@ impl App {
             replying: None,
             editing: None,
             attaching: Vec::new(),
+            drafts: HashMap::new(),
             suggest: Suggest::default(),
             search: TextEdit::default(),
             toggled: HashSet::new(),
             error: None,
+            confirming: None,
+            form_opened: None,
+            leave_asked: None,
             hint: None,
             diffs: RefCell::default(),
             pending: HashMap::new(),
@@ -325,6 +382,9 @@ impl App {
             watch: Watch::default(),
             palette: None,
             shortcuts: false,
+            create_menu: false,
+            workspace_menu: false,
+            activity_folded: false,
             highlight: None,
             left: PaneState::new(272.0).range(220.0, 360.0),
             right: PaneState::new(300.0).range(260.0, 420.0),
@@ -365,6 +425,9 @@ impl App {
         self.reset_secrets();
         self.watch = Watch::default();
         self.watch();
+        // Another workspace's chats aren't these: nothing written there carries over.
+        self.drafts.clear();
+        self.selected = None;
         self.select(self.core.channels().first().map(|c| c.id));
         self.pane = Pane::Chat;
         if self.core.agents().is_empty() && self.core.place().can_manage() {
@@ -379,6 +442,7 @@ impl App {
             self.hovered = None;
             self.menu = None;
             self.at_bottom = true;
+            self.swap_draft(channel);
         }
         self.selected = channel;
         self.core.show(channel);
@@ -404,12 +468,34 @@ impl App {
             self.select(self.core.channels().first().map(|c| c.id));
         }
         if changed {
+            self.drafts.retain(|channel, _| self.core.channel(*channel).is_some());
             self.watch();
             self.mark_read();
         }
         // Cheap when nothing moved: it compares the latest run with the list's first.
         changed |= self.follow_workflow_runs();
         changed
+    }
+
+    /// Keep what's being written in the open chat for when it opens again, and bring back what
+    /// was being written in `next`. A chat that's gone keeps nothing.
+    fn swap_draft(&mut self, next: Option<ChannelId>) {
+        let leaving = Draft {
+            text: std::mem::take(&mut self.composer.text),
+            attaching: std::mem::take(&mut self.attaching),
+            replying: self.replying.take(),
+        };
+        if let Some(open) = self.selected.filter(|&c| self.core.channel(c).is_some()) {
+            if leaving.is_empty() {
+                self.drafts.remove(&open);
+            } else {
+                self.drafts.insert(open, leaving);
+            }
+        }
+        let draft = next.and_then(|c| self.drafts.remove(&c)).unwrap_or_default();
+        self.composer = focused(&draft.text);
+        self.attaching = draft.attaching;
+        self.replying = draft.replying;
     }
 
     /// Send a chat command without waiting for it (on a server, it takes a moment).
@@ -425,11 +511,16 @@ impl App {
     fn answered(&mut self, followup: Followup, answer: Result<Outcome, rtveli_core::CoreError>) {
         match (followup, answer) {
             (Followup::Send { channel, text, attachments }, Err(e)) => {
-                if self.selected == Some(channel) && self.composer.text.trim().is_empty() {
-                    self.composer = focused(&text);
-                }
-                if self.selected == Some(channel) && self.attaching.is_empty() {
-                    self.attaching = attachments;
+                if self.selected == Some(channel) {
+                    if self.composer.text.trim().is_empty() {
+                        self.composer = focused(&text);
+                    }
+                    if self.attaching.is_empty() {
+                        self.attaching = attachments;
+                    }
+                } else if self.core.channel(channel).is_some() {
+                    // Its chat isn't the open one any more: it waits there, unless something newer does.
+                    self.drafts.entry(channel).or_insert(Draft { text, attaching: attachments, replying: None });
                 }
                 self.error = Some(e.to_string());
             }
@@ -449,16 +540,17 @@ impl App {
     }
 
     pub fn open_channel(&mut self, id: ChannelId) {
+        if !self.may_leave() {
+            return;
+        }
         if self.selected != Some(id) {
-            self.composer = focused("");
-            self.attaching.clear();
-            self.replying = None;
             self.editing = None;
             self.hint = None;
         }
         self.select(Some(id));
         self.pane = Pane::Chat;
         self.error = None;
+        self.confirming = None;
     }
 
     /// Open the agent's direct channel.
@@ -484,6 +576,9 @@ impl App {
     }
 
     pub fn show_section(&mut self, section: Section) {
+        if section == Section::Tasks && !self.may_leave() {
+            return;
+        }
         self.section = section;
         if section == Section::Tasks {
             self.pane = Pane::Board;
@@ -564,6 +659,9 @@ impl App {
 
     /// Settings' parts take the list's place, so the list shows.
     pub fn open_settings(&mut self) {
+        if !self.may_leave() {
+            return;
+        }
         self.pane = Pane::Settings;
         self.error = None;
         self.choose_settings_tab(self.settings_tab);
@@ -581,6 +679,7 @@ impl App {
     /// Show a part of Settings. Addresses shown once go with the part they were made in.
     pub fn choose_settings_tab(&mut self, tab: SettingsTab) {
         self.settings_tab = tab;
+        self.confirming = None;
         self.reset_secrets();
         if tab == SettingsTab::Usage {
             self.load_usage();
@@ -628,12 +727,102 @@ impl App {
         self.post(Command::StopAll, Followup::Chat);
     }
 
+    pub fn toggle_create_menu(&mut self) {
+        self.create_menu = !self.create_menu;
+        self.workspace_menu = false;
+    }
+
+    pub fn close_create_menu(&mut self) {
+        self.create_menu = false;
+    }
+
+    pub fn toggle_workspace_menu(&mut self) {
+        self.workspace_menu = !self.workspace_menu;
+        self.create_menu = false;
+    }
+
+    pub fn close_workspace_menu(&mut self) {
+        self.workspace_menu = false;
+    }
+
+    /// Fold the strip above the composer to its header, or open it again.
+    pub fn toggle_activity(&mut self) {
+        self.activity_folded = !self.activity_folded;
+    }
+
     pub fn answer_approval(&mut self, run: rtveli_core::model::RunId, approve: bool) {
         self.post(Command::AnswerApproval { run, approve }, Followup::Chat);
     }
 
+    /// Whether `what` may go: the first press asks, the second (of the same thing) says yes.
+    pub(super) fn confirmed(&mut self, what: Confirm) -> bool {
+        if self.confirming.as_ref() == Some(&what) {
+            self.confirming = None;
+            return true;
+        }
+        self.confirming = Some(what);
+        false
+    }
+
+    /// The open form's fields in one line, to compare with how it opened; `None` where no form is.
+    fn form_print(&self) -> Option<String> {
+        match self.pane {
+            Pane::AgentEditor => Some(format!("{:?}", self.agent_editor.spec(self.core.place() == Place::Here))),
+            Pane::ChannelEditor => Some(format!("{:?}", self.channel_editor.spec())),
+            Pane::WorkflowEditor => Some(self.workflow_editor.print()),
+            _ => None,
+        }
+    }
+
+    /// A form just opened, or was just saved: this is what it has to change from to lose anything.
+    pub(super) fn form_kept(&mut self) {
+        self.form_opened = self.form_print();
+        self.leave_asked = None;
+    }
+
+    /// The open form is done with (saved, or what it edited is gone): leaving it loses nothing.
+    pub(super) fn form_done(&mut self) {
+        self.form_opened = None;
+        self.leave_asked = None;
+    }
+
+    /// Whether the open form may close. It may when nothing in it changed; when something did,
+    /// the first try only asks, and trying again with the form as it was then discards it.
+    pub(super) fn may_leave(&mut self) -> bool {
+        let now = self.form_print();
+        let changed = matches!((&now, &self.form_opened), (Some(now), Some(opened)) if now != opened);
+        if !changed {
+            self.leave_asked = None;
+            return true;
+        }
+        if self.leave_asked == now {
+            self.form_done();
+            return true;
+        }
+        self.leave_asked = now;
+        false
+    }
+
+    /// Leaving the open form was tried and would lose what changed in it: the window says so.
+    pub fn leave_pending(&self) -> bool {
+        self.leave_asked.is_some() && self.leave_asked == self.form_print()
+    }
+
+    pub fn keep_editing(&mut self) {
+        self.leave_asked = None;
+    }
+
+    /// Drop what changed in the open form and go back to the chat.
+    pub fn discard_form(&mut self) {
+        self.form_done();
+        self.close_editor();
+    }
+
     /// Back to the open channel, or the first there is.
     pub fn close_editor(&mut self) {
+        if !self.may_leave() {
+            return;
+        }
         if self.selected_channel().is_none() {
             self.select(self.core.channels().first().map(|c| c.id));
         }
@@ -649,16 +838,24 @@ impl App {
     // Channels
 
     pub fn new_channel(&mut self) {
+        if !self.may_leave() {
+            return;
+        }
         self.channel_editor = ChannelEditor::for_new();
         self.pane = Pane::ChannelEditor;
         self.error = None;
+        self.form_kept();
     }
 
     pub fn edit_channel(&mut self) {
+        if !self.may_leave() {
+            return;
+        }
         if let Some(channel) = self.selected_channel().filter(|c| c.kind == ChannelKind::Group) {
             self.channel_editor = ChannelEditor::for_channel(channel);
             self.pane = Pane::ChannelEditor;
             self.error = None;
+            self.form_kept();
         }
     }
 
@@ -688,8 +885,14 @@ impl App {
             None => Command::CreateChannel { spec },
         };
         match self.core.execute(command) {
-            Ok(Outcome::ChannelCreated(id)) => self.open_channel(id),
-            Ok(_) => self.close_editor(),
+            Ok(Outcome::ChannelCreated(id)) => {
+                self.form_done();
+                self.open_channel(id);
+            }
+            Ok(_) => {
+                self.form_done();
+                self.close_editor();
+            }
             Err(e) => self.channel_editor.error = Some(e.to_string()),
         }
     }
@@ -708,6 +911,7 @@ impl App {
     }
 
     pub(super) fn after_delete(&mut self) {
+        self.form_done();
         self.select(self.core.channels().first().map(|c| c.id));
         match self.selected {
             Some(id) => self.open_channel(id),
@@ -725,6 +929,9 @@ pub struct ConnectForm {
 
 impl App {
     pub fn open_connect(&mut self) {
+        if !self.may_leave() {
+            return;
+        }
         let saved = self.places.as_ref().and_then(Places::saved_link).map(|l| l.to_string()).unwrap_or_default();
         self.connect = ConnectForm { link: focused(&saved), error: None };
         self.pane = Pane::Connect;

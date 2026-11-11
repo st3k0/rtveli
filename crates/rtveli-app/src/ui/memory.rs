@@ -1,12 +1,12 @@
 //! What agents remember, as a list with Forget, and a field to add a note.
 
 use rtveli_core::model::AgentId;
-use rtveli_i18n::tr;
+use rtveli_i18n::{mark, tr};
 use rune::{El, col, row, text};
-use rune_kit::{Button, ButtonVariant, Kit, TextInput};
+use rune_kit::{Button, Kit, TextInput};
 
 use super::form;
-use crate::app::App;
+use crate::app::{App, Confirm};
 
 /// An agent's notes (`Some`), or the team's (`None`), with a field to add one.
 pub fn view(app: &App, agent: Option<AgentId>, k: &Kit) -> El {
@@ -30,13 +30,14 @@ pub fn view(app: &App, agent: Option<AgentId>, k: &Kit) -> El {
             .center_y()
             .child(text(note.text.clone()).font(k.ty.ui).color(k.c.text_base).wrap().grow(1.0).shrink());
         if manage {
-            line = line.child(
-                Button::new(tr("Forget"))
-                    .variant(ButtonVariant::GhostMuted)
-                    .on_press(move |s: &mut App| s.forget(id))
-                    .build(k)
-                    .key(format!("memory-forget-{}", id.0)),
-            );
+            line = line.child(form::remove_button(
+                mark("Forget"),
+                format!("memory-forget-{}", id.0),
+                app.confirming == Some(Confirm::Memory(id)),
+                "",
+                move |s: &mut App| s.forget(id),
+                k,
+            ));
         }
         if i > 0 {
             body = body.child(rune::el().w_full().h(1.0).fill(k.c.border_weak));

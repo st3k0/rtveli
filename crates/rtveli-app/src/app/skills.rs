@@ -4,7 +4,7 @@ use rtveli_core::Command;
 use rtveli_core::model::{SkillId, SkillSpec};
 use rune::TextEdit;
 
-use super::{App, focused};
+use super::{App, Confirm, focused};
 
 /// The skill being written: a new one, or (`editing`) one that exists.
 #[derive(Default)]
@@ -55,7 +55,11 @@ impl App {
         self.skill_form = SkillForm::default();
     }
 
+    /// The first press asks; the second deletes the skill.
     pub fn delete_skill(&mut self, skill: SkillId) {
+        if !self.confirmed(Confirm::Skill(skill)) {
+            return;
+        }
         self.skill_form.error = self.core.execute(Command::DeleteSkill { skill }).err().map(|e| e.to_string());
     }
 }

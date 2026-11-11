@@ -1,31 +1,28 @@
-//! The rail down the window's left edge: the sections the list beside it shows (chats, tasks,
-//! workflows), the providers the agents run on with how much of each plan is used, and settings.
-//! On macOS the window buttons sit over its top.
+//! The rail down the window's left edge, under the top bar: + to make something, the sections
+//! the list beside it shows (chats, agents, tasks, workflows), the providers the agents run on
+//! with how much of each plan is used, and settings.
 
 use rtveli_core::Status;
 use rtveli_core::model::{ProviderKind, RunStatus};
 use rtveli_i18n::{mark, tr, trf};
 use rune::{Color, El, Icon, col, el, icon, row, spacer};
-use rune_kit::Kit;
+use rune_kit::{Kit, Placement};
 
-use super::{header_bar, icons, logos, tone};
+use super::{icons, logos, popmenu, tone};
 use crate::app::{App, Pane, Section, short_label};
 
-pub const WIDTH: f32 = 72.0;
+pub const WIDTH: f32 = 56.0;
+/// A rail button's side.
+const TILE: f32 = 40.0;
 
 pub fn view(app: &App, k: &Kit) -> El {
-    let mut rail = col()
-        .key("rail")
-        .w(WIDTH)
-        .h_full()
-        .pb(14.0)
-        .gap(6.0)
-        .items_center()
-        .fill(k.c.bg_deep)
-        // The window buttons' strip, which also drags the window.
-        .child(header_bar("rail-header").w(WIDTH).px(0.0));
+    let mut rail = col().key("rail").w(WIDTH).h_full().pt(4.0).pb(12.0).gap(4.0).items_center();
+    if app.core.place().can_manage() {
+        rail = rail.child(create_button(app, k)).child(el().w(24.0).h(1.0).my(4.0).fill(k.c.border_weak));
+    }
     for (section, glyph, label) in [
         (Section::Chats, &icons::MESSAGE_SQUARE, mark("Chats")),
+        (Section::Agents, &icons::BOT, mark("Agents")),
         (Section::Tasks, &icons::SQUARE_KANBAN, mark("Tasks")),
         (Section::Workflows, &icons::WORKFLOW, mark("Workflows")),
     ] {
@@ -36,21 +33,67 @@ pub fn view(app: &App, k: &Kit) -> El {
         rail = rail.child(provider(app, kind, k));
     }
     let settings = app.pane == Pane::Settings;
-    rail.child(el().w(28.0).h(1.0).my(4.0).fill(k.c.border_weak)).child(button(
+    rail.child(el().w(24.0).h(1.0).my(4.0).fill(k.c.border_weak)).child(button(
         "rail-settings",
         &tr("Settings"),
-        icon(&icons::SETTINGS, 21.0).color(if settings { k.c.text_base } else { k.c.text_muted }),
+        icon(&icons::SETTINGS, 20.0).color(if settings { k.c.text_base } else { k.c.text_muted }),
         settings,
         App::open_settings,
         k,
     ))
 }
 
+/// + : a menu of what can be made.
+fn create_button(app: &App, k: &Kit) -> El {
+    let label = tr("New…");
+    let tile = row()
+        .key("rail-new")
+        .role("button")
+        .label(label.clone())
+        .help(label)
+        .focusable(true)
+        .expanded(app.create_menu)
+        .size(TILE, TILE)
+        .radius(10.0)
+        .center()
+        .border(1.0, k.c.border_weak)
+        .child(icon(&icons::PLUS, 20.0).color(k.c.text_base))
+        .on_press(App::toggle_create_menu);
+    let tile = if app.create_menu { tile.fill(tone(k, 0.1)) } else { k.interactive(tile) };
+    row().w(WIDTH).justify_center().child(tile)
+}
+
+/// The + menu, while open.
+pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
+    if !app.create_menu {
+        return Vec::new();
+    }
+    let entry = |key: &str, glyph: &'static Icon, label: &str, make: fn(&mut App)| {
+        popmenu::item(
+            key,
+            glyph,
+            tr(label),
+            move |s: &mut App| {
+                s.create_menu = false;
+                make(s);
+            },
+            k,
+        )
+    };
+    let rows = vec![
+        entry("new-channel", &icons::HASH, mark("New channel"), App::new_channel),
+        entry("new-agent", &icons::BOT, mark("New agent"), App::new_agent),
+        entry("new-task", &icons::LIST_TODO, mark("New task"), App::new_task),
+        entry("new-workflow", &icons::WORKFLOW, mark("New workflow"), App::new_workflow),
+    ];
+    popmenu::overlays("create", "rail-new", Placement::RightStart, App::close_create_menu, rows, k)
+}
+
 /// A section of the list, with a dot when something there needs you or is under way.
 fn section_button(app: &App, section: Section, glyph: &'static Icon, label: &str, k: &Kit) -> El {
     let chosen = app.section == section && app.pane != Pane::Settings;
     let color = if chosen { k.c.text_base } else { k.c.text_muted };
-    let mut face = el().size(22.0, 22.0).child(icon(glyph, 21.0).color(color).absolute(0.0, 0.0));
+    let mut face = el().size(20.0, 20.0).child(icon(glyph, 20.0).color(color).absolute(0.0, 0.0));
     let unread: usize = match section {
         Section::Chats => app.core.channels().iter().map(|c| app.core.unread(c.id)).sum(),
         _ => 0,
@@ -58,7 +101,7 @@ fn section_button(app: &App, section: Section, glyph: &'static Icon, label: &str
     match attention(app, section, k) {
         // Something to answer comes first; then what you haven't read; then work under way.
         Some(dot) if dot == k.c.warning.fg || unread == 0 => {
-            face = face.child(el().size(9.0, 9.0).radius(4.5).fill(dot).border(1.5, k.c.bg_deep).absolute(15.0, -2.0));
+            face = face.child(el().size(9.0, 9.0).radius(4.5).fill(dot).border(1.5, k.c.bg_deep).absolute(14.0, -2.0));
         }
         _ if unread > 0 => {
             let pill = super::sidebar::count_pill("rail-unread", unread, k).border(1.5, k.c.bg_deep);
@@ -68,6 +111,7 @@ fn section_button(app: &App, section: Section, glyph: &'static Icon, label: &str
     }
     let key = match section {
         Section::Chats => "rail-chats",
+        Section::Agents => "rail-agents",
         Section::Workflows => "rail-workflows",
         Section::Tasks => "rail-tasks",
     };
@@ -99,6 +143,15 @@ fn attention(app: &App, section: Section, k: &Kit) -> Option<Color> {
                 .any(|w| core.active_run(w.id).is_some_and(|r| r.status == RunStatus::AwaitingApproval));
             if asking || approving { Some(k.c.warning.fg) } else { core.any_busy().then_some(k.c.info.fg) }
         }
+        // An agent asking something, else one at work.
+        Section::Agents => {
+            let asking = core.channels().iter().any(|c| !core.permissions(c.id).is_empty());
+            if asking {
+                Some(k.c.warning.fg)
+            } else {
+                core.agents().iter().any(|a| core.agent_status(a.id).is_busy()).then_some(k.c.info.fg)
+            }
+        }
         // Work waiting for a person to check it, else work under way.
         Section::Tasks => {
             let tasks = core.tasks();
@@ -115,7 +168,7 @@ fn attention(app: &App, section: Section, k: &Kit) -> Option<Color> {
     }
 }
 
-/// A rail button: 44 points square, filled and marked on the left when chosen.
+/// A rail button: 40 points square, filled and marked on the left when chosen.
 fn button(key: &str, label: &str, face: El, chosen: bool, press: impl Fn(&mut App) + 'static, k: &Kit) -> El {
     let tile = row()
         .key(key.to_string())
@@ -123,8 +176,8 @@ fn button(key: &str, label: &str, face: El, chosen: bool, press: impl Fn(&mut Ap
         .label(label.to_string())
         .help(label.to_string())
         .focusable(true)
-        .size(44.0, 44.0)
-        .radius(12.0)
+        .size(TILE, TILE)
+        .radius(10.0)
         .center()
         .child(face)
         .on_press(press);
@@ -162,26 +215,26 @@ fn provider(app: &App, kind: ProviderKind, k: &Kit) -> El {
         help.push('\n');
         help.push_str(&trf("Plan used: {usage}", &[("usage", &usage)]));
     }
-    let mut face = el().size(34.0, 34.0);
+    let mut face = el().size(30.0, 30.0);
     // Inside the ring: how much of the plan is used, where the provider says.
     if let Some(used) = super::plan_used(app, kind) {
         face = face.child(
             rune_kit::ProgressCircle::new(used)
-                .size(34.0)
+                .size(30.0)
                 .build(k)
                 .absolute(0.0, 0.0)
                 .key(format!("rail-usage-{}", kind.id())),
         );
     }
-    face = face.child(row().size(34.0, 34.0).absolute(0.0, 0.0).center().child(logos::logo(kind, 18.0, k)));
+    face = face.child(row().size(30.0, 30.0).absolute(0.0, 0.0).center().child(logos::logo(kind, 16.0, k)));
     row()
         .key(format!("rail-provider-{}", kind.id()))
         .role("button")
         .label(help.clone())
         .help(help)
         .focusable(true)
-        .size(40.0, 40.0)
-        .radius(20.0)
+        .size(36.0, 36.0)
+        .radius(18.0)
         .center()
         .border(2.0, ring)
         .child(face)
