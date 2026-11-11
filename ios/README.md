@@ -1,0 +1,88 @@
+# Rtveli for iPhone and iPad
+
+A client of a running Rtveli: it signs in with an invite link and speaks the same HTTP and WebSocket
+API as the web client. Agents are programs on a computer, so nothing runs on the phone itself.
+
+What it does today: sign in (paste a link, scan its QR code, or open a `rtveli://` link), the list of
+chats, a chat with replies streaming in, steps, diffs, handoffs and checkpoints, permission
+questions, workflow approvals, agents' questions, attachments, `@` mentions, Stop, and notifications
+while the app is open or just left. Not yet: the task board, branch review, editing agents, channels
+and workflows, usage, people.
+
+## Layout
+
+| Folder | What's in it |
+| --- | --- |
+| `RtveliKit/` | A Swift package with everything that isn't a view: the wire types (`Model`), the API client and events socket (`Net`), the store views read (`Store`), what shapes the history (`Present`: grouping, diffs, Markdown, mentions, avatars) and translations (`I18n`). No dependencies. |
+| `Rtveli/` | The app: SwiftUI views that read the store and call its actions, and nothing else. |
+| `RtveliUITests/` | The app end to end, against a running demo server. |
+| `project.yml` | The Xcode project's source ([XcodeGen](https://github.com/yonaskolb/XcodeGen)). `Rtveli.xcodeproj` is generated from it and committed. |
+
+## Build and test
+
+Xcode 16 or later; the app runs on iOS and iPadOS 18 and later.
+
+```sh
+cd ios/RtveliKit && swift test          # the package's tests, on the Mac: no simulator needed
+```
+
+```sh
+xcodebuild -project ios/Rtveli.xcodeproj -scheme Rtveli -destination 'platform=iOS Simulator,name=iPhone 17' build
+```
+
+Or open `ios/Rtveli.xcodeproj` and press Run. For a real device, put your team in
+`ios/Local.xcconfig` (not committed): `DEVELOPMENT_TEAM = ABCDE12345`.
+
+To try it, start the demo team and open its link in the simulator:
+
+```sh
+cargo run -p rtveli-server -- --demo --data /tmp/rtveli-demo     # prints the owner's link
+```
+
+```sh
+xcrun simctl openurl booted "rtveli-http://127.0.0.1:7420/#token=…"
+```
+
+`rtveli://host/#token=…` is an `https://` link under the app's own scheme, and `rtveli-http://` a
+plain `http://` one. Plain http reaches only a computer nearby (an IP address, a bare name or a
+`.local` name): iOS allows an app that much without encryption and no more, so anything else needs
+https in front.
+
+The walkthrough signs in, asks Ada in #launch, answers her permission question and approves a
+workflow, pressing the real buttons. It is skipped unless it's given a link:
+
+```sh
+TEST_RUNNER_RTVELI_LINK="http://127.0.0.1:7420/#token=…" xcodebuild test -project ios/Rtveli.xcodeproj \
+    -scheme Rtveli -destination 'platform=iOS Simulator,name=iPhone 17'
+```
+
+`TEST_RUNNER_RTVELI_SHOTS=/some/folder` keeps a screenshot of each stage there. Give it a fresh
+demo server each time: it expects the demo's empty chats.
+
+## Conventions
+
+- **Views read the store.** `WorkspaceStore` holds what's shown and does what's asked, as `App` does
+  in the desktop app. A view never changes state itself, and logic that can be tested without a
+  screen goes in `RtveliKit`.
+- **Wire types are checked against the server's.** `crates/rtveli-core/tests/wire.rs` writes what a
+  server really sends into `RtveliKit/Tests/RtveliKitTests/Fixtures`, and fails when they're out of
+  date. After changing a type clients see, run
+  `RTVELI_UPDATE_FIXTURES=1 cargo test -p rtveli-core --test wire`, then make `swift test` pass.
+  Types a newer server may add to (a status, a kind of entry) keep what they don't know rather than
+  fail: an older app must still open.
+- **Words go through `tr`.** `tr("Send")`, `trf("Goes to {name}.", ["name": name])`,
+  `trn(count, "{n} step", "{n} steps")` and `mark("…")`, keyed by the English, as in the other
+  clients. `locales/template.json` is built by reading these calls out of the source, so the string
+  comes first and is a plain literal: no `\(…)` in it, no argument label, no constant in its place.
+  After adding or changing one: `RTVELI_UPDATE_LOCALES=1 cargo test -p rtveli-i18n`.
+- **Shared with the other clients:** the history's grouping (`Present/Blocks.swift`, `ui::message::blocks`,
+  `blocks()` in `app.js`) and agents' avatars (`Present/Avatar.swift`, `ui::avatar`, `SHAPES` and
+  `SWATCHES` in `app.js`). Change all three together.
+- **After adding a target or a build setting,** change `project.yml` and run `xcodegen` in `ios/`
+  (`brew install xcodegen`). Files added to `Rtveli/` need nothing: the folder is the target.
+
+## Known limits
+
+- **No push notifications.** The server can't wake a phone, so you're told of things only while the
+  app is open, or for the half-minute or so iOS lets it run after you leave it.
+- Plain http on a local network sends the link's token unencrypted, as the web client does there.

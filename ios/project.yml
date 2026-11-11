@@ -1,0 +1,64 @@
+# The Xcode project is generated from this file: `xcodegen` in this folder, after `brew install
+# xcodegen`. The generated project is committed, so building needs only Xcode.
+name: Rtveli
+options:
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+  developmentLanguage: en
+configFiles:
+  Debug: Config.xcconfig
+  Release: Config.xcconfig
+packages:
+  RtveliKit:
+    path: RtveliKit
+targets:
+  Rtveli:
+    type: application
+    platform: iOS
+    sources:
+      # Views only, picked up from the folder as it is: adding a file needs no project change.
+      - path: Rtveli
+        type: syncedFolder
+    dependencies:
+      - package: RtveliKit
+    settings:
+      base:
+        INFOPLIST_FILE: Support/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        SWIFT_VERSION: "6.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        ENABLE_USER_SCRIPT_SANDBOXING: YES
+        CODE_SIGN_STYLE: Automatic
+  # Drives the real app against a running Rtveli; skipped unless it's given a link (README.md).
+  RtveliUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: RtveliUITests
+        type: syncedFolder
+    dependencies:
+      - target: Rtveli
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "6.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        TEST_TARGET_NAME: Rtveli
+        PRODUCT_BUNDLE_IDENTIFIER: run.rtveli.Rtveli.uitests
+schemes:
+  Rtveli:
+    build:
+      targets:
+        Rtveli: all
+        RtveliUITests: [test]
+    test:
+      config: Debug
+      targets:
+        - RtveliUITests
+    run:
+      config: Debug
+    archive:
+      config: Release

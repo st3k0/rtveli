@@ -1,0 +1,476 @@
+import Foundation
+import Testing
+import os
+
+@testable import RtveliKit
+
+// Holding a chat
+
+private func said(_ id: MessageID, _ text: String) -> Message {
+    Message(id: id, author: .agent(id: 1, name: "Ada"), at: Timestamp(id) * 1000, body: .agent(text: text))
+}
+
+private func whole(_ ids: ClosedRange<MessageID>, epoch: UInt64 = 7, rev: UInt64 = 10, earlier: Bool = false) -> ChannelMessages {
+    ChannelMessages(channel: 1, epoch: epoch, rev: rev, complete: true, messages: ids.map { said($0, "m\($0)") }, earlier: earlier)
+}
+
+private func changed(_ messages: [Message], epoch: UInt64 = 7, rev: UInt64) -> ChannelMessages {
+    ChannelMessages(channel: 1, epoch: epoch, rev: rev, complete: false, messages: messages)
+}
+
+@Test func changesMergeByIdIntoWhatIsHeld() throws {
+    let view = ChannelView(whole(1...3))
+    #expect(view.seen == Seen(epoch: 7, rev: 10))
+    // A streamed entry grows, one arrives after it, and one (late to be stored) lands between.
+    let merged = try #require(view.merging(changed([said(3, "m3, and more"), said(5, "m5")], rev: 12)))
+    let again = try #require(merged.merging(changed([said(4, "m4")], rev: 13)))
+    #expect(again.messages.map(\.id) == [1, 2, 3, 4, 5])
+    #expect(again.messages[2].body.text == "m3, and more")
+    #expect(again.seen == Seen(epoch: 7, rev: 13))
+    // An answer older than what's held never moves the revision back.
+    #expect(try #require(again.merging(changed([], rev: 11))).rev == 13)
+}
+
+@Test func theFixturesChangesMergeAsTheCoresDo() throws {
+    let view = ChannelView(try decode(ChannelMessages.self, "channel_complete"))
+    let merged = try #require(view.merging(try decode(ChannelMessages.self, "channel_changes")))
+    #expect(merged.messages.count == 19 && merged.rev == 42)
+    #expect(merged.messages[17].body.text == "Reading the diff. It looks right.")
+    #expect(merged.messages[18].id == 118)
+}
+
+@Test func anotherRunOfTheServerStartsOver() throws {
+    let view = ChannelView(whole(1...3))
+    #expect(view.merging(changed([said(4, "m4")], epoch: 8, rev: 1)) == nil, "changes against a run we don't have")
+    let fresh = try #require(view.merging(whole(10...12, epoch: 8, rev: 2)))
+    #expect(fresh.messages.map(\.id) == [10, 11, 12] && fresh.seen == Seen(epoch: 8, rev: 2))
+    #expect(view.merging(ChannelMessages(channel: 2, epoch: 7, rev: 11, complete: false, messages: [])) == nil)
+}
+
+@Test func onlyTheLatestAreKeptUntilOlderPagesAreLoaded() throws {
+    let view = ChannelView(whole(1...300))
+    let grown = try #require(view.merging(changed([said(301, "new"), said(302, "newer")], rev: 11)))
+    #expect(grown.messages.count == 300 && grown.messages.first?.id == 3 && grown.earlier)
+
+    var back = ChannelView(whole(101...400, earlier: true))
+    let stale = back.prepend(EarlierMessages(messages: [said(1, "old")], more: true), before: 50)
+    #expect(!stale, "the view moved on")
+    let fits = back.prepend(EarlierMessages(messages: (1...100).map { said($0, "old") }, more: false), before: 101)
+    #expect(fits)
+    #expect(back.messages.count == 400 && !back.earlier && back.loadedEarlier == 100)
+    // Having gone back to read them, nothing drops off the front any more.
+    let more = try #require(back.merging(changed([said(401, "new")], rev: 11)))
+    #expect(more.messages.count == 401 && more.messages.first?.id == 1)
+    // And a whole answer on the same run keeps them in front.
+    let whole = try #require(more.merging(whole(102...401, rev: 12, earlier: true)))
+    #expect(whole.messages.count == 401 && whole.loadedEarlier == 100 && !whole.earlier)
+}
+
+// Refreshing
+
+@MainActor
+@Test func overlappingRefreshesMakeOneMore() async throws {
+    var passes = 0
+    let loop = RefreshLoop(gap: .milliseconds(20), fallback: .seconds(60)) {
+        passes += 1
+        try? await Task.sleep(for: .milliseconds(30))
+    }
+    // Asked three times before it starts: one pass answers them all.
+    for _ in 0..<3 { loop.request() }
+    try await Task.sleep(for: .milliseconds(10))
+    #expect(passes == 1)
+    // Asked four times while it runs: one more pass, not four.
+    for _ in 0..<4 { loop.request() }
+    try await Task.sleep(for: .milliseconds(300))
+    #expect(passes == 2, "the one under way, and one for everything asked meanwhile")
+    loop.request()
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(passes == 3)
+}
+
+@MainActor
+@Test func aSlowTimerAsksToo() async throws {
+    var passes = 0
+    let loop = RefreshLoop(gap: .milliseconds(1), fallback: .milliseconds(40)) { passes += 1 }
+    loop.start()
+    try await Task.sleep(for: .milliseconds(150))
+    loop.stop()
+    let ran = passes
+    #expect(ran >= 2)
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(passes == ran, "stopped")
+}
+
+// Being told
+
+@Test func alertsComeOnceForWhatIsNew() throws {
+    let base = try decode(Snapshot.self, "snapshot")
+    var watch = NotificationWatch()
+    #expect(watch.alerts(for: base).isEmpty, "the first state only notes what's there")
+    #expect(watch.alerts(for: base).isEmpty, "nothing new")
+
+    // Linus asks, and another run waits for approval.
+    var next = base
+    next.channels[2].permissions = [Asking(agent: 2, request: PermissionRequest(title: "Run `git push`", options: []))]
+    next.workflows[1].run = Run(id: 9, status: "awaiting_approval")
+    #expect(watch.alerts(for: next) == [
+        Alert(channel: 3, title: "Linus asks to", body: "Run `git push`"),
+        Alert(channel: 1, title: "Weekly report needs your approval", body: "Approve or reject it in #launch."),
+    ])
+    #expect(watch.alerts(for: next).isEmpty, "told once")
+
+    // News in #launch while Ada still works: told once her turn is over, not before.
+    var busy = next
+    busy.channels[0].unread = 4
+    busy.channels[0].preview = Preview(author: .agent(id: 1, name: "Ada"), text: "Fixed.", at: 5)
+    #expect(watch.alerts(for: busy).isEmpty)
+    var rested = busy
+    rested.channels[0].sessions = [SessionState(agent: 1, status: .ready), SessionState(agent: 2, status: .ready)]
+    #expect(watch.alerts(for: rested) == [Alert(channel: 1, title: "Ada in #launch · 4 new", body: "Fixed.")])
+    #expect(watch.alerts(for: rested).isEmpty)
+
+    // In an agent's own chat, one new message is just from them.
+    var direct = rested
+    direct.channels[1].unread = 1
+    direct.channels[1].preview = Preview(author: .agent(id: 1, name: "Ada"), text: "Done.", at: 6)
+    #expect(watch.alerts(for: direct) == [Alert(channel: 2, title: "Ada", body: "Done.")])
+}
+
+// The store, against a server that answers from memory
+
+/// A workspace that answers as a server would, and remembers what it was asked to do.
+final class FakeServer: WorkspaceAPI, EventSource {
+    struct State: Sendable {
+        var snapshot: Snapshot
+        var messages: [ChannelID: ChannelMessages] = [:]
+        var commands: [Command] = []
+        var asked: [String] = []
+        /// What the next command is refused with.
+        var refusal: APIError?
+        var outcome: Outcome = .done
+        var failing: APIError?
+        var signals: AsyncStream<EventSignal>.Continuation?
+    }
+
+    let state: OSAllocatedUnfairLock<State>
+
+    init(_ snapshot: Snapshot) {
+        state = OSAllocatedUnfairLock(initialState: State(snapshot: snapshot))
+    }
+
+    func change(_ change: @Sendable (inout State) -> Void) {
+        state.withLock { change(&$0) }
+    }
+
+    var commands: [Command] { state.withLock { $0.commands } }
+    var asked: [String] { state.withLock { $0.asked } }
+
+    /// Say something changed, as the events socket does.
+    func signal(_ signal: EventSignal = .changed) {
+        _ = state.withLock { $0.signals?.yield(signal) }
+    }
+
+    private func answer<T: Sendable>(_ what: String, _ read: @Sendable (inout State) -> T?) throws(APIError) -> T {
+        let result: Result<T, APIError> = state.withLock { state in
+            state.asked.append(what)
+            if let failing = state.failing { return .failure(failing) }
+            return read(&state).map { .success($0) } ?? .failure(.refused("No such thing."))
+        }
+        return try result.get()
+    }
+
+    func state() async throws(APIError) -> Snapshot { try answer("state") { $0.snapshot } }
+
+    func messages(channel: ChannelID, seen: Seen?) async throws(APIError) -> ChannelMessages {
+        try answer("messages \(channel) \(seen.map { "since \($0.rev)" } ?? "whole")") { state in
+            guard let all = state.messages[channel] else { return nil }
+            guard let seen, seen.epoch == all.epoch, seen.rev <= all.rev else { return all }
+            // What changed since: here, the entries past the revision the client saw.
+            let fresh = all.messages.filter { UInt64($0.id) > seen.rev }
+            return ChannelMessages(channel: channel, epoch: all.epoch, rev: all.rev, complete: false, messages: fresh)
+        }
+    }
+
+    func earlier(channel: ChannelID, before: MessageID) async throws(APIError) -> EarlierMessages {
+        try answer("earlier \(channel) before \(before)") { _ in
+            EarlierMessages(messages: [said(before - 2, "older"), said(before - 1, "old")], more: false)
+        }
+    }
+
+    func run(_ command: Command) async throws(APIError) -> Outcome {
+        let result: Result<Outcome, APIError> = state.withLock { state in
+            state.commands.append(command)
+            if let refusal = state.refusal {
+                state.refusal = nil
+                return .failure(refusal)
+            }
+            return .success(state.outcome)
+        }
+        return try result.get()
+    }
+
+    func files(channel: ChannelID) async throws(APIError) -> [String] { try answer("files") { _ in ["src/lib.rs"] } }
+
+    func attach(name: String, data: Data) async throws(APIError) -> RtveliKit.Attachment {
+        try answer("attach \(name)") { _ in Attachment(id: 9, name: name, size: Int64(data.count)) }
+    }
+
+    func attachment(_ id: AttachmentID) async throws(APIError) -> Data { try answer("attachment \(id)") { _ in Data([1, 2]) } }
+
+    func languages() async throws(APIError) -> [Language] {
+        try answer("languages") { _ in [.english, Language(id: "ka", name: "ქართული")] }
+    }
+
+    func words(language: String) async throws(APIError) -> Data {
+        try answer("words \(language)") { _ in Data(#"{"Stop": "შეჩერება"}"#.utf8) }
+    }
+
+    func signals() -> AsyncStream<EventSignal> {
+        AsyncStream { continuation in
+            state.withLock { $0.signals = continuation }
+            continuation.yield(.changed)
+        }
+    }
+}
+
+private let invite = "http://127.0.0.1:7420/#token=abc123"
+
+@MainActor
+private func signedIn() async throws -> (WorkspaceStore, FakeServer, MemoryCredentialStore) {
+    let server = FakeServer(try decode(Snapshot.self, "snapshot"))
+    // Revision 117: the fake tells "since" by message id.
+    var whole = try decode(ChannelMessages.self, "channel_complete")
+    whole.rev = 117
+    let launch = whole
+    server.change { $0.messages[1] = launch }
+    let credentials = MemoryCredentialStore()
+    let store = WorkspaceStore(credentials: credentials, wordsCache: nil) { _ in
+        WorkspaceStore.Connection(api: server, events: server)
+    }
+    await store.signIn(invite)
+    return (store, server, credentials)
+}
+
+/// Wait until `done`, for at most a couple of seconds.
+@MainActor
+private func until(_ done: @MainActor () -> Bool) async {
+    for _ in 0..<400 where !done() {
+        try? await Task.sleep(for: .milliseconds(5))
+    }
+}
+
+@MainActor
+@Test func signingInKeepsTheLinkAndShowsTheWorkspace() async throws {
+    let (store, _, credentials) = try await signedIn()
+    #expect(store.phase == .ready && store.signInError == nil)
+    #expect(store.link?.host == "127.0.0.1:7420")
+    #expect(credentials.load()?.token == "abc123")
+    #expect(store.snapshot?.agents.map(\.name) == ["Ada", "Linus", "Grace"])
+    #expect(store.selected == nil && store.views.isEmpty, "no chat is fetched until one is opened")
+
+    // The next start carries on with the kept link.
+    let server = FakeServer(try decode(Snapshot.self, "snapshot"))
+    let again = WorkspaceStore(credentials: credentials, wordsCache: nil) { _ in .init(api: server, events: server) }
+    again.start()
+    #expect(again.phase == .ready)
+    await until { again.snapshot != nil }
+    #expect(again.snapshot?.me?.name == "Mirian")
+}
+
+@MainActor
+@Test func aBadLinkOrAServerOutOfReachSaysSo() async throws {
+    let server = FakeServer(try decode(Snapshot.self, "snapshot"))
+    let credentials = MemoryCredentialStore()
+    let store = WorkspaceStore(credentials: credentials, wordsCache: nil) { _ in .init(api: server, events: server) }
+    await store.signIn("hello")
+    #expect(store.phase == .signedOut && store.signInError?.contains("invite link") == true)
+    await store.signIn("http://rtveli.example.com/#token=ab")
+    #expect(store.signInError == APIError.insecureHost.message)
+
+    server.change { $0.failing = .offline }
+    await store.signIn(invite)
+    #expect(store.phase == .signedOut && store.signInError?.contains("127.0.0.1:7420") == true)
+    server.change { $0.failing = .unauthorized("This link no longer works. Ask for a new one.") }
+    await store.signIn(invite)
+    #expect(store.signInError == "This link no longer works. Ask for a new one.")
+    #expect(credentials.load() == nil, "a link that didn't work isn't kept")
+}
+
+@MainActor
+@Test func anOpenChatFollowsTheServer() async throws {
+    let (store, server, _) = try await signedIn()
+    store.open(1)
+    await until { store.views[1] != nil }
+    #expect(store.views[1]?.messages.count == 18)
+    #expect(store.channel?.name == "launch")
+
+    // The streamed reply grows and another entry arrives: only what changed is asked for.
+    let changes = try decode(ChannelMessages.self, "channel_changes")
+    server.change { state in
+        state.messages[1]?.messages.removeLast()
+        state.messages[1]?.messages += [said(118, "Reading the diff. It looks right."), changes.messages[1]]
+        state.messages[1]?.messages[18].id = 119
+        state.messages[1]?.rev = 119
+    }
+    server.signal()
+    await until { store.views[1]?.messages.count == 20 }
+    #expect(store.views[1]?.messages.suffix(2).map(\.id) == [118, 119])
+    #expect(server.asked.contains("messages 1 since 117"))
+
+    // The server starts again: its changes are against a run we don't have, so everything is asked for anew.
+    server.change { state in
+        state.messages[1] = ChannelMessages(channel: 1, epoch: 99, rev: 3, complete: true, messages: [said(1, "Fresh.")])
+    }
+    server.signal()
+    await until { store.views[1]?.messages.count == 1 }
+    #expect(store.views[1]?.seen == Seen(epoch: 99, rev: 3))
+}
+
+@MainActor
+@Test func theOpenChatIsReadWhileLooking() async throws {
+    let (store, server, _) = try await signedIn()
+    store.isLooking = false
+    store.open(1)
+    await until { store.views[1] != nil }
+    #expect(server.commands.isEmpty, "not while the app is in the background")
+    store.isLooking = true
+    await until { !server.commands.isEmpty }
+    #expect(server.commands == [.markRead(channel: 1, message: 117)])
+    server.signal()
+    await until { server.asked.filter { $0 == "state" }.count > 3 }
+    #expect(server.commands.count == 1, "once per message")
+}
+
+@MainActor
+@Test func aRefusedMessageComesBackToTheBox() async throws {
+    let (store, server, _) = try await signedIn()
+    store.open(1)
+    store.drafts[1, default: .init()].text = "  @Ada deploy  "
+    store.reply(to: said(107, "Fixed.   The expiry check\nwas off by one."))
+    #expect(store.drafts[1]?.replyingTo == .init(message: 107, author: "Ada", text: "Fixed. The expiry check was off by one.", agent: 1))
+
+    server.change { $0.refusal = .refused("Ada is busy. Wait for the reply, or press Stop.") }
+    await store.send(in: 1)
+    #expect(server.commands.last == .send(channel: 1, text: "@Ada deploy", attachments: [], replyTo: 107))
+    #expect(store.banner == "Ada is busy. Wait for the reply, or press Stop.")
+    #expect(store.drafts[1]?.text == "@Ada deploy" && store.drafts[1]?.replyingTo?.message == 107)
+
+    // Sent this time: the box clears, and so does the banner.
+    server.change { $0.outcome = .sent(to: [1]) }
+    await store.send(in: 1)
+    #expect(store.drafts[1] == nil && store.banner == nil && store.hint == nil)
+}
+
+@MainActor
+@Test func aMessageThatReachesNobodySaysSo() async throws {
+    let (store, server, _) = try await signedIn()
+    server.change { $0.outcome = .sent(to: []) }
+    store.drafts[1, default: .init()].text = "anyone?"
+    await store.send(in: 1)
+    #expect(store.hint?.channel == 1 && store.hint?.text.contains("@all") == true)
+    // In an agent's own chat there's always someone.
+    store.drafts[2, default: .init()].text = "hello"
+    await store.send(in: 2)
+    #expect(store.hint == nil)
+    // Nothing written, nothing sent.
+    let sent = server.commands.count
+    store.drafts[2, default: .init()].text = "   "
+    await store.send(in: 2)
+    #expect(server.commands.count == sent)
+}
+
+@MainActor
+@Test func answersGoToTheServerAsCommands() async throws {
+    let (store, server, _) = try await signedIn()
+    await store.run(.answerPermission(channel: 1, agent: 1, optionID: "allow"))
+    await store.run(.answerApproval(run: 5, approve: false))
+    await store.run(.answerQuestion(channel: 1, message: 112, answer: "Squash"))
+    await store.run(.cancel(channel: 1))
+    #expect(server.commands.count == 4 && store.banner == nil)
+}
+
+@MainActor
+@Test func aLinkThatStopsWorkingSignsOut() async throws {
+    let (store, server, credentials) = try await signedIn()
+    store.open(1)
+    await until { store.views[1] != nil }
+    server.change { $0.refusal = .unauthorized("This link no longer works. Ask for a new one.") }
+    await store.run(.stopAll)
+    #expect(store.phase == .signedOut && store.snapshot == nil && store.views.isEmpty && store.link == nil)
+    #expect(store.signInError == "This link no longer works. Ask for a new one.")
+    #expect(credentials.load() == nil)
+
+    // The events socket being refused does the same.
+    let (other, otherServer, kept) = try await signedIn()
+    otherServer.signal(.unauthorized)
+    await until { other.phase == .signedOut }
+    #expect(other.phase == .signedOut && kept.load() == nil)
+}
+
+@MainActor
+@Test func losingTheServerShowsABannerUntilItIsBack() async throws {
+    let (store, server, _) = try await signedIn()
+    await until { server.asked.contains("languages") }
+    server.change { $0.failing = .offline }
+    server.signal()
+    await until { store.offline }
+    #expect(store.offline && store.banner == APIError.offline.message)
+    #expect(store.phase == .ready && store.snapshot != nil, "what was fetched stays on screen")
+    server.change { $0.failing = nil }
+    server.signal()
+    await until { !store.offline }
+    #expect(!store.offline && store.banner == nil)
+}
+
+@MainActor
+@Test func olderMessagesLoadInFront() async throws {
+    let (store, server, _) = try await signedIn()
+    store.open(1)
+    await until { store.views[1] != nil }
+    await store.loadEarlier(1)
+    #expect(server.asked.contains("earlier 1 before 100"))
+    #expect(store.views[1]?.messages.prefix(3).map(\.id) == [98, 99, 100])
+    #expect(store.views[1]?.earlier == false && !store.loadingEarlier)
+    await store.loadEarlier(1)
+    #expect(server.asked.filter { $0.hasPrefix("earlier") }.count == 1, "nothing more to load")
+}
+
+@MainActor
+@Test func filesAreKeptOnTheServerAndPutOnTheDraft() async throws {
+    let (store, server, _) = try await signedIn()
+    await store.attach(name: "log.txt", data: Data([1, 2, 3]), to: 1)
+    #expect(store.drafts[1]?.attachments == [Attachment(id: 9, name: "log.txt", size: 3)])
+    #expect(store.drafts[1]?.canSend == true && store.uploading == 0)
+    await store.send(in: 1)
+    #expect(server.commands.last == .send(channel: 1, text: "", attachments: [9], replyTo: nil))
+
+    #expect(await store.attachmentData(9) == Data([1, 2]))
+    #expect(await store.attachmentData(9) == Data([1, 2]))
+    #expect(server.asked.filter { $0 == "attachment 9" }.count == 1, "fetched once")
+    await store.loadFiles(1)
+    #expect(store.files[1] == ["src/lib.rs"])
+}
+
+@MainActor
+@Test func signingOutForgetsEverything() async throws {
+    let (store, _, credentials) = try await signedIn()
+    store.open(1)
+    store.drafts[1, default: .init()].text = "half a thought"
+    store.signOut()
+    #expect(store.phase == .signedOut && store.drafts.isEmpty && store.selected == nil && store.signInError == nil)
+    #expect(credentials.load() == nil)
+}
+
+@MainActor
+@Test func aChatThatIsGoneClosesAndTakesItsDraftAlong() async throws {
+    let (store, server, _) = try await signedIn()
+    store.open(4)
+    store.drafts[4, default: .init()].text = "for Grace"
+    await until { server.asked.contains("languages") }
+    server.change { state in
+        state.snapshot.channels.removeAll { $0.id == 4 }
+    }
+    server.signal()
+    await until { store.selected == nil }
+    #expect(store.selected == nil && store.drafts[4] == nil)
+}

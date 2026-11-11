@@ -1,0 +1,471 @@
+import Foundation
+import Observation
+
+/// Everything the app's views show, and everything they can do. Views read it and call its
+/// actions; they never change state themselves (the desktop app's rule for `App`).
+///
+/// It follows a server as the web client does (`refresh` in `app.js`): the events socket says
+/// when something may have changed, and the store then fetches the state and the open chat's
+/// messages. A reply streaming in is one message whose text grows.
+@MainActor
+@Observable
+public final class WorkspaceStore {
+    public enum Phase: Equatable, Sendable {
+        case signedOut
+        /// Checking a link that was just given.
+        case connecting
+        case ready
+    }
+
+    /// A server to talk to: its API and its events.
+    public struct Connection: Sendable {
+        public var api: any WorkspaceAPI
+        public var events: any EventSource
+
+        public init(api: any WorkspaceAPI, events: any EventSource) {
+            self.api = api
+            self.events = events
+        }
+
+        public static func live(_ link: InviteLink) -> Connection {
+            Connection(api: APIClient(link: link), events: WebSocketEvents(link: link))
+        }
+    }
+
+    /// What's being written in a chat, kept while another is open.
+    public struct Draft: Equatable, Sendable {
+        public var text = ""
+        public var replyingTo: ReplyTarget?
+        public var attachments: [Attachment] = []
+
+        public init() {}
+
+        public var isEmpty: Bool {
+            text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && replyingTo == nil && attachments.isEmpty
+        }
+
+        /// Whether there's something to send: words or files.
+        public var canSend: Bool {
+            !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty
+        }
+    }
+
+    /// The message a draft answers.
+    public struct ReplyTarget: Equatable, Sendable {
+        public var message: MessageID
+        public var author: String
+        /// The start of what they said, on one line.
+        public var text: String
+        /// The agent who wrote it, who a reply that names no one goes to.
+        public var agent: AgentID?
+    }
+
+    // What views read
+
+    public private(set) var phase: Phase = .signedOut
+    public private(set) var link: InviteLink?
+    public private(set) var snapshot: Snapshot?
+    /// The chat being looked at.
+    public private(set) var selected: ChannelID?
+    /// Each chat's messages, as far as they were fetched.
+    public private(set) var views: [ChannelID: ChannelView] = [:]
+    /// The server can't be reached; it is being tried again.
+    public private(set) var offline = false
+    /// Something went wrong, in words: a refused command, or the server out of reach.
+    public private(set) var banner: String?
+    /// Why signing in didn't work, or why the app signed out.
+    public private(set) var signInError: String?
+    /// A note under the composer of one chat: nobody was mentioned.
+    public private(set) var hint: (channel: ChannelID, text: String)?
+    public var drafts: [ChannelID: Draft] = [:]
+    public private(set) var loadingEarlier = false
+    /// Files on their way to the server.
+    public private(set) var uploading = 0
+    /// The files that can be mentioned in each chat, once asked for.
+    public private(set) var files: [ChannelID: [String]] = [:]
+    public private(set) var languages: [Language] = [.english]
+    /// The language in use. Views that read it are drawn again when it changes.
+    public private(set) var languageID = "en"
+
+    /// Whether the person is looking at the app. While they are, the open chat is read; while
+    /// they aren't, they're told what happens through `onAlert`.
+    public var isLooking = true {
+        didSet { if isLooking, !oldValue { markRead() } }
+    }
+    /// Shows an alert to someone who isn't looking (a notification).
+    @ObservationIgnored public var onAlert: (@MainActor (Alert) -> Void)?
+
+    // What it works with
+
+    @ObservationIgnored private let credentials: any CredentialStore
+    @ObservationIgnored private let connect: @Sendable (InviteLink) -> Connection
+    @ObservationIgnored private let wordsCache: WordsCache?
+    @ObservationIgnored private var api: (any WorkspaceAPI)?
+    @ObservationIgnored private var listening: Task<Void, Never>?
+    @ObservationIgnored private var loop: RefreshLoop?
+    /// Which sign-in this is: answers that come back after signing out (or in again) are dropped.
+    @ObservationIgnored private var session = 0
+    @ObservationIgnored private var watch = NotificationWatch()
+    /// The last message each chat was marked read at.
+    @ObservationIgnored private var marked: [ChannelID: MessageID] = [:]
+    @ObservationIgnored private var pictures: [AttachmentID: Task<Data?, Never>] = [:]
+    @ObservationIgnored private var chosenLanguage: String?
+    @ObservationIgnored private var systemLanguages: [String] = []
+
+    public init(
+        credentials: any CredentialStore = KeychainCredentialStore(),
+        wordsCache: WordsCache? = WordsCache(),
+        connect: @escaping @Sendable (InviteLink) -> Connection = Connection.live
+    ) {
+        self.credentials = credentials
+        self.wordsCache = wordsCache
+        self.connect = connect
+    }
+
+    // Signing in and out
+
+    /// Carry on with the link kept from last time, if there is one.
+    public func start() {
+        guard phase == .signedOut, let link = credentials.load() else { return }
+        begin(link, connect(link), snapshot: nil)
+    }
+
+    /// Sign in with a link as pasted, scanned or opened.
+    public func signIn(_ text: String) async {
+        let link: InviteLink
+        do {
+            link = try InviteLink(parsing: text)
+        } catch {
+            signInError = tr("That isn't an invite link. One looks like https://rtveli.example.com/#token=…")
+            return
+        }
+        guard link.isReachable else {
+            signInError = APIError.insecureHost.message
+            return
+        }
+        if phase == .ready { end() }
+        signInError = nil
+        phase = .connecting
+        let connection = connect(link)
+        switch await attempt({ () async throws(APIError) in try await connection.api.state() }) {
+        case .success(let snapshot):
+            credentials.save(link)
+            begin(link, connection, snapshot: snapshot)
+        case .failure(let error):
+            phase = .signedOut
+            signInError = error == .offline ? trf("Can't reach {host}. Check the address, and that this phone is on the same network.", ["host": link.host]) : error.message
+        }
+    }
+
+    /// Forget the link and everything fetched with it.
+    public func signOut(_ message: String? = nil) {
+        end()
+        credentials.clear()
+        signInError = message
+    }
+
+    private func begin(_ link: InviteLink, _ connection: Connection, snapshot: Snapshot?) {
+        session += 1
+        self.link = link
+        api = connection.api
+        phase = .ready
+        watch = NotificationWatch()
+        if let snapshot { apply(snapshot) }
+        let loop = RefreshLoop { [weak self] in await self?.refresh() }
+        self.loop = loop
+        loop.start()
+        loop.request()
+        let signals = connection.events.signals()
+        listening = Task { [weak self] in
+            for await signal in signals {
+                guard let self else { return }
+                switch signal {
+                case .changed: self.loop?.request()
+                case .lost: break
+                case .unauthorized: self.signOut(tr("This link no longer works. Ask for a new one."))
+                }
+            }
+        }
+        Task { await loadLanguage() }
+    }
+
+    private func end() {
+        session += 1
+        listening?.cancel()
+        listening = nil
+        loop?.stop()
+        loop = nil
+        api = nil
+        link = nil
+        snapshot = nil
+        selected = nil
+        views = [:]
+        drafts = [:]
+        files = [:]
+        marked = [:]
+        pictures = [:]
+        offline = false
+        banner = nil
+        hint = nil
+        uploading = 0
+        loadingEarlier = false
+        phase = .signedOut
+    }
+
+    // Following the server
+
+    /// Fetch the state, then the open chat's messages. Called by the loop; views ask with
+    /// `refreshSoon`.
+    func refresh() async {
+        guard let api else { return }
+        let session = session
+        let result = await attempt { () async throws(APIError) -> (Snapshot, ChannelMessages?) in
+            let snapshot = try await api.state()
+            let open = self.selected.flatMap { id in snapshot.channel(id) != nil ? id : nil }
+            guard let open else { return (snapshot, nil) }
+            return (snapshot, try await self.fetchMessages(api, open))
+        }
+        guard session == self.session else { return }
+        switch result {
+        case .success(let (snapshot, messages)):
+            apply(snapshot)
+            if let messages { merge(messages) }
+            // Back after losing the server: its banner goes (a command's stays until the next command).
+            if offline { banner = nil }
+            offline = false
+            let alerts = watch.alerts(for: snapshot)
+            if !isLooking { alerts.forEach { onAlert?($0) } }
+            markRead()
+        case .failure(.unauthorized(let message)):
+            signOut(message)
+        case .failure(let error):
+            offline = true
+            banner = error.message
+        }
+    }
+
+    public func refreshSoon() {
+        loop?.request()
+    }
+
+    private func apply(_ snapshot: Snapshot) {
+        if snapshot != self.snapshot { self.snapshot = snapshot }
+        if let selected, snapshot.channel(selected) == nil { self.selected = nil }
+        // Chats that are gone take what was held of them along.
+        let known = Set(snapshot.channels.map(\.id))
+        for id in views.keys where !known.contains(id) { views[id] = nil }
+        for id in drafts.keys where !known.contains(id) || drafts[id]?.isEmpty == true && id != selected { drafts[id] = nil }
+    }
+
+    /// A channel's messages: what changed since what's held, or (when the server started over)
+    /// everything again.
+    private func fetchMessages(_ api: any WorkspaceAPI, _ channel: ChannelID) async throws(APIError) -> ChannelMessages {
+        let held = views[channel]
+        let answer = try await api.messages(channel: channel, seen: held?.seen)
+        if answer.complete || held?.merging(answer) != nil { return answer }
+        return try await api.messages(channel: channel, seen: nil)
+    }
+
+    private func merge(_ answer: ChannelMessages) {
+        let fresh = views[answer.channel]?.merging(answer) ?? (answer.complete ? ChannelView(answer) : nil)
+        if let fresh, fresh != views[answer.channel] { views[answer.channel] = fresh }
+    }
+
+    // Chats
+
+    /// Look at a chat (nil: none, the list).
+    public func open(_ channel: ChannelID?) {
+        guard channel != selected else { return }
+        selected = channel
+        if channel != nil { loop?.request() }
+    }
+
+    /// The open chat, as the state has it.
+    public var channel: ChannelState? {
+        selected.flatMap { snapshot?.channel($0) }
+    }
+
+    /// Older messages of a chat, a page in front of those held.
+    public func loadEarlier(_ channel: ChannelID) async {
+        guard let api, !loadingEarlier, let view = views[channel], view.earlier, let before = view.messages.first?.id
+        else { return }
+        loadingEarlier = true
+        defer { loadingEarlier = false }
+        let session = session
+        let result = await attempt { () async throws(APIError) in try await api.earlier(channel: channel, before: before) }
+        guard session == self.session else { return }
+        switch result {
+        case .success(let page):
+            if var now = views[channel], now.prepend(page, before: before) { views[channel] = now }
+        case .failure(let error): fail(error)
+        }
+    }
+
+    /// The open chat is read up to its last message, while the person is looking.
+    public func markRead() {
+        guard isLooking, let api, let channel, channel.unread > 0, let last = views[channel.id]?.messages.last?.id,
+            marked[channel.id] ?? -1 < last
+        else { return }
+        marked[channel.id] = last
+        let id = channel.id
+        Task {
+            // Quietly: a chat that stays unread a moment longer is no one's trouble.
+            _ = await attempt { () async throws(APIError) in try await api.run(.markRead(channel: id, message: last)) }
+            loop?.request()
+        }
+    }
+
+    // Commands
+
+    /// Ask the server to do something. Its refusal shows as the banner; nil then.
+    @discardableResult
+    public func run(_ command: Command) async -> Outcome? {
+        guard let api else { return nil }
+        let session = session
+        let result = await attempt { () async throws(APIError) in try await api.run(command) }
+        guard session == self.session else { return nil }
+        switch result {
+        case .success(let outcome):
+            banner = nil
+            loop?.request()
+            return outcome
+        case .failure(let error):
+            fail(error)
+            return nil
+        }
+    }
+
+    private func fail(_ error: APIError) {
+        if case .unauthorized(let message) = error {
+            signOut(message)
+        } else {
+            banner = error.message
+        }
+    }
+
+    public func dismissBanner() {
+        banner = nil
+    }
+
+    /// Send what's written in a chat. The box clears at once; if the server refuses the
+    /// message, it comes back.
+    public func send(in channel: ChannelID) async {
+        guard let draft = drafts[channel], draft.canSend else { return }
+        let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        drafts[channel] = nil
+        hint = nil
+        let outcome = await run(
+            .send(channel: channel, text: text, attachments: draft.attachments.map(\.id), replyTo: draft.replyingTo?.message))
+        guard let outcome else {
+            // What was typed since stays; the rest of what didn't go comes back around it.
+            var now = drafts[channel] ?? Draft()
+            if now.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { now.text = text }
+            if now.replyingTo == nil { now.replyingTo = draft.replyingTo }
+            if now.attachments.isEmpty { now.attachments = draft.attachments }
+            if snapshot?.channel(channel) != nil { drafts[channel] = now }
+            return
+        }
+        if case .sent(let to) = outcome, to.isEmpty, snapshot?.channel(channel)?.kind == .group {
+            hint = (channel, tr("No agent was mentioned, so nobody will answer. Type @ and a name, or @all."))
+        }
+    }
+
+    /// Answer `message` with what's written next in its chat.
+    public func reply(to message: Message) {
+        let words = (message.body.text ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let quote = words.count > 200 ? String(words.prefix(200)) + "…" : words
+        drafts[message.channel, default: Draft()].replyingTo = ReplyTarget(
+            message: message.id, author: authorName(message.author), text: quote, agent: message.author.agentID)
+    }
+
+    /// Keep a file on the server and put it on a chat's draft.
+    public func attach(name: String, data: Data, to channel: ChannelID) async {
+        guard let api else { return }
+        guard Int64(data.count) <= Attachment.maxSize else {
+            banner = trf("{name} is too big to attach: files can be up to {max} MB.", ["name": name, "max": "25"])
+            return
+        }
+        uploading += 1
+        let session = session
+        let result = await attempt { () async throws(APIError) in try await api.attach(name: name, data: data) }
+        guard session == self.session else { return }
+        uploading -= 1
+        switch result {
+        case .success(let attachment):
+            if snapshot?.channel(channel) != nil { drafts[channel, default: Draft()].attachments.append(attachment) }
+            banner = nil
+        case .failure(let error): fail(error)
+        }
+    }
+
+    /// An attached file's bytes, fetched once.
+    public func attachmentData(_ id: AttachmentID) async -> Data? {
+        if let fetching = pictures[id] { return await fetching.value }
+        guard let api else { return nil }
+        let fetching = Task { try? await api.attachment(id) }
+        pictures[id] = fetching
+        let data = await fetching.value
+        // One that didn't come is asked for again next time.
+        if data == nil { pictures[id] = nil }
+        return data
+    }
+
+    /// The files that can be mentioned in a chat: fetched again each time an `@` is typed.
+    public func loadFiles(_ channel: ChannelID) async {
+        guard let api else { return }
+        let session = session
+        if case .success(let list) = await attempt({ () async throws(APIError) in try await api.files(channel: channel) }),
+            session == self.session
+        {
+            files[channel] = list
+        }
+    }
+
+    // Languages
+
+    /// Use the language chosen (nil: the phone's), if the server has it; English otherwise.
+    public func setLanguage(chosen: String?, system: [String]) async {
+        chosenLanguage = chosen
+        systemLanguages = system
+        await loadLanguage()
+    }
+
+    private func loadLanguage() async {
+        guard let api, let host = link?.host else { return }
+        let session = session
+        if case .success(let list) = await attempt({ () async throws(APIError) in try await api.languages() }),
+            session == self.session, !list.isEmpty
+        {
+            languages = list
+        }
+        let id = I18n.pick(chosenLanguage.map { [$0] } ?? systemLanguages, from: languages)
+        guard id != "en" else {
+            I18n.useEnglish()
+            languageID = "en"
+            return
+        }
+        // What was fetched last time, at once; then the server's own, in case it changed.
+        if let kept = wordsCache?.load(host: host, language: id) {
+            I18n.use(language: id, json: kept)
+            languageID = id
+        }
+        if case .success(let words) = await attempt({ () async throws(APIError) in try await api.words(language: id) }),
+            session == self.session
+        {
+            wordsCache?.save(words, host: host, language: id)
+            I18n.use(language: id, json: words)
+            languageID = id
+        }
+    }
+}
+
+/// Run `work` where the caller runs, with its error as a value.
+func attempt<T: Sendable>(
+    isolation: isolated (any Actor)? = #isolation, _ work: () async throws(APIError) -> T
+) async -> Result<T, APIError> {
+    do {
+        return .success(try await work())
+    } catch {
+        return .failure(error)
+    }
+}

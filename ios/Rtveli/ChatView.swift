@@ -1,0 +1,381 @@
+import RtveliKit
+import SwiftUI
+
+/// What the reader opened or closed in a chat, against how each thing starts: steps (open
+/// while they run), thoughts (open while they arrive), a step's details (open when it failed)
+/// and diffs (unfolded, their first lines).
+@MainActor
+@Observable
+final class Folds {
+    var steps: Set<MessageID> = []
+    var thoughts: Set<MessageID> = []
+    var details: Set<MessageID> = []
+    var foldedDiffs: Set<String> = []
+    var fullDiffs: Set<String> = []
+}
+
+/// One chat: its history, who's working, what agents ask, and the box to write in.
+struct ChatView: View {
+    @Environment(WorkspaceStore.self) private var store
+    let channel: ChannelState
+
+    @State private var folds = Folds()
+    @State private var position = ScrollPosition(edge: .bottom)
+    @State private var atBottom = true
+
+    /// The mark after the last thing in the chat, to scroll to.
+    private static let end = "end"
+
+    /// Where the reader is in the chat, and how much there is of it and of room to show it.
+    private struct Reach: Equatable {
+        var atEnd: Bool
+        var content: CGFloat
+        var room: CGFloat
+    }
+    /// The last message there was when the reader was last at the end: what came since is new.
+    @State private var lastSeen: MessageID = 0
+
+    var body: some View {
+        let snapshot = store.snapshot
+        let view = store.views[channel.id]
+        let history = view.map { blocks($0.messages, me: snapshot?.me?.id) } ?? []
+        ScrollView {
+            // Not lazy: a chat holds a few hundred entries at most, and a stack that knows its real
+            // height is what lets it stay at its end while a reply streams in.
+            VStack(alignment: .leading, spacing: 14) {
+                if let view, view.earlier {
+                    EarlierRow(loading: store.loadingEarlier) { loadEarlier(before: history) }
+                }
+                if let view, view.messages.isEmpty {
+                    Welcome(channel: channel)
+                }
+                ForEach(history) { block in
+                    BlockView(block: block, channel: channel).id(block.id)
+                }
+                WorkingRows(channel: channel)
+                Color.clear.frame(height: 1).id(Self.end)
+            }
+            .scrollTargetLayout()
+            .environment(folds)
+            .padding(.horizontal, 14).padding(.vertical, 12)
+            .frame(maxWidth: Theme.column)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollPosition($position)
+        .defaultScrollAnchor(.bottom, for: .initialOffset)
+        .scrollDismissesKeyboard(.interactively)
+        .onScrollGeometryChange(for: Reach.self) { geometry in
+            let insets = geometry.contentInsets
+            return Reach(
+                atEnd: geometry.visibleRect.maxY - insets.bottom >= geometry.contentSize.height - 60,
+                content: geometry.contentSize.height.rounded(),
+                room: (geometry.visibleRect.height - insets.top - insets.bottom).rounded())
+        } action: { old, new in
+            if old.atEnd, !new.atEnd, old.content != new.content || old.room != new.room {
+                // The reader was at the end, and the chat grew (a reply streaming in) or its room
+                // shrank (the keyboard, an agent asking): stay at the end.
+                position.scrollTo(id: Self.end, anchor: .bottom)
+            } else {
+                atBottom = new.atEnd
+            }
+            if new.atEnd { lastSeen = view?.messages.last?.id ?? lastSeen }
+        }
+        .overlay {
+            if view == nil { ProgressView() }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if !atBottom, let view {
+                let fresh = view.messages.filter { $0.id > lastSeen }.count
+                Button {
+                    withAnimation { position.scrollTo(id: Self.end, anchor: .bottom) }
+                } label: {
+                    Label(fresh > 0 ? trn(fresh, "{n} new", "{n} new") : tr("Latest"), systemImage: "arrow.down")
+                        .font(.footnote.weight(.semibold))
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                        .background(.regularMaterial, in: Capsule())
+                        .overlay(Capsule().stroke(Theme.border, lineWidth: 0.5))
+                }
+                .padding(12)
+                .accessibilityIdentifier("to-latest")
+            }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) { Banner().animation(.default, value: store.banner) }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                Asks(channel: channel)
+                Composer(channel: channel)
+            }
+            .frame(maxWidth: Theme.column)
+            .frame(maxWidth: .infinity)
+            .background(.bar)
+        }
+        .navigationTitle(channel.kind == .direct ? channel.name : "# \(channel.name)")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .principal) { ChatTitle(channel: channel) }
+            if !channel.busySessions.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(tr("Stop"), role: .destructive) { Task { await store.run(.cancel(channel: channel.id)) } }
+                        .accessibilityIdentifier("stop")
+                }
+            }
+        }
+        .onAppear { store.markRead() }
+    }
+
+    /// Load the page before what's held, and keep the reader where they were.
+    private func loadEarlier(before history: [Block]) {
+        let first = history.first { if case .day = $0 { false } else { true } }?.id
+        Task {
+            await store.loadEarlier(channel.id)
+            if let first { position.scrollTo(id: first, anchor: .top) }
+        }
+    }
+}
+
+/// The chat's name with who's in it: the agent's face, or the channel's members.
+private struct ChatTitle: View {
+    @Environment(WorkspaceStore.self) private var store
+    let channel: ChannelState
+
+    var body: some View {
+        let snapshot = store.snapshot
+        HStack(spacing: 8) {
+            if channel.kind == .direct, let agent = channel.members.first {
+                agentFace(agent, in: snapshot, size: 26, busy: snapshot?.agent(agent)?.status.isBusy == true)
+            }
+            VStack(spacing: 0) {
+                Text(channel.kind == .direct ? channel.name : "# \(channel.name)").font(.headline).lineLimit(1)
+                if let line = subtitle(snapshot) {
+                    Text(line).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func subtitle(_ snapshot: Snapshot?) -> String? {
+        if channel.kind == .direct {
+            let runsOn = channel.members.first.flatMap { snapshot?.agent($0)?.runsOn } ?? ""
+            return runsOn.isEmpty ? nil : runsOn
+        }
+        let names = channel.members.compactMap { snapshot?.agent($0)?.name }
+        return names.isEmpty ? (channel.topic.isEmpty ? nil : channel.topic) : names.joined(separator: ", ")
+    }
+}
+
+/// The row above the oldest message held: older ones load as it scrolls into view, or when pressed.
+private struct EarlierRow: View {
+    let loading: Bool
+    let load: () -> Void
+
+    var body: some View {
+        Button(action: load) {
+            HStack(spacing: 8) {
+                if loading { ProgressView() }
+                Text(tr("Earlier messages"))
+            }
+            .font(.footnote).frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.borderless)
+        .disabled(loading)
+        .onScrollVisibilityChange(threshold: 0.5) { visible in
+            if visible { load() }
+        }
+        .accessibilityIdentifier("earlier")
+    }
+}
+
+/// A chat with nothing in it yet: who's here, and how to ask them.
+private struct Welcome: View {
+    @Environment(WorkspaceStore.self) private var store
+    let channel: ChannelState
+
+    var body: some View {
+        let snapshot = store.snapshot
+        let members = channel.members.compactMap { snapshot?.agent($0) }
+        VStack(alignment: .leading, spacing: 12) {
+            Text(channel.kind == .direct ? channel.name : "# \(channel.name)").font(.title2.bold())
+            Text(hint(members, snapshot)).foregroundStyle(.secondary)
+            ForEach(members) { agent in
+                Button {
+                    var draft = store.drafts[channel.id] ?? .init()
+                    let text = draft.text.trimmingCharacters(in: .whitespaces)
+                    draft.text = (text.isEmpty ? "" : text + " ") + "@\(agent.name) "
+                    store.drafts[channel.id] = draft
+                } label: {
+                    HStack(spacing: 10) {
+                        AgentFace(look: agent.face, size: 32)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(agent.name).font(.headline).foregroundStyle(.primary)
+                            Text(agent.role.isEmpty ? agent.runsOn : agent.role).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(10)
+                    .background(Theme.tone, in: RoundedRectangle(cornerRadius: 12))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.vertical, 24)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func hint(_ members: [AgentState], _ snapshot: Snapshot?) -> String {
+        let mentions = members.map { "@\($0.name)" }.joined(separator: ", ")
+        if channel.kind == .direct { return trf("Ask {name} something.", ["name": channel.name]) }
+        if let lead = channel.lead, let name = snapshot?.agentName(lead) {
+            return trf(
+                "Write here and {name} takes it: it leads, and splits bigger work into tasks for the others. Or mention someone: {mentions}.",
+                ["name": name, "mentions": mentions])
+        }
+        if !members.isEmpty {
+            return trf("Mention an agent to ask them: {mentions}. They can hand work to each other here.", ["mentions": mentions])
+        }
+        return tr("No agents here yet.")
+    }
+}
+
+/// Agents that are busy but quiet, agents that stopped mid-work, and agents whose work waits on
+/// a budget: each with what can be done about it.
+private struct WorkingRows: View {
+    @Environment(WorkspaceStore.self) private var store
+    let channel: ChannelState
+
+    var body: some View {
+        let snapshot = store.snapshot
+        let name = { (agent: AgentID) in snapshot?.agentName(agent) ?? "" }
+        let asking = Set(channel.permissions.map(\.agent))
+        ForEach(channel.busySessions.filter { !$0.streaming && !asking.contains($0.agent) }, id: \.agent) { session in
+            row(session.agent, snapshot) {
+                ProgressView().controlSize(.small)
+                Text(
+                    (session.status == .starting ? trf("Starting {name}…", ["name": name(session.agent)]) : trf("{name} is working…", ["name": name(session.agent)]))
+                        + (session.queued > 0 ? " · " + trn(session.queued, "{n} more waiting", "{n} more waiting") : ""))
+            }
+            .accessibilityIdentifier("working-\(session.agent)")
+        }
+        ForEach(channel.sessions.filter { $0.queued > 0 && snapshot?.agent($0.agent)?.held != nil }, id: \.agent) { session in
+            row(session.agent, snapshot) {
+                Image(systemName: "chart.bar").foregroundStyle(Theme.warn)
+                Text((snapshot?.agent(session.agent)?.held ?? "") + " " + trn(session.queued, "{n} thing waits.", "{n} things wait."))
+                if snapshot?.isOwner == true {
+                    Button(tr("Continue once")) { Task { await store.run(.continueOnce(agent: session.agent)) } }
+                        .buttonStyle(.bordered).controlSize(.small)
+                }
+            }
+        }
+        ForEach(channel.sessions.filter { $0.status == .stopped && $0.queued > 0 }, id: \.agent) { session in
+            row(session.agent, snapshot) {
+                Image(systemName: "exclamationmark.circle").foregroundStyle(Theme.bad)
+                Text(
+                    session.queued == 1
+                        ? trf("{name} stopped. What it was doing waits.", ["name": name(session.agent)])
+                        : trn(session.queued, "{name} stopped. {n} thing waits.", "{name} stopped. {n} things wait.", ["name": name(session.agent)]))
+                Button(tr("Restart")) { Task { await store.run(.restartAgent(agent: session.agent, channel: channel.id)) } }
+                    .buttonStyle(.bordered).controlSize(.small)
+            }
+        }
+    }
+
+    private func row<Content: View>(_ agent: AgentID, _ snapshot: Snapshot?, @ViewBuilder content: () -> Content) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            agentFace(agent, in: snapshot, size: 32)
+            HStack(spacing: 8) { content() }
+                .font(.subheadline).foregroundStyle(.secondary)
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .background(Theme.tone, in: RoundedRectangle(cornerRadius: 14))
+        }
+    }
+}
+
+/// Agents' permission questions, above the box: what each wants to do, and the answers it offers.
+private struct Asks: View {
+    @Environment(WorkspaceStore.self) private var store
+    let channel: ChannelState
+
+    var body: some View {
+        let snapshot = store.snapshot
+        ForEach(Array(channel.permissions.enumerated()), id: \.offset) { _, ask in
+            let name = snapshot?.agentName(ask.agent) ?? ""
+            HStack(alignment: .top, spacing: 10) {
+                agentFace(ask.agent, in: snapshot, size: 28)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(trf("{name} asks to", ["name": name])).font(.caption).foregroundStyle(.secondary)
+                    Text(inlineMarkdown(ask.request.title)).font(.callout.weight(.medium))
+                    FlowButtons {
+                        ForEach(Array(ask.request.options.enumerated()), id: \.element.id) { index, option in
+                            let answer = { Task { await store.run(.answerPermission(channel: channel.id, agent: ask.agent, optionID: option.id)) } }
+                            if index == 0, option.allows {
+                                Button(option.name) { _ = answer() }.buttonStyle(.borderedProminent)
+                                    .accessibilityIdentifier("ask-\(option.id)")
+                            } else {
+                                Button(option.name) { _ = answer() }.buttonStyle(.bordered)
+                                    .accessibilityIdentifier("ask-\(option.id)")
+                            }
+                        }
+                        if snapshot?.isOwner == true {
+                            Button(trf("Always allow for {name}", ["name": name])) {
+                                Task { await store.run(.addPermissionRule(agent: ask.agent, pattern: ask.request.title, allow: true)) }
+                            }
+                            .buttonStyle(.borderless)
+                        }
+                    }
+                    .controlSize(.small)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .background(Theme.warn.opacity(0.12))
+            .overlay(alignment: .top) { Divider() }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("ask")
+        }
+    }
+}
+
+/// Buttons in a row that wraps onto the next line when they don't fit.
+struct FlowButtons: Layout {
+    var spacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = arrange(subviews, width: proposal.width ?? .infinity)
+        return CGSize(width: proposal.width ?? rows.map(\.width).max() ?? 0, height: rows.last.map { $0.y + $0.height } ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for row in arrange(subviews, width: bounds.width) {
+            var x = bounds.minX
+            for index in row.items {
+                let size = subviews[index].sizeThatFits(.unspecified)
+                subviews[index].place(at: CGPoint(x: x, y: bounds.minY + row.y), proposal: ProposedViewSize(size))
+                x += size.width + spacing
+            }
+        }
+    }
+
+    private struct Row {
+        var items: [Int] = []
+        var width: CGFloat = 0
+        var height: CGFloat = 0
+        var y: CGFloat = 0
+    }
+
+    private func arrange(_ subviews: Subviews, width: CGFloat) -> [Row] {
+        var rows: [Row] = [Row()]
+        for index in subviews.indices {
+            let size = subviews[index].sizeThatFits(.unspecified)
+            var row = rows[rows.count - 1]
+            if !row.items.isEmpty, row.width + spacing + size.width > width {
+                rows.append(Row(y: row.y + row.height + spacing))
+                row = rows[rows.count - 1]
+            }
+            row.width += (row.items.isEmpty ? 0 : spacing) + size.width
+            row.height = max(row.height, size.height)
+            row.items.append(index)
+            rows[rows.count - 1] = row
+        }
+        return rows
+    }
+}

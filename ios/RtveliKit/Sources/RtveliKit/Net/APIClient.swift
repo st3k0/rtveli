@@ -1,0 +1,188 @@
+import Foundation
+
+/// Why a request didn't work, in words for the person using the app.
+public enum APIError: Error, Equatable, Sendable {
+    /// The server couldn't be reached at all.
+    case offline
+    /// The link no longer signs anyone in; the message is the server's.
+    case unauthorized(String)
+    /// The server answered no; the message is its own.
+    case refused(String)
+    /// Too many requests; try again after this many seconds.
+    case rateLimited(seconds: Int)
+    /// Plain http to an address iOS doesn't let the app open.
+    case insecureHost
+
+    public var message: String {
+        switch self {
+        case .offline: tr("Can't reach Rtveli. Trying again…")
+        case .unauthorized(let message), .refused(let message): message
+        case .rateLimited(let seconds):
+            trn(seconds, "Too many requests. Try again in {n} second.", "Too many requests. Try again in {n} seconds.")
+        case .insecureHost:
+            tr("Plain http works only for a computer on your own network, by its IP address or .local name. Anywhere else needs an https address.")
+        }
+    }
+}
+
+/// What the app asks of a server. `APIClient` speaks to a real one; tests use a fake.
+public protocol WorkspaceAPI: Sendable {
+    func state() async throws(APIError) -> Snapshot
+    /// A channel's messages: only what changed since `seen`, when the server can tell.
+    func messages(channel: ChannelID, seen: Seen?) async throws(APIError) -> ChannelMessages
+    /// The page of messages before `before`.
+    func earlier(channel: ChannelID, before: MessageID) async throws(APIError) -> EarlierMessages
+    func run(_ command: Command) async throws(APIError) -> Outcome
+    /// The files people can mention with `@` in a channel.
+    func files(channel: ChannelID) async throws(APIError) -> [String]
+    /// Keep a file on the server, to attach to a message.
+    func attach(name: String, data: Data) async throws(APIError) -> Attachment
+    /// An attached file's bytes.
+    func attachment(_ id: AttachmentID) async throws(APIError) -> Data
+    func languages() async throws(APIError) -> [Language]
+    /// A language's words, as the server's file.
+    func words(language: String) async throws(APIError) -> Data
+}
+
+/// One request and its answer. `URLSession` in the app; a script in tests.
+public protocol HTTPTransport: Sendable {
+    func send(_ request: URLRequest) async throws(APIError) -> (Data, HTTPURLResponse)
+}
+
+/// The server's HTTP API, with a person's token (`crates/rtveli-server/src/api.rs`).
+public struct APIClient: WorkspaceAPI {
+    public let link: InviteLink
+    let transport: any HTTPTransport
+
+    /// The longest a request may wait for the server. Commands answer as soon as the core took
+    /// them, not when agents finish.
+    static let timeout: TimeInterval = 15
+
+    public init(link: InviteLink, transport: any HTTPTransport = URLSessionTransport()) {
+        self.link = link
+        self.transport = transport
+    }
+
+    public func state() async throws(APIError) -> Snapshot {
+        try await json(request("GET", "/api/state"))
+    }
+
+    public func messages(channel: ChannelID, seen: Seen?) async throws(APIError) -> ChannelMessages {
+        var query: [URLQueryItem] = []
+        if let seen {
+            query = [.init(name: "epoch", value: String(seen.epoch)), .init(name: "since", value: String(seen.rev))]
+        }
+        return try await json(request("GET", "/api/channels/\(channel)", query: query))
+    }
+
+    public func earlier(channel: ChannelID, before: MessageID) async throws(APIError) -> EarlierMessages {
+        try await json(request("GET", "/api/channels/\(channel)/earlier", query: [.init(name: "before", value: String(before))]))
+    }
+
+    public func run(_ command: Command) async throws(APIError) -> Outcome {
+        struct Answer: Decodable {
+            var outcome: Outcome
+        }
+        guard let body = try? JSONEncoder().encode(command) else { throw .refused("HTTP 400") }
+        var request = try request("POST", "/api/command")
+        request.httpBody = body
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let answer: Answer = try await json(request)
+        return answer.outcome
+    }
+
+    public func files(channel: ChannelID) async throws(APIError) -> [String] {
+        try await json(request("GET", "/api/channels/\(channel)/files"))
+    }
+
+    public func attach(name: String, data: Data) async throws(APIError) -> Attachment {
+        var request = try request("POST", "/api/attachments", query: [.init(name: "name", value: name)])
+        request.httpBody = data
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        request.timeoutInterval = 120
+        return try await json(request)
+    }
+
+    public func attachment(_ id: AttachmentID) async throws(APIError) -> Data {
+        var request = try request("GET", "/api/attachments/\(id)")
+        request.timeoutInterval = 120
+        return try await data(request)
+    }
+
+    public func languages() async throws(APIError) -> [Language] {
+        try await json(request("GET", "/locales.json"))
+    }
+
+    public func words(language: String) async throws(APIError) -> Data {
+        try await data(request("GET", "/locales/\(language).json"))
+    }
+
+    /// A request to `path` on the server, signed with the token.
+    func request(_ method: String, _ path: String, query: [URLQueryItem] = []) throws(APIError) -> URLRequest {
+        guard link.isReachable else { throw .insecureHost }
+        guard var parts = URLComponents(string: link.server + path) else { throw .offline }
+        if !query.isEmpty {
+            parts.queryItems = query
+            // A `+` in a query means a space to the server; a file's name may have one.
+            parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        }
+        guard let url = parts.url else { throw .offline }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: Self.timeout)
+        request.httpMethod = method
+        request.setValue("Bearer \(link.token)", forHTTPHeaderField: "Authorization")
+        return request
+    }
+
+    /// A successful answer's body, or the server's own reason for refusing.
+    private func data(_ request: URLRequest) async throws(APIError) -> Data {
+        let (data, response) = try await transport.send(request)
+        if (200..<300).contains(response.statusCode) { return data }
+        struct Refusal: Decodable {
+            var error: String
+        }
+        let said = (try? JSONDecoder().decode(Refusal.self, from: data))?.error
+        switch response.statusCode {
+        case 401: throw .unauthorized(said ?? tr("Please sign in again."))
+        case 429:
+            let wait = response.value(forHTTPHeaderField: "Retry-After").flatMap { Int($0) } ?? 1
+            throw .rateLimited(seconds: max(wait, 1))
+        default: throw .refused(said ?? "HTTP \(response.statusCode)")
+        }
+    }
+
+    private func json<T: Decodable>(_ request: URLRequest) async throws(APIError) -> T {
+        let data = try await data(request)
+        do {
+            return try JSONDecoder().decode(T.self, from: data)
+        } catch {
+            throw .refused(tr("The server answered in a way this app doesn't understand. It may need updating."))
+        }
+    }
+}
+
+/// Requests over the network, keeping nothing: no cookies, no cache.
+public struct URLSessionTransport: HTTPTransport {
+    let session: URLSession
+
+    public init() {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.httpShouldSetCookies = false
+        configuration.waitsForConnectivity = false
+        session = URLSession(configuration: configuration)
+    }
+
+    public func send(_ request: URLRequest) async throws(APIError) -> (Data, HTTPURLResponse) {
+        do {
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse else { throw APIError.offline }
+            return (data, http)
+        } catch let error as APIError {
+            throw error
+        } catch let error as URLError where error.code == .appTransportSecurityRequiresSecureConnection {
+            throw .insecureHost
+        } catch {
+            throw .offline
+        }
+    }
+}

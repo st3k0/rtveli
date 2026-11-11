@@ -3,3 +3,9 @@
 *.png
 !docs/**/*.png
 .DS_Store
+
+# The iOS app: build output, Xcode's per-person files, and signing for a real device.
+ios/**/.build/
+ios/**/xcuserdata/
+ios/Local.xcconfig
+!ios/**/*.png

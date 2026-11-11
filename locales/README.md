@@ -1,7 +1,8 @@
 # Translations
 
-Rtveli's words are keyed by their English. `template.json` lists every string the desktop app and
-the web client translate, each with an empty translation; a test keeps it current with the code.
+Rtveli's words are keyed by their English. `template.json` lists every string the desktop app, the
+web client and the iOS app translate, each with an empty translation; a test keeps it current with
+the code.
 
 ## Adding a language
 
@@ -19,8 +20,9 @@ the web client translate, each with an empty translation; a test keeps it curren
    `Language { id: "ka", name: "ქართული", json: include_str!("../../../locales/ka.json") }`.
 4. Run `cargo test -p rtveli-i18n`: it fails if the file has strings the code no longer uses.
 
-Both clients pick it up: the desktop app by its Language setting (or the system's language), the
-web client by its own (or the browser's).
+Every client picks it up: the desktop app by its Language setting (or the system's language), the
+web client by its own (or the browser's), and the iOS app by its own (or the phone's), with the
+words the server it's signed in to has.
 
 ## When the code changes
 

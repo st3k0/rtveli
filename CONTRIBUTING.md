@@ -10,6 +10,11 @@ cargo test
 
 CI runs the same three. Real-agent checks are opt-in; see the README.
 
+After changing the iOS app (`ios/`), also `cd ios/RtveliKit && swift test`, and build the app
+([ios/README.md](ios/README.md)). After changing a type that clients see (`Snapshot`, `Message`,
+`Command`…), `RTVELI_UPDATE_FIXTURES=1 cargo test -p rtveli-core --test wire` writes the iOS app's
+fixtures again; then make its tests pass.
+
 ## Conventions
 
 - **Crate boundaries.** Dependencies point app → core → {store, agents, hub} → model. The app never
@@ -42,9 +47,10 @@ CI runs the same three. Real-agent checks are opt-in; see the README.
   every control a stable `key`, because tests find controls by it. Don't wrap groups of controls in a
   kit `Field`: it takes presses to focus its one control. The history is grouped by
   `ui::message::blocks` (days, your messages, each author's turn with its steps, events), and the
-  web client mirrors it in `blocks()`: change both together. Agents' avatars are drawn from their
-  `Look` in `ui::avatar` and in `app.js` (`SHAPES`, `SWATCHES`, `lookForId`): change both together,
-  so an agent looks the same in both clients. The rail's
+  web client mirrors it in `blocks()` and the iOS app in `Present/Blocks.swift`: change them
+  together. Agents' avatars are drawn from their `Look` in `ui::avatar`, in `app.js` (`SHAPES`,
+  `SWATCHES`, `lookForId`) and in the iOS app's `Present/Avatar.swift`: change them together, so an
+  agent looks the same in every client. The rail's
   icons (`ui::icons`, `RAIL_ICONS` in `app.js`) are shared the same way. Fills that must show
   on the background in light and dark use `ui::tone`, not `surface_raised`.
 - **Chat actions post, forms execute.** Something a person does in a conversation goes through

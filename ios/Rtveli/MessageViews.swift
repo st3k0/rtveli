@@ -1,0 +1,635 @@
+import RtveliKit
+import SwiftUI
+
+/// One piece of the history: a day line, the reader's own message, an event, or an author's turn.
+struct BlockView: View {
+    @Environment(WorkspaceStore.self) private var store
+    let block: Block
+    let channel: ChannelState
+
+    var body: some View {
+        switch block {
+        case .day(let at):
+            Text(Clock.day(at)).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity).padding(.top, 4)
+        case .mine(let message):
+            MineView(message: message)
+                .contextMenu { actions(text: message.body.text ?? "", reply: message) }
+        case .event(let message):
+            EventView(message: message, channel: channel)
+        case .turn(let turn):
+            TurnView(turn: turn, channel: channel)
+                .contextMenu { actions(text: turn.words, reply: replyTarget(turn)) }
+        }
+    }
+
+    /// What a message offers when held: copy its words, answer it.
+    @ViewBuilder private func actions(text: String, reply: Message?) -> some View {
+        if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            Button {
+                UIPasteboard.general.string = text
+            } label: {
+                Label(tr("Copy"), systemImage: "doc.on.doc")
+            }
+        }
+        if let reply {
+            Button {
+                store.reply(to: reply)
+            } label: {
+                Label(tr("Reply"), systemImage: "arrowshape.turn.up.left")
+            }
+        }
+    }
+
+    /// A reply answers the turn's last words.
+    private func replyTarget(_ turn: Turn) -> Message? {
+        turn.messages.last { message in
+            switch message.body {
+            case .agent(let text), .user(let text, _, _, _): !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            default: false
+            }
+        }
+    }
+}
+
+/// What the reader wrote, or did (an answer to an agent's question shows as a note of theirs):
+/// a bubble on the right.
+private struct MineView: View {
+    let message: Message
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 4) {
+            if case .user(let text, let attachments, let reply, let edited) = message.body {
+                if let reply { ReplyQuote(reply: reply) }
+                if !text.isEmpty { bubble(text) }
+                Files(attachments: attachments)
+                HStack(spacing: 6) {
+                    if edited != nil { Text(tr("edited")) }
+                    Text(Clock.time(message.at))
+                }
+                .font(.caption2).foregroundStyle(.secondary)
+            } else if let text = message.body.text, !text.isEmpty {
+                bubble(text)
+                Text(Clock.time(message.at)).font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .padding(.leading, 48)
+    }
+
+    private func bubble(_ text: String) -> some View {
+        Text(text)
+            .foregroundStyle(.white)
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 16))
+    }
+}
+
+/// What a reply answers, above it.
+private struct ReplyQuote: View {
+    let reply: Reply
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "arrowshape.turn.up.left").imageScale(.small)
+            (Text(reply.author).fontWeight(.semibold) + Text(verbatim: " ") + Text(reply.text)).lineLimit(2)
+        }
+        .font(.caption).foregroundStyle(.secondary)
+    }
+}
+
+/// What one author said and did in a row, under their avatar.
+private struct TurnView: View {
+    @Environment(WorkspaceStore.self) private var store
+    let turn: Turn
+    let channel: ChannelState
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            face
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(name).font(.subheadline.weight(.semibold))
+                    Text(Clock.time(turn.at)).font(.caption2).foregroundStyle(.secondary)
+                    if let spent = turn.spent {
+                        Text(spendLabel(spent)).font(.caption2).foregroundStyle(.secondary)
+                            .accessibilityLabel(tr("What this turn spent") + ": " + spendLabel(spent))
+                    }
+                }
+                ForEach(turn.items) { item in
+                    switch item {
+                    case .message(let message): EntryView(message: message, channel: channel)
+                    case .steps(let steps): StepsView(steps: steps)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    @ViewBuilder private var face: some View {
+        switch turn.author {
+        case .agent(let id, _): agentFace(id, in: store.snapshot, size: 32)
+        case .person(let id, let name): PersonFace(id: id, name: name)
+        default: PersonFace(id: 0, name: "?")
+        }
+    }
+
+    private var name: String {
+        switch turn.author {
+        case .agent(_, let name), .person(_, let name): name
+        default: tr("Someone at the server")
+        }
+    }
+}
+
+/// One thing an author said within their turn.
+private struct EntryView: View {
+    let message: Message
+    let channel: ChannelState
+
+    var body: some View {
+        switch message.body {
+        case .agent(let text):
+            MarkdownView(text: text, streaming: channel.streaming.contains(message.id))
+        case .user(let text, let attachments, let reply, let edited):
+            VStack(alignment: .leading, spacing: 4) {
+                if let reply { ReplyQuote(reply: reply) }
+                if !text.isEmpty {
+                    Text(text).padding(.horizontal, 12).padding(.vertical, 8)
+                        .background(Theme.tone, in: RoundedRectangle(cornerRadius: 16))
+                }
+                Files(attachments: attachments)
+                if edited != nil { Text(tr("edited")).font(.caption2).foregroundStyle(.secondary) }
+            }
+        case .thought(let text):
+            ThoughtView(id: message.id, text: text, arriving: channel.streaming.contains(message.id))
+        case .error(let text):
+            ErrorBox(text: text)
+        case .checkpoint(let commit, let files, let insertions, let deletions):
+            HStack(spacing: 8) {
+                Circle().fill(Theme.ok).frame(width: 7, height: 7)
+                Text(tr("Checkpoint")) + Text(verbatim: " ") + Text(commit.prefix(7)).font(.caption.monospaced())
+                Text(trn(files, "{n} file", "{n} files")).foregroundStyle(.secondary)
+                Text(verbatim: "+\(insertions)").foregroundStyle(Theme.ok)
+                Text(verbatim: "−\(deletions)").foregroundStyle(Theme.bad)
+            }
+            .font(.caption)
+        case .question(let text, let options, let answer):
+            QuestionCard(message: message, text: text, options: options, answer: answer)
+        default:
+            Text(message.body.text ?? "").font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+}
+
+private struct ErrorBox: View {
+    let text: String
+
+    var body: some View {
+        Text(text).font(.callout).foregroundStyle(Theme.bad)
+            .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.bad.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+    }
+}
+
+/// An agent's thinking: open while it arrives, then folded to a line that opens it again.
+private struct ThoughtView: View {
+    @Environment(Folds.self) private var folds
+    let id: MessageID
+    let text: String
+    let arriving: Bool
+
+    var body: some View {
+        let open = arriving != folds.thoughts.contains(id)
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                if folds.thoughts.remove(id) == nil { folds.thoughts.insert(id) }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(arriving ? tr("Thinking") : tr("Thought"))
+                    Image(systemName: open ? "chevron.down" : "chevron.right").imageScale(.small)
+                }
+                .font(.caption).foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            if open {
+                Text(text).font(.footnote).italic().foregroundStyle(.secondary)
+                    .padding(.leading, 10)
+                    .overlay(alignment: .leading) { Rectangle().fill(Theme.border).frame(width: 2) }
+            }
+        }
+    }
+}
+
+/// Tool calls in a row, folded into one line that opens them. File edits always show: they are
+/// the work.
+private struct StepsView: View {
+    @Environment(Folds.self) private var folds
+    let steps: [Message]
+
+    var body: some View {
+        let summary = StepsSummary(steps)
+        let first = steps.first?.id ?? 0
+        let open = steps.count == 1 || (summary.running != folds.steps.contains(first))
+        VStack(alignment: .leading, spacing: 6) {
+            if steps.count > 1 {
+                Button {
+                    if folds.steps.remove(first) == nil { folds.steps.insert(first) }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: open ? "chevron.down" : "chevron.right").imageScale(.small)
+                        Text(trn(summary.count, "{n} step", "{n} steps")).fontWeight(.medium)
+                        Text(summary.last).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
+                        Spacer(minLength: 4)
+                        if summary.running {
+                            Text(tr("running")).foregroundStyle(Theme.info)
+                        } else if summary.failed > 0 {
+                            Text(trn(summary.failed, "{n} failed", "{n} failed")).foregroundStyle(Theme.bad)
+                        } else {
+                            Text(tr("done")).foregroundStyle(.secondary)
+                        }
+                    }
+                    .font(.footnote)
+                    .padding(.horizontal, 10).padding(.vertical, 7)
+                    .background(Theme.tone, in: RoundedRectangle(cornerRadius: 10))
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("steps-\(first)")
+            }
+            ForEach(steps) { message in
+                if let call = message.body.toolCall {
+                    if open { StepRow(id: message.id, call: call, inner: steps.count > 1) }
+                    ForEach(Array(call.edits.enumerated()), id: \.offset) { index, edit in
+                        DiffView(key: "\(message.id)-\(index)", edit: edit)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// One step; with what it was given and printed, it opens to show them (a failed one starts open).
+private struct StepRow: View {
+    @Environment(Folds.self) private var folds
+    let id: MessageID
+    let call: ToolCall
+    let inner: Bool
+
+    var body: some View {
+        let has = call.input != nil || call.output != nil
+        let open = has && ((call.status == .failed) != folds.details.contains(id))
+        VStack(alignment: .leading, spacing: 4) {
+            Button {
+                if folds.details.remove(id) == nil { folds.details.insert(id) }
+            } label: {
+                HStack(spacing: 6) {
+                    Circle().fill(dot).frame(width: 7, height: 7)
+                    Text(inlineMarkdown(toolTitle(call))).lineLimit(2).multilineTextAlignment(.leading)
+                    Spacer(minLength: 4)
+                    Text(statusWord(call.status)).foregroundStyle(call.status == .failed ? Theme.bad : .secondary)
+                    if has { Image(systemName: open ? "chevron.down" : "chevron.right").imageScale(.small).foregroundStyle(.secondary) }
+                }
+                .font(.footnote)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!has)
+            if open {
+                VStack(alignment: .leading, spacing: 2) {
+                    if let input = call.input { Text(verbatim: "$ \(input)").foregroundStyle(.secondary) }
+                    if let output = call.output { Text(output).foregroundStyle(call.status == .failed ? Theme.bad : .primary) }
+                }
+                .font(.caption.monospaced())
+                .textSelection(.enabled)
+                .padding(8).frame(maxWidth: .infinity, alignment: .leading)
+                .background(Theme.tone, in: RoundedRectangle(cornerRadius: 8))
+            }
+        }
+        .padding(.leading, inner ? 10 : 0)
+    }
+
+    private var dot: Color {
+        switch call.status {
+        case .failed: Theme.bad
+        case .completed: Theme.ok
+        default: Theme.info
+        }
+    }
+}
+
+/// A file's change: its path, how much changed, and the lines, the first of them until asked
+/// for all.
+private struct DiffView: View {
+    @Environment(Folds.self) private var folds
+    let key: String
+    let edit: FileEdit
+
+    var body: some View {
+        let diff = FileDiff(edit)
+        let folded = folds.foldedDiffs.contains(key)
+        let full = folds.fullDiffs.contains(key)
+        let shown = full ? diff.lines : Array(diff.lines.prefix(FileDiff.folded))
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                if folds.foldedDiffs.remove(key) == nil { folds.foldedDiffs.insert(key) }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: folded ? "chevron.right" : "chevron.down").imageScale(.small)
+                    Text(FileDiff.shortPath(edit.path)).lineLimit(1).truncationMode(.head)
+                    Spacer(minLength: 4)
+                    Text(verbatim: "+\(diff.added)").foregroundStyle(Theme.ok)
+                    Text(verbatim: "−\(diff.removed)").foregroundStyle(Theme.bad)
+                }
+                .font(.caption.monospaced())
+                .padding(.horizontal, 10).padding(.vertical, 7)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(folded ? tr("Show the changes") : tr("Fold the changes"))
+            if !folded {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(shown.enumerated()), id: \.offset) { _, line in
+                            Text(verbatim: "\(sign(line.kind)) \(line.text)")
+                                .padding(.horizontal, 10).padding(.vertical, 1)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(ground(line.kind))
+                        }
+                    }
+                    .font(.caption.monospaced())
+                }
+                if diff.lines.count > FileDiff.folded {
+                    Button(full ? tr("Show less") : trn(diff.lines.count - shown.count, "… {n} more line", "… {n} more lines")) {
+                        if folds.fullDiffs.remove(key) == nil { folds.fullDiffs.insert(key) }
+                    }
+                    .font(.caption).padding(.horizontal, 10).padding(.vertical, 6)
+                }
+            }
+        }
+        .background(Theme.tone.opacity(0.5))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.border, lineWidth: 0.5))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("diff-\(key)")
+    }
+
+    private func sign(_ kind: DiffLine.Kind) -> String {
+        switch kind {
+        case .added: "+"
+        case .removed: "-"
+        case .same: " "
+        }
+    }
+
+    private func ground(_ kind: DiffLine.Kind) -> Color {
+        switch kind {
+        case .added: Theme.ok.opacity(0.16)
+        case .removed: Theme.bad.opacity(0.14)
+        case .same: .clear
+        }
+    }
+}
+
+/// A handoff, a workflow's step or approval, or something Rtveli itself said.
+private struct EventView: View {
+    @Environment(WorkspaceStore.self) private var store
+    let message: Message
+    let channel: ChannelState
+
+    var body: some View {
+        let snapshot = store.snapshot
+        switch message.body {
+        case .handoff(let to, let task, let branch):
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    if let from = message.author.agentID { agentFace(from, in: snapshot, size: 18) }
+                    Text(trf("{name} handed a task to {to}", ["name": by, "to": to.name]))
+                    agentFace(to.id, in: snapshot, size: 18)
+                    if let branch {
+                        Text(tr("with")) + Text(verbatim: " ") + Text(branch).font(.caption.monospaced())
+                    }
+                    Text(Clock.time(message.at)).foregroundStyle(.tertiary)
+                }
+                .font(.footnote).foregroundStyle(.secondary)
+                quote(task)
+            }
+        case .workflowStep(let workflow, _, let to, let text):
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Image(systemName: "sparkle")
+                    Text(trf("{workflow} asked {name}", ["workflow": workflow, "name": to.name]))
+                    agentFace(to.id, in: snapshot, size: 18)
+                }
+                .font(.footnote).foregroundStyle(.secondary)
+                quote(text)
+            }
+        case .approval(let workflow, let run, let text, let approved):
+            ApprovalCard(workflow: workflow, run: run, text: text, approved: approved, waiting: approved == nil && snapshot?.isWaiting(run: run) == true)
+        case .error(let text):
+            ErrorBox(text: text)
+        case .question(let text, let options, let answer):
+            QuestionCard(message: message, text: text, options: options, answer: answer)
+        default:
+            Text(message.body.text ?? "").font(.footnote).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .center)
+        }
+    }
+
+    private var by: String {
+        switch message.author {
+        case .agent(_, let name), .person(_, let name): name
+        case .user: tr("Someone")
+        default: "Rtveli"
+        }
+    }
+
+    private func quote(_ text: String) -> some View {
+        MarkdownView(text: text, streaming: false)
+            .font(.callout)
+            .padding(.leading, 10)
+            .overlay(alignment: .leading) { Rectangle().fill(Theme.border).frame(width: 2) }
+    }
+}
+
+/// A workflow waiting for a yes or a no, and what was answered.
+private struct ApprovalCard: View {
+    @Environment(WorkspaceStore.self) private var store
+    let workflow: String
+    let run: RunID
+    let text: String
+    let approved: Bool?
+    let waiting: Bool
+
+    var body: some View {
+        Card(waiting: waiting) {
+            Label(trf("{workflow} asks you", ["workflow": workflow]), systemImage: "sparkle").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            MarkdownView(text: text, streaming: false)
+            switch approved {
+            case true?: Text(tr("Approved")).font(.footnote.weight(.semibold)).foregroundStyle(Theme.ok)
+            case false?: Text(tr("Rejected")).font(.footnote.weight(.semibold)).foregroundStyle(Theme.bad)
+            case nil:
+                if waiting {
+                    HStack(spacing: 8) {
+                        Button(tr("Approve")) { Task { await store.run(.answerApproval(run: run, approve: true)) } }
+                            .buttonStyle(.borderedProminent).accessibilityIdentifier("approve")
+                        Button(tr("Reject")) { Task { await store.run(.answerApproval(run: run, approve: false)) } }
+                            .buttonStyle(.bordered).accessibilityIdentifier("reject")
+                    }
+                } else {
+                    Text(tr("No longer waiting")).font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("approval-\(run)")
+    }
+}
+
+/// An agent's question for the people here: its answers to pick, or one to write; and once
+/// answered, who said what.
+private struct QuestionCard: View {
+    @Environment(WorkspaceStore.self) private var store
+    let message: Message
+    let text: String
+    let options: [String]
+    let answer: Answer?
+
+    @State private var writing = false
+    @State private var written = ""
+
+    var body: some View {
+        Card(waiting: answer == nil) {
+            Text(answer == nil ? tr("Asks you") : tr("Asked")).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            MarkdownView(text: text, streaming: false)
+            if let answer {
+                (Text(trf("{name} answered:", ["name": answer.by])).foregroundStyle(Theme.ok).fontWeight(.semibold) + Text(verbatim: " ") + Text(answer.text))
+                    .font(.footnote)
+            } else {
+                FlowButtons {
+                    ForEach(options, id: \.self) { option in
+                        Button(option) { send(option) }.buttonStyle(.bordered)
+                    }
+                    if options.isEmpty {
+                        Button(tr("Answer…")) { writing = true }.buttonStyle(.borderedProminent)
+                    } else {
+                        Button(tr("Write another answer…")) { writing = true }.buttonStyle(.borderless)
+                    }
+                }
+                .controlSize(.small)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("question-\(message.id)")
+        .alert(tr("Answer"), isPresented: $writing) {
+            TextField(tr("Your answer"), text: $written)
+            Button(tr("Answer")) { send(written) }
+            Button(tr("Cancel"), role: .cancel) {}
+        } message: {
+            Text(text)
+        }
+    }
+
+    private func send(_ answer: String) {
+        guard !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        written = ""
+        Task { await store.run(.answerQuestion(channel: message.channel, message: message.id, answer: answer)) }
+    }
+}
+
+/// A message's files: pictures as pictures, the rest as chips that open the share sheet.
+struct Files: View {
+    let attachments: [Attachment]
+
+    var body: some View {
+        if !attachments.isEmpty {
+            VStack(alignment: .trailing, spacing: 6) {
+                ForEach(attachments) { attachment in
+                    if attachment.isImage {
+                        Picture(attachment: attachment)
+                    } else {
+                        FileChip(attachment: attachment)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A picture, fetched with the sign-in header once it's on screen.
+private struct Picture: View {
+    @Environment(WorkspaceStore.self) private var store
+    let attachment: Attachment
+    @State private var image: UIImage?
+    @State private var failed = false
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image).resizable().scaledToFit()
+                    .frame(maxWidth: 260, maxHeight: 260)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .accessibilityLabel(attachment.name)
+            } else if failed {
+                FileChip(attachment: attachment)
+            } else {
+                RoundedRectangle(cornerRadius: 12).fill(Theme.tone).frame(width: 160, height: 120).overlay { ProgressView() }
+            }
+        }
+        .task(id: attachment.id) {
+            guard image == nil else { return }
+            if let data = await store.attachmentData(attachment.id), let loaded = UIImage(data: data) {
+                image = loaded
+            } else {
+                failed = true
+            }
+        }
+    }
+}
+
+/// A file by its name and size. Pressed, it's fetched and handed to the share sheet.
+struct FileChip: View {
+    @Environment(WorkspaceStore.self) private var store
+    let attachment: Attachment
+    /// Takes it off a draft, when it's on one.
+    var remove: (() -> Void)?
+    @State private var fetched: URL?
+    @State private var fetching = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: attachment.isImage ? "photo" : "doc")
+            Text(attachment.name).lineLimit(1).truncationMode(.middle)
+            Text(sizeLabel(attachment.size)).foregroundStyle(.secondary)
+            if let remove {
+                Button(action: remove) { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(trf("Remove {name}", ["name": attachment.name]))
+            } else if let fetched {
+                ShareLink(item: fetched) { Image(systemName: "square.and.arrow.up") }
+            } else if fetching {
+                ProgressView().controlSize(.mini)
+            } else {
+                Button { fetch() } label: { Image(systemName: "arrow.down.circle") }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(trf("Download {name}", ["name": attachment.name]))
+            }
+        }
+        .font(.footnote)
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .background(Theme.tone, in: Capsule())
+    }
+
+    private func fetch() {
+        fetching = true
+        Task {
+            defer { fetching = false }
+            guard let data = await store.attachmentData(attachment.id) else { return }
+            // Under its own name, in a folder of its own, so the share sheet names it right.
+            let folder = FileManager.default.temporaryDirectory.appending(path: "attachment-\(attachment.id)", directoryHint: .isDirectory)
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let file = folder.appending(path: attachment.name.replacingOccurrences(of: "/", with: "_"))
+            if (try? data.write(to: file, options: .atomic)) != nil { fetched = file }
+        }
+    }
+}

@@ -1,5 +1,6 @@
 //! `locales/template.json` lists every string the clients translate: each `tr("…")`, `trf("…")`
-//! and `mark("…")` in the desktop app's code and the web client's script, and each count's
+//! and `mark("…")` in the desktop app's code, the web client's script and the iOS app's Swift, and
+//! each count's
 //! `trn(n, "…", "…")`, keyed by its English `other` form with a slot per plural form. This test fails when
 //! it's out of date; `RTVELI_UPDATE_LOCALES=1 cargo test -p rtveli-i18n` writes it again. Each
 //! language's file may only have strings the template has.
@@ -21,6 +22,19 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
         if path.is_dir() {
             rust_files(&path, out);
         } else if path.extension().is_some_and(|e| e == "rs") && !path.ends_with("tests.rs") {
+            out.push(path);
+        }
+    }
+}
+
+/// The iOS app's Swift files under `dir`. Its calls take a plain literal first, as Rust's do
+/// (`ios/README.md`).
+fn swift_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            swift_files(&path, out);
+        } else if path.extension().is_some_and(|e| e == "swift") {
             out.push(path);
         }
     }
@@ -74,6 +88,7 @@ fn called(text: &str, at: usize) -> bool {
         || before == '_'
         || before == '.'
         || text[..at].ends_with("fn ")
+        || text[..at].ends_with("func ")
         || text[..at].ends_with("function ")
         || text[..at].ends_with("const "))
 }
@@ -129,6 +144,8 @@ fn template() -> BTreeMap<String, Value> {
     let mut files = Vec::new();
     rust_files(&root.join("crates/rtveli-app/src"), &mut files);
     files.push(root.join("crates/rtveli-server/src/web/app.js"));
+    swift_files(&root.join("ios/RtveliKit/Sources"), &mut files);
+    swift_files(&root.join("ios/Rtveli"), &mut files);
     let mut out = BTreeMap::new();
     for file in files {
         strings(&code(&std::fs::read_to_string(&file).unwrap()), &mut out);
@@ -184,4 +201,15 @@ fn literals_read_as_the_compiler_reads_them() {
     let mut out = BTreeMap::new();
     strings(&code("// as tr(\"Example\")\n/// trn(n, \"a\", \"b\")\n  tr(\"Kept\")"), &mut out);
     assert_eq!(out.keys().collect::<Vec<_>>(), ["Kept"]);
+    // Swift: calls read the same, and the functions' own definitions aren't calls.
+    let mut out = BTreeMap::new();
+    strings(
+        "public func tr(_ text: String) -> String { text }\n\
+         public func trn(_ n: Int, _ one: String = \"no\", _ other: String = \"no\") -> String { one }\n\
+         Text(trf(\"Goes to {name}.\", [\"name\": name])) Text(trn(steps.count, \"{n} step\", \"{n} steps\"))\n\
+         let title = mark(\"Sign out\"); Button(tr(\"Tap \u{201c}Stop\u{201d}\")) {}",
+        &mut out,
+    );
+    let keys: Vec<&str> = out.keys().map(String::as_str).collect();
+    assert_eq!(keys, ["Goes to {name}.", "Sign out", "Tap \u{201c}Stop\u{201d}", "{n} steps"]);
 }

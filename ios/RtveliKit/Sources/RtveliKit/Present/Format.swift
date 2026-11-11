@@ -1,0 +1,120 @@
+import Foundation
+
+// Small things said the same way everywhere: counts, money, sizes, times, who a line is from
+// and where a message goes. As the web client says them (`app.js`).
+
+/// "940", "12.4k", "3M".
+public func countLabel(_ n: UInt64) -> String {
+    func short(_ size: Double, _ unit: String) -> String {
+        var text = String(format: "%.1f", Double(n) / size)
+        if text.hasSuffix(".0") { text.removeLast(2) }
+        return text + unit
+    }
+    return n < 1000 ? String(n) : n < 1_000_000 ? short(1e3, "k") : short(1e6, "M")
+}
+
+/// Millionths of a dollar as money: "$0.031", "$1.20".
+public func dollars(_ micros: UInt64) -> String {
+    if micros == 0 { return "$0" }
+    if micros < 1000 { return "<$0.001" }
+    return String(format: micros < 1_000_000 ? "$%.3f" : "$%.2f", Double(micros) / 1e6)
+}
+
+/// "12.4k tokens · $0.031"
+public func spendLabel(_ spend: Spend) -> String {
+    let total = spend.tokens.total
+    let tokens = trn(Int(clamping: total), "{n} token", "{n} tokens", ["n": countLabel(total)])
+    return spend.costMicros.map { "\(tokens) · \(dollars($0))" } ?? tokens
+}
+
+/// "240 KB", "3.1 MB"
+public func sizeLabel(_ bytes: Int64) -> String {
+    if bytes < 1024 { return trf("{n} B", ["n": String(bytes)]) }
+    if bytes < 1024 * 1024 { return trf("{n} KB", ["n": String((bytes + 1023) / 1024)]) }
+    return trf("{n} MB", ["n": String(format: "%.1f", Double(bytes) / 1_048_576)])
+}
+
+/// Times, in the phone's time zone and the language in use.
+public enum Clock {
+    static var locale: Locale { I18n.languageID == "en" ? .current : Locale(identifier: I18n.languageID) }
+
+    /// "09:41"
+    public static func time(_ at: Timestamp) -> String {
+        Date(timestamp: at).formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(locale))
+    }
+
+    /// "Today", "Yesterday", or "Mon 9 Nov".
+    public static func day(_ at: Timestamp, now: Date = .now, calendar: Calendar = .current) -> String {
+        let date = Date(timestamp: at)
+        if calendar.isDate(date, inSameDayAs: now) { return tr("Today") }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) {
+            return tr("Yesterday")
+        }
+        return date.formatted(Date.FormatStyle().weekday(.abbreviated).day().month(.abbreviated).locale(locale))
+    }
+
+    /// For a list: the time today, the day before that.
+    public static func short(_ at: Timestamp, now: Date = .now, calendar: Calendar = .current) -> String {
+        calendar.isDate(Date(timestamp: at), inSameDayAs: now) ? time(at) : day(at, now: now, calendar: calendar)
+    }
+
+    /// The whole of it, for a long press.
+    public static func full(_ at: Timestamp) -> String {
+        Date(timestamp: at).formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(locale))
+    }
+}
+
+extension Snapshot {
+    public func agentName(_ id: AgentID) -> String {
+        agent(id)?.name ?? tr("An agent")
+    }
+
+    /// A channel's latest entry as a list's line: "Ada: Fixed it."
+    public func previewLine(_ preview: Preview?) -> String {
+        guard let preview else { return "" }
+        let who: String? =
+            switch preview.author {
+            case .agent(_, let name): name
+            case .person(let id, let name): id == me?.id ? tr("You") : name
+            case .user: tr("Someone")
+            case .system, .unknown: nil
+            }
+        return who.map { "\($0): \(preview.text)" } ?? preview.text
+    }
+
+    /// Where what's being written in `channel` goes, as the core routes it.
+    public func routeText(_ channel: ChannelState, replyingTo reply: WorkspaceStore.ReplyTarget?) -> String {
+        if channel.kind == .group, let reply, let agent = reply.agent, channel.members.contains(agent) {
+            return trf("Goes to {name}, whose message it answers. Type @ to reach someone else.", ["name": reply.author])
+        }
+        if channel.kind == .direct { return trf("Goes to {name}.", ["name": channel.name]) }
+        if channel.members.isEmpty { return tr("Nobody's here to answer yet.") }
+        if let lead = channel.lead {
+            return trf("Goes to {name}, who leads. Type @ to reach someone else.", ["name": agentName(lead)])
+        }
+        if channel.members.count == 1 {
+            return trf("Goes to {name}. Type @ to reach someone else.", ["name": agentName(channel.members[0])])
+        }
+        return tr("Type @ to ask an agent (@all for everyone) or to name a file.")
+    }
+}
+
+/// Who wrote something, as a reply names them.
+public func authorName(_ author: Author) -> String {
+    switch author {
+    case .agent(_, let name), .person(_, let name): name
+    case .system: "Rtveli"
+    case .user, .unknown: tr("You")
+    }
+}
+
+/// A tool call's status, in words.
+public func statusWord(_ status: ToolStatus) -> String {
+    switch status {
+    case .pending: tr("pending")
+    case .inProgress: tr("running")
+    case .completed: tr("done")
+    case .failed: tr("failed")
+    default: status.rawValue
+    }
+}

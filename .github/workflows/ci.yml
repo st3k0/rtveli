@@ -22,3 +22,16 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets
       - run: cargo test
+
+  ios:
+    name: iOS app
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      # The package's tests run on the Mac itself; the app is only built (its walkthrough needs
+      # a running server).
+      - run: swift test
+        working-directory: ios/RtveliKit
+      - run: >
+          xcodebuild -project ios/Rtveli.xcodeproj -scheme Rtveli
+          -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build

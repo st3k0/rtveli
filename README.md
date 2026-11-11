@@ -231,6 +231,12 @@ cargo run -p rtveli-app -- --connect "https://rtveli.example.com/#token=…"
 The app then shows the server's workspace and goes back there on the next start. **Disconnect** in
 Settings returns to this computer's agents (which stop while you're connected).
 
+Or on an iPhone or iPad, with the app in [`ios`](ios/README.md): paste the link there, scan its QR
+code, or open it as `rtveli://rtveli.example.com/#token=…`. The phone has the chats: replies as
+they stream in, steps and diffs, agents' permission questions and workflows' approvals to answer,
+attachments, and Stop. Making agents, the task board and reviewing branches stay on the desktop and
+the web for now.
+
 ## Develop
 
 ```sh
@@ -275,6 +281,7 @@ cargo run -p rtveli-app -- --snap team.png --scene team
 | [`rtveli-server`](crates/rtveli-server) | The core over HTTP and WebSocket, people and their tokens, and the web client. |
 | [`rtveli-i18n`](crates/rtveli-i18n) | Translations, keyed by the English, shared by the desktop app and the web client. |
 | [`rtveli-remote`](crates/rtveli-remote) | A server's workspace for the desktop app, behind the same `Workspace` trait as the core. |
+| [`ios`](ios) | Rtveli for iPhone and iPad, in SwiftUI: a client of a server, like the web client. |
 
 How the pieces fit, and why: [docs/architecture.md](docs/architecture.md). Conventions:
 [CONTRIBUTING.md](CONTRIBUTING.md).
