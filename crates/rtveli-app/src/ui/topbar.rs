@@ -73,7 +73,7 @@ fn workspace_button(app: &App, k: &Kit) -> El {
         .gap(8.0)
         .radius(8.0)
         .center_y()
-        .child(sidebar::logo(22.0, k))
+        .child(sidebar::logo(24.0))
         .child(text(name).key("sidebar-server").font(k.ty.ui_medium).color(k.c.text_base).truncate().max_w(280.0))
         .child(super::dot(dot, 7.0).key("workspace-state"))
         .child(icon(&icons::CHEVRON_DOWN, 14.0).color(k.c.text_faint))

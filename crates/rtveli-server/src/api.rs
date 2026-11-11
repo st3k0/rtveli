@@ -48,6 +48,15 @@ pub fn router_with(engine: Engine, rates: crate::limits::Rates) -> Router {
         .route("/app.js", get(|| async { file("text/javascript; charset=utf-8", include_str!("web/app.js")) }))
         .route("/icons.js", get(|| async { file("text/javascript; charset=utf-8", include_str!("web/icons.js")) }))
         .route("/style.css", get(|| async { file("text/css; charset=utf-8", include_str!("web/style.css")) }))
+        // Rtveli's mark, and the same on a tile for the browser's tab: the drawings in `assets/logo`.
+        .route(
+            "/logo.svg",
+            get(|| async { file("image/svg+xml", include_str!("../../../assets/logo/rtveli-chat-cluster.svg")) }),
+        )
+        .route(
+            "/icon.svg",
+            get(|| async { file("image/svg+xml", include_str!("../../../assets/logo/rtveli-app-icon.svg")) }),
+        )
         .route("/locales.json", get(locales))
         .route("/locales/{file}", get(locale))
         .route("/api/state", get(state))

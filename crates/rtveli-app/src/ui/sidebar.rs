@@ -4,7 +4,7 @@
 
 use rtveli_core::model::{Agent, Channel, ChannelId, RunStatus, Timestamp, Workflow};
 use rtveli_i18n::{tr, trf};
-use rune::{Color, El, col, el, icon, oklch, row, spacer, text};
+use rune::{Color, El, Icon, col, el, icon, row, spacer, text};
 use rune_kit::glyphs::SEARCH;
 use rune_kit::{Kit, TextInput};
 
@@ -93,17 +93,47 @@ fn chats(app: &App) -> Vec<Chat<'_>> {
         .collect()
 }
 
-/// Rtveli's mark: a grape-coloured tile.
-pub fn logo(size: f32, k: &Kit) -> El {
-    let mut style = k.ty.ui_medium;
-    style.size = (size * 0.55).round();
-    style.weight = 700.0;
-    row()
-        .size(size, size)
-        .radius(size * 0.3)
-        .linear_gradient(135.0, [(0.0, oklch(0.6, 0.16, 320.0)), (1.0, oklch(0.5, 0.17, 290.0))])
-        .center()
-        .child(text(tr("R")).font(style).color(Color::WHITE))
+/// Rtveli's mark, a bunch of grapes whose lowest one is speaking: the drawing in
+/// `assets/logo/rtveli-chat-cluster.svg`, which the web client and the iOS app show too. An icon
+/// has one colour, so each colour is a layer of its own. Change them together.
+pub fn logo(size: f32) -> El {
+    macro_rules! layer {
+        ($name:literal, $color:literal, $body:literal) => {
+            (Icon { name: $name, view: 1024.0, body: $body }, $color)
+        };
+    }
+    static LAYERS: [(Icon, u32); 9] = [
+        layer!(
+            "logo-stem",
+            0x4E7F45,
+            r#"<path d="M512 252 C510 204 520 168 550 136" stroke="currentColor" stroke-width="28" stroke-linecap="round"/>"#
+        ),
+        layer!(
+            "logo-leaf",
+            0x6BAA5B,
+            r#"<path d="M534 204 C566 112 676 84 778 112 C764 204 660 262 534 204 Z" fill="currentColor"/>"#
+        ),
+        layer!("logo-grape-1", 0x7C4DDB, r#"<circle cx="260" cy="366" r="120" fill="currentColor"/>"#),
+        layer!("logo-grape-2", 0x5B2A9E, r#"<circle cx="512" cy="366" r="120" fill="currentColor"/>"#),
+        layer!("logo-grape-3", 0x9B74F0, r#"<circle cx="764" cy="366" r="120" fill="currentColor"/>"#),
+        layer!("logo-grape-4", 0xA78BFA, r#"<circle cx="386" cy="584" r="120" fill="currentColor"/>"#),
+        layer!("logo-grape-5", 0x6D3FC4, r#"<circle cx="638" cy="584" r="120" fill="currentColor"/>"#),
+        layer!(
+            "logo-speaking",
+            0xF5A623,
+            r#"<path d="M492 896 L420 850 L408 930 Z" fill="currentColor" stroke="currentColor" stroke-width="14" stroke-linejoin="round"/><circle cx="512" cy="802" r="120" fill="currentColor"/>"#
+        ),
+        layer!(
+            "logo-dots",
+            0xFFFFFF,
+            r#"<circle cx="466" cy="802" r="15" fill="currentColor"/><circle cx="512" cy="802" r="15" fill="currentColor"/><circle cx="558" cy="802" r="15" fill="currentColor"/>"#
+        ),
+    ];
+    let channel = |rgb: u32, shift: u32| ((rgb >> shift) & 0xFF) as f32 / 255.0;
+    LAYERS.iter().fold(el().size(size, size), |mark, (layer, rgb)| {
+        let color = Color { r: channel(*rgb, 16), g: channel(*rgb, 8), b: channel(*rgb, 0), a: 1.0 };
+        mark.child(icon(layer, size).color(color).absolute(0.0, 0.0))
+    })
 }
 
 fn search(app: &App, k: &Kit) -> El {

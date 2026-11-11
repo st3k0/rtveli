@@ -190,6 +190,10 @@ fn main() -> ExitCode {
         .with_env_filter(EnvFilter::try_from_env("RTVELI_LOG").unwrap_or_else(|_| EnvFilter::new("warn")))
         .with_writer(std::io::stderr)
         .init();
+    // The Dock shows Rtveli's own icon: a program run as it is, outside a bundle, has none.
+    if let Err(error) = rune::set_app_icon(include_bytes!("../../../assets/logo/rtveli-app-icon.svg").as_slice()) {
+        tracing::warn!(%error, "the Dock icon wasn't set");
+    }
     rune::App::new(AppSpec::<App> {
         scenes: scenes::SCENES,
         setup: Some(setup),

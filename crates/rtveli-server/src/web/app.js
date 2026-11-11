@@ -1319,7 +1319,7 @@ function renderSettings(data) {
       section(mark("Notifications"), card(notificationsRow())),
     ],
     workspace: () => [
-      section(mark("Workspace"), card(el("div", { class: "settings-row" }, el("span", { class: "logo" }, "R"),
+      section(mark("Workspace"), card(el("div", { class: "settings-row" }, el("img", { class: "logo", src: "/logo.svg", alt: "" }),
         el("div", { class: "grow" }, el("strong", {}, location.host), el("div", { class: "note" }, data.me.role === "owner"
           ? trf("You're {name}, an owner. Agents run on this server's plans.", { name: data.me.name })
           : trf("You're {name}, a member. Agents run on this server's plans.", { name: data.me.name })))),

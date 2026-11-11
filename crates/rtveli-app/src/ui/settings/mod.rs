@@ -137,7 +137,7 @@ fn workspace(app: &App, k: &Kit) -> El {
     let body = match &place {
         Place::Here => {
             let mut body = card(k).child(line(
-                sidebar::logo(32.0, k),
+                sidebar::logo(32.0),
                 tr("This computer"),
                 tr("Agents run here, on the plans signed in on this computer."),
             ));
@@ -408,7 +408,7 @@ fn about(app: &App, k: &Kit) -> El {
         row()
             .gap(10.0)
             .center_y()
-            .child(sidebar::logo(24.0, k))
+            .child(sidebar::logo(24.0))
             .child(text(format!("Rtveli {}", env!("CARGO_PKG_VERSION"))).font(k.ty.ui_medium).color(k.c.text_base)),
     );
     if let Some(places) = &app.places {

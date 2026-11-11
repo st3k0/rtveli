@@ -156,6 +156,13 @@ fn the_web_client_is_served() {
     assert!(page.contains("<title>Rtveli</title>") && page.contains("/app.js"));
     let script = http().get(format!("{}/app.js", server.url)).call().unwrap().body_mut().read_to_string().unwrap();
     assert!(script.contains("/api/events"));
+    // Its mark and its tab's icon are drawings, served as such.
+    for (path, inside) in [("/logo.svg", "grape bunch"), ("/icon.svg", "<rect")] {
+        let mut answer = http().get(format!("{}{path}", server.url)).call().unwrap();
+        assert_eq!(answer.headers().get("content-type").unwrap(), "image/svg+xml");
+        assert!(answer.body_mut().read_to_string().unwrap().contains(inside), "{path}");
+        assert!(page.contains(path), "the page uses {path}");
+    }
 }
 
 /// The next version, if one comes soon.

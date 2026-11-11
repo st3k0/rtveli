@@ -472,7 +472,6 @@
     "other": ""
   },
   "Quote": "",
-  "R": "",
   "Reached, an agent's next turns wait (they aren't dropped) until the day or month turns over, the budget is raised, or someone lets one more through.": "",
   "Reached, an agent's next turns wait (they aren't dropped) until the day or month turns over, the budget is raised, or you let one more through. Dollars count priced turns only.": "",
   "Read on the server when the agent starts; the key itself is never stored. Empty for servers without one.": "",
