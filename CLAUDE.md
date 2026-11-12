@@ -1,0 +1,66 @@
+# Rtveli
+
+A native desktop app in Rust (UI in [Rune](https://github.com/anomalyco/rune)) where a team of AI
+agents works together, plus a server with a web client and an iOS app. What it does:
+[README.md](README.md). How the pieces fit, and why: [docs/architecture.md](docs/architecture.md).
+
+The project's conventions live in CONTRIBUTING.md and apply to everything you write here:
+
+@CONTRIBUTING.md
+
+## Commands
+
+```sh
+cargo fmt
+cargo clippy --all-targets -- -D warnings
+cargo test                                  # everything, against the fake agent; no network
+cargo test -p rtveli-core --test core       # one crate, one test file
+cargo run -p rtveli-app -- --demo           # the desktop app with scripted agents
+cargo run -p rtveli-server -- --demo --data <dir>    # the server and web client, same demo team
+cargo run -p rtveli-app -- --snap out.png --scene chat    # render one screen headless
+cd ios/RtveliKit && swift test              # the iOS package's tests, on the Mac
+```
+
+## Rules
+
+- **Finish with all three checks.** A change isn't done until `cargo fmt`, clippy with
+  `-D warnings` and `cargo test` pass; CI runs the same and fails on any warning. After touching
+  `ios/`, also run `swift test` and build the app (command in [ios/README.md](ios/README.md)).
+- **Never run the real-agent checks unasked.** Anything behind `--ignored`, `RTVELI_E2E_*` or
+  `agent_probe` spends the owner's paid plan. The fake agent and `--demo` cover everything else.
+- **Look at UI changes.** Render the screen with `--snap … --scene <name>` and read the PNG rather
+  than assuming it looks right. Write it outside `docs/`: stray `*.png` files are ignored by git, and
+  the reference shots in `docs/shots/` change only when the screen they show does.
+- **Three clients, one behaviour.** The desktop app, the web client (`crates/rtveli-server/src/web/`)
+  and the iOS app show the same workspace. When a change touches what they share (history grouping,
+  avatars, icons, wire types, words), change all of them in the same commit, or say in the commit
+  message which client doesn't have it yet.
+- **Changed a wire type?** Rewrite the iOS fixtures with
+  `RTVELI_UPDATE_FIXTURES=1 cargo test -p rtveli-core --test wire`, then make `swift test` pass.
+- **Changed a string a person reads?** It goes through `tr`/`trf`/`trn`/`mark`, keyed by its English.
+  Rewrite the template with `RTVELI_UPDATE_LOCALES=1 cargo test -p rtveli-i18n`
+  ([locales/README.md](locales/README.md)).
+- **Generated and pinned files.** `ios/Rtveli.xcodeproj` is generated from `ios/project.yml` with
+  XcodeGen: edit the YAML and regenerate. Rune is pinned to one commit in `Cargo.toml`, and the
+  toolchain in `rust-toolchain.toml` matches it; don't move either unless asked.
+  `crates/rtveli-app/src/ui/icons.rs` and `crates/rtveli-server/src/web/icons.js` are written by
+  `tools/icons.py` from the Lucide files in `assets/lucide/`: to add an icon, add its name to
+  `NAMES` there and run the script, rather than editing either output.
+- **No `unsafe`, no `unwrap`/`expect`/`dbg!`/`todo!` outside tests.** The workspace lints forbid the
+  first and warn on the rest, which CI turns into errors. Don't silence a lint with `#[allow]` to get
+  past it; fix the code, or say why it can't be fixed.
+- **Fix a flaky test at its cause.** Tests run against real threads and timers; when one fails
+  sometimes, find the race rather than adding a sleep or a retry.
+- **Keep the docs true.** A change in what the app does updates the README (and
+  `docs/architecture.md`, `docs/self-hosting.md` or `ios/README.md` where they describe it) in the
+  same piece of work.
+
+## Writing
+
+- Words in the app, in errors and in docs are for the person using it: plain, specific, no jargon
+  ("An agent named “Ada” already exists."). Comments say why, not what.
+- Commit subjects are one imperative sentence saying what the change does for the person or the
+  code ("Let phones connect to the desktop app"), with no prefix like `feat:`. The body says what
+  was wrong or missing and what happens now, in prose.
+- Every change reaches `main` the same way: a topic branch, a pull request opened for it, then the
+  pull request merged. Never commit on `main`, and never merge a branch into it locally.
