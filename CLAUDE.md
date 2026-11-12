@@ -61,5 +61,6 @@ cd ios/RtveliKit && swift test              # the iOS package's tests, on the Ma
   ("An agent named “Ada” already exists."). Comments say why, not what.
 - Commit subjects are one imperative sentence saying what the change does for the person or the
   code ("Let phones connect to the desktop app"), with no prefix like `feat:`. The body says what
-  was wrong or missing and what happens now, in prose. Work happens on a topic branch, merged into
-  `main` with a merge commit named `Merge <branch>`.
+  was wrong or missing and what happens now, in prose.
+- Every change reaches `main` the same way: a topic branch, a pull request opened for it, then the
+  pull request merged. Never commit on `main`, and never merge a branch into it locally.
