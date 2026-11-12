@@ -20,7 +20,7 @@ use rtveli_core::model::{
     Weekday, Workflow, WorkflowId, WorkflowSpec,
 };
 use rtveli_core::{
-    AgentState, Asking, BranchState, ChannelMessages, ChannelState, Command, EarlierMessages, Outcome, Preview,
+    AgentState, Asking, BranchState, ChannelMessages, ChannelState, Command, EarlierMessages, Need, Outcome, Preview,
     ProviderModels, ProviderUsage, SessionState, Snapshot, Status, Usage, WorkflowState,
 };
 use serde::Serialize;
@@ -215,6 +215,33 @@ fn snapshot() -> Snapshot {
         },
     };
 
+    // One of each kind of thing that waits for a person.
+    let needs = vec![
+        Need::Permission { channel: LAUNCH, agent: ADA, request: launch.permissions[0].request.clone() },
+        Need::Question {
+            channel: LAUNCH,
+            agent: Some(LINUS),
+            message: MessageId(112),
+            text: "Squash the commits?".into(),
+            options: vec!["Squash".into(), "Keep them".into()],
+        },
+        Need::Approval {
+            channel: LAUNCH,
+            workflow: WorkflowId(1),
+            run: RunId(5),
+            name: "Release".into(),
+            text: "Ship it?".into(),
+        },
+        Need::Held { agent: GRACE, reason: "Grace reached today's budget.".into() },
+        Need::Checks {
+            agent: ADA,
+            number: 12,
+            url: "https://github.com/acme/app/pull/12".into(),
+            failing: vec!["test".into()],
+        },
+        Need::Review { task: TaskId(3), title: "Fix the sign-in test".into(), agent: Some(ADA) },
+    ];
+
     Snapshot {
         me: Some(mirian()),
         people: vec![mirian(), nino()],
@@ -282,6 +309,7 @@ fn snapshot() -> Snapshot {
         }],
         tasks: Vec::new(),
         hooks: Vec::new(),
+        needs,
         agents_folder: PathBuf::from("/srv/rtveli/agents"),
         busy: true,
         desktop: false,

@@ -51,9 +51,10 @@ cargo run -p rtveli-app
   are there (owner or member) and whether it answers. Press it for the workspace's settings,
   connecting to a server, copying its address or going back to this computer. Stop all sits at its
   right while anything runs.
-- **The rail** down the left starts with **+** (a new channel, agent, task or workflow), then
-  switches between Chats (channels and agents' direct messages, the latest first), Agents (every
-  agent, with what each is on now), the task board and Workflows. Below them sit the providers your
+- **The rail** down the left starts with **+** (a new channel, agent, task or workflow), then the
+  bell (what waits on you, with how many things do), then switches between Chats (channels and
+  agents' direct messages, the latest first), Agents (every agent, with what each is on now), the
+  task board and Workflows. Below them sit the providers your
   agents run on, ringed green when ready, blue while working, amber when a plan ran out, with how
   much of each plan is used inside the ring; then Settings.
 - **Who's doing what.** Above the composer, a strip lists each agent at work in the channel, waiting
@@ -118,6 +119,12 @@ cargo run -p rtveli-app
 - **A channel lead.** Name one of a channel's agents its lead, and messages that mention nobody go
   to it: it does small things itself and splits bigger ones into tasks for the others, and the plan
   shows under your message, each task's status moving as the work does.
+- **Waiting on you.** One page (the bell on the rail, or ⌘0) lists what every chat holds up, and
+  each card answers its own without opening the chat: an agent's permission question, a question
+  it asked you, a workflow at an approval step and an agent held by a budget come first; then work
+  that's over, a task ready to check and checks failing on a pull request the agent has stopped
+  fixing. In the desktop app for now; a server sends the same list (`needs` in `/api/state`) for
+  the web client and the phone to show.
 - **A task board.** Put tasks up (a title, notes, who does it, where), start one and it's posted
   for its agent; when the agent's turn ends it moves to In review, and you mark it Done. Agents put
   tasks up too (`create_task`, to split work), list and move them. A section on the rail, with the
@@ -166,7 +173,7 @@ cargo run -p rtveli-app
 - **The palette (Cmd+K, or Ctrl+K off macOS).** Go to a chat, agent or workflow by typing
   its name, start a new agent or channel, open Settings, or find what was said in any chat: the
   matched words are in bold, and choosing a message opens its chat there, marked.
-- **Keys.** ⌘/ lists them all (`?` in the web client). ⌘1–⌘9 open the list's first nine chats, ⌘N
+- **Keys.** ⌘/ lists them all (`?` in the web client). ⌘1–⌘9 open the list's first nine chats, ⌘0 what waits on you, ⌘N
   makes an agent, ⌘F searches what was said, and Esc goes back from a page (from a field, press it
   twice: the first leaves the field). Ctrl instead of ⌘ off macOS.
 - **Languages.** Settings → General → Language: the system's (or the browser's), or one chosen.

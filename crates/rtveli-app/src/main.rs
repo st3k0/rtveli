@@ -159,6 +159,10 @@ pub(crate) fn on_key(app: &mut App, key: &KeyEvent, _tx: &mut Tx) -> bool {
         app.new_agent();
         return true;
     }
+    if key.is_command('0') && plain {
+        app.open_needs();
+        return true;
+    }
     if plain && let rune::Key::Command(digit @ '1'..='9') = key.key {
         return app.open_nth_chat(digit as usize - '0' as usize);
     }

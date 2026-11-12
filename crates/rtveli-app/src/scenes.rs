@@ -41,7 +41,51 @@ pub const SCENES: &[Scene] = &[
     ("shortcuts", shortcuts),
     ("mention", mention),
     ("board", board),
+    ("needs", needs),
 ];
+
+/// Everything that waits on the user at once, on its own page: Linus asks before running a
+/// command in his chat, and asks the team something in #launch; the weekly report waits to be
+/// approved; a task of Ada's is ready to check.
+pub fn needs(app: &mut App) {
+    use rtveli_core::model::{TaskSpec, TaskStatus};
+    approval(app);
+    let agents: Vec<AgentId> = app.core.agents().iter().map(|a| a.id).collect();
+    let (Some(&ada), Some(&linus)) = (agents.first(), agents.get(1)) else { return };
+    let Some(launch) = app.selected else { return };
+    let question = MessageBody::Question {
+        text: "Squash the commits before merging, or keep them?".into(),
+        options: vec!["Squash".into(), "Keep them".into()],
+        answer: None,
+    };
+    event(app, linus, launch, SessionEvent::Ready { session_id: "preview".into(), resumed: false });
+    if let Err(e) = core(app).post_as(launch, linus, question) {
+        panic!("preview question: {e}");
+    }
+    let own = direct(app, linus);
+    event(app, linus, own, SessionEvent::Ready { session_id: "preview".into(), resumed: false });
+    say(app, own, "Review the session refactor.");
+    event(app, linus, own, tool("n1", "Run `cargo test`", "execute", ToolStatus::Pending, vec![]));
+    event(
+        app,
+        linus,
+        own,
+        SessionEvent::PermissionRequest(PermissionRequest {
+            request_id: RequestId(9.into()),
+            title: "Run `cargo test`".into(),
+            options: vec![
+                option("allow", "Allow once", PermissionKind::AllowOnce),
+                option("reject", "Deny", PermissionKind::RejectOnce),
+            ],
+            mcp_server: None,
+        }),
+    );
+    let spec = TaskSpec { title: "Fix the failing sign-in test".into(), assignee: Some(ada), ..TaskSpec::default() };
+    if let Ok(Outcome::TaskCreated(task)) = app.core.execute(Command::CreateTask { spec }) {
+        let _ = app.core.execute(Command::MoveTask { task, status: TaskStatus::Review });
+    }
+    app.open_needs();
+}
 
 /// The team's board: a task in each column, one being written.
 pub fn board(app: &mut App) {

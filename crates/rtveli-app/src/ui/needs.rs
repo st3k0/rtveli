@@ -1,0 +1,339 @@
+//! Waiting on you: everything in the workspace that stands still until a person answers, and the
+//! work that is over and ready to be looked at, as one list of cards. Each card says who waits,
+//! where, and for what, and carries the buttons that answer it, so nothing has to be hunted for
+//! chat by chat.
+
+use rtveli_core::Need;
+use rtveli_core::model::{AgentId, ChannelId, ChannelKind, MessageId, PermissionRequest, RunId, TaskId, TaskStatus};
+use rtveli_i18n::{tr, trf};
+use rune::{El, col, icon, row, spacer, text};
+use rune_kit::{Button, ButtonVariant, Kit, Markdown, TextInput};
+
+use super::{avatar, chat, header_bar, icons, separator, tone};
+use crate::app::{App, SettingsTab};
+
+pub fn view(app: &App, k: &Kit) -> El {
+    let needs = app.core.needs();
+    let header = header_bar("needs-header")
+        .child(text(tr("Waiting on you")).font(k.ty.ui_medium).color(k.c.text_base))
+        .children(
+            (!needs.is_empty())
+                .then(|| text(needs.len().to_string()).key("needs-count").font(k.ty.small).color(k.c.text_faint)),
+        )
+        .child(spacer());
+    let mut body = col().key("needs").w_full().max_w(760.0).padding(20.0).gap(10.0);
+    if needs.is_empty() {
+        body = body.child(nothing(app, k));
+    }
+    let (holding, over): (Vec<&Need>, Vec<&Need>) = needs.iter().partition(|need| need.blocks());
+    for (key, title, group) in
+        [("needs-holding", tr("Holding work up"), holding), ("needs-over", tr("Ready for you to look at"), over)]
+    {
+        if group.is_empty() {
+            continue;
+        }
+        body = body.child(text(title).key(key).font(k.ty.small_medium).color(k.c.text_muted).pt(6.0));
+        for need in group {
+            body = body.child(card(app, need, k));
+        }
+    }
+    col()
+        .key("needs-pane")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .child(header)
+        .child(separator(k))
+        .child(super::scrolling("needs-scroll", body))
+}
+
+/// Nothing waits: say so, and what will show here.
+fn nothing(app: &App, k: &Kit) -> El {
+    let note = if app.core.any_busy() {
+        tr("Agents are at work. What they ask you shows here, from every chat.")
+    } else {
+        tr("Questions, approvals and finished work show here, from every chat.")
+    };
+    col()
+        .key("needs-nothing")
+        .w_full()
+        .py(48.0)
+        .gap(6.0)
+        .items_center()
+        .child(icon(&icons::CHECK, 22.0).color(k.c.success.fg))
+        .child(text(tr("Nothing is waiting on you")).font(k.ty.ui_medium).color(k.c.text_base))
+        .child(text(note).font(k.ty.ui).color(k.c.text_muted).wrap().max_w(420.0))
+}
+
+fn card(app: &App, need: &Need, k: &Kit) -> El {
+    match need {
+        Need::Permission { channel, agent, request } => permission(app, *channel, *agent, request, k),
+        Need::Question { channel, agent, message, text, options } => {
+            question(app, *channel, *agent, *message, text, options, k)
+        }
+        Need::Approval { channel, run, name, text, .. } => approval(app, *channel, *run, name, text, k),
+        Need::Held { agent, reason } => held(app, *agent, reason, k),
+        Need::Checks { agent, number, failing, .. } => checks(app, *agent, *number, failing, k),
+        Need::Review { task, title, agent } => review(app, *task, title, *agent, k),
+    }
+}
+
+/// A card: who it is about, a line saying what waits and where, what it says, and its buttons.
+fn frame(app: &App, key: &str, who: Option<AgentId>, heading: String, place: Option<String>, k: &Kit) -> (El, El) {
+    let face = match who {
+        Some(agent) => avatar::agent(app, agent, 28.0),
+        None => row()
+            .size(28.0, 28.0)
+            .radius(14.0)
+            .center()
+            .fill(tone(k, 0.08))
+            .child(icon(&icons::WORKFLOW, 15.0).color(k.c.text_muted)),
+    };
+    let mut line = row()
+        .gap(6.0)
+        .center_y()
+        .w_full()
+        .child(text(heading).font(k.ty.ui_medium).color(k.c.text_base).shrink().truncate());
+    if let Some(place) = place {
+        line = line.child(text(place).font(k.ty.small).color(k.c.text_faint));
+    }
+    let outer = row()
+        .key(key.to_string())
+        .w_full()
+        .gap(12.0)
+        .items_start()
+        .padding(14.0)
+        .radius(k.radius.lg)
+        .fill(tone(k, 0.03))
+        .border(1.0, k.c.border_weak)
+        .child(face);
+    (outer, col().grow(1.0).min_w(0.0).gap(8.0).child(line))
+}
+
+/// `#launch` for a group channel; nothing for an agent's own chat, which its name already says.
+fn place_of(app: &App, channel: ChannelId) -> Option<String> {
+    let channel = app.core.channel(channel)?;
+    (channel.kind == ChannelKind::Group).then(|| format!("#{}", channel.name()))
+}
+
+fn name_of(app: &App, agent: Option<AgentId>) -> String {
+    agent.and_then(|a| app.core.agent(a)).map_or_else(|| tr("An agent"), |a| a.name().to_string())
+}
+
+fn open_chat(key: &str, channel: Option<ChannelId>, agent: Option<AgentId>, k: &Kit) -> El {
+    Button::new(tr("Open chat"))
+        .variant(ButtonVariant::GhostMuted)
+        .on_press(move |s: &mut App| s.open_need_chat(channel, agent))
+        .build(k)
+        .key(format!("{key}-chat"))
+}
+
+/// The agent's changes, where it works on a branch of its own.
+fn see_changes(app: &App, key: &str, agent: Option<AgentId>, k: &Kit) -> Option<El> {
+    let agent = agent.filter(|&a| app.core.branch_of(a).is_some())?;
+    Some(
+        Button::new(tr("Review changes"))
+            .variant(ButtonVariant::Neutral)
+            .icon(&icons::GIT_BRANCH)
+            .on_press(move |s: &mut App| s.open_changes(agent))
+            .build(k)
+            .key(format!("{key}-changes")),
+    )
+}
+
+fn permission(app: &App, channel: ChannelId, agent: AgentId, request: &PermissionRequest, k: &Kit) -> El {
+    let key = format!("need-permission-{}-{}", channel.0, agent.0);
+    let name = name_of(app, Some(agent));
+    let (outer, mut body) =
+        frame(app, &key, Some(agent), trf("{name} asks to", &[("name", &name)]), place_of(app, channel), k);
+    body = body.child(text(request.title.clone()).font(k.ty.ui).color(k.c.text_base).wrap().w_full());
+    let mut buttons = row().gap(8.0).flex_wrap();
+    let first_allow = request.options.iter().position(|o| o.kind.allows());
+    for (i, option) in request.options.iter().enumerate() {
+        let option_id = option.id.clone();
+        let variant = if Some(i) == first_allow { ButtonVariant::Submit } else { ButtonVariant::Neutral };
+        buttons = buttons.child(
+            Button::new(option.name.clone())
+                .variant(variant)
+                .on_press(move |s: &mut App| s.answer_in(channel, agent, Some(option_id.clone())))
+                .build(k)
+                .key(format!("{key}-{}", option.id)),
+        );
+    }
+    if app.core.place().can_manage() {
+        let title = request.title.clone();
+        buttons = buttons.child(
+            Button::new(trf("Always allow for {name}", &[("name", &name)]))
+                .variant(ButtonVariant::GhostMuted)
+                .help(tr("Saves a rule: Rtveli says yes to this for it from now on, in every session."))
+                .on_press(move |s: &mut App| s.always_allow(agent, title.clone()))
+                .build(k)
+                .key(format!("{key}-rule")),
+        );
+    }
+    outer.child(body.child(buttons.child(open_chat(&key, Some(channel), Some(agent), k))))
+}
+
+fn question(
+    app: &App,
+    channel: ChannelId,
+    agent: Option<AgentId>,
+    message: MessageId,
+    asks: &str,
+    options: &[String],
+    k: &Kit,
+) -> El {
+    let key = format!("need-question-{}", message.0);
+    let name = name_of(app, agent);
+    let (outer, mut body) =
+        frame(app, &key, agent, trf("{name} asks you", &[("name", &name)]), place_of(app, channel), k);
+    body = body.child(Markdown::new(asks.to_string()).selectable(true).build(k));
+    if !options.is_empty() {
+        let mut picks = row().gap(8.0).flex_wrap();
+        for (i, option) in options.iter().enumerate() {
+            let picked = option.clone();
+            picks = picks.child(
+                Button::new(option.clone())
+                    .variant(ButtonVariant::Neutral)
+                    .on_press(move |s: &mut App| s.answer_question(channel, message, Some(picked.clone())))
+                    .build(k)
+                    .key(format!("{key}-option-{i}")),
+            );
+        }
+        body = body.child(picks);
+    }
+    // The same words as its card in the chat holds: start an answer here, finish it there.
+    let draft = app.answers.get(&message).cloned().unwrap_or_default();
+    let field = TextInput::new(&draft)
+        .placeholder(if options.is_empty() { tr("Your answer") } else { tr("Or write your own") })
+        .width(None)
+        .on_edit(move |s: &mut App| s.answers.entry(message).or_default())
+        .on_submit(move |s: &mut App, _| s.answer_question(channel, message, None))
+        .build(k)
+        .key(format!("{key}-text"));
+    let answer = row()
+        .w_full()
+        .gap(8.0)
+        .center_y()
+        .child(row().grow(1.0).shrink().child(field))
+        .child(
+            Button::new(tr("Answer"))
+                .variant(ButtonVariant::Submit)
+                .on_press(move |s: &mut App| s.answer_question(channel, message, None))
+                .build(k)
+                .key(format!("{key}-answer")),
+        )
+        .child(open_chat(&key, Some(channel), agent, k));
+    outer.child(body.child(answer))
+}
+
+fn approval(app: &App, channel: ChannelId, run: RunId, workflow: &str, asks: &str, k: &Kit) -> El {
+    let key = format!("need-approval-{}", run.0);
+    let (outer, mut body) =
+        frame(app, &key, None, trf("{workflow} asks you", &[("workflow", workflow)]), place_of(app, channel), k);
+    if !asks.is_empty() {
+        body = body.child(Markdown::new(asks.to_string()).selectable(true).build(k));
+    }
+    let buttons = row()
+        .gap(8.0)
+        .flex_wrap()
+        .child(
+            Button::new(tr("Approve"))
+                .variant(ButtonVariant::Submit)
+                .on_press(move |s: &mut App| s.answer_approval(run, true))
+                .build(k)
+                .key(format!("{key}-approve")),
+        )
+        .child(
+            Button::new(tr("Reject"))
+                .variant(ButtonVariant::Neutral)
+                .on_press(move |s: &mut App| s.answer_approval(run, false))
+                .build(k)
+                .key(format!("{key}-reject")),
+        )
+        .child(open_chat(&key, Some(channel), None, k));
+    outer.child(body.child(buttons))
+}
+
+fn held(app: &App, agent: AgentId, reason: &str, k: &Kit) -> El {
+    let key = format!("need-held-{}", agent.0);
+    let name = name_of(app, Some(agent));
+    let (outer, mut body) = frame(app, &key, Some(agent), trf("{name} waits on a budget", &[("name", &name)]), None, k);
+    body = body.child(text(reason.to_string()).font(k.ty.ui).color(k.c.text_base).wrap().w_full());
+    let mut buttons = row().gap(8.0).flex_wrap();
+    if app.core.place().can_manage() {
+        buttons = buttons
+            .child(
+                Button::new(tr("Continue once"))
+                    .variant(ButtonVariant::Submit)
+                    .on_press(move |s: &mut App| s.continue_once(agent))
+                    .build(k)
+                    .key(format!("{key}-continue")),
+            )
+            .child(
+                Button::new(tr("Budgets"))
+                    .variant(ButtonVariant::Neutral)
+                    .on_press(|s: &mut App| s.open_settings_tab(SettingsTab::Usage))
+                    .build(k)
+                    .key(format!("{key}-budgets")),
+            );
+    }
+    outer.child(body.child(buttons.child(open_chat(&key, None, Some(agent), k))))
+}
+
+fn checks(app: &App, agent: AgentId, number: u64, failing: &[String], k: &Kit) -> El {
+    let key = format!("need-checks-{}", agent.0);
+    let name = name_of(app, Some(agent));
+    let heading =
+        trf("Checks fail on {name}'s pull request #{number}", &[("name", &name), ("number", &number.to_string())]);
+    let (outer, mut body) = frame(app, &key, Some(agent), heading, None, k);
+    if !failing.is_empty() {
+        body = body.child(text(failing.join(", ")).font(k.ty.ui).color(k.c.danger.fg).wrap().w_full());
+    }
+    let buttons = row().gap(8.0).flex_wrap().children(see_changes(app, &key, Some(agent), k)).child(open_chat(
+        &key,
+        None,
+        Some(agent),
+        k,
+    ));
+    outer.child(body.child(buttons))
+}
+
+fn review(app: &App, task: TaskId, title: &str, agent: Option<AgentId>, k: &Kit) -> El {
+    let key = format!("need-review-{}", task.0);
+    let heading = match agent.and_then(|a| app.core.agent(a)) {
+        Some(agent) => trf("{name} finished a task", &[("name", agent.name())]),
+        None => tr("A task is ready to check"),
+    };
+    let (outer, mut body) = frame(app, &key, agent.filter(|&a| app.core.agent(a).is_some()), heading, None, k);
+    body = body.child(text(title.to_string()).font(k.ty.ui).color(k.c.text_base).wrap().w_full());
+    if let Some(branch) = agent.and_then(|a| app.core.branch_of(a)) {
+        body = body.child(row().child(chat::branch_pill(&branch, k)));
+    }
+    let buttons = row()
+        .gap(8.0)
+        .flex_wrap()
+        .child(
+            Button::new(tr("Done"))
+                .variant(ButtonVariant::Submit)
+                .on_press(move |s: &mut App| s.move_task(task, TaskStatus::Done))
+                .build(k)
+                .key(format!("{key}-done")),
+        )
+        .children(see_changes(app, &key, agent, k))
+        .child(
+            Button::new(tr("Open chat"))
+                .variant(ButtonVariant::GhostMuted)
+                .on_press(move |s: &mut App| s.open_task_chat(task))
+                .build(k)
+                .key(format!("{key}-chat")),
+        )
+        .child(
+            Button::new(tr("Back to To do"))
+                .variant(ButtonVariant::GhostMuted)
+                .on_press(move |s: &mut App| s.move_task(task, TaskStatus::Todo))
+                .build(k)
+                .key(format!("{key}-todo")),
+        );
+    outer.child(body.child(buttons))
+}

@@ -213,6 +213,11 @@ pub trait Workspace {
         None
     }
 
+    /// What waits for a person, in every channel: what holds work up first ([`Core::needs`]).
+    fn needs(&self) -> Vec<crate::Need> {
+        Vec::new()
+    }
+
     /// The people on a server, as of its latest state. This computer has nobody else.
     fn team(&self) -> &[Person] {
         &[]
@@ -353,6 +358,9 @@ impl Workspace for Core {
     }
     fn budget_hold(&self, agent: AgentId) -> Option<&str> {
         Core::budget_hold(self, agent)
+    }
+    fn needs(&self) -> Vec<crate::Need> {
+        Core::needs(self)
     }
     fn load_earlier(&mut self, channel: ChannelId) -> Result<usize, CoreError> {
         Core::load_earlier(self, channel)
@@ -504,6 +512,9 @@ pub struct Snapshot {
     pub tasks: Vec<rtveli_model::Task>,
     #[serde(default)]
     pub hooks: Vec<rtveli_model::Hook>,
+    /// What waits for a person, in every channel: what holds work up first.
+    #[serde(default)]
+    pub needs: Vec<crate::Need>,
     /// Where new agents' folders go by default, on the server.
     pub agents_folder: PathBuf,
     /// Whether anything runs or waits anywhere.
@@ -749,6 +760,7 @@ impl Core {
             skills: Core::skills(self).to_vec(),
             tasks: Core::tasks(self).to_vec(),
             hooks: Core::hooks(self).to_vec(),
+            needs: Core::needs(self),
             agents_folder: paths::agents_folder(),
             busy: Core::any_busy(self),
             desktop: false,
