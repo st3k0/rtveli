@@ -20,6 +20,7 @@ pub fn view(app: &App, k: &Kit) -> El {
     if app.core.place().can_manage() {
         rail = rail.child(create_button(app, k)).child(el().w(24.0).h(1.0).my(4.0).fill(k.c.border_weak));
     }
+    rail = rail.child(needs_button(app, k));
     for (section, glyph, label) in [
         (Section::Chats, &icons::MESSAGE_SQUARE, mark("Chats")),
         (Section::Agents, &icons::BOT, mark("Agents")),
@@ -89,9 +90,22 @@ pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
     popmenu::overlays("create", "rail-new", Placement::RightStart, App::close_create_menu, rows, k)
 }
 
+/// What waits for you, from every chat, with how many things do.
+fn needs_button(app: &App, k: &Kit) -> El {
+    let chosen = app.pane == Pane::Needs;
+    let color = if chosen { k.c.text_base } else { k.c.text_muted };
+    let mut face = el().size(20.0, 20.0).child(icon(&icons::BELL, 20.0).color(color).absolute(0.0, 0.0));
+    let count = app.core.needs().len();
+    if count > 0 {
+        let pill = super::sidebar::count_pill("rail-needs-count", count, k).border(1.5, k.c.bg_deep);
+        face = face.child(pill.absolute(11.0, -7.0));
+    }
+    button("rail-needs", &tr("Waiting on you (⌘0)"), face, chosen, App::open_needs, k)
+}
+
 /// A section of the list, with a dot when something there needs you or is under way.
 fn section_button(app: &App, section: Section, glyph: &'static Icon, label: &str, k: &Kit) -> El {
-    let chosen = app.section == section && app.pane != Pane::Settings;
+    let chosen = app.section == section && !matches!(app.pane, Pane::Settings | Pane::Needs);
     let color = if chosen { k.c.text_base } else { k.c.text_muted };
     let mut face = el().size(20.0, 20.0).child(icon(glyph, 20.0).color(color).absolute(0.0, 0.0));
     let unread: usize = match section {

@@ -4,8 +4,8 @@
 
 use std::collections::{HashMap, HashSet};
 
-use rtveli_core::Command;
-use rtveli_core::model::{AgentId, ChannelId, ChannelKind, MessageId, RunId, RunStatus};
+use rtveli_core::model::{AgentId, ChannelId, ChannelKind, MessageId, RunId};
+use rtveli_core::{Command, Need};
 use rtveli_i18n::{tr, trf, trn};
 
 use super::{App, Followup, Pane};
@@ -105,14 +105,20 @@ impl App {
         let mut alerts = Vec::new();
         let mut asked = HashSet::new();
         let mut approvals = HashSet::new();
+        // The same list the Waiting on you page shows, so the two never disagree.
+        let needs = self.core.needs();
         for channel in self.core.channels() {
             let id = channel.id;
             let group = (channel.kind == ChannelKind::Group).then(|| channel.name().to_string());
-            for (agent, request) in self.core.permissions(id) {
-                let key = (id, agent, request.title.clone());
+            for need in &needs {
+                let Need::Permission { channel: here, agent, request } = need else { continue };
+                if *here != id {
+                    continue;
+                }
+                let key = (id, *agent, request.title.clone());
                 if !self.watch.asked.contains(&key) {
                     alerts.push(Alert {
-                        title: trf("{name} asks to", &[("name", &self.agent_name(agent))]),
+                        title: trf("{name} asks to", &[("name", &self.agent_name(*agent))]),
                         body: request.title.clone(),
                     });
                 }
@@ -147,19 +153,16 @@ impl App {
                 }
             }
         }
-        for workflow in self.core.workflows() {
-            let Some(run) = self.core.active_run(workflow.id).filter(|r| r.status == RunStatus::AwaitingApproval)
-            else {
-                continue;
-            };
-            if !self.watch.approvals.contains(&run.id) {
-                let body = match self.core.channel(workflow.spec.channel) {
+        for need in &needs {
+            let Need::Approval { channel, run, name, .. } = need else { continue };
+            if !self.watch.approvals.contains(run) {
+                let body = match self.core.channel(*channel) {
                     Some(c) => trf("Approve or reject it in #{channel}.", &[("channel", c.name())]),
                     None => tr("Approve or reject it."),
                 };
-                alerts.push(Alert { title: trf("{name} needs your approval", &[("name", workflow.name())]), body });
+                alerts.push(Alert { title: trf("{name} needs your approval", &[("name", name)]), body });
             }
-            approvals.insert(run.id);
+            approvals.insert(*run);
         }
         self.watch.asked = asked;
         self.watch.approvals = approvals;

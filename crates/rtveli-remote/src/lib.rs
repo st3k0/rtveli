@@ -388,6 +388,10 @@ impl Workspace for Remote {
         self.state.snapshot.agents.iter().find(|a| a.agent.id == agent)?.held.as_deref()
     }
 
+    fn needs(&self) -> Vec<rtveli_core::Need> {
+        self.state.snapshot.needs.clone()
+    }
+
     fn team(&self) -> &[Person] {
         &self.state.snapshot.people
     }

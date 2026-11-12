@@ -19,6 +19,7 @@ pub mod logos;
 mod memory;
 pub mod message;
 mod model_picker;
+mod needs;
 mod palette;
 mod panes;
 mod plan;
@@ -185,6 +186,7 @@ fn main_pane(app: &App, k: &Kit) -> El {
         (Pane::Settings, _) => settings::view(app, k),
         (Pane::Changes, _) => changes::view(app, k),
         (Pane::Board, _) => board::view(app, k),
+        (Pane::Needs, _) => needs::view(app, k),
         // Only someone who can make agents gets the form for the first one.
         (Pane::Chat, _) if !app.core.place().can_manage() => nothing_yet(k),
         (Pane::AgentEditor | Pane::Chat, _) => agent_editor::view(app, k),

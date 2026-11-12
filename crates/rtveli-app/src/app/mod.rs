@@ -26,6 +26,7 @@ mod files;
 mod first_run;
 mod keys;
 mod memory;
+mod needs;
 mod palette;
 mod people;
 mod phones;
@@ -75,6 +76,8 @@ pub enum Pane {
     Changes,
     /// The task board.
     Board,
+    /// What waits for you, from every chat.
+    Needs,
 }
 
 /// The part of Settings shown.
@@ -591,7 +594,7 @@ impl App {
         self.section = section;
         if section == Section::Tasks {
             self.pane = Pane::Board;
-        } else if self.pane == Pane::Board {
+        } else if matches!(self.pane, Pane::Board | Pane::Needs) {
             self.close_editor();
         }
     }
@@ -725,7 +728,7 @@ impl App {
 
     pub fn answer(&mut self, agent: AgentId, option_id: Option<String>) {
         if let Some(channel) = self.selected {
-            self.post(Command::AnswerPermission { channel, agent, option_id }, Followup::Chat);
+            self.answer_in(channel, agent, option_id);
         }
     }
 

@@ -989,6 +989,96 @@ fn people_add_and_forget_what_agents_remember() {
     assert_eq!(rt.state.core.memories().len(), 1);
 }
 
+/// The Waiting on you page lists what every chat holds up, and each card answers its own.
+#[test]
+fn what_waits_on_you_is_answered_from_one_page() {
+    use rtveli_core::Need;
+    use rtveli_core::model::{RunStatus, TaskStatus};
+    let mut rt = preview(scenes::needs);
+    assert_eq!(rt.state.pane, Pane::Needs);
+    assert_on_screen(&rt, &["needs", "needs-holding", "needs-over", "rail-needs", "rail-needs-count", "left"]);
+    let needs = rt.state.core.needs();
+    assert_eq!(needs.len(), 4, "{needs:?}");
+    assert_eq!(rt.state.notifier.sent(), [], "what was there when the window opened isn't news");
+
+    // Each kind, answered where it's listed; the chat that holds it never opens.
+    let open = rt.state.selected;
+    for need in &needs {
+        match need {
+            Need::Permission { channel, agent, .. } => {
+                press(&mut rt, &format!("need-permission-{}-{}-allow", channel.0, agent.0));
+                assert!(rt.state.core.permissions(*channel).is_empty(), "allowed");
+            }
+            Need::Question { channel, message, .. } => {
+                press(&mut rt, &format!("need-question-{}-option-0", message.0));
+                let answered = rt.state.core.messages(*channel).iter().any(|m| {
+                    m.id == *message
+                        && matches!(&m.body, MessageBody::Question { answer: Some(a), .. } if a.text == "Squash")
+                });
+                assert!(answered, "the option pressed is the answer");
+            }
+            Need::Approval { workflow, run, .. } => {
+                press(&mut rt, &format!("need-approval-{}-approve", run.0));
+                let status = rt.state.core.active_run(*workflow).map(|r| r.status);
+                assert_eq!(status, Some(RunStatus::Running), "approved: on to the next step");
+            }
+            Need::Review { task, .. } => {
+                press(&mut rt, &format!("need-review-{}-done", task.0));
+                let status = rt.state.core.tasks().iter().find(|t| t.id == *task).map(|t| t.status);
+                assert_eq!(status, Some(TaskStatus::Done));
+            }
+            other => panic!("the scene has none of these: {other:?}"),
+        }
+    }
+    assert_eq!(rt.state.error, None);
+    assert_eq!((rt.state.pane, rt.state.selected), (Pane::Needs, open), "still on the page");
+    assert_eq!(rt.state.core.needs(), []);
+    assert_on_screen(&rt, &["needs-nothing"]);
+    assert!(rt.find("rail-needs-count").is_none(), "nothing left to count");
+
+    // Esc goes back to the chat, ⌘0 comes back, and a section of the rail leaves again.
+    key(&mut rt, rune::Key::Escape, false);
+    assert_eq!(rt.state.pane, Pane::Chat);
+    key(&mut rt, rune::Key::Command('0'), true);
+    assert_eq!(rt.state.pane, Pane::Needs);
+    press(&mut rt, "rail-chats");
+    assert_eq!(rt.state.pane, Pane::Chat);
+    press(&mut rt, "rail-needs");
+    assert_eq!(rt.state.pane, Pane::Needs);
+}
+
+/// A question is answered in words on the page, and its card leads to the chat it was asked in.
+#[test]
+fn a_question_is_answered_in_words_or_opened_in_its_chat() {
+    use rtveli_core::Need;
+    let mut rt = preview(scenes::needs);
+    let Some(Need::Question { channel, message, .. }) =
+        rt.state.core.needs().into_iter().find(|n| matches!(n, Need::Question { .. }))
+    else {
+        panic!("the scene has a question")
+    };
+    let answer = format!("need-question-{}-answer", message.0);
+    press(&mut rt, &answer);
+    assert_eq!(rt.state.core.needs().len(), 4, "nothing typed, nothing answered");
+    set(&mut rt, |app| {
+        app.answers.insert(message, TextEdit::new("Keep the last two"));
+    });
+    press(&mut rt, &answer);
+    let said = rt.state.core.messages(channel).iter().find(|m| m.id == message).map(|m| m.body.clone());
+    assert!(
+        matches!(&said, Some(MessageBody::Question { answer: Some(a), .. }) if a.text == "Keep the last two"),
+        "{said:?}"
+    );
+
+    let Some(Need::Permission { channel: own, agent, .. }) =
+        rt.state.core.needs().into_iter().find(|n| matches!(n, Need::Permission { .. }))
+    else {
+        panic!("the scene has a permission question")
+    };
+    press(&mut rt, &format!("need-permission-{}-{}-chat", own.0, agent.0));
+    assert_eq!((rt.state.pane, rt.state.selected), (Pane::Chat, Some(own)), "its chat opens");
+}
+
 #[test]
 fn tasks_are_put_up_started_finished_and_deleted_on_the_board() {
     use rtveli_core::model::TaskStatus;

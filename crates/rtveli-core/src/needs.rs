@@ -1,0 +1,150 @@
+//! What waits for a person, across every channel, in one list: an agent's permission question,
+//! a question it asked the people here, a workflow at an approval step, an agent held by a
+//! budget, checks failing on a pull request nobody is fixing, and a task whose work is ready to
+//! be checked. Each [`Need`] carries what a client shows and what it sends back to answer it, so
+//! one page can answer them all without opening each chat.
+
+use rtveli_model::{
+    AgentId, ChannelId, Checks, MessageBody, MessageId, PermissionRequest, PullState, RunId, RunStatus, Step, TaskId,
+    TaskStatus, WorkflowId,
+};
+use serde::{Deserialize, Serialize};
+
+use crate::core::Core;
+
+/// One thing that waits for a person.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Need {
+    /// An agent asks before doing something, and its turn waits for the answer
+    /// ([`Command::AnswerPermission`](crate::Command::AnswerPermission)).
+    Permission { channel: ChannelId, agent: AgentId, request: PermissionRequest },
+    /// An agent asked the people in a channel something
+    /// ([`Command::AnswerQuestion`](crate::Command::AnswerQuestion)).
+    Question {
+        channel: ChannelId,
+        /// Who asked, while it is still an agent here.
+        agent: Option<AgentId>,
+        message: MessageId,
+        text: String,
+        /// Answers to pick from, if the agent offered some.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        options: Vec<String>,
+    },
+    /// A workflow's run waits at an approval step
+    /// ([`Command::AnswerApproval`](crate::Command::AnswerApproval)).
+    Approval {
+        channel: ChannelId,
+        workflow: WorkflowId,
+        run: RunId,
+        /// The workflow's name.
+        name: String,
+        /// What the step asks.
+        text: String,
+    },
+    /// An agent's work waits on a budget ([`Command::ContinueOnce`](crate::Command::ContinueOnce)).
+    Held { agent: AgentId, reason: String },
+    /// Checks fail on an agent's open pull request, and the agent isn't working on them.
+    Checks { agent: AgentId, number: u64, url: String, failing: Vec<String> },
+    /// A task's turn ended: its work waits to be checked
+    /// ([`Command::MoveTask`](crate::Command::MoveTask)).
+    Review { task: TaskId, title: String, agent: Option<AgentId> },
+}
+
+impl Need {
+    /// The channel it is answered in, for those that have one.
+    pub fn channel(&self) -> Option<ChannelId> {
+        match self {
+            Need::Permission { channel, .. } | Need::Question { channel, .. } | Need::Approval { channel, .. } => {
+                Some(*channel)
+            }
+            Need::Held { .. } | Need::Checks { .. } | Need::Review { .. } => None,
+        }
+    }
+
+    /// The agent it is about.
+    pub fn agent(&self) -> Option<AgentId> {
+        match self {
+            Need::Permission { agent, .. } | Need::Held { agent, .. } | Need::Checks { agent, .. } => Some(*agent),
+            Need::Question { agent, .. } | Need::Review { agent, .. } => *agent,
+            Need::Approval { .. } => None,
+        }
+    }
+
+    /// Whether an agent's turn or a run stands still until this is answered. The rest is work
+    /// that is over and waits to be looked at.
+    pub fn blocks(&self) -> bool {
+        !matches!(self, Need::Checks { .. } | Need::Review { .. })
+    }
+}
+
+impl Core {
+    /// What waits for a person now. What holds work up comes first (permission questions,
+    /// agents' questions, approvals, budgets), then what is over and waits to be looked at
+    /// (failing checks, tasks in review); within each, in channel, agent and board order.
+    ///
+    /// Questions are found among the messages held (each channel's latest), so one asked very
+    /// long ago and never answered is not listed.
+    pub fn needs(&self) -> Vec<Need> {
+        let mut needs = Vec::new();
+        for channel in Core::channels(self) {
+            for (agent, request) in Core::permissions(self, channel.id) {
+                needs.push(Need::Permission { channel: channel.id, agent, request: request.clone() });
+            }
+        }
+        for channel in Core::channels(self) {
+            for message in Core::messages(self, channel.id) {
+                if let MessageBody::Question { text, options, answer: None } = &message.body {
+                    needs.push(Need::Question {
+                        channel: channel.id,
+                        agent: message.author.agent().filter(|&a| Core::agent(self, a).is_some()),
+                        message: message.id,
+                        text: text.clone(),
+                        options: options.clone(),
+                    });
+                }
+            }
+        }
+        for workflow in Core::workflows(self) {
+            let Some(run) = Core::active_run(self, workflow.id).filter(|r| r.status == RunStatus::AwaitingApproval)
+            else {
+                continue;
+            };
+            let text = match workflow.spec.steps.get(run.step) {
+                Some(Step::Approve { text }) => text.clone(),
+                _ => String::new(),
+            };
+            needs.push(Need::Approval {
+                channel: workflow.spec.channel,
+                workflow: workflow.id,
+                run: run.id,
+                name: workflow.name().to_string(),
+                text,
+            });
+        }
+        for agent in Core::agents(self) {
+            if let Some(reason) = Core::budget_hold(self, agent.id) {
+                needs.push(Need::Held { agent: agent.id, reason: reason.to_string() });
+            }
+        }
+        for agent in Core::agents(self) {
+            // Failing checks send the agent back to fix them; while it works on that, nobody
+            // else needs to.
+            let failing = Core::pull_request(self, agent.id)
+                .filter(|pull| pull.state == PullState::Open && pull.checks == Checks::Failing)
+                .filter(|_| !Core::agent_status(self, agent.id).is_busy());
+            if let Some(pull) = failing {
+                needs.push(Need::Checks {
+                    agent: agent.id,
+                    number: pull.number,
+                    url: pull.url.clone(),
+                    failing: pull.failing.clone(),
+                });
+            }
+        }
+        for task in Core::tasks(self).iter().filter(|t| t.status == TaskStatus::Review) {
+            needs.push(Need::Review { task: task.id, title: task.spec.title.clone(), agent: task.spec.assignee });
+        }
+        needs
+    }
+}

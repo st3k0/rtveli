@@ -11,6 +11,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     (mark("⌘K"), mark("Go to a chat, agent or workflow, or start something new")),
     (mark("⌘F"), mark("Search what was said")),
     (mark("⌘1 – ⌘9"), mark("Open the first nine chats in the list")),
+    (mark("⌘0"), mark("See what waits on you, from every chat")),
     (mark("⌘N"), mark("New agent")),
     (mark("Return"), mark("Send; ⇧Return starts a new line")),
     (mark("↑"), mark("In an empty message box, bring back your last message")),
