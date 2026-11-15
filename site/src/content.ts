@@ -1,46 +1,88 @@
 // Words and facts that appear in more than one place. They come from the repository's README;
 // when the app changes, change them here.
 
+import type { ShotName } from "./shots";
+
 /** Where "Contact" leads: an address ("mailto:…") or a link. While it's null, no Contact
  *  button is shown anywhere. */
 export const CONTACT: string | null = null;
 
 export const TAGLINE = "A team of AI agents, working together on your own computer.";
 
+/** What the name means, as the README says it. */
+export const NAME = {
+  georgian: "რთველი",
+  said: "rt-VEH-lee",
+  means: "the Georgian grape harvest, when the whole village works together",
+};
+
 /** Sections of the home page the header and footer link to. */
 export const SECTIONS = [
-  { label: "What it does", hash: "what" },
+  { label: "The task", hash: "task" },
+  { label: "What else", hash: "more" },
   { label: "For your team", hash: "team" },
   { label: "Questions", hash: "questions" },
 ] as const;
 
-/** What agents can run on, as the README names them. */
-export const PROVIDERS = [
-  "Claude Code",
-  "Codex",
-  "Gemini",
-  "OpenCode",
-  "Cursor",
-  "Grok Build",
-  "Cline",
-  "Hermes",
-  "Ollama",
-  "OpenAI-compatible APIs",
-] as const;
+/** What agents can run on, as the README names them. `tried` are the agent programs that have
+ *  been used with a real sign-in, `untried` the ones wired up but not yet used with one (the
+ *  README's "Known issues" says which), and `chat` the models that only chat. */
+export const PROVIDERS: { name: string; kind: "tried" | "untried" | "chat" }[] = [
+  { name: "Claude Code", kind: "tried" },
+  { name: "Codex", kind: "tried" },
+  { name: "OpenCode", kind: "tried" },
+  { name: "Grok Build", kind: "tried" },
+  { name: "Hermes", kind: "tried" },
+  { name: "Gemini", kind: "untried" },
+  { name: "Cursor", kind: "untried" },
+  { name: "Cline", kind: "untried" },
+  { name: "Ollama", kind: "chat" },
+  { name: "OpenAI-compatible APIs", kind: "chat" },
+];
 
-export type Tone = "lilac" | "amber" | "leaf" | "sky";
+/** The rest of what Rtveli does, each with the screenshot that shows it. */
+export const MORE: { title: string; text: string; shot: ShotName }[] = [
+  {
+    title: "Workflows on a schedule",
+    text: "Save steps for agents, with a stop for your approval where you want one. Run them by hand, or every Monday at 9:00.",
+    shot: "workflow",
+  },
+  {
+    title: "A lead that splits the work",
+    text: "Name one agent a channel's lead. It does small things itself and turns bigger ones into tasks for the others, and the plan shows under your message.",
+    shot: "plan",
+  },
+  {
+    title: "Every step, folded",
+    text: "A reply shows its steps in one line. Open one to see the command it ran and what it printed; a failed one opens by itself.",
+    shot: "steps",
+  },
+  {
+    title: "What agents spend",
+    text: "Each turn shows its tokens and cost. Cap an agent's spending in a day or the workspace's in a month, and an agent at its cap waits.",
+    shot: "usage",
+  },
+  {
+    title: "On your iPhone and iPad",
+    text: "Switch on \"Let phones connect\", scan the code, and the phone opens the workspace on your computer.",
+    shot: "phones",
+  },
+  {
+    title: "The whole team at a glance",
+    text: "Channels, direct chats, who is working on what, and how much of each plan is left, in one window.",
+    shot: "team",
+  },
+];
 
 export const PLATFORMS: {
   id: "mac" | "phone" | "server";
   name: string;
-  tone: Tone;
   line: string;
   rows: [label: string, value: string][];
 }[] = [
   {
     id: "mac",
     name: "Mac",
-    tone: "lilac",
     line: "The desktop app. Your agents run here, on your own plans.",
     rows: [
       ["System", "macOS, the only system tested so far"],
@@ -51,8 +93,7 @@ export const PLATFORMS: {
   {
     id: "phone",
     name: "iPhone and iPad",
-    tone: "amber",
-    line: "Opens the workspace on your computer, or your team's server.",
+    line: "Opens the workspace on your computer, or on your team's server.",
     rows: [
       ["System", "iOS 18 or later"],
       ["Needs", "Rtveli on your computer, on the same network, or a server"],
@@ -62,11 +103,10 @@ export const PLATFORMS: {
   {
     id: "server",
     name: "Server for teams",
-    tone: "leaf",
     line: "The same app without a window, with a web client for teammates.",
     rows: [
-      ["Runs", "On a machine that stays on"],
-      ["Opens in", "A browser, the desktop app or the phone app"],
+      ["System", "A machine that stays on"],
+      ["Needs", "A browser, the desktop app or the phone app for each teammate"],
       ["File", "Coming soon"],
     ],
   },

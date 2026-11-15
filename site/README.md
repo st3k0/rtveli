@@ -1,8 +1,13 @@
 # Rtveli's website
 
-The pages that say what Rtveli is: a home page and a "Get Rtveli" page. Built with
-[TanStack Start](https://tanstack.com/start) (React, Vite, TypeScript), styled with Tailwind, and
-written out as plain HTML at build time, so any static host can serve it.
+The pages that say what Rtveli is: a home page that follows one task from your message to the
+merge, and a "Get Rtveli" page. Built with [TanStack Start](https://tanstack.com/start) (React,
+Vite, TypeScript), styled with Tailwind, and written out as plain HTML at build time, so any static
+host can serve it.
+
+It looks like a wine label: cream paper, grape ink, the logo's violet, amber and leaf, and serif
+headlines. Pieces of the app (the hand-built pictures and the screenshots) keep the app's dark
+colours and sit on the paper like framed prints.
 
 ## Run it
 
@@ -21,9 +26,9 @@ Node 22.12 or later. To look at the finished site as a host would serve it:
 | File | Job |
 | --- | --- |
 | `src/routes/` | One file per page: `index.tsx` (home), `get.tsx`, and `$.tsx` for an address that is no page (written out as `404.html`); `__root.tsx` wraps them in the header and footer. |
-| `src/components/` | The sections of the pages. `Features.tsx` holds the grid of cards and their hand-built pictures. |
-| `src/content.ts` | Words used in more than one place: providers, platforms, questions, and the contact address. |
-| `src/styles.css` | Tailwind and the site's colours, as theme tokens. |
+| `src/components/` | The sections of the pages: `Hero.tsx` (the opening), `Task.tsx` (the vine and its six stops), `More.tsx` (the ruled list with its screenshot), `Sections.tsx` (what it runs on, price, team, questions, platforms). `pieces.tsx` holds the hand-built pieces of the app. |
+| `src/content.ts` | Words and facts used in more than one place: the name's meaning, providers (and which have been tried with a real sign-in), the "what else" list, platforms, questions, and the contact address. |
+| `src/styles.css` | Tailwind, the site's colours and typefaces as theme tokens, and the headline font. |
 | `src/shots.json` | The screenshots the pages show, with their alt text and size. |
 | `src/looks.ts` | The agents' shapes and colours. |
 | `scripts/assets.mjs` | Runs before `dev` and `build`; see below. |
@@ -42,15 +47,18 @@ The site keeps no pictures of its own in git.
   `crates/rtveli-server/src/web/app.js`. The script compares them and stops the build, naming the
   one that differs, so an agent looks the same here as in the app.
 
-The hand-built pictures in `Features.tsx` and `Handoff.tsx` use the app's own words (as in its
-screenshots). When the app's words change, change them there.
+The hand-built pieces in `pieces.tsx` use the app's own words (as in its screenshots). When the
+app's words change, change them there.
+
+The headline typeface is Fraunces (Open Font License), installed as the package
+`@fontsource-variable/fraunces` and served from the site itself: the pages ask no other site for
+anything.
 
 ## The Contact button
 
 `CONTACT` in `src/content.ts` is `null`, so no Contact button shows. Set it to an address
-(`"mailto:hello@example.com"`) or a link, and the button appears in the hero, the phone menu, the
-team section, beside the questions, on the Get Rtveli page, in the closing section and in the
-footer.
+(`"mailto:hello@example.com"`) or a link, and the button appears in the opening, the phone menu,
+the team section, under the list of platforms, on the Get Rtveli page and in the footer.
 
 ## Put it online
 

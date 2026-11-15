@@ -1,90 +1,66 @@
 @import "tailwindcss" source("./");
+/* Fraunces, the headline serif: served from the site itself, nothing fetched from elsewhere. */
+@import "@fontsource-variable/fraunces/opsz.css";
+@import "@fontsource-variable/fraunces/opsz-italic.css";
 
-/* The site's look, declared once. The neutrals and the accent are the web client's dark values
-   (crates/rtveli-server/src/web/style.css); the brighter colours are the logo's own. */
+/* The site's look, declared once: a wine label. Cream paper, grape ink, and the logo's own
+   violet, amber and leaf. Pieces of the app keep the app's dark colours (the web client's, in
+   crates/rtveli-server/src/web/style.css) and sit on the paper like framed prints. */
 @theme {
-  --color-page: #18181b;
-  --color-card: #202024;
-  --color-raised: #2c2c31;
-  --color-well: #131316;
-  --color-line: #2e2e33;
-  --color-ink: #f4f4f5;
-  --color-muted: #a1a1aa;
-  --color-faint: #6b6b74;
-  --color-accent: #9b7bff;
+  --color-paper: #f6f1e7;
+  --color-panel: #ede5d6;
+  --color-rule: #dcd2c0;
+  --color-ink: #2a1a3e;
+  --color-muted: #6b5f78;
+  --color-faint: #9a8fa3;
 
-  --color-grape: #7c4ddb;
+  --color-grape: #5b2a9e;
+  --color-violet: #7c4ddb;
   --color-lilac: #a78bfa;
   --color-amber: #f5a623;
-  --color-leaf: #6baa5b;
-  --color-sky: oklch(77% 0.12 230);
+  --color-amber-ink: #a8650a;
+  --color-leaf: #4e7f45;
 
-  /* The pale fills of the colour cards, and the dark words on them. */
-  --color-on-lilac: #c9b8ff;
-  --color-on-amber: #f3c56f;
-  --color-on-leaf: #9fd08f;
-  --color-on-sky: #9ccdf2;
-  --color-dark: #17151c;
-
+  /* The app's dark theme, for what is drawn as the app. */
+  --color-app: #18181b;
+  --color-app-tone: #202024;
+  --color-app-raised: #2c2c31;
+  --color-app-line: #2e2e33;
+  --color-app-text: #f4f4f5;
+  --color-app-muted: #a1a1aa;
+  --color-app-faint: #6b6b74;
+  --color-app-sky: oklch(77% 0.12 230);
   --color-add: #4ade80;
   --color-remove: #f87171;
 
   --font-sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-display: "Fraunces Variable", ui-serif, "New York", Georgia, serif;
   --font-mono: ui-monospace, Menlo, monospace;
 
-  --radius-card: 24px;
+  --animate-speak: speak 1.4s ease-in-out infinite;
 
-  --animate-drift: drift 48s linear infinite;
-  --animate-drift-back: drift 60s linear infinite reverse;
-  --animate-travel-x: travel-x 2.6s ease-in-out infinite;
-  --animate-travel-y: travel-y 2.6s ease-in-out infinite;
-
-  @keyframes drift {
-    to {
-      transform: translateX(-50%);
-    }
-  }
-  @keyframes travel-x {
-    0% {
-      left: 0;
-      opacity: 0;
-    }
-    15%,
-    85% {
-      opacity: 1;
-    }
+  @keyframes speak {
+    0%,
     100% {
-      left: 100%;
-      opacity: 0;
+      opacity: 0.35;
     }
-  }
-  @keyframes travel-y {
-    0% {
-      top: 0;
-      opacity: 0;
-    }
-    15%,
-    85% {
+    40% {
       opacity: 1;
-    }
-    100% {
-      top: 100%;
-      opacity: 0;
     }
   }
 }
 
 @layer base {
   html {
-    color-scheme: dark;
+    color-scheme: light;
     scroll-behavior: smooth;
-    scroll-padding-top: 6rem;
+    scroll-padding-top: 5.5rem;
     -webkit-text-size-adjust: 100%;
   }
   body {
     /* Base UI's backdrops need this on iOS 26 and later. */
     position: relative;
-    background: var(--color-page);
+    background: var(--color-paper);
     color: var(--color-ink);
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
@@ -95,8 +71,12 @@
     isolation: isolate;
   }
   :focus-visible {
-    outline: 2px solid var(--color-accent);
+    outline: 2px solid var(--color-violet);
     outline-offset: 2px;
+  }
+  ::selection {
+    background: var(--color-lilac);
+    color: var(--color-ink);
   }
   @media (prefers-reduced-motion: reduce) {
     html {
@@ -111,7 +91,22 @@
   }
 }
 
-/* Rows that slide sideways fade out at both edges. */
-@utility fade-x {
-  mask-image: linear-gradient(to right, transparent, black 12%, black 88%, transparent);
+/* Headlines: the serif, tight, with its optical size following the type size. */
+@utility display {
+  font-family: var(--font-display);
+  font-optical-sizing: auto;
+  font-weight: 400;
+  letter-spacing: -0.02em;
+  line-height: 1.04;
+}
+
+/* A piece of the app on the paper: dark, framed in grape, with a soft shadow under it. */
+@utility print {
+  background: var(--color-app);
+  color: var(--color-app-text);
+  border: 1px solid color-mix(in srgb, var(--color-grape) 55%, transparent);
+  border-radius: 10px;
+  box-shadow:
+    0 1px 0 rgb(255 255 255 / 0.5),
+    0 18px 40px -18px rgb(42 26 62 / 0.45);
 }
