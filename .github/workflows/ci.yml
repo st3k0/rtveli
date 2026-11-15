@@ -35,3 +35,20 @@ jobs:
       - run: >
           xcodebuild -project ios/Rtveli.xcodeproj -scheme Rtveli
           -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+
+  site:
+    name: website
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+      # The build copies the screenshots in, checks the agents' looks against the web client's,
+      # writes every page out as HTML and type-checks.
+      - run: npm ci
+        working-directory: site
+      - run: npm run build
+        working-directory: site

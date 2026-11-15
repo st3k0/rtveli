@@ -259,12 +259,23 @@ attachments, and Stop; and beside them how much of each plan is left, what was s
 here, and workflows to start. Making agents, the task board and reviewing branches stay on the
 desktop and the web for now.
 
+## Website
+
+The pages that say what Rtveli is live in [`site`](site/README.md): a home page and a "Get Rtveli"
+page, built with TanStack Start and written out as static HTML. Their screenshots are the reference
+shots in `docs/shots`, copied in at build time.
+
+```sh
+cd site && npm install && npm run dev    # http://localhost:4310
+```
+
 ## Develop
 
 ```sh
 cargo test                       # everything, against the fake agent; no network
 cargo clippy --all-targets -- -D warnings
 cargo fmt --check
+cd site && npm run build       # the website, after changing it
 ```
 
 Checks against real agents, which use your plan:
@@ -304,6 +315,7 @@ cargo run -p rtveli-app -- --snap team.png --scene team
 | [`rtveli-i18n`](crates/rtveli-i18n) | Translations, keyed by the English, shared by the desktop app and the web client. |
 | [`rtveli-remote`](crates/rtveli-remote) | A server's workspace for the desktop app, behind the same `Workspace` trait as the core. |
 | [`ios`](ios) | Rtveli for iPhone and iPad, in SwiftUI: a client of a server or of the desktop app, like the web client. |
+| [`site`](site) | The website: what Rtveli is and where to get it. Not part of the Rust workspace. |
 
 How the pieces fit, and why: [docs/architecture.md](docs/architecture.md). Conventions:
 [CONTRIBUTING.md](CONTRIBUTING.md).

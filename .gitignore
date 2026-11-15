@@ -9,3 +9,12 @@ ios/**/.build/
 ios/**/xcuserdata/
 ios/Local.xcconfig
 !ios/**/*.png
+
+# The website: packages, build output, and the pictures scripts/assets.mjs copies in.
+site/node_modules/
+site/dist/
+site/.tanstack/
+site/public/shots/
+site/public/logo.svg
+site/public/icon.svg
+site/src/routeTree.gen.ts

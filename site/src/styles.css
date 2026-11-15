@@ -1,0 +1,117 @@
+@import "tailwindcss" source("./");
+
+/* The site's look, declared once. The neutrals and the accent are the web client's dark values
+   (crates/rtveli-server/src/web/style.css); the brighter colours are the logo's own. */
+@theme {
+  --color-page: #18181b;
+  --color-card: #202024;
+  --color-raised: #2c2c31;
+  --color-well: #131316;
+  --color-line: #2e2e33;
+  --color-ink: #f4f4f5;
+  --color-muted: #a1a1aa;
+  --color-faint: #6b6b74;
+  --color-accent: #9b7bff;
+
+  --color-grape: #7c4ddb;
+  --color-lilac: #a78bfa;
+  --color-amber: #f5a623;
+  --color-leaf: #6baa5b;
+  --color-sky: oklch(77% 0.12 230);
+
+  /* The pale fills of the colour cards, and the dark words on them. */
+  --color-on-lilac: #c9b8ff;
+  --color-on-amber: #f3c56f;
+  --color-on-leaf: #9fd08f;
+  --color-on-sky: #9ccdf2;
+  --color-dark: #17151c;
+
+  --color-add: #4ade80;
+  --color-remove: #f87171;
+
+  --font-sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, Menlo, monospace;
+
+  --radius-card: 24px;
+
+  --animate-drift: drift 48s linear infinite;
+  --animate-drift-back: drift 60s linear infinite reverse;
+  --animate-travel-x: travel-x 2.6s ease-in-out infinite;
+  --animate-travel-y: travel-y 2.6s ease-in-out infinite;
+
+  @keyframes drift {
+    to {
+      transform: translateX(-50%);
+    }
+  }
+  @keyframes travel-x {
+    0% {
+      left: 0;
+      opacity: 0;
+    }
+    15%,
+    85% {
+      opacity: 1;
+    }
+    100% {
+      left: 100%;
+      opacity: 0;
+    }
+  }
+  @keyframes travel-y {
+    0% {
+      top: 0;
+      opacity: 0;
+    }
+    15%,
+    85% {
+      opacity: 1;
+    }
+    100% {
+      top: 100%;
+      opacity: 0;
+    }
+  }
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+    scroll-behavior: smooth;
+    scroll-padding-top: 6rem;
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    /* Base UI's backdrops need this on iOS 26 and later. */
+    position: relative;
+    background: var(--color-page);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    overflow-x: clip;
+  }
+  /* Popups from Base UI's portals always sit above the page. */
+  .root {
+    isolation: isolate;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+    *,
+    *::before,
+    *::after {
+      animation: none !important;
+      transition: none !important;
+    }
+  }
+}
+
+/* Rows that slide sideways fade out at both edges. */
+@utility fade-x {
+  mask-image: linear-gradient(to right, transparent, black 12%, black 88%, transparent);
+}

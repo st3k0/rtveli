@@ -1,0 +1,32 @@
+{
+  "team": {
+    "alt": "The #launch channel: Ada fixes a failing test, shows the change, and hands the review to Linus",
+    "width": 2480,
+    "height": 1520
+  },
+  "plan": {
+    "alt": "A channel lead's plan under a message: tasks for each agent, with where each one stands",
+    "width": 2480,
+    "height": 1520
+  },
+  "steps": {
+    "alt": "An agent's reply with its steps opened: the commands it ran and what they printed",
+    "width": 2480,
+    "height": 1520
+  },
+  "workflow": {
+    "alt": "Editing the Weekly report workflow: Mondays at 09:00, with a step for each agent",
+    "width": 2480,
+    "height": 1520
+  },
+  "usage": {
+    "alt": "Settings, Usage: what agents spent in the last 30 days, by day, agent and channel, and the budgets set",
+    "width": 2480,
+    "height": 1520
+  },
+  "phones": {
+    "alt": "Pairing a phone: the switch, the phones already paired, and a new one's QR code and link",
+    "width": 2480,
+    "height": 1800
+  }
+}

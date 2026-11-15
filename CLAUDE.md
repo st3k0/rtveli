@@ -19,6 +19,8 @@ cargo run -p rtveli-app -- --demo           # the desktop app with scripted agen
 cargo run -p rtveli-server -- --demo --data <dir>    # the server and web client, same demo team
 cargo run -p rtveli-app -- --snap out.png --scene chat    # render one screen headless
 cd ios/RtveliKit && swift test              # the iOS package's tests, on the Mac
+cd site && npm run dev                      # the website, at http://localhost:4310
+cd site && npm run build                    # the website, built and type-checked
 ```
 
 ## Rules
@@ -26,6 +28,7 @@ cd ios/RtveliKit && swift test              # the iOS package's tests, on the Ma
 - **Finish with all three checks.** A change isn't done until `cargo fmt`, clippy with
   `-D warnings` and `cargo test` pass; CI runs the same and fails on any warning. After touching
   `ios/`, also run `swift test` and build the app (command in [ios/README.md](ios/README.md)).
+  After touching `site/`, also run `npm run build` there.
 - **Never run the real-agent checks unasked.** Anything behind `--ignored`, `RTVELI_E2E_*` or
   `agent_probe` spends the owner's paid plan. The fake agent and `--demo` cover everything else.
 - **Look at UI changes.** Render the screen with `--snap … --scene <name>` and read the PNG rather
@@ -53,7 +56,8 @@ cd ios/RtveliKit && swift test              # the iOS package's tests, on the Ma
   sometimes, find the race rather than adding a sleep or a retry.
 - **Keep the docs true.** A change in what the app does updates the README (and
   `docs/architecture.md`, `docs/self-hosting.md` or `ios/README.md` where they describe it) in the
-  same piece of work.
+  same piece of work. The website in `site/` says what the app does too: when a feature it
+  describes changes, change its words (`site/src/content.ts` and the components).
 
 ## Writing
 
