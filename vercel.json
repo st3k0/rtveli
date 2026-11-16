@@ -1,8 +1,8 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
-  "installCommand": "npm --prefix site ci",
-  "buildCommand": "npm --prefix site run build",
+  "installCommand": "cd site && bun install --frozen-lockfile",
+  "buildCommand": "cd site && bun run build",
   "outputDirectory": "site/dist/client",
   "cleanUrls": true,
   "ignoreCommand": "git diff --quiet HEAD^ HEAD -- site docs/shots assets/logo vercel.json"

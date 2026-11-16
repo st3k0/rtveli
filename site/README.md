@@ -13,12 +13,15 @@ colours and sit on the paper like framed prints.
 
 ```sh
 cd site
-npm install
-npm run dev      # http://localhost:4310, reloads as you edit
-npm run build    # writes the finished site to site/dist/client, and type-checks
+bun install
+bun run dev         # http://localhost:4310, reloads as you edit
+bun run dev:host    # the same, open to your network: a phone on the same Wi-Fi can open the
+                    # "Network" address it prints
+bun run build       # writes the finished site to site/dist/client, and type-checks
 ```
 
-Node 22.12 or later. To look at the finished site as a host would serve it:
+[Bun](https://bun.sh) installs the packages and runs the scripts; Vite itself runs on Node, 22.12
+or later. To look at the finished site as a host would serve it:
 `python3 -m http.server -d dist/client 4311`.
 
 ## Where things are
@@ -72,8 +75,8 @@ skipped.
 
 | Setting | Value |
 | --- | --- |
-| Install command | `npm --prefix site ci` |
-| Build command | `npm --prefix site run build` |
+| Install command | `cd site && bun install --frozen-lockfile` |
+| Build command | `cd site && bun run build` |
 | Output folder | `site/dist/client` |
 
 The build needs the whole repository, not only `site/`, because the pictures come from

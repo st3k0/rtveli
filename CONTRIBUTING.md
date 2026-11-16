@@ -15,7 +15,7 @@ After changing the iOS app (`ios/`), also `cd ios/RtveliKit && swift test`, and 
 `Command`…), `RTVELI_UPDATE_FIXTURES=1 cargo test -p rtveli-core --test wire` writes the iOS app's
 fixtures again; then make its tests pass.
 
-After changing the website (`site/`), `cd site && npm run build`
+After changing the website (`site/`), `cd site && bun run build`
 ([site/README.md](site/README.md)).
 
 ## Conventions

@@ -3,10 +3,12 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "assets": "node scripts/assets.mjs",
-    "predev": "node scripts/assets.mjs",
+    "assets": "bun scripts/assets.mjs",
+    "predev": "bun scripts/assets.mjs",
     "dev": "vite dev",
-    "prebuild": "node scripts/assets.mjs",
+    "predev:host": "bun scripts/assets.mjs",
+    "dev:host": "vite dev --host",
+    "prebuild": "bun scripts/assets.mjs",
     "build": "vite build && tsc --noEmit"
   },
   "dependencies": {

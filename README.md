@@ -266,7 +266,7 @@ page, built with TanStack Start and written out as static HTML. Their screenshot
 shots in `docs/shots`, copied in at build time.
 
 ```sh
-cd site && npm install && npm run dev    # http://localhost:4310
+cd site && bun install && bun run dev    # http://localhost:4310
 ```
 
 ## Develop
@@ -275,7 +275,7 @@ cd site && npm install && npm run dev    # http://localhost:4310
 cargo test                       # everything, against the fake agent; no network
 cargo clippy --all-targets -- -D warnings
 cargo fmt --check
-cd site && npm run build       # the website, after changing it
+cd site && bun run build       # the website, after changing it
 ```
 
 Checks against real agents, which use your plan:

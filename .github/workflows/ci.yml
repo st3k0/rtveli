@@ -41,14 +41,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # Bun installs the packages and runs the scripts; Vite itself runs on Node.
       - uses: actions/setup-node@v4
         with:
           node-version: lts/*
-          cache: npm
-          cache-dependency-path: site/package-lock.json
+      - uses: oven-sh/setup-bun@v2
       # The build copies the screenshots in, checks the agents' looks against the web client's,
       # writes every page out as HTML and type-checks.
-      - run: npm ci
+      - run: bun install --frozen-lockfile
         working-directory: site
-      - run: npm run build
+      - run: bun run build
         working-directory: site
