@@ -181,6 +181,7 @@ fn members_may(command: &Command) -> bool {
             | Command::RunQueuedNow { .. }
             | Command::RestartAgent { .. }
             | Command::AnswerQuestion { .. }
+            | Command::AnswerPlan { .. }
             | Command::ReviewBranch { .. }
             | Command::RunWorkflow { .. }
             | Command::MarkRead { .. }

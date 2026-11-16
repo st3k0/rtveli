@@ -1,7 +1,10 @@
 //! ACP JSON → typed events. Lenient by design: a field we can't read is skipped, never fatal,
 //! because adapters differ in what they send.
 
-use rtveli_model::{FileEdit, PermissionKind, PermissionOption, PermissionRequest, RequestId, ToolCall, ToolStatus};
+use rtveli_model::{
+    FileEdit, PermissionKind, PermissionOption, PermissionRequest, PlanStep, RequestId, StepStatus, ToolCall,
+    ToolStatus,
+};
 use serde_json::Value;
 
 use crate::{SessionEvent, ToolCallUpdate};
@@ -29,7 +32,15 @@ pub fn parse_update(update: &Value) -> Option<SessionEvent> {
             output: output_of(update),
         })),
         "plan" => Some(SessionEvent::Plan(
-            update.get("entries")?.as_array()?.iter().filter_map(|e| str_of(e, "content")).collect(),
+            update
+                .get("entries")?
+                .as_array()?
+                .iter()
+                .filter_map(|e| {
+                    let status = str_of(e, "status").map_or_else(Default::default, |s| StepStatus::from_agent(&s));
+                    Some(PlanStep { text: str_of(e, "content")?, status })
+                })
+                .collect(),
         )),
         "usage_update" => {
             Some(SessionEvent::Usage { used: update.get("used")?.as_u64()?, size: update.get("size")?.as_u64()? })
@@ -219,7 +230,7 @@ mod tests {
     #[test]
     fn plans_usage_and_unknown_updates() {
         let plan = json!({ "sessionUpdate": "plan", "entries": [{ "content": "Read", "status": "pending", "priority": "high" }] });
-        assert_eq!(parse_update(&plan), Some(SessionEvent::Plan(vec!["Read".into()])));
+        assert_eq!(parse_update(&plan), Some(SessionEvent::Plan(vec![PlanStep::new("Read")])));
         let usage = json!({ "sessionUpdate": "usage_update", "used": 1200, "size": 200000 });
         assert_eq!(parse_update(&usage), Some(SessionEvent::Usage { used: 1200, size: 200000 }));
         assert_eq!(parse_update(&json!({ "sessionUpdate": "available_commands_update" })), None);

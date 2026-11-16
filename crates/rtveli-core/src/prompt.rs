@@ -26,6 +26,21 @@ pub enum Trigger<'a> {
     Resume(&'a str),
     /// A workflow's step for the agent.
     Workflow { workflow: &'a str, text: &'a str },
+    /// Someone answered the agent's plan: carry it out, or change it. The text says which.
+    Plan(&'a str),
+}
+
+/// What a turn that plans first is told, after what it was asked. With the team tools it proposes
+/// through `propose_plan`; without them, its reply is the plan.
+pub fn plan_first(team_tools: bool) -> &'static str {
+    if team_tools {
+        "Plan first. Don't change anything yet: no changes to files, and no commands that change anything. \
+         Read what you need, then call propose_plan with a one-line summary and the steps, and end your turn. \
+         You'll carry it out once someone approves it, or hear what to change."
+    } else {
+        "Plan first. Don't change anything yet. Reply with a one-line summary, then the steps as a numbered \
+         list, and end your turn. You'll carry it out once someone approves it, or hear what to change."
+    }
 }
 
 /// Everything a turn's prompt is built from.
@@ -220,6 +235,7 @@ impl Prompt<'_> {
                 "The workflow \u{201c}{workflow}\u{201d} asks you to do this:\n{text}\n\nWhen you are done, reply in the \
                  channel with what you did."
             ),
+            Trigger::Plan(text) => text.to_string(),
             Trigger::Resume(reason) => format!(
                 "{reason}\nCarry on with the task from where the conversation above stops. Check what is already \
                  done before doing it again."
@@ -258,6 +274,18 @@ pub(crate) fn history_line(message: &Message, reader: &Agent) -> Option<String> 
                 None => "waiting",
             };
             format!("[The workflow \u{201c}{workflow}\u{201d} asked the user: {} ({answer})]", clip(text))
+        }
+        MessageBody::Plan { text, steps, state, .. } => {
+            let steps: Vec<&str> = steps.iter().map(|s| s.text.as_str()).collect();
+            let state = match state {
+                rtveli_model::PlanState::Proposed => "waiting for approval",
+                rtveli_model::PlanState::Approved => "approved",
+                rtveli_model::PlanState::Revised => "changes asked",
+                rtveli_model::PlanState::Discarded => "discarded",
+                rtveli_model::PlanState::Done => "carried out",
+                rtveli_model::PlanState::Stopped => "stopped",
+            };
+            format!("[{who} proposed a plan: {} ({}) ({state})]", clip(text), clip(&steps.join("; ")))
         }
         MessageBody::Question { text, answer, .. } => match answer {
             Some(answer) => format!("[{who} asked: {} ({} answered: {})]", clip(text), answer.by, clip(&answer.text)),

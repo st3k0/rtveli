@@ -37,6 +37,7 @@ pub fn seed(core: &mut Core, program: &Path, folder: &Path) -> Result<(), CoreEr
             isolated: false,
             mcp_servers: Vec::new(),
             needs_review: false,
+            plan_first: false,
         };
         match core.execute(Command::CreateAgent { spec })? {
             Outcome::AgentCreated(id) => Ok(id),
@@ -64,6 +65,10 @@ pub fn seed(core: &mut Core, program: &Path, folder: &Path) -> Result<(), CoreEr
         "You design the bigger changes: lay out the steps before anyone writes code.",
         look(Shape::Hexagon, Swatch::Lime),
     )?;
+    // Sandro proposes a plan and waits for it to be approved before acting.
+    if let Some(spec) = core.agent(sandro).map(|a| AgentSpec { plan_first: true, ..a.spec.clone() }) {
+        core.execute(Command::UpdateAgent { agent: sandro, spec })?;
+    }
 
     let mut channel = |name: &str, topic: &str, members: Vec<AgentId>| -> Result<_, CoreError> {
         let spec = ChannelSpec { name: name.into(), topic: topic.into(), members, lead: None };
@@ -172,6 +177,7 @@ mod tests {
             isolated: false,
             mcp_servers: Vec::new(),
             needs_review: false,
+            plan_first: false,
         }
     }
 

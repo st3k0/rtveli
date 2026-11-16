@@ -601,7 +601,117 @@ fn entry_body(app: &App, channel: &Channel, message: &Message, k: &Kit) -> El {
         MessageBody::Question { text: question, options, answer } => {
             question_card(app, channel.id, message.id, question, options, answer.as_ref(), k).key(key)
         }
+        MessageBody::Plan { .. } => plan_card(app, channel.id, message, k).key(key),
     }
+}
+
+/// An agent's plan: what it does and its steps, each with how far it got. While it waits, it can
+/// be approved, changed (a field says what to change) or discarded.
+fn plan_card(app: &App, channel: rtveli_core::model::ChannelId, message: &Message, k: &Kit) -> El {
+    use rtveli_core::model::{PlanState, StepStatus};
+    let MessageBody::Plan { text: summary, steps, state, by } = &message.body else { return col() };
+    let (id, state) = (message.id, *state);
+    let waiting = state == PlanState::Proposed;
+    let by = by.as_deref().unwrap_or_default();
+    let (word, color) = match state {
+        PlanState::Proposed => (tr("Waiting for your approval"), k.c.warning.fg),
+        PlanState::Approved => (trf("Approved by {name}", &[("name", by)]), k.c.info.fg),
+        PlanState::Revised => (trf("{name} asked for changes", &[("name", by)]), k.c.text_muted),
+        PlanState::Discarded => (trf("Discarded by {name}", &[("name", by)]), k.c.text_muted),
+        PlanState::Done => (tr("Carried out"), k.c.success.fg),
+        PlanState::Stopped => (tr("Stopped before it was done"), k.c.danger.fg),
+    };
+    let done = steps.iter().filter(|s| s.status == StepStatus::Done).count();
+    let mut head = row()
+        .w_full()
+        .gap(6.0)
+        .center_y()
+        .child(rune::icon(&super::icons::LIST_TODO, 14.0).color(color))
+        .child(text(tr("Plan")).font(k.ty.small_medium).color(k.c.text_base))
+        .child(text(word).key(format!("plan-{}-state", id.0)).font(k.ty.small).color(color))
+        .child(spacer());
+    if !steps.is_empty() && !waiting {
+        head = head.child(
+            text(trf("{done} of {total} done", &[("done", &done.to_string()), ("total", &steps.len().to_string())]))
+                .font(k.ty.small)
+                .color(k.c.text_faint),
+        );
+    }
+    let mut card = col()
+        .w_full()
+        .max_w(620.0)
+        .gap(10.0)
+        .padding(14.0)
+        .radius(k.radius.lg)
+        .fill(super::tone(k, 0.05))
+        .border(1.0, if waiting { k.c.warning.fg } else { k.c.border_weak })
+        .child(head)
+        .child(Markdown::new(summary.to_string()).selectable(true).build(k));
+    if !steps.is_empty() {
+        let mut list = col().w_full().gap(6.0);
+        for (i, step) in steps.iter().enumerate() {
+            let mark: El = match step.status {
+                StepStatus::Done => rune::icon(&super::icons::CHECK, 13.0).color(k.c.success.fg),
+                StepStatus::Running => rune_kit::Spinner::new().size(11.0).color(k.c.info.fg).build(k),
+                StepStatus::Pending => text(format!("{}.", i + 1)).font(k.ty.small).color(k.c.text_faint),
+            };
+            list = list.child(
+                row()
+                    .key(format!("plan-{}-step-{i}", id.0))
+                    .w_full()
+                    .gap(8.0)
+                    .child(row().size(18.0, 18.0).center().child(mark))
+                    .child(col().grow(1.0).shrink().min_w(0.0).child(Markdown::new(step.text.clone()).build(k))),
+            );
+        }
+        card = card.child(list);
+    }
+    if !waiting {
+        return row().w_full().child(card);
+    }
+    let changing = app.changing_plan == Some(id);
+    let mut buttons = row()
+        .gap(8.0)
+        .flex_wrap()
+        .child(
+            Button::new(tr("Approve"))
+                .variant(ButtonVariant::Submit)
+                .on_press(move |s: &mut App| s.answer_plan(channel, id, true))
+                .build(k)
+                .key(format!("plan-{}-approve", id.0)),
+        )
+        .child(
+            Button::new(tr("Change…"))
+                .variant(ButtonVariant::Neutral)
+                .on_press(move |s: &mut App| s.toggle_plan_changes(id))
+                .build(k)
+                .key(format!("plan-{}-change", id.0)),
+        )
+        .child(
+            Button::new(tr("Discard"))
+                .variant(ButtonVariant::GhostMuted)
+                .on_press(move |s: &mut App| s.answer_plan(channel, id, false))
+                .build(k)
+                .key(format!("plan-{}-discard", id.0)),
+        );
+    if changing {
+        let note = app.answers.get(&id).cloned().unwrap_or_default();
+        let field = rune_kit::TextInput::new(&note)
+            .placeholder(tr("What to change"))
+            .width(None)
+            .on_edit(move |s: &mut App| s.answers.entry(id).or_default())
+            .on_submit(move |s: &mut App, _| s.send_plan_changes(channel, id))
+            .build(k)
+            .key(format!("plan-{}-note", id.0));
+        buttons = row().w_full().gap(8.0).center_y().child(row().grow(1.0).shrink().child(field)).child(
+            Button::new(tr("Send changes"))
+                .variant(ButtonVariant::Submit)
+                .on_press(move |s: &mut App| s.send_plan_changes(channel, id))
+                .build(k)
+                .key(format!("plan-{}-send", id.0)),
+        );
+    }
+    row().w_full().child(card.child(buttons))
 }
 
 /// An agent's question for the people here: the answers it offered, a field for any other, and

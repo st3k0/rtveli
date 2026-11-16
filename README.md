@@ -91,6 +91,16 @@ cargo run -p rtveli-app
   messages). Their files aren't forked: they work in the same folders and on the same branches. A
   question or approval still waiting is copied as a note, so it can't be answered twice. In both
   clients; the phone shows forks like any other chat.
+- **Plan first, then act.** Turn on **Plan before acting** for an agent (its page, More options),
+  or press **Plan first** in the message box for one message. The agent first works out how it
+  would do it and posts a plan: what it does, and its steps. It changes nothing until someone
+  answers: **Approve** and it carries the plan out, the steps ticking off as it goes; **Change…**
+  says what to change, and it plans again; **Discard** drops it. While a plan waits, nothing else
+  starts for that agent there, and Waiting on you lists it. A planning turn only looks: agents
+  with a read-only mode switch to it (Claude Code's plan mode, Codex's read-only sandbox), whatever
+  it asks to do is refused, and if it changes files anyway the turn stops and, on a branch of its
+  own, the changes are undone (without one, they stay, and the chat says so). In both clients and
+  on the phone. In the demo, Sandro plans first.
 - **A model for one message.** When a message goes to one agent, a chip in the message box says
   which model answers: its own, or one you pick from those its provider offers, for that message
   alone. The turn says "answered by" the model, its spending is priced as that model, and the agent

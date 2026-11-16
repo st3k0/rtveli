@@ -493,6 +493,7 @@ fn composer(app: &App, channel: &Channel, k: &Kit) -> El {
                 .build(k)
                 .key("attach"),
         )
+        .child(plan_chip(app, k))
         .children(model_chip(app, k))
         .child(text(route_hint(app, channel)).key("route").font(k.ty.small).color(k.c.text_faint).truncate().shrink())
         .child(spacer());
@@ -535,6 +536,29 @@ fn composer(app: &App, channel: &Channel, k: &Kit) -> El {
             .child(field)
             .child(actions),
     )
+}
+
+/// Whether the message being written asks for a plan first: the agents it goes to propose their
+/// steps and wait for approval before they change anything.
+fn plan_chip(app: &App, k: &Kit) -> El {
+    let on = app.composer_plan;
+    let chip = row()
+        .key("plan-chip")
+        .role("switch")
+        .label(tr("Plan first"))
+        .help(tr("The agents propose a plan and wait for your approval before they change anything"))
+        .focusable(true)
+        .checked(on)
+        .h(26.0)
+        .px(8.0)
+        .gap(6.0)
+        .radius(13.0)
+        .center_y()
+        .fill(if on { k.c.info.bg } else { super::tone(k, 0.06) })
+        .child(icon(&super::icons::LIST_TODO, 13.0).color(if on { k.c.text_accent } else { k.c.text_muted }))
+        .child(text(tr("Plan first")).font(k.ty.small).color(if on { k.c.text_base } else { k.c.text_muted }))
+        .on_press(App::toggle_composer_plan);
+    k.interactive(chip)
 }
 
 /// Which model answers the message being written, while it goes to one agent: its own, or

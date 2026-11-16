@@ -82,6 +82,21 @@ waiting." `PauseAgent` keeps an agent in `Core::paused`: `try_start_next` starts
 `any_busy` doesn't count its waiting work, and a paused agent with work waiting is a `Need::Paused`.
 Like the queue, pausing isn't stored.
 
+**Plans first.** A person's message for an agent with `plan_first` (or a `Send` with `plan`) queues
+`Work::Message { plan: true }`. That turn is told to plan (`prompt::plan_first`) and only looks:
+`SessionCommand::ReadOnly(true)` goes first, which ACP agents with a `plan` mode take through
+`session/set_mode` and Codex as a read-only `sandboxPolicy` on its `turn/start`; any permission it
+asks is refused with a notice; and an edit tool call stops the turn, after which an isolated
+agent's worktree is reset (`git::reset_to(HEAD)`) instead of checkpointed. The plan is posted by
+the `propose_plan` team tool, or, without it, read from the turn's reply (a summary line and its
+numbered or bulleted lines). It is a `MessageBody::Plan` in state `Proposed`, and while one waits
+from an agent in a channel, `try_start_next` starts nothing for it there; the hold is read from the
+messages, so it survives a restart, and `any_busy` doesn't count the held work. `AnswerPlan`
+(anyone signed in) approves (queues `Work::Plan` first, whose turn carries the steps out; the
+agent's `plan` updates then move the card's steps instead of posting a notice, and the turn's end
+marks it done or stopped), asks for changes (queues a planning `Work::Plan` with the note), or
+discards it (the agent hears so at its next turn).
+
 **Forks.** `Command::ForkChannel` (owners, as making a channel is) creates a group channel with the
 source's members, lead and topic, named `<name>-fork` (then `-fork-2`…), and copies the history up
 to and including the chosen message in one transaction (`Store::copy_messages`), keeping authors,

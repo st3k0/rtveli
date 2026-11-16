@@ -107,6 +107,40 @@ impl App {
         self.post(Command::AnswerQuestion { channel, message, answer }, Followup::Chat);
     }
 
+    /// Approve an agent's plan, or drop it.
+    pub fn answer_plan(&mut self, channel: ChannelId, message: MessageId, approve: bool) {
+        self.changing_plan = None;
+        let answer = if approve { rtveli_core::PlanAnswer::Approve } else { rtveli_core::PlanAnswer::Discard };
+        self.post(Command::AnswerPlan { channel, message, answer }, Followup::Chat);
+    }
+
+    /// Open (or close) the field that says what to change in a plan.
+    pub fn toggle_plan_changes(&mut self, message: MessageId) {
+        if self.changing_plan == Some(message) {
+            self.changing_plan = None;
+        } else {
+            self.changing_plan = Some(message);
+            self.answers.insert(message, focused(""));
+        }
+    }
+
+    /// Send what to change in a plan: the agent plans again with it.
+    pub fn send_plan_changes(&mut self, channel: ChannelId, message: MessageId) {
+        let note = self.answers.get(&message).map(|t| t.text.trim().to_string()).unwrap_or_default();
+        if note.is_empty() {
+            return;
+        }
+        self.answers.remove(&message);
+        self.changing_plan = None;
+        let answer = rtveli_core::PlanAnswer::Edit { note };
+        self.post(Command::AnswerPlan { channel, message, answer }, Followup::Chat);
+    }
+
+    /// Ask for a plan first with the message being written, or not.
+    pub fn toggle_composer_plan(&mut self) {
+        self.composer_plan = !self.composer_plan;
+    }
+
     /// Start an agent that stopped mid-work again, with what it was doing.
     pub fn restart_agent(&mut self, agent: AgentId, channel: ChannelId) {
         self.post(Command::RestartAgent { agent, channel }, Followup::Chat);
@@ -118,8 +152,14 @@ impl App {
         let Some(channel) = self.selected else { return };
         self.hint = None;
         self.error = None;
-        let command =
-            Command::Send { channel, text: text.clone(), attachments: Vec::new(), reply_to: None, model: None };
+        let command = Command::Send {
+            channel,
+            text: text.clone(),
+            attachments: Vec::new(),
+            reply_to: None,
+            model: None,
+            plan: false,
+        };
         self.post(command, Followup::Send { channel, text, attachments: Vec::new() });
     }
 

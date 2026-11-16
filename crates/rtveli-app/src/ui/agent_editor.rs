@@ -325,6 +325,22 @@ fn more(app: &App, k: &Kit) -> El {
                     k,
                 )
             }))
+            .child(form::described(
+                Checkbox::new(editor.plan_first)
+                    .label(tr("Plan before acting"))
+                    .on_toggle(App::toggle_plan_first)
+                    .build(k)
+                    .key("agent-plan-first"),
+                &if editor.isolated {
+                    tr("What people ask, it first answers with a plan, and changes nothing until someone approves \
+                        it. If it starts changing files anyway, the turn stops and its branch goes back.")
+                } else {
+                    tr("What people ask, it first answers with a plan, and changes nothing until someone approves \
+                        it. If it starts changing files anyway, the turn stops, but without a branch of its own \
+                        what it changed stays.")
+                },
+                k,
+            ))
             .child(model_button(app, Which::Fallback, k))
             .child(
                 text(tr("If the main provider's plan runs out, the agent carries on here, where it stopped."))

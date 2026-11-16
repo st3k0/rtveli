@@ -809,8 +809,11 @@ impl Core {
             w.spec.channel == id
                 && Core::active_run(self, w.id).is_some_and(|r| r.status == RunStatus::AwaitingApproval)
         });
+        let plan_waits = Core::messages(self, id)
+            .iter()
+            .any(|m| matches!(m.body, MessageBody::Plan { state: rtveli_model::PlanState::Proposed, .. }));
         ChannelState {
-            asking: !permissions.is_empty() || approval_waits,
+            asking: !permissions.is_empty() || approval_waits || plan_waits,
             preview: Preview::of(Core::messages(self, id)),
             unread: self.unread_for(reader, id),
             channel: channel.clone(),

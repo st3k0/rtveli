@@ -56,7 +56,11 @@ pub(crate) struct SessionKey {
 pub(crate) enum Work {
     /// A person's message (`id`) addressed the agent; `from` names them on a shared workspace.
     /// `model` is one picked for this message alone, instead of the agent's own.
-    Message { id: MessageId, text: String, from: Option<String>, model: Option<String> },
+    /// `plan`: it proposes a plan and waits for approval before doing it.
+    Message { id: MessageId, text: String, from: Option<String>, model: Option<String>, plan: bool },
+    /// Someone answered the agent's plan, card `card`: carry it out (`plan: false`), or plan
+    /// again with their changes (`plan: true`).
+    Plan { card: MessageId, text: String, plan: bool },
     /// Another agent handed over a task, in message `id`. `depth` counts handoffs in the chain.
     Handoff { id: MessageId, from: String, task: String, depth: u8 },
     /// A workflow's step for the agent, posted as message `id`; its turn ending moves `run` on.
@@ -70,7 +74,7 @@ impl Work {
     /// What the work asks, in full.
     pub(super) fn request(&self) -> &str {
         match self {
-            Work::Message { text, .. } | Work::Workflow { text, .. } => text.as_str(),
+            Work::Message { text, .. } | Work::Workflow { text, .. } | Work::Plan { text, .. } => text.as_str(),
             Work::Handoff { task, .. } => task.as_str(),
             Work::Resume { reason, .. } => reason.as_str(),
         }
@@ -91,6 +95,7 @@ impl Work {
     fn message(&self) -> Option<MessageId> {
         match self {
             Work::Message { id, .. } | Work::Handoff { id, .. } | Work::Workflow { id, .. } => Some(*id),
+            Work::Plan { card, .. } => Some(*card),
             Work::Resume { .. } => None,
         }
     }
@@ -109,8 +114,13 @@ impl Work {
         match self {
             Work::Workflow { run, .. } => Some(*run),
             Work::Resume { run, .. } => *run,
-            Work::Message { .. } | Work::Handoff { .. } => None,
+            Work::Message { .. } | Work::Handoff { .. } | Work::Plan { .. } => None,
         }
+    }
+
+    /// Whether its turn plans first instead of acting.
+    pub(super) fn plans(&self) -> bool {
+        matches!(self, Work::Message { plan: true, .. } | Work::Plan { plan: true, .. })
     }
 
     /// The model picked for this work alone, if one was.
@@ -123,7 +133,7 @@ impl Work {
 
     fn depth(&self) -> u8 {
         match self {
-            Work::Message { .. } | Work::Workflow { .. } => 0,
+            Work::Message { .. } | Work::Workflow { .. } | Work::Plan { .. } => 0,
             Work::Handoff { depth, .. } | Work::Resume { depth, .. } => *depth,
         }
     }
@@ -177,6 +187,16 @@ pub(crate) struct Live {
     model: Option<String>,
     /// The model picked for the running turn alone, if one was.
     pub(super) turn_model: Option<String>,
+    /// The session was last told to only look (a turn that plans).
+    read_only: bool,
+    /// The running turn plans first: it proposes, and changes nothing.
+    pub(super) planning: bool,
+    /// The running planning turn posted its plan through `propose_plan`.
+    pub(super) proposed: bool,
+    /// The running planning turn tried to change something and was stopped.
+    pub(super) tripped: bool,
+    /// The approved plan the running turn carries out.
+    pub(super) plan_card: Option<MessageId>,
 }
 
 impl Live {
@@ -202,6 +222,11 @@ impl Live {
             tokens: rtveli_model::Tokens::default(),
             model: None,
             turn_model: None,
+            read_only: false,
+            planning: false,
+            proposed: false,
+            tripped: false,
+            plan_card: None,
         }
     }
 
@@ -233,12 +258,13 @@ impl Core {
         attachments: &[rtveli_model::AttachmentId],
         reply_to: Option<MessageId>,
         model: Option<String>,
+        plan: bool,
     ) -> Result<Outcome, CoreError> {
         let model = model.filter(|m| !m.trim().is_empty());
         if let Some(model) = &model {
             self.check_model_for(channel_id, text, reply_to, model)?;
         }
-        let (_, to) = self.post_with_model(channel_id, text, attachments, reply_to, model)?;
+        let (_, to) = self.post_with_model(channel_id, text, attachments, reply_to, model, plan)?;
         Ok(Outcome::Sent { to })
     }
 
@@ -296,7 +322,7 @@ impl Core {
         attachments: &[rtveli_model::AttachmentId],
         reply_to: Option<MessageId>,
     ) -> Result<(MessageId, Vec<AgentId>), CoreError> {
-        self.post_with_model(channel_id, text, attachments, reply_to, None)
+        self.post_with_model(channel_id, text, attachments, reply_to, None, false)
     }
 
     /// [`Core::post_from_actor`], with a model picked for the work it asks for.
@@ -307,6 +333,7 @@ impl Core {
         attachments: &[rtveli_model::AttachmentId],
         reply_to: Option<MessageId>,
         model: Option<String>,
+        plan: bool,
     ) -> Result<(MessageId, Vec<AgentId>), CoreError> {
         let text = text.trim();
         if text.is_empty() && attachments.is_empty() {
@@ -341,7 +368,8 @@ impl Core {
         }
         for (agent, text) in texts {
             let key = SessionKey { agent, channel: channel_id };
-            self.queue.push_back(key, Work::Message { id, text, from: from.clone(), model: model.clone() });
+            let plan = plan || self.agent(agent).is_some_and(|a| a.spec.plan_first);
+            self.queue.push_back(key, Work::Message { id, text, from: from.clone(), model: model.clone(), plan });
             self.start_next(key);
         }
         Ok((id, targets))
@@ -421,7 +449,11 @@ impl Core {
         if self.live.get(&key).is_some_and(|l| l.working) {
             return Ok(());
         }
-        if !self.queue.has_waiting(&key) || self.paused.contains(&key.agent) || !self.budget_allows(key) {
+        if !self.queue.has_waiting(&key)
+            || self.paused.contains(&key.agent)
+            || self.plan_waiting(key)
+            || !self.budget_allows(key)
+        {
             return Ok(());
         }
         let Some(queued) = self.queue.pop_front(key) else { return Ok(()) };
@@ -434,7 +466,12 @@ impl Core {
             return Ok(());
         }
         let work = queued.work;
-        let prompt = self.prompt_for(key, &work)?;
+        let planning = work.plans();
+        let has_tools = self.agent(key.agent).is_some_and(|a| self.provider_of(a).has_tools()) && self.team.is_some();
+        let mut prompt = self.prompt_for(key, &work)?;
+        if planning {
+            prompt = format!("{prompt}\n\n{}", crate::prompt::plan_first(has_tools));
+        }
         let seen = self.conversations.get(&key.channel).and_then(Conversation::last_id);
         let name = self.agent_ref(key.agent).name;
         let live = self.live.get_mut(&key).ok_or(StoreError::NoSuchAgent(key.agent))?;
@@ -448,6 +485,18 @@ impl Core {
             live.model.clone_from(&wanted);
         }
         live.turn_model = wanted;
+        // A turn that plans only looks: agents with a read-only mode switch to it.
+        if live.read_only != planning {
+            live.send(SessionCommand::ReadOnly(planning));
+            live.read_only = planning;
+        }
+        live.planning = planning;
+        live.proposed = false;
+        live.tripped = false;
+        live.plan_card = match &work {
+            Work::Plan { card, plan: false, .. } => Some(*card),
+            _ => None,
+        };
         if !live.send(SessionCommand::Prompt(prompt)) {
             return Err(CoreError::Io(format!("{name} has stopped.")));
         }
@@ -482,6 +531,7 @@ impl Core {
             Work::Handoff { from, task, .. } => Trigger::Handoff { from, task },
             Work::Resume { reason, .. } => Trigger::Resume(reason),
             Work::Workflow { workflow, text, .. } => Trigger::Workflow { workflow, text },
+            Work::Plan { text, .. } => Trigger::Plan(text),
         };
         let memory = self.memory_of(agent.id);
         let has_tools = self.provider_of(agent).has_tools();
@@ -655,12 +705,25 @@ impl Core {
         // A turn that ends as turns do: the program is well again.
         self.crashes.remove(&key);
         self.record_spend(key);
-        self.checkpoint(key);
+        // A turn that planned and changed files anyway leaves nothing behind where it can't.
+        if self.live.get(&key).is_some_and(|l| l.planning && l.tripped) {
+            self.undo_planning(key);
+        } else {
+            self.checkpoint(key);
+        }
         self.refresh_branch(key.agent);
         let Some(live) = self.live.get_mut(&key) else { return };
         let (limit, run, stop) = (live.limit.take(), live.run.take(), live.last_stop.take());
+        let planned = std::mem::take(&mut live.planning).then_some((live.proposed, live.tripped, live.seen));
+        let carried = live.plan_card.take();
         if let Some(limit) = limit {
             return self.fall_back(key, &limit, run);
+        }
+        if let Some((proposed, tripped, seen)) = planned {
+            self.planning_ended(key, proposed, tripped, seen);
+        }
+        if let Some(card) = carried {
+            self.plan_carried_out(key.channel, card, stop.as_deref() == Some("end_turn"));
         }
         if let Some(origin) = self.live.get_mut(&key).and_then(|l| l.origin.take()) {
             self.task_turn_ended(origin, stop.as_deref().unwrap_or_default());
@@ -783,9 +846,35 @@ impl Core {
             }
             SessionEvent::MessageChunk(text) => conversation.stream(store, &agent, Stream::Reply, &text)?,
             SessionEvent::ThoughtChunk(text) => conversation.stream(store, &agent, Stream::Thought, &text)?,
+            // A turn that plans changes nothing: an edit stops it.
+            SessionEvent::ToolCall(call) if live.planning && super::plans::changes_files(&call) && !live.tripped => {
+                live.tripped = true;
+                let name = agent.name.clone();
+                conversation.tool_call(store, &agent, call)?;
+                let text = format!(
+                    "{name} started changing files while planning, so Rtveli stopped the turn. Nothing should \
+                     change until the plan is approved."
+                );
+                conversation.push(store, Author::System, MessageBody::Notice { text })?;
+                if let Some(request) = live.permission.take() {
+                    live.send(SessionCommand::Permission { request_id: request.request_id, option_id: None });
+                }
+                live.send(SessionCommand::Cancel);
+            }
             SessionEvent::ToolCall(call) => conversation.tool_call(store, &agent, call)?,
             SessionEvent::ToolCallUpdate(update) => conversation.tool_update(key.agent, &update),
+            // Carrying out an approved plan, its steps move on its card.
+            SessionEvent::Plan(steps) if !steps.is_empty() && live.plan_card.is_some() => {
+                if let Some(card) = live.plan_card {
+                    conversation.edit(card, |body| {
+                        if let MessageBody::Plan { steps: shown, .. } = body {
+                            super::plans::follow(shown, steps);
+                        }
+                    });
+                }
+            }
             SessionEvent::Plan(steps) if !steps.is_empty() => {
+                let steps: Vec<&str> = steps.iter().map(|s| s.text.as_str()).collect();
                 conversation.push(
                     store,
                     by_agent(),
@@ -802,12 +891,24 @@ impl Core {
                     .find(|o| o.kind == PermissionKind::AllowOnce)
                     .or_else(|| request.options.iter().find(|o| o.kind.allows()))
                     .map(|o| o.id.clone());
+                let refuse = request.options.iter().find(|o| !o.kind.allows()).map(|o| o.id.clone());
                 match (allow, ruling) {
                     (Some(option_id), _) if ours => {
                         live.send(SessionCommand::Permission {
                             request_id: request.request_id,
                             option_id: Some(option_id),
                         });
+                    }
+                    // A turn that plans only looks: whatever it asks to do, Rtveli says no.
+                    _ if live.planning => {
+                        let title = request.title.clone();
+                        live.send(SessionCommand::Permission { request_id: request.request_id, option_id: refuse });
+                        let text = format!(
+                            "{} asked to {title} while planning. Rtveli said no: nothing changes until the plan \
+                             is approved.",
+                            agent.name
+                        );
+                        conversation.push(store, Author::System, MessageBody::Notice { text })?;
                     }
                     // The user answered this kind of question for good.
                     (_, Some(ruling)) => {

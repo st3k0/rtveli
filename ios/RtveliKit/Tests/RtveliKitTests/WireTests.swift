@@ -112,7 +112,7 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
     #expect(channel.channel == 1 && channel.complete && channel.earlier && channel.rev == 40)
     // A run of the server is a number over the whole 64 bits: more than a signed one holds.
     #expect(channel.epoch == 17_293_822_569_102_704_642)
-    #expect(channel.messages.map(\.id) == Array(100...117))
+    #expect(channel.messages.map(\.id) == Array(100...118))
 
     // Nothing the server sends today is unknown to the app.
     for message in channel.messages {
@@ -123,8 +123,16 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
     #expect(
         kinds == [
             "user", "agent", "thought", "tool", "handoff", "checkpoint", "workflow_step", "approval", "question",
-            "notice", "error",
+            "plan", "notice", "error",
         ])
+    #expect(channel.messages.first { $0.id == 118 }?.body == .plan(
+        text: "Open group bookings for the autumn",
+        steps: [
+            PlanStep(text: "Add a group size to the booking form", status: "done"),
+            PlanStep(text: "Check the cellar's capacity", status: "running"),
+            PlanStep(text: "Write the tests"),
+        ],
+        state: .approved, by: "Lela"))
 
     let byID = Dictionary(uniqueKeysWithValues: channel.messages.map { ($0.id, $0) })
     let first = try #require(byID[100])
@@ -183,6 +191,9 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
         .cancel(channel: 1),
         .cancelQueued(channel: 1, item: 7),
         .pauseAgent(agent: 3, paused: true),
+        .answerPlan(channel: 1, message: 118, answer: .approve),
+        .answerPlan(channel: 1, message: 118, answer: .edit(note: "Ask about deposits first")),
+        .answerPlan(channel: 1, message: 118, answer: .discard),
         .restartAgent(agent: 3, channel: 4),
         .continueOnce(agent: 3),
         .stopAll,

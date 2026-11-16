@@ -181,6 +181,8 @@ private struct EntryView: View {
             .font(.caption)
         case .question(let text, let options, let answer):
             QuestionCard(message: message, text: text, options: options, answer: answer)
+        case .plan(let text, let steps, let state, let by):
+            PlanCard(message: message, text: text, steps: steps, state: state, by: by)
         default:
             Text(message.body.text ?? "").font(.footnote).foregroundStyle(.secondary)
         }
@@ -538,6 +540,88 @@ private struct QuestionCard: View {
         guard !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         written = ""
         Task { await store.run(.answerQuestion(channel: message.channel, message: message.id, answer: answer)) }
+    }
+}
+
+/// An agent's plan: its steps with how far each got. While it waits: approve it, say what to
+/// change, or discard it.
+private struct PlanCard: View {
+    @Environment(WorkspaceStore.self) private var store
+    let message: Message
+    let text: String
+    let steps: [PlanStep]
+    let state: PlanState
+    let by: String?
+
+    @State private var changing = false
+    @State private var note = ""
+
+    private var word: (String, Color) {
+        let name = by ?? ""
+        return switch state {
+        case .proposed: (tr("Waiting for your approval"), Theme.warn)
+        case .approved: (trf("Approved by {name}", ["name": name]), Theme.info)
+        case .revised: (trf("{name} asked for changes", ["name": name]), .secondary)
+        case .discarded: (trf("Discarded by {name}", ["name": name]), .secondary)
+        case .done: (tr("Carried out"), Theme.ok)
+        case .stopped: (tr("Stopped before it was done"), Theme.bad)
+        }
+    }
+
+    var body: some View {
+        Card(waiting: state == .proposed) {
+            HStack(spacing: 6) {
+                Image(systemName: "checklist").foregroundStyle(word.1)
+                Text(tr("Plan")).fontWeight(.semibold)
+                Text(word.0).foregroundStyle(word.1)
+                Spacer()
+                if !steps.isEmpty && state != .proposed {
+                    Text(trf("{done} of {total} done", ["done": String(steps.filter { $0.status == "done" }.count), "total": String(steps.count)]))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .font(.caption)
+            MarkdownView(text: text, streaming: false)
+            ForEach(Array(steps.enumerated()), id: \.offset) { i, step in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Group {
+                        switch step.status {
+                        case "done": Image(systemName: "checkmark").foregroundStyle(Theme.ok)
+                        case "running": Image(systemName: "circle.fill").foregroundStyle(Theme.info).font(.system(size: 7))
+                        default: Text(verbatim: "\(i + 1).").foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(width: 18)
+                    MarkdownView(text: step.text, streaming: false).foregroundStyle(step.status == "done" ? .secondary : .primary)
+                }
+                .font(.footnote)
+            }
+            if state == .proposed {
+                FlowButtons {
+                    Button(tr("Approve")) { send(.approve) }.buttonStyle(.borderedProminent)
+                    Button(tr("Change…")) { changing = true }.buttonStyle(.bordered)
+                    Button(tr("Discard"), role: .destructive) { send(.discard) }.buttonStyle(.borderless)
+                }
+                .controlSize(.small)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("plan-\(message.id)")
+        .alert(tr("Change the plan"), isPresented: $changing) {
+            TextField(tr("What to change"), text: $note)
+            Button(tr("Send changes")) {
+                let said = note.trimmingCharacters(in: .whitespacesAndNewlines)
+                note = ""
+                if !said.isEmpty { send(.edit(note: said)) }
+            }
+            Button(tr("Cancel"), role: .cancel) {}
+        } message: {
+            Text(text)
+        }
+    }
+
+    private func send(_ answer: PlanAnswer) {
+        Task { await store.run(.answerPlan(channel: message.channel, message: message.id, answer: answer)) }
     }
 }
 

@@ -113,6 +113,8 @@ pub enum WaitingKind {
     Workflow,
     /// Work that was interrupted and starts again.
     Resume,
+    /// A plan answered: to carry out, or to change.
+    Plan,
 }
 
 /// A turn waiting for its agent, as clients show it.
@@ -140,6 +142,7 @@ impl Waiting {
             Work::Handoff { from, .. } => (WaitingKind::Handoff, Some(from.clone())),
             Work::Workflow { workflow, .. } => (WaitingKind::Workflow, Some(workflow.clone())),
             Work::Resume { .. } => (WaitingKind::Resume, None),
+            Work::Plan { .. } => (WaitingKind::Plan, None),
         };
         let text = queued.work.request();
         let line = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();

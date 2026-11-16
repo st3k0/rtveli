@@ -360,6 +360,9 @@ pub struct AgentSpec {
     /// Its branch merges only once a review approved it as it is.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub needs_review: bool,
+    /// It proposes a plan and waits for approval before carrying out what people ask.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub plan_first: bool,
 }
 
 /// A verdict on an isolated agent's branch, as it was at one commit: someone (a person, or

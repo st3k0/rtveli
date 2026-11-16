@@ -12,6 +12,7 @@ pub const LIST_TASKS: &str = "list_tasks";
 pub const UPDATE_TASK: &str = "update_task";
 pub const GET_TASK: &str = "get_task";
 pub const ASK_PERSON: &str = "ask_person";
+pub const PROPOSE_PLAN: &str = "propose_plan";
 pub const SEARCH_MESSAGES: &str = "search_messages";
 pub const LIST_MEMORIES: &str = "list_memories";
 pub const FORGET: &str = "forget";
@@ -137,6 +138,21 @@ pub fn definitions() -> Value {
                         "description": "Answers to pick from, if there are a few likely ones. They can still write their own." }
                 },
                 "required": ["question"]
+            }
+        },
+        {
+            "name": PROPOSE_PLAN,
+            "description": "Propose how you will do what you were asked, when you're asked to plan first. It posts \
+                your plan for the people here to approve, change or discard; end your turn after it. You carry \
+                it out once it's approved, or hear what to change. Change nothing before then.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "summary": { "type": "string", "description": "What the plan does, in one line." },
+                    "steps": { "type": "array", "items": { "type": "string" },
+                        "description": "The steps, in order, each one short and concrete." }
+                },
+                "required": ["summary", "steps"]
             }
         },
         {

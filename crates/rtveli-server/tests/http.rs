@@ -782,3 +782,35 @@ fn owners_fork_a_chat_and_anyone_picks_a_model_for_a_message() {
     assert_eq!(status, 400);
     assert!(body.to_string().contains("mention just one"), "{body}");
 }
+
+#[test]
+fn members_answer_an_agents_plan() {
+    let server = server();
+    let (_, state) = server.get(&server.owner, "/api/state");
+    let cellar = ids(&state, "channels", "cellar");
+    let text = json!({ "command": "send", "channel": cellar, "text": "@Eka write the harvest notes", "plan": true });
+    assert_eq!(server.command(&server.lela, text).0, 200);
+    let view = server
+        .wait(cellar, |_, v| v["messages"].as_array().is_some_and(|m| m.iter().any(|m| m["body"]["type"] == "plan")));
+    let card = view["messages"].as_array().unwrap().iter().find(|m| m["body"]["type"] == "plan").unwrap();
+    assert_eq!(card["body"]["state"], "proposed");
+    let (_, state) = server.get(&server.lela, "/api/state");
+    assert!(state["needs"].as_array().unwrap().iter().any(|n| n["kind"] == "plan"), "{}", state["needs"]);
+
+    let approve =
+        json!({ "command": "answer_plan", "channel": cellar, "message": card["id"], "answer": { "kind": "approve" } });
+    assert_eq!(server.command(&server.lela, approve.clone()).0, 200);
+    let view = server.wait(cellar, |_, v| {
+        v["messages"]
+            .as_array()
+            .is_some_and(|m| m.iter().any(|m| m["body"]["type"] == "plan" && m["body"]["state"] == "done"))
+    });
+    assert!(
+        view["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["body"]["text"].as_str().is_some_and(|t| t.starts_with("Done: all")))
+    );
+    assert_eq!(server.command(&server.lela, approve).0, 400, "answered once");
+}
