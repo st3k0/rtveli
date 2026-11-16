@@ -2147,7 +2147,39 @@ function working(channel) {
       icon("chart-column", 14),
       `${agentOf(s.agent).held} ${trn(s.queued, "{n} thing waits.", "{n} things wait.")}`,
       isOwner() ? el("button", { type: "button", id: `continue-once-${s.agent}`, onclick: () => run({ command: "continue_once", agent: s.agent }) }, tr("Continue once")) : null)));
-  return [...busyRows, ...heldRows, ...stoppedRows];
+  // Agents paused with work waiting: it starts again when someone resumes them.
+  const pausedRows = channel.sessions.filter((s) => agentOf(s.agent)?.paused && !busyIn(channel).includes(s))
+    .map((s) => el("div", { class: "working", id: `paused-${s.agent}` }, agentFace(s.agent, 32), el("div", { class: "bubble held" },
+      s.queued ? trn(s.queued, "{name} is paused. {n} thing waits.", "{name} is paused. {n} things wait.", { name: agentName(s.agent) })
+        : trf("{name} is paused.", { name: agentName(s.agent) }),
+      isOwner() ? el("button", { type: "button", id: `resume-${s.agent}`, onclick: () => run({ command: "pause_agent", agent: s.agent, paused: false }) }, tr("Resume")) : null)));
+  return [...busyRows, ...heldRows, ...stoppedRows, ...pausedRows, ...channel.sessions.map((s) => queueList(channel, s)).filter(Boolean)];
+}
+
+// What waits for an agent here, first in line first: move it, run it now, or take it out.
+function queueList(channel, session) {
+  const items = session.waiting || [];
+  if (!items.length) return null;
+  const agent = agentOf(session.agent);
+  const steer = (command, item, extra = {}) => run({ command, channel: channel.id, item, ...extra });
+  const from = (w) => w.kind === "handoff" && w.from ? trf("From {name}", { name: w.from })
+    : w.kind === "resume" ? tr("Carrying on") : (w.from || tr("You"));
+  const busy = session.status === "Working" || session.status === "Starting";
+  const pause = isOwner() && busy
+    ? el("button", { type: "button", class: "ghost", id: `pause-${session.agent}`, title: agent?.paused ? null : tr("Let it finish this turn, then start nothing new until resumed"),
+      onclick: () => run({ command: "pause_agent", agent: session.agent, paused: !agent?.paused }) }, agent?.paused ? tr("Resume") : tr("Pause"))
+    : null;
+  return el("div", { class: "queue", id: `queue-${session.agent}` },
+    el("div", { class: "queue-head" }, agentFace(session.agent, 18),
+      el("span", {}, trn(items.length, "{n} waits for {name}", "{n} wait for {name}", { name: agentName(session.agent) })), pause),
+    items.map((w, i) => el("div", { class: "queue-item", id: `queued-${w.id}` },
+      el("span", { class: "place" }, `${i + 1}.`),
+      el("span", { class: "from" }, from(w)),
+      el("span", { class: "preview", id: `queued-${w.id}-preview` }, w.preview),
+      i > 0 ? el("button", { type: "button", class: "ghost icon", id: `queued-${w.id}-up`, title: tr("Sooner"), "aria-label": tr("Sooner"), onclick: () => steer("move_queued", w.id, { up: true }) }, icon("arrow-up", 14)) : null,
+      i + 1 < items.length ? el("button", { type: "button", class: "ghost icon", id: `queued-${w.id}-down`, title: tr("Later"), "aria-label": tr("Later"), onclick: () => steer("move_queued", w.id, { up: false }) }, icon("arrow-down", 14)) : null,
+      el("button", { type: "button", class: "ghost", id: `queued-${w.id}-now`, title: tr("Stop what it's doing here and start this next"), onclick: () => steer("run_queued_now", w.id) }, tr("Run now")),
+      el("button", { type: "button", class: "ghost icon", id: `queued-${w.id}-cancel`, title: tr("Take out of the queue"), "aria-label": tr("Take out of the queue"), onclick: () => steer("cancel_queued", w.id) }, icon("x", 14)))));
 }
 
 // A channel with nothing in it yet: who's here, and a card per agent that starts a message.

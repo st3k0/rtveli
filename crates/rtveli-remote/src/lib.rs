@@ -285,6 +285,14 @@ impl Workspace for Remote {
         self.session(agent, channel).map_or(0, |s| s.queued)
     }
 
+    fn waiting(&self, agent: AgentId, channel: ChannelId) -> Vec<rtveli_core::Waiting> {
+        self.session(agent, channel).map(|s| s.waiting.clone()).unwrap_or_default()
+    }
+
+    fn is_paused(&self, agent: AgentId) -> bool {
+        self.state.snapshot.agents.iter().any(|a| a.agent.id == agent && a.paused)
+    }
+
     fn permissions(&self, channel: ChannelId) -> Vec<(AgentId, &PermissionRequest)> {
         self.state
             .channel(channel)

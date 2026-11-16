@@ -59,6 +59,16 @@
     "channel": 1
   },
   {
+    "command": "cancel_queued",
+    "channel": 1,
+    "item": 7
+  },
+  {
+    "command": "pause_agent",
+    "agent": 3,
+    "paused": true
+  },
+  {
     "command": "restart_agent",
     "agent": 3,
     "channel": 4

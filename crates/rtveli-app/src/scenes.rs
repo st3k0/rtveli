@@ -13,6 +13,15 @@ use crate::app::App;
 /// A named scene: it puts a fresh app in some state.
 pub type Scene = (&'static str, fn(&mut App));
 
+/// Dato at work with two more turns waiting for him: the strip lists them, to move, run now or
+/// take out.
+pub fn queue(app: &mut App) {
+    at_work(app);
+    let Some(harvest) = app.selected else { return };
+    say(app, harvest, "@Dato then add a test for the last slot of the day.");
+    say(app, harvest, "@Dato and check the group bookings page on a phone.");
+}
+
 pub const SCENES: &[Scene] = &[
     ("welcome", welcome),
     ("chat", chat),
@@ -42,6 +51,7 @@ pub const SCENES: &[Scene] = &[
     ("mention", mention),
     ("board", board),
     ("needs", needs),
+    ("queue", queue),
 ];
 
 /// Everything that waits on the user at once, on its own page: Dato asks before running a

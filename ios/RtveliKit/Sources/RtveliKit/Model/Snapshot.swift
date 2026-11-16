@@ -16,6 +16,8 @@ public typealias PersonID = Int64
 public typealias RunID = Int64
 public typealias WorkflowID = Int64
 public typealias AttachmentID = Int64
+/// A waiting turn's number, for steering it.
+public typealias WorkID = Int64
 /// Milliseconds since 1970, UTC.
 public typealias Timestamp = Int64
 
@@ -141,9 +143,11 @@ public struct AgentState: Decodable, Hashable, Sendable, Identifiable {
     public var branch: BranchState?
     /// Why its work waits on a budget, while it does.
     public var held: String?
+    /// It finishes its turn and starts nothing new until resumed.
+    public var paused: Bool
 
     enum CodingKeys: String, CodingKey {
-        case id, name, role, status, face, branch, held, provider
+        case id, name, role, status, face, branch, held, provider, paused
         case runsOn = "runs_on"
         case directChannel = "direct_channel"
     }
@@ -164,11 +168,13 @@ public struct AgentState: Decodable, Hashable, Sendable, Identifiable {
         face = (try? c.decodeIfPresent(Look.self, forKey: .face)) ?? Avatar.look(forID: id)
         branch = try? c.decodeIfPresent(BranchState.self, forKey: .branch)
         held = try c.decodeIfPresent(String.self, forKey: .held)
+        paused = try c.decodeIfPresent(Bool.self, forKey: .paused) ?? false
     }
 
     init(
         id: AgentID, name: String, role: String = "", runsOn: String = "", providerKind: String? = nil,
-        status: Status = .idle, directChannel: ChannelID? = nil, face: Look? = nil, held: String? = nil
+        status: Status = .idle, directChannel: ChannelID? = nil, face: Look? = nil, held: String? = nil,
+        paused: Bool = false
     ) {
         self.id = id
         self.name = name
@@ -180,6 +186,7 @@ public struct AgentState: Decodable, Hashable, Sendable, Identifiable {
         self.face = face ?? Avatar.look(forID: id)
         self.branch = nil
         self.held = held
+        self.paused = paused
     }
 }
 
@@ -278,11 +285,13 @@ public struct SessionState: Decodable, Hashable, Sendable {
     public var status: Status
     /// Turns waiting behind the one running.
     public var queued: Int
+    /// What waits, first in line first.
+    public var waiting: [Waiting]
     /// Whether its streamed text is arriving now.
     public var streaming: Bool
 
     enum CodingKeys: String, CodingKey {
-        case agent, status, queued, streaming
+        case agent, status, queued, waiting, streaming
     }
 
     public init(from decoder: Decoder) throws {
@@ -290,14 +299,36 @@ public struct SessionState: Decodable, Hashable, Sendable {
         agent = try c.decode(AgentID.self, forKey: .agent)
         status = try c.decodeIfPresent(Status.self, forKey: .status) ?? .idle
         queued = try c.decodeIfPresent(Int.self, forKey: .queued) ?? 0
+        waiting = (try? c.decodeIfPresent([Waiting].self, forKey: .waiting)) ?? []
         streaming = try c.decodeIfPresent(Bool.self, forKey: .streaming) ?? false
     }
 
-    init(agent: AgentID, status: Status, queued: Int = 0, streaming: Bool = false) {
+    init(agent: AgentID, status: Status, queued: Int = 0, waiting: [Waiting] = [], streaming: Bool = false) {
         self.agent = agent
         self.status = status
         self.queued = queued
+        self.waiting = waiting
         self.streaming = streaming
+    }
+}
+
+/// A turn waiting for its agent.
+public struct Waiting: Decodable, Hashable, Sendable, Identifiable {
+    public var id: WorkID
+    /// `message`, `handoff`, `workflow` or `resume`.
+    public var kind: String
+    /// Who asked: a person's or an agent's name, or the workflow's.
+    public var from: String?
+    /// What it asks, cut short to one line.
+    public var preview: String
+    public var message: MessageID?
+
+    public init(id: WorkID, kind: String, from: String? = nil, preview: String, message: MessageID? = nil) {
+        self.id = id
+        self.kind = kind
+        self.from = from
+        self.preview = preview
+        self.message = message
     }
 }
 

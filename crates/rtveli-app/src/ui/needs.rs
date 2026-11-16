@@ -5,7 +5,7 @@
 
 use rtveli_core::Need;
 use rtveli_core::model::{AgentId, ChannelId, ChannelKind, MessageId, PermissionRequest, RunId, TaskId, TaskStatus};
-use rtveli_i18n::{tr, trf};
+use rtveli_i18n::{tr, trf, trn};
 use rune::{El, col, icon, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, Kit, Markdown, TextInput};
 
@@ -73,6 +73,7 @@ fn card(app: &App, need: &Need, k: &Kit) -> El {
         }
         Need::Approval { channel, run, name, text, .. } => approval(app, *channel, *run, name, text, k),
         Need::Held { agent, reason } => held(app, *agent, reason, k),
+        Need::Paused { agent, waiting } => paused(app, *agent, *waiting, k),
         Need::Checks { agent, number, failing, .. } => checks(app, *agent, *number, failing, k),
         Need::Review { task, title, agent } => review(app, *task, title, *agent, k),
     }
@@ -277,6 +278,25 @@ fn held(app: &App, agent: AgentId, reason: &str, k: &Kit) -> El {
                     .build(k)
                     .key(format!("{key}-budgets")),
             );
+    }
+    outer.child(body.child(buttons.child(open_chat(&key, None, Some(agent), k))))
+}
+
+fn paused(app: &App, agent: AgentId, waiting: usize, k: &Kit) -> El {
+    let key = format!("need-paused-{}", agent.0);
+    let name = name_of(app, Some(agent));
+    let (outer, mut body) = frame(app, &key, Some(agent), trf("{name} is paused", &[("name", &name)]), None, k);
+    let note = trn(waiting as u64, "{n} thing waits for it.", "{n} things wait for it.", &[]);
+    body = body.child(text(note).font(k.ty.ui).color(k.c.text_base).wrap().w_full());
+    let mut buttons = row().gap(8.0).flex_wrap();
+    if app.core.place().can_manage() {
+        buttons = buttons.child(
+            Button::new(tr("Resume"))
+                .variant(ButtonVariant::Submit)
+                .on_press(move |s: &mut App| s.pause_agent(agent, false))
+                .build(k)
+                .key(format!("{key}-resume")),
+        );
     }
     outer.child(body.child(buttons.child(open_chat(&key, None, Some(agent), k))))
 }

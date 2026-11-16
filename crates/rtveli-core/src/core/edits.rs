@@ -35,15 +35,21 @@ impl Core {
         // Work it asked for that hasn't started takes the new words.
         let waiting: Vec<super::turns::SessionKey> = self
             .queue
-            .iter()
-            .filter(|(k, q)| {
-                k.channel == channel && q.iter().any(|w| matches!(w, Work::Message { id, .. } if *id == message))
+            .keys()
+            .filter(|k| {
+                k.channel == channel
+                    && self
+                        .queue
+                        .get(k)
+                        .into_iter()
+                        .flatten()
+                        .any(|q| matches!(&q.work, Work::Message { id, .. } if *id == message))
             })
-            .map(|(k, _)| *k)
+            .copied()
             .collect();
         for key in &waiting {
             let fresh = self.work_text(key.agent, text, reply.as_ref(), &attachments);
-            for work in self.queue.get_mut(key).into_iter().flatten() {
+            for work in self.queue.works_mut(key) {
                 if let Work::Message { id, text, .. } = work
                     && *id == message
                 {

@@ -127,7 +127,7 @@ impl Core {
 
     /// The agent's channels with work waiting.
     fn waiting_keys(&self, agent: AgentId) -> Vec<SessionKey> {
-        self.queue.iter().filter(|(k, q)| k.agent == agent && !q.is_empty()).map(|(k, _)| *k).collect()
+        self.queue.keys().filter(|k| k.agent == agent).copied().collect()
     }
 
     /// Spent since the budget's period began: today for an agent's, this month for the

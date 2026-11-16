@@ -5,11 +5,11 @@
 //! agent that asks isn't listed: its card, just above, speaks for it. It folds to its header.
 //! Also what an agent is on, for the list and the details.
 
-use rtveli_core::Status;
 use rtveli_core::model::{AgentId, Channel, MessageBody, Task, TaskId, TaskStatus, ToolStatus};
+use rtveli_core::{Status, Waiting, WaitingKind};
 use rtveli_i18n::{tr, trf, trn};
 use rune::{Color, El, col, icon, row, spacer, text};
-use rune_kit::{Button, ButtonVariant, Kit, Spinner};
+use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit, Spinner};
 
 use super::{avatar, icons, message, tone};
 use crate::app::App;
@@ -63,6 +63,7 @@ enum State {
     Working,
     Stopped,
     Held,
+    Paused,
     Waiting(usize),
     Task(TaskStatus),
 }
@@ -78,6 +79,7 @@ impl State {
             State::Working => tr("Working"),
             State::Stopped => tr("Stopped"),
             State::Held => tr("Over budget"),
+            State::Paused => tr("Paused"),
             State::Waiting(n) => trn(n as u64, "{n} waiting", "{n} waiting", &[]),
             State::Task(status) => super::plan::status_word(status),
         }
@@ -85,7 +87,7 @@ impl State {
 
     fn color(self, k: &Kit) -> Color {
         match self {
-            State::Held | State::Task(TaskStatus::Review) => k.c.warning.fg,
+            State::Held | State::Paused | State::Task(TaskStatus::Review) => k.c.warning.fg,
             State::Starting | State::Working | State::Task(TaskStatus::Doing) => k.c.info.fg,
             State::Stopped => k.c.danger.fg,
             State::Task(TaskStatus::Done) => k.c.success.fg,
@@ -135,6 +137,8 @@ fn lines(app: &App, channel: &Channel, plan: &[&Task]) -> Vec<Line> {
             State::Stopped
         } else if waiting > 0 && core.budget_hold(agent).is_some() {
             State::Held
+        } else if core.is_paused(agent) {
+            State::Paused
         } else if waiting > 0 {
             State::Waiting(waiting)
         } else if let Some(task) = task {
@@ -148,6 +152,8 @@ fn lines(app: &App, channel: &Channel, plan: &[&Task]) -> Vec<Line> {
             State::Held => core.budget_hold(agent).map(|reason| format!("{reason} {}", waits())),
             State::Stopped if waiting == 1 => Some(tr("What it was doing waits.")),
             State::Stopped => Some(waits()),
+            State::Paused if waiting > 0 => Some(waits()),
+            State::Paused => Some(tr("Starts nothing new until resumed.")),
             _ => doing_now(app, agent, channel).or_else(|| task.map(|t| t.spec.title.clone())),
         };
         out.push(Line { agent, state, doing, task: task.map(|t| t.id), waiting });
@@ -230,10 +236,16 @@ pub fn strip(app: &App, channel: &Channel, k: &Kit) -> Option<El> {
         .child(top);
     if open {
         let mut list = col().w_full().px(4.0).pb(4.0).gap(1.0);
+        let mut rows = 0;
         for line in &lines {
             list = list.child(line_view(app, line, channel, k));
+            rows += 1;
+            for (place, item) in app.core.waiting(line.agent, channel.id).iter().enumerate() {
+                list = list.child(waiting_view(app, line, channel, item, place, k));
+                rows += 1;
+            }
         }
-        let list = if lines.len() > MOST_ROWS {
+        let list = if rows > MOST_ROWS {
             // About five rows' worth, then it scrolls.
             col().w_full().h(MOST_ROWS as f32 * 32.0 + 6.0).child(super::scrolling("team-scroll", list))
         } else {
@@ -261,6 +273,9 @@ fn line_view(app: &App, line: &Line, channel: &Channel, k: &Kit) -> El {
         let more = trn(line.waiting as u64, "{n} more waiting", "{n} more waiting", &[]);
         word = format!("{word} \u{b7} {more}");
     }
+    if matches!(state, State::Working | State::Starting) && app.core.is_paused(id) {
+        word = format!("{word} \u{b7} {}", tr("pauses after this turn"));
+    }
     // What gets it going again, where there is something: a restart, or one turn past its budget.
     let channel_id = channel.id;
     let action = match state {
@@ -276,6 +291,24 @@ fn line_view(app: &App, line: &Line, channel: &Channel, k: &Kit) -> El {
                 .on_press(move |s: &mut App| s.continue_once(id))
                 .build(k)
                 .key(format!("continue-once-{}", id.0)),
+        ),
+        State::Paused | State::Working | State::Starting | State::Waiting(_)
+            if app.core.place().can_manage() && app.core.is_paused(id) =>
+        {
+            Some(
+                Button::new(tr("Resume"))
+                    .on_press(move |s: &mut App| s.pause_agent(id, false))
+                    .build(k)
+                    .key(format!("resume-{}", id.0)),
+            )
+        }
+        State::Working | State::Starting | State::Waiting(_) if app.core.place().can_manage() => Some(
+            Button::new(tr("Pause"))
+                .variant(ButtonVariant::GhostMuted)
+                .help(tr("Let it finish this turn, then start nothing new until resumed"))
+                .on_press(move |s: &mut App| s.pause_agent(id, true))
+                .build(k)
+                .key(format!("pause-{}", id.0)),
         ),
         _ => None,
     };
@@ -309,4 +342,74 @@ fn line_view(app: &App, line: &Line, channel: &Channel, k: &Kit) -> El {
         None => row.on_press(move |s: &mut App| s.open_agent(id)),
     };
     k.interactive(row)
+}
+
+/// A turn waiting for the agent, under its row: what it asks, and buttons to move it, run it now
+/// or take it out.
+fn waiting_view(app: &App, line: &Line, channel: &Channel, item: &Waiting, place: usize, k: &Kit) -> El {
+    let channel_id = channel.id;
+    let id = item.id;
+    let key = format!("queued-{}", id.0);
+    let count = app.core.waiting(line.agent, channel_id).len();
+    let from = match (item.kind, item.from.as_deref()) {
+        (WaitingKind::Handoff, Some(who)) => trf("From {name}", &[("name", who)]),
+        (WaitingKind::Workflow, Some(flow)) => flow.to_string(),
+        (WaitingKind::Resume, _) => tr("Carrying on"),
+        (_, Some(who)) => who.to_string(),
+        (_, None) => tr("You"),
+    };
+    let mut row = row()
+        .key(key.clone())
+        .w_full()
+        .h(28.0)
+        .pl(34.0)
+        .pr(4.0)
+        .gap(6.0)
+        .center_y()
+        .child(text(format!("{}.", place + 1)).font(k.ty.small).color(k.c.text_faint))
+        .child(text(from).font(k.ty.small_medium).color(k.c.text_muted))
+        .child(
+            text(item.preview.clone())
+                .key(format!("{key}-preview"))
+                .font(k.ty.small)
+                .color(k.c.text_base)
+                .truncate()
+                .grow(1.0)
+                .shrink(),
+        );
+    let icon_button = |glyph: &'static rune::Icon, label: String| {
+        IconButton::new(glyph).variant(IconButtonVariant::GhostMuted).label(label.clone()).help(label)
+    };
+    if place > 0 {
+        row = row.child(
+            icon_button(&icons::ARROW_UP, tr("Sooner"))
+                .on_press(move |s: &mut App| s.move_queued(channel_id, id, true))
+                .build(k)
+                .key(format!("{key}-up")),
+        );
+    }
+    if place + 1 < count {
+        row = row.child(
+            icon_button(&icons::ARROW_DOWN, tr("Later"))
+                .on_press(move |s: &mut App| s.move_queued(channel_id, id, false))
+                .build(k)
+                .key(format!("{key}-down")),
+        );
+    }
+    row = row
+        .child(
+            Button::new(tr("Run now"))
+                .variant(ButtonVariant::GhostMuted)
+                .help(tr("Stop what it's doing here and start this next"))
+                .on_press(move |s: &mut App| s.run_queued_now(channel_id, id))
+                .build(k)
+                .key(format!("{key}-now")),
+        )
+        .child(
+            icon_button(&icons::X, tr("Take out of the queue"))
+                .on_press(move |s: &mut App| s.cancel_queued(channel_id, id))
+                .build(k)
+                .key(format!("{key}-cancel")),
+        );
+    row
 }

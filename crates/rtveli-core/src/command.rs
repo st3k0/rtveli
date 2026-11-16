@@ -5,6 +5,8 @@ use rtveli_model::{
     TaskSpec, TaskStatus, WorkflowError, WorkflowId, WorkflowSpec,
 };
 use rtveli_store::StoreError;
+
+use crate::WorkId;
 use serde::{Deserialize, Serialize};
 
 /// Everything a client can ask the core to do. Typed and serializable, so a remote client (web,
@@ -199,6 +201,28 @@ pub enum Command {
     Cancel {
         channel: ChannelId,
     },
+    /// Take one waiting turn out of an agent's queue in the channel.
+    CancelQueued {
+        channel: ChannelId,
+        item: WorkId,
+    },
+    /// Move a waiting turn one place up (sooner) or down (later) in its agent's queue.
+    MoveQueued {
+        channel: ChannelId,
+        item: WorkId,
+        up: bool,
+    },
+    /// Run a waiting turn next, stopping the agent's running turn for it. Not while a workflow's
+    /// step runs.
+    RunQueuedNow {
+        channel: ChannelId,
+        item: WorkId,
+    },
+    /// Pause an agent (it finishes its turn and starts nothing new), or let it carry on.
+    PauseAgent {
+        agent: AgentId,
+        paused: bool,
+    },
     /// Cap spending: an agent's in a day, or the workspace's in a month (owners).
     SetBudget {
         budget: rtveli_model::Budget,
@@ -324,6 +348,10 @@ pub enum CoreError {
     NeedsReview { name: String },
     #[error("Say what to change.")]
     ChangesWithoutNote,
+    #[error("That's no longer waiting.")]
+    NotWaiting,
+    #[error("A workflow's step is running. Wait for it to finish, or stop the run.")]
+    WorkflowStepRunning,
     /// A remote workspace's server refused the command, or couldn't be reached; the message is
     /// its own.
     #[error("{0}")]

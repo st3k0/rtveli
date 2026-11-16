@@ -96,7 +96,7 @@ impl Core {
         for &(key, depth, run, origin) in &again {
             self.note(key.channel, note.to_string());
             let work = Work::Resume { reason: reason.to_string(), depth, run, origin };
-            self.queue.entry(key).or_default().push_front(work);
+            self.queue.push_front(key, work);
         }
         for (key, ..) in again {
             self.start_next(key);

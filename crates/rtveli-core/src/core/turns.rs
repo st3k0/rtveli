@@ -1,8 +1,6 @@
 //! Agent turns: routing the user's messages, each agent's queue of work per channel, starting and
 //! ending sessions, and applying what agents report.
 
-use std::collections::VecDeque;
-
 use rtveli_agents::{Launch, Session, SessionCommand, SessionEvent};
 use rtveli_hub::SERVER_NAME;
 use rtveli_model::{
@@ -68,13 +66,18 @@ pub(crate) enum Work {
 }
 
 impl Work {
-    /// What the work asks, in one line: a checkpoint commit's message.
-    pub(super) fn summary(&self) -> String {
-        let text = match self {
+    /// What the work asks, in full.
+    pub(super) fn request(&self) -> &str {
+        match self {
             Work::Message { text, .. } | Work::Workflow { text, .. } => text.as_str(),
             Work::Handoff { task, .. } => task.as_str(),
             Work::Resume { reason, .. } => reason.as_str(),
-        };
+        }
+    }
+
+    /// What the work asks, in one line: a checkpoint commit's message.
+    pub(super) fn summary(&self) -> String {
+        let text = self.request();
         let line = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("a turn");
         let mut short: String = line.chars().take(72).collect();
         if line.chars().count() > 72 {
@@ -280,7 +283,7 @@ impl Core {
         }
         for (agent, text) in texts {
             let key = SessionKey { agent, channel: channel_id };
-            self.queue.entry(key).or_default().push_back(Work::Message { id, text, from: from.clone() });
+            self.queue.push_back(key, Work::Message { id, text, from: from.clone() });
             self.start_next(key);
         }
         Ok((id, targets))
@@ -360,18 +363,19 @@ impl Core {
         if self.live.get(&key).is_some_and(|l| l.working) {
             return Ok(());
         }
-        if self.queue.get(&key).is_none_or(VecDeque::is_empty) || !self.budget_allows(key) {
+        if !self.queue.has_waiting(&key) || self.paused.contains(&key.agent) || !self.budget_allows(key) {
             return Ok(());
         }
-        let Some(work) = self.queue.get_mut(&key).and_then(VecDeque::pop_front) else { return Ok(()) };
+        let Some(queued) = self.queue.pop_front(key) else { return Ok(()) };
         if matches!(self.status(key.agent, key.channel), Status::Idle | Status::Stopped) {
             self.start_session(key)?;
         }
         // A session being picked up again gets its prompt once the agent says whether it could.
         if self.live.get(&key).is_some_and(|l| l.resuming) {
-            self.queue.entry(key).or_default().push_front(work);
+            self.queue.put_back(key, queued);
             return Ok(());
         }
+        let work = queued.work;
         let prompt = self.prompt_for(key, &work)?;
         let seen = self.conversations.get(&key.channel).and_then(Conversation::last_id);
         let name = self.agent_ref(key.agent).name;
@@ -502,7 +506,12 @@ impl Core {
 
     /// Stop the running turns matching `which` and drop the work waiting for them.
     pub(super) fn cancel_where(&mut self, which: impl Fn(&SessionKey) -> bool) {
-        self.queue.retain(|k, _| !which(k));
+        self.queue.retain(|k| !which(k));
+        self.stop_turns_where(which);
+    }
+
+    /// Stop the running turns matching `which`, leaving the work waiting for them.
+    pub(super) fn stop_turns_where(&mut self, which: impl Fn(&SessionKey) -> bool) {
         for (key, live) in self.live.iter_mut().filter(|(k, _)| which(k)) {
             if !live.working {
                 continue;
@@ -607,7 +616,7 @@ impl Core {
         let Some((interrupted, code)) = self.live.get_mut(&key).and_then(|l| l.crashed.take()) else { return };
         let name = self.agent_ref(key.agent).name;
         if let Some(work) = interrupted {
-            self.queue.entry(key).or_default().push_front(work);
+            self.queue.push_front(key, work);
         }
         let crashes = self.crashes.entry(key).or_insert(0);
         *crashes += 1;
@@ -788,7 +797,7 @@ impl Core {
                 live.phase = Phase::Exited;
                 let working = std::mem::replace(&mut live.working, false);
                 live.permission = None;
-                let waiting = self.queue.get(&key).is_some_and(|q| !q.is_empty());
+                let waiting = self.queue.has_waiting(&key);
                 if working || waiting {
                     // Mid-work: what it was doing carries on once it's started again.
                     let interrupted = working.then(|| Work::Resume {

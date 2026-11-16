@@ -98,6 +98,7 @@
   "Can't reach Rtveli. Trying again…": "",
   "Can't reach {host}. Check the address, and that this phone is on the same network.": "",
   "Cancel": "",
+  "Carrying on": "",
   "Change": "",
   "Change the budget": "",
   "Changed {time}": "",
@@ -234,6 +235,7 @@
   "Forget": "",
   "Fri": "",
   "From the repository of": "",
+  "From {name}": "",
   "Gem": "",
   "General": "",
   "Get set up": "",
@@ -302,10 +304,12 @@
   "Large makes every word a little bigger.": "",
   "Large makes every word in the window a little bigger.": "",
   "Last 30 days": "",
+  "Later": "",
   "Later changes on this branch go.": "",
   "Latest": "",
   "Lead": "",
   "Left empty, cached input costs what other input does.": "",
+  "Let it finish this turn, then start nothing new until resumed": "",
   "Let phones connect": "",
   "Letters, digits, - or _, like launch-week.": "",
   "Light": "",
@@ -440,6 +444,11 @@
   "Path copied": "",
   "Pause": "",
   "Paused": "",
+  "Paused. It starts nothing new until resumed.": "",
+  "Paused. {n} things wait for it.": {
+    "one": "",
+    "other": ""
+  },
   "Pebble": "",
   "People": "",
   "Permission": "",
@@ -590,13 +599,16 @@
   "Sky": "",
   "Someone": "",
   "Someone at the server": "",
+  "Sooner": "",
   "Square": "",
   "Start": "",
   "Start a message with /name and the agents it goes to follow the skill's instructions, with the rest of the message as what it's for.": "",
   "Start from {name}": "",
   "Start them at once": "",
+  "Start what waits for it again": "",
   "Starting": "",
   "Starting {name}…": "",
+  "Starts nothing new until resumed.": "",
   "Step kind": "",
   "Step {number}": "",
   "Step {number} text": "",
@@ -606,6 +618,7 @@
   "Stop all": "",
   "Stop every agent and workflow, everywhere": "",
   "Stop the agents here (Esc)": "",
+  "Stop what it's doing here and start this next": "",
   "Stopped": "",
   "Stopped at step {step}": "",
   "Suggestions": "",
@@ -613,6 +626,7 @@
   "Sure? Press again": "",
   "System": "",
   "System follows your computer's light or dark setting.": "",
+  "Take out of the queue": "",
   "Tasks": "",
   "Teal": "",
   "Team": "",
@@ -800,6 +814,7 @@
   "open, no checks yet": "",
   "orange": "",
   "owner": "",
+  "pauses after this turn": "",
   "pebble": "",
   "pending": "",
   "pill": "",
@@ -853,6 +868,12 @@
   "{name} in #{channel}": "",
   "{name} in #{channel} · {time}": "",
   "{name} is a folder; attach the files in it.": "",
+  "{name} is paused": "",
+  "{name} is paused.": "",
+  "{name} is paused. {n} things wait.": {
+    "one": "",
+    "other": ""
+  },
   "{name} is too big to attach: files can be up to {max} MB.": "",
   "{name} is working…": "",
   "{name} needs your approval": "",
@@ -927,11 +948,19 @@
     "one": "",
     "other": ""
   },
+  "{n} things wait for it.": {
+    "one": "",
+    "other": ""
+  },
   "{n} things wait.": {
     "one": "",
     "other": ""
   },
   "{n} tokens": {
+    "one": "",
+    "other": ""
+  },
+  "{n} wait for {name}": {
     "one": "",
     "other": ""
   },

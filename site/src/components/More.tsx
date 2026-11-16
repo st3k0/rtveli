@@ -13,6 +13,7 @@ const CROPS: Record<ShotName, { zoom: number; x: number; y: number }> = {
   steps: { zoom: 1.75, x: 0.265, y: 0.08 },
   usage: { zoom: 2.1, x: 0.265, y: 0.085 },
   phones: { zoom: 1.9, x: 0.27, y: 0.34 },
+  queue: { zoom: 1.75, x: 0.265, y: 0.43 },
   team: { zoom: 1, x: 0, y: 0 },
 };
 

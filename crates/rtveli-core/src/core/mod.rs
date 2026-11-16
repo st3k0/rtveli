@@ -15,6 +15,7 @@ mod models;
 mod people;
 mod providers;
 mod pulls;
+mod queue;
 mod reads;
 mod rules;
 mod skills;
@@ -24,7 +25,7 @@ mod team;
 mod turns;
 mod workflows;
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -38,9 +39,10 @@ use rtveli_model::{
 };
 use rtveli_store::{Store, StoreError};
 
+pub use self::queue::{Waiting, WaitingKind, WorkId};
 use self::team::Team;
 pub use self::team::{MAX_HANDOFF_DEPTH, MAX_HANDOFFS_PER_HOUR};
-use self::turns::{Live, SessionKey, Work};
+use self::turns::{Live, SessionKey};
 pub use self::turns::{Status, Usage};
 use crate::command::{Command, CoreError, Outcome};
 use crate::conversation::Conversation;
@@ -56,7 +58,9 @@ pub struct Core {
     channels: Vec<Channel>,
     conversations: HashMap<ChannelId, Conversation>,
     live: HashMap<SessionKey, Live>,
-    queue: HashMap<SessionKey, VecDeque<Work>>,
+    queue: self::queue::Queues,
+    /// Agents that finish their turn and start nothing new until resumed.
+    paused: HashSet<AgentId>,
     team: Option<Team>,
     /// Agents running on their fallback provider, after their plan hit a limit.
     on_fallback: HashSet<AgentId>,
@@ -170,7 +174,8 @@ impl Core {
             channels: Vec::new(),
             conversations: HashMap::new(),
             live: HashMap::new(),
-            queue: HashMap::new(),
+            queue: self::queue::Queues::default(),
+            paused: HashSet::new(),
             team: None,
             on_fallback: HashSet::new(),
             models: HashMap::new(),
@@ -352,7 +357,7 @@ impl Core {
 
     /// Tasks and messages waiting for the agent in the channel.
     pub fn queued(&self, agent: AgentId, channel: ChannelId) -> usize {
-        self.queue.get(&SessionKey { agent, channel }).map_or(0, VecDeque::len)
+        self.queue.len(&SessionKey { agent, channel })
     }
 
     /// The channel's pending permission questions, in member order.
@@ -376,10 +381,11 @@ impl Core {
         // Waiting work counts when it's about to run: not held by a budget, nor kept for an
         // agent that stopped and waits to be restarted.
         let about_to_run = |key: &SessionKey| {
-            !self.held.contains_key(&key.agent) && self.live.get(key).is_none_or(|l| l.status() != Status::Stopped)
+            !self.held.contains_key(&key.agent)
+                && !self.paused.contains(&key.agent)
+                && self.live.get(key).is_none_or(|l| l.status() != Status::Stopped)
         };
-        self.live.values().any(|l| l.status().is_busy())
-            || self.queue.iter().any(|(k, q)| !q.is_empty() && about_to_run(k))
+        self.live.values().any(|l| l.status().is_busy()) || self.queue.keys().any(about_to_run)
     }
 
     // Changing
@@ -425,6 +431,14 @@ impl Core {
                 self.flush();
                 Ok(Outcome::Done)
             }
+            Command::CancelQueued { channel, item } => self.cancel_queued(channel, item),
+            Command::MoveQueued { channel, item, up } => self.move_queued(channel, item, up),
+            Command::RunQueuedNow { channel, item } => {
+                let outcome = self.run_queued_now(channel, item)?;
+                self.flush();
+                Ok(outcome)
+            }
+            Command::PauseAgent { agent, paused } => self.pause_agent(agent, paused),
             Command::SetBudget { budget } => {
                 self.set_budget(budget)?;
                 self.flush();
@@ -565,7 +579,8 @@ impl Core {
 
     fn delete_agent(&mut self, id: AgentId) -> Result<(), CoreError> {
         self.end_sessions_where(|k| k.agent == id);
-        self.queue.retain(|k, _| k.agent != id);
+        self.queue.retain(|k| k.agent != id);
+        self.paused.remove(&id);
         self.drop_worktree(id);
         self.store.delete_agent(id)?;
         self.agents.retain(|a| a.id != id);
@@ -587,7 +602,7 @@ impl Core {
         self.store.update_channel(id, &spec)?;
         // Agents who left stop working here; those who stay keep their sessions.
         self.end_sessions_where(|k| k.channel == id && !spec.members.contains(&k.agent));
-        self.queue.retain(|k, _| k.channel != id || spec.members.contains(&k.agent));
+        self.queue.retain(|k| k.channel != id || spec.members.contains(&k.agent));
         self.reload_channels()?;
         Ok(())
     }
@@ -598,7 +613,7 @@ impl Core {
         // Its workflows went with it.
         self.workflows.retain(|w| w.spec.channel != id);
         self.end_sessions_where(|k| k.channel == id);
-        self.queue.retain(|k, _| k.channel != id);
+        self.queue.retain(|k| k.channel != id);
         self.reload_channels()?;
         Ok(())
     }

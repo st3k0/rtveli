@@ -195,12 +195,7 @@ impl Core {
         let id = conversation.push(&self.store, Author::Agent(from.clone()), body).map_err(|e| e.to_string())?.id;
         let target_key = SessionKey { agent: target.id, channel: key.channel };
         let busy = self.status(target.id, key.channel).is_busy();
-        self.queue.entry(target_key).or_default().push_back(Work::Handoff {
-            id,
-            from: from.name,
-            task: task.to_string(),
-            depth,
-        });
+        self.queue.push_back(target_key, Work::Handoff { id, from: from.name, task: task.to_string(), depth });
         self.start_next(target_key);
         let when = if busy { "They are busy, so it waits until they finish." } else { "They are starting on it." };
         Ok(format!("Handed to {}. {when} They will reply in {here}; you don't need to wait for them.", target.name))
@@ -260,7 +255,7 @@ impl Core {
             .ok_or(crate::CoreError::NoSuchQuestion)?;
         let text = format!("{by} answered your question (\"{question}\"): {answer}");
         let key = SessionKey { agent: asker, channel };
-        self.queue.entry(key).or_default().push_back(Work::Message { id: message, text, from });
+        self.queue.push_back(key, Work::Message { id: message, text, from });
         self.start_next(key);
         Ok(())
     }

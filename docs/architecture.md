@@ -73,6 +73,14 @@ board's data, so the plan moves as the tasks do. A lead who leaves the channel s
 
 Each (agent, channel) has a **queue**. A message or handoff for a busy agent waits, and the next one
 starts when the turn ends. Stop clears the channel's turns and queues. Stop all does that everywhere.
+Each waiting turn has a number (`WorkId`, counted while the core runs), and clients get the list as
+`SessionState.waiting`, so people steer it by number: `CancelQueued` takes one out (a workflow's
+step taken out fails its run), `MoveQueued` swaps it with its neighbour, and `RunQueuedNow` moves it
+to the front and stops the running turn without clearing the queue (refused while that turn is a
+workflow's step, which stopping would fail). A number that no longer waits gets "That's no longer
+waiting." `PauseAgent` keeps an agent in `Core::paused`: `try_start_next` starts nothing for it,
+`any_busy` doesn't count its waiting work, and a paused agent with work waiting is a `Need::Paused`.
+Like the queue, pausing isn't stored.
 
 ## A turn's prompt
 

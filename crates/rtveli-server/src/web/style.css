@@ -489,6 +489,15 @@ button.mention { background: none; border: none; padding: 0; color: var(--accent
 .bubble.held { display: inline-flex; gap: 8px; align-items: center; background: rgb(217 119 6 / 0.14); color: var(--text); padding-right: 6px; }
 .bubble.held svg { color: var(--warn); flex: none; }
 .bubble.held button { padding: 4px 10px; flex: none; }
+/* What waits for an agent, under the working bubbles. */
+.queue { border: 1px solid var(--border); border-radius: var(--radius); background: var(--weak); padding: 6px 8px; display: flex; flex-direction: column; gap: 2px; }
+.queue-head { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; padding: 2px 2px 4px; }
+.queue-head span { flex: 1; }
+.queue-item { display: flex; align-items: center; gap: 6px; font-size: 13px; min-height: 28px; padding-left: 26px; }
+.queue-item .place { color: var(--faint); }
+.queue-item .from { color: var(--muted); font-weight: 600; flex: none; }
+.queue-item .preview { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.queue-item button { flex: none; }
 .budget-meter { height: 6px; border-radius: 3px; background: var(--border); margin-top: 6px; overflow: hidden; }
 .budget-meter > div { height: 100%; border-radius: 3px; background: var(--accent, #4f6ef7); }
 .budget-meter > div.reached { background: var(--bad); }

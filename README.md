@@ -62,6 +62,14 @@ cargo run -p rtveli-app
   there, or holding a task of the latest plan, with the step it's running (or its task) and where it
   stands: working, waiting, in review, done. It counts the plan's tasks done, folds to one line, and
   has Stop.
+- **A queue you can steer.** What you ask a busy agent waits its turn, and the strip lists it under
+  the agent: who asked and what. Move a waiting turn sooner or later, **Run now** (the agent's turn
+  here stops and this one starts; not while a workflow's step runs), or take it out. **Pause** an
+  agent (on its row, or its details) and it finishes the turn it's on, then starts nothing new
+  until you resume it; Waiting on you lists a paused agent with work waiting. In both clients and on
+  the phone, which shows what waits and takes it out. Anyone signed in to a server steers the queue;
+  pausing is the owners'. The queue lives in memory: after a restart, only work that was interrupted
+  carries on.
 - **Two side panes fold away.** The list beside the rail (⇧⌘B) and the **details** beside a chat
   (⌥⌘I), which share the chat's card: for an agent, how it is and what it's on now, an About card
   (what it runs on, its folder, its context and each plan window as a bar), its branch, tasks,
