@@ -10,7 +10,7 @@
       "author": {
         "kind": "agent",
         "id": 2,
-        "name": "Linus"
+        "name": "Dato"
       },
       "at": 1762856220000,
       "body": {
@@ -27,7 +27,7 @@
       "at": 1762856280000,
       "body": {
         "type": "notice",
-        "text": "Linus finished the review."
+        "text": "Dato finished the review."
       }
     }
   ],

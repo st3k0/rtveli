@@ -1,5 +1,5 @@
 //! An in-process server for tests: the demo team, an owner called Mirian and a member called
-//! Nino, on a free local port.
+//! Lela, on a free local port.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -42,7 +42,7 @@ pub fn demo_server_with(rates: crate::limits::Rates) -> TestServer {
         core.enable_team_tools(rtveli_mcp(), vec![]).map_err(|e| e.to_string())?;
         demo::seed(&mut core, &demo_agent(), &folder).map_err(|e| e.to_string())?;
         let (_, owner) = core.invite("Mirian", Role::Owner).map_err(|e| e.to_string())?;
-        let (_, member) = core.invite("Nino", Role::Member).map_err(|e| e.to_string())?;
+        let (_, member) = core.invite("Lela", Role::Member).map_err(|e| e.to_string())?;
         let _ = tokens_tx.send((owner, member));
         Ok(core)
     })

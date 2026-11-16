@@ -853,16 +853,16 @@ mod tests {
         let wire: Snapshot = serde_json::from_str(&serde_json::to_string(&snapshot).unwrap()).unwrap();
         assert_eq!(wire, snapshot);
 
-        let ada = &wire.agents[0];
+        let rusa = &wire.agents[0];
         assert_eq!(
-            (ada.agent.name(), ada.status, ada.direct_channel),
-            ("Ada", Status::Idle, core.direct_channel(ada.agent.id))
+            (rusa.agent.name(), rusa.status, rusa.direct_channel),
+            ("Rusa", Status::Idle, core.direct_channel(rusa.agent.id))
         );
         let names: Vec<&str> = wire.channels.iter().map(|c| c.channel.name()).collect();
         assert_eq!(names, core.channels().iter().map(Channel::name).collect::<Vec<_>>());
         let release = wire.workflows.iter().find(|w| w.workflow.name() == "Release").unwrap();
         assert_eq!((release.run.as_ref(), release.schedule_text.as_deref()), (None, None));
-        let report = wire.workflows.iter().find(|w| w.workflow.name() == "Weekly report").unwrap();
+        let report = wire.workflows.iter().find(|w| w.workflow.name() == "Harvest notes").unwrap();
         assert!(report.schedule_text.is_some() && report.next_run_text.is_some());
     }
 

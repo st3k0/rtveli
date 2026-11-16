@@ -56,7 +56,7 @@ pub fn people(app: &App, k: &Kit) -> El {
     let mut part = col().w_full().gap(10.0).child(list);
     if manage {
         let field = TextInput::new(&form_state.name)
-            .placeholder(tr("Their name, like Tamar"))
+            .placeholder(tr("Their name, like Gio"))
             .width(None)
             .on_edit(|s: &mut App| &mut s.people.name)
             .on_submit(|s: &mut App, _| s.invite())

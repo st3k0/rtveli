@@ -7,7 +7,7 @@ import os
 // Holding a chat
 
 private func said(_ id: MessageID, _ text: String) -> Message {
-    Message(id: id, author: .agent(id: 1, name: "Ada"), at: Timestamp(id) * 1000, body: .agent(text: text))
+    Message(id: id, author: .agent(id: 1, name: "Rusa"), at: Timestamp(id) * 1000, body: .agent(text: text))
 }
 
 private func whole(_ ids: ClosedRange<MessageID>, epoch: UInt64 = 7, rev: UInt64 = 10, earlier: Bool = false) -> ChannelMessages {
@@ -111,31 +111,31 @@ private func changed(_ messages: [Message], epoch: UInt64 = 7, rev: UInt64) -> C
     #expect(watch.alerts(for: base).isEmpty, "the first state only notes what's there")
     #expect(watch.alerts(for: base).isEmpty, "nothing new")
 
-    // Linus asks, and another run waits for approval.
+    // Dato asks, and another run waits for approval.
     var next = base
     next.channels[2].permissions = [Asking(agent: 2, request: PermissionRequest(title: "Run `git push`", options: []))]
     next.workflows[1].run = Run(id: 9, status: "awaiting_approval")
     #expect(watch.alerts(for: next) == [
-        Alert(channel: 3, title: "Linus asks to", body: "Run `git push`"),
-        Alert(channel: 1, title: "Weekly report needs your approval", body: "Approve or reject it in #launch."),
+        Alert(channel: 3, title: "Dato asks to", body: "Run `git push`"),
+        Alert(channel: 1, title: "Harvest notes needs your approval", body: "Approve or reject it in #harvest."),
     ])
     #expect(watch.alerts(for: next).isEmpty, "told once")
 
-    // News in #launch while Ada still works: told once her turn is over, not before.
+    // News in #harvest while Rusa still works: told once her turn is over, not before.
     var busy = next
     busy.channels[0].unread = 4
-    busy.channels[0].preview = Preview(author: .agent(id: 1, name: "Ada"), text: "Fixed.", at: 5)
+    busy.channels[0].preview = Preview(author: .agent(id: 1, name: "Rusa"), text: "Fixed.", at: 5)
     #expect(watch.alerts(for: busy).isEmpty)
     var rested = busy
     rested.channels[0].sessions = [SessionState(agent: 1, status: .ready), SessionState(agent: 2, status: .ready)]
-    #expect(watch.alerts(for: rested) == [Alert(channel: 1, title: "Ada in #launch · 4 new", body: "Fixed.")])
+    #expect(watch.alerts(for: rested) == [Alert(channel: 1, title: "Rusa in #harvest · 4 new", body: "Fixed.")])
     #expect(watch.alerts(for: rested).isEmpty)
 
     // In an agent's own chat, one new message is just from them.
     var direct = rested
     direct.channels[1].unread = 1
-    direct.channels[1].preview = Preview(author: .agent(id: 1, name: "Ada"), text: "Done.", at: 6)
-    #expect(watch.alerts(for: direct) == [Alert(channel: 2, title: "Ada", body: "Done.")])
+    direct.channels[1].preview = Preview(author: .agent(id: 1, name: "Rusa"), text: "Done.", at: 6)
+    #expect(watch.alerts(for: direct) == [Alert(channel: 2, title: "Rusa", body: "Done.")])
 }
 
 // The store, against a server that answers from memory
@@ -246,8 +246,8 @@ private func signedIn() async throws -> (WorkspaceStore, FakeServer, MemoryCrede
     // Revision 117: the fake tells "since" by message id.
     var whole = try decode(ChannelMessages.self, "channel_complete")
     whole.rev = 117
-    let launch = whole
-    server.change { $0.messages[1] = launch }
+    let harvest = whole
+    server.change { $0.messages[1] = harvest }
     let credentials = MemoryCredentialStore()
     let store = WorkspaceStore(credentials: credentials, wordsCache: nil) { _ in
         WorkspaceStore.Connection(api: server, events: server)
@@ -270,7 +270,7 @@ private func until(_ done: @MainActor () -> Bool) async {
     #expect(store.phase == .ready && store.signInError == nil)
     #expect(store.link?.host == "127.0.0.1:7420")
     #expect(credentials.load()?.token == "abc123")
-    #expect(store.snapshot?.agents.map(\.name) == ["Ada", "Linus", "Grace"])
+    #expect(store.snapshot?.agents.map(\.name) == ["Rusa", "Dato", "Eka"])
     #expect(store.selected == nil && store.views.isEmpty, "no chat is fetched until one is opened")
 
     // The next start carries on with the kept link.
@@ -307,7 +307,7 @@ private func until(_ done: @MainActor () -> Bool) async {
     store.open(1)
     await until { store.views[1] != nil }
     #expect(store.views[1]?.messages.count == 18)
-    #expect(store.channel?.name == "launch")
+    #expect(store.channel?.name == "harvest")
 
     // The streamed reply grows and another entry arrives: only what changed is asked for.
     let changes = try decode(ChannelMessages.self, "channel_changes")
@@ -350,15 +350,15 @@ private func until(_ done: @MainActor () -> Bool) async {
 @Test func aRefusedMessageComesBackToTheBox() async throws {
     let (store, server, _) = try await signedIn()
     store.open(1)
-    store.drafts[1, default: .init()].text = "  @Ada deploy  "
+    store.drafts[1, default: .init()].text = "  @Rusa deploy  "
     store.reply(to: said(107, "Fixed.   The expiry check\nwas off by one."))
-    #expect(store.drafts[1]?.replyingTo == .init(message: 107, author: "Ada", text: "Fixed. The expiry check was off by one.", agent: 1))
+    #expect(store.drafts[1]?.replyingTo == .init(message: 107, author: "Rusa", text: "Fixed. The expiry check was off by one.", agent: 1))
 
-    server.change { $0.refusal = .refused("Ada is busy. Wait for the reply, or press Stop.") }
+    server.change { $0.refusal = .refused("Rusa is busy. Wait for the reply, or press Stop.") }
     await store.send(in: 1)
-    #expect(server.commands.last == .send(channel: 1, text: "@Ada deploy", attachments: [], replyTo: 107))
-    #expect(store.banner == "Ada is busy. Wait for the reply, or press Stop.")
-    #expect(store.drafts[1]?.text == "@Ada deploy" && store.drafts[1]?.replyingTo?.message == 107)
+    #expect(server.commands.last == .send(channel: 1, text: "@Rusa deploy", attachments: [], replyTo: 107))
+    #expect(store.banner == "Rusa is busy. Wait for the reply, or press Stop.")
+    #expect(store.drafts[1]?.text == "@Rusa deploy" && store.drafts[1]?.replyingTo?.message == 107)
 
     // Sent this time: the box clears, and so does the banner.
     server.change { $0.outcome = .sent(to: [1]) }
@@ -470,7 +470,7 @@ private func until(_ done: @MainActor () -> Bool) async {
 @Test func aChatThatIsGoneClosesAndTakesItsDraftAlong() async throws {
     let (store, server, _) = try await signedIn()
     store.open(4)
-    store.drafts[4, default: .init()].text = "for Grace"
+    store.drafts[4, default: .init()].text = "for Eka"
     await until { server.asked.contains("languages") }
     server.change { state in
         state.snapshot.channels.removeAll { $0.id == 4 }

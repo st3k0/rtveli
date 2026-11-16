@@ -7,7 +7,7 @@
 //!   ("permission", "edit", `write <file> <text>` and `mcp <tool> <json>` lines, `[slow]`, and
 //!   `[crash]` or `[crash:N]` to fall over mid-turn).
 //! - [`Persona::Demo`] for trying Rtveli without spending a plan: it answers like a teammate
-//!   (fixes a bug, reviews, writes a report, asks before deploying, hands work on).
+//!   (fixes a bug, reviews, writes the weekly notes, asks before deploying, hands work on).
 
 use std::io::{self, BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
@@ -312,40 +312,40 @@ fn demo_turn<W: Write>(
     // The opening verb decides between reviewing and fixing ("Review the expiry fix" is a review).
     let verb = ask.split_whitespace().find(|w| !w.starts_with('@') && *w != "please").unwrap_or_default();
     if matches!(verb.trim_matches(|c: char| !c.is_alphanumeric()), "review" | "check" | "look") {
-        agent.tool(&id("v1"), "Read src/session.rs", "read", "completed", json!([]))?;
+        agent.tool(&id("v1"), "Read src/booking.rs", "read", "completed", json!([]))?;
         agent.run(
             &id("v2"),
             "cargo test",
             "completed",
-            "running 42 tests\n...\ntest result: ok. 42 passed; 0 failed",
+            "running 58 tests\n...\ntest result: ok. 58 passed; 0 failed",
         )?;
-        agent.type_out("**Approved.** `expired` now uses `>=`, so a token expiring this very second is rejected, and the tests pass.\n\nOne suggestion: add a test for the exact expiry second, so this can't come back.")?;
+        agent.type_out("**Approved.** `fits` now uses `<=`, so a tasting that ends exactly at closing time is accepted, and the tests pass.\n\nOne suggestion: add a test for the last slot of the day, so this can't come back.")?;
         return Ok("end_turn");
     }
     if has(&["fix", "bug", "failing", "test", "broken"]) {
         agent.run(
             &id("f1"),
-            "cargo test sign_in",
+            "cargo test booking",
             "failed",
-            "running 1 test\ntest session::sign_in ... FAILED\n\nassertion failed: !session.expired(now)\n\ntest result: FAILED. 0 passed; 1 failed",
+            "running 1 test\ntest booking::last_slot ... FAILED\n\nassertion failed: day.fits(&last_tasting)\n\ntest result: FAILED. 0 passed; 1 failed",
         )?;
-        let path = cwd.join("src/session.rs").to_string_lossy().into_owned();
+        let path = cwd.join("src/booking.rs").to_string_lossy().into_owned();
         let diff = json!([{ "type": "diff", "path": path,
-            "oldText": "fn expired(&self, now: u64) -> bool {\n    now > self.expires_at\n}\n",
-            "newText": "fn expired(&self, now: u64) -> bool {\n    now >= self.expires_at\n}\n" }]);
-        agent.tool(&id("f2"), "Edit src/session.rs", "edit", "completed", diff)?;
+            "oldText": "fn fits(&self, tasting: &Tasting) -> bool {\n    tasting.ends_at < self.closes_at\n}\n",
+            "newText": "fn fits(&self, tasting: &Tasting) -> bool {\n    tasting.ends_at <= self.closes_at\n}\n" }]);
+        agent.tool(&id("f2"), "Edit src/booking.rs", "edit", "completed", diff)?;
         agent.run(
             &id("f3"),
-            "cargo test sign_in",
+            "cargo test booking",
             "completed",
-            "running 1 test\ntest session::sign_in ... ok\n\ntest result: ok. 1 passed",
+            "running 1 test\ntest booking::last_slot ... ok\n\ntest result: ok. 1 passed",
         )?;
-        agent.type_out("Fixed. The expiry check used `>` where it needed `>=`, so a token expiring at the exact second still counted as valid. `cargo test sign_in` passes now.")?;
+        agent.type_out("Fixed. The booking check used `<` where it needed `<=`, so a tasting ending exactly at closing time was refused. `cargo test booking` passes now.")?;
         // Hand the review on when asked to, or to the reviewer it names.
         let reviewer = state.others.iter().find(|o| ask.contains(&o.to_lowercase())).cloned();
         if let Some(reviewer) = reviewer.or_else(|| has(&["review"]).then(|| state.others.first().cloned()).flatten()) {
             agent.say("\n\n")?;
-            let task = "Review the expiry fix in `src/session.rs` (`>` became `>=`). Run the tests and reply with your verdict.";
+            let task = "Review the booking fix in `src/booking.rs` (`<` became `<=`). Run the tests and reply with your verdict.";
             let answer = call_tool(agent, lines, state, "handoff", json!({ "to": reviewer, "task": task }))?;
             if answer.starts_with("Handed") {
                 agent.type_out(&format!("I've handed the review to {reviewer}."))?;
@@ -358,47 +358,47 @@ fn demo_turn<W: Write>(
     if matches!(verb.trim_matches(|c: char| !c.is_alphanumeric()), "deploy" | "ship" | "release" | "publish" | "commit")
         || has(&["deploy"])
     {
-        let (intro, title, done, declined) = if has(&["report"]) {
+        let (intro, title, done, declined) = if has(&["report", "notes"]) {
             (
                 "I'll publish it. That posts to the team wiki, so I'm asking first.\n\n",
-                "Run `./scripts/publish-report.sh report.md`",
-                "Published the weekly report to the team wiki.",
+                "Run `./scripts/publish-notes.sh notes.md`",
+                "Published the harvest notes to the team wiki.",
                 "Fine, I didn't publish it.",
             )
         } else {
             (
                 "I'll ship it. That runs the deploy script, so I'm asking first.\n\n",
                 "Run `./scripts/deploy.sh production`",
-                "Deployed **v2.0.1** to production. Health checks are green.",
+                "Deployed **v3.1.0** to production. Health checks are green.",
                 "Fine, I didn't deploy. Say the word when you're ready.",
             )
         };
         agent.type_out(intro)?;
         return run_with_permission(agent, lines, &id("d1"), title, done, declined);
     }
-    if has(&["report", "summary", "weekly"]) {
-        let report = "# Weekly report\n\n- Sign-in no longer accepts expired tokens (Ada)\n- Checkout handles empty carts (Ada)\n\
-                      - Docs: new setup guide (Grace)\n\nNext week: the payment retry flow.\n";
+    if has(&["report", "summary", "weekly", "notes"]) {
+        let report = "# Harvest notes\n\n- The last tasting of the day can be booked again\n- Group bookings show the cellar's opening hours\n\
+                      - Guides: a new setup guide\n\nNext week: deposits for groups of eight or more.\n";
         agent.run(
             &id("g1"),
             "git log --since=1.week --oneline",
             "completed",
-            "a1b2c3d Fix the session expiry check\n9f8e7d6 Add the weekly report",
+            "a1b2c3d Accept the last tasting slot of the day\n9f8e7d6 Show opening hours on group bookings\n4c5d6e7 Add the setup guide",
         )?;
-        let path = cwd.join("report.md").to_string_lossy().into_owned();
+        let path = cwd.join("notes.md").to_string_lossy().into_owned();
         agent.tool(
             "g2",
-            "Edit report.md",
+            "Edit notes.md",
             "edit",
             "completed",
             json!([{ "type": "diff", "path": path, "newText": report }]),
         )?;
-        agent.type_out("The weekly report is in `report.md`:\n\n- **3 changes** shipped: the sign-in fix, empty carts in checkout, and the setup guide.\n- Next up: the payment retry flow.")?;
+        agent.type_out("This week's harvest notes are in `notes.md`:\n\n- **3 changes** shipped: the last-slot booking fix, opening hours on group bookings, and the setup guide.\n- Next up: deposits for big groups.")?;
         return Ok("end_turn");
     }
     let me = state.name.clone().unwrap_or_else(|| "a demo agent".into());
     agent.type_out(&format!(
-        "Sure. Here's how I'd go about it:\n\n1. Look at what's there now.\n2. Make the smallest change that does it.\n3. Check it, and tell you what changed.\n\n_I'm {me}, a scripted demo agent, so I only pretend. Try asking me to fix a bug, review a change, write the weekly report, or deploy. To do it for real, switch me to Claude Code, Codex or another provider in my settings._"
+        "Sure. Here's how I'd go about it:\n\n1. Look at what's there now.\n2. Make the smallest change that does it.\n3. Check it, and tell you what changed.\n\n_I'm {me}, a scripted demo agent, so I only pretend. Try asking me to fix a bug, review a change, write the harvest notes, or deploy. To do it for real, switch me to Claude Code, Codex or another provider in my settings._"
     ))?;
     Ok("end_turn")
 }
@@ -516,9 +516,9 @@ mod tests {
     #[test]
     fn the_request_is_found_inside_rtveli_prompts() {
         assert_eq!(request_of("Fix the build"), "Fix the build");
-        let mention = "You are Ada, an AI agent…\n\nThe user wrote, mentioning you:\n@Ada fix the sign-in test";
-        assert_eq!(request_of(mention), "@Ada fix the sign-in test");
-        let handoff = "New in #launch…\n\nAda handed you a task:\nReview it.\n\nWhen you are done, reply in the channel with what you did.";
+        let mention = "You are Rusa, an AI agent…\n\nThe user wrote, mentioning you:\n@Rusa fix the booking test";
+        assert_eq!(request_of(mention), "@Rusa fix the booking test");
+        let handoff = "New in #harvest…\n\nRusa handed you a task:\nReview it.\n\nWhen you are done, reply in the channel with what you did.";
         assert_eq!(request_of(handoff), "Review it.");
     }
 
@@ -527,10 +527,10 @@ mod tests {
         let mut state = State { mcp_servers: vec![], calls: 0, model: None, name: None, others: vec![], turns: 0 };
         learn(
             &mut state,
-            "You are Ada, an AI agent working with the user and other agents in the Rtveli app.\n\nYou are in the channel #launch.\nOther agents here:\n- Linus: You review changes. (Custom command)\n- Grace (Codex)\nYou have Rtveli tools…",
+            "You are Rusa, an AI agent working with the user and other agents in the Rtveli app.\n\nYou are in the channel #harvest.\nOther agents here:\n- Dato: You review changes. (Custom command)\n- Eka (Codex)\nYou have Rtveli tools…",
         );
-        assert_eq!(state.name.as_deref(), Some("Ada"));
-        assert_eq!(state.others, ["Linus", "Grace"]);
+        assert_eq!(state.name.as_deref(), Some("Rusa"));
+        assert_eq!(state.others, ["Dato", "Eka"]);
     }
 
     fn demo(prompt: &str) -> String {
@@ -564,13 +564,13 @@ mod tests {
 
     #[test]
     fn the_demo_persona_acts_on_what_is_asked() {
-        let fix = demo("Fix the failing sign-in test");
-        assert!(fix.contains("Edit src/session.rs") && fix.contains("Fixed."), "{fix}");
-        let report = demo("Write this week's report");
-        assert!(report.contains("Edit report.md") && report.contains("weekly report"));
-        let review = demo("Review the expiry fix in `src/session.rs`.");
-        assert!(review.contains("Approved.") && !review.contains("Edit src/session.rs"), "{review}");
-        let mentioned = demo("@Linus please review the change");
+        let fix = demo("Fix the failing booking test");
+        assert!(fix.contains("Edit src/booking.rs") && fix.contains("Fixed."), "{fix}");
+        let report = demo("Write this week's harvest notes");
+        assert!(report.contains("Edit notes.md") && report.contains("harvest notes"));
+        let review = demo("Review the booking fix in `src/booking.rs`.");
+        assert!(review.contains("Approved.") && !review.contains("Edit src/booking.rs"), "{review}");
+        let mentioned = demo("@Dato please review the change");
         assert!(mentioned.contains("Approved."));
         let other = demo("What's the weather?");
         assert!(other.contains("scripted demo agent"));

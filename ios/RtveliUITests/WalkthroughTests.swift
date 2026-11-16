@@ -6,7 +6,7 @@ import XCTest
 ///     TEST_RUNNER_RTVELI_LINK="http://127.0.0.1:7420/#token=…" xcodebuild test -project ios/Rtveli.xcodeproj \
 ///         -scheme Rtveli -destination 'platform=iOS Simulator,name=iPhone 17'
 ///
-/// It presses the real buttons: signs in with the link, asks Ada in #launch (streaming, steps,
+/// It presses the real buttons: signs in with the link, asks Rusa in #harvest (streaming, steps,
 /// a diff, a handoff), answers her permission question, and approves a workflow. Skipped when
 /// no link is given, so it never fails for want of a server. `TEST_RUNNER_RTVELI_SHOTS=<folder>`
 /// keeps a screenshot of each stage there.
@@ -74,25 +74,25 @@ final class WalkthroughTests: XCTestCase {
         element("connect-sign-in").tap()
 
         // The list: the demo's channels and agents.
-        let launch = element("chat-launch")
-        if !launch.waitForExistence(timeout: 15) { shot("failed-sign-in") }
-        XCTAssertTrue(launch.exists, "the chats, after signing in")
-        XCTAssertTrue(element("chat-Ada").exists && element("chat-Linus").exists && element("chat-Grace").exists)
+        let harvest = element("chat-harvest")
+        if !harvest.waitForExistence(timeout: 15) { shot("failed-sign-in") }
+        XCTAssertTrue(harvest.exists, "the chats, after signing in")
+        XCTAssertTrue(element("chat-Rusa").exists && element("chat-Dato").exists && element("chat-Eka").exists)
         shot("02-chats")
 
-        // Ask Ada: her reply streams in, with steps, a diff, and a handoff to Linus.
-        launch.tap()
+        // Ask Rusa: her reply streams in, with steps, a diff, and a handoff to Dato.
+        harvest.tap()
         shot("03-empty-chat")
-        say("@Ada fix the failing sign-in test, then get Linus to review")
-        XCTAssertTrue(text(containing: "handed a task to Linus").waitForExistence(timeout: 60), "Ada hands the review on")
+        say("@Rusa fix the failing booking test, then get Dato to review")
+        XCTAssertTrue(text(containing: "handed a task to Dato").waitForExistence(timeout: 60), "Rusa hands the review on")
         shot("04-handoff")
         XCTAssertTrue(element("stop").waitForNonExistence(timeout: 90), "the turns end")
         shot("05-turns-over")
 
         // A permission question, answered from the phone.
-        say("@Ada deploy")
+        say("@Rusa deploy")
         let ask = element("ask")
-        XCTAssertTrue(ask.waitForExistence(timeout: 60), "Ada asks before deploying")
+        XCTAssertTrue(ask.waitForExistence(timeout: 60), "Rusa asks before deploying")
         shot("06-permission")
         app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'ask-'")).firstMatch.tap()
         XCTAssertTrue(ask.waitForNonExistence(timeout: 30), "answered")
@@ -109,7 +109,7 @@ final class WalkthroughTests: XCTestCase {
         shot("09-approved")
 
         // Back in the list, the chat shows what was said last.
-        if app.navigationBars.buttons.firstMatch.exists, !launch.exists { app.navigationBars.buttons.firstMatch.tap() }
+        if app.navigationBars.buttons.firstMatch.exists, !harvest.exists { app.navigationBars.buttons.firstMatch.tap() }
         shot("10-chats-after")
     }
 }

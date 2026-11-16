@@ -127,7 +127,7 @@ fn approving_from_the_channel_moves_the_run_on() {
     let workflow = rtveli_core::model::WorkflowId(1);
     assert_eq!(rt.state.core.active_run(workflow).map(|r| r.status), Some(RunStatus::AwaitingApproval));
     press(&mut rt, "approve-1");
-    // The next step went to Ada's (preview) session.
+    // The next step went to Rusa's (preview) session.
     assert_eq!(rt.state.core.active_run(workflow).map(|r| (r.status, r.step)), Some((RunStatus::Running, 2)));
     assert!(rt.find("approve-1").is_none(), "the buttons go once answered");
 }
@@ -207,9 +207,9 @@ fn the_sidebar_opens_channels_and_direct_messages() {
     let mut rt = preview(scenes::team);
     press(&mut rt, "agent-2");
     let open = rt.state.selected_channel().map(|c| (c.kind, c.name().to_string()));
-    assert_eq!(open, Some((ChannelKind::Direct, "Linus".into())));
+    assert_eq!(open, Some((ChannelKind::Direct, "Dato".into())));
     press(&mut rt, "channel-3");
-    assert_eq!(rt.state.selected_channel().map(|c| c.name()), Some("launch"));
+    assert_eq!(rt.state.selected_channel().map(|c| c.name()), Some("harvest"));
 }
 
 #[test]
@@ -217,16 +217,16 @@ fn the_agent_form_creates_an_agent_and_opens_its_direct_channel() {
     let dir = tempfile::tempdir().unwrap();
     let mut rt = preview(scenes::welcome);
     set(&mut rt, |app| {
-        app.agent_editor.name = TextEdit::new("Grace");
+        app.agent_editor.name = TextEdit::new("Eka");
         app.agent_editor.name_changed();
     });
-    assert!(rt.state.agent_editor.folder.text.ends_with("Grace"), "the suggested folder follows the name");
-    set(&mut rt, |app| app.set_folder(dir.path().join("grace")));
+    assert!(rt.state.agent_editor.folder.text.ends_with("Eka"), "the suggested folder follows the name");
+    set(&mut rt, |app| app.set_folder(dir.path().join("eka")));
     press(&mut rt, "agent-save");
 
     assert_eq!(rt.state.pane, Pane::Chat);
     let open = rt.state.selected_channel().map(|c| (c.kind, c.name().to_string()));
-    assert_eq!(open, Some((ChannelKind::Direct, "Grace".into())));
+    assert_eq!(open, Some((ChannelKind::Direct, "Eka".into())));
     assert_on_screen(&rt, &["agent-1", "hint", "composer"]);
 }
 
@@ -236,9 +236,9 @@ fn the_activity_page_filters_and_saves_csv() {
     use rtveli_core::model::{ActivityKind, Role};
     let dir = tempfile::tempdir().unwrap();
     let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
-    core.invite("Kim", Role::Member).unwrap();
-    let kim = core.people().unwrap()[0].id;
-    core.remove_person(kim).unwrap();
+    core.invite("Keti", Role::Member).unwrap();
+    let keti = core.people().unwrap()[0].id;
+    core.remove_person(keti).unwrap();
     let mut rt = runtime(App::new(core));
     press(&mut rt, "rail-settings");
     press(&mut rt, "settings-tab-activity");
@@ -261,7 +261,7 @@ fn the_activity_page_filters_and_saves_csv() {
     let lines: Vec<&str> = csv.lines().collect();
     assert_eq!(lines[0], "at,who,kind,what");
     assert!(
-        lines[1].ends_with(",You,invite,Invited Kim as a member") && lines[2].ends_with(",You,removal,Removed Kim"),
+        lines[1].ends_with(",You,invite,Invited Keti as a member") && lines[2].ends_with(",You,removal,Removed Keti"),
         "{csv}"
     );
     assert_on_screen(&rt, &["activity-saved"]);
@@ -305,9 +305,9 @@ fn the_picker_chooses_a_model_and_an_effort() {
     assert!(rt.state.agent_editor.picker.is_none());
     assert_eq!(rt.state.agent_editor.provider.model.text, "opus");
     press(&mut rt, "agent-save");
-    let ada = rt.state.core.agent(AgentId(1)).map(|a| a.spec.clone()).unwrap_or_else(|| panic!("no Ada"));
-    assert_eq!(ada.provider, Provider::ClaudeCode { model: Some("opus".into()) });
-    assert_eq!(ada.effort, Some(Effort::High));
+    let rusa = rt.state.core.agent(AgentId(1)).map(|a| a.spec.clone()).unwrap_or_else(|| panic!("no Rusa"));
+    assert_eq!(rusa.provider, Provider::ClaudeCode { model: Some("opus".into()) });
+    assert_eq!(rusa.effort, Some(Effort::High));
     // Back to the default model; pressing outside the picker closes it.
     press(&mut rt, "edit-agent");
     press(&mut rt, "agent-model-button");
@@ -344,9 +344,9 @@ fn the_form_sets_a_model_and_a_fallback() {
     assert_on_screen(&rt, &["agent-model-button", "agent-fallback-button", "agent-folder"]);
     set(&mut rt, |app| app.agent_editor.provider.model = TextEdit::new("haiku"));
     press(&mut rt, "agent-save");
-    let ada = rt.state.core.agent(AgentId(1)).map(|a| a.spec.clone()).unwrap_or_else(|| panic!("no Ada"));
-    assert_eq!(ada.provider, Provider::ClaudeCode { model: Some("haiku".into()) });
-    assert_eq!(ada.fallback, Some(Provider::Codex { model: Some("gpt-6-luna".into()) }));
+    let rusa = rt.state.core.agent(AgentId(1)).map(|a| a.spec.clone()).unwrap_or_else(|| panic!("no Rusa"));
+    assert_eq!(rusa.provider, Provider::ClaudeCode { model: Some("haiku".into()) });
+    assert_eq!(rusa.fallback, Some(Provider::Codex { model: Some("gpt-6-luna".into()) }));
 }
 
 #[test]
@@ -423,10 +423,10 @@ fn an_agents_finished_steps_fold_into_one_line_that_opens() {
 #[test]
 fn an_empty_channel_offers_its_agents() {
     let mut rt = preview(scenes::welcome);
-    let ada = add_agent(&mut rt.state, "Ada", fake(), Path::new("/tmp/rtveli-ui"));
-    set(&mut rt, |app| app.open_agent(ada));
-    press(&mut rt, &format!("start-{}", ada.0));
-    assert_eq!(rt.state.composer.text, "@Ada ");
+    let rusa = add_agent(&mut rt.state, "Rusa", fake(), Path::new("/tmp/rtveli-ui"));
+    set(&mut rt, |app| app.open_agent(rusa));
+    press(&mut rt, &format!("start-{}", rusa.0));
+    assert_eq!(rt.state.composer.text, "@Rusa ");
 }
 
 #[test]
@@ -436,7 +436,7 @@ fn the_rail_switches_the_list_and_shows_providers_and_settings() {
         &rt,
         &["rail", "rail-new", "rail-chats", "rail-agents", "rail-tasks", "rail-workflows", "rail-settings"],
     );
-    // Ada runs on Claude Code and Linus on Codex: their providers sit on the rail.
+    // Rusa runs on Claude Code and Dato on Codex: their providers sit on the rail.
     assert_on_screen(&rt, &["rail-provider-claude_code", "rail-provider-codex"]);
     assert!(rt.find("rail-provider-gemini").is_none(), "nobody runs on Gemini");
     assert_on_screen(&rt, &["channel-3", "agent-1"]);
@@ -513,12 +513,12 @@ fn a_message_being_written_waits_in_its_chat() {
     set(&mut rt, |app| app.composer = TextEdit::new("Ship it on Friday"));
     press(&mut rt, "agent-2");
     assert_eq!(rt.state.composer.text, "", "another chat starts with an empty box");
-    assert!(said(&rt, "Draft: Ship it on Friday"), "the list says what waits in #launch");
+    assert!(said(&rt, "Draft: Ship it on Friday"), "the list says what waits in #harvest");
 
     set(&mut rt, |app| app.composer = TextEdit::new("Review it first"));
     press(&mut rt, "channel-3");
     assert_eq!(rt.state.composer.text, "Ship it on Friday");
-    assert!(said(&rt, "Draft: Review it first"), "and what waits with Linus");
+    assert!(said(&rt, "Draft: Review it first"), "and what waits with Dato");
     assert!(!said(&rt, "Draft: Ship it on Friday"), "the open chat's words are in its box, not in the list");
 
     // Emptied, nothing waits.
@@ -551,7 +551,7 @@ fn leaving_a_changed_form_asks_first() {
     assert_on_screen(&rt, &["unsaved"]);
     press(&mut rt, "agent-2");
     assert_eq!(rt.state.pane, Pane::Chat);
-    assert_eq!(rt.state.selected_channel().map(|c| c.name()), Some("Linus"));
+    assert_eq!(rt.state.selected_channel().map(|c| c.name()), Some("Dato"));
     assert!(rt.find("unsaved").is_none());
 
     // Changing it more after being asked is asked about again.
@@ -635,7 +635,7 @@ fn a_reply_offers_copy_quote_and_ask_again_under_the_pointer() {
     assert_on_screen(&rt, &[&format!("copy-{}", turn.0), &format!("quote-{}", turn.0), &format!("retry-{}", turn.0)]);
     press(&mut rt, &format!("copy-{}", turn.0));
     let copied = clipboard.text().map(|t| t.to_string()).unwrap_or_default();
-    assert!(copied.starts_with("Fixed. The session check used `>`"), "{copied}");
+    assert!(copied.starts_with("Fixed. The booking check used `<`"), "{copied}");
     press(&mut rt, &format!("quote-{}", turn.0));
     assert!(rt.state.composer.text.starts_with("> Fixed."), "{}", rt.state.composer.text);
 
@@ -646,7 +646,7 @@ fn a_reply_offers_copy_quote_and_ask_again_under_the_pointer() {
     rt.frame(1.0 / 60.0);
     press(&mut rt, &format!("retry-{}", turn.0));
     let asked = rt.state.core.messages(channel)[before..].iter().find_map(|m| m.body.text().map(String::from));
-    assert_eq!(asked.as_deref(), Some("The sign-in test fails. Can you fix it?"), "asked again");
+    assert_eq!(asked.as_deref(), Some("The booking test fails. Can you fix it?"), "asked again");
 }
 
 /// Reply under the pointer: the message box says what it answers, Esc lets go, and once sent the
@@ -663,7 +663,7 @@ fn a_reply_shows_what_it_answers_and_goes_back_to_it() {
     rt.frame(1.0 / 60.0);
     press(&mut rt, &format!("reply-{}", turn.0));
     let answered = rt.state.replying.as_ref().map(|r| (r.author.clone(), r.text.starts_with("Fixed.")));
-    assert_eq!(answered, Some(("Ada".to_string(), true)));
+    assert_eq!(answered, Some(("Rusa".to_string(), true)));
     assert_on_screen(&rt, &["replying", "replying-cancel"]);
     key(&mut rt, rune::Key::Escape, false);
     assert!(rt.state.replying.is_none() && rt.find("replying").is_none(), "Esc lets go of the reply");
@@ -701,7 +701,7 @@ fn your_message_is_edited_in_place() {
     assert_on_screen(&rt, &["edit-box", "edit-text", "edit-save", "edit-cancel"]);
     assert_eq!(
         rt.state.editing.as_ref().map(|(_, f)| f.text.clone()).as_deref(),
-        Some("The sign-in test fails. Can you fix it?")
+        Some("The booking test fails. Can you fix it?")
     );
     key(&mut rt, rune::Key::Escape, false);
     assert!(rt.state.editing.is_none() && rt.find("edit-box").is_none(), "Escape lets go");
@@ -735,11 +735,11 @@ fn a_right_click_opens_the_same_actions() {
 fn up_brings_back_your_last_message_and_escape_stops_the_agents() {
     let mut rt = preview(scenes::chat);
     key(&mut rt, rune::Key::Up, false);
-    assert_eq!(rt.state.composer.text, "The sign-in test fails. Can you fix it?");
+    assert_eq!(rt.state.composer.text, "The booking test fails. Can you fix it?");
     let mut rt = preview(scenes::permission);
     let channel = rt.state.selected.unwrap_or_else(|| panic!("no chat"));
-    assert!(!rt.state.core.busy(channel).is_empty(), "Ada is working");
-    assert!(!rt.state.core.permissions(channel).is_empty(), "Ada asks");
+    assert!(!rt.state.core.busy(channel).is_empty(), "Rusa is working");
+    assert!(!rt.state.core.permissions(channel).is_empty(), "Rusa asks");
     key(&mut rt, rune::Key::Escape, false);
     assert!(rt.state.core.permissions(channel).is_empty(), "stopping the turn dismissed its question");
 }
@@ -758,10 +758,10 @@ fn pasted_files_are_attached() {
 #[test]
 fn links_open_and_names_go_to_their_agents() {
     use crate::ui::message::link_mentions;
-    let agents = [("Ada".to_string(), AgentId(1)), ("Linus".to_string(), AgentId(2))];
-    assert_eq!(link_mentions("ask @Linus, not @Lin", &agents), "ask [@Linus](rtveli://agent/2), not @Lin");
-    assert_eq!(link_mentions("`@Ada` and\n```\n@Ada\n```\n", &agents), "`@Ada` and\n```\n@Ada\n```\n");
-    assert_eq!(link_mentions("mail me@Ada.com", &agents), "mail me@Ada.com");
+    let agents = [("Rusa".to_string(), AgentId(1)), ("Dato".to_string(), AgentId(2))];
+    assert_eq!(link_mentions("ask @Dato, not @Lin", &agents), "ask [@Dato](rtveli://agent/2), not @Lin");
+    assert_eq!(link_mentions("`@Rusa` and\n```\n@Rusa\n```\n", &agents), "`@Rusa` and\n```\n@Rusa\n```\n");
+    assert_eq!(link_mentions("mail me@Rusa.com", &agents), "mail me@Rusa.com");
 
     let mut rt = preview(scenes::chat);
     set(&mut rt, |app| {
@@ -780,7 +780,7 @@ fn a_diff_folds_and_its_file_opens() {
     assert!(rt.state.folded_diffs.contains(&(edit, 0)));
     press(&mut rt, &format!("diff-path-{}-0", edit.0));
     let crate::app::Opener::Record(opened) = &rt.state.opener else { panic!("opened for real") };
-    assert!(opened.last().is_some_and(|p| p.ends_with("src/session.rs")), "{opened:?}");
+    assert!(opened.last().is_some_and(|p| p.ends_with("src/booking.rs")), "{opened:?}");
 }
 
 #[test]
@@ -829,17 +829,17 @@ fn a_button_brings_you_back_to_the_latest() {
 #[test]
 fn chats_list_the_latest_conversation_first() {
     let rt = preview(scenes::team);
-    let channel = rt.state.core.channels().iter().find(|c| c.name() == "launch").map(|c| c.id).unwrap();
-    let launch = rt.find(&format!("channel-{}", channel.0)).unwrap().1;
-    let ada = rt.find("agent-1").unwrap().1;
-    assert!(launch < ada, "#launch has the latest message, so it comes first");
+    let channel = rt.state.core.channels().iter().find(|c| c.name() == "harvest").map(|c| c.id).unwrap();
+    let harvest = rt.find(&format!("channel-{}", channel.0)).unwrap().1;
+    let rusa = rt.find("agent-1").unwrap().1;
+    assert!(harvest < rusa, "#harvest has the latest message, so it comes first");
 }
 
 #[test]
 fn search_narrows_the_sidebar() {
     let mut rt = preview(scenes::team);
     assert_on_screen(&rt, &["agent-1", "agent-2", "channel-3"]);
-    set(&mut rt, |app| app.search = TextEdit::new("lin"));
+    set(&mut rt, |app| app.search = TextEdit::new("dat"));
     assert_on_screen(&rt, &["agent-2"]);
     assert!(rt.find("agent-1").is_none() && rt.find("channel-3").is_none());
 }
@@ -856,43 +856,43 @@ fn a_message_nobody_was_mentioned_in_gets_a_hint() {
 fn unread_news_shows_until_you_look_and_notifies_only_in_the_background() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = open(&dir.path().join("rtveli.db"));
-    let ada = add_agent(&mut app, "Ada", fake(), dir.path());
-    let linus = add_agent(&mut app, "Linus", fake(), dir.path());
-    app.open_agent(linus);
-    let (ada_dm, linus_dm) = (app.core.direct_channel(ada).unwrap(), app.core.direct_channel(linus).unwrap());
+    let rusa = add_agent(&mut app, "Rusa", fake(), dir.path());
+    let dato = add_agent(&mut app, "Dato", fake(), dir.path());
+    app.open_agent(dato);
+    let (rusa_dm, dato_dm) = (app.core.direct_channel(rusa).unwrap(), app.core.direct_channel(dato).unwrap());
     let mut rt = runtime(app);
     let titles = |app: &App| app.notifier.sent().iter().map(|a| a.title.clone()).collect::<Vec<_>>();
 
-    // You're away, looking at Linus, while Ada is asked something.
+    // You're away, looking at Dato, while Rusa is asked something.
     set(&mut rt, |app| app.focused = false);
-    rt.state.core.execute(Command::send(ada_dm, "permission please")).unwrap();
-    pump(&mut rt, Duration::from_secs(10), |app| !app.core.permissions(ada_dm).is_empty());
-    let asked = rt.state.notifier.sent().iter().find(|a| a.title == "Ada asks to").cloned();
+    rt.state.core.execute(Command::send(rusa_dm, "permission please")).unwrap();
+    pump(&mut rt, Duration::from_secs(10), |app| !app.core.permissions(rusa_dm).is_empty());
+    let asked = rt.state.notifier.sent().iter().find(|a| a.title == "Rusa asks to").cloned();
     assert_eq!(asked.map(|a| a.body), Some("Run `ls`".into()));
-    let allow = rt.state.core.permissions(ada_dm)[0].1.options[0].id.clone();
-    rt.state.core.execute(Command::AnswerPermission { channel: ada_dm, agent: ada, option_id: Some(allow) }).unwrap();
+    let allow = rt.state.core.permissions(rusa_dm)[0].1.options[0].id.clone();
+    rt.state.core.execute(Command::AnswerPermission { channel: rusa_dm, agent: rusa, option_id: Some(allow) }).unwrap();
     pump(&mut rt, Duration::from_secs(10), |app| !app.core.any_busy());
     rt.frame(1.0 / 60.0);
     let news: Vec<String> =
-        titles(&rt.state).into_iter().filter(|t| t.starts_with("Ada") && t != "Ada asks to").collect();
-    assert_eq!(news.len(), 1, "one notification once Ada finished: {:?}", titles(&rt.state));
-    assert!(rt.state.core.unread(ada_dm) > 0);
-    assert_on_screen(&rt, &[&format!("unread-{}", ada_dm.0), "rail-unread"]);
+        titles(&rt.state).into_iter().filter(|t| t.starts_with("Rusa") && t != "Rusa asks to").collect();
+    assert_eq!(news.len(), 1, "one notification once Rusa finished: {:?}", titles(&rt.state));
+    assert!(rt.state.core.unread(rusa_dm) > 0);
+    assert_on_screen(&rt, &[&format!("unread-{}", rusa_dm.0), "rail-unread"]);
 
-    // Coming back doesn't read Ada's chat; opening it does.
+    // Coming back doesn't read Rusa's chat; opening it does.
     set(&mut rt, |app| app.focus_changed(true));
-    assert!(rt.state.core.unread(ada_dm) > 0);
-    press(&mut rt, &format!("agent-{}", ada.0));
-    assert_eq!(rt.state.core.unread(ada_dm), 0);
-    assert!(rt.find(&format!("unread-{}", ada_dm.0)).is_none() && rt.find("rail-unread").is_none());
+    assert!(rt.state.core.unread(rusa_dm) > 0);
+    press(&mut rt, &format!("agent-{}", rusa.0));
+    assert_eq!(rt.state.core.unread(rusa_dm), 0);
+    assert!(rt.find(&format!("unread-{}", rusa_dm.0)).is_none() && rt.find("rail-unread").is_none());
 
     // What comes in where you're looking, while you look, is read and not notified.
     let told = rt.state.notifier.sent().len();
-    rt.state.core.execute(Command::send(ada_dm, "and again")).unwrap();
+    rt.state.core.execute(Command::send(rusa_dm, "and again")).unwrap();
     pump(&mut rt, Duration::from_secs(10), |app| !app.core.any_busy());
     rt.frame(1.0 / 60.0);
-    assert_eq!((rt.state.core.unread(ada_dm), rt.state.notifier.sent().len()), (0, told));
-    assert_eq!(rt.state.core.unread(linus_dm), 0);
+    assert_eq!((rt.state.core.unread(rusa_dm), rt.state.notifier.sent().len()), (0, told));
+    assert_eq!(rt.state.core.unread(dato_dm), 0);
 }
 
 #[test]
@@ -967,17 +967,17 @@ fn settings_open_on_the_part_asked_for() {
 fn people_add_and_forget_what_agents_remember() {
     let mut rt = preview(scenes::agent_editor);
     assert_on_screen(&rt, &["agent-memory", "memory-text", "memory-add"]);
-    let ada = rt.state.agent_editor.agent.unwrap_or_else(|| panic!("no agent open"));
+    let rusa = rt.state.agent_editor.agent.unwrap_or_else(|| panic!("no agent open"));
     set(&mut rt, |app| app.memory_form.text = TextEdit::new("Tests run with cargo test"));
     press(&mut rt, "memory-add");
     let note = rt.state.core.memories()[0].clone();
-    assert_eq!((note.agent, note.text.as_str()), (Some(ada), "Tests run with cargo test"));
+    assert_eq!((note.agent, note.text.as_str()), (Some(rusa), "Tests run with cargo test"));
     assert_on_screen(&rt, &[&format!("memory-{}", note.id.0)]);
 
     press(&mut rt, "rail-settings");
     press(&mut rt, "settings-tab-memory");
     assert_on_screen(&rt, &["team-memory"]);
-    assert!(rt.find(&format!("memory-{}", note.id.0)).is_none(), "Ada's notes aren't the team's");
+    assert!(rt.find(&format!("memory-{}", note.id.0)).is_none(), "Rusa's notes aren't the team's");
     press(&mut rt, "memory-add");
     assert_eq!(rt.state.memory_form.error.as_deref(), Some("Write what to remember."));
     set(&mut rt, |app| app.memory_form.text = TextEdit::new("We ship on Fridays"));
@@ -1088,23 +1088,23 @@ fn tasks_are_put_up_started_finished_and_deleted_on_the_board() {
     press(&mut rt, "board-new");
     press(&mut rt, "task-save");
     assert_eq!(rt.state.task_form.error.as_deref().map(|e| e.starts_with("Give the task a title")), Some(true));
-    let ada = rt.state.core.agents()[0].id;
+    let rusa = rt.state.core.agents()[0].id;
     set(&mut rt, |app| app.task_form.title = TextEdit::new("Fix sign-in"));
-    press(&mut rt, &format!("task-assignee-{}", ada.0));
+    press(&mut rt, &format!("task-assignee-{}", rusa.0));
     press(&mut rt, "task-save");
     let task = rt.state.core.tasks()[0].clone();
     assert_eq!(
         (task.spec.title.as_str(), task.spec.assignee, task.status),
-        ("Fix sign-in", Some(ada), TaskStatus::Todo)
+        ("Fix sign-in", Some(rusa), TaskStatus::Todo)
     );
     assert_on_screen(&rt, &[&format!("task-{}", task.id.0)]);
     assert!(rt.find("left").is_none(), "the board takes the list's place");
 
     press(&mut rt, &format!("task-start-{}", task.id.0));
     assert_eq!(rt.state.core.tasks()[0].status, TaskStatus::Doing);
-    let dm = rt.state.core.direct_channel(ada).unwrap_or_else(|| panic!("no channel"));
+    let dm = rt.state.core.direct_channel(rusa).unwrap_or_else(|| panic!("no channel"));
     let posted = rt.state.core.messages(dm).last().and_then(|m| m.body.text().map(String::from));
-    assert_eq!(posted.as_deref(), Some("**Task:** Fix sign-in"), "posted in Ada's own chat");
+    assert_eq!(posted.as_deref(), Some("**Task:** Fix sign-in"), "posted in Rusa's own chat");
 
     set(&mut rt, |app| {
         let _ = app.core.execute(rtveli_core::Command::MoveTask { task: task.id, status: TaskStatus::Review });
@@ -1127,8 +1127,8 @@ fn importing_issues_says_what_happened() {
     let mut rt = preview(scenes::team);
     press(&mut rt, "rail-tasks");
     press(&mut rt, "board-import");
-    let ada = rt.state.core.agents()[0].id;
-    press(&mut rt, &format!("import-from-{}", ada.0));
+    let rusa = rt.state.core.agents()[0].id;
+    press(&mut rt, &format!("import-from-{}", rusa.0));
     // The preview's folder isn't a GitHub repository (or gh isn't there): the board says so.
     assert_on_screen(&rt, &["import-note"]);
     let note = rt.state.import.note.clone().unwrap_or_default();
@@ -1224,25 +1224,25 @@ fn skills_are_written_in_settings_and_suggested_after_a_slash() {
 fn an_at_sign_suggests_agents_and_files() {
     let mut rt = preview(scenes::team);
     let Some(channel) = rt.state.selected else { panic!("no channel open") };
-    let ada = rt.state.core.agents()[0].spec.folder.clone();
-    std::fs::create_dir_all(ada.join("src")).unwrap();
-    std::fs::write(ada.join("src/session.rs"), "").unwrap();
+    let rusa = rt.state.core.agents()[0].spec.folder.clone();
+    std::fs::create_dir_all(rusa.join("src")).unwrap();
+    std::fs::write(rusa.join("src/session.rs"), "").unwrap();
     let said = rt.state.core.messages(channel).len();
     let shown = |app: &App| app.suggestions().into_iter().map(|s| s.text().to_string()).collect::<Vec<_>>();
 
     key(&mut rt, rune::Key::Text("@".into()), false);
-    assert_eq!(shown(&rt.state), ["Ada", "Linus", "all"]);
+    assert_eq!(shown(&rt.state), ["Rusa", "Dato", "all"]);
     assert_on_screen(&rt, &["suggestions", "suggest-0"]);
-    key(&mut rt, rune::Key::Text("li".into()), false);
+    key(&mut rt, rune::Key::Text("da".into()), false);
     key(&mut rt, rune::Key::Enter, false);
-    assert_eq!(rt.state.composer.text, "@Linus ", "Return chose; it didn't send");
+    assert_eq!(rt.state.composer.text, "@Dato ", "Return chose; it didn't send");
     assert_eq!(rt.state.core.messages(channel).len(), said);
 
     key(&mut rt, rune::Key::Text("@sess".into()), false);
     // The preview's folders are shared with other previews: other files may be there too.
     assert_eq!(shown(&rt.state).first().map(String::as_str), Some("src/session.rs"));
     key(&mut rt, rune::Key::Tab, false);
-    assert_eq!(rt.state.composer.text, "@Linus @src/session.rs ");
+    assert_eq!(rt.state.composer.text, "@Dato @src/session.rs ");
 
     key(&mut rt, rune::Key::Text("@".into()), false);
     key(&mut rt, rune::Key::Escape, false);
@@ -1343,7 +1343,7 @@ fn every_screen_shows_its_words_translated() {
     // workflows (also used as placeholder examples), a permission's options (the agent's own
     // words), and who did what as the activity log keeps it.
     let data = |scene: &str, said: &str| {
-        ["Ship v2 by Friday", "Weekly report", "Fix the failing sign-in test"].contains(&said)
+        ["Open the autumn bookings by Friday", "Weekly report", "Fix the failing sign-in test"].contains(&said)
             || (scene, said) == ("permission", "Reject")
             || (scene, said) == ("activity", "You")
     };
@@ -1425,28 +1425,28 @@ fn the_palette_goes_to_chats_and_finds_what_was_said() {
     assert!(titles(&rt.state).contains(&"Settings".to_string()), "{:?}", titles(&rt.state));
 
     // Names first; the arrows choose and Return goes.
-    key(&mut rt, rune::Key::Text("lin".into()), false);
-    assert_eq!(titles(&rt.state).first().map(String::as_str), Some("Linus"), "{:?}", titles(&rt.state));
+    key(&mut rt, rune::Key::Text("dat".into()), false);
+    assert_eq!(titles(&rt.state).first().map(String::as_str), Some("Dato"), "{:?}", titles(&rt.state));
     key(&mut rt, rune::Key::Down, false);
     key(&mut rt, rune::Key::Up, false);
     key(&mut rt, rune::Key::Enter, false);
     assert!(rt.state.palette.is_none());
-    assert_eq!(rt.state.selected_channel().map(|c| c.name()), Some("Linus"));
+    assert_eq!(rt.state.selected_channel().map(|c| c.name()), Some("Dato"));
 
     // What was said: the message in its channel, marked.
     key(&mut rt, rune::Key::Command('k'), true);
     set(&mut rt, |app| {
         if let Some(palette) = &mut app.palette {
-            palette.query = TextEdit::new("sign-in test");
+            palette.query = TextEdit::new("booking test fails");
         }
         app.palette_edited();
     });
     let items = rt.state.palette_items();
     let hit = items.iter().position(|i| matches!(i.target, crate::app::Target::Message(_)));
     let Some(hit) = hit else { panic!("no message found: {items:?}") };
-    assert!(items[hit].title.contains("sign-in test"), "{:?}", items[hit]);
+    assert!(items[hit].title.contains("booking test fails"), "{:?}", items[hit]);
     press(&mut rt, &format!("palette-item-{hit}"));
-    assert_eq!(rt.state.selected_channel().map(|c| c.name()), Some("launch"));
+    assert_eq!(rt.state.selected_channel().map(|c| c.name()), Some("harvest"));
     let marked = rt.state.highlight.unwrap_or_else(|| panic!("nothing marked"));
     assert_on_screen(&rt, &[&format!("message-{}", marked.0)]);
 
@@ -1507,14 +1507,14 @@ fn a_message_streams_a_reply_and_the_conversation_survives_a_restart() {
     let db = dir.path().join("rtveli.db");
 
     let mut app = open(&db);
-    let ada = add_agent(&mut app, "Ada", provider, dir.path());
-    app.open_agent(ada);
+    let rusa = add_agent(&mut app, "Rusa", provider, dir.path());
+    app.open_agent(rusa);
     let channel = app.selected.unwrap_or_else(|| panic!("no channel open"));
     let mut rt = runtime(app);
 
     set(&mut rt, |app| app.composer = TextEdit::new(prompt));
     press(&mut rt, "send");
-    assert!(rt.state.core.status(ada, channel).is_busy(), "not sent: {:?}", rt.state.error);
+    assert!(rt.state.core.status(rusa, channel).is_busy(), "not sent: {:?}", rt.state.error);
     assert!(rt.state.composer.text.is_empty(), "the composer clears on send");
     assert_on_screen(&rt, &["team-strip", "team-stop"]);
 
@@ -1536,30 +1536,30 @@ fn a_message_streams_a_reply_and_the_conversation_survives_a_restart() {
     assert_on_screen(&reopened, &["message-1", "message-2"]);
 }
 
-/// A handoff from the window: the user asks Ada in a channel, Ada hands off through the team
-/// tools, and Linus answers, all on screen.
+/// A handoff from the window: the user asks Rusa in a channel, Rusa hands off through the team
+/// tools, and Dato answers, all on screen.
 #[test]
 fn a_handoff_shows_up_in_the_channel() {
     let dir = tempfile::tempdir().unwrap();
     let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
     core.enable_team_tools(rtveli_mcp(), vec![]).unwrap();
     let mut app = App::new(core);
-    let ada = add_agent(&mut app, "Ada", fake(), dir.path());
-    let linus = add_agent(&mut app, "Linus", fake(), dir.path());
-    let spec = ChannelSpec { name: "launch".into(), topic: String::new(), members: vec![ada, linus], lead: None };
-    let Ok(Outcome::ChannelCreated(launch)) = app.core.execute(Command::CreateChannel { spec }) else {
+    let rusa = add_agent(&mut app, "Rusa", fake(), dir.path());
+    let dato = add_agent(&mut app, "Dato", fake(), dir.path());
+    let spec = ChannelSpec { name: "harvest".into(), topic: String::new(), members: vec![rusa, dato], lead: None };
+    let Ok(Outcome::ChannelCreated(harvest)) = app.core.execute(Command::CreateChannel { spec }) else {
         panic!("channel")
     };
-    app.open_channel(launch);
+    app.open_channel(harvest);
     let mut rt = runtime(app);
 
-    let text = format!("@Ada over to Linus\nmcp handoff {}", serde_json::json!({ "to": "Linus", "task": "Check it" }));
+    let text = format!("@Rusa over to Dato\nmcp handoff {}", serde_json::json!({ "to": "Dato", "task": "Check it" }));
     set(&mut rt, |app| app.composer = TextEdit::new(&text));
     press(&mut rt, "send");
     pump(&mut rt, Duration::from_secs(20), |app| {
-        !app.core.any_busy() && app.core.messages(launch).iter().any(|m| m.author.agent() == Some(linus))
+        !app.core.any_busy() && app.core.messages(harvest).iter().any(|m| m.author.agent() == Some(dato))
     });
-    let messages = rt.state.core.messages(launch);
+    let messages = rt.state.core.messages(harvest);
     let handoff = messages.iter().find(|m| matches!(m.body, MessageBody::Handoff { .. }));
     let Some(handoff) = handoff else { panic!("no handoff in the channel") };
     let key = format!("message-{}", handoff.id.0);
@@ -1594,16 +1594,16 @@ fn the_window_connects_to_a_server_and_back() {
     assert_on_screen(&rt, &["server", "disconnect"]);
     press(&mut rt, "rail-chats");
 
-    let launch = rt.state.core.channels().iter().find(|c| c.name() == "launch").map(|c| c.id).unwrap();
-    let ada = rt.state.core.agents().iter().find(|a| a.name() == "Ada").map(|a| a.id).unwrap();
-    press(&mut rt, &format!("channel-{}", launch.0));
-    set(&mut rt, |app| app.composer = TextEdit::new("@Ada fix the failing sign-in test"));
+    let harvest = rt.state.core.channels().iter().find(|c| c.name() == "harvest").map(|c| c.id).unwrap();
+    let rusa = rt.state.core.agents().iter().find(|a| a.name() == "Rusa").map(|a| a.id).unwrap();
+    press(&mut rt, &format!("channel-{}", harvest.0));
+    set(&mut rt, |app| app.composer = TextEdit::new("@Rusa fix the failing booking test"));
     press(&mut rt, "send");
     pump(&mut rt, Duration::from_secs(20), |app| {
         app.core
-            .messages(launch)
+            .messages(harvest)
             .iter()
-            .any(|m| m.author.agent() == Some(ada) && matches!(m.body, MessageBody::Agent { .. }))
+            .any(|m| m.author.agent() == Some(rusa) && matches!(m.body, MessageBody::Agent { .. }))
     });
 
     press(&mut rt, "rail-settings");
@@ -1621,12 +1621,12 @@ fn a_chat_is_saved_as_markdown() {
     let mut rt = preview(scenes::team);
     press(&mut rt, "export-chat");
     let asked = rt.file_dialog().map(|(kind, options)| (kind, options.file_name.clone()));
-    assert_eq!(asked, Some((rune::FileDialogKind::Save, Some("launch.md".to_string()))));
-    let path = dir.path().join("launch.md");
+    assert_eq!(asked, Some((rune::FileDialogKind::Save, Some("harvest.md".to_string()))));
+    let path = dir.path().join("harvest.md");
     set(&mut rt, |app| app.save_chat(&path));
     let text = std::fs::read_to_string(&path).unwrap();
-    assert!(text.starts_with("# #launch\n\nShip v2 by Friday\n"), "{text}");
-    assert!(text.contains("**Ada** · "), "{text}");
+    assert!(text.starts_with("# #harvest\n\nOpen the autumn bookings by Friday\n"), "{text}");
+    assert!(text.contains("**Rusa** · "), "{text}");
 }
 
 /// Settings → Workspace backs this computer's workspace up, and restores a backup (which asks
@@ -1643,7 +1643,7 @@ fn a_backup_is_made_and_restored_from_settings() {
         folder: dir.path().join(name),
         ..AgentSpec::default()
     };
-    app.core.execute(Command::CreateAgent { spec: spec("Ada") }).unwrap();
+    app.core.execute(Command::CreateAgent { spec: spec("Rusa") }).unwrap();
     let mut rt = runtime(app);
     press(&mut rt, "rail-settings");
     press(&mut rt, "settings-tab-workspace");
@@ -1668,7 +1668,7 @@ fn a_backup_is_made_and_restored_from_settings() {
     assert_eq!(rt.state.core.agents().len(), 2, "nothing changes before the second press");
     press(&mut rt, "backup-confirm-yes");
     let names: Vec<String> = rt.state.core.agents().iter().map(|a| a.name().to_string()).collect();
-    assert_eq!(names, ["Ada"]);
+    assert_eq!(names, ["Rusa"]);
     let aside = std::fs::read_dir(places.data())
         .unwrap()
         .filter_map(Result::ok)
@@ -1694,25 +1694,25 @@ fn owners_invite_and_remove_people_from_settings() {
     assert_eq!(rt.state.core.team().len(), 2);
     assert_on_screen(&rt, &["people", "invite-name", "invite"]);
 
-    set(&mut rt, |app| app.people.name = TextEdit::new("Tamar"));
+    set(&mut rt, |app| app.people.name = TextEdit::new("Gio"));
     press(&mut rt, "invite");
     assert_eq!(rt.state.people.error, None);
-    let tamar = rt.state.core.team().iter().find(|p| p.name == "Tamar").map(|p| p.id).unwrap();
-    assert_on_screen(&rt, &["invited", "invited-copy", &format!("person-{}", tamar.0)]);
+    let gio = rt.state.core.team().iter().find(|p| p.name == "Gio").map(|p| p.id).unwrap();
+    assert_on_screen(&rt, &["invited", "invited-copy", &format!("person-{}", gio.0)]);
     press(&mut rt, "invited-copy");
     let link = clipboard.text().map(|t| t.to_string()).unwrap_or_default();
     let joined = connect_link(&link).unwrap();
-    assert_eq!(rtveli_core::Workspace::place(&joined).me().map(|p| p.name.clone()).as_deref(), Some("Tamar"));
-    pump(&mut member, Duration::from_secs(20), |app| app.core.team().iter().any(|p| p.id == tamar));
-    assert_on_screen(&member, &[&format!("person-{}", tamar.0)]);
+    assert_eq!(rtveli_core::Workspace::place(&joined).me().map(|p| p.name.clone()).as_deref(), Some("Gio"));
+    pump(&mut member, Duration::from_secs(20), |app| app.core.team().iter().any(|p| p.id == gio));
+    assert_on_screen(&member, &[&format!("person-{}", gio.0)]);
 
-    let remove = format!("person-remove-{}", tamar.0);
+    let remove = format!("person-remove-{}", gio.0);
     press(&mut rt, &remove);
-    assert!(rt.state.core.team().iter().any(|p| p.id == tamar), "the first press asks");
+    assert!(rt.state.core.team().iter().any(|p| p.id == gio), "the first press asks");
     press(&mut rt, &remove);
-    assert!(rt.state.core.team().iter().all(|p| p.id != tamar));
+    assert!(rt.state.core.team().iter().all(|p| p.id != gio));
     assert!(connect_link(&link).is_err(), "their link stops working");
-    pump(&mut member, Duration::from_secs(20), |app| app.core.team().iter().all(|p| p.id != tamar));
+    pump(&mut member, Duration::from_secs(20), |app| app.core.team().iter().all(|p| p.id != gio));
 
     // The link goes once you leave the part.
     press(&mut rt, "settings-tab-general");
@@ -1737,15 +1737,15 @@ fn owners_make_and_delete_webhooks_from_settings() {
 
     press(&mut rt, "hook-create");
     assert!(rt.state.hooks.error.is_some(), "a webhook needs a name");
-    let ada = rt.state.core.agents().iter().find(|a| a.name() == "Ada").map(|a| a.id).unwrap();
+    let rusa = rt.state.core.agents().iter().find(|a| a.name() == "Rusa").map(|a| a.id).unwrap();
     set(&mut rt, |app| app.hooks.name = TextEdit::new("GitHub issues"));
-    press(&mut rt, &format!("hook-assignee-{}", ada.0));
+    press(&mut rt, &format!("hook-assignee-{}", rusa.0));
     press(&mut rt, "hook-start");
     assert!(rt.state.hooks.start);
     press(&mut rt, "hook-create");
     assert_eq!(rt.state.hooks.error, None);
     let hook = rt.state.core.hooks().iter().find(|h| h.spec.name == "GitHub issues").cloned().unwrap();
-    assert_eq!((hook.spec.assignee, hook.spec.start), (Some(ada), true));
+    assert_eq!((hook.spec.assignee, hook.spec.start), (Some(rusa), true));
     press(&mut rt, "hook-made-copy");
     let address = clipboard.text().map(|t| t.to_string()).unwrap_or_default();
     assert!(address.starts_with(&format!("{}/api/hooks/", server.url)), "{address}");
@@ -1812,15 +1812,15 @@ fn an_isolated_agents_branch_shows_in_its_chat() {
     let dir = tempfile::tempdir().unwrap();
     let repo = git_repo(dir.path());
     let mut app = App::new(Core::in_memory(Arc::new(|| {})).unwrap());
-    let ada = isolated(&mut app, "Ada", &repo);
-    app.open_agent(ada);
+    let rusa = isolated(&mut app, "Rusa", &repo);
+    app.open_agent(rusa);
     let mut rt = runtime(app);
     set(&mut rt, |app| app.composer = TextEdit::new("write app.txt changed"));
     press(&mut rt, "send");
     pump(&mut rt, Duration::from_secs(20), |app| !app.core.any_busy());
 
-    let branch = rt.state.core.branch_of(ada).unwrap();
-    assert_eq!((branch.name.as_str(), branch.base.as_str(), branch.changes.files), ("rtveli/ada", "main", 1));
+    let branch = rt.state.core.branch_of(rusa).unwrap();
+    assert_eq!((branch.name.as_str(), branch.base.as_str(), branch.changes.files), ("rtveli/rusa", "main", 1));
     assert_eq!(std::fs::read_to_string(repo.join("app.txt")).unwrap(), "one\n", "your checkout is untouched");
     assert_on_screen(&rt, &["branch"]);
 }
@@ -1832,9 +1832,9 @@ fn changes_show_the_pull_request_and_its_checks() {
     let dir = tempfile::tempdir().unwrap();
     let repo = git_repo(dir.path());
     let mut app = App::new(Core::in_memory(Arc::new(|| {})).unwrap());
-    let ada = isolated(&mut app, "Ada", &repo);
-    let channel = app.core.direct_channel(ada).unwrap();
-    app.core.execute(Command::send(channel, "write app.txt from Ada")).unwrap();
+    let rusa = isolated(&mut app, "Rusa", &repo);
+    let channel = app.core.direct_channel(rusa).unwrap();
+    app.core.execute(Command::send(channel, "write app.txt from Rusa")).unwrap();
     let answer = dir.path().join("pr.json");
     std::fs::write(&answer, r#"{"state":"OPEN","headRefOid":"abc","statusCheckRollup":[{"__typename":"CheckRun","name":"test","status":"COMPLETED","conclusion":"FAILURE"}]}"#).unwrap();
     let gh = dir.path().join("gh");
@@ -1842,12 +1842,12 @@ fn changes_show_the_pull_request_and_its_checks() {
     std::fs::set_permissions(&gh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     let core = app.core.local().unwrap();
     core.set_gh(gh);
-    core.follow_pull_request(ada, "https://github.com/acme/app/pull/7").unwrap();
-    app.open_agent(ada);
+    core.follow_pull_request(rusa, "https://github.com/acme/app/pull/7").unwrap();
+    app.open_agent(rusa);
     let mut rt = runtime(app);
     pump(&mut rt, Duration::from_secs(20), |app| {
         !app.core.any_busy()
-            && app.core.branch_of(ada).and_then(|b| b.pull_request).is_some_and(|p| !p.failing.is_empty())
+            && app.core.branch_of(rusa).and_then(|b| b.pull_request).is_some_and(|p| !p.failing.is_empty())
     });
     pump(&mut rt, Duration::from_secs(20), |app| !app.core.any_busy());
 
@@ -1864,37 +1864,37 @@ fn branches_are_reviewed_merged_and_discarded_from_the_window() {
     let dir = tempfile::tempdir().unwrap();
     let repo = git_repo(dir.path());
     let mut app = App::new(Core::in_memory(Arc::new(|| {})).unwrap());
-    let ada = isolated(&mut app, "Ada", &repo);
-    let linus = isolated(&mut app, "Linus", &repo);
-    for (agent, text) in [(ada, "write app.txt from Ada"), (linus, "write app.txt from Linus")] {
+    let rusa = isolated(&mut app, "Rusa", &repo);
+    let dato = isolated(&mut app, "Dato", &repo);
+    for (agent, text) in [(rusa, "write app.txt from Rusa"), (dato, "write app.txt from Dato")] {
         let channel = app.core.direct_channel(agent).unwrap();
         app.core.execute(Command::send(channel, text)).unwrap();
     }
-    app.open_agent(ada);
+    app.open_agent(rusa);
     let mut rt = runtime(app);
     pump(&mut rt, Duration::from_secs(20), |app| !app.core.any_busy());
 
     press(&mut rt, "branch");
     assert_eq!(rt.state.pane, Pane::Changes);
-    let first_diff = format!("diff-{}-0", i64::MIN + ada.0);
+    let first_diff = format!("diff-{}-0", i64::MIN + rusa.0);
     assert_on_screen(&rt, &["changes", &first_diff, "changes-merge", "changes-pr", "changes-discard"]);
     press(&mut rt, "changes-merge");
-    assert_eq!(std::fs::read_to_string(repo.join("app.txt")).unwrap(), "from Ada\n");
+    assert_eq!(std::fs::read_to_string(repo.join("app.txt")).unwrap(), "from Rusa\n");
     assert_on_screen(&rt, &["changes-empty"]);
 
-    set(&mut rt, |app| app.open_changes(linus));
+    set(&mut rt, |app| app.open_changes(dato));
     press(&mut rt, "changes-merge");
     assert!(rt.state.changes.as_ref().unwrap().conflict);
     assert_on_screen(&rt, &["changes-error", "changes-rebase"]);
 
     press(&mut rt, "changes-discard");
     assert_on_screen(&rt, &["changes-confirm", "changes-cancel"]);
-    assert_eq!(rt.state.core.branch_of(linus).unwrap().changes.files, 1, "nothing goes before the second press");
+    assert_eq!(rt.state.core.branch_of(dato).unwrap().changes.files, 1, "nothing goes before the second press");
     press(&mut rt, "changes-confirm-yes");
-    assert_eq!(rt.state.core.branch_of(linus).unwrap().changes.files, 0);
+    assert_eq!(rt.state.core.branch_of(dato).unwrap().changes.files, 0);
 
-    // Asking to rebase posts the request in Linus's chat.
-    set(&mut rt, |app| app.open_changes(linus));
+    // Asking to rebase posts the request in Dato's chat.
+    set(&mut rt, |app| app.open_changes(dato));
     set(&mut rt, |app| {
         if let Some(view) = &mut app.changes {
             view.error = Some("These files changed on both sides: app.txt.".into());
@@ -1902,7 +1902,7 @@ fn branches_are_reviewed_merged_and_discarded_from_the_window() {
         }
     });
     press(&mut rt, "changes-rebase");
-    let channel = rt.state.core.direct_channel(linus).unwrap();
+    let channel = rt.state.core.direct_channel(dato).unwrap();
     assert_eq!(rt.state.selected, Some(channel));
     let asked = rt
         .state
@@ -2042,7 +2042,7 @@ fn every_scroller_reaches_its_end() {
 fn scrolling_up_loads_older_messages() {
     let server = rtveli_server::test_support::demo_server_with(rtveli_server::limits::Rates::unlimited());
     let mut remote = connect(&server, &server.owner);
-    let docs = rtveli_core::Workspace::channels(&remote).iter().find(|c| c.name() == "docs").map(|c| c.id).unwrap();
+    let docs = rtveli_core::Workspace::channels(&remote).iter().find(|c| c.name() == "cellar").map(|c| c.id).unwrap();
     for i in 0..420 {
         rtveli_core::Workspace::execute(&mut remote, Command::send(docs, format!("note {i}"))).unwrap();
     }
@@ -2092,7 +2092,7 @@ fn scrolling_up_loads_older_messages() {
 fn search_goes_to_messages_from_long_ago() {
     let server = rtveli_server::test_support::demo_server_with(rtveli_server::limits::Rates::unlimited());
     let mut remote = connect(&server, &server.owner);
-    let docs = rtveli_core::Workspace::channels(&remote).iter().find(|c| c.name() == "docs").map(|c| c.id).unwrap();
+    let docs = rtveli_core::Workspace::channels(&remote).iter().find(|c| c.name() == "cellar").map(|c| c.id).unwrap();
     rtveli_core::Workspace::execute(&mut remote, Command::send(docs, "the zebra migration plan")).unwrap();
     for i in 0..450 {
         rtveli_core::Workspace::execute(&mut remote, Command::send(docs, format!("note {i}"))).unwrap();
@@ -2197,7 +2197,7 @@ fn attachments_show_and_open_here() {
 fn attachments_from_a_server_come_here_to_show_and_open() {
     let server = rtveli_server::test_support::demo_server();
     let mut app = App::new(connect(&server, &server.owner));
-    let docs = app.core.channels().iter().find(|c| c.name() == "docs").map(|c| c.id).unwrap();
+    let docs = app.core.channels().iter().find(|c| c.name() == "cellar").map(|c| c.id).unwrap();
     app.open_channel(docs);
     let mut rt = runtime(app);
     let (picture, notes) = send_files(&mut rt, attach_and_send);
@@ -2223,21 +2223,21 @@ fn an_agent_that_stopped_twice_is_restarted_from_the_chat() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = App::new(Core::in_memory(Arc::new(|| {})).unwrap());
     let spec =
-        AgentSpec { name: "Ada".into(), provider: fake(), folder: dir.path().to_path_buf(), ..AgentSpec::default() };
-    let Ok(Outcome::AgentCreated(ada)) = app.core.execute(Command::CreateAgent { spec }) else { panic!("no agent") };
-    app.open_agent(ada);
+        AgentSpec { name: "Rusa".into(), provider: fake(), folder: dir.path().to_path_buf(), ..AgentSpec::default() };
+    let Ok(Outcome::AgentCreated(rusa)) = app.core.execute(Command::CreateAgent { spec }) else { panic!("no agent") };
+    app.open_agent(rusa);
     let mut rt = runtime(app);
     set(&mut rt, |app| app.composer = TextEdit::new("[crash:2] fix the failing test"));
     press(&mut rt, "send");
-    let stopped = format!("team-{}", ada.0);
+    let stopped = format!("team-{}", rusa.0);
     pump(&mut rt, Duration::from_secs(20), |app| {
         let channel = app.selected.unwrap();
-        app.core.status(ada, channel) == rtveli_core::Status::Stopped && app.core.queued(ada, channel) == 1
+        app.core.status(rusa, channel) == rtveli_core::Status::Stopped && app.core.queued(rusa, channel) == 1
     });
     rt.frame(1.0 / 60.0);
     assert!(visible(&rt, &stopped), "the strip says it stopped");
 
-    press(&mut rt, &format!("restart-{}", ada.0));
+    press(&mut rt, &format!("restart-{}", rusa.0));
     pump(&mut rt, Duration::from_secs(20), |app| {
         let channel = app.selected.unwrap();
         !app.core.any_busy()
@@ -2254,9 +2254,9 @@ fn usage_shows_what_turns_spent_and_prices_make_it_money() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = App::new(Core::in_memory(Arc::new(|| {})).unwrap());
     let spec =
-        AgentSpec { name: "Ada".into(), provider: fake(), folder: dir.path().to_path_buf(), ..AgentSpec::default() };
-    let Ok(Outcome::AgentCreated(ada)) = app.core.execute(Command::CreateAgent { spec }) else { panic!("no agent") };
-    app.open_agent(ada);
+        AgentSpec { name: "Rusa".into(), provider: fake(), folder: dir.path().to_path_buf(), ..AgentSpec::default() };
+    let Ok(Outcome::AgentCreated(rusa)) = app.core.execute(Command::CreateAgent { spec }) else { panic!("no agent") };
+    app.open_agent(rusa);
     let mut rt = runtime(app);
     let ask = |rt: &mut Runtime<App>, text: &str| {
         set(rt, |app| app.composer = TextEdit::new(text));
@@ -2268,7 +2268,7 @@ fn usage_shows_what_turns_spent_and_prices_make_it_money() {
     };
     ask(&mut rt, "fix the failing test");
     let channel = rt.state.selected.unwrap();
-    let first = rt.state.core.messages(channel).iter().find(|m| m.author.agent() == Some(ada)).map(|m| m.id).unwrap();
+    let first = rt.state.core.messages(channel).iter().find(|m| m.author.agent() == Some(rusa)).map(|m| m.id).unwrap();
     let spent = format!("spent-{}", first.0);
     assert!(rt.find(&spent).is_some(), "the turn says what it spent");
 
@@ -2294,7 +2294,7 @@ fn usage_shows_what_turns_spent_and_prices_make_it_money() {
     assert_on_screen(&rt, &["usage-unprice-custom-default"]);
 
     press(&mut rt, "rail-chats");
-    set(&mut rt, |app| app.open_agent(ada));
+    set(&mut rt, |app| app.open_agent(rusa));
     ask(&mut rt, "and the docs");
     let last = rt.state.core.messages(channel).last().and_then(|m| m.spent).unwrap();
     assert_eq!(last.cost_micros, Some(3_000 + 600 + 4_500), "1,000 fresh and 200 cached at $3, 300 at $15");
@@ -2307,30 +2307,30 @@ fn a_budget_holds_work_and_continue_once_lets_one_turn_through() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = App::new(Core::in_memory(Arc::new(|| {})).unwrap());
     let spec =
-        AgentSpec { name: "Ada".into(), provider: fake(), folder: dir.path().to_path_buf(), ..AgentSpec::default() };
-    let Ok(Outcome::AgentCreated(ada)) = app.core.execute(Command::CreateAgent { spec }) else { panic!("no agent") };
+        AgentSpec { name: "Rusa".into(), provider: fake(), folder: dir.path().to_path_buf(), ..AgentSpec::default() };
+    let Ok(Outcome::AgentCreated(rusa)) = app.core.execute(Command::CreateAgent { spec }) else { panic!("no agent") };
     let mut rt = runtime(app);
 
     press(&mut rt, "rail-settings");
     press(&mut rt, "settings-tab-usage");
     assert_on_screen(&rt, &["budgets", "budget-form", "budget-scope-workspace"]);
-    press(&mut rt, &format!("budget-scope-{}", ada.0));
+    press(&mut rt, &format!("budget-scope-{}", rusa.0));
     set(&mut rt, |app| app.usage.budget.amount = TextEdit::new("lots"));
     press(&mut rt, "budget-save");
     assert!(rt.state.usage.budget.error.is_some(), "an amount is a number");
     set(&mut rt, |app| app.usage.budget.amount = TextEdit::new("1.5k"));
     press(&mut rt, "budget-save");
     assert_eq!(rt.state.usage.budget.error, None);
-    let row = format!("budget-{}", ada.0);
+    let row = format!("budget-{}", rusa.0);
     assert_on_screen(&rt, &[row.as_str()]);
     let budgets = &rt.state.usage.report.as_ref().unwrap().budgets;
     assert_eq!(budgets.len(), 1);
     assert_eq!(budgets[0].budget.limit, rtveli_core::model::Limit::Tokens(1_500));
 
     press(&mut rt, "rail-chats");
-    set(&mut rt, |app| app.open_agent(ada));
+    set(&mut rt, |app| app.open_agent(rusa));
     let channel = rt.state.selected.unwrap();
-    let replies = |app: &App| app.core.messages(channel).iter().filter(|m| m.author.agent() == Some(ada)).count();
+    let replies = |app: &App| app.core.messages(channel).iter().filter(|m| m.author.agent() == Some(rusa)).count();
     let send = |rt: &mut Runtime<App>, text: &str| {
         set(rt, |app| app.composer = TextEdit::new(text));
         press(rt, "send");
@@ -2340,9 +2340,9 @@ fn a_budget_holds_work_and_continue_once_lets_one_turn_through() {
 
     // 1,500 spent: the next one waits, and the chat says why.
     send(&mut rt, "and the docs");
-    let held = format!("team-{}", ada.0);
-    let once = format!("continue-once-{}", ada.0);
-    pump(&mut rt, Duration::from_secs(5), |app| app.core.budget_hold(ada).is_some());
+    let held = format!("team-{}", rusa.0);
+    let once = format!("continue-once-{}", rusa.0);
+    pump(&mut rt, Duration::from_secs(5), |app| app.core.budget_hold(rusa).is_some());
     rt.frame(1.0 / 60.0);
     assert_on_screen(&rt, &[held.as_str(), once.as_str()]);
     assert_eq!(replies(&rt.state), 1, "it didn't start");
@@ -2355,12 +2355,12 @@ fn a_budget_holds_work_and_continue_once_lets_one_turn_through() {
     // Removed, nothing holds it.
     press(&mut rt, "rail-settings");
     press(&mut rt, "settings-tab-usage");
-    press(&mut rt, &format!("budget-remove-{}", ada.0));
+    press(&mut rt, &format!("budget-remove-{}", rusa.0));
     assert_eq!(rt.state.usage.report.as_ref().unwrap().budgets.len(), 1, "the first press only asks");
-    press(&mut rt, &format!("budget-remove-{}", ada.0));
+    press(&mut rt, &format!("budget-remove-{}", rusa.0));
     assert!(rt.state.usage.report.as_ref().unwrap().budgets.is_empty());
     press(&mut rt, "rail-chats");
-    set(&mut rt, |app| app.open_agent(ada));
+    set(&mut rt, |app| app.open_agent(rusa));
     send(&mut rt, "and the changelog");
     pump(&mut rt, Duration::from_secs(20), |app| !app.core.any_busy() && replies(app) == 3);
 }
@@ -2373,9 +2373,9 @@ fn a_question_card_takes_an_answer_and_the_agent_hears_it() {
     core.enable_team_tools(rtveli_mcp(), vec![]).unwrap();
     let mut app = App::new(core);
     let spec =
-        AgentSpec { name: "Ada".into(), provider: fake(), folder: dir.path().to_path_buf(), ..AgentSpec::default() };
-    let Ok(Outcome::AgentCreated(ada)) = app.core.execute(Command::CreateAgent { spec }) else { panic!("no agent") };
-    app.open_agent(ada);
+        AgentSpec { name: "Rusa".into(), provider: fake(), folder: dir.path().to_path_buf(), ..AgentSpec::default() };
+    let Ok(Outcome::AgentCreated(rusa)) = app.core.execute(Command::CreateAgent { spec }) else { panic!("no agent") };
+    app.open_agent(rusa);
     let mut rt = runtime(app);
     set(&mut rt, |app| {
         app.composer = TextEdit::new(r#"mcp ask_person {"question": "Ship on Friday?", "options": ["Yes", "Not yet"]}"#)
@@ -2409,8 +2409,8 @@ fn a_question_card_takes_an_answer_and_the_agent_hears_it() {
 #[test]
 fn an_agent_gets_mcp_servers_of_its_own_from_its_page() {
     let mut rt = preview(scenes::chat);
-    let ada = rt.state.core.agents().iter().find(|a| a.name() == "Ada").map(|a| a.id).unwrap();
-    set(&mut rt, |app| app.edit_agent(ada));
+    let rusa = rt.state.core.agents().iter().find(|a| a.name() == "Rusa").map(|a| a.id).unwrap();
+    set(&mut rt, |app| app.edit_agent(rusa));
     press(&mut rt, "agent-more");
     assert_on_screen(&rt, &["agent-mcp", "agent-mcp-name", "agent-mcp-source", "agent-mcp-add"]);
 
@@ -2433,14 +2433,16 @@ fn an_agent_gets_mcp_servers_of_its_own_from_its_page() {
     assert_eq!(rt.state.agent_editor.error, None);
     assert_on_screen(&rt, &["agent-mcp-0", "agent-mcp-1"]);
     press(&mut rt, "agent-save");
-    let kept: Vec<String> = rt.state.core.agent(ada).unwrap().spec.mcp_servers.iter().map(|s| s.name.clone()).collect();
+    let kept: Vec<String> =
+        rt.state.core.agent(rusa).unwrap().spec.mcp_servers.iter().map(|s| s.name.clone()).collect();
     assert_eq!(kept, ["github", "docs"]);
 
-    set(&mut rt, |app| app.edit_agent(ada));
+    set(&mut rt, |app| app.edit_agent(rusa));
     assert!(rt.state.agent_editor.more, "an agent with servers opens with them showing");
     press(&mut rt, "agent-mcp-remove-0");
     press(&mut rt, "agent-save");
-    let kept: Vec<String> = rt.state.core.agent(ada).unwrap().spec.mcp_servers.iter().map(|s| s.name.clone()).collect();
+    let kept: Vec<String> =
+        rt.state.core.agent(rusa).unwrap().spec.mcp_servers.iter().map(|s| s.name.clone()).collect();
     assert_eq!(kept, ["docs"]);
 }
 
@@ -2458,23 +2460,23 @@ fn a_channel_lead_is_chosen_and_its_plan_shows_under_the_message() {
         let Ok(Outcome::AgentCreated(id)) = app.core.execute(Command::CreateAgent { spec }) else { panic!("no agent") };
         id
     };
-    let ada = agent(&mut app, "Ada");
-    let linus = agent(&mut app, "Linus");
-    let spec = ChannelSpec { name: "launch".into(), topic: String::new(), members: vec![ada, linus], lead: None };
-    let Ok(Outcome::ChannelCreated(launch)) = app.core.execute(Command::CreateChannel { spec }) else { panic!() };
-    app.open_channel(launch);
+    let rusa = agent(&mut app, "Rusa");
+    let dato = agent(&mut app, "Dato");
+    let spec = ChannelSpec { name: "harvest".into(), topic: String::new(), members: vec![rusa, dato], lead: None };
+    let Ok(Outcome::ChannelCreated(harvest)) = app.core.execute(Command::CreateChannel { spec }) else { panic!() };
+    app.open_channel(harvest);
     let mut rt = runtime(app);
 
     set(&mut rt, |app| app.edit_channel());
     assert_on_screen(&rt, &["channel-lead", "lead-none"]);
-    press(&mut rt, &format!("lead-{}", ada.0));
+    press(&mut rt, &format!("lead-{}", rusa.0));
     press(&mut rt, "channel-save");
-    assert_eq!(rt.state.core.channel(launch).and_then(|c| c.spec.lead), Some(ada));
-    assert_on_screen(&rt, &[&format!("lead-badge-{}", ada.0)]);
+    assert_eq!(rt.state.core.channel(harvest).and_then(|c| c.spec.lead), Some(rusa));
+    assert_on_screen(&rt, &[&format!("lead-badge-{}", rusa.0)]);
 
     set(&mut rt, |app| {
         app.composer = TextEdit::new(
-            "ship the login fix\nmcp create_task {\"title\": \"Fix the expiry check\", \"assignee\": \"Ada\"}\nmcp create_task {\"title\": \"Review the fix\", \"assignee\": \"Linus\"}",
+            "ship the login fix\nmcp create_task {\"title\": \"Fix the expiry check\", \"assignee\": \"Rusa\"}\nmcp create_task {\"title\": \"Review the fix\", \"assignee\": \"Dato\"}",
         )
     });
     press(&mut rt, "send");
@@ -2498,20 +2500,20 @@ fn a_branch_is_reviewed_and_merged_from_the_changes_pane() {
     let dir = tempfile::tempdir().unwrap();
     let repo = git_repo(dir.path());
     let mut app = App::new(Core::in_memory(Arc::new(|| {})).unwrap());
-    let ada = isolated(&mut app, "Ada", &repo);
-    app.edit_agent(ada);
+    let rusa = isolated(&mut app, "Rusa", &repo);
+    app.edit_agent(rusa);
     let mut rt = runtime(app);
     press(&mut rt, "agent-more");
     press(&mut rt, "agent-needs-review");
     press(&mut rt, "agent-save");
-    assert!(rt.state.core.agent(ada).unwrap().spec.needs_review);
+    assert!(rt.state.core.agent(rusa).unwrap().spec.needs_review);
 
     set(&mut rt, |app| {
-        let channel = app.core.direct_channel(ada).unwrap();
+        let channel = app.core.direct_channel(rusa).unwrap();
         app.core.execute(Command::send(channel, "write app.txt changed")).unwrap();
     });
     pump(&mut rt, Duration::from_secs(20), |app| !app.core.any_busy());
-    set(&mut rt, |app| app.open_changes(ada));
+    set(&mut rt, |app| app.open_changes(rusa));
     assert_on_screen(&rt, &["review", "review-status", "review-approve", "review-changes"]);
     press(&mut rt, "changes-merge");
     assert_eq!(std::fs::read_to_string(repo.join("app.txt")).unwrap(), "one\n", "Merge waits for a review");
@@ -2521,7 +2523,7 @@ fn a_branch_is_reviewed_and_merged_from_the_changes_pane() {
     set(&mut rt, |app| app.review_note = TextEdit::new("Looks right."));
     press(&mut rt, "review-approve");
     assert!(
-        rt.state.core.branch_of(ada).and_then(|b| b.review).is_some_and(|r| r.approved && r.note == "Looks right.")
+        rt.state.core.branch_of(rusa).and_then(|b| b.review).is_some_and(|r| r.approved && r.note == "Looks right.")
     );
     press(&mut rt, "changes-merge");
     assert_eq!(std::fs::read_to_string(repo.join("app.txt")).unwrap(), "changed\n", "approved, it merges");
@@ -2586,7 +2588,7 @@ fn the_strip_above_the_composer_says_who_is_at_work() {
     let mut rt = preview(scenes::at_work);
     assert_on_screen(&rt, &["team-strip", "team-1", "team-2", "team-stop", "team-progress"]);
     let doing = text_of(&rt, "team-doing-2").unwrap_or_default();
-    assert!(doing.contains("cargo test sign_in"), "Linus's running step: {doing:?}");
+    assert!(doing.contains("cargo test booking"), "Dato's running step: {doing:?}");
     assert_eq!(text_of(&rt, "team-progress").as_deref(), Some("1/2 done"));
     press(&mut rt, "team-toggle");
     assert!(rt.find("team-2").is_none() && rt.find("team-strip").is_some(), "folded to its header");
@@ -2616,7 +2618,7 @@ fn a_chat_says_who_is_at_work_once_and_has_one_stop() {
     assert_on_screen(&rt, &["stop-all"]);
     assert!(rt.find("team-stop").is_none() && rt.find("stop").is_none(), "nobody works here");
 
-    // Ada asks: her card says so, the strip doesn't list her, and Stop is in the message box.
+    // Rusa asks: her card says so, the strip doesn't list her, and Stop is in the message box.
     let rt = preview(scenes::permission);
     assert_on_screen(&rt, &["permission-1", "stop"]);
     assert!(rt.find("team-strip").is_none() && rt.find("team-1").is_none());
@@ -2661,12 +2663,12 @@ fn phone_asks(
 fn a_paired_phone_works_with_this_computers_agents() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = App::new(Core::in_memory(Arc::new(|| {})).unwrap());
-    let ada = add_agent(&mut app, "Ada", fake(), dir.path());
-    let spec = ChannelSpec { name: "notes".into(), topic: String::new(), members: vec![ada], lead: None };
+    let rusa = add_agent(&mut app, "Rusa", fake(), dir.path());
+    let spec = ChannelSpec { name: "notes".into(), topic: String::new(), members: vec![rusa], lead: None };
     let Ok(Outcome::ChannelCreated(notes)) = app.core.execute(Command::CreateChannel { spec }) else {
         panic!("channel")
     };
-    app.open_agent(ada);
+    app.open_agent(rusa);
     let direct = app.selected.unwrap();
     let mut rt = runtime(app);
 

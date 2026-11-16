@@ -98,13 +98,13 @@ private func client(_ answers: [ScriptedTransport.Answer]) throws -> (APIClient,
 
 @Test func commandsArePostedAndTheirOutcomeRead() async throws {
     let (api, transport) = try client([.init(body: Data(#"{"ok": true, "outcome": {"Sent": {"to": [1]}}}"#.utf8))])
-    let outcome = try await api.run(.send(channel: 1, text: "@Ada deploy"))
+    let outcome = try await api.run(.send(channel: 1, text: "@Rusa deploy"))
     #expect(outcome == .sent(to: [1]))
     let request = try #require(transport.asked.first)
     #expect(request.httpMethod == "POST" && request.url?.path == "/api/command")
     #expect(request.value(forHTTPHeaderField: "Content-Type") == "application/json")
     let sent = try JSONSerialization.jsonObject(with: try #require(request.httpBody)) as? NSDictionary
-    #expect(sent == ["command": "send", "channel": 1, "text": "@Ada deploy"])
+    #expect(sent == ["command": "send", "channel": 1, "text": "@Rusa deploy"])
 }
 
 @Test func uploadsNameTheFileInTheAddress() async throws {

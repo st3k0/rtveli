@@ -32,29 +32,29 @@ const T0: i64 = 1_762_855_200_000;
 /// JavaScript number) holds.
 const EPOCH: u64 = 17_293_822_569_102_704_642;
 
-const ADA: AgentId = AgentId(1);
-const LINUS: AgentId = AgentId(2);
-const GRACE: AgentId = AgentId(3);
+const RUSA: AgentId = AgentId(1);
+const DATO: AgentId = AgentId(2);
+const EKA: AgentId = AgentId(3);
 const LAUNCH: ChannelId = ChannelId(1);
 
 fn at(minutes: i64) -> Timestamp {
     Timestamp(T0 + minutes * 60_000)
 }
 
-fn ada() -> Author {
-    Author::Agent(AgentRef { id: ADA, name: "Ada".into() })
+fn rusa() -> Author {
+    Author::Agent(AgentRef { id: RUSA, name: "Rusa".into() })
 }
 
-fn linus() -> Author {
-    Author::Agent(AgentRef { id: LINUS, name: "Linus".into() })
+fn dato() -> Author {
+    Author::Agent(AgentRef { id: DATO, name: "Dato".into() })
 }
 
 fn mirian() -> Person {
     Person { id: PersonId(1), name: "Mirian".into(), role: Role::Owner }
 }
 
-fn nino() -> Person {
-    Person { id: PersonId(2), name: "Nino".into(), role: Role::Member }
+fn lela() -> Person {
+    Person { id: PersonId(2), name: "Lela".into(), role: Role::Member }
 }
 
 fn message(id: i64, author: Author, minutes: i64, body: MessageBody) -> Message {
@@ -110,10 +110,10 @@ fn direct(id: i64, agent: AgentId, name: &str, status: Status) -> ChannelState {
 }
 
 fn snapshot() -> Snapshot {
-    let mut ada_state = agent_state(
+    let mut rusa_state = agent_state(
         agent(
-            ADA,
-            "Ada",
+            RUSA,
+            "Rusa",
             "You fix failing tests.\nKeep changes small.",
             Provider::ClaudeCode { model: Some("claude-sonnet-4-5".into()) },
             None,
@@ -121,18 +121,18 @@ fn snapshot() -> Snapshot {
         Status::Working,
         2,
     );
-    ada_state.branch = Some(BranchState {
-        name: "rtveli/ada".into(),
+    rusa_state.branch = Some(BranchState {
+        name: "rtveli/rusa".into(),
         base: "main".into(),
         changes: DiffStat { files: 2, insertions: 12, deletions: 3 },
         needs_review: false,
         review: None,
         pull_request: None,
     });
-    let linus_state = agent_state(
+    let dato_state = agent_state(
         agent(
-            LINUS,
-            "Linus",
+            DATO,
+            "Dato",
             "You review changes.",
             Provider::Codex { model: None },
             Some(Look { shape: Shape::Gem, color: Swatch::Teal }),
@@ -140,36 +140,36 @@ fn snapshot() -> Snapshot {
         Status::Idle,
         3,
     );
-    let mut grace_state = agent_state(
-        agent(GRACE, "Grace", "You write the docs.", Provider::Ollama { model: "llama3.2".into() }, None),
+    let mut eka_state = agent_state(
+        agent(EKA, "Eka", "You write the docs.", Provider::Ollama { model: "llama3.2".into() }, None),
         Status::Stopped,
         4,
     );
-    grace_state.held = Some("Grace reached today's budget.".into());
+    eka_state.held = Some("Eka reached today's budget.".into());
 
-    let launch = ChannelState {
+    let harvest = ChannelState {
         channel: Channel {
             id: LAUNCH,
             kind: ChannelKind::Group,
             spec: ChannelSpec {
-                name: "launch".into(),
+                name: "harvest".into(),
                 topic: "Ship v2".into(),
-                members: vec![ADA, LINUS],
-                lead: Some(ADA),
+                members: vec![RUSA, DATO],
+                lead: Some(RUSA),
             },
         },
         sessions: vec![
             SessionState {
-                agent: ADA,
+                agent: RUSA,
                 status: Status::Working,
                 queued: 1,
                 usage: Some(Usage { used: 41_200, size: 200_000 }),
                 streaming: false,
             },
-            session(LINUS, Status::Ready, 0, true),
+            session(DATO, Status::Ready, 0, true),
         ],
         permissions: vec![Asking {
-            agent: ADA,
+            agent: RUSA,
             request: PermissionRequest {
                 request_id: RequestId(serde_json::json!("req-7")),
                 title: "Run `cargo test`".into(),
@@ -187,7 +187,7 @@ fn snapshot() -> Snapshot {
         }],
         streaming: vec![MessageId(117)],
         asking: true,
-        preview: Some(Preview { author: linus(), text: "Reading the diff".into(), at: at(17) }),
+        preview: Some(Preview { author: dato(), text: "Reading the diff".into(), at: at(17) }),
         unread: 2,
     };
 
@@ -198,7 +198,7 @@ fn snapshot() -> Snapshot {
             channel: LAUNCH,
             schedule: None,
             steps: vec![
-                Step::Ask { agent: ADA, text: "Run the release checks.".into() },
+                Step::Ask { agent: RUSA, text: "Run the release checks.".into() },
                 Step::Approve { text: "Ship it?".into() },
             ],
             enabled: true,
@@ -207,20 +207,20 @@ fn snapshot() -> Snapshot {
     let report = Workflow {
         id: WorkflowId(2),
         spec: WorkflowSpec {
-            name: "Weekly report".into(),
+            name: "Harvest notes".into(),
             channel: LAUNCH,
             schedule: Some(Schedule { days: vec![Weekday::Monday], hour: 9, minute: 0 }),
-            steps: vec![Step::Ask { agent: GRACE, text: "Write the weekly report.".into() }],
+            steps: vec![Step::Ask { agent: EKA, text: "Write the harvest notes.".into() }],
             enabled: true,
         },
     };
 
     // One of each kind of thing that waits for a person.
     let needs = vec![
-        Need::Permission { channel: LAUNCH, agent: ADA, request: launch.permissions[0].request.clone() },
+        Need::Permission { channel: LAUNCH, agent: RUSA, request: harvest.permissions[0].request.clone() },
         Need::Question {
             channel: LAUNCH,
-            agent: Some(LINUS),
+            agent: Some(DATO),
             message: MessageId(112),
             text: "Squash the commits?".into(),
             options: vec!["Squash".into(), "Keep them".into()],
@@ -232,25 +232,25 @@ fn snapshot() -> Snapshot {
             name: "Release".into(),
             text: "Ship it?".into(),
         },
-        Need::Held { agent: GRACE, reason: "Grace reached today's budget.".into() },
+        Need::Held { agent: EKA, reason: "Eka reached today's budget.".into() },
         Need::Checks {
-            agent: ADA,
+            agent: RUSA,
             number: 12,
             url: "https://github.com/acme/app/pull/12".into(),
             failing: vec!["test".into()],
         },
-        Need::Review { task: TaskId(3), title: "Fix the sign-in test".into(), agent: Some(ADA) },
+        Need::Review { task: TaskId(3), title: "Fix the booking test".into(), agent: Some(RUSA) },
     ];
 
     Snapshot {
         me: Some(mirian()),
-        people: vec![mirian(), nino()],
-        agents: vec![ada_state, linus_state, grace_state],
+        people: vec![mirian(), lela()],
+        agents: vec![rusa_state, dato_state, eka_state],
         channels: vec![
-            launch,
-            direct(2, ADA, "Ada", Status::Idle),
-            direct(3, LINUS, "Linus", Status::Idle),
-            direct(4, GRACE, "Grace", Status::Stopped),
+            harvest,
+            direct(2, RUSA, "Rusa", Status::Idle),
+            direct(3, DATO, "Dato", Status::Idle),
+            direct(4, EKA, "Eka", Status::Stopped),
         ],
         workflows: vec![
             WorkflowState {
@@ -320,10 +320,10 @@ fn snapshot() -> Snapshot {
 fn messages() -> Vec<Message> {
     let mut spent = message(
         107,
-        ada(),
+        rusa(),
         6,
         MessageBody::Agent {
-            text: "Fixed. The expiry check was off by one:\n\n```rust\nif now >= expires_at {\n```\n\n- `src/session.rs`\n- **one** test".into(),
+            text: "Fixed. The closing-time check was off by one:\n\n```rust\nif ends_at <= closes_at {\n```\n\n- `src/booking.rs`\n- **one** test".into(),
         },
     );
     spent.spent =
@@ -331,19 +331,19 @@ fn messages() -> Vec<Message> {
     vec![
         message(
             100,
-            Author::Person(nino().as_ref()),
+            Author::Person(lela().as_ref()),
             0,
             MessageBody::User {
                 text: "Here's the failing log.".into(),
                 attachments: vec![Attachment {
                     id: AttachmentId(9),
-                    name: "sign-in.png".into(),
+                    name: "booking.png".into(),
                     size: 245_760,
-                    path: PathBuf::from("/srv/rtveli/attachments/9-sign-in.png"),
+                    path: PathBuf::from("/srv/rtveli/attachments/9-booking.png"),
                 }],
                 reply_to: Some(Reply {
                     message: MessageId(90),
-                    author: "Ada".into(),
+                    author: "Rusa".into(),
                     text: "Which test fails?".into(),
                 }),
                 edited: Some(at(1)),
@@ -354,12 +354,12 @@ fn messages() -> Vec<Message> {
             102,
             Author::Person(mirian().as_ref()),
             2,
-            MessageBody::user("@Ada fix the failing sign-in test, then get Linus to review"),
+            MessageBody::user("@Rusa fix the failing booking test, then get Dato to review"),
         ),
-        message(103, ada(), 3, MessageBody::Thought { text: "The expiry check looks off by one.".into() }),
+        message(103, rusa(), 3, MessageBody::Thought { text: "The expiry check looks off by one.".into() }),
         message(
             104,
-            ada(),
+            rusa(),
             3,
             MessageBody::Tool(ToolCall {
                 call_id: "t1".into(),
@@ -373,22 +373,22 @@ fn messages() -> Vec<Message> {
         ),
         message(
             105,
-            ada(),
+            rusa(),
             4,
             MessageBody::Tool(ToolCall {
                 call_id: "t2".into(),
-                title: "Edit src/session.rs".into(),
+                title: "Edit src/booking.rs".into(),
                 kind: "edit".into(),
                 status: ToolStatus::Completed,
                 edits: vec![
                     FileEdit::texts(
-                        "/srv/rtveli/agents/Ada/src/session.rs",
+                        "/srv/rtveli/agents/Rusa/src/booking.rs",
                         Some("if now > expires_at {\n    expire();\n}\n"),
                         "if now >= expires_at {\n    expire();\n}\n",
                     ),
-                    FileEdit::texts("/srv/rtveli/agents/Ada/notes.md", None, "Off by one.\n"),
+                    FileEdit::texts("/srv/rtveli/agents/Rusa/notes.md", None, "Off by one.\n"),
                     FileEdit::patch(
-                        "/srv/rtveli/agents/Ada/tests/sign_in.rs",
+                        "/srv/rtveli/agents/Rusa/tests/sign_in.rs",
                         "--- a/tests/sign_in.rs\n+++ b/tests/sign_in.rs\n@@ -1,3 +1,3 @@\n fn expires() {\n-    wait(1);\n+    wait(2);\n }\n",
                     ),
                 ],
@@ -398,7 +398,7 @@ fn messages() -> Vec<Message> {
         ),
         message(
             106,
-            ada(),
+            rusa(),
             5,
             MessageBody::Tool(ToolCall {
                 call_id: "t3".into(),
@@ -413,17 +413,17 @@ fn messages() -> Vec<Message> {
         spent,
         message(
             108,
-            ada(),
+            rusa(),
             7,
             MessageBody::Handoff {
-                to: AgentRef { id: LINUS, name: "Linus".into() },
+                to: AgentRef { id: DATO, name: "Dato".into() },
                 task: "Review the expiry fix.".into(),
-                branch: Some("rtveli/ada".into()),
+                branch: Some("rtveli/rusa".into()),
             },
         ),
         message(
             109,
-            ada(),
+            rusa(),
             7,
             MessageBody::Checkpoint { commit: "3f9c2ab71d0e".into(), files: 2, insertions: 12, deletions: 3 },
         ),
@@ -434,7 +434,7 @@ fn messages() -> Vec<Message> {
             MessageBody::WorkflowStep {
                 workflow: "Release".into(),
                 run: RunId(5),
-                to: AgentRef { id: ADA, name: "Ada".into() },
+                to: AgentRef { id: RUSA, name: "Rusa".into() },
                 text: "Run the release checks.".into(),
             },
         ),
@@ -451,7 +451,7 @@ fn messages() -> Vec<Message> {
         ),
         message(
             112,
-            linus(),
+            dato(),
             10,
             MessageBody::Question {
                 text: "Squash the commits?".into(),
@@ -472,7 +472,7 @@ fn messages() -> Vec<Message> {
         ),
         message(
             114,
-            linus(),
+            dato(),
             12,
             MessageBody::Question {
                 text: "Which branch?".into(),
@@ -481,8 +481,8 @@ fn messages() -> Vec<Message> {
             },
         ),
         message(115, Author::System, 13, MessageBody::Notice { text: "Stopped.".into() }),
-        message(116, ada(), 14, MessageBody::Error { text: "Claude Code stopped (exit code 1)".into() }),
-        message(117, linus(), 17, MessageBody::Agent { text: "Reading the diff".into() }),
+        message(116, rusa(), 14, MessageBody::Error { text: "Claude Code stopped (exit code 1)".into() }),
+        message(117, dato(), 17, MessageBody::Agent { text: "Reading the diff".into() }),
     ]
 }
 
@@ -530,8 +530,8 @@ fn changes() -> ChannelMessages {
         rev: 42,
         complete: false,
         messages: vec![
-            message(117, linus(), 17, MessageBody::Agent { text: "Reading the diff. It looks right.".into() }),
-            message(118, Author::System, 18, MessageBody::Notice { text: "Linus finished the review.".into() }),
+            message(117, dato(), 17, MessageBody::Agent { text: "Reading the diff. It looks right.".into() }),
+            message(118, Author::System, 18, MessageBody::Notice { text: "Dato finished the review.".into() }),
         ],
         earlier: false,
     }
@@ -541,7 +541,7 @@ fn earlier() -> EarlierMessages {
     EarlierMessages {
         messages: vec![
             message(89, Author::Person(mirian().as_ref()), -30, MessageBody::user("Morning.")),
-            message(90, ada(), -29, MessageBody::Agent { text: "Which test fails?".into() }),
+            message(90, rusa(), -29, MessageBody::Agent { text: "Which test fails?".into() }),
         ],
         more: true,
     }
@@ -550,23 +550,23 @@ fn earlier() -> EarlierMessages {
 /// The commands a phone sends.
 fn commands() -> Vec<Command> {
     vec![
-        Command::send(LAUNCH, "@Ada deploy"),
+        Command::send(LAUNCH, "@Rusa deploy"),
         Command::Send {
             channel: LAUNCH,
             text: "Here it is.".into(),
             attachments: vec![AttachmentId(9), AttachmentId(10)],
             reply_to: Some(MessageId(107)),
         },
-        Command::EditMessage { channel: LAUNCH, message: MessageId(102), text: "@Ada fix it".into() },
+        Command::EditMessage { channel: LAUNCH, message: MessageId(102), text: "@Rusa fix it".into() },
         Command::MarkRead { channel: LAUNCH, message: MessageId(117) },
-        Command::AnswerPermission { channel: LAUNCH, agent: ADA, option_id: Some("allow".into()) },
-        Command::AnswerPermission { channel: LAUNCH, agent: ADA, option_id: None },
-        Command::AddPermissionRule { agent: Some(ADA), pattern: "Run `cargo test`".into(), allow: true },
+        Command::AnswerPermission { channel: LAUNCH, agent: RUSA, option_id: Some("allow".into()) },
+        Command::AnswerPermission { channel: LAUNCH, agent: RUSA, option_id: None },
+        Command::AddPermissionRule { agent: Some(RUSA), pattern: "Run `cargo test`".into(), allow: true },
         Command::AnswerApproval { run: RunId(5), approve: true },
         Command::AnswerQuestion { channel: LAUNCH, message: MessageId(112), answer: "Squash".into() },
         Command::Cancel { channel: LAUNCH },
-        Command::RestartAgent { agent: GRACE, channel: ChannelId(4) },
-        Command::ContinueOnce { agent: GRACE },
+        Command::RestartAgent { agent: EKA, channel: ChannelId(4) },
+        Command::ContinueOnce { agent: EKA },
         Command::StopAll,
         Command::RunWorkflow { workflow: WorkflowId(2) },
     ]
@@ -582,12 +582,12 @@ fn usage() -> UsageReport {
             DaySpend { day: "Nov 11".into(), spend: spend(1_200_000, 60_000, Some(2_100_000)) },
         ],
         agents: vec![
-            Share { id: Some(ADA.0), name: "Ada".into(), spend: spend(1_200_000, 60_000, Some(2_100_000)) },
+            Share { id: Some(RUSA.0), name: "Rusa".into(), spend: spend(1_200_000, 60_000, Some(2_100_000)) },
             Share { id: None, name: "Margaret".into(), spend: spend(40_000, 2_000, None) },
         ],
         channels: vec![Share {
             id: Some(LAUNCH.0),
-            name: "launch".into(),
+            name: "harvest".into(),
             spend: spend(1_240_000, 62_000, Some(2_170_000)),
         }],
         models: vec![ModelShare {
@@ -605,8 +605,8 @@ fn usage() -> UsageReport {
                 spent: spend(1_240_000, 62_000, Some(2_170_000)),
             },
             BudgetState {
-                budget: Budget { agent: Some(GRACE), limit: Limit::Tokens(500_000) },
-                name: Some("Grace".into()),
+                budget: Budget { agent: Some(EKA), limit: Limit::Tokens(500_000) },
+                name: Some("Eka".into()),
                 spent: spend(480_000, 20_000, None),
             },
         ],
@@ -625,7 +625,7 @@ fn outcomes() -> Vec<Outcome> {
         Outcome::TaskCreated(TaskId(11)),
         Outcome::HookCreated { hook: HookId(2), token: "4f1d".into() },
         Outcome::Imported { count: 3 },
-        Outcome::Sent { to: vec![ADA, LINUS] },
+        Outcome::Sent { to: vec![RUSA, DATO] },
         Outcome::Sent { to: Vec::new() },
     ];
     for outcome in &all {

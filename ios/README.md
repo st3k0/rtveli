@@ -59,7 +59,7 @@ Settings → Workspace → Let phones connect → Pair a phone, and open the lin
 simulator on the same Mac, with `127.0.0.1` in place of the address). What's typed at the computer
 shows on the phone as "The computer".
 
-The walkthrough signs in, asks Ada in #launch, answers her permission question and approves a
+The walkthrough signs in, asks Rusa in #harvest, answers her permission question and approves a
 workflow, pressing the real buttons. It is skipped unless it's given a link:
 
 ```sh

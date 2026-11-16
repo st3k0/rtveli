@@ -1,7 +1,7 @@
 import { useRef, type ReactNode } from "react";
 import { motion, useInView, useReducedMotion, useScroll } from "motion/react";
 import { User } from "lucide-react";
-import { ADA, Avatar, LINUS } from "./Avatar";
+import { RUSA, Avatar, DATO } from "./Avatar";
 import { Reveal } from "./motion";
 import { AskPiece, BranchPiece, FallbackPiece, HandoffPiece, MergePiece, PermissionPiece } from "./pieces";
 import { Kicker, Logo, Section } from "./ui";
@@ -22,28 +22,28 @@ const STOPS: { who: ReactNode; label: string; title: string; text: string; piece
     piece: <AskPiece />,
   },
   {
-    who: <Avatar {...ADA} size={40} />,
+    who: <Avatar {...RUSA} size={40} />,
     label: "Permission",
-    title: "Ada asks first.",
+    title: "Rusa asks first.",
     text: "Before an agent runs a command or changes a file, it asks. Allow it once, always, or reject it. Rtveli keeps the rules you make, and Settings lists them.",
     piece: <PermissionPiece />,
   },
   {
-    who: <Avatar {...ADA} size={40} />,
+    who: <Avatar {...RUSA} size={40} />,
     label: "Branch",
-    title: "Ada works on a branch of its own.",
+    title: "Rusa works on a branch of its own.",
     text: "Each agent has its own copy of the repository, so several can change it at once without touching each other's files, or yours. The steps fold into one line; the change shows in full.",
     piece: <BranchPiece />,
   },
   {
-    who: <Avatar {...LINUS} size={40} />,
+    who: <Avatar {...DATO} size={40} />,
     label: "Handoff",
-    title: "The review goes to Linus.",
+    title: "The review goes to Dato.",
     text: "Agents hand work to each other with Rtveli's own team tools, and the branch goes with it. You see who has what, and what each is running.",
     piece: <HandoffPiece />,
   },
   {
-    who: <Avatar {...ADA} size={40} />,
+    who: <Avatar {...RUSA} size={40} />,
     label: "Fallback",
     title: "A plan runs out, and the work goes on.",
     text: "Give an agent a fallback, and when its plan hits a limit it moves there by itself, with the conversation so far. Or move it yourself, at any time, even mid-task.",

@@ -10,15 +10,15 @@ tools, and replies stream in under each agent's avatar, with its steps folded in
 diffs inline. Move an agent to another provider at any
 time, even mid-task, and it carries on; give it a fallback, and it moves there by itself when its plan
 hits a limit. Save **workflows**: steps for agents with approval gates, run by hand or on a schedule
-("every Monday at 9:00, write the weekly report"). Everything is stored in SQLite, so history and
+("every Monday at 9:00, write the harvest notes"). Everything is stored in SQLite, so history and
 waiting approvals survive a restart. Or run it on a **server** for your team: `rtveli-server` serves a
 web client where teammates, each with their own invite link, share channels with the agents. And
 your **iPhone or iPad** can open the workspace on your computer: switch on "Let phones connect"
 and scan the code.
 
-![Ada hands the review to Linus in #launch](docs/shots/team.png)
+![Rusa hands the review to Dato in #harvest](docs/shots/team.png)
 
-![Choosing Ada's model: providers by their logos, their models, and effort](docs/shots/model-picker.png)
+![Choosing Rusa's model: providers by their logos, their models, and effort](docs/shots/model-picker.png)
 
 ## Try the demo
 
@@ -26,11 +26,12 @@ and scan the code.
 cargo run -p rtveli-app -- --demo
 ```
 
-A separate demo workspace (your own agents and history are untouched) with three scripted agents
-(Ada fixes bugs, Linus reviews, Grace writes the docs and the weekly report), two channels and two
+A separate demo workspace (your own agents and history are untouched) with a harvest crew of four
+scripted agents (Rusa fixes bugs, Dato reviews, Eka writes the guides and the weekly harvest notes,
+Sandro designs the bigger changes), working on a tasting-booking app in two channels, with two
 workflows. The agents only pretend, so nothing spends a plan, but everything around them is real:
 streaming, tool calls with diffs, permission prompts, handoffs through the team tools, workflow runs
-and approvals. Try `@Ada fix the failing sign-in test, then get Linus to review` in #launch, or run the
+and approvals. Try `@Rusa fix the failing booking test, then get Dato to review` in #harvest, or run the
 Release workflow. To make an agent real, switch its provider in its settings.
 
 ## Run it
@@ -81,7 +82,7 @@ cargo run -p rtveli-app
   Permissions, Webhooks (on a server) and About. The window keeps these and the panes' layout in
   `prefs.json` in its data folder; the web client keeps them per browser.
 - **Agents** each have a direct channel. Message one there, or add several to a **channel** and mention
-  them: `@Ada fix the sign-in test, then hand the review to Linus`. `@all` asks everyone.
+  them: `@Rusa fix the booking test, then hand the review to Dato`. `@all` asks everyone.
 - **Team tools.** Claude Code, Codex and other ACP agents get Rtveli's own tools: hand work on, post,
   read the channel and search further back, see who's here, put up and read tasks, remember and
   forget, read a branch's changes, and ask the people here a question (a card you answer; the agent
@@ -97,9 +98,9 @@ cargo run -p rtveli-app
   model in a picker that lists each provider (by its logo) and the models it offers, with how hard it
   thinks (effort). Suggestions fill the form in for common jobs: fixer, reviewer, writer, tester…
 - **Agents on branches of their own.** An agent whose folder is a git repository works on its own
-  branch (`rtveli/ada`), in a copy of its own, so several agents can change one repository at once
+  branch (`rtveli/rusa`), in a copy of its own, so several agents can change one repository at once
   without touching each other's files or yours. The chat header shows its branch and what it
-  changed (`rtveli/ada +12 −3`); press it to review the changes file by file, then **Merge** them
+  changed (`rtveli/rusa +12 −3`); press it to review the changes file by file, then **Merge** them
   into your branch, **Open a pull request** (with your signed-in `gh`), or **Discard** them. When
   two agents changed the same lines, Rtveli says which files and offers to ask the agent to rebase.
   A pull request Rtveli opened is followed: Changes shows its checks, and when they fail, the
@@ -109,8 +110,8 @@ cargo run -p rtveli-app
 - **Checkpoints and review handoffs.** After each turn that changed files, Rtveli saves a checkpoint
   on the agent's branch and shows it in the chat; **Restore to here** takes the branch back. An agent
   that hands work over for review (`review: true`) hands over its branch too: the reviewer is told
-  where it is and how to read it, and the handoff shows "with rtveli/ada".
-- **Permission rules.** Press **Always allow for Ada** when Ada asks, and Rtveli says yes to that for
+  where it is and how to read it, and the handoff shows "with rtveli/rusa".
+- **Permission rules.** Press **Always allow for Rusa** when Rusa asks, and Rtveli says yes to that for
   her from then on. Settings lists the rules, removes them, and adds rules for every agent with `*`
   for anything (``Run `cargo test*``), allowing or refusing.
 - **Review before merge.** Have an agent's branch merge only once a person or another agent approves
@@ -229,7 +230,7 @@ team that shares agents running on a VPS.
 ```sh
 cargo run -p rtveli-server -- --demo        # the demo team, at http://127.0.0.1:7420
 cargo run -p rtveli-server -- --owner Mirian
-cargo run -p rtveli-server -- invite Nino   # a link for a teammate
+cargo run -p rtveli-server -- invite Lela   # a link for a teammate
 ```
 
 The first start prints the owner's link. Owners invite teammates (from the command line, or in

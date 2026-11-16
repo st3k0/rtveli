@@ -44,31 +44,31 @@ pub const SCENES: &[Scene] = &[
     ("needs", needs),
 ];
 
-/// Everything that waits on the user at once, on its own page: Linus asks before running a
-/// command in his chat, and asks the team something in #launch; the weekly report waits to be
-/// approved; a task of Ada's is ready to check.
+/// Everything that waits on the user at once, on its own page: Dato asks before running a
+/// command in his chat, and asks the team something in #harvest; the harvest notes wait to be
+/// approved; a task of Rusa's is ready to check.
 pub fn needs(app: &mut App) {
     use rtveli_core::model::{TaskSpec, TaskStatus};
     approval(app);
     let agents: Vec<AgentId> = app.core.agents().iter().map(|a| a.id).collect();
-    let (Some(&ada), Some(&linus)) = (agents.first(), agents.get(1)) else { return };
-    let Some(launch) = app.selected else { return };
+    let (Some(&rusa), Some(&dato)) = (agents.first(), agents.get(1)) else { return };
+    let Some(harvest) = app.selected else { return };
     let question = MessageBody::Question {
         text: "Squash the commits before merging, or keep them?".into(),
         options: vec!["Squash".into(), "Keep them".into()],
         answer: None,
     };
-    event(app, linus, launch, SessionEvent::Ready { session_id: "preview".into(), resumed: false });
-    if let Err(e) = core(app).post_as(launch, linus, question) {
+    event(app, dato, harvest, SessionEvent::Ready { session_id: "preview".into(), resumed: false });
+    if let Err(e) = core(app).post_as(harvest, dato, question) {
         panic!("preview question: {e}");
     }
-    let own = direct(app, linus);
-    event(app, linus, own, SessionEvent::Ready { session_id: "preview".into(), resumed: false });
-    say(app, own, "Review the session refactor.");
-    event(app, linus, own, tool("n1", "Run `cargo test`", "execute", ToolStatus::Pending, vec![]));
+    let own = direct(app, dato);
+    event(app, dato, own, SessionEvent::Ready { session_id: "preview".into(), resumed: false });
+    say(app, own, "Review the opening-hours change.");
+    event(app, dato, own, tool("n1", "Run `cargo test`", "execute", ToolStatus::Pending, vec![]));
     event(
         app,
-        linus,
+        dato,
         own,
         SessionEvent::PermissionRequest(PermissionRequest {
             request_id: RequestId(9.into()),
@@ -80,7 +80,7 @@ pub fn needs(app: &mut App) {
             mcp_server: None,
         }),
     );
-    let spec = TaskSpec { title: "Fix the failing sign-in test".into(), assignee: Some(ada), ..TaskSpec::default() };
+    let spec = TaskSpec { title: "Fix the failing booking test".into(), assignee: Some(rusa), ..TaskSpec::default() };
     if let Ok(Outcome::TaskCreated(task)) = app.core.execute(Command::CreateTask { spec }) {
         let _ = app.core.execute(Command::MoveTask { task, status: TaskStatus::Review });
     }
@@ -94,8 +94,8 @@ pub fn board(app: &mut App) {
     let agents: Vec<AgentId> = app.core.agents().iter().map(|a| a.id).collect();
     let tasks = [
         ("Write the release notes", agents.get(1), TaskStatus::Todo, "Everything since v1.4."),
-        ("Fix the failing sign-in test", agents.first(), TaskStatus::Doing, "The expiry check is off by one."),
-        ("Review the session refactor", agents.get(1), TaskStatus::Review, ""),
+        ("Fix the failing booking test", agents.first(), TaskStatus::Doing, "The closing-time check is off by one."),
+        ("Review the opening-hours change", agents.get(1), TaskStatus::Review, ""),
         ("Bump the MSRV to 1.99", agents.first(), TaskStatus::Done, ""),
     ];
     for (title, assignee, status, notes) in tasks {
@@ -108,17 +108,17 @@ pub fn board(app: &mut App) {
     app.open_board();
 }
 
-/// Writing in #launch: an `@` lists who and what it could be.
+/// Writing in #harvest: an `@` lists who and what it could be.
 pub fn mention(app: &mut App) {
     team(app);
     if let Some(folder) = app.core.agents().first().map(|a| a.spec.folder.clone()) {
         let _ = std::fs::create_dir_all(folder.join("src"));
-        for file in ["src/session.rs", "src/session_store.rs", "SECURITY.md"] {
+        for file in ["src/booking.rs", "src/booking_slots.rs", "SEASON.md"] {
             let _ = std::fs::write(folder.join(file), "");
         }
     }
     app.suggest_key(&rune::KeyEvent { key: rune::Key::Text("@".into()), mods: rune::Mods::default() });
-    app.composer = rune::TextEdit::new("Linus, check @se");
+    app.composer = rune::TextEdit::new("Dato, check @se");
     app.composer.focused = true;
 }
 
@@ -127,7 +127,7 @@ pub fn palette(app: &mut App) {
     team(app);
     app.toggle_palette();
     if let Some(palette) = &mut app.palette {
-        palette.query = rune::TextEdit::new("sign");
+        palette.query = rune::TextEdit::new("book");
     }
     app.palette_edited();
 }
@@ -169,7 +169,7 @@ pub fn welcome(app: &mut App) {
     app.new_agent();
 }
 
-/// Ada's chat with a reply to her fix sent, and another being written.
+/// Rusa's chat with a reply to her fix sent, and another being written.
 pub fn reply(app: &mut App) {
     chat(app);
     let Some(channel) = app.selected else { return };
@@ -178,7 +178,7 @@ pub fn reply(app: &mut App) {
     else {
         return;
     };
-    let text = "Why `>=` and not `>`? Tokens are checked to the second.".to_string();
+    let text = "Why `<=` and not `<`? A tasting may end right at closing.".to_string();
     if let Err(e) = app.core.execute(Command::Send { channel, text, attachments: Vec::new(), reply_to: Some(fix) }) {
         panic!("preview reply: {e}");
     }
@@ -186,7 +186,7 @@ pub fn reply(app: &mut App) {
     app.composer = rune::TextEdit::new("And the other tests?");
 }
 
-/// Ada's chat with your first message being changed in place.
+/// Rusa's chat with your first message being changed in place.
 pub fn edit(app: &mut App) {
     chat(app);
     let Some(channel) = app.selected else { return };
@@ -198,75 +198,78 @@ pub fn edit(app: &mut App) {
         .map(|m| (m.id, m.body.text().unwrap_or_default().to_string()));
     if let Some((id, text)) = mine {
         app.begin_edit(id, &text);
-        app.editing = Some((id, rune::TextEdit::new("The sign-in and sign-out tests fail. Can you fix both?")));
+        app.editing = Some((id, rune::TextEdit::new("The booking and cancelling tests fail. Can you fix both?")));
     }
 }
 
-/// Ada has fixed a bug in her direct channel: a tool call with its diff, and a Markdown reply.
+/// Rusa has fixed a bug in her direct channel: a tool call with its diff, and a Markdown reply.
 pub fn chat(app: &mut App) {
-    let (ada, _) = team_of_two(app);
-    let channel = direct(app, ada);
+    let (rusa, _) = team_of_two(app);
+    let channel = direct(app, rusa);
     app.open_channel(channel);
-    let folder = app.core.agent(ada).map(|a| a.spec.folder.clone()).unwrap_or_default();
+    let folder = app.core.agent(rusa).map(|a| a.spec.folder.clone()).unwrap_or_default();
 
-    event(app, ada, channel, SessionEvent::Ready { session_id: "preview".into(), resumed: false });
-    say(app, channel, "The sign-in test fails. Can you fix it?");
+    event(app, rusa, channel, SessionEvent::Ready { session_id: "preview".into(), resumed: false });
+    say(app, channel, "The booking test fails. Can you fix it?");
     event(
         app,
-        ada,
+        rusa,
         channel,
         run(
             "t1",
-            "cargo test sign_in",
+            "cargo test booking",
             ToolStatus::Failed,
-            "running 1 test\ntest session::sign_in ... FAILED\n\nassertion failed: !session.expired(now)\n\ntest result: FAILED. 0 passed; 1 failed",
+            "running 1 test\ntest booking::last_slot ... FAILED\n\nassertion failed: day.fits(&last_tasting)\n\ntest result: FAILED. 0 passed; 1 failed",
         ),
     );
     event(
         app,
-        ada,
+        rusa,
         channel,
-        tool("t2", "Edit src/session.rs", "edit", ToolStatus::Completed, vec![expiry_fix(&folder)]),
+        tool("t2", "Edit src/booking.rs", "edit", ToolStatus::Completed, vec![booking_fix(&folder)]),
     );
     event(
         app,
-        ada,
+        rusa,
         channel,
         run(
             "t3",
-            "cargo test sign_in",
+            "cargo test booking",
             ToolStatus::Completed,
-            "running 1 test\ntest session::sign_in ... ok\n\ntest result: ok. 1 passed",
+            "running 1 test\ntest booking::last_slot ... ok\n\ntest result: ok. 1 passed",
         ),
     );
     for chunk in [
-        "Fixed. The session check used `>` where it needed `>=`, so a token ",
-        "expiring at the exact second still counted as valid.\n\n",
-        "- Changed `expired` in `src/session.rs`\n- `cargo test sign_in` passes now",
+        "Fixed. The booking check used `<` where it needed `<=`, so a tasting ",
+        "ending exactly at closing time was refused.\n\n",
+        "- Changed `fits` in `src/booking.rs`\n- `cargo test booking` passes now",
     ] {
-        event(app, ada, channel, SessionEvent::MessageChunk(chunk.into()));
+        event(app, rusa, channel, SessionEvent::MessageChunk(chunk.into()));
     }
-    event(app, ada, channel, SessionEvent::Usage { used: 43_700, size: 1_000_000 });
-    event(app, ada, channel, SessionEvent::Tokens(Tokens { input: 18_400, output: 2_150, cached: 12_000 }));
-    event(app, ada, channel, SessionEvent::TurnEnded { stop_reason: "end_turn".into() });
+    event(app, rusa, channel, SessionEvent::Usage { used: 43_700, size: 1_000_000 });
+    event(app, rusa, channel, SessionEvent::Tokens(Tokens { input: 18_400, output: 2_150, cached: 12_000 }));
+    event(app, rusa, channel, SessionEvent::TurnEnded { stop_reason: "end_turn".into() });
 }
 
-/// You send Ada a screenshot and a log: the picture shows as itself, the log as a chip.
+/// You send Rusa a screenshot and a log: the picture shows as itself, the log as a chip.
 pub fn files(app: &mut App) {
     chat(app);
     let Some(channel) = app.selected else { return };
-    let attached = [("login-error.png", screenshot()), ("server.log", b"ERROR session expired at 09:00:00\n".to_vec())]
-        .into_iter()
-        .filter_map(|(name, bytes)| app.core.attach(name, &bytes).ok())
-        .map(|a| a.id)
-        .collect();
+    let attached = [
+        ("booking-error.png", screenshot()),
+        ("server.log", b"ERROR tasting refused: ends 18:00, cellar closes 18:00\n".to_vec()),
+    ]
+    .into_iter()
+    .filter_map(|(name, bytes)| app.core.attach(name, &bytes).ok())
+    .map(|a| a.id)
+    .collect();
     let text = "Still failing after the update. Here's the page and the server log.".to_string();
     if let Err(e) = app.core.execute(Command::Send { channel, text, attachments: attached, reply_to: None }) {
         panic!("preview message: {e}");
     }
 }
 
-/// A made-up screenshot: a sign-in card with an error banner, as PNG bytes.
+/// A made-up screenshot: a booking card with an error banner, as PNG bytes.
 fn screenshot() -> Vec<u8> {
     let (w, h) = (520u32, 322u32);
     let mut rgba = Vec::with_capacity((w * h * 4) as usize);
@@ -296,17 +299,17 @@ fn screenshot() -> Vec<u8> {
     bytes.unwrap_or_default()
 }
 
-/// Ada is mid-turn and asks before running a command.
+/// Rusa is mid-turn and asks before running a command.
 pub fn permission(app: &mut App) {
     chat(app);
     let Some(channel) = app.selected else { return };
-    let ada = AgentId(1);
+    let rusa = AgentId(1);
     say(app, channel, "Run the whole test suite.");
-    event(app, ada, channel, SessionEvent::MessageChunk("I'll run all the tests.".into()));
-    event(app, ada, channel, tool("t4", "Run `cargo test`", "execute", ToolStatus::Pending, vec![]));
+    event(app, rusa, channel, SessionEvent::MessageChunk("I'll run all the tests.".into()));
+    event(app, rusa, channel, tool("t4", "Run `cargo test`", "execute", ToolStatus::Pending, vec![]));
     event(
         app,
-        ada,
+        rusa,
         channel,
         SessionEvent::PermissionRequest(PermissionRequest {
             request_id: RequestId(7.into()),
@@ -321,51 +324,55 @@ pub fn permission(app: &mut App) {
     );
 }
 
-/// In #launch, Ada fixes the bug and hands the review to Linus, who is on it.
+/// In #harvest, Rusa fixes the bug and hands the review to Dato, who is on it.
 pub fn team(app: &mut App) {
-    let (ada, linus) = team_of_two(app);
-    let spec =
-        ChannelSpec { name: "launch".into(), topic: "Ship v2 by Friday".into(), members: vec![ada, linus], lead: None };
-    let Ok(Outcome::ChannelCreated(launch)) = app.core.execute(Command::CreateChannel { spec }) else {
+    let (rusa, dato) = team_of_two(app);
+    let spec = ChannelSpec {
+        name: "harvest".into(),
+        topic: "Open the autumn bookings by Friday".into(),
+        members: vec![rusa, dato],
+        lead: None,
+    };
+    let Ok(Outcome::ChannelCreated(harvest)) = app.core.execute(Command::CreateChannel { spec }) else {
         panic!("preview channel")
     };
-    app.open_channel(launch);
-    let folder = app.core.agent(ada).map(|a| a.spec.folder.clone()).unwrap_or_default();
+    app.open_channel(harvest);
+    let folder = app.core.agent(rusa).map(|a| a.spec.folder.clone()).unwrap_or_default();
 
-    event(app, ada, launch, SessionEvent::Ready { session_id: "preview".into(), resumed: false });
-    event(app, linus, launch, SessionEvent::Ready { session_id: "preview".into(), resumed: false });
+    event(app, rusa, harvest, SessionEvent::Ready { session_id: "preview".into(), resumed: false });
+    event(app, dato, harvest, SessionEvent::Ready { session_id: "preview".into(), resumed: false });
     // How much of each plan is used, as Claude Code and Codex report it.
     let window = |label: &str, used_percent: f32| rtveli_core::model::UsageWindow {
         label: label.into(),
         used_percent,
         resets_at: None,
     };
-    event(app, ada, launch, SessionEvent::PlanUsage(vec![window("5-hour", 62.0)]));
-    event(app, linus, launch, SessionEvent::PlanUsage(vec![window("5-hour", 18.0), window("Weekly", 41.0)]));
-    say(app, launch, "@Ada the sign-in test fails. Fix it, then get Linus to review.");
+    event(app, rusa, harvest, SessionEvent::PlanUsage(vec![window("5-hour", 62.0)]));
+    event(app, dato, harvest, SessionEvent::PlanUsage(vec![window("5-hour", 18.0), window("Weekly", 41.0)]));
+    say(app, harvest, "@Rusa the booking test fails. Fix it, then get Dato to review.");
     event(
         app,
-        ada,
-        launch,
-        tool("t1", "Edit src/session.rs", "edit", ToolStatus::Completed, vec![expiry_fix(&folder)]),
+        rusa,
+        harvest,
+        tool("t1", "Edit src/booking.rs", "edit", ToolStatus::Completed, vec![booking_fix(&folder)]),
     );
-    event(app, ada, launch, tool("t2", "Run `cargo test sign_in`", "execute", ToolStatus::Completed, vec![]));
-    event(app, ada, launch, tool("h1", "mcp__rtveli__handoff", "other", ToolStatus::Completed, vec![]));
+    event(app, rusa, harvest, tool("t2", "Run `cargo test booking`", "execute", ToolStatus::Completed, vec![]));
+    event(app, rusa, harvest, tool("h1", "mcp__rtveli__handoff", "other", ToolStatus::Completed, vec![]));
     let handoff = MessageBody::Handoff {
         branch: None,
-        to: AgentRef { id: linus, name: "Linus".into() },
+        to: AgentRef { id: dato, name: "Dato".into() },
         task:
-            "Review the expiry fix in `src/session.rs` (`>` became `>=`). Run `cargo test` and reply with your verdict."
+            "Review the booking fix in `src/booking.rs` (`<` became `<=`). Run `cargo test` and reply with your verdict."
                 .into(),
     };
-    if let Err(e) = core(app).post_as(launch, ada, handoff) {
+    if let Err(e) = core(app).post_as(harvest, rusa, handoff) {
         panic!("preview handoff: {e}");
     }
-    event(app, ada, launch, SessionEvent::MessageChunk("Fixed, and handed the review to Linus.".into()));
-    event(app, ada, launch, SessionEvent::Tokens(Tokens { input: 24_800, output: 3_100, cached: 16_000 }));
-    event(app, ada, launch, SessionEvent::TurnEnded { stop_reason: "end_turn".into() });
-    event(app, linus, launch, tool("r1", "Run `cargo test`", "execute", ToolStatus::InProgress, vec![]));
-    if let Err(e) = core(app).post_as(launch, linus, MessageBody::Agent { text: "On it.".into() }) {
+    event(app, rusa, harvest, SessionEvent::MessageChunk("Fixed, and handed the review to Dato.".into()));
+    event(app, rusa, harvest, SessionEvent::Tokens(Tokens { input: 24_800, output: 3_100, cached: 16_000 }));
+    event(app, rusa, harvest, SessionEvent::TurnEnded { stop_reason: "end_turn".into() });
+    event(app, dato, harvest, tool("r1", "Run `cargo test`", "execute", ToolStatus::InProgress, vec![]));
+    if let Err(e) = core(app).post_as(harvest, dato, MessageBody::Agent { text: "On it.".into() }) {
         panic!("preview post: {e}");
     }
 }
@@ -376,21 +383,21 @@ pub fn agent_editor(app: &mut App) {
     app.edit_agent(AgentId(1));
 }
 
-/// Editing Ada, with the model picker open on Claude Code's models.
+/// Editing Rusa, with the model picker open on Claude Code's models.
 pub fn model_picker(app: &mut App) {
     chat(app);
-    let ada = AgentId(1);
-    let channel = direct(app, ada);
+    let rusa = AgentId(1);
+    let channel = direct(app, rusa);
     let models = [("opus", "Claude Opus 5.5"), ("sonnet", "Claude Sonnet 5.5"), ("haiku", "Claude Haiku 5.5")]
         .map(|(id, name)| rtveli_core::model::ModelOption { id: id.into(), name: name.into() });
-    event(app, ada, channel, SessionEvent::Models(models.to_vec()));
-    app.edit_agent(ada);
+    event(app, rusa, channel, SessionEvent::Models(models.to_vec()));
+    app.edit_agent(rusa);
     app.agent_editor.provider.model = rune::TextEdit::new("sonnet");
     app.set_effort(Some(rtveli_core::model::Effort::High));
     app.open_picker(crate::app::Which::Main);
 }
 
-/// Ada's steps opened, with what each ran and printed, and a reply's actions under the pointer.
+/// Rusa's steps opened, with what each ran and printed, and a reply's actions under the pointer.
 pub fn steps(app: &mut App) {
     chat(app);
     let Some(channel) = app.selected else { return };
@@ -416,40 +423,40 @@ pub fn light(app: &mut App) {
     app.prefs.text_size = crate::app::TextSize::Large;
 }
 
-/// #launch is led by Ada: a message that mentions nobody goes to her, and her plan shows under
+/// #harvest is led by Rusa: a message that mentions nobody goes to her, and her plan shows under
 /// it, one task done and one under way.
 pub fn plan(app: &mut App) {
     use rtveli_core::model::{TaskSpec, TaskStatus};
-    let (ada, linus) = team_of_two(app);
+    let (rusa, dato) = team_of_two(app);
     let spec = ChannelSpec {
-        name: "launch".into(),
-        topic: "Ship v2 by Friday".into(),
-        members: vec![ada, linus],
-        lead: Some(ada),
+        name: "harvest".into(),
+        topic: "Open the autumn bookings by Friday".into(),
+        members: vec![rusa, dato],
+        lead: Some(rusa),
     };
-    let Ok(Outcome::ChannelCreated(launch)) = app.core.execute(Command::CreateChannel { spec }) else {
+    let Ok(Outcome::ChannelCreated(harvest)) = app.core.execute(Command::CreateChannel { spec }) else {
         panic!("preview channel")
     };
-    app.open_channel(launch);
+    app.open_channel(harvest);
     // A preview session first, so the message doesn't start a real one.
-    event(app, ada, launch, SessionEvent::Ready { session_id: "preview".into(), resumed: false });
-    say(app, launch, "Ship the sign-in fix today, reviewed.");
-    let Some(asked) = app.core.messages(launch).iter().rev().find(|m| m.body.text().is_some()).map(|m| m.id) else {
+    event(app, rusa, harvest, SessionEvent::Ready { session_id: "preview".into(), resumed: false });
+    say(app, harvest, "Ship the booking fix today, reviewed.");
+    let Some(asked) = app.core.messages(harvest).iter().rev().find(|m| m.body.text().is_some()).map(|m| m.id) else {
         return;
     };
-    let reply = "Two parts: I'll fix the expiry check, and Linus reviews it before it ships.";
-    event(app, ada, launch, SessionEvent::MessageChunk(reply.into()));
-    event(app, ada, launch, SessionEvent::TurnEnded { stop_reason: "end_turn".into() });
+    let reply = "Two parts: I'll fix the closing-time check, and Dato reviews it before it ships.";
+    event(app, rusa, harvest, SessionEvent::MessageChunk(reply.into()));
+    event(app, rusa, harvest, SessionEvent::TurnEnded { stop_reason: "end_turn".into() });
     let tasks = [
-        ("Fix the session expiry check", "Tokens expire a second early: `>` should be `>=`.", ada, TaskStatus::Done),
-        ("Review the expiry fix", "Check the boundary and run cargo test sign_in.", linus, TaskStatus::Doing),
+        ("Fix the closing-time check", "The last tasting is refused: `<` should be `<=`.", rusa, TaskStatus::Done),
+        ("Review the booking fix", "Check the boundary and run cargo test booking.", dato, TaskStatus::Doing),
     ];
     for (title, notes, who, status) in tasks {
         let spec = TaskSpec {
             title: title.into(),
             notes: notes.into(),
             assignee: Some(who),
-            channel: Some(launch),
+            channel: Some(harvest),
             source: None,
         };
         let Some(core) = app.core.local() else { return };
@@ -460,15 +467,15 @@ pub fn plan(app: &mut App) {
     }
 }
 
-/// The plan under way: Ada's part done, Linus at work on his, mid-step, and the strip above the
+/// The plan under way: Rusa's part done, Dato at work on his, mid-step, and the strip above the
 /// composer saying so.
 pub fn at_work(app: &mut App) {
     plan(app);
-    let (Some(launch), Some(linus)) = (app.selected, app.core.agents().get(1).map(|a| a.id)) else { return };
-    event(app, linus, launch, SessionEvent::Ready { session_id: "preview".into(), resumed: false });
-    say(app, launch, "@Linus run the whole sign-in suite while you're at it.");
-    event(app, linus, launch, SessionEvent::MessageChunk("Reviewing the boundary first, then the suite.".into()));
-    event(app, linus, launch, tool("a1", "Run `cargo test sign_in`", "execute", ToolStatus::InProgress, vec![]));
+    let (Some(harvest), Some(dato)) = (app.selected, app.core.agents().get(1).map(|a| a.id)) else { return };
+    event(app, dato, harvest, SessionEvent::Ready { session_id: "preview".into(), resumed: false });
+    say(app, harvest, "@Dato run the whole booking suite while you're at it.");
+    event(app, dato, harvest, SessionEvent::MessageChunk("Reviewing the boundary first, then the suite.".into()));
+    event(app, dato, harvest, tool("a1", "Run `cargo test booking`", "execute", ToolStatus::InProgress, vec![]));
 }
 
 /// Settings, with the team's providers.
@@ -535,26 +542,26 @@ pub fn activity(app: &mut App) {
     use rtveli_core::model::{Author, HookSpec, Role};
     team(app);
     if let Some(core) = app.core.local() {
-        let (nino, _) = core.invite("Nino", Role::Member).unwrap_or_else(|e| panic!("preview invite: {e}"));
+        let (lela, _) = core.invite("Lela", Role::Member).unwrap_or_else(|e| panic!("preview invite: {e}"));
         let spec = HookSpec { name: "GitHub issues".into(), assignee: None, channel: None, start: false };
         if let Ok(rtveli_core::Outcome::HookCreated { token, .. }) = core.execute(Command::CreateHook { spec }) {
-            let issue = serde_json::json!({ "action": "opened", "issue": { "number": 41, "title": "Sign-in times out on slow networks", "body": "", "html_url": "https://github.com/acme/app/issues/41" } });
+            let issue = serde_json::json!({ "action": "opened", "issue": { "number": 41, "title": "Group bookings ignore the cellar's holidays", "body": "", "html_url": "https://github.com/acme/app/issues/41" } });
             let _ = core.hook_task(&token, &issue);
         }
-        let _ = core.acting_as(Author::Person(nino.as_ref()), |core| core.invite("Kim", Role::Member));
+        let _ = core.acting_as(Author::Person(lela.as_ref()), |core| core.invite("Keti", Role::Member));
     }
     app.open_settings_tab(crate::app::SettingsTab::Activity);
 }
 
-/// Settings → Usage after a month of the team's work, Linus's model priced.
+/// Settings → Usage after a month of the team's work, Dato's model priced.
 pub fn usage(app: &mut App) {
     team(app);
     let price = ModelPrice { model: "gpt-6-luna".into(), input: 1.25, output: 10.0, cached: Some(0.125) };
     if let Err(e) = app.core.execute(Command::SetPrice { price }) {
         panic!("preview price: {e}");
     }
-    let (Some(ada), Some(linus)) = (agent_named(app, "Ada"), agent_named(app, "Linus")) else { return };
-    let Some(launch) = app.core.channels().iter().find(|c| c.name() == "launch").map(|c| c.id) else { return };
+    let (Some(rusa), Some(dato)) = (agent_named(app, "Rusa"), agent_named(app, "Dato")) else { return };
+    let Some(harvest) = app.core.channels().iter().find(|c| c.name() == "harvest").map(|c| c.id) else { return };
     let day = 24 * 60 * 60 * 1000;
     let now = rtveli_core::model::Timestamp::now().0;
     for i in 0..30u64 {
@@ -564,20 +571,20 @@ pub fn usage(app: &mut App) {
             continue;
         }
         let at = rtveli_core::model::Timestamp(now - (29 - i as i64) * day);
-        let ada_tokens = Tokens { input: busy * 41_000, output: busy * 5_200, cached: busy * 26_000 };
-        let linus_tokens = Tokens { input: busy * 17_000, output: busy * 2_400, cached: busy * 9_000 };
-        for (agent, tokens) in [(ada, ada_tokens), (linus, linus_tokens)] {
+        let rusa_tokens = Tokens { input: busy * 41_000, output: busy * 5_200, cached: busy * 26_000 };
+        let dato_tokens = Tokens { input: busy * 17_000, output: busy * 2_400, cached: busy * 9_000 };
+        for (agent, tokens) in [(rusa, rusa_tokens), (dato, dato_tokens)] {
             if let Some(core) = app.core.local()
-                && let Err(e) = core.record_spend_at(agent, launch, tokens, at)
+                && let Err(e) = core.record_spend_at(agent, harvest, tokens, at)
             {
                 panic!("preview spend: {e}");
             }
         }
     }
-    // A monthly cap with room left, and Ada's daily one nearly reached.
+    // A monthly cap with room left, and Rusa's daily one nearly reached.
     let budgets = [
         rtveli_core::model::Budget { agent: None, limit: rtveli_core::model::Limit::Tokens(25_000_000) },
-        rtveli_core::model::Budget { agent: Some(ada), limit: rtveli_core::model::Limit::Tokens(800_000) },
+        rtveli_core::model::Budget { agent: Some(rusa), limit: rtveli_core::model::Limit::Tokens(800_000) },
     ];
     for budget in budgets {
         if let Err(e) = app.core.execute(Command::SetBudget { budget }) {
@@ -598,7 +605,7 @@ pub fn people(app: &mut App) {
     }
     app.open_settings_tab(crate::app::SettingsTab::Workspace);
     if app.core.place().can_manage() && !matches!(app.core.place(), rtveli_core::Place::Here) {
-        app.people.name = rune::TextEdit::new("Tamar");
+        app.people.name = rune::TextEdit::new("Gio");
         app.invite();
     }
 }
@@ -615,88 +622,92 @@ pub fn phones(app: &mut App) {
     app.preview_phones("http://192.168.1.23:7421", "Mirian's iPhone", &token);
 }
 
-/// Editing #launch.
+/// Editing #harvest.
 pub fn channel_editor(app: &mut App) {
     team(app);
     app.edit_channel();
 }
 
-/// The weekly report workflow in #launch, open in its form.
+/// The harvest notes workflow in #harvest, open in its form.
 pub fn workflow(app: &mut App) {
-    launch_with_report(app);
+    harvest_with_notes(app);
     if let Some(id) = app.core.workflows().first().map(|w| w.id) {
         app.edit_workflow(id);
     }
 }
 
-/// The weekly report ran on schedule: Ada wrote it, and it waits for the user's approval.
+/// The harvest notes ran on schedule: Rusa wrote them, and it waits for the user's approval.
 pub fn approval(app: &mut App) {
-    let (launch, ada) = launch_with_report(app);
+    let (harvest, rusa) = harvest_with_notes(app);
     let Some(workflow) = app.core.workflows().first().map(|w| w.id) else { return };
-    event(app, ada, launch, SessionEvent::Ready { session_id: "preview".into(), resumed: false });
+    event(app, rusa, harvest, SessionEvent::Ready { session_id: "preview".into(), resumed: false });
     if let Err(e) = app.core.execute(Command::RunWorkflow { workflow }) {
         panic!("preview run: {e}");
     }
-    event(app, ada, launch, tool("w1", "Run `git log --since=1.week`", "execute", ToolStatus::Completed, vec![]));
-    event(app, ada, launch, tool("w2", "Edit report.md", "edit", ToolStatus::Completed, vec![]));
-    let reply = "The report is in `report.md`: **12 commits**, the sign-in fix shipped, and two reviews are open.";
-    event(app, ada, launch, SessionEvent::MessageChunk(reply.into()));
-    event(app, ada, launch, SessionEvent::Tokens(Tokens { input: 24_800, output: 3_100, cached: 16_000 }));
-    event(app, ada, launch, SessionEvent::TurnEnded { stop_reason: "end_turn".into() });
-    app.open_channel(launch);
+    event(app, rusa, harvest, tool("w1", "Run `git log --since=1.week`", "execute", ToolStatus::Completed, vec![]));
+    event(app, rusa, harvest, tool("w2", "Edit notes.md", "edit", ToolStatus::Completed, vec![]));
+    let reply = "The notes are in `notes.md`: **12 commits**, the booking fix shipped, and two reviews are open.";
+    event(app, rusa, harvest, SessionEvent::MessageChunk(reply.into()));
+    event(app, rusa, harvest, SessionEvent::Tokens(Tokens { input: 24_800, output: 3_100, cached: 16_000 }));
+    event(app, rusa, harvest, SessionEvent::TurnEnded { stop_reason: "end_turn".into() });
+    app.open_channel(harvest);
 }
 
-fn launch_with_report(app: &mut App) -> (ChannelId, AgentId) {
-    let (ada, linus) = team_of_two(app);
-    let spec =
-        ChannelSpec { name: "launch".into(), topic: "Ship v2 by Friday".into(), members: vec![ada, linus], lead: None };
-    let Ok(Outcome::ChannelCreated(launch)) = app.core.execute(Command::CreateChannel { spec }) else {
+fn harvest_with_notes(app: &mut App) -> (ChannelId, AgentId) {
+    let (rusa, dato) = team_of_two(app);
+    let spec = ChannelSpec {
+        name: "harvest".into(),
+        topic: "Open the autumn bookings by Friday".into(),
+        members: vec![rusa, dato],
+        lead: None,
+    };
+    let Ok(Outcome::ChannelCreated(harvest)) = app.core.execute(Command::CreateChannel { spec }) else {
         panic!("preview channel")
     };
     let spec = WorkflowSpec {
-        name: "Weekly report".into(),
-        channel: launch,
+        name: "Harvest notes".into(),
+        channel: harvest,
         schedule: Some(Schedule { days: vec![Weekday::Monday], hour: 9, minute: 0 }),
         steps: vec![
             Step::Ask {
-                agent: ada,
-                text: "Write this week's report in `report.md`, from the git log and the channel.".into(),
+                agent: rusa,
+                text: "Write this week's harvest notes in `notes.md`, from the git log and the channel.".into(),
             },
-            Step::Approve { text: "Read `report.md`. Publish it?".into() },
-            Step::Ask { agent: ada, text: "Commit `report.md` and post a one-line summary.".into() },
+            Step::Approve { text: "Read `notes.md`. Publish the notes?".into() },
+            Step::Ask { agent: rusa, text: "Commit `notes.md` and post a one-line summary.".into() },
         ],
         enabled: true,
     };
     if let Err(e) = app.core.execute(Command::CreateWorkflow { spec }) {
         panic!("preview workflow: {e}");
     }
-    (launch, ada)
+    (harvest, rusa)
 }
 
 fn team_of_two(app: &mut App) -> (AgentId, AgentId) {
-    let ada = add_agent(app, "Ada", Provider::default(), "You fix failing tests. Explain the cause first.");
-    // Ada carries on with Codex when her Claude plan runs out.
-    if let Some(agent) = app.core.agent(ada) {
+    let rusa = add_agent(app, "Rusa", Provider::default(), "You fix failing tests. Explain the cause first.");
+    // Rusa carries on with Codex when her Claude plan runs out.
+    if let Some(agent) = app.core.agent(rusa) {
         let spec =
             AgentSpec { fallback: Some(Provider::Codex { model: Some("gpt-6-luna".into()) }), ..agent.spec.clone() };
-        if let Err(e) = app.core.execute(Command::UpdateAgent { agent: ada, spec }) {
+        if let Err(e) = app.core.execute(Command::UpdateAgent { agent: rusa, spec }) {
             panic!("preview fallback: {e}");
         }
     }
-    let linus = add_agent(
+    let dato = add_agent(
         app,
-        "Linus",
+        "Dato",
         Provider::Codex { model: Some("gpt-6-luna".into()) },
         "You review changes before they ship.",
     );
-    (ada, linus)
+    (rusa, dato)
 }
 
 fn add_agent(app: &mut App, name: &str, provider: Provider, instructions: &str) -> AgentId {
     // The demo team's looks, so previews match what people see.
     let look = match name {
-        "Ada" => Some(Look { shape: Shape::Triangle, color: Swatch::Sky }),
-        "Linus" => Some(Look { shape: Shape::Square, color: Swatch::Orange }),
+        "Rusa" => Some(Look { shape: Shape::Triangle, color: Swatch::Sky }),
+        "Dato" => Some(Look { shape: Shape::Square, color: Swatch::Orange }),
         _ => None,
     };
     let spec = AgentSpec {
@@ -766,11 +777,11 @@ fn run(id: &str, command: &str, status: ToolStatus, output: &str) -> SessionEven
     })
 }
 
-fn expiry_fix(folder: &std::path::Path) -> FileEdit {
+fn booking_fix(folder: &std::path::Path) -> FileEdit {
     FileEdit::texts(
-        folder.join("src/session.rs").to_string_lossy(),
-        Some("fn expired(&self, now: u64) -> bool {\n    now > self.expires_at\n}\n"),
-        "fn expired(&self, now: u64) -> bool {\n    now >= self.expires_at\n}\n",
+        folder.join("src/booking.rs").to_string_lossy(),
+        Some("fn fits(&self, tasting: &Tasting) -> bool {\n    tasting.ends_at < self.closes_at\n}\n"),
+        "fn fits(&self, tasting: &Tasting) -> bool {\n    tasting.ends_at <= self.closes_at\n}\n",
     )
 }
 

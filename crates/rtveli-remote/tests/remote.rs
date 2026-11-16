@@ -44,29 +44,31 @@ fn a_member_works_with_the_team_from_another_computer() {
     let server = demo_server();
     let (mut remote, wakes) = connect(&server, &server.member);
     let Place::Server { address, me, problem } = remote.place() else { panic!("not a server") };
-    assert_eq!((me.name.as_str(), me.role, problem), ("Nino", Role::Member, None));
+    assert_eq!((me.name.as_str(), me.role, problem), ("Lela", Role::Member, None));
     assert!(address.starts_with("127.0.0.1:"));
     assert!(!remote.place().can_manage());
     let names: Vec<&str> = remote.agents().iter().map(|a| a.name()).collect();
-    assert_eq!(names, ["Ada", "Linus", "Grace"]);
+    assert_eq!(names, ["Rusa", "Dato", "Eka", "Sandro"]);
 
-    // The window shows #launch: its messages come, and a message gets an agent's answer.
-    let launch = channel(&remote, "launch");
-    remote.show(Some(launch));
-    let ada = remote.agents().iter().find(|a| a.name() == "Ada").unwrap().id;
-    let outcome = remote.execute(Command::send(launch, "@Ada fix the failing sign-in test"));
-    assert_eq!(outcome.unwrap(), Outcome::Sent { to: vec![ada] });
-    let mine = remote.messages(launch).iter().any(|m| matches!(&m.author, Author::Person(p) if p.name == "Nino"));
+    // The window shows #harvest: its messages come, and a message gets an agent's answer.
+    let harvest = channel(&remote, "harvest");
+    remote.show(Some(harvest));
+    let rusa = remote.agents().iter().find(|a| a.name() == "Rusa").unwrap().id;
+    let outcome = remote.execute(Command::send(harvest, "@Rusa fix the failing booking test"));
+    assert_eq!(outcome.unwrap(), Outcome::Sent { to: vec![rusa] });
+    let mine = remote.messages(harvest).iter().any(|m| matches!(&m.author, Author::Person(p) if p.name == "Lela"));
     assert!(mine, "the message shows at once, without waiting for the events");
 
-    wait(&mut remote, "Ada's answer", |r| {
-        r.messages(launch).iter().any(|m| m.author.agent() == Some(ada) && matches!(m.body, MessageBody::Agent { .. }))
+    wait(&mut remote, "Rusa's answer", |r| {
+        r.messages(harvest)
+            .iter()
+            .any(|m| m.author.agent() == Some(rusa) && matches!(m.body, MessageBody::Agent { .. }))
             && !r.any_busy()
     });
     assert!(wakes.load(Ordering::SeqCst) > 0, "the events woke the window");
 
     // Members can't change what runs on the server; the server's reason comes back.
-    let error = remote.execute(Command::DeleteAgent { agent: ada }).unwrap_err();
+    let error = remote.execute(Command::DeleteAgent { agent: rusa }).unwrap_err();
     assert_eq!(error.to_string(), "Only the workspace's owner can do that.");
 }
 
@@ -75,14 +77,14 @@ fn the_owner_manages_and_other_channels_load_when_shown() {
     let server = demo_server();
     let (mut remote, _) = connect(&server, &server.owner);
     assert!(remote.place().can_manage());
-    let (launch, docs) = (channel(&remote, "launch"), channel(&remote, "docs"));
-    remote.show(Some(launch));
-    remote.execute(Command::send(launch, "Morning, team.")).unwrap();
-    assert_eq!(remote.messages(launch).len(), 1);
+    let (harvest, docs) = (channel(&remote, "harvest"), channel(&remote, "cellar"));
+    remote.show(Some(harvest));
+    remote.execute(Command::send(harvest, "Morning, team.")).unwrap();
+    assert_eq!(remote.messages(harvest).len(), 1);
     // Another channel: its messages load, and only the shown channel's are kept.
     remote.execute(Command::send(docs, "Docs day.")).unwrap();
     remote.show(Some(docs));
-    assert!(remote.messages(launch).is_empty());
+    assert!(remote.messages(harvest).is_empty());
     assert!(
         remote.messages(docs).iter().any(|m| matches!(&m.body, MessageBody::User { text, .. } if text == "Docs day."))
     );
@@ -103,21 +105,21 @@ fn owners_invite_and_remove_people() {
     let names = |r: &mut Remote| r.team().iter().map(|p| p.name.clone()).collect::<Vec<_>>();
     assert_eq!(names(&mut owner).len(), 2);
 
-    let (tamar, link) = owner.invite_member("Tamar").unwrap();
-    assert_eq!((tamar.name.as_str(), tamar.role), ("Tamar", Role::Member));
+    let (gio, link) = owner.invite_member("Gio").unwrap();
+    assert_eq!((gio.name.as_str(), gio.role), ("Gio", Role::Member));
     assert!(link.starts_with(&format!("{}/#token=", server.url)), "{link}");
-    assert!(names(&mut owner).contains(&"Tamar".to_string()));
+    assert!(names(&mut owner).contains(&"Gio".to_string()));
     let joined = Remote::connect(Link::parse(&link).unwrap(), Arc::new(|| {})).unwrap();
-    assert_eq!(joined.place().me().map(|p| p.name.as_str()), Some("Tamar"));
+    assert_eq!(joined.place().me().map(|p| p.name.as_str()), Some("Gio"));
 
     let (mut member, _) = connect(&server, &server.member);
-    assert!(names(&mut member).contains(&"Tamar".to_string()), "members see who's here");
+    assert!(names(&mut member).contains(&"Gio".to_string()), "members see who's here");
     assert!(member.invite_member("Eka").is_err());
-    assert!(member.remove_member(tamar.id).is_err());
+    assert!(member.remove_member(gio.id).is_err());
 
-    owner.remove_member(tamar.id).unwrap();
-    assert!(!names(&mut owner).contains(&"Tamar".to_string()));
-    wait(&mut member, "the member's list to follow", |r| r.team().iter().all(|p| p.name != "Tamar"));
+    owner.remove_member(gio.id).unwrap();
+    assert!(!names(&mut owner).contains(&"Gio".to_string()));
+    wait(&mut member, "the member's list to follow", |r| r.team().iter().all(|p| p.name != "Gio"));
     assert!(Remote::connect(Link::parse(&link).unwrap(), Arc::new(|| {})).is_err(), "their link stops working");
     assert!(owner.invite_member("  ").is_err(), "a name is needed");
 }
@@ -138,22 +140,24 @@ fn bad_links_and_old_tokens_are_refused() {
 fn posted_messages_show_at_once_and_merged_changes_match_the_server() {
     let server = demo_server();
     let (mut remote, _) = connect(&server, &server.member);
-    let launch = channel(&remote, "launch");
-    remote.show(Some(launch));
-    let ada = remote.agents().iter().find(|a| a.name() == "Ada").unwrap().id;
+    let harvest = channel(&remote, "harvest");
+    remote.show(Some(harvest));
+    let rusa = remote.agents().iter().find(|a| a.name() == "Rusa").unwrap().id;
 
-    let text = "@Ada fix the failing sign-in test";
-    let Posted::Pending(ticket) = remote.post(Command::send(launch, text)) else {
+    let text = "@Rusa fix the failing booking test";
+    let Posted::Pending(ticket) = remote.post(Command::send(harvest, text)) else {
         panic!("a server's commands don't block")
     };
     let mine = |r: &Remote| {
-        r.messages(launch).iter().filter(|m| matches!(&m.body, MessageBody::User { text: t, .. } if t == text)).count()
+        r.messages(harvest).iter().filter(|m| matches!(&m.body, MessageBody::User { text: t, .. } if t == text)).count()
     };
     assert_eq!(mine(&remote), 1, "it shows before the server answers");
 
     let mut answered = None;
-    wait(&mut remote, "the answer and Ada's reply", |r| {
-        r.messages(launch).iter().any(|m| m.author.agent() == Some(ada) && matches!(m.body, MessageBody::Agent { .. }))
+    wait(&mut remote, "the answer and Rusa's reply", |r| {
+        r.messages(harvest)
+            .iter()
+            .any(|m| m.author.agent() == Some(rusa) && matches!(m.body, MessageBody::Agent { .. }))
             && !r.any_busy()
     });
     for (t, answer) in remote.answers() {
@@ -161,21 +165,21 @@ fn posted_messages_show_at_once_and_merged_changes_match_the_server() {
             answered = Some(answer);
         }
     }
-    assert_eq!(answered.unwrap().unwrap(), Outcome::Sent { to: vec![ada] });
+    assert_eq!(answered.unwrap().unwrap(), Outcome::Sent { to: vec![rusa] });
     assert_eq!(mine(&remote), 1, "the server's copy replaced the one shown while sending");
 
     // What came in as changes adds up to what the server has.
     let http = ureq::Agent::config_builder().http_status_as_error(false).build();
     let http: ureq::Agent = http.into();
     let full: rtveli_core::ChannelMessages = http
-        .get(format!("{}/api/channels/{}", server.url, launch.0))
+        .get(format!("{}/api/channels/{}", server.url, harvest.0))
         .header("Authorization", format!("Bearer {}", server.member))
         .call()
         .unwrap()
         .body_mut()
         .read_json()
         .unwrap();
-    assert_eq!(remote.messages(launch), full.messages.as_slice());
+    assert_eq!(remote.messages(harvest), full.messages.as_slice());
 }
 
 /// A channel longer than what's sent at first: its older messages come a page at a time, in
@@ -185,11 +189,11 @@ fn older_messages_load_a_page_at_a_time() {
     // It sends hundreds of messages at once, on purpose.
     let server = rtveli_server::test_support::demo_server_with(rtveli_server::limits::Rates::unlimited());
     let (mut remote, _) = connect(&server, &server.owner);
-    let (launch, docs) = (channel(&remote, "launch"), channel(&remote, "docs"));
+    let (harvest, docs) = (channel(&remote, "harvest"), channel(&remote, "cellar"));
     for i in 0..420 {
         remote.execute(Command::send(docs, format!("note {i}"))).unwrap();
     }
-    remote.show(Some(launch));
+    remote.show(Some(harvest));
     remote.show(Some(docs));
     let first = |r: &Remote| r.messages(docs).first().and_then(|m| m.body.text()).unwrap_or_default().to_string();
     assert_eq!(remote.messages(docs).len(), 300);
@@ -205,7 +209,7 @@ fn older_messages_load_a_page_at_a_time() {
     remote.execute(Command::send(docs, "one more")).unwrap();
     wait(&mut remote, "the new message", |r| r.messages(docs).iter().any(|m| m.body.text() == Some("one more")));
     assert_eq!(first(&remote), "note 0", "what was loaded stays");
-    assert!(!remote.has_earlier(launch), "only the shown channel pages");
+    assert!(!remote.has_earlier(harvest), "only the shown channel pages");
 }
 
 /// Attachments come to this computer: a picture in the background (waking the window), a file

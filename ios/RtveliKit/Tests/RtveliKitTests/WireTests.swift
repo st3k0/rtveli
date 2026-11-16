@@ -19,42 +19,42 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
     let snapshot = try decode(Snapshot.self, "snapshot")
     #expect(snapshot.me == Person(id: 1, name: "Mirian", role: .owner))
     #expect(snapshot.isOwner)
-    #expect(snapshot.people.map(\.name) == ["Mirian", "Nino"])
+    #expect(snapshot.people.map(\.name) == ["Mirian", "Lela"])
     #expect(snapshot.busy)
 
     // Agents: their own fields sit beside the state's, and the status is capitalised.
-    #expect(snapshot.agents.map(\.name) == ["Ada", "Linus", "Grace"])
-    let ada = try #require(snapshot.agent(1))
-    #expect(ada.status == .working && ada.status.isBusy)
-    #expect(ada.role == "You fix failing tests.")
-    #expect(ada.runsOn == "Claude Code (claude-sonnet-4-5)")
-    #expect(ada.providerKind == "claude_code")
-    #expect(ada.directChannel == 2)
-    #expect(ada.face == Look(shape: "square", color: "green"))
-    #expect(ada.branch?.name == "rtveli/ada" && ada.branch?.changes.insertions == 12)
+    #expect(snapshot.agents.map(\.name) == ["Rusa", "Dato", "Eka"])
+    let rusa = try #require(snapshot.agent(1))
+    #expect(rusa.status == .working && rusa.status.isBusy)
+    #expect(rusa.role == "You fix failing tests.")
+    #expect(rusa.runsOn == "Claude Code (claude-sonnet-4-5)")
+    #expect(rusa.providerKind == "claude_code")
+    #expect(rusa.directChannel == 2)
+    #expect(rusa.face == Look(shape: "square", color: "green"))
+    #expect(rusa.branch?.name == "rtveli/rusa" && rusa.branch?.changes.insertions == 12)
     #expect(snapshot.agent(2)?.face == Look(shape: "gem", color: "teal"))
     #expect(snapshot.agent(2)?.branch == nil)
     #expect(snapshot.agent(3)?.status == .stopped)
-    #expect(snapshot.agent(3)?.held == "Grace reached today's budget.")
+    #expect(snapshot.agent(3)?.held == "Eka reached today's budget.")
 
     // Channels, flattened the same way.
-    #expect(snapshot.channels.map(\.name) == ["launch", "Ada", "Linus", "Grace"])
-    let launch = try #require(snapshot.channel(1))
-    #expect(launch.kind == .group && launch.topic == "Ship v2")
-    #expect(launch.members == [1, 2] && launch.lead == 1)
-    #expect(launch.streaming == [117] && launch.asking && launch.unread == 2)
-    #expect(launch.sessions.map(\.status) == [.working, .ready])
-    #expect(launch.sessions[0].queued == 1 && launch.sessions[1].streaming)
-    #expect(launch.busySessions.map(\.agent) == [1])
-    #expect(launch.preview?.author == .agent(id: 2, name: "Linus"))
-    let ask = try #require(launch.permissions.first)
+    #expect(snapshot.channels.map(\.name) == ["harvest", "Rusa", "Dato", "Eka"])
+    let harvest = try #require(snapshot.channel(1))
+    #expect(harvest.kind == .group && harvest.topic == "Ship v2")
+    #expect(harvest.members == [1, 2] && harvest.lead == 1)
+    #expect(harvest.streaming == [117] && harvest.asking && harvest.unread == 2)
+    #expect(harvest.sessions.map(\.status) == [.working, .ready])
+    #expect(harvest.sessions[0].queued == 1 && harvest.sessions[1].streaming)
+    #expect(harvest.busySessions.map(\.agent) == [1])
+    #expect(harvest.preview?.author == .agent(id: 2, name: "Dato"))
+    let ask = try #require(harvest.permissions.first)
     #expect(ask.agent == 1 && ask.request.title == "Run `cargo test`")
     #expect(ask.request.options.map(\.id) == ["allow", "always", "reject"])
     #expect(ask.request.options.map(\.allows) == [true, true, false])
     #expect(snapshot.channel(2)?.kind == .direct)
 
     // Workflows and the run that waits.
-    #expect(snapshot.workflows.map(\.name) == ["Release", "Weekly report"])
+    #expect(snapshot.workflows.map(\.name) == ["Release", "Harvest notes"])
     #expect(snapshot.workflows[0].run?.awaitsApproval == true)
     #expect(snapshot.workflows[1].run == nil)
     #expect(snapshot.isWaiting(run: 5) && !snapshot.isWaiting(run: 4))
@@ -74,11 +74,11 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
     let usage = try decode(UsageReport.self, "usage")
     #expect(usage.days.map(\.day) == ["Nov 10", "Nov 11"])
     #expect(usage.total.tokens.total == 1_302_000 && usage.total.costMicros == 2_170_000)
-    #expect(usage.agents.map(\.name) == ["Ada", "Margaret"])
+    #expect(usage.agents.map(\.name) == ["Rusa", "Margaret"])
     #expect(usage.agents[1].id == nil && usage.agents[1].spend.costMicros == nil, "a deleted agent, on a model with no price")
-    #expect(usage.channels.map(\.name) == ["launch"])
+    #expect(usage.channels.map(\.name) == ["harvest"])
     #expect(usage.budgets.map(\.limit) == [Limit(kind: "dollars", amount: 20_000_000), Limit(kind: "tokens", amount: 500_000)])
-    #expect(usage.budgets[0].agent == nil && usage.budgets[1].agent == 3 && usage.budgets[1].name == "Grace")
+    #expect(usage.budgets[0].agent == nil && usage.budgets[1].agent == 3 && usage.budgets[1].name == "Eka")
 }
 
 @Test func aNewerServersPlanAndBudgetsStillRead() throws {
@@ -124,16 +124,16 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
 
     let byID = Dictionary(uniqueKeysWithValues: channel.messages.map { ($0.id, $0) })
     let first = try #require(byID[100])
-    #expect(first.author == .person(id: 2, name: "Nino"))
+    #expect(first.author == .person(id: 2, name: "Lela"))
     #expect(first.at == 1_762_855_200_000)
     guard case .user(let text, let attachments, let reply, let edited) = first.body else {
         Issue.record("100 is a person's message")
         return
     }
     #expect(text == "Here's the failing log.")
-    #expect(attachments == [Attachment(id: 9, name: "sign-in.png", size: 245_760)])
+    #expect(attachments == [Attachment(id: 9, name: "booking.png", size: 245_760)])
     #expect(attachments[0].isImage)
-    #expect(reply == Reply(message: 90, author: "Ada", text: "Which test fails?"))
+    #expect(reply == Reply(message: 90, author: "Rusa", text: "Which test fails?"))
     #expect(edited == 1_762_855_260_000)
     #expect(byID[101]?.author == .user)
 
@@ -146,7 +146,7 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
     #expect(byID[106]?.body.toolCall?.status == .failed)
 
     #expect(byID[107]?.spent?.tokens.total == 12_780 && byID[107]?.spent?.costMicros == 31_000)
-    #expect(byID[108]?.body == .handoff(to: AgentRef(id: 2, name: "Linus"), task: "Review the expiry fix.", branch: "rtveli/ada"))
+    #expect(byID[108]?.body == .handoff(to: AgentRef(id: 2, name: "Dato"), task: "Review the expiry fix.", branch: "rtveli/rusa"))
     #expect(byID[109]?.body == .checkpoint(commit: "3f9c2ab71d0e", files: 2, insertions: 12, deletions: 3))
     #expect(byID[110]?.author == .system)
     #expect(byID[111]?.body == .approval(workflow: "Release", run: 5, text: "Ship it?", approved: nil))
@@ -166,9 +166,9 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
 
 @Test func commandsAreWrittenAsTheCoreReadsThem() throws {
     let ours: [Command] = [
-        .send(channel: 1, text: "@Ada deploy"),
+        .send(channel: 1, text: "@Rusa deploy"),
         .send(channel: 1, text: "Here it is.", attachments: [9, 10], replyTo: 107),
-        .editMessage(channel: 1, message: 102, text: "@Ada fix it"),
+        .editMessage(channel: 1, message: 102, text: "@Rusa fix it"),
         .markRead(channel: 1, message: 117),
         .answerPermission(channel: 1, agent: 1, optionID: "allow"),
         .answerPermission(channel: 1, agent: 1, optionID: nil),
@@ -204,7 +204,7 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
           {"id": 1, "channel": 1, "author": {"kind": "robot", "serial": 4}, "at": 5, "body": {"type": "poll", "text": "Lunch?"}},
           {"id": 2, "channel": 1, "author": {"kind": "system"}, "at": 6, "body": {"type": "hologram"}},
           {"id": "three"},
-          {"id": 4, "channel": 1, "author": {"kind": "agent", "id": 1, "name": "Ada"}, "at": 7,
+          {"id": 4, "channel": 1, "author": {"kind": "agent", "id": 1, "name": "Rusa"}, "at": 7,
            "body": {"type": "tool", "call_id": "x", "title": "Fly", "kind": "soar", "status": "hovering"}, "extra": true}
         ], "later": [1, 2]}
         """

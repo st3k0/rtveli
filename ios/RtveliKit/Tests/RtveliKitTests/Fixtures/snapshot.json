@@ -12,20 +12,20 @@
     },
     {
       "id": 2,
-      "name": "Nino",
+      "name": "Lela",
       "role": "member"
     }
   ],
   "agents": [
     {
       "id": 1,
-      "name": "Ada",
+      "name": "Rusa",
       "instructions": "You fix failing tests.\nKeep changes small.",
       "provider": {
         "kind": "claude_code",
         "model": "claude-sonnet-4-5"
       },
-      "folder": "/srv/rtveli/agents/Ada",
+      "folder": "/srv/rtveli/agents/Rusa",
       "isolated": false,
       "role": "You fix failing tests.",
       "runs_on": "Claude Code (claude-sonnet-4-5)",
@@ -37,7 +37,7 @@
         "color": "green"
       },
       "branch": {
-        "name": "rtveli/ada",
+        "name": "rtveli/rusa",
         "base": "main",
         "changes": {
           "files": 2,
@@ -49,12 +49,12 @@
     },
     {
       "id": 2,
-      "name": "Linus",
+      "name": "Dato",
       "instructions": "You review changes.",
       "provider": {
         "kind": "codex"
       },
-      "folder": "/srv/rtveli/agents/Linus",
+      "folder": "/srv/rtveli/agents/Dato",
       "look": {
         "shape": "gem",
         "color": "teal"
@@ -73,13 +73,13 @@
     },
     {
       "id": 3,
-      "name": "Grace",
+      "name": "Eka",
       "instructions": "You write the docs.",
       "provider": {
         "kind": "ollama",
         "model": "llama3.2"
       },
-      "folder": "/srv/rtveli/agents/Grace",
+      "folder": "/srv/rtveli/agents/Eka",
       "isolated": false,
       "role": "You write the docs.",
       "runs_on": "Ollama (llama3.2)",
@@ -91,14 +91,14 @@
         "color": "brown"
       },
       "branch": null,
-      "held": "Grace reached today's budget."
+      "held": "Eka reached today's budget."
     }
   ],
   "channels": [
     {
       "id": 1,
       "kind": "group",
-      "name": "launch",
+      "name": "harvest",
       "topic": "Ship v2",
       "members": [
         1,
@@ -158,7 +158,7 @@
         "author": {
           "kind": "agent",
           "id": 2,
-          "name": "Linus"
+          "name": "Dato"
         },
         "text": "Reading the diff",
         "at": 1762856220000
@@ -168,7 +168,7 @@
     {
       "id": 2,
       "kind": "direct",
-      "name": "Ada",
+      "name": "Rusa",
       "topic": "",
       "members": [
         1
@@ -191,7 +191,7 @@
     {
       "id": 3,
       "kind": "direct",
-      "name": "Linus",
+      "name": "Dato",
       "topic": "",
       "members": [
         2
@@ -214,7 +214,7 @@
     {
       "id": 4,
       "kind": "direct",
-      "name": "Grace",
+      "name": "Eka",
       "topic": "",
       "members": [
         3
@@ -269,7 +269,7 @@
     },
     {
       "id": 2,
-      "name": "Weekly report",
+      "name": "Harvest notes",
       "channel": 1,
       "schedule": {
         "days": [
@@ -282,7 +282,7 @@
         {
           "type": "ask",
           "agent": 3,
-          "text": "Write the weekly report."
+          "text": "Write the harvest notes."
         }
       ],
       "enabled": true,
@@ -390,7 +390,7 @@
     {
       "kind": "held",
       "agent": 3,
-      "reason": "Grace reached today's budget."
+      "reason": "Eka reached today's budget."
     },
     {
       "kind": "checks",
@@ -404,7 +404,7 @@
     {
       "kind": "review",
       "task": 3,
-      "title": "Fix the sign-in test",
+      "title": "Fix the booking test",
       "agent": 1
     }
   ],
