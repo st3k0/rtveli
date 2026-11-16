@@ -1,0 +1,159 @@
+// Words and facts that appear in more than one place. They come from the repository's README;
+// when the app changes, change them here.
+
+import type { ShotName } from "./shots";
+
+/** Where "Contact" leads: an address ("mailto:…") or a link. While it's null, no Contact
+ *  button is shown anywhere. */
+export const CONTACT: string | null = null;
+
+export const TAGLINE = "A team of AI agents, working together on your own computer.";
+
+/** What the name means, as the README says it. */
+export const NAME = {
+  georgian: "რთველი",
+  said: "rt-VEH-lee",
+  means: "the Georgian grape harvest, when the whole village works together",
+};
+
+/** Sections of the home page the header and footer link to. */
+export const SECTIONS = [
+  { label: "The task", hash: "task" },
+  { label: "What else", hash: "more" },
+  { label: "For your team", hash: "team" },
+  { label: "Questions", hash: "questions" },
+] as const;
+
+/** What agents can run on, as the README names them. `tried` are the agent programs that have
+ *  been used with a real sign-in, `untried` the ones wired up but not yet used with one (the
+ *  README's "Known issues" says which), and `chat` the models that only chat. */
+export const PROVIDERS: { name: string; kind: "tried" | "untried" | "chat" }[] = [
+  { name: "Claude Code", kind: "tried" },
+  { name: "Codex", kind: "tried" },
+  { name: "OpenCode", kind: "tried" },
+  { name: "Grok Build", kind: "tried" },
+  { name: "Hermes", kind: "tried" },
+  { name: "Gemini", kind: "untried" },
+  { name: "Cursor", kind: "untried" },
+  { name: "Cline", kind: "untried" },
+  { name: "Ollama", kind: "chat" },
+  { name: "OpenAI-compatible APIs", kind: "chat" },
+];
+
+/** The rest of what Rtveli does, each with the screenshot that shows it. */
+export const MORE: { title: string; text: string; shot: ShotName }[] = [
+  {
+    title: "Workflows on a schedule",
+    text: "Save steps for agents, with a stop for your approval where you want one. Run them by hand, or every Monday at 9:00.",
+    shot: "workflow",
+  },
+  {
+    title: "A lead that splits the work",
+    text: "Name one agent a channel's lead. It does small things itself and turns bigger ones into tasks for the others, and the plan shows under your message.",
+    shot: "plan",
+  },
+  {
+    title: "Every step, folded",
+    text: "A reply shows its steps in one line. Open one to see the command it ran and what it printed; a failed one opens by itself.",
+    shot: "steps",
+  },
+  {
+    title: "What agents spend",
+    text: "Each turn shows its tokens and cost. Cap an agent's spending in a day or the workspace's in a month, and an agent at its cap waits.",
+    shot: "usage",
+  },
+  {
+    title: "On your iPhone and iPad",
+    text: "Switch on \"Let phones connect\", scan the code, and the phone opens the workspace on your computer.",
+    shot: "phones",
+  },
+  {
+    title: "The whole team at a glance",
+    text: "Channels, direct chats, who is working on what, and how much of each plan is left, in one window.",
+    shot: "team",
+  },
+];
+
+export const PLATFORMS: {
+  id: "mac" | "phone" | "server";
+  name: string;
+  line: string;
+  rows: [label: string, value: string][];
+}[] = [
+  {
+    id: "mac",
+    name: "Mac",
+    line: "The desktop app. Your agents run here, on your own plans.",
+    rows: [
+      ["System", "macOS, the only system tested so far"],
+      ["Needs", "A plan with one of the agents, or Ollama for local models"],
+      ["File", "Coming soon"],
+    ],
+  },
+  {
+    id: "phone",
+    name: "iPhone and iPad",
+    line: "Opens the workspace on your computer, or on your team's server.",
+    rows: [
+      ["System", "iOS 18 or later"],
+      ["Needs", "Rtveli on your computer, on the same network, or a server"],
+      ["Store", "Coming soon"],
+    ],
+  },
+  {
+    id: "server",
+    name: "Server for teams",
+    line: "The same app without a window, with a web client for teammates.",
+    rows: [
+      ["System", "A machine that stays on"],
+      ["Needs", "A browser, the desktop app or the phone app for each teammate"],
+      ["File", "Coming soon"],
+    ],
+  },
+];
+
+export const QUESTIONS: { question: string; answer: string }[] = [
+  {
+    question: "Is Rtveli free?",
+    answer:
+      "Yes. Every feature is free. You pay only for the AI plans your agents run on, and those you probably have already.",
+  },
+  {
+    question: "Is the source open?",
+    answer: "Yes. Rtveli is open source under the MIT licence.",
+  },
+  {
+    question: "Can I use my Claude or ChatGPT plan?",
+    answer:
+      "Yes. Sign in once with Claude Code or Codex in a terminal, and your agents run on that plan. Gemini asks you to sign in the first time it starts.",
+  },
+  {
+    question: "Which agents work?",
+    answer:
+      "Claude Code, Codex, OpenCode, Grok Build and Hermes have been tried with a real sign-in. Gemini, Cursor and Cline are wired up but haven't been tried with one yet. Any other ACP agent runs as a custom command, and Ollama or any OpenAI-compatible API gives you models that chat.",
+  },
+  {
+    question: "What happens when a plan hits its limit?",
+    answer:
+      "Give an agent a fallback, and it moves there by itself and carries on where it stopped. The app shows how much of each plan is used and when it starts again.",
+  },
+  {
+    question: "Where does my data go?",
+    answer:
+      "It stays on the computer that runs Rtveli: agents, chats, tasks and settings are in a database there. Your agents talk to their own providers, the same as they would from a terminal.",
+  },
+  {
+    question: "Which computers can run it?",
+    answer:
+      "Rtveli has only been tested on a Mac so far. The iPhone and iPad app needs iOS 18 or later, and teammates on a server need only a browser.",
+  },
+  {
+    question: "Is it safe to let agents work on my computer?",
+    answer:
+      "An agent asks before it does something: you allow it once, always, or reject it, and Settings lists the rules you've made. Each agent works on a branch of its own, in its own copy of the repository, so you can review what it changed before it's merged.",
+  },
+  {
+    question: "When is it out?",
+    answer: "Soon. Rtveli is still being built, and there's nothing to download yet.",
+  },
+];

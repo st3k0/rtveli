@@ -15,6 +15,9 @@ After changing the iOS app (`ios/`), also `cd ios/RtveliKit && swift test`, and 
 `Command`…), `RTVELI_UPDATE_FIXTURES=1 cargo test -p rtveli-core --test wire` writes the iOS app's
 fixtures again; then make its tests pass.
 
+After changing the website (`site/`), `cd site && bun run build`
+([site/README.md](site/README.md)).
+
 ## Conventions
 
 - **Crate boundaries.** Dependencies point app → core → {store, agents, hub} → model. The app never
@@ -51,7 +54,8 @@ fixtures again; then make its tests pass.
   web client mirrors it in `blocks()` and the iOS app in `Present/Blocks.swift`: change them
   together. Agents' avatars are drawn from their `Look` in `ui::avatar`, in `app.js` (`SHAPES`,
   `SWATCHES`, `lookForId`) and in the iOS app's `Present/Avatar.swift`: change them together, so an
-  agent looks the same in every client. The rail's
+  agent looks the same in every client. The website draws them too, from a copy in
+  `site/src/looks.ts` that its build checks against `app.js`. The rail's
   icons (`ui::icons`, `RAIL_ICONS` in `app.js`) are shared the same way. Fills that must show
   on the background in light and dark use `ui::tone`, not `surface_raised`.
 - **Chat actions post, forms execute.** Something a person does in a conversation goes through
