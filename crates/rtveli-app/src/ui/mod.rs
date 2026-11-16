@@ -79,6 +79,58 @@ fn retone(kit: &mut Kit, dark: bool) {
         c.border_muted = Color::WHITE.alpha(0.07);
         c.border_strong = Color::WHITE.alpha(0.1);
     }
+    // Grape violet, the logo's colour, as the web client and the phone have it (#8140f5, #9f7efb).
+    let accent = if dark { oklch(0.68, 0.18, 293.0) } else { oklch(0.56, 0.25, 293.0) };
+    c.bg_accent = accent;
+    c.text_accent = accent;
+    c.icon_accent = accent;
+    c.border_focus = accent;
+    c.border_active = accent;
+    // Send is violet, as on the phone and the web.
+    c.bg_icon_button_contrast = accent;
+    c.submit_icon = Color::WHITE;
+    c.submit_fg = Color::WHITE;
+    // Status colours as bright as the screen shows them at their lightness; the neutral kit's
+    // were greyer than the web client's.
+    let state = |h: f32| rune_kit::StateColors {
+        bg: vivid(if dark { 0.3 } else { 0.95 }, 0.06, h),
+        fg: vivid(if dark { 0.76 } else { 0.52 }, 0.22, h),
+        border: vivid(if dark { 0.42 } else { 0.85 }, 0.12, h),
+        icon: vivid(if dark { 0.76 } else { 0.52 }, 0.22, h),
+    };
+    c.success = state(150.0);
+    c.warning = state(75.0);
+    c.danger = state(25.0);
+    c.info = state(256.0);
+}
+
+/// `oklch(l, c, h)` with the chroma lowered until the colour fits in sRGB, so a bright colour
+/// keeps its hue instead of being clipped towards another.
+fn vivid(l: f32, c: f32, h: f32) -> Color {
+    let fits = |c: f32| {
+        let (a, b) = (c * h.to_radians().cos(), c * h.to_radians().sin());
+        let lms = [
+            (l + 0.396_337_8 * a + 0.215_803_76 * b).powi(3),
+            (l - 0.105_561_35 * a - 0.063_854_17 * b).powi(3),
+            (l - 0.089_484_18 * a - 1.291_485_5 * b).powi(3),
+        ];
+        let rgb = [
+            4.076_741_7 * lms[0] - 3.307_711_6 * lms[1] + 0.230_969_93 * lms[2],
+            -1.268_438 * lms[0] + 2.609_757_4 * lms[1] - 0.341_319_4 * lms[2],
+            -0.004_196_086_3 * lms[0] - 0.703_418_6 * lms[1] + 1.707_614_7 * lms[2],
+        ];
+        rgb.iter().all(|v| (-0.0001..=1.0001).contains(v))
+    };
+    let (mut low, mut high) = (0.0, c);
+    if fits(c) {
+        low = c;
+    } else {
+        for _ in 0..24 {
+            let mid = (low + high) / 2.0;
+            if fits(mid) { low = mid } else { high = mid }
+        }
+    }
+    oklch(l, low, h)
 }
 
 /// Every text style a little bigger: 13 points become 15.

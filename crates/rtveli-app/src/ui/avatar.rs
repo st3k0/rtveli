@@ -13,23 +13,23 @@ use crate::app::App;
 /// How a swatch looks on screen.
 pub fn swatch_color(swatch: Swatch) -> Color {
     let (l, c, h) = match swatch {
-        Swatch::Violet => (0.62, 0.19, 290.0),
-        Swatch::Red => (0.63, 0.19, 28.0),
-        Swatch::Orange => (0.72, 0.16, 55.0),
-        Swatch::Amber => (0.81, 0.15, 85.0),
-        Swatch::Lime => (0.79, 0.17, 128.0),
-        Swatch::Green => (0.73, 0.15, 155.0),
-        Swatch::Teal => (0.69, 0.11, 182.0),
-        Swatch::Sky => (0.77, 0.12, 230.0),
-        Swatch::Blue => (0.64, 0.16, 255.0),
-        Swatch::Navy => (0.45, 0.12, 265.0),
-        Swatch::Indigo => (0.58, 0.19, 275.0),
-        Swatch::Purple => (0.6, 0.2, 300.0),
-        Swatch::Magenta => (0.65, 0.2, 340.0),
-        Swatch::Pink => (0.77, 0.12, 355.0),
-        Swatch::Wine => (0.48, 0.14, 12.0),
-        Swatch::Brown => (0.52, 0.08, 55.0),
-        Swatch::Sand => (0.85, 0.06, 80.0),
+        Swatch::Violet => (0.62, 0.22, 290.0),
+        Swatch::Red => (0.63, 0.24, 28.0),
+        Swatch::Orange => (0.72, 0.17, 55.0),
+        Swatch::Amber => (0.81, 0.16, 85.0),
+        Swatch::Lime => (0.79, 0.2, 128.0),
+        Swatch::Green => (0.73, 0.18, 155.0),
+        Swatch::Teal => (0.69, 0.12, 182.0),
+        Swatch::Sky => (0.77, 0.14, 230.0),
+        Swatch::Blue => (0.64, 0.19, 255.0),
+        Swatch::Navy => (0.45, 0.15, 265.0),
+        Swatch::Indigo => (0.58, 0.23, 275.0),
+        Swatch::Purple => (0.6, 0.25, 300.0),
+        Swatch::Magenta => (0.65, 0.26, 340.0),
+        Swatch::Pink => (0.77, 0.15, 355.0),
+        Swatch::Wine => (0.48, 0.17, 12.0),
+        Swatch::Brown => (0.52, 0.1, 55.0),
+        Swatch::Sand => (0.85, 0.08, 80.0),
         Swatch::Gray => (0.7, 0.0, 0.0),
     };
     oklch(l, c, h)
@@ -146,10 +146,10 @@ pub fn agent(app: &App, id: AgentId, size: f32) -> El {
 }
 
 pub fn person_color(person: PersonId) -> Color {
-    const HUES: [f32; 8] = [265.0, 150.0, 45.0, 320.0, 200.0, 95.0, 15.0, 285.0];
+    const HUES: [f32; 8] = [255.0, 150.0, 45.0, 320.0, 285.0, 130.0, 15.0, 350.0];
     let seed = person.0.wrapping_mul(7).wrapping_add(3);
     let hue = HUES[usize::try_from(seed.rem_euclid(HUES.len() as i64)).unwrap_or(0)];
-    oklch(0.64, 0.13, hue)
+    oklch(0.64, 0.17, hue)
 }
 
 /// The first letter of a name, as a capital.

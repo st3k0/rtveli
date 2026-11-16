@@ -22,6 +22,15 @@
         "dev:host"
       ],
       "port": 4310
+    },
+    {
+      "name": "web-demo",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "cargo run -p rtveli-server -- --demo --data \"$PWD/target/web-demo\""
+      ],
+      "port": 7420
     }
   ]
 }
