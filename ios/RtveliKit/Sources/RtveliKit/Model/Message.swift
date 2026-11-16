@@ -11,9 +11,11 @@ public struct Message: Decodable, Hashable, Sendable, Identifiable {
     public var body: MessageBody
     /// What the turn this entry ends spent.
     public var spent: Spend?
+    /// The model that answered, on a turn given a model of its own rather than the agent's.
+    public var model: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, channel, author, at, body, spent
+        case id, channel, author, at, body, spent, model
     }
 
     public init(from decoder: Decoder) throws {
@@ -24,15 +26,20 @@ public struct Message: Decodable, Hashable, Sendable, Identifiable {
         at = try c.decode(Timestamp.self, forKey: .at)
         body = try c.decode(MessageBody.self, forKey: .body)
         spent = try? c.decodeIfPresent(Spend.self, forKey: .spent)
+        model = try? c.decodeIfPresent(String.self, forKey: .model)
     }
 
-    init(id: MessageID, channel: ChannelID = 1, author: Author, at: Timestamp, body: MessageBody, spent: Spend? = nil) {
+    init(
+        id: MessageID, channel: ChannelID = 1, author: Author, at: Timestamp, body: MessageBody, spent: Spend? = nil,
+        model: String? = nil
+    ) {
         self.id = id
         self.channel = channel
         self.author = author
         self.at = at
         self.body = body
         self.spent = spent
+        self.model = model
     }
 }
 

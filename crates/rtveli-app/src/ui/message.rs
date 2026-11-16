@@ -164,12 +164,16 @@ pub fn said(app: &App, channel: &Channel, blocks: &[Block<'_>]) -> Vec<Option<Sa
             Block::Mine(message) => {
                 let text = words(message).filter(|t| !t.trim().is_empty())?;
                 let edit = Some(text.clone());
-                Some(Said { anchor: message.id, text, retry: None, edit, reply: Some(message.id) })
+                Some(Said { anchor: message.id, text, retry: None, edit, reply: Some(message.id), last: message.id })
             }
             Block::Turn { author, items, .. } => {
                 let first = match items.first()? {
                     Item::Entry(m) => m.id,
                     Item::Steps(steps) => steps.first()?.id,
+                };
+                let last = match items.last()? {
+                    Item::Entry(m) => m.id,
+                    Item::Steps(steps) => steps.last()?.id,
                 };
                 let text: Vec<String> = items
                     .iter()
@@ -194,7 +198,7 @@ pub fn said(app: &App, channel: &Channel, blocks: &[Block<'_>]) -> Vec<Option<Sa
                 if text.is_empty() && retry.is_none() {
                     return None;
                 }
-                Some(Said { anchor: first, text: text.join("\n\n"), retry, edit: None, reply })
+                Some(Said { anchor: first, text: text.join("\n\n"), retry, edit: None, reply, last })
             }
             Block::Day(_) | Block::Event(_) => None,
         })
@@ -273,6 +277,15 @@ fn actions(app: &App, said: &Said, k: &Kit) -> El {
                 .on_press(move |s: &mut App| s.begin_edit(anchor, &mine))
                 .build(k)
                 .key(format!("edit-{}", anchor.0)),
+        );
+    }
+    if app.core.place().can_manage() {
+        let last = said.last;
+        bar = bar.child(
+            button(&icons::GIT_BRANCH, tr("Fork from here"))
+                .on_press(move |s: &mut App| s.fork_from(last))
+                .build(k)
+                .key(format!("fork-{}", anchor.0)),
         );
     }
     bar
@@ -489,11 +502,25 @@ fn turn(app: &App, channel: &Channel, author: &Author, at: Timestamp, items: &[I
     });
     let mut spent: Option<rtveli_core::model::Spend> = None;
     let mut first = None;
+    let mut model: Option<String> = None;
     for message in messages {
         first = first.or(Some(message.id));
         if let Some(more) = message.spent {
             spent.get_or_insert_with(Default::default).add(more);
         }
+        if message.model.is_some() {
+            model.clone_from(&message.model);
+        }
+    }
+    // A turn given a model of its own says which.
+    if let (Some(model), Some(first)) = (model, first) {
+        head = head.child(
+            text(trf("answered by {model}", &[("model", &model)]))
+                .key(format!("answered-by-{}", first.0))
+                .font(k.ty.text_xsmall)
+                .color(k.c.text_accent)
+                .help(tr("A model picked for this message, instead of the agent's own")),
+        );
     }
     if let (Some(spent), Some(first)) = (spent, first) {
         head = head.child(
@@ -1156,7 +1183,7 @@ mod tests {
     }
 
     fn message(id: i64, author: Author, body: MessageBody, at: i64) -> Message {
-        Message { id: MessageId(id), channel: ChannelId(1), author, at: Timestamp(at), body, spent: None }
+        Message { id: MessageId(id), channel: ChannelId(1), author, at: Timestamp(at), body, spent: None, model: None }
     }
 
     #[test]

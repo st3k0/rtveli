@@ -33,6 +33,8 @@ pub struct Said {
     pub edit: Option<String>,
     /// The message a reply answers: the one with these words.
     pub reply: Option<MessageId>,
+    /// Its last entry: a fork from here takes the history up to and including it.
+    pub last: MessageId,
 }
 
 /// The menu a right-click opened on a message, where it was opened.
@@ -116,8 +118,69 @@ impl App {
         let Some(channel) = self.selected else { return };
         self.hint = None;
         self.error = None;
-        let command = Command::Send { channel, text: text.clone(), attachments: Vec::new(), reply_to: None };
+        let command =
+            Command::Send { channel, text: text.clone(), attachments: Vec::new(), reply_to: None, model: None };
         self.post(command, Followup::Send { channel, text, attachments: Vec::new() });
+    }
+
+    /// The one agent the message being written goes to, for a model picked for it alone: the
+    /// direct chat's agent, the one agent it mentions, the agent a reply answers, the lead, or
+    /// the channel's only agent. `None` when it goes to several or none.
+    pub fn chip_agent(&self) -> Option<AgentId> {
+        let channel = self.selected_channel()?;
+        let named = rtveli_core::model::mentions(&self.composer.text);
+        if named.iter().any(|n| n.eq_ignore_ascii_case(rtveli_core::model::MENTION_ALL)) {
+            return None;
+        }
+        let members: Vec<AgentId> = named
+            .iter()
+            .filter_map(|n| {
+                channel
+                    .spec
+                    .members
+                    .iter()
+                    .copied()
+                    .find(|&a| self.core.agent(a).is_some_and(|agent| agent.name().eq_ignore_ascii_case(n)))
+            })
+            .collect();
+        match members.as_slice() {
+            [one] => return Some(*one),
+            [] => {}
+            _ => return None,
+        }
+        if let [only] = channel.spec.members.as_slice() {
+            return Some(*only);
+        }
+        let answered = self.replying.as_ref().and_then(|r| {
+            self.core.messages(channel.id).iter().find(|m| m.id == r.message).and_then(|m| m.author.agent())
+        });
+        answered.filter(|a| channel.spec.members.contains(a)).or(channel.spec.lead)
+    }
+
+    pub fn toggle_model_menu(&mut self) {
+        self.model_menu = !self.model_menu;
+    }
+
+    pub fn close_model_menu(&mut self) {
+        self.model_menu = false;
+    }
+
+    /// Answer the message being written with `model`, or with its agent's own for `None`.
+    pub fn pick_model(&mut self, model: Option<String>) {
+        self.composer_model = model;
+        self.model_menu = false;
+    }
+
+    /// A new chat with this one's agents and its history up to `message`, opened. It waits for
+    /// the answer, since the next screen is the new chat.
+    pub fn fork_from(&mut self, message: MessageId) {
+        self.menu = None;
+        let Some(channel) = self.selected else { return };
+        match self.core.execute(Command::ForkChannel { channel, message, name: None }) {
+            Ok(rtveli_core::Outcome::ChannelCreated(id)) => self.open_channel(id),
+            Ok(_) => {}
+            Err(e) => self.error = Some(e.to_string()),
+        }
     }
 
     /// Ask where to save the open chat as Markdown.

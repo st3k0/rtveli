@@ -283,7 +283,13 @@ fn attached_files_are_kept_and_agents_are_told_where() {
 
     // Files alone are a message too.
     let sent = core
-        .execute(Command::Send { channel, text: String::new(), attachments: vec![shot.id], reply_to: None })
+        .execute(Command::Send {
+            channel,
+            text: String::new(),
+            attachments: vec![shot.id],
+            reply_to: None,
+            model: None,
+        })
         .unwrap();
     assert_eq!(sent, Outcome::Sent { to: vec![ada] });
     settle(&mut core);
@@ -297,7 +303,7 @@ fn attached_files_are_kept_and_agents_are_told_where() {
     assert!(error.starts_with("huge.bin is too big to attach"), "{error}");
     let gone = rtveli_core::model::AttachmentId(999);
     let error = core
-        .execute(Command::Send { channel, text: "see".into(), attachments: vec![gone], reply_to: None })
+        .execute(Command::Send { channel, text: "see".into(), attachments: vec![gone], reply_to: None, model: None })
         .unwrap_err();
     assert_eq!(error.to_string(), "That attachment is gone. Attach the file again.");
 }
@@ -1537,7 +1543,13 @@ fn a_reply_goes_to_the_agent_it_answers_with_the_quote() {
     let answer = core.messages(launch).iter().rfind(|m| m.author.agent() == Some(ada)).unwrap().id;
 
     let reply = |core: &mut Core, text: &str| {
-        core.execute(Command::Send { channel: launch, text: text.into(), attachments: vec![], reply_to: Some(answer) })
+        core.execute(Command::Send {
+            channel: launch,
+            text: text.into(),
+            attachments: vec![],
+            reply_to: Some(answer),
+            model: None,
+        })
     };
     assert_eq!(reply(&mut core, "Why that one?").unwrap(), Outcome::Sent { to: vec![ada] }, "to the agent it answers");
     settle(&mut core);
@@ -1557,7 +1569,13 @@ fn a_reply_goes_to_the_agent_it_answers_with_the_quote() {
 
     let elsewhere = dm(&core, ada);
     let error = core
-        .execute(Command::Send { channel: elsewhere, text: "hm".into(), attachments: vec![], reply_to: Some(answer) })
+        .execute(Command::Send {
+            channel: elsewhere,
+            text: "hm".into(),
+            attachments: vec![],
+            reply_to: Some(answer),
+            model: None,
+        })
         .unwrap_err();
     assert_eq!(error.to_string(), "The message you're answering isn't in this channel any more.");
 }
@@ -1619,8 +1637,14 @@ fn a_backup_holds_the_workspace_and_its_files() {
     let ada = create(&mut core, spec("Ada", dir.path(), ""));
     let channel = dm(&core, ada);
     let shot = core.attach("login.png", b"\x89PNG fake").unwrap();
-    core.execute(Command::Send { channel, text: "see this".into(), attachments: vec![shot.id], reply_to: None })
-        .unwrap();
+    core.execute(Command::Send {
+        channel,
+        text: "see this".into(),
+        attachments: vec![shot.id],
+        reply_to: None,
+        model: None,
+    })
+    .unwrap();
     settle(&mut core);
 
     let folder = dir.path().join("backup");
@@ -1655,8 +1679,14 @@ fn a_chat_exports_as_markdown() {
     let first = core.messages(channel).iter().find(|m| m.author.is_person()).unwrap().id;
     core.execute(Command::EditMessage { channel, message: first, text: "permission please, now".into() }).unwrap();
     let answer = core.messages(channel).iter().rfind(|m| m.author.agent() == Some(ada)).unwrap().id;
-    core.execute(Command::Send { channel, text: "thanks".into(), attachments: vec![], reply_to: Some(answer) })
-        .unwrap();
+    core.execute(Command::Send {
+        channel,
+        text: "thanks".into(),
+        attachments: vec![],
+        reply_to: Some(answer),
+        model: None,
+    })
+    .unwrap();
     // The quote says "permission" again, so the scripted agent asks again.
     wait_until(&mut core, |c| !c.permissions(channel).is_empty() || !c.any_busy());
     if let Some((_, request)) = core.permissions(channel).first() {
@@ -1809,4 +1839,127 @@ fn a_queued_item_is_steered_only_in_its_own_channel() {
     assert!(matches!(elsewhere, Err(CoreError::NotWaiting)), "{elsewhere:?}");
     assert_eq!(waiting(&core, ada, channel), ["two"]);
     settle(&mut core);
+}
+
+// A model for one message
+
+fn send_with_model(core: &mut Core, channel: ChannelId, text: &str, model: &str) -> Result<Outcome, CoreError> {
+    core.execute(Command::Send {
+        channel,
+        text: text.into(),
+        attachments: Vec::new(),
+        reply_to: None,
+        model: Some(model.into()),
+    })
+}
+
+#[test]
+fn a_model_picked_for_one_message_answers_it_then_the_agents_own_comes_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let channel = dm(&core, ada);
+    send(&mut core, channel, "first");
+    settle(&mut core);
+
+    send_with_model(&mut core, channel, "second", "fake-2").unwrap();
+    settle(&mut core);
+    send(&mut core, channel, "third");
+    settle(&mut core);
+    let said = replies(&core, channel, ada);
+    assert_eq!(said[1..], ["You said: second [fake-2]", "You said: third [fake-1]"], "{said:?}");
+
+    // The turn says which model answered it; the others don't.
+    let models: Vec<Option<&str>> =
+        core.messages(channel).iter().filter(|m| m.spent.is_some()).map(|m| m.model.as_deref()).collect();
+    assert_eq!(models, [None, Some("fake-2"), None]);
+    let report = core.usage_report().unwrap();
+    assert!(report.models.iter().any(|m| m.model == "fake-2"), "priced as the model that answered");
+}
+
+#[test]
+fn a_model_must_be_offered_and_go_to_one_agent() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let linus = create(&mut core, spec("Linus", dir.path(), ""));
+    let channel = dm(&core, ada);
+    send(&mut core, channel, "first");
+    settle(&mut core);
+    let unknown = send_with_model(&mut core, channel, "hi", "fake-9");
+    assert!(matches!(unknown, Err(CoreError::NoSuchModel { .. })), "{unknown:?}");
+
+    let both = group(&mut core, "launch", &[ada, linus]);
+    let everyone = send_with_model(&mut core, both, "@all hi", "fake-2");
+    assert!(matches!(everyone, Err(CoreError::ModelForOne)), "{everyone:?}");
+    assert!(core.messages(both).is_empty(), "nothing was posted");
+}
+
+// Forking a chat
+
+fn fork(core: &mut Core, channel: ChannelId, message: rtveli_core::model::MessageId) -> ChannelId {
+    match core.execute(Command::ForkChannel { channel, message, name: None }) {
+        Ok(Outcome::ChannelCreated(id)) => id,
+        other => panic!("fork: {other:?}"),
+    }
+}
+
+#[test]
+fn a_fork_copies_the_history_up_to_the_message_and_goes_its_own_way() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let linus = create(&mut core, spec("Linus", dir.path(), ""));
+    let launch = group(&mut core, "launch", &[ada, linus]);
+    send(&mut core, launch, "@Ada one");
+    settle(&mut core);
+    let at = core.messages(launch).last().map(|m| m.id).unwrap_or_else(|| panic!("nothing said"));
+    send(&mut core, launch, "@Ada two");
+    settle(&mut core);
+
+    let forked = fork(&mut core, launch, at);
+    let channel = core.channel(forked).cloned().unwrap_or_else(|| panic!("no fork"));
+    assert_eq!((channel.name(), channel.spec.members.clone()), ("launch-fork", vec![ada, linus]));
+    let texts: Vec<String> = core.messages(forked).iter().filter_map(|m| m.body.text().map(String::from)).collect();
+    assert_eq!(texts[0], "@Ada one");
+    assert!(texts.iter().all(|t| t != "@Ada two"), "what came after stays behind: {texts:?}");
+    assert!(texts.last().is_some_and(|t| t.starts_with("Forked from #launch")), "{texts:?}");
+    assert_eq!(core.unread_for(None, forked), 0, "the fork opens read");
+
+    // The agents start afresh there, with the history so far.
+    send(&mut core, forked, "@Ada three");
+    settle(&mut core);
+    let said = replies(&core, forked, ada);
+    let first = said.last().unwrap_or_else(|| panic!("no answer"));
+    assert!(first.contains("@Ada one") && first.ends_with("@Ada three"), "{first}");
+    assert!(!first.contains("@Ada two"));
+    // The original is as it was.
+    assert!(core.messages(launch).iter().all(|m| m.body.text() != Some("@Ada three")));
+    assert_eq!(
+        fork(&mut core, launch, at),
+        core.channels().iter().find(|c| c.name() == "launch-fork-2").map(|c| c.id).unwrap()
+    );
+}
+
+#[test]
+fn a_fork_leaves_what_waits_for_an_answer_behind() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = with_team_tools();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let channel = dm(&core, ada);
+    send(&mut core, channel, r#"mcp ask_person {"question": "Squash or keep?", "options": ["Squash", "Keep"]}"#);
+    settle(&mut core);
+    let question = core.messages(channel).iter().rev().find(|m| matches!(m.body, MessageBody::Question { .. }));
+    let Some(question) = question.map(|m| m.id) else { panic!("no question: {:?}", core.messages(channel)) };
+    let forked = fork(&mut core, channel, question);
+    let kept = core.messages(forked).iter().any(|m| matches!(m.body, MessageBody::Question { .. }));
+    assert!(!kept, "the question isn't answerable in the fork");
+    let noted = core
+        .messages(forked)
+        .iter()
+        .any(|m| matches!(&m.body, MessageBody::Notice { text } if text.starts_with("Asked: Squash or keep?")));
+    assert!(noted);
+    let wrong =
+        core.execute(Command::ForkChannel { channel, message: rtveli_core::model::MessageId(9_999), name: None });
+    assert!(matches!(wrong, Err(CoreError::NoSuchMessage)), "{wrong:?}");
 }

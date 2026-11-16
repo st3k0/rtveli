@@ -82,4 +82,7 @@ pub enum SessionCommand {
     Permission { request_id: RequestId, option_id: Option<String> },
     /// Stop the current turn.
     Cancel,
+    /// The model for the prompts that follow: `Some` for one picked for them, `None` for the
+    /// agent's own again. It takes effect at the next prompt.
+    UseModel(Option<String>),
 }

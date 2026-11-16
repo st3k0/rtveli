@@ -222,6 +222,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     overlays.extend(palette::overlays(app, k));
     overlays.extend(shortcuts::overlays(app, k));
     overlays.extend(chat::menu_overlays(app, k));
+    overlays.extend(chat::model_overlays(app, k));
     rune_kit::root(base, overlays)
 }
 

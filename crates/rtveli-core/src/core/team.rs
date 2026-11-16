@@ -255,7 +255,7 @@ impl Core {
             .ok_or(crate::CoreError::NoSuchQuestion)?;
         let text = format!("{by} answered your question (\"{question}\"): {answer}");
         let key = SessionKey { agent: asker, channel };
-        self.queue.push_back(key, Work::Message { id: message, text, from });
+        self.queue.push_back(key, Work::Message { id: message, text, from, model: None });
         self.start_next(key);
         Ok(())
     }

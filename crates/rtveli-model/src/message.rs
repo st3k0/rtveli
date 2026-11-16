@@ -17,6 +17,10 @@ pub struct Message {
     /// What the turn this message ends spent: on an agent's last entry of a turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spent: Option<crate::Spend>,
+    /// The model that answered, on a turn given a model of its own rather than the agent's: on
+    /// the same entry as `spent`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 impl Message {

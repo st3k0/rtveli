@@ -757,3 +757,28 @@ fn members_steer_the_queue_and_owners_pause() {
     assert_eq!(status, 400);
     assert!(body.to_string().contains("no longer waiting"), "{body}");
 }
+
+#[test]
+fn owners_fork_a_chat_and_anyone_picks_a_model_for_a_message() {
+    let server = server();
+    let (_, state) = server.get(&server.owner, "/api/state");
+    let cellar = ids(&state, "channels", "cellar");
+    let text = json!({ "command": "send", "channel": cellar, "text": "@Eka write the harvest notes" });
+    assert_eq!(server.command(&server.lela, text).0, 200);
+    let view = server.wait(cellar, |_, v| v["messages"].as_array().is_some_and(|m| m.len() >= 2));
+    let first = view["messages"][0]["id"].clone();
+
+    let fork = json!({ "command": "fork_channel", "channel": cellar, "message": first });
+    assert_eq!(server.command(&server.lela, fork.clone()).0, 403, "forking makes a channel: the owner's");
+    let (status, body) = server.command(&server.owner, fork);
+    assert_eq!(status, 200, "{body}");
+    let forked = body["outcome"]["ChannelCreated"].clone();
+    let (_, state) = server.get(&server.owner, "/api/state");
+    assert!(state["channels"].as_array().unwrap().iter().any(|c| c["id"] == forked && c["name"] == "cellar-fork"));
+
+    // A model picked for one message goes with it; one for several agents is refused.
+    let unknown = json!({ "command": "send", "channel": cellar, "text": "@all hi", "model": "fake-2" });
+    let (status, body) = server.command(&server.lela, unknown);
+    assert_eq!(status, 400);
+    assert!(body.to_string().contains("mention just one"), "{body}");
+}

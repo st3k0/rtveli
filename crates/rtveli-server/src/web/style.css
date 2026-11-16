@@ -489,6 +489,14 @@ button.mention { background: none; border: none; padding: 0; color: var(--accent
 .bubble.held { display: inline-flex; gap: 8px; align-items: center; background: rgb(217 119 6 / 0.14); color: var(--text); padding-right: 6px; }
 .bubble.held svg { color: var(--warn); flex: none; }
 .bubble.held button { padding: 4px 10px; flex: none; }
+/* Which model answers the message being written. */
+.chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 13px; border: none; background: var(--tone); color: var(--muted); font-size: 12px; max-width: 220px; flex: none; }
+.chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip.picked { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--text); }
+.chip.picked svg { color: var(--accent); }
+.answered-by { color: var(--accent); }
+.menu-caption { padding: 6px 10px; font-size: 12px; font-weight: 600; display: flex; flex-direction: column; gap: 2px; }
+.menu-caption small { font-weight: 400; color: var(--muted); }
 /* What waits for an agent, under the working bubbles. */
 .queue { border: 1px solid var(--border); border-radius: var(--radius); background: var(--weak); padding: 6px 8px; display: flex; flex-direction: column; gap: 2px; }
 .queue-head { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; padding: 2px 2px 4px; }

@@ -2145,7 +2145,7 @@ fn attach_and_send(app: &mut App) -> (Attachment, Attachment) {
     let picture = app.core.attach("login.png", &png()).unwrap();
     let notes = app.core.attach("notes.txt", b"ship it").unwrap();
     let attachments = vec![picture.id, notes.id];
-    app.core.execute(Command::Send { channel, text: "here".into(), attachments, reply_to: None }).unwrap();
+    app.core.execute(Command::Send { channel, text: "here".into(), attachments, reply_to: None, model: None }).unwrap();
     (picture, notes)
 }
 
@@ -2834,4 +2834,58 @@ fn the_queue_list_moves_takes_out_and_pauses() {
     assert!(rt.state.core.is_paused(dato));
     press(&mut rt, &format!("resume-{}", dato.0));
     assert!(!rt.state.core.is_paused(dato));
+}
+
+/// Fork from here, under the pointer: a new chat with the history up to that turn opens.
+#[test]
+fn fork_from_here_opens_a_new_chat_with_the_history_so_far() {
+    let mut rt = preview(scenes::chat);
+    let channel = rt.state.selected.unwrap_or_else(|| panic!("no chat"));
+    let turn = call(&rt, "t1");
+    let (x, y) = rt.find(&format!("said-{}", turn.0)).unwrap_or_else(|| panic!("no turn"));
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    press(&mut rt, &format!("fork-{}", turn.0));
+    let forked = rt.state.selected.unwrap_or_else(|| panic!("nothing open"));
+    assert_ne!(forked, channel, "the fork opened");
+    assert_eq!(rt.state.selected_channel().map(|c| c.name().to_string()).as_deref(), Some("Rusa-fork"));
+    let texts: Vec<String> =
+        rt.state.core.messages(forked).iter().filter_map(|m| m.body.text().map(String::from)).collect();
+    assert_eq!(texts.first().map(String::as_str), Some("The booking test fails. Can you fix it?"));
+    assert!(texts.last().is_some_and(|t| t.starts_with("Forked from #Rusa")), "{texts:?}");
+}
+
+/// The model chip shows for a message to one agent, lists its models, and the message goes
+/// with the one picked; the turn says which model answered.
+#[test]
+fn the_model_chip_picks_a_model_for_one_message() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = open(&dir.path().join("rtveli.db"));
+    let ada = add_agent(&mut app, "Ada", fake(), dir.path());
+    let channel = app.core.direct_channel(ada).unwrap_or_else(|| panic!("no chat"));
+    app.open_channel(channel);
+    let mut rt = runtime(app);
+    // Its models are known once it has started.
+    set(&mut rt, |app| app.composer = TextEdit::new("hello"));
+    press(&mut rt, "send");
+    pump(&mut rt, Duration::from_secs(20), |app| !app.core.any_busy() && app.core.messages(channel).len() >= 2);
+
+    press(&mut rt, "model-chip");
+    assert_on_screen(&rt, &["model-menu", "model-own", "model-1"]);
+    press(&mut rt, "model-1");
+    assert_eq!(rt.state.composer_model.as_deref(), Some("fake-2"));
+    assert!(rt.find("model-menu").is_none(), "the menu closes");
+    set(&mut rt, |app| app.composer = TextEdit::new("again"));
+    press(&mut rt, "send");
+    assert_eq!(rt.state.composer_model, None, "it was for that message alone");
+    pump(&mut rt, Duration::from_secs(20), |app| {
+        !app.core.any_busy() && app.core.messages(channel).iter().any(|m| m.model.as_deref() == Some("fake-2"))
+    });
+    let answered = rt.state.core.messages(channel).iter().find(|m| m.model.is_some()).map(|m| m.id);
+    assert!(answered.is_some());
+    assert!(
+        rt.elements().iter().any(|e| e.key.as_deref().is_some_and(|k| k.starts_with("answered-by-"))),
+        "the turn says which model answered"
+    );
 }

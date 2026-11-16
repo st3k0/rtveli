@@ -1650,7 +1650,10 @@ const tokens = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : `${(n / 1e3).toFi
 
 function openChannel(id) {
   if (!id) return;
-  if (id !== state.channel) state.highlight = null;
+  if (id !== state.channel) {
+    state.highlight = null;
+    state.model = null;
+  }
   state.channel = id;
   swapDraft(id);
   state.page = null;
@@ -1682,6 +1685,7 @@ function renderChannel(data, view) {
     channel.members.length > shown.length ? el("span", { class: "more" }, `+${channel.members.length - shown.length}`) : null)]));
   $("text").placeholder = direct ? trf("Message {name}", { name: channel.name }) : trf("Message #{name}", { name: channel.name });
   $("route").textContent = routeText(channel);
+  drawChip();
 
   const scroller = $("scroller");
   // Another channel opens at its latest message.
@@ -1793,7 +1797,7 @@ function saidOf(list, channel) {
   return list.map((b, i) => {
     if (b.type === "mine") {
       const text = words(b.m);
-      return text.trim() ? { anchor: b.m.id, text, edit: text, reply: b.m.id } : null;
+      return text.trim() ? { anchor: b.m.id, text, edit: text, reply: b.m.id, last: b.m.id } : null;
     }
     if (b.type !== "turn") return null;
     const text = b.items.filter((item) => item.m).map((item) => words(item.m)).filter((t) => t.trim()).join("\n\n");
@@ -1805,7 +1809,9 @@ function saidOf(list, channel) {
     const first = b.items[0]?.m?.id ?? b.items[0]?.steps?.[0]?.id;
     // A reply answers the turn's last words.
     const reply = [...b.items].reverse().find((item) => item.m && words(item.m).trim())?.m.id ?? null;
-    return text || retry ? { anchor: first, text, retry, reply } : null;
+    const lastItem = b.items[b.items.length - 1];
+    const last = lastItem?.m?.id ?? lastItem?.steps?.[lastItem.steps.length - 1]?.id;
+    return text || retry ? { anchor: first, text, retry, reply, last } : null;
   });
 }
 
@@ -1828,8 +1834,68 @@ function messageActions(said) {
   if (said.reply != null) out.push(["reply", tr("Reply"), () => startReply(said.reply)]);
   if (said.retry) out.push(["rotate-ccw", tr("Ask again"), () => send(said.retry)]);
   if (said.edit) out.push(["pencil", tr("Edit"), () => editDialog(said.anchor, said.edit)]);
+  if (isOwner() && said.last != null) out.push(["git-branch", tr("Fork from here"), () => forkFrom(said.last)]);
   return out;
 }
+
+// A new chat with this one's agents and its history up to `message`, opened.
+async function forkFrom(message) {
+  const outcome = await run({ command: "fork_channel", channel: state.channel, message });
+  if (outcome?.ChannelCreated) openChannel(outcome.ChannelCreated);
+}
+
+// The one agent the message being written goes to, for a model picked for it alone, as the
+// desktop app works it out: the one it mentions, the direct chat's, the only one, the one a
+// reply answers, or the lead.
+function chipAgent(channel) {
+  if (!channel) return null;
+  const named = [...$("text").value.matchAll(/(?:^|[^\w-])@([A-Za-z][\w.-]*)/g)].map((m) => m[1].toLowerCase());
+  if (named.includes("all")) return null;
+  const mentioned = channel.members.filter((id) => named.includes((agentName(id) || "").toLowerCase()));
+  if (mentioned.length > 1) return null;
+  if (mentioned.length === 1) return mentioned[0];
+  if (channel.members.length === 1) return channel.members[0];
+  const r = state.replying?.channel === channel.id ? state.replying : null;
+  if (r?.agent != null && channel.members.includes(r.agent)) return r.agent;
+  return channel.lead ?? null;
+}
+
+// The models an agent's provider offers, as the server last heard.
+function modelsOf(agent) {
+  const kind = agent?.provider?.kind;
+  return (state.data?.models || []).find((p) => p.kind === kind)?.models || [];
+}
+
+// The chip in the message box: which model answers this message.
+function drawChip() {
+  const chip = $("model-chip");
+  const agent = agentOf(chipAgent(channelOf(state.channel)));
+  chip.hidden = !agent;
+  if (!agent) return;
+  const label = state.model || tr("Its own model");
+  chip.classList.toggle("picked", Boolean(state.model));
+  chip.title = trf("Model: {model}", { model: label });
+  chip.replaceChildren(icon("sparkles", 13), el("span", {}, label));
+}
+
+$("model-chip").addEventListener("click", (event) => {
+  event.stopPropagation();
+  const agent = agentOf(chipAgent(channelOf(state.channel)));
+  if (!agent) return;
+  closeMessageMenu();
+  const pick = (model) => { state.model = model; closeMessageMenu(); drawChip(); $("text").focus(); };
+  const own = agent.provider?.model ? trf("Its own ({model})", { model: agent.provider.model }) : tr("Its own");
+  const models = modelsOf(agent);
+  const box = $("model-chip").getBoundingClientRect();
+  messageMenu = el("div", { class: "message-menu", role: "menu", id: "model-menu", style: `left:${box.left}px;bottom:${window.innerHeight - box.top + 6}px` },
+    el("div", { class: "menu-caption" }, tr("Model for this message"), el("small", {}, trf("{name} goes back to its own after it.", { name: agent.name }))),
+    el("button", { type: "button", role: "menuitem", id: "model-own", onclick: () => pick(null) }, icon(state.model ? "sparkles" : "check", 15), own),
+    models.length ? null : el("div", { class: "menu-caption" }, tr("Its models show once it has started here.")),
+    models.map((m, i) => el("button", { type: "button", role: "menuitem", id: `model-${i}`, onclick: () => pick(m.id) },
+      icon(state.model === m.id ? "check" : "sparkles", 15), m.name === m.id ? m.id : `${m.name} (${m.id})`)));
+  document.body.append(messageMenu);
+});
+$("text").addEventListener("input", drawChip);
 
 // Copies, and says so on the button for a moment. A page not served over https (or from this
 // computer) has no clipboard: that, or the browser refusing, is said in the open form or the banner.
@@ -1960,11 +2026,14 @@ function block(b, channel) {
       const face = a.kind === "agent" ? agentFace(a.id, 32) : a.kind === "person" ? avatar("person", a.id, a.name, 32) : avatar("person", 0, "?", 32);
       const name = a.kind === "agent" || a.kind === "person" ? a.name : tr("Someone at the server");
       // What the turn spent, once it ended.
-      const spent = b.items.flatMap((item) => (item.steps ? item.steps : [item.m])).map((m) => m.spent).filter(Boolean)
-        .reduce((sum, s) => (sum ? addSpend(sum, s) : s), null);
+      const entries = b.items.flatMap((item) => (item.steps ? item.steps : [item.m]));
+      const spent = entries.map((m) => m.spent).filter(Boolean).reduce((sum, s) => (sum ? addSpend(sum, s) : s), null);
+      // A turn given a model of its own says which.
+      const model = entries.map((m) => m.model).filter(Boolean).pop();
       return el("div", { class: "turn" }, face, el("div", { class: "turn-body" },
         el("div", { class: "turn-head" }, el("span", { class: "who" }, name), el("span", { class: "time", title: new Date(b.at).toLocaleString(dateLocale()) }, clock(b.at)),
-          spent ? el("span", { class: "time spent", title: tr("What this turn spent") }, spendLabel(spent)) : null),
+          spent ? el("span", { class: "time spent", title: tr("What this turn spent") }, spendLabel(spent)) : null,
+          model ? el("span", { class: "time answered-by", title: tr("A model picked for this message, instead of the agent's own") }, trf("answered by {model}", { model })) : null),
         b.items.map((item) => (item.steps ? steps(item.steps) : tag(entry(item.m, channel), item.m)))));
     }
   }
@@ -2341,7 +2410,11 @@ $("composer").addEventListener("submit", async (event) => {
   resize();
   const replying = state.replying?.channel === channel ? state.replying : null;
   stopReplying();
-  const outcome = await run({ command: "send", channel, text, attachments: attached.map((a) => a.id), reply_to: replying?.message ?? null });
+  // A model picked for this message, while it goes to one agent.
+  const model = chipAgent(channelOf(channel)) != null ? state.model : null;
+  state.model = null;
+  drawChip();
+  const outcome = await run({ command: "send", channel, text, attachments: attached.map((a) => a.id), reply_to: replying?.message ?? null, model });
   if (!outcome) {
     if (composing !== channel) {
       // They've gone to another chat since: it waits in the one it was for, as its draft.

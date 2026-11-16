@@ -115,7 +115,7 @@ fn drive(conn: &Arc<Conn>, emit: &Emit, setup: &Setup, commands: &Receiver<Sessi
             (reply, id, false)
         }
     };
-    choose_model(conn, emit, &session_id, &reply, setup.model.as_deref());
+    let mut model = choose_model(conn, emit, &session_id, &reply, setup.model.as_deref());
     if let Some(effort) = setup.effort {
         choose_effort(conn, emit, &session_id, &reply, effort);
     }
@@ -163,6 +163,38 @@ fn drive(conn: &Arc<Conn>, emit: &Emit, setup: &Setup, commands: &Receiver<Sessi
                     emit.send(SessionEvent::Error(format!("Could not cancel: {e}")));
                 }
             }
+            SessionCommand::UseModel(wanted) => model.switch(conn, emit, &session_id, wanted),
+        }
+    }
+}
+
+/// The session's model: the agent's own, and the one selected now.
+struct Model {
+    config_id: String,
+    /// The agent's own: the one it was given, else the session's first.
+    own: Option<String>,
+    current: Option<String>,
+    offered: Vec<String>,
+}
+
+impl Model {
+    /// Select `wanted` for the prompts that follow, or the agent's own for `None`.
+    fn switch(&mut self, conn: &Conn, emit: &Emit, session_id: &str, wanted: Option<String>) {
+        let Some(target) = wanted.or_else(|| self.own.clone()) else { return };
+        if self.current.as_deref() == Some(target.as_str()) {
+            return;
+        }
+        if !self.offered.is_empty() && !self.offered.contains(&target) {
+            emit.send(SessionEvent::Error(format!(
+                "This agent has no model called {target}. It offers: {}.",
+                self.offered.join(", ")
+            )));
+            return;
+        }
+        let params = json!({ "sessionId": session_id, "configId": self.config_id, "value": target });
+        match wait(conn.request("session/set_config_option", params)) {
+            Ok(_) => self.current = Some(target),
+            Err(e) => emit.send(SessionEvent::Error(format!("Could not switch to the model {target}: {e}"))),
         }
     }
 }
@@ -205,7 +237,8 @@ fn needs_sign_in(error: &str) -> bool {
 }
 
 /// Report the models the session offers, and select `wanted` through the `model` config option.
-fn choose_model(conn: &Conn, emit: &Emit, session_id: &str, reply: &Value, wanted: Option<&str>) {
+/// Returns where the session's model stands, for switching it later.
+fn choose_model(conn: &Conn, emit: &Emit, session_id: &str, reply: &Value, wanted: Option<&str>) -> Model {
     let option = reply
         .get("configOptions")
         .and_then(Value::as_array)
@@ -219,19 +252,31 @@ fn choose_model(conn: &Conn, emit: &Emit, session_id: &str, reply: &Value, wante
     if !models.is_empty() {
         emit.send(SessionEvent::Models(models.clone()));
     }
-    let Some(wanted) = wanted else { return };
+    let first = option.and_then(|o| o.get("currentValue")).and_then(Value::as_str).map(String::from);
+    let mut model = Model {
+        config_id: config_id.clone(),
+        own: first.clone(),
+        current: first,
+        offered: models.iter().map(|m| m.id.clone()).collect(),
+    };
+    let Some(wanted) = wanted else { return model };
     if !models.is_empty() && !models.iter().any(|m| m.id == wanted) {
         let known: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
         emit.send(SessionEvent::Error(format!(
             "This agent has no model called {wanted}, so it uses its default. It offers: {}.",
             known.join(", ")
         )));
-        return;
+        return model;
     }
     let params = json!({ "sessionId": session_id, "configId": config_id, "value": wanted });
-    if let Err(e) = wait(conn.request("session/set_config_option", params)) {
-        emit.send(SessionEvent::Error(format!("Could not switch to the model {wanted}: {e}")));
+    match wait(conn.request("session/set_config_option", params)) {
+        Ok(_) => {
+            model.own = Some(wanted.to_string());
+            model.current = Some(wanted.to_string());
+        }
+        Err(e) => emit.send(SessionEvent::Error(format!("Could not switch to the model {wanted}: {e}"))),
     }
+    model
 }
 
 /// Select how hard the agent thinks through its `thought_level` config option. Agents without one

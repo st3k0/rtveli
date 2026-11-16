@@ -150,6 +150,7 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
     #expect(byID[106]?.body.toolCall?.status == .failed)
 
     #expect(byID[107]?.spent?.tokens.total == 12_780 && byID[107]?.spent?.costMicros == 31_000)
+    #expect(byID[107]?.model == "claude-opus-5-5" && byID[100]?.model == nil)
     #expect(byID[108]?.body == .handoff(to: AgentRef(id: 2, name: "Dato"), task: "Review the expiry fix.", branch: "rtveli/rusa"))
     #expect(byID[109]?.body == .checkpoint(commit: "3f9c2ab71d0e", files: 2, insertions: 12, deletions: 3))
     #expect(byID[110]?.author == .system)

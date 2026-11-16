@@ -495,7 +495,7 @@ impl Workspace for Remote {
     fn post(&mut self, command: Command) -> Posted {
         self.next_ticket += 1;
         let ticket = Ticket(self.next_ticket);
-        if let Command::Send { channel, text, attachments, reply_to } = &command
+        if let Command::Send { channel, text, attachments, reply_to, .. } = &command
             && Some(*channel) == self.shown
         {
             // Ids from the top down: never the server's, and after everything it sent.
@@ -515,6 +515,7 @@ impl Workspace for Remote {
                     edited: None,
                 },
                 spent: None,
+                model: None,
             };
             let after = self.held.last().map(|m| m.id);
             self.sending.push(Sending { ticket, message, after, sent: false });

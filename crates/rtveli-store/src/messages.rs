@@ -45,6 +45,46 @@ impl Store {
         Ok(usize::try_from(count).unwrap_or(0))
     }
 
+    /// Every message in the channel up to and including `through`, oldest first.
+    pub fn messages_through(&self, channel: ChannelId, through: MessageId) -> Result<Vec<Message>> {
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT {COLUMNS} FROM messages WHERE channel_id = ?1 AND id <= ?2 ORDER BY id"
+        ))?;
+        let rows = stmt.query_map(params![channel.0, through.0], MessageRow::read)?;
+        rows.map(|row| row?.into_message()).collect()
+    }
+
+    /// Write `messages` into `channel` as they are (author, time, body, spend), in one
+    /// transaction: a forked channel's history. They get new ids, in the same order.
+    pub fn copy_messages(&mut self, channel: ChannelId, messages: &[Message]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        {
+            let mut stmt = tx.prepare_cached(
+                "INSERT INTO messages (channel_id, author, author_agent, kind, body, created_at, spent)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            )?;
+            for message in messages {
+                let spent = message
+                    .spent
+                    .map(|spend| Spent { spend, model: message.model.clone() })
+                    .as_ref()
+                    .map(serde_json::to_string)
+                    .transpose()?;
+                stmt.execute(params![
+                    channel.0,
+                    serde_json::to_string(&message.author)?,
+                    message.author.agent().map(|a| a.0),
+                    message.body.kind(),
+                    serde_json::to_string(&message.body)?,
+                    message.at.0,
+                    spent
+                ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn append_message(&self, channel: ChannelId, author: Author, body: MessageBody) -> Result<Message> {
         let at = Timestamp::now();
         self.conn
@@ -64,7 +104,15 @@ impl Store {
                 Some(rusqlite::ErrorCode::ConstraintViolation) => StoreError::NoSuchChannel(channel),
                 _ => e.into(),
             })?;
-        Ok(Message { id: MessageId(self.conn.last_insert_rowid()), channel, author, at, body, spent: None })
+        Ok(Message {
+            id: MessageId(self.conn.last_insert_rowid()),
+            channel,
+            author,
+            at,
+            body,
+            spent: None,
+            model: None,
+        })
     }
 
     /// Rewrite the bodies of messages that changed (streamed text, tool status), in one
@@ -74,7 +122,12 @@ impl Store {
         {
             let mut stmt = tx.prepare_cached("UPDATE messages SET kind = ?2, body = ?3, spent = ?4 WHERE id = ?1")?;
             for message in changed {
-                let spent = message.spent.as_ref().map(serde_json::to_string).transpose()?;
+                let spent = message
+                    .spent
+                    .map(|spend| Spent { spend, model: message.model.clone() })
+                    .as_ref()
+                    .map(serde_json::to_string)
+                    .transpose()?;
                 stmt.execute(params![message.id.0, message.body.kind(), serde_json::to_string(&message.body)?, spent])?;
             }
         }
@@ -105,13 +158,26 @@ impl MessageRow {
     }
 
     fn into_message(self) -> Result<Message> {
+        let spent: Option<Spent> = self.spent.as_deref().map(serde_json::from_str).transpose()?;
+        let (spent, model) = spent.map_or((None, None), |s| (Some(s.spend), s.model));
         Ok(Message {
             id: MessageId(self.id),
             channel: ChannelId(self.channel),
             author: serde_json::from_str(&self.author)?,
             at: Timestamp(self.at),
             body: serde_json::from_str(&self.body)?,
-            spent: self.spent.as_deref().map(serde_json::from_str).transpose()?,
+            spent,
+            model,
         })
     }
+}
+
+/// The `spent` column: what a turn spent, and the model that answered when the turn had one of
+/// its own. Older rows hold only the spend.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Spent {
+    #[serde(flatten)]
+    spend: rtveli_model::Spend,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    model: Option<String>,
 }

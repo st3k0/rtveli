@@ -85,6 +85,18 @@ cargo run -p rtveli-app
   agent's chat, code blocks have Copy, a diff folds, shows all its lines, and its file opens. Escape
   stops the agents, Up brings back your last message, a pasted image or file is attached, and a
   button takes you back to the latest message when you've scrolled up.
+- **Fork a chat.** **Fork from here** on any message (owners) makes a new chat with the same agents
+  and the conversation up to that message, and opens it, to try another way while the original
+  stays as it was. The agents start afresh there with the conversation so far (its last 30
+  messages). Their files aren't forked: they work in the same folders and on the same branches. A
+  question or approval still waiting is copied as a note, so it can't be answered twice. In both
+  clients; the phone shows forks like any other chat.
+- **A model for one message.** When a message goes to one agent, a chip in the message box says
+  which model answers: its own, or one you pick from those its provider offers, for that message
+  alone. The turn says "answered by" the model, its spending is priced as that model, and the agent
+  goes back to its own model after it. Claude Code and other ACP agents switch through their
+  `model` option; Codex takes it on the turn; chat APIs send it with the request. In both clients;
+  the phone shows which model answered.
 - **Settings** has a part for each thing, in the list's place: General (light, dark or as the
   system is; default or large text; notifications), Workspace, Providers, Skills, Team memory,
   Permissions, Webhooks (on a server) and About. The window keeps these and the panes' layout in

@@ -82,6 +82,15 @@ waiting." `PauseAgent` keeps an agent in `Core::paused`: `try_start_next` starts
 `any_busy` doesn't count its waiting work, and a paused agent with work waiting is a `Need::Paused`.
 Like the queue, pausing isn't stored.
 
+**Forks.** `Command::ForkChannel` (owners, as making a channel is) creates a group channel with the
+source's members, lead and topic, named `<name>-fork` (then `-fork-2`…), and copies the history up
+to and including the chosen message in one transaction (`Store::copy_messages`), keeping authors,
+times, bodies and spending. An approval or a question still waiting becomes a notice of what it
+asked, so the fork can't answer the original's. A notice says where it came from, and the fork
+opens read. There are no sessions there yet, so each agent's first turn is fresh and carries the
+copied history (the last 30 messages, as any fresh session's does). Attachments are shared by id;
+nothing deletes them with a channel. Files aren't forked: an agent has one branch, shared by both.
+
 ## A turn's prompt
 
 Provider sessions are disposable: a restart, a crash or an edited agent all start a new one. The prompt
@@ -188,6 +197,15 @@ itself. The native client uses the user's own `codex`, login, settings and model
   what it said) reaches clients in the snapshot's `checks`, and `checking` while it runs. What it says
   leaves out email addresses, since on a server every member sees it. Nothing it runs signs in or
   changes a setting.
+- **A model for one message.** `Command::Send` may carry a `model`, for a message that goes to one
+  agent (else `ModelForOne`), checked against the models its provider reported (else
+  `NoSuchModel`). It rides on `Work::Message` and, when the turn starts and differs from the model
+  the session was last told, goes ahead of the prompt as `SessionCommand::UseModel`: ACP agents
+  switch with `session/set_config_option`, Codex names it on that `turn/start` (Codex keeps a
+  turn's model for later turns, so going back is named too), and chat APIs send it with the
+  request. The next turn without one sends `UseModel(None)`, and the agent's own comes back. The
+  turn's spending is priced as the model that answered, and its last entry carries `model`,
+  stored in the `spent` column's JSON beside the spend.
 - **Effort.** An agent's `effort` (Low, Medium, High, Max) goes to ACP agents as the session's
   `thought_level` config option, when it has one, picking the option named for it (Max: the highest
   offered), and to Codex as `model_reasoning_effort` (Max is `xhigh`). Providers that don't offer a

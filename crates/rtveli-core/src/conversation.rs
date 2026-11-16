@@ -239,10 +239,12 @@ impl Conversation {
         agent: AgentId,
         after: Option<MessageId>,
         spend: rtveli_model::Spend,
+        model: Option<String>,
     ) -> Option<MessageId> {
         let i =
             self.messages.iter().rposition(|m| after.is_none_or(|a| m.id > a) && m.author.agent() == Some(agent))?;
         self.messages[i].spent = Some(spend);
+        self.messages[i].model = model;
         self.touch(i);
         Some(self.messages[i].id)
     }
