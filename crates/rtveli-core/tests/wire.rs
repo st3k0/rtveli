@@ -514,6 +514,37 @@ fn messages() -> Vec<Message> {
                 by: Some("Lela".into()),
             },
         ),
+        message(
+            119,
+            Author::System,
+            19,
+            MessageBody::Attempts {
+                text: "Why is the last tasting refused?".into(),
+                attempts: vec![
+                    rtveli_model::Attempt {
+                        agent: AgentRef { id: RUSA, name: "Rusa".into() },
+                        status: rtveli_model::AttemptStatus::Done,
+                        answer: Some("Changed `<` to `<=`.".into()),
+                        changes: Some(rtveli_model::Changes { files: 1, insertions: 1, deletions: 1 }),
+                        spent: Some(Spend {
+                            tokens: Tokens { input: 1_000, output: 200, cached: 0 },
+                            cost_micros: None,
+                        }),
+                        start: Some("a1b2c3d".into()),
+                    },
+                    rtveli_model::Attempt {
+                        agent: AgentRef { id: DATO, name: "Dato".into() },
+                        status: rtveli_model::AttemptStatus::Running,
+                        answer: None,
+                        changes: None,
+                        spent: None,
+                        start: None,
+                    },
+                ],
+                kept: None,
+                by: None,
+            },
+        ),
     ]
 }
 
@@ -531,12 +562,13 @@ fn kind(body: &MessageBody) -> &'static str {
         MessageBody::Approval { .. } => "approval",
         MessageBody::Question { .. } => "question",
         MessageBody::Plan { .. } => "plan",
+        MessageBody::Attempts { .. } => "attempts",
         MessageBody::Notice { .. } => "notice",
         MessageBody::Error { .. } => "error",
     }
 }
 
-const KINDS: [&str; 12] = [
+const KINDS: [&str; 13] = [
     "user",
     "agent",
     "thought",
@@ -547,6 +579,7 @@ const KINDS: [&str; 12] = [
     "approval",
     "question",
     "plan",
+    "attempts",
     "notice",
     "error",
 ];
@@ -564,7 +597,7 @@ fn changes() -> ChannelMessages {
         complete: false,
         messages: vec![
             message(117, dato(), 17, MessageBody::Agent { text: "Reading the diff. It looks right.".into() }),
-            message(118, Author::System, 18, MessageBody::Notice { text: "Dato finished the review.".into() }),
+            message(130, Author::System, 30, MessageBody::Notice { text: "Dato finished the review.".into() }),
         ],
         earlier: false,
     }
@@ -733,7 +766,7 @@ fn changes_merge_into_what_a_client_holds() {
     let mut held = Vec::new();
     complete().merge_into(&mut held, 300);
     changes().merge_into(&mut held, 300);
-    assert_eq!(held.len(), 19);
+    assert_eq!(held.len(), 21);
     assert_eq!(held[17].body.text(), Some("Reading the diff. It looks right."));
-    assert_eq!(held[18].id, MessageId(118));
+    assert_eq!(held[20].id, MessageId(130));
 }

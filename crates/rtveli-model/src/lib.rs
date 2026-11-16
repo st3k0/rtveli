@@ -29,8 +29,8 @@ pub use look::{Effort, Look, Shape, Swatch};
 pub use memory::{Memory, MemoryError, MemoryId, memory_text};
 pub use mention::{MENTION_ALL, file_mentions, mentions};
 pub use message::{
-    AgentRef, Answer, Attachment, AttachmentId, Author, FileEdit, Message, MessageBody, MessageId, PlanState, PlanStep,
-    Reply, SearchHit, StepStatus, ToolCall, ToolStatus,
+    AgentRef, Answer, Attachment, AttachmentId, Attempt, AttemptStatus, Author, Changes, FileEdit, Message,
+    MessageBody, MessageId, PlanState, PlanStep, Reply, SearchHit, StepStatus, ToolCall, ToolStatus,
 };
 pub use permission::{PermissionKind, PermissionOption, PermissionRequest, PermissionRule, RequestId, RuleId};
 pub use person::{MAX_PERSON_NAME_LEN, Person, PersonError, PersonId, PersonRef, Role, validate_person_name};

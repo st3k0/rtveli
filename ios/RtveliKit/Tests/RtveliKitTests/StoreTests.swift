@@ -34,9 +34,9 @@ private func changed(_ messages: [Message], epoch: UInt64 = 7, rev: UInt64) -> C
 @Test func theFixturesChangesMergeAsTheCoresDo() throws {
     let view = ChannelView(try decode(ChannelMessages.self, "channel_complete"))
     let merged = try #require(view.merging(try decode(ChannelMessages.self, "channel_changes")))
-    #expect(merged.messages.count == 19 && merged.rev == 42)
+    #expect(merged.messages.count == 21 && merged.rev == 42)
     #expect(merged.messages[17].body.text == "Reading the diff. It looks right.")
-    #expect(merged.messages[18].id == 118)
+    #expect(merged.messages[20].id == 130)
 }
 
 @Test func anotherRunOfTheServerStartsOver() throws {
@@ -306,20 +306,19 @@ private func until(_ done: @MainActor () -> Bool) async {
     let (store, server, _) = try await signedIn()
     store.open(1)
     await until { store.views[1] != nil }
-    #expect(store.views[1]?.messages.count == 19)
+    #expect(store.views[1]?.messages.count == 20)
     #expect(store.channel?.name == "harvest")
 
     // The streamed reply grows and another entry arrives: only what changed is asked for.
     let changes = try decode(ChannelMessages.self, "channel_changes")
     server.change { state in
         state.messages[1]?.messages.removeLast()
-        state.messages[1]?.messages += [said(118, "Reading the diff. It looks right."), changes.messages[1]]
-        state.messages[1]?.messages[18].id = 119
-        state.messages[1]?.rev = 119
+        state.messages[1]?.messages += [said(119, "Reading the diff. It looks right."), changes.messages[1]]
+        state.messages[1]?.rev = 131
     }
     server.signal()
-    await until { store.views[1]?.messages.count == 20 }
-    #expect(store.views[1]?.messages.suffix(2).map(\.id) == [118, 119])
+    await until { store.views[1]?.messages.count == 21 }
+    #expect(store.views[1]?.messages.suffix(2).map(\.id) == [119, 130])
     #expect(server.asked.contains("messages 1 since 117"))
 
     // The server starts again: its changes are against a run we don't have, so everything is asked for anew.
@@ -340,7 +339,7 @@ private func until(_ done: @MainActor () -> Bool) async {
     #expect(server.commands.isEmpty, "not while the app is in the background")
     store.isLooking = true
     await until { !server.commands.isEmpty }
-    #expect(server.commands == [.markRead(channel: 1, message: 118)])
+    #expect(server.commands == [.markRead(channel: 1, message: 119)])
     server.signal()
     await until { server.asked.filter { $0 == "state" }.count > 3 }
     #expect(server.commands.count == 1, "once per message")

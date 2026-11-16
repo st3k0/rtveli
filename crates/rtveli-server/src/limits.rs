@@ -34,8 +34,8 @@ pub struct Rates {
 
 impl Default for Rates {
     fn default() -> Rates {
-        // A busy web client refetches once per round trip while agents stream: a few dozen a
-        // second at most. These only stop floods.
+        // A busy web client refetches at most ten times a second while agents stream, two
+        // requests each. These only stop floods.
         Rates { api: Rate { per_minute: 2_400, burst: 200 }, hooks: Rate { per_minute: 30, burst: 10 } }
     }
 }

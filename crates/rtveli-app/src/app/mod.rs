@@ -197,6 +197,8 @@ pub struct App {
     pub changing_plan: Option<MessageId>,
     /// The message being written asks for a plan first.
     pub composer_plan: bool,
+    /// The message being written goes to these agents at once, each on its own (Ask several).
+    pub asking_several: Option<Vec<AgentId>>,
     pub memory_form: MemoryForm,
     pub skill_form: SkillForm,
     pub task_form: TaskForm,
@@ -377,6 +379,7 @@ impl App {
             answers: HashMap::new(),
             changing_plan: None,
             composer_plan: false,
+            asking_several: None,
             memory_form: MemoryForm::default(),
             skill_form: SkillForm::default(),
             task_form: TaskForm::default(),
@@ -575,6 +578,7 @@ impl App {
             self.model_menu = false;
             self.composer_plan = false;
             self.changing_plan = None;
+            self.asking_several = None;
         }
         self.select(Some(id));
         self.pane = Pane::Chat;
@@ -738,6 +742,14 @@ impl App {
         self.error = None;
         let attachments = std::mem::take(&mut self.attaching);
         let ids = attachments.iter().map(|a| a.id).collect();
+        // Asked of several at once: each on its own, compared on a card.
+        if let Some(agents) = self.asking_several.take().filter(|a| a.len() >= 2) {
+            self.replying = None;
+            self.composer_model = None;
+            self.composer_plan = false;
+            let command = Command::SendAttempts { channel, text: text.clone(), attachments: ids, agents };
+            return self.post(command, Followup::Send { channel, text, attachments });
+        }
         let reply_to = self.replying.take().map(|r| r.message);
         // A model picked for this message, while it goes to one agent.
         let model = self.composer_model.take().filter(|_| self.chip_agent().is_some());

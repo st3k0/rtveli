@@ -112,6 +112,18 @@ fn body(message: &Message, who: &str) -> String {
             }
             out
         }
+        MessageBody::Attempts { text, attempts, kept, by } => {
+            let mut out = format!("**Asked of several:** {}", text.trim());
+            for attempt in attempts {
+                let mark = if *kept == Some(attempt.agent.id) { " (kept)" } else { "" };
+                let answer = attempt.answer.as_deref().unwrap_or("(no answer)");
+                let _ = write!(out, "\n\n**{}{mark}:** {}", attempt.agent.name, answer.trim());
+            }
+            if let Some(by) = by {
+                let _ = write!(out, "\n\n*Kept by {by}.*");
+            }
+            out
+        }
         MessageBody::Question { text, options, answer } => {
             let mut out = format!("**Question:** {}", text.trim());
             if !options.is_empty() {

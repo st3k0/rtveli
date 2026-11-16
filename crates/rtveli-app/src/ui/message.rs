@@ -602,7 +602,124 @@ fn entry_body(app: &App, channel: &Channel, message: &Message, k: &Kit) -> El {
             question_card(app, channel.id, message.id, question, options, answer.as_ref(), k).key(key)
         }
         MessageBody::Plan { .. } => plan_card(app, channel.id, message, k).key(key),
+        MessageBody::Attempts { .. } => attempts_card(app, channel.id, message, k).key(key),
     }
+}
+
+/// How long an attempt's answer shows on its card; all of it is in the chat above.
+const ATTEMPT_ANSWER: usize = 600;
+
+/// One request, several agents' goes at it, side by side: each one's answer, what it changed and
+/// spent. Once they're all done, keep one (and merge it, for an agent on a branch of its own).
+fn attempts_card(app: &App, channel: rtveli_core::model::ChannelId, message: &Message, k: &Kit) -> El {
+    use rtveli_core::model::AttemptStatus;
+    let MessageBody::Attempts { text: asked, attempts, kept, by } = &message.body else { return col() };
+    let id = message.id;
+    let running = attempts.iter().any(|a| a.status == AttemptStatus::Running);
+    let choosing = kept.is_none() && !running && app.core.place().can_manage();
+    let head = match (kept, by) {
+        (Some(k), Some(by)) => {
+            let name = attempts.iter().find(|a| a.agent.id == *k).map(|a| a.agent.name.clone()).unwrap_or_default();
+            trf("{by} kept {name}'s", &[("by", by), ("name", &name)])
+        }
+        _ if running => tr("Each is trying on its own"),
+        _ => tr("Keep the one you like best"),
+    };
+    let mut columns = row().w_full().gap(10.0).items_start();
+    for attempt in attempts {
+        let agent = attempt.agent.id;
+        let is_kept = *kept == Some(agent);
+        let (word, color) = match attempt.status {
+            AttemptStatus::Running => (tr("working"), k.c.info.fg),
+            AttemptStatus::Done if is_kept => (tr("kept"), k.c.success.fg),
+            AttemptStatus::Done => (tr("done"), k.c.text_muted),
+            AttemptStatus::Failed => (tr("stopped"), k.c.danger.fg),
+        };
+        let mut column = col()
+            .key(format!("attempt-{}-{}", id.0, agent.0))
+            .grow(1.0)
+            .shrink()
+            .min_w(0.0)
+            .gap(8.0)
+            .padding(12.0)
+            .radius(k.radius.md)
+            .fill(k.c.bg_base)
+            .border(1.0, if is_kept { k.c.success.fg } else { k.c.border_weak })
+            .child(
+                row()
+                    .gap(6.0)
+                    .center_y()
+                    .child(avatar::agent(app, agent, 20.0))
+                    .child(text(attempt.agent.name.clone()).font(k.ty.small_medium).color(k.c.text_base))
+                    .child(spacer())
+                    .child(text(word).font(k.ty.small).color(color)),
+            );
+        let answer = match &attempt.answer {
+            Some(answer) => {
+                let mut short: String = answer.chars().take(ATTEMPT_ANSWER).collect();
+                if answer.chars().count() > ATTEMPT_ANSWER {
+                    short.push('…');
+                }
+                Markdown::new(short).selectable(true).build(k)
+            }
+            None if attempt.status == AttemptStatus::Running => {
+                rune_kit::Spinner::new().size(12.0).color(k.c.info.fg).build(k)
+            }
+            None => text(tr("No answer")).font(k.ty.small).color(k.c.text_faint),
+        };
+        column = column.child(answer);
+        let mut facts = row().gap(8.0).flex_wrap();
+        if let Some(c) = attempt.changes {
+            facts = facts
+                .child(
+                    text(trn(u64::from(c.files), "{n} file", "{n} files", &[])).font(k.ty.small).color(k.c.text_faint),
+                )
+                .child(text(format!("+{}", c.insertions)).font(k.ty.small).color(k.c.success.fg))
+                .child(text(format!("\u{2212}{}", c.deletions)).font(k.ty.small).color(k.c.danger.fg));
+        }
+        if let Some(spent) = attempt.spent {
+            facts = facts.child(text(spent.label()).font(k.ty.small).color(k.c.text_faint));
+        }
+        column = column.child(facts);
+        if choosing && attempt.status == AttemptStatus::Done {
+            let mut keep = row().gap(6.0).flex_wrap().child(
+                Button::new(tr("Keep this one"))
+                    .variant(ButtonVariant::Submit)
+                    .on_press(move |s: &mut App| s.keep_attempt(channel, id, agent, false))
+                    .build(k)
+                    .key(format!("attempt-{}-{}-keep", id.0, agent.0)),
+            );
+            if app.core.branch_of(agent).is_some() {
+                keep = keep.child(
+                    Button::new(tr("Keep and merge"))
+                        .variant(ButtonVariant::Neutral)
+                        .on_press(move |s: &mut App| s.keep_attempt(channel, id, agent, true))
+                        .build(k)
+                        .key(format!("attempt-{}-{}-merge", id.0, agent.0)),
+                );
+            }
+            column = column.child(keep);
+        }
+        columns = columns.child(column);
+    }
+    let card = col()
+        .w_full()
+        .gap(10.0)
+        .padding(14.0)
+        .radius(k.radius.lg)
+        .fill(super::tone(k, 0.05))
+        .border(1.0, if choosing { k.c.warning.fg } else { k.c.border_weak })
+        .child(
+            row()
+                .gap(6.0)
+                .center_y()
+                .child(rune::icon(&super::icons::USERS, 14.0).color(k.c.text_muted))
+                .child(text(tr("Asked of several")).font(k.ty.small_medium).color(k.c.text_base))
+                .child(text(head).key(format!("attempts-{}-state", id.0)).font(k.ty.small).color(k.c.text_muted)),
+        )
+        .child(text(asked.clone()).font(k.ty.small).color(k.c.text_muted).wrap().w_full())
+        .child(columns);
+    row().w_full().child(card)
 }
 
 /// An agent's plan: what it does and its steps, each with how far it got. While it waits, it can
@@ -1179,6 +1296,10 @@ fn event(app: &App, message: &Message, k: &Kit) -> El {
         MessageBody::Error { text: error } => {
             centered_line(text(error.clone()).key(key).font(k.ty.small).color(k.c.danger.fg).wrap().selectable(true))
         }
+        MessageBody::Attempts { .. } => match app.core.channel(message.channel) {
+            Some(channel) => attempts_card(app, channel.id, message, k).key(key),
+            None => col(),
+        },
         other => centered_line(
             text(other.text().unwrap_or_default().to_string()).key(key).font(k.ty.small).color(k.c.text_muted).wrap(),
         ),

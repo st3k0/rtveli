@@ -3,6 +3,7 @@
 
 mod activity;
 mod attachments;
+mod attempts;
 mod branches;
 mod budgets;
 mod checks;
@@ -425,6 +426,14 @@ impl Core {
             Command::DeleteChannel { channel } => self.delete_channel(channel).map(done),
             Command::Send { channel, text, attachments, reply_to, model, plan } => {
                 self.send(channel, &text, &attachments, reply_to, model, plan)
+            }
+            Command::SendAttempts { channel, text, attachments, agents } => {
+                self.send_attempts(channel, &text, &attachments, &agents)
+            }
+            Command::KeepAttempt { channel, message, agent, merge } => {
+                self.keep_attempt(channel, message, agent, merge)?;
+                self.flush();
+                Ok(Outcome::Done)
             }
             Command::AnswerPlan { channel, message, answer } => {
                 self.answer_plan(channel, message, answer)?;

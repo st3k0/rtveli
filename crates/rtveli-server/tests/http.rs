@@ -814,3 +814,32 @@ fn members_answer_an_agents_plan() {
     );
     assert_eq!(server.command(&server.lela, approve).0, 400, "answered once");
 }
+
+#[test]
+fn members_ask_several_and_owners_keep_one() {
+    let server = server();
+    let (_, state) = server.get(&server.owner, "/api/state");
+    let harvest = ids(&state, "channels", "harvest");
+    let (rusa, dato) = (ids(&state, "agents", "Rusa"), ids(&state, "agents", "Dato"));
+    let ask = json!({ "command": "send_attempts", "channel": harvest, "text": "Fix the booking test", "agents": [rusa, dato] });
+    assert_eq!(server.command(&server.lela, ask).0, 200);
+    let view = server.wait(harvest, |_, v| {
+        v["messages"].as_array().is_some_and(|m| {
+            m.iter().any(|m| {
+                m["body"]["type"] == "attempts"
+                    && m["body"]["attempts"].as_array().is_some_and(|a| a.iter().all(|a| a["status"] == "done"))
+            })
+        })
+    });
+    let card = view["messages"].as_array().unwrap().iter().find(|m| m["body"]["type"] == "attempts").unwrap();
+    let keep = json!({ "command": "keep_attempt", "channel": harvest, "message": card["id"], "agent": dato });
+    assert_eq!(server.command(&server.lela, keep.clone()).0, 403, "keeping one is the owner's");
+    assert_eq!(server.command(&server.owner, keep).0, 200);
+    let view = server.wait(harvest, |_, v| {
+        v["messages"]
+            .as_array()
+            .is_some_and(|m| m.iter().any(|m| m["body"]["type"] == "attempts" && m["body"]["kept"] == dato))
+    });
+    assert!(view["messages"].as_array().unwrap().iter().any(|m| m["body"]["text"] == "Owner kept Dato's attempt."
+        || m["body"]["text"].as_str().is_some_and(|t| t.ends_with("kept Dato's attempt."))));
+}

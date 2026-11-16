@@ -2931,3 +2931,38 @@ fn a_plan_card_is_changed_from_the_chat_and_messages_can_ask_for_one() {
     press(&mut rt, "send");
     assert!(!rt.state.composer_plan, "for that message alone");
 }
+
+/// Ask several: the chip picks the channel's agents, the message goes to them at once, and the
+/// card keeps one.
+#[test]
+fn ask_several_sends_to_the_agents_picked_and_keeps_one() {
+    let mut rt = preview(scenes::several);
+    let channel = rt.state.selected.unwrap_or_else(|| panic!("no chat"));
+    let (rusa, dato) = (rt.state.core.agents()[0].id, rt.state.core.agents()[1].id);
+    let card = |rt: &Runtime<App>| {
+        rt.state.core.messages(channel).iter().rev().find_map(|m| match &m.body {
+            MessageBody::Attempts { kept, .. } => Some((m.id, *kept)),
+            _ => None,
+        })
+    };
+    let (id, kept) = card(&rt).unwrap_or_else(|| panic!("no card"));
+    assert_eq!(kept, None);
+    assert_on_screen(
+        &rt,
+        &[&format!("attempt-{}-{}-keep", id.0, rusa.0), &format!("attempt-{}-{}-keep", id.0, dato.0)],
+    );
+    press(&mut rt, &format!("attempt-{}-{}-keep", id.0, dato.0));
+    assert_eq!(card(&rt).map(|(_, kept)| kept), Some(Some(dato)));
+    assert!(rt.find(&format!("attempt-{}-{}-keep", id.0, rusa.0)).is_none(), "chosen");
+
+    press(&mut rt, "several-chip");
+    assert_eq!(rt.state.asking_several, Some(vec![rusa, dato]), "the first two, to start with");
+    press(&mut rt, &format!("several-{}", dato.0));
+    assert_eq!(rt.state.asking_several, Some(vec![rusa]));
+    press(&mut rt, &format!("several-{}", dato.0));
+    set(&mut rt, |app| app.composer = TextEdit::new("Try the group bookings page"));
+    press(&mut rt, "send");
+    assert_eq!(rt.state.asking_several, None);
+    let (newer, _) = card(&rt).unwrap_or_else(|| panic!("no card"));
+    assert!(newer > id, "a new card for the new message");
+}

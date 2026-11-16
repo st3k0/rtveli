@@ -73,11 +73,13 @@
         <ul id="suggestions" class="suggestions" role="listbox" hidden></ul>
         <form id="composer" class="composer">
           <div id="replying" class="replying" hidden></div>
+          <div id="several-pick" class="several-pick" hidden></div>
           <textarea id="text" rows="1" placeholder="Message" aria-label="Message"></textarea>
           <div id="attaching" class="attaching"></div>
           <div class="composer-bar">
             <button id="attach" type="button" class="ghost icon attach" data-icon="paperclip" title="Attach a file (or drop or paste it here)" aria-label="Attach a file"></button>
             <input id="attach-input" type="file" multiple hidden>
+            <button id="several-chip" type="button" class="chip" title="Ask two or three agents at once, each on its own, and keep the best" aria-pressed="false" hidden></button>
             <button id="plan-chip" type="button" class="chip" title="The agents propose a plan and wait for your approval before they change anything" aria-pressed="false"></button>
             <button id="model-chip" type="button" class="chip" hidden></button>
             <span id="route" class="route"></span>
