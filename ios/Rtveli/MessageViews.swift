@@ -14,17 +14,18 @@ struct BlockView: View {
                 .frame(maxWidth: .infinity).padding(.top, 4)
         case .mine(let message):
             MineView(message: message)
-                .contextMenu { actions(text: message.body.text ?? "", reply: message) }
+                .contextMenu { actions(text: message.body.text ?? "", reply: message, last: message.id) }
         case .event(let message):
             EventView(message: message, channel: channel)
         case .turn(let turn):
             TurnView(turn: turn, channel: channel)
-                .contextMenu { actions(text: turn.words, reply: replyTarget(turn)) }
+                .contextMenu { actions(text: turn.words, reply: replyTarget(turn), last: turn.messages.last?.id) }
         }
     }
 
-    /// What a message offers when held: copy its words, answer it.
-    @ViewBuilder private func actions(text: String, reply: Message?) -> some View {
+    /// What a message offers when held: copy its words, answer it, and (owners) carry on from it
+    /// in a new chat, the history up to and including `last` going along.
+    @ViewBuilder private func actions(text: String, reply: Message?, last: MessageID?) -> some View {
         if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             Button {
                 UIPasteboard.general.string = text
@@ -37,6 +38,13 @@ struct BlockView: View {
                 store.reply(to: reply)
             } label: {
                 Label(tr("Reply"), systemImage: "arrowshape.turn.up.left")
+            }
+        }
+        if let last, store.snapshot?.isOwner == true {
+            Button {
+                Task { await store.fork(channel.id, from: last) }
+            } label: {
+                Label(tr("Fork from here"), systemImage: "arrow.triangle.branch")
             }
         }
     }
@@ -435,7 +443,7 @@ private struct EventView: View {
         case .error(let text):
             ErrorBox(text: text)
         case .attempts(let text, let attempts, let kept, let by):
-            AttemptsCard(text: text, attempts: attempts, kept: kept, by: by)
+            AttemptsCard(message: message, text: text, attempts: attempts, kept: kept, by: by)
         case .question(let text, let options, let answer):
             QuestionCard(message: message, text: text, options: options, answer: answer)
         default:
@@ -628,22 +636,33 @@ private struct PlanCard: View {
 }
 
 /// One request, several agents' goes at it: each one's answer, what it changed and spent, and
-/// which was kept. Keeping one is done in the desktop app or the web client.
+/// which was kept. Once all are done, an owner keeps one (merging its branch, if it has one).
 private struct AttemptsCard: View {
     @Environment(WorkspaceStore.self) private var store
+    let message: Message
     let text: String
     let attempts: [Attempt]
     let kept: AgentID?
     let by: String?
 
+    private var running: Bool { attempts.contains { $0.status == "running" } }
+
+    /// Whether this person picks one now: all are done, none kept yet, and they may.
+    private var choosing: Bool { kept == nil && !running && store.snapshot?.isOwner == true }
+
+    private var head: String {
+        if let kept, let by, let name = attempts.first(where: { $0.agent.id == kept })?.agent.name {
+            return trf("{by} kept {name}'s", ["by": by, "name": name])
+        }
+        return running ? tr("Each is trying on its own") : tr("Keep the one you like best")
+    }
+
     var body: some View {
-        Card(waiting: false) {
+        Card(waiting: choosing) {
             HStack(spacing: 6) {
                 Image(systemName: "person.2")
                 Text(tr("Asked of several")).fontWeight(.semibold)
-                if let kept, let by, let name = attempts.first(where: { $0.agent.id == kept })?.agent.name {
-                    Text(trf("{by} kept {name}'s", ["by": by, "name": name])).foregroundStyle(.secondary)
-                }
+                Text(head).foregroundStyle(.secondary)
             }
             .font(.caption)
             Text(text).font(.footnote).foregroundStyle(.secondary)
@@ -657,7 +676,9 @@ private struct AttemptsCard: View {
                     }
                     .font(.footnote)
                     if let answer = attempt.answer {
-                        MarkdownView(text: String(answer.prefix(600)), streaming: false)
+                        MarkdownView(text: answer.count > 600 ? String(answer.prefix(600)) + "…" : answer, streaming: false)
+                    } else {
+                        Text(attempt.status == "running" ? tr("Working…") : tr("No answer")).font(.footnote).foregroundStyle(.secondary)
                     }
                     if let changes = attempt.changes {
                         HStack(spacing: 8) {
@@ -667,13 +688,32 @@ private struct AttemptsCard: View {
                         }
                         .font(.caption)
                     }
+                    if choosing && attempt.status == "done" {
+                        HStack(spacing: 8) {
+                            Button(tr("Keep this one")) { keep(attempt.agent.id, merge: false) }
+                                .buttonStyle(.borderedProminent)
+                                .accessibilityIdentifier("attempt-\(message.id)-\(attempt.agent.id)-keep")
+                            if store.snapshot?.agent(attempt.agent.id)?.branch != nil {
+                                Button(tr("Keep and merge")) { keep(attempt.agent.id, merge: true) }
+                                    .buttonStyle(.bordered)
+                                    .accessibilityIdentifier("attempt-\(message.id)-\(attempt.agent.id)-merge")
+                            }
+                        }
+                        .controlSize(.small)
+                    }
                 }
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(attempt.agent.id == kept ? Theme.ok : Theme.border))
-                .accessibilityIdentifier("attempt-\(attempt.agent.id)")
+                .accessibilityIdentifier("attempt-\(message.id)-\(attempt.agent.id)")
             }
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("attempts-\(message.id)")
+    }
+
+    private func keep(_ agent: AgentID, merge: Bool) {
+        Task { await store.run(.keepAttempt(channel: message.channel, message: message.id, agent: agent, merge: merge)) }
     }
 
     private func word(_ attempt: Attempt) -> String {

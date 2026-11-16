@@ -15,6 +15,43 @@
     "reply_to": 107
   },
   {
+    "command": "send",
+    "channel": 1,
+    "text": "@Rusa plan the expiry fix",
+    "model": "claude-opus-5-5",
+    "plan": true
+  },
+  {
+    "command": "send_attempts",
+    "channel": 1,
+    "text": "Make sign-in faster",
+    "attachments": [
+      9
+    ],
+    "agents": [
+      1,
+      2
+    ]
+  },
+  {
+    "command": "keep_attempt",
+    "channel": 1,
+    "message": 119,
+    "agent": 2,
+    "merge": true
+  },
+  {
+    "command": "keep_attempt",
+    "channel": 1,
+    "message": 119,
+    "agent": 1
+  },
+  {
+    "command": "fork_channel",
+    "channel": 1,
+    "message": 117
+  },
+  {
     "command": "edit_message",
     "channel": 1,
     "message": 102,
@@ -60,6 +97,17 @@
   },
   {
     "command": "cancel_queued",
+    "channel": 1,
+    "item": 7
+  },
+  {
+    "command": "move_queued",
+    "channel": 1,
+    "item": 7,
+    "up": true
+  },
+  {
+    "command": "run_queued_now",
     "channel": 1,
     "item": 7
   },

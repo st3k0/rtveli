@@ -37,6 +37,12 @@ public final class WorkspaceStore {
         public var text = ""
         public var replyingTo: ReplyTarget?
         public var attachments: [Attachment] = []
+        /// A model for this message alone, while it goes to one agent (nil: the agent's own).
+        public var model: String?
+        /// The agents it goes to propose a plan and wait for approval before they act.
+        public var plan = false
+        /// Asking several: the agents it goes to at once, each on its own (nil: not asking several).
+        public var several: [AgentID]?
 
         public init() {}
 
@@ -110,6 +116,8 @@ public final class WorkspaceStore {
     @ObservationIgnored private var watch = NotificationWatch()
     /// The last message each chat was marked read at.
     @ObservationIgnored private var marked: [ChannelID: MessageID] = [:]
+    /// A chat just made (a fork), to open as soon as the state has it.
+    @ObservationIgnored private var opening: ChannelID?
     @ObservationIgnored private var pictures: [AttachmentID: Task<Data?, Never>] = [:]
     @ObservationIgnored private var chosenLanguage: String?
     @ObservationIgnored private var systemLanguages: [String] = []
@@ -206,6 +214,7 @@ public final class WorkspaceStore {
         files = [:]
         usage = nil
         marked = [:]
+        opening = nil
         pictures = [:]
         offline = false
         banner = nil
@@ -253,6 +262,12 @@ public final class WorkspaceStore {
 
     private func apply(_ snapshot: Snapshot) {
         if snapshot != self.snapshot { self.snapshot = snapshot }
+        if let opening, snapshot.channel(opening) != nil {
+            self.opening = nil
+            selected = opening
+            // Its messages come with the next pass.
+            loop?.request()
+        }
         if let selected, snapshot.channel(selected) == nil { self.selected = nil }
         // Chats that are gone take what was held of them along.
         let known = Set(snapshot.channels.map(\.id))
@@ -350,26 +365,83 @@ public final class WorkspaceStore {
         banner = nil
     }
 
-    /// Send what's written in a chat. The box clears at once; if the server refuses the
-    /// message, it comes back.
+    /// Send what's written in a chat: to the agents it names, or (asking several) to each of
+    /// those picked at once. The box clears at once; if the server refuses the message, it comes
+    /// back.
     public func send(in channel: ChannelID) async {
         guard let draft = drafts[channel], draft.canSend else { return }
         let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
         drafts[channel] = nil
         hint = nil
-        let outcome = await run(
-            .send(channel: channel, text: text, attachments: draft.attachments.map(\.id), replyTo: draft.replyingTo?.message))
+        let attachments = draft.attachments.map(\.id)
+        let command: Command
+        if let several = draft.several, several.count >= 2 {
+            command = .sendAttempts(channel: channel, text: text, attachments: attachments, agents: several)
+        } else {
+            // A model picked earlier counts only while the message still goes to one agent.
+            let one = snapshot.flatMap { snapshot in
+                snapshot.channel(channel).flatMap { chipAgent(in: $0, text: text, replyingTo: draft.replyingTo, snapshot: snapshot) }
+            }
+            command = .send(
+                channel: channel, text: text, attachments: attachments, replyTo: draft.replyingTo?.message,
+                model: one == nil ? nil : draft.model, plan: draft.plan)
+        }
+        let outcome = await run(command)
         guard let outcome else {
             // What was typed since stays; the rest of what didn't go comes back around it.
             var now = drafts[channel] ?? Draft()
             if now.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { now.text = text }
             if now.replyingTo == nil { now.replyingTo = draft.replyingTo }
             if now.attachments.isEmpty { now.attachments = draft.attachments }
+            if now.model == nil { now.model = draft.model }
+            if !now.plan { now.plan = draft.plan }
+            if now.several == nil { now.several = draft.several }
             if snapshot?.channel(channel) != nil { drafts[channel] = now }
             return
         }
         if case .sent(let to) = outcome, to.isEmpty, snapshot?.channel(channel)?.kind == .group {
             hint = (channel, tr("No agent was mentioned, so nobody will answer. Type @ and a name, or @all."))
+        }
+    }
+
+    /// Ask several, or stop: the message then goes to the first two agents here at once, each on
+    /// its own, until others are picked.
+    public func toggleSeveral(in channel: ChannelID) {
+        if drafts[channel]?.several != nil {
+            drafts[channel]?.several = nil
+        } else {
+            drafts[channel, default: Draft()].several = Array((snapshot?.channel(channel)?.members ?? []).prefix(2))
+        }
+    }
+
+    /// Add or take out one of the agents a message goes to at once (up to three).
+    public func toggleAsked(_ agent: AgentID, in channel: ChannelID) {
+        guard var several = drafts[channel]?.several else { return }
+        if let at = several.firstIndex(of: agent) {
+            several.remove(at: at)
+        } else if several.count < 3 {
+            several.append(agent)
+        }
+        drafts[channel]?.several = several
+    }
+
+    /// Whether the message being written asks for a plan first.
+    public func togglePlan(in channel: ChannelID) {
+        drafts[channel, default: Draft()].plan.toggle()
+    }
+
+    /// Answer the message being written with `model`, or with its agent's own for nil.
+    public func pickModel(_ model: String?, in channel: ChannelID) {
+        drafts[channel, default: Draft()].model = model
+    }
+
+    /// A new chat with `channel`'s agents and its history up to `message`, opened once it's there.
+    public func fork(_ channel: ChannelID, from message: MessageID) async {
+        guard case .channelCreated(let id)? = await run(.forkChannel(channel: channel, message: message)) else { return }
+        if snapshot?.channel(id) != nil {
+            open(id)
+        } else {
+            opening = id
         }
     }
 

@@ -188,6 +188,11 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
     let ours: [Command] = [
         .send(channel: 1, text: "@Rusa deploy"),
         .send(channel: 1, text: "Here it is.", attachments: [9, 10], replyTo: 107),
+        .send(channel: 1, text: "@Rusa plan the expiry fix", model: "claude-opus-5-5", plan: true),
+        .sendAttempts(channel: 1, text: "Make sign-in faster", attachments: [9], agents: [1, 2]),
+        .keepAttempt(channel: 1, message: 119, agent: 2, merge: true),
+        .keepAttempt(channel: 1, message: 119, agent: 1, merge: false),
+        .forkChannel(channel: 1, message: 117),
         .editMessage(channel: 1, message: 102, text: "@Rusa fix it"),
         .markRead(channel: 1, message: 117),
         .answerPermission(channel: 1, agent: 1, optionID: "allow"),
@@ -197,6 +202,8 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
         .answerQuestion(channel: 1, message: 112, answer: "Squash"),
         .cancel(channel: 1),
         .cancelQueued(channel: 1, item: 7),
+        .moveQueued(channel: 1, item: 7, up: true),
+        .runQueuedNow(channel: 1, item: 7),
         .pauseAgent(agent: 3, paused: true),
         .answerPlan(channel: 1, message: 118, answer: .approve),
         .answerPlan(channel: 1, message: 118, answer: .edit(note: "Ask about deposits first")),
@@ -218,7 +225,7 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
     let outcomes = try decode([Outcome].self, "outcomes")
     #expect(
         outcomes == [
-            .done, .other("AgentCreated"), .other("ChannelCreated"), .other("WorkflowCreated"), .other("RunStarted"),
+            .done, .other("AgentCreated"), .channelCreated(8), .other("WorkflowCreated"), .other("RunStarted"),
             .other("TaskCreated"), .other("HookCreated"), .other("Imported"), .sent(to: [1, 2]), .sent(to: []),
         ])
 }

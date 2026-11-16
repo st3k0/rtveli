@@ -99,3 +99,50 @@ public func accept(_ suggestion: Suggestion, for query: MentionQuery, in text: S
     let all = String(head + rest)
     return (all, all.index(all.startIndex, offsetBy: head.count))
 }
+
+/// The handles `text` mentions, in order, each once (compared ignoring case): `@`, at the start
+/// or after a space or punctuation, then a letter and letters, digits, `-` or `_`. `@src/x.rs`
+/// and `@notes.md` name files, not agents. As the core's `mentions` (`rtveli-model`).
+public func mentions(in text: String) -> [String] {
+    var found: [String] = []
+    let chars = Array(text)
+    let handleChar = { (c: Character) in c.isLetter || c.isNumber || c == "-" || c == "_" }
+    var i = 0
+    while i < chars.count {
+        let starts = chars[i] == "@" && (i == 0 || !(chars[i - 1].isLetter || chars[i - 1].isNumber || chars[i - 1] == "_" || chars[i - 1] == "-"))
+        guard starts, i + 1 < chars.count, chars[i + 1].isLetter else {
+            i += 1
+            continue
+        }
+        var end = i + 1
+        while end < chars.count, handleChar(chars[end]) { end += 1 }
+        let next = end < chars.count ? chars[end] : nil
+        let isPath = next == "/" || (next == "." && end + 1 < chars.count && (chars[end + 1].isLetter || chars[end + 1].isNumber))
+        if !isPath {
+            var handle = String(chars[(i + 1)..<end])
+            while handle.last == "-" || handle.last == "_" { handle.removeLast() }
+            if !found.contains(where: { $0.lowercased() == handle.lowercased() }) { found.append(handle) }
+        }
+        i = end
+    }
+    return found
+}
+
+/// The one agent a message being written goes to, for a model picked for it alone, as the
+/// desktop app (`chip_agent`) and the web client (`chipAgent`) work it out: the one it mentions,
+/// the only one here, the one a reply answers, or the lead. Nil when it goes to several (or
+/// `@all`), or to nobody.
+public func chipAgent(
+    in channel: ChannelState, text: String, replyingTo reply: WorkspaceStore.ReplyTarget?, snapshot: Snapshot
+) -> AgentID? {
+    let named = mentions(in: text).map { $0.lowercased() }
+    if named.contains("all") { return nil }
+    let mentioned = channel.members.filter { id in
+        snapshot.agent(id).map { named.contains($0.name.lowercased()) } ?? false
+    }
+    if mentioned.count > 1 { return nil }
+    if let one = mentioned.first { return one }
+    if channel.members.count == 1 { return channel.members[0] }
+    if let agent = reply?.agent, channel.members.contains(agent) { return agent }
+    return channel.lead
+}

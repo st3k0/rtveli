@@ -293,6 +293,32 @@ private func snapshotFixture() throws -> Snapshot { try decode(Snapshot.self, "s
     #expect(snapshot.previewLine(harvest.preview) == "Dato: Reading the diff")
 }
 
+@Test func mentionsAreReadAsTheCoreReadsThem() {
+    #expect(mentions(in: "@Ada, ask @bob-") == ["Ada", "bob"])
+    #expect(mentions(in: "@ada and @Ada again") == ["ada"], "each once, ignoring case")
+    #expect(mentions(in: "mail ada@example.com or @1st") == [], "inside a word, or not a letter first")
+    #expect(mentions(in: "see @src/main.rs and @notes.md, @Rusa.") == ["Rusa"], "files aren't agents")
+    #expect(mentions(in: "(@Dato) @all") == ["Dato", "all"])
+}
+
+@Test func aModelIsPickedForTheOneAgentAMessageGoesTo() throws {
+    let snapshot = try snapshotFixture()
+    let harvest = try #require(snapshot.channel(1))
+    func one(_ text: String, _ reply: WorkspaceStore.ReplyTarget? = nil) -> AgentID? {
+        chipAgent(in: harvest, text: text, replyingTo: reply, snapshot: snapshot)
+    }
+    #expect(one("fix it") == 1, "the lead")
+    #expect(one("@dato look") == 2)
+    #expect(one("@Rusa @Dato both") == nil && one("@all") == nil, "several")
+    #expect(one("@Eka?") == 1, "not here: the lead")
+    #expect(one("this", WorkspaceStore.ReplyTarget(message: 117, author: "Dato", text: "", agent: 2)) == 2)
+    #expect(chipAgent(in: try #require(snapshot.channel(3)), text: "@Rusa", replyingTo: nil, snapshot: snapshot) == 2, "a direct chat's own")
+    // What each can be asked to answer on, and its own.
+    #expect(snapshot.models(for: 2) == [ModelOption(id: "gpt-6-luna", name: "GPT-6-Luna")])
+    #expect(snapshot.models(for: 1).isEmpty)
+    #expect(snapshot.agent(1)?.providerModel == "claude-sonnet-4-5" && snapshot.agent(2)?.providerModel == nil)
+}
+
 @Test func whatIsTypedAtAPairedComputerIsTheComputers() throws {
     var snapshot = try snapshotFixture()
     let typed = Preview(author: .user, text: "Ship it", at: noon)
