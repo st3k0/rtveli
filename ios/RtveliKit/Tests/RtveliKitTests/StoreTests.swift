@@ -220,6 +220,10 @@ final class FakeServer: WorkspaceAPI, EventSource {
 
     func attachment(_ id: AttachmentID) async throws(APIError) -> Data { try answer("attachment \(id)") { _ in Data([1, 2]) } }
 
+    func exportChat(channel: ChannelID) async throws(APIError) -> Data {
+        try answer("export \(channel)") { _ in Data("# Rusa\n".utf8) }
+    }
+
     func usage() async throws(APIError) -> UsageReport { try answer("usage") { $0.usage } }
 
     func languages() async throws(APIError) -> [Language] {
@@ -555,4 +559,15 @@ private func until(_ done: @MainActor () -> Bool) async {
     let (store, server, _) = try await signedIn()
     await store.run(.runWorkflow(workflow: 2))
     #expect(server.commands.last == .runWorkflow(workflow: 2))
+}
+
+@Test @MainActor func anExportedChatIsAMarkdownFileNamedAfterIt() async throws {
+    let (store, server, _) = try await signedIn()
+    let file = try #require(await store.exportChat(1, name: "harvest/2026"))
+    #expect(file.lastPathComponent == "harvest-2026.md")
+    #expect(try String(contentsOf: file, encoding: .utf8) == "# Rusa\n")
+    #expect(server.asked.contains("export 1"))
+    server.change { $0.failing = .refused("No such chat.") }
+    #expect(await store.exportChat(1, name: "harvest") == nil)
+    #expect(store.banner == "No such chat.")
 }

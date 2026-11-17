@@ -116,10 +116,15 @@ struct ChatList: View {
                 ChatRow(channel: row.channel, agent: row.agent, draft: row.id == store.selected ? nil : store.drafts[row.id])
                     .tag(row.id)
                     .listRowSeparator(.hidden)
+                    .listRowBackground(
+                        RoundedRectangle(cornerRadius: Theme.rowRadius).fill(row.id == store.selected ? Theme.selected : .clear).padding(.horizontal, 8))
                     .accessibilityIdentifier("chat-\(row.channel.name)")
             }
         }
         .listStyle(.plain)
+        // The list sits on the window, the chat on the card, as on the desktop.
+        .scrollContentBackground(.hidden)
+        .background(Theme.window)
         .overlay {
             if store.snapshot == nil {
                 ProgressView()
@@ -201,7 +206,7 @@ struct ChatRow: View {
         } else if channel.members.count > 1 {
             cluster(snapshot)
         } else {
-            RoundedRectangle(cornerRadius: 12).fill(Theme.tone).frame(width: Self.side, height: Self.side)
+            RoundedRectangle(cornerRadius: Theme.cardRadius).fill(Theme.selected).frame(width: Self.side, height: Self.side)
                 .overlay { Image(systemName: "number").foregroundStyle(.secondary) }
         }
     }
@@ -226,7 +231,7 @@ struct ChatRow: View {
                 Text("+" + String(members.count - 3))
                     .font(.system(size: size * 0.42, weight: .semibold)).monospacedDigit()
                     .frame(width: size, height: size)
-                    .background(Theme.tone, in: Circle())
+                    .background(Theme.selected, in: Circle())
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
             }
         }

@@ -22,6 +22,7 @@ struct ChatView: View {
     @State private var folds = Folds()
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var atBottom = true
+    @State private var details = false
 
     /// The mark after the last thing in the chat, to scroll to.
     private static let end = "end"
@@ -42,7 +43,7 @@ struct ChatView: View {
         ScrollView {
             // Not lazy: a chat holds a few hundred entries at most, and a stack that knows its real
             // height is what lets it stay at its end while a reply streams in.
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 16) {
                 if let view, view.earlier {
                     EarlierRow(loading: store.loadingEarlier) { loadEarlier(before: history) }
                 }
@@ -57,10 +58,11 @@ struct ChatView: View {
             }
             .scrollTargetLayout()
             .environment(folds)
-            .padding(.horizontal, 14).padding(.vertical, 12)
+            .padding(.horizontal, 16).padding(.vertical, 12)
             .frame(maxWidth: Theme.column)
             .frame(maxWidth: .infinity)
         }
+        .background(Theme.card)
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom, for: .initialOffset)
         .scrollDismissesKeyboard(.interactively)
@@ -93,7 +95,8 @@ struct ChatView: View {
                         .font(Theme.smallStrong)
                         .padding(.horizontal, 12).padding(.vertical, 8)
                         .background(.regularMaterial, in: Capsule())
-                        .overlay(Capsule().stroke(Theme.border, lineWidth: 0.5))
+                        .overlay(Capsule().strokeBorder(Theme.border, lineWidth: 1))
+                        .shadow(color: .black.opacity(0.15), radius: 4, y: 2)
                 }
                 .padding(12)
                 .accessibilityIdentifier("to-latest")
@@ -107,18 +110,27 @@ struct ChatView: View {
             }
             .frame(maxWidth: Theme.column)
             .frame(maxWidth: .infinity)
-            .background(.bar)
+            .background(Theme.card)
         }
         .navigationTitle(channel.kind == .direct ? channel.name : "# \(channel.name)")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(Theme.card, for: .navigationBar)
         .toolbar {
-            ToolbarItem(placement: .principal) { ChatTitle(channel: channel) }
-            if !channel.busySessions.isEmpty {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(tr("Stop"), role: .destructive) { Task { await store.run(.cancel(channel: channel.id)) } }
-                        .accessibilityIdentifier("stop")
-                }
+            ToolbarItem(placement: .principal) {
+                Button { details = true } label: { ChatTitle(channel: channel) }
+                    .buttonStyle(.plain)
+                    .accessibilityHint(tr("Details"))
             }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { details = true } label: { Image(systemName: "sidebar.right") }
+                    .accessibilityLabel(tr("Details"))
+                    .accessibilityIdentifier("details")
+            }
+        }
+        .sheet(isPresented: $details) {
+            DetailsView(channel: store.snapshot?.channel(channel.id) ?? channel)
+                .presentationDetents([.medium, .large])
+                .presentationBackground(Theme.card)
         }
         .onAppear { store.markRead() }
     }
@@ -213,7 +225,7 @@ private struct Welcome: View {
                         Spacer(minLength: 0)
                     }
                     .padding(10)
-                    .background(Theme.tone, in: RoundedRectangle(cornerRadius: 12))
+                    .boxed(Theme.cardRadius)
                 }
                 .buttonStyle(.plain)
             }
@@ -303,7 +315,7 @@ private struct WorkingRows: View {
             HStack(spacing: 8) { content() }
                 .font(Theme.small).foregroundStyle(.secondary)
                 .padding(.horizontal, 12).padding(.vertical, 8)
-                .background(Theme.tone, in: RoundedRectangle(cornerRadius: 14))
+                .boxed(Theme.cardRadius)
         }
     }
 }
@@ -380,7 +392,7 @@ private struct QueueList: View {
         }
         .font(Theme.small)
         .padding(.horizontal, 12).padding(.vertical, 8)
-        .background(Theme.tone, in: RoundedRectangle(cornerRadius: 14))
+        .boxed(Theme.cardRadius)
         .padding(.leading, 42)
         .accessibilityIdentifier("queue-\(session.agent)")
     }
@@ -399,7 +411,8 @@ private struct QueueList: View {
     }
 }
 
-/// Agents' permission questions, above the box: what each wants to do, and the answers it offers.
+/// Agents' permission questions, above the box: a strip saying who asks across the top, then
+/// what it wants to do and the answers it offers.
 private struct Asks: View {
     @Environment(WorkspaceStore.self) private var store
     let channel: ChannelState
@@ -408,36 +421,33 @@ private struct Asks: View {
         let snapshot = store.snapshot
         ForEach(Array(channel.permissions.enumerated()), id: \.offset) { _, ask in
             let name = snapshot?.agentName(ask.agent) ?? ""
-            HStack(alignment: .top, spacing: 10) {
-                agentFace(ask.agent, in: snapshot, size: 28)
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(trf("{name} asks to", ["name": name])).font(Theme.small).foregroundStyle(.secondary)
-                    Text(inlineMarkdown(ask.request.title)).font(Theme.strong)
-                    FlowButtons {
-                        ForEach(Array(ask.request.options.enumerated()), id: \.element.id) { index, option in
-                            let answer = { Task { await store.run(.answerPermission(channel: channel.id, agent: ask.agent, optionID: option.id)) } }
-                            if index == 0, option.allows {
-                                Button(option.name) { _ = answer() }.buttonStyle(.borderedProminent)
-                                    .accessibilityIdentifier("ask-\(option.id)")
-                            } else {
-                                Button(option.name) { _ = answer() }.buttonStyle(.bordered)
-                                    .accessibilityIdentifier("ask-\(option.id)")
-                            }
-                        }
-                        if snapshot?.isOwner == true {
-                            Button(trf("Always allow for {name}", ["name": name])) {
-                                Task { await store.run(.addPermissionRule(agent: ask.agent, pattern: ask.request.title, allow: true)) }
-                            }
-                            .buttonStyle(.borderless)
+            HeadedCard(strip: Theme.warnBg, edge: Theme.waiting) {
+                Image(systemName: "exclamationmark.circle").foregroundStyle(Theme.warn)
+                agentFace(ask.agent, in: snapshot, size: 16)
+                Text(trf("{name} asks to", ["name": name]))
+            } content: {
+                Text(inlineMarkdown(ask.request.title)).font(Theme.mono).fixedSize(horizontal: false, vertical: true)
+                FlowButtons {
+                    ForEach(Array(ask.request.options.enumerated()), id: \.element.id) { index, option in
+                        let answer = { Task { await store.run(.answerPermission(channel: channel.id, agent: ask.agent, optionID: option.id)) } }
+                        if index == 0, option.allows {
+                            Button(option.name) { _ = answer() }.buttonStyle(.borderedProminent)
+                                .accessibilityIdentifier("ask-\(option.id)")
+                        } else {
+                            Button(option.name) { _ = answer() }.buttonStyle(.bordered)
+                                .accessibilityIdentifier("ask-\(option.id)")
                         }
                     }
-                    .controlSize(.small)
+                    if snapshot?.isOwner == true {
+                        Button(trf("Always allow for {name}", ["name": name])) {
+                            Task { await store.run(.addPermissionRule(agent: ask.agent, pattern: ask.request.title, allow: true)) }
+                        }
+                        .buttonStyle(.borderless)
+                    }
                 }
-                Spacer(minLength: 0)
+                .controlSize(.small)
             }
-            .padding(.horizontal, 14).padding(.vertical, 10)
-            .background(Theme.warn.opacity(0.12))
-            .overlay(alignment: .top) { Divider() }
+            .padding(.horizontal, 12).padding(.top, 8)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("ask")
         }

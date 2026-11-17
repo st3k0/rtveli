@@ -485,6 +485,25 @@ public final class WorkspaceStore {
         return data
     }
 
+    /// A chat saved as Markdown in a file of its own, named after it, for the share sheet; nil
+    /// (with the reason on the banner) when the server didn't send it.
+    public func exportChat(_ channel: ChannelID, name: String) async -> URL? {
+        guard let api else { return nil }
+        let session = session
+        let result = await attempt { () async throws(APIError) in try await api.exportChat(channel: channel) }
+        guard session == self.session else { return nil }
+        switch result {
+        case .success(let data):
+            let folder = FileManager.default.temporaryDirectory.appending(path: "export-\(channel)", directoryHint: .isDirectory)
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let file = folder.appending(path: exportName(name))
+            return (try? data.write(to: file, options: .atomic)) != nil ? file : nil
+        case .failure(let error):
+            fail(error)
+            return nil
+        }
+    }
+
     /// The files that can be mentioned in a chat: fetched again each time an `@` is typed.
     public func loadFiles(_ channel: ChannelID) async {
         guard let api else { return }

@@ -1,36 +1,106 @@
 import RtveliKit
 import SwiftUI
 
-/// The colours the app is drawn in, beyond the system's own: the web client's, so the two feel
-/// like one thing.
+/// The design system, the same as the desktop app's (`ui/style.rs`, with its palette in `retone`)
+/// and the web client's (`:root` in `style.css`): two surfaces, a few fills mixed from them, the
+/// status colours, corners and the type scale. Change all three together.
 enum Theme {
-    static let ok = Color(red: 0.012, green: 0.631, blue: 0.290)
-    static let info = Color(red: 0.067, green: 0.467, blue: 0.906)
-    static let warn = Color(red: 0.851, green: 0.545, blue: 0.035)
-    static let bad = Color(red: 0.918, green: 0.122, blue: 0.184)
-    /// Someone else's bubble, a card, a code block.
-    static let tone = Color(uiColor: .secondarySystemBackground)
-    static let border = Color(uiColor: .separator)
+    // Surfaces, cool and a little blue (hue 265 in oklch).
+
+    /// The window: the list of chats, behind the cards. oklch(0.952 0.004 265), oklch(0.18 0.006 265).
+    static let window = Color(light: 0xEEEFF2, dark: 0x101214)
+    /// The card a chat and its details sit on. White, and oklch(0.27 0.006 265).
+    static let card = Color(light: 0xFFFFFF, dark: 0x252629)
+    /// Text on the card.
+    static let ink = Color(light: 0x18181B, dark: 0xF4F4F5)
+    static let muted = Color(light: 0x6B6B74, dark: 0xA1A1AA)
+    static let faint = Color(light: 0xA1A1AA, dark: 0x6B6B74)
+    /// A line around a box or between rows. oklch(0.9 0.004 265), and white at 7%.
+    static let border = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.07) : UIColor(rgb: 0xDDDEE1) })
+
+    // Fills: the card with a little of the ink in it (mixed in oklab), so they show on the card in
+    // light and dark alike.
+
+    /// Cards and blocks: a box that sits on the card without shouting. 4%.
+    static let tone = Color(light: 0xF4F4F5, dark: 0x2C2D30)
+    /// Under a finger, where the system's own highlight doesn't apply. 6%.
+    static let hover = Color(light: 0xEFEFEF, dark: 0x2F3134)
+    /// The chosen row or segment. 9%.
+    static let selected = Color(light: 0xE7E7E8, dark: 0x353639)
+    /// Your own messages, and a small pill's fill (a tag). 9%, as `selected`.
+    static let bubble = selected
+    /// The empty part of a meter. 10%.
+    static let track = Color(light: 0xE5E5E5, dark: 0x36383B)
+    /// A chip that's on: the card with 16% of the accent in it.
+    static let chosen = Color(light: 0xE8E3FF, dark: 0x363447)
+
+    // States: a colour for the mark or the word, and a tint to fill behind it.
+
+    static let ok = Color(light: 0x03A14A, dark: 0x25D367)
+    static let info = Color(light: 0x1177E7, dark: 0x67A6FB)
+    static let warn = Color(light: 0xD98B09, dark: 0xFCB442)
+    static let bad = Color(light: 0xEA1F2F, dark: 0xFF645F)
+    static let okBg = Color(light: 0xD8F9DD, dark: 0x14361D)
+    static let infoBg = Color(light: 0xE1EFFF, dark: 0x172A44)
+    static let warnBg = Color(light: 0xFFF1D6, dark: 0x3B2A0C)
+    static let badBg = Color(light: 0xFFE0DC, dark: 0x4B1D1B)
+    /// The edge of something that waits on you: the warning colour, softened into the line.
+    static let waiting = warn.opacity(0.45)
+
+    // Corners.
+
+    /// Chips, inline code, tags.
+    static let chipRadius: CGFloat = 6
+    /// Rows, inputs, buttons, blocks inside a message.
+    static let rowRadius: CGFloat = 8
+    /// Cards, the composer, popovers.
+    static let cardRadius: CGFloat = 12
+
+    // Sizes.
+
+    /// A one-line block: a step, a group of steps, a diff's header.
+    static let row: CGFloat = 32
+    /// The face at the top of the details.
+    static let hero: CGFloat = 48
     /// The widest a chat's column gets, on an iPad.
     static let column: CGFloat = 760
 
-    // The type scale every client shares, as Dynamic Type styles so the phone's own text size
-    // still scales it. Text goes through these roles, never a size of its own.
+    // The type scale every client shares: small 11/16, text 13/20, mono 12/18 and title 15, as
+    // Dynamic Type styles of those sizes so the phone's own text size still scales them. Text goes
+    // through these roles, never a size of its own; `reading` gives the longer texts their line
+    // height.
 
-    /// What people read: messages, rows, inputs.
-    static let text = Font.subheadline
+    /// What people read and press: messages, rows, inputs. 13.
+    static let text = Font.footnote
     /// Names and row titles.
-    static let strong = Font.subheadline.weight(.semibold)
-    /// Captions, times, counts, badges, statuses, previews, card headers.
-    static let small = Font.caption
-    static let smallStrong = Font.caption.weight(.semibold)
-    /// A screen's or a chat's title, and a heading in Markdown.
-    static let title = Font.headline
-    /// Code, diffs, what a tool was given and printed, branches.
-    static let mono = Font.footnote.monospaced()
+    static let strong = Font.footnote.weight(.semibold)
+    /// Captions, times, counts, badges, statuses, previews, card headers. 11.
+    static let small = Font.caption2
+    static let smallStrong = Font.caption2.weight(.semibold)
+    /// A screen's or a chat's title, and a heading in Markdown. 15.
+    static let title = Font.subheadline.weight(.semibold)
+    /// Code, diffs, what a tool was given and printed, branches. 12.
+    static let mono = Font.caption.monospaced()
     /// The app's name where it introduces itself: signing in, the drawer. The one size above
     /// `title`.
     static let display = Font.title2.bold()
+    /// What `text` adds between lines, for 20 over its 18: messages and Markdown.
+    static let reading: CGFloat = 2
+}
+
+extension UIColor {
+    /// A colour by its hex code, 0xRRGGBB.
+    convenience init(rgb: UInt32) {
+        self.init(
+            red: CGFloat((rgb >> 16) & 0xFF) / 255, green: CGFloat((rgb >> 8) & 0xFF) / 255, blue: CGFloat(rgb & 0xFF) / 255, alpha: 1)
+    }
+}
+
+extension Color {
+    /// One colour in the light and another in the dark, by their hex codes.
+    init(light: UInt32, dark: UInt32) {
+        self.init(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(rgb: dark) : UIColor(rgb: light) })
+    }
 }
 
 extension Color {
@@ -74,7 +144,7 @@ struct AgentFace: View {
             if busy {
                 Circle().fill(Theme.info)
                     .frame(width: size * 0.3, height: size * 0.3)
-                    .overlay(Circle().stroke(Color(uiColor: .systemBackground), lineWidth: 1.5))
+                    .overlay(Circle().stroke(Theme.card, lineWidth: 1.5))
             }
         }
         .accessibilityHidden(true)
@@ -143,7 +213,7 @@ struct CountPill: View {
     }
 }
 
-/// A card: something that asks, or shows a change.
+/// A card: something that asks, or shows a change. One that waits on you has a warmer edge.
 struct Card<Content: View>: View {
     var waiting = false
     @ViewBuilder var content: Content
@@ -152,8 +222,123 @@ struct Card<Content: View>: View {
         VStack(alignment: .leading, spacing: 8) { content }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.tone, in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(waiting ? Color.accentColor : Theme.border, lineWidth: waiting ? 1.5 : 0.5))
+            .boxed(Theme.cardRadius, edge: waiting ? Theme.waiting : Theme.border)
+    }
+}
+
+/// A card with a line across its top saying what it is (a hand-off, a workflow's step, an
+/// agent asking), and what it's about under it.
+struct HeadedCard<Head: View, Content: View>: View {
+    var strip: Color?
+    var edge: Color = Theme.border
+    @ViewBuilder var head: Head
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) { head }
+                .font(Theme.small.weight(.medium)).foregroundStyle(strip == nil ? Theme.muted : Theme.ink)
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(strip ?? .clear)
+                .overlay(alignment: .bottom) { if strip == nil { Theme.border.frame(height: 1) } }
+            VStack(alignment: .leading, spacing: 8) { content }
+                .padding(.horizontal, 12).padding(.vertical, 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .boxed(Theme.cardRadius, edge: edge)
+    }
+}
+
+extension View {
+    /// The box every block in the chat is drawn in: the card's tone, a line around it, these corners.
+    func boxed(_ radius: CGFloat = Theme.rowRadius, fill: Color = Theme.tone, edge: Color = Theme.border) -> some View {
+        background(fill, in: RoundedRectangle(cornerRadius: radius))
+            .clipShape(RoundedRectangle(cornerRadius: radius))
+            .overlay(RoundedRectangle(cornerRadius: radius).strokeBorder(edge, lineWidth: 1))
+    }
+}
+
+/// How a step went, as a mark that doesn't need its colour to be read: a check, a cross, a
+/// spinner while it runs, a ring while it waits. The desktop and the web draw the same.
+struct StateMark: View {
+    let status: ToolStatus
+
+    var body: some View {
+        Group {
+            switch status {
+            case .completed: Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.ok)
+            case .failed: Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.bad)
+            case .inProgress: Spinner(size: 11)
+            default: Circle().strokeBorder(Theme.faint, lineWidth: 1.5).frame(width: 8, height: 8)
+            }
+        }
+        .frame(width: 14, height: 14)
+        .accessibilityHidden(true)
+    }
+}
+
+/// An arc going round, in the info colour: something running.
+struct Spinner: View {
+    var size: CGFloat = 12
+
+    var body: some View {
+        TimelineView(.animation) { time in
+            let turn = time.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 0.8) / 0.8
+            ZStack {
+                Circle().stroke(Theme.info.opacity(0.3), lineWidth: 1.5)
+                Circle().trim(from: 0, to: 0.25).stroke(Theme.info, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                    .rotationEffect(.degrees(turn * 360))
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+/// How an agent is, as a dot and a word in a small pill.
+struct StatusTag: View {
+    let status: Status
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Circle().fill(color).frame(width: 6, height: 6)
+            Text(statusWord(status))
+        }
+        .font(Theme.small).foregroundStyle(Theme.muted)
+        .padding(.horizontal, 6).frame(minHeight: 18)
+        .background(Theme.bubble, in: RoundedRectangle(cornerRadius: Theme.chipRadius))
+        .accessibilityIdentifier("status")
+    }
+
+    private var color: Color {
+        switch status {
+        case .ready: Theme.ok
+        case .stopped: Theme.bad
+        default: status.isBusy ? Theme.info : Theme.faint
+        }
+    }
+}
+
+/// A pill that turns something on or off, or picks one of a few: tinted with the accent while on.
+struct ToggleChip<Label: View>: View {
+    let on: Bool
+    var systemImage: String?
+    @ViewBuilder var label: Label
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if let systemImage {
+                Image(systemName: systemImage).imageScale(.small).foregroundStyle(on ? Color.accentColor : Theme.muted)
+            }
+            label.lineLimit(1)
+        }
+        .font(Theme.small.weight(.medium))
+        .foregroundStyle(on ? Theme.ink : Theme.muted)
+        .padding(.horizontal, 10).frame(minHeight: 26)
+        .background(on ? Theme.chosen : .clear, in: Capsule())
+        .overlay(Capsule().strokeBorder(on ? Color.accentColor.opacity(0.45) : Theme.border, lineWidth: 1))
+        .contentShape(Capsule())
     }
 }
 
@@ -209,7 +394,7 @@ struct PlanRing: View {
     var body: some View {
         let line = max(size * 0.09, 2)
         ZStack {
-            Circle().stroke(Color.primary.opacity(0.14), lineWidth: line)
+            Circle().stroke(Theme.track, lineWidth: line)
             if let window = usage.tightest {
                 Circle().trim(from: 0, to: window.left / 100)
                     .stroke(window.level.color, style: StrokeStyle(lineWidth: line, lineCap: .round))
@@ -233,7 +418,7 @@ struct Meter: View {
     var body: some View {
         GeometryReader { box in
             ZStack(alignment: .leading) {
-                Capsule().fill(Color.primary.opacity(0.14))
+                Capsule().fill(Theme.track)
                 Capsule().fill(tint).frame(width: max(box.size.width * min(max(fraction, 0), 1), fraction > 0 ? 6 : 0))
             }
         }

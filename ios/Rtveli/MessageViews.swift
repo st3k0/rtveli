@@ -86,10 +86,10 @@ private struct MineView: View {
     }
 
     private func bubble(_ text: String) -> some View {
-        Text(text).font(Theme.text)
-            .foregroundStyle(.white)
-            .padding(.horizontal, 12).padding(.vertical, 8)
-            .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 16))
+        Text(text).font(Theme.text).lineSpacing(Theme.reading)
+            .foregroundStyle(Theme.ink)
+            .padding(.horizontal, 14).padding(.vertical, 9)
+            .background(Theme.bubble, in: RoundedRectangle(cornerRadius: 16))
     }
 }
 
@@ -163,12 +163,12 @@ private struct EntryView: View {
     var body: some View {
         switch message.body {
         case .agent(let text):
-            MarkdownView(text: text, streaming: channel.streaming.contains(message.id)).font(Theme.text)
+            MarkdownView(text: text, streaming: channel.streaming.contains(message.id)).font(Theme.text).lineSpacing(Theme.reading)
         case .user(let text, let attachments, let reply, let edited):
             VStack(alignment: .leading, spacing: 4) {
                 if let reply { ReplyQuote(reply: reply) }
                 if !text.isEmpty {
-                    Text(text).font(Theme.text).padding(.horizontal, 12).padding(.vertical, 8)
+                    Text(text).font(Theme.text).lineSpacing(Theme.reading).padding(.horizontal, 14).padding(.vertical, 9)
                         .background(Theme.tone, in: RoundedRectangle(cornerRadius: 16))
                 }
                 Files(attachments: attachments)
@@ -202,8 +202,8 @@ private struct ErrorBox: View {
 
     var body: some View {
         Text(text).font(Theme.text).foregroundStyle(Theme.bad)
-            .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.bad.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+            .padding(.horizontal, 10).padding(.vertical, 6).frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.badBg, in: RoundedRectangle(cornerRadius: Theme.rowRadius))
     }
 }
 
@@ -251,22 +251,28 @@ private struct StepsView: View {
                 Button {
                     if folds.steps.remove(first) == nil { folds.steps.insert(first) }
                 } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: open ? "chevron.down" : "chevron.right").imageScale(.small)
-                        Text(trn(summary.count, "{n} step", "{n} steps")).fontWeight(.medium)
-                        Text(summary.last).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
+                    HStack(spacing: 8) {
+                        Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Theme.faint)
+                        Text(trn(summary.count, "{n} step", "{n} steps")).fontWeight(.semibold)
+                        Text(summary.last).lineLimit(1).truncationMode(.middle).foregroundStyle(Theme.faint)
                         Spacer(minLength: 4)
-                        if summary.running {
-                            Text(tr("running")).foregroundStyle(Theme.info)
-                        } else if summary.failed > 0 {
-                            Text(trn(summary.failed, "{n} failed", "{n} failed")).foregroundStyle(Theme.bad)
-                        } else {
-                            Text(tr("done")).foregroundStyle(.secondary)
+                        Group {
+                            if summary.running {
+                                Text(tr("running"))
+                            } else if summary.failed > 0 {
+                                Text(trn(summary.failed, "{n} failed", "{n} failed")).foregroundStyle(Theme.bad)
+                            } else {
+                                Text(tr("done"))
+                            }
                         }
+                        .font(Theme.small).foregroundStyle(Theme.muted)
+                        StateMark(status: summary.running ? .inProgress : summary.failed > 0 ? .failed : .completed)
                     }
-                    .font(Theme.small)
-                    .padding(.horizontal, 10).padding(.vertical, 7)
-                    .background(Theme.tone, in: RoundedRectangle(cornerRadius: 10))
+                    .font(Theme.text)
+                    .padding(.horizontal, 10).frame(minHeight: Theme.row)
+                    .boxed()
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("steps-\(first)")
@@ -297,14 +303,18 @@ private struct StepRow: View {
             Button {
                 if folds.details.remove(id) == nil { folds.details.insert(id) }
             } label: {
-                HStack(spacing: 6) {
-                    Circle().fill(dot).frame(width: 7, height: 7)
-                    Text(inlineMarkdown(toolTitle(call))).lineLimit(2).multilineTextAlignment(.leading)
+                HStack(spacing: 8) {
+                    StateMark(status: call.status)
+                    Text(inlineMarkdown(toolTitle(call))).font(Theme.text).lineLimit(2).multilineTextAlignment(.leading)
                     Spacer(minLength: 4)
-                    Text(statusWord(call.status)).foregroundStyle(call.status == .failed ? Theme.bad : .secondary)
-                    if has { Image(systemName: open ? "chevron.down" : "chevron.right").imageScale(.small).foregroundStyle(.secondary) }
+                    Text(statusWord(call.status)).font(Theme.small).foregroundStyle(call.status == .failed ? Theme.bad : Theme.muted)
+                    if has {
+                        Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Theme.faint)
+                    }
                 }
-                .font(Theme.small)
+                .padding(.leading, inner ? 20 : 10).padding(.trailing, 10).frame(minHeight: Theme.row)
+                .modifier(BlockBox(on: !inner))
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -316,19 +326,20 @@ private struct StepRow: View {
                 }
                 .font(Theme.mono)
                 .textSelection(.enabled)
-                .padding(8).frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.tone, in: RoundedRectangle(cornerRadius: 8))
+                .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                .boxed()
+                .padding(.leading, inner ? 20 : 0)
             }
         }
-        .padding(.leading, inner ? 10 : 0)
     }
+}
 
-    private var dot: Color {
-        switch call.status {
-        case .failed: Theme.bad
-        case .completed: Theme.ok
-        default: Theme.info
-        }
+/// A block's box, or none: a step inside an opened group sits bare under the group's line.
+private struct BlockBox: ViewModifier {
+    let on: Bool
+
+    func body(content: Content) -> some View {
+        if on { content.boxed() } else { content }
     }
 }
 
@@ -348,15 +359,17 @@ private struct DiffView: View {
             Button {
                 if folds.foldedDiffs.remove(key) == nil { folds.foldedDiffs.insert(key) }
             } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: folded ? "chevron.right" : "chevron.down").imageScale(.small)
+                HStack(spacing: 8) {
+                    Image(systemName: folded ? "chevron.right" : "chevron.down").font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Theme.faint)
                     Text(FileDiff.shortPath(edit.path)).lineLimit(1).truncationMode(.head)
                     Spacer(minLength: 4)
                     Text(verbatim: "+\(diff.added)").foregroundStyle(Theme.ok)
                     Text(verbatim: "−\(diff.removed)").foregroundStyle(Theme.bad)
                 }
                 .font(Theme.mono)
-                .padding(.horizontal, 10).padding(.vertical, 7)
+                .padding(.horizontal, 10).frame(minHeight: Theme.row)
+                .overlay(alignment: .bottom) { if !folded { Theme.border.frame(height: 1) } }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -381,9 +394,7 @@ private struct DiffView: View {
                 }
             }
         }
-        .background(Theme.tone.opacity(0.5))
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.border, lineWidth: 0.5))
+        .boxed(fill: .clear)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("diff-\(key)")
     }
@@ -398,8 +409,8 @@ private struct DiffView: View {
 
     private func ground(_ kind: DiffLine.Kind) -> Color {
         switch kind {
-        case .added: Theme.ok.opacity(0.16)
-        case .removed: Theme.bad.opacity(0.14)
+        case .added: Theme.okBg
+        case .removed: Theme.badBg
         case .same: .clear
         }
     }
@@ -414,28 +425,28 @@ private struct EventView: View {
     var body: some View {
         let snapshot = store.snapshot
         switch message.body {
+        // Work handed to an agent, by another or by a workflow's step: one card, who handed what to
+        // whom across its top and the task under it.
         case .handoff(let to, let task, let branch):
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) {
-                    if let from = message.author.agentID { agentFace(from, in: snapshot, size: 18) }
-                    Text(trf("{name} handed a task to {to}", ["name": by, "to": to.name]))
-                    agentFace(to.id, in: snapshot, size: 18)
-                    if let branch {
-                        Text(tr("with")) + Text(verbatim: " ") + Text(branch).font(Theme.mono)
-                    }
-                    Text(Clock.time(message.at)).foregroundStyle(.tertiary)
-                }
-                .font(Theme.small).foregroundStyle(.secondary)
+            HeadedCard {
+                if let from = message.author.agentID { agentFace(from, in: snapshot, size: 16) }
+                (Text(trf("{name} handed a task to {to}", ["name": by, "to": to.name]))
+                    + (branch.map { Text(verbatim: " ") + Text(tr("with")) + Text(verbatim: " ") + Text($0).font(Theme.mono) } ?? Text(verbatim: "")))
+                    .lineLimit(2)
+                agentFace(to.id, in: snapshot, size: 16)
+                Spacer(minLength: 4)
+                Text(Clock.time(message.at)).foregroundStyle(Theme.faint)
+            } content: {
                 quote(task)
             }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("handoff-\(message.id)")
         case .workflowStep(let workflow, _, let to, let text):
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) {
-                    Image(systemName: "sparkle")
-                    Text(trf("{workflow} asked {name}", ["workflow": workflow, "name": to.name]))
-                    agentFace(to.id, in: snapshot, size: 18)
-                }
-                .font(Theme.small).foregroundStyle(.secondary)
+            HeadedCard {
+                Image(systemName: "sparkle")
+                Text(trf("{workflow} asked {name}", ["workflow": workflow, "name": to.name])).lineLimit(2)
+                agentFace(to.id, in: snapshot, size: 16)
+            } content: {
                 quote(text)
             }
         case .approval(let workflow, let run, let text, let approved):
@@ -461,10 +472,7 @@ private struct EventView: View {
     }
 
     private func quote(_ text: String) -> some View {
-        MarkdownView(text: text, streaming: false)
-            .font(Theme.text)
-            .padding(.leading, 10)
-            .overlay(alignment: .leading) { Rectangle().fill(Theme.border).frame(width: 2) }
+        MarkdownView(text: text, streaming: false).font(Theme.text).lineSpacing(Theme.reading)
     }
 }
 
@@ -597,7 +605,7 @@ private struct PlanCard: View {
                     Group {
                         switch step.status {
                         case "done": Image(systemName: "checkmark").foregroundStyle(Theme.ok)
-                        case "running": Image(systemName: "circle.fill").foregroundStyle(Theme.info).font(.system(size: 7))
+                        case "running": Spinner(size: 10)
                         default: Text(verbatim: "\(i + 1).").foregroundStyle(.secondary)
                         }
                     }
@@ -704,7 +712,7 @@ private struct AttemptsCard: View {
                 }
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(attempt.agent.id == kept ? Theme.ok : Theme.border))
+                .boxed(fill: Theme.card, edge: attempt.agent.id == kept ? Theme.ok : Theme.border)
                 .accessibilityIdentifier("attempt-\(message.id)-\(attempt.agent.id)")
             }
         }
@@ -806,7 +814,7 @@ struct FileChip: View {
         }
         .font(Theme.small)
         .padding(.horizontal, 10).padding(.vertical, 6)
-        .background(Theme.tone, in: Capsule())
+        .boxed(fill: Theme.card)
     }
 
     private func fetch() {

@@ -90,22 +90,13 @@ struct Composer: View {
             if let several = draft.several {
                 SeveralPicker(channel: channel, picked: several)
             }
-            HStack(alignment: .bottom, spacing: 8) {
-                Menu {
-                    Button { choosingPhotos = true } label: { Label(tr("Photo library"), systemImage: "photo.on.rectangle") }
-                    Button { choosingFiles = true } label: { Label(tr("Choose files"), systemImage: "folder") }
-                } label: {
-                    Image(systemName: "paperclip").font(.title3).frame(width: 34, height: 34)
-                }
-                .accessibilityLabel(tr("Attach a file"))
-
+            // The box: the words, then a bar with attaching, how it goes, Stop and Send, as the
+            // desktop's and the web's.
+            VStack(alignment: .leading, spacing: 8) {
                 TextField(tr("Message"), text: text, selection: caret, axis: .vertical)
                     .font(Theme.text)
                     .lineLimit(1...6)
                     .focused($typing)
-                    .padding(.horizontal, 12).padding(.vertical, 8)
-                    .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 18))
-                    .overlay(RoundedRectangle(cornerRadius: 18).stroke(Theme.border, lineWidth: 0.5))
                     // With a keyboard attached, Return sends and Shift-Return breaks the line.
                     .onKeyPress(.return, phases: .down) { press in
                         guard !press.modifiers.contains(.shift) else { return .ignored }
@@ -113,20 +104,46 @@ struct Composer: View {
                         return .handled
                     }
                     .accessibilityIdentifier("composer-text")
-
-                Button(action: send) {
-                    Image(systemName: "arrow.up.circle.fill").font(.system(size: 30))
+                HStack(spacing: 6) {
+                    Menu {
+                        Button { choosingPhotos = true } label: { Label(tr("Photo library"), systemImage: "photo.on.rectangle") }
+                        Button { choosingFiles = true } label: { Label(tr("Choose files"), systemImage: "folder") }
+                    } label: {
+                        Image(systemName: "paperclip").font(.system(size: 15)).foregroundStyle(Theme.muted).frame(width: 30, height: 30)
+                    }
+                    .accessibilityLabel(tr("Attach a file"))
+                    ComposerChips(channel: channel)
+                    Spacer(minLength: 0)
+                    if !channel.busySessions.isEmpty {
+                        Button(tr("Stop")) { Task { await store.run(.cancel(channel: channel.id)) } }
+                            .font(Theme.text).foregroundStyle(Theme.muted)
+                            .buttonStyle(.borderless)
+                            .accessibilityIdentifier("stop")
+                    }
+                    Button(action: send) {
+                        Image(systemName: "arrow.up").font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
+                            .frame(width: 30, height: 30)
+                            .background(Color.accentColor, in: Circle())
+                            .opacity(draft.canSend && store.uploading == 0 ? 1 : 0.45)
+                    }
+                    .disabled(!draft.canSend || store.uploading > 0)
+                    .accessibilityLabel(tr("Send"))
+                    .accessibilityIdentifier("composer-send")
                 }
-                .disabled(!draft.canSend || store.uploading > 0)
-                .accessibilityLabel(tr("Send"))
-                .accessibilityIdentifier("composer-send")
             }
-            ComposerChips(channel: channel)
-            Text(note).font(Theme.small).foregroundStyle(.secondary).lineLimit(2)
-                .accessibilityIdentifier("composer-note")
+            .padding(.leading, 14).padding(.trailing, 8).padding(.top, 12).padding(.bottom, 8)
+            .boxed(Theme.cardRadius)
+            .contentShape(Rectangle())
+            .onTapGesture { typing = true }
+            // Who the message goes to, under the box where it has the whole width.
+            if !note.isEmpty {
+                Text(note).font(Theme.small).foregroundStyle(store.hint?.channel == channel.id ? Theme.warn : Theme.faint)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 4)
+                    .accessibilityIdentifier("composer-note")
+            }
         }
-        .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 6)
-        .overlay(alignment: .top) { Divider() }
+        .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 8)
         .photosPicker(isPresented: $choosingPhotos, selection: $photos, maxSelectionCount: 6, matching: .images)
         .onChange(of: photos) { _, chosen in
             guard !chosen.isEmpty else { return }
@@ -196,7 +213,7 @@ private struct ComposerChips: View {
                 Button {
                     store.togglePlan(in: channel.id)
                 } label: {
-                    Chip(tr("Plan first"), systemImage: "checklist", on: draft.plan)
+                    ToggleChip(on: draft.plan, systemImage: "checklist") { Text(tr("Plan first")) }
                 }
                 .accessibilityHint(tr("The agents propose a plan and wait for your approval before they change anything"))
                 .accessibilityAddTraits(draft.plan ? .isSelected : [])
@@ -205,7 +222,7 @@ private struct ComposerChips: View {
                     Button {
                         store.toggleSeveral(in: channel.id)
                     } label: {
-                        Chip(tr("Ask several"), systemImage: "person.2", on: draft.several != nil)
+                        ToggleChip(on: draft.several != nil, systemImage: "person.2") { Text(tr("Ask several")) }
                     }
                     .accessibilityHint(tr("Ask two or three agents at once, each on its own, and keep the best"))
                     .accessibilityAddTraits(draft.several != nil ? .isSelected : [])
@@ -256,7 +273,7 @@ private struct ModelMenu: View {
             // A menu shows no section footers: the note is a line of its own.
             Text(trf("{name} goes back to its own after it.", ["name": agent.name]))
         } label: {
-            Chip(label, systemImage: "sparkles", on: picked != nil)
+            ToggleChip(on: picked != nil, systemImage: "sparkles") { Text(label) }
         }
         .accessibilityLabel(trf("Model: {model}", ["model": label]))
         .accessibilityIdentifier("model-chip")
@@ -280,11 +297,12 @@ private struct SeveralPicker: View {
                     Button {
                         store.toggleAsked(id, in: channel.id)
                     } label: {
-                        HStack(spacing: 5) {
-                            AgentFace(look: agent.face, size: 16)
-                            Text(agent.name)
+                        ToggleChip(on: on) {
+                            HStack(spacing: 5) {
+                                AgentFace(look: agent.face, size: 16)
+                                Text(agent.name)
+                            }
                         }
-                        .chipStyle(on: on)
                     }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(on ? .isSelected : [])
@@ -296,38 +314,6 @@ private struct SeveralPicker: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("several-pick")
-    }
-}
-
-/// A small switch under the message box: an icon and a word, filled while it's on.
-private struct Chip: View {
-    let title: String
-    let systemImage: String
-    let on: Bool
-
-    init(_ title: String, systemImage: String, on: Bool) {
-        self.title = title
-        self.systemImage = systemImage
-        self.on = on
-    }
-
-    var body: some View {
-        HStack(spacing: 5) {
-            Image(systemName: systemImage).imageScale(.small)
-            Text(title).lineLimit(1)
-        }
-        .chipStyle(on: on)
-    }
-}
-
-extension View {
-    fileprivate func chipStyle(on: Bool) -> some View {
-        font(Theme.small)
-            .foregroundStyle(on ? Theme.info : Color.secondary)
-            .padding(.horizontal, 9).padding(.vertical, 5)
-            .background(on ? Theme.info.opacity(0.16) : Theme.tone, in: Capsule())
-            .overlay(Capsule().stroke(on ? Theme.info.opacity(0.6) : Theme.border, lineWidth: 0.5))
-            .contentShape(Capsule())
     }
 }
 
@@ -358,8 +344,8 @@ private struct SuggestionList: View {
             }
         }
         .font(Theme.text)
-        .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.border, lineWidth: 0.5))
+        .boxed(Theme.cardRadius, fill: Theme.card)
+        .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
     }
 
     @ViewBuilder private func glyph(_ suggestion: Suggestion) -> some View {
