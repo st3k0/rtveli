@@ -30,6 +30,7 @@ mod settings;
 mod shortcuts;
 mod sidebar;
 mod skills;
+pub mod style;
 pub mod time;
 mod topbar;
 mod workflow_editor;
@@ -42,6 +43,7 @@ use rune::{Color, Cx, El, ScrollSpec, col, el, oklch, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 
 use crate::app::{App, Pane, TextSize};
+pub use style::{dot, header_bar, separator};
 
 /// The kit for an appearance and text size, built once for each.
 pub fn kit(dark: bool, size: TextSize) -> &'static Kit {
@@ -74,7 +76,9 @@ fn retone(kit: &mut Kit, dark: bool) {
     c.bg_base = card;
     c.surface_raised = card;
     c.surface_raised_base = card;
-    c.bg_button_neutral = card;
+    // A neutral button on a card (or on a card's subtle fill) needs a face of its own in the dark:
+    // the card's colour with only a hairline made "Edit agent" and "Remember" look like labels.
+    c.bg_button_neutral = if dark { oklch(0.32, 0.006, 265.0) } else { card };
     if dark {
         c.border_weak = Color::WHITE.alpha(0.07);
         c.border_muted = Color::WHITE.alpha(0.07);
@@ -213,14 +217,14 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     let main = main_pane(app, k);
     let inside = match details {
         Some(details) if app.is_narrow() => {
-            // Floating over the chat, from the right edge.
-            let float = el()
+            // Floating over the chat from the right edge, under its header, so the header's
+            // button that hides it stays in reach.
+            let float = style::float(el())
                 .key("right")
-                .pin(None, Some(0.0), Some(0.0), Some(0.0))
+                .pin(None, Some(style::HEADER), Some(0.0), Some(0.0))
                 .w(app.right.width())
                 .fill(k.c.bg_base)
                 .border(1.0, k.c.border_weak)
-                .shadow(8.0, 24.0, Color::BLACK.alpha(0.25))
                 .child(details);
             row().w_full().grow(1.0).min_h(0.0).child(col().grow(1.0).min_w(0.0).h_full().child(main).child(float))
         }
@@ -424,22 +428,6 @@ pub fn plan_used(app: &App, kind: rtveli_core::model::ProviderKind) -> Option<f3
     app.core.plan_usage(kind).iter().map(|w| w.used_percent / 100.0).reduce(f32::max)
 }
 
-pub fn dot(color: Color, size: f32) -> El {
-    el().size(size, size).radius(size / 2.0).fill(color)
-}
-
-/// A pane header that drags the window. The window buttons sit over the top bar's left end on
-/// macOS, so headers under it have nothing to keep clear.
-pub fn header_bar(key: &str) -> El {
-    row().key(key.to_string()).w_full().h(52.0).px(16.0).gap(10.0).center_y().window_drag()
-}
-
-/// The background with a little of the text colour in it: a fill that shows on the background in
-/// light and dark alike (`amount` 0.04 for a box, 0.09 for a bubble).
-pub fn tone(k: &Kit, amount: f32) -> Color {
-    k.c.bg_base.mix(k.c.text_base, amount)
-}
-
 /// `content`, scrolling in the space left to it, keyed `key`. Padding goes on `content`, never on
 /// the scroller: a scroller doesn't count its own bottom padding, so the end of a page would sit
 /// flush against the window, cut off, with nothing left to scroll.
@@ -454,8 +442,4 @@ pub fn tidy_path(path: &std::path::Path) -> String {
         Ok(home) if !home.is_empty() && shown.starts_with(&home) => format!("~{}", &shown[home.len()..]),
         _ => shown,
     }
-}
-
-pub fn separator(k: &Kit) -> El {
-    el().w_full().h(1.0).fill(k.c.border_weak)
 }

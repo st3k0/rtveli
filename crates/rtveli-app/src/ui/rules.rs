@@ -6,7 +6,7 @@ use rtveli_i18n::{mark, tr};
 use rune::{El, col, row, text};
 use rune_kit::Kit;
 
-use super::{avatar, form, tone};
+use super::{avatar, form};
 use crate::app::{App, Confirm};
 
 /// The rules for `agent` (and for everyone), or all of them with `None`.
@@ -22,19 +22,19 @@ pub fn list(app: &App, agent: Option<AgentId>, k: &Kit) -> El {
             }
             None => tr("No rules yet. Press \u{201c}Always allow\u{201d} when an agent asks, or add one here."),
         };
-        return body.child(text(note).key("rules-empty").font(k.ty.small).color(k.c.text_muted).wrap().w_full());
+        return body.child(super::style::note(note, k).key("rules-empty"));
     }
     for (i, rule) in rules.into_iter().enumerate() {
         let id = rule.id;
         let (who, face) = match rule.agent.and_then(|a| app.core.agent(a)) {
             Some(agent) => (agent.name().to_string(), avatar::agent(app, agent.id, 22.0)),
-            None => (tr("Every agent"), row().size(22.0, 22.0).radius(11.0).fill(tone(k, 0.08))),
+            None => (tr("Every agent"), super::style::icon_tile(&super::icons::USERS, 22.0, k)),
         };
         let (verdict, color) = if rule.allow { (tr("Allow"), k.c.success.fg) } else { (tr("Refuse"), k.c.danger.fg) };
         let mut line = row()
             .key(format!("rule-{}", id.0))
             .w_full()
-            .py(8.0)
+            .py(super::style::S)
             .gap(10.0)
             .center_y()
             .child(face)
@@ -52,7 +52,7 @@ pub fn list(app: &App, agent: Option<AgentId>, k: &Kit) -> El {
             ));
         }
         if i > 0 {
-            body = body.child(rune::el().w_full().h(1.0).fill(k.c.border_weak));
+            body = body.child(super::separator(k));
         }
         body = body.child(line);
     }

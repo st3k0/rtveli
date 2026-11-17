@@ -8,7 +8,7 @@ use rtveli_i18n::{mark, tr, trf};
 use rune::{Color, El, Icon, col, el, icon, row, spacer};
 use rune_kit::{Kit, Placement};
 
-use super::{icons, logos, popmenu, tone};
+use super::{icons, logos, popmenu};
 use crate::app::{App, Pane, Section, short_label};
 
 pub const WIDTH: f32 = 56.0;
@@ -60,7 +60,7 @@ fn create_button(app: &App, k: &Kit) -> El {
         .border(1.0, k.c.border_weak)
         .child(icon(&icons::PLUS, 20.0).color(k.c.text_base))
         .on_press(App::toggle_create_menu);
-    let tile = if app.create_menu { tile.fill(tone(k, 0.1)) } else { k.interactive(tile) };
+    let tile = if app.create_menu { tile.fill(super::style::selected(k)) } else { k.interactive(tile) };
     row().w(WIDTH).justify_center().child(tile)
 }
 
@@ -195,7 +195,7 @@ fn button(key: &str, label: &str, face: El, chosen: bool, press: impl Fn(&mut Ap
         .center()
         .child(face)
         .on_press(press);
-    let tile = if chosen { tile.fill(tone(k, 0.1)) } else { k.interactive(tile) };
+    let tile = if chosen { tile.fill(super::style::selected(k)) } else { k.interactive(tile) };
     let mark = el().w(3.0).h(if chosen { 20.0 } else { 0.0 }).radius(1.5).fill(k.c.text_base);
     row().w(WIDTH).center_y().child(mark).child(row().grow(1.0).justify_center().child(tile)).child(el().w(3.0))
 }

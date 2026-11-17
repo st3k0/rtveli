@@ -6,7 +6,7 @@ use rtveli_i18n::{mark, tr};
 use rune::{El, col, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, Kit, TextArea, TextInput};
 
-use super::{avatar, chat, form, header_bar, separator, tone};
+use super::{avatar, chat, form, header_bar, separator};
 use crate::app::{App, Confirm};
 
 pub fn view(app: &App, k: &Kit) -> El {
@@ -63,7 +63,7 @@ pub fn view(app: &App, k: &Kit) -> El {
             .gap(8.0)
             .padding(10.0)
             .radius(12.0)
-            .fill(tone(k, 0.03))
+            .fill(super::style::subtle(k))
             .child(
                 row()
                     .gap(6.0)
@@ -112,7 +112,7 @@ fn card(app: &App, task: &Task, k: &Kit) -> El {
     match task.spec.assignee.and_then(|a| app.core.agent(a)) {
         Some(agent) => {
             who = who
-                .child(avatar::agent(app, agent.id, 18.0))
+                .child(avatar::agent(app, agent.id, super::style::FACE_CHIP))
                 .child(text(agent.name().to_string()).font(k.ty.small).color(k.c.text_muted));
             if let Some(branch) = app.core.branch_of(agent.id) {
                 who = who.child(chat::branch_pill(&branch, k));
@@ -208,7 +208,7 @@ fn task_form(app: &App, k: &Kit) -> El {
             format!("task-assignee-{}", id.0),
             agent.name().to_string(),
             editor.assignee == Some(id),
-            Some(avatar::agent(app, id, 16.0)),
+            Some(avatar::agent(app, id, super::style::FACE_INLINE)),
             Box::new(move |s| s.choose_task_assignee(Some(id))),
         ));
     }
@@ -236,7 +236,7 @@ fn task_form(app: &App, k: &Kit) -> El {
         .padding(14.0)
         .gap(10.0)
         .radius(12.0)
-        .fill(tone(k, 0.03))
+        .fill(super::style::subtle(k))
         .border(1.0, k.c.border_weak)
         .child(title)
         .child(notes)

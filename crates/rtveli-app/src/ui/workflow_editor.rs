@@ -3,9 +3,10 @@
 use rtveli_core::model::{ChannelKind, RunStatus, Weekday};
 use rtveli_i18n::{mark, tr, trf};
 use rune::{El, col, row, spacer, text};
-use rune_kit::{Button, ButtonVariant, Checkbox, Kit, SegmentedControl, TextArea, TextInput};
+use rune_kit::{Button, ButtonVariant, Checkbox, Kit, TextArea, TextInput};
 
 use super::form::{self, Delete};
+use super::style;
 use crate::app::{App, StepKind};
 
 pub fn view(app: &App, k: &Kit) -> El {
@@ -79,41 +80,51 @@ fn channel_picker(app: &App, k: &Kit) -> El {
     let labels: Vec<String> = groups.iter().map(|c| format!("#{}", c.name())).collect();
     let ids: Vec<_> = groups.iter().map(|c| c.id).collect();
     let chosen = ids.iter().position(|&id| Some(id) == app.workflow_editor.channel);
-    let picker = SegmentedControl::new(&labels, chosen)
-        .label(tr("Channel"))
-        .fit()
-        .on_pick(move |s: &mut App, i: usize, _| {
+    let picker = style::segmented(
+        "workflow-channel",
+        tr("Channel"),
+        &labels,
+        chosen,
+        false,
+        move |s: &mut App, i| {
             if let Some(&channel) = ids.get(i) {
                 s.set_workflow_channel(channel);
             }
-        })
-        .build(k)
-        .key("workflow-channel");
+        },
+        k,
+    );
     form::field(mark("Channel"), mark("Steps are posted here, and its agents do them."), picker, k)
 }
 
 fn schedule_fields(app: &App, k: &Kit) -> Vec<El> {
     let editor = &app.workflow_editor;
-    let when = SegmentedControl::new(&[tr("By hand"), tr("On a schedule")], Some(usize::from(editor.scheduled)))
-        .label(tr("When"))
-        .fit()
-        .on_pick(|s: &mut App, i: usize, _| s.workflow_editor.scheduled = i == 1)
-        .build(k)
-        .key("workflow-when");
+    let when = style::segmented(
+        "workflow-when",
+        tr("When"),
+        &[tr("By hand"), tr("On a schedule")],
+        Some(usize::from(editor.scheduled)),
+        false,
+        |s: &mut App, i| s.workflow_editor.scheduled = i == 1,
+        k,
+    );
     let help = mark(
         "Schedules use this computer's time. A run missed by less than a day (asleep, or Rtveli closed) \
          happens when Rtveli is next open.",
     );
     let mut out = vec![form::field(mark("When"), help, when, k)];
     if editor.scheduled {
-        let mut days = row().key("workflow-days").w_full().gap(14.0).wrap();
+        let mut days = row().key("workflow-days").w_full().gap(style::S).flex_wrap();
         for day in Weekday::ALL {
             days = days.child(
-                Checkbox::new(editor.days.contains(&day))
-                    .label(day_short(day))
-                    .on_toggle(move |s: &mut App| s.toggle_day(day))
-                    .build(k)
-                    .key(format!("workflow-day-{}", day.short().to_lowercase())),
+                style::toggle_chip(
+                    format!("workflow-day-{}", day.short().to_lowercase()),
+                    day_short(day),
+                    None,
+                    None,
+                    editor.days.contains(&day),
+                    k,
+                )
+                .on_press(move |s: &mut App| s.toggle_day(day)),
             );
         }
         out.push(form::group(mark("Days"), "", days, k));
@@ -138,19 +149,19 @@ fn steps(app: &App, k: &Kit) -> El {
         .unwrap_or_default();
     let mut list = col().key("workflow-steps").w_full().gap(14.0);
     for (i, step) in editor.steps.iter().enumerate() {
-        let kind = SegmentedControl::new(
+        let kind = style::segmented(
+            &format!("step-{i}-kind"),
+            tr("Step kind"),
             &[tr("Ask an agent"), tr("Approval")],
             Some(usize::from(step.kind == StepKind::Approve)),
-        )
-        .label(tr("Step kind"))
-        .fit()
-        .on_pick(move |s: &mut App, choice: usize, _| {
-            if let Some(step) = s.workflow_editor.steps.get_mut(i) {
-                step.kind = if choice == 1 { StepKind::Approve } else { StepKind::Ask };
-            }
-        })
-        .build(k)
-        .key(format!("step-{i}-kind"));
+            false,
+            move |s: &mut App, choice| {
+                if let Some(step) = s.workflow_editor.steps.get_mut(i) {
+                    step.kind = if choice == 1 { StepKind::Approve } else { StepKind::Ask };
+                }
+            },
+            k,
+        );
         let header = row()
             .w_full()
             .gap(10.0)
@@ -169,27 +180,27 @@ fn steps(app: &App, k: &Kit) -> El {
                     .build(k)
                     .key(format!("step-{i}-remove")),
             );
-        let mut card =
-            col().w_full().gap(8.0).padding(12.0).radius(k.radius.lg).border(1.0, k.c.border_weak).child(header);
+        let mut card = style::card(k).gap(style::S).padding(style::M).child(header);
         if step.kind == StepKind::Ask {
             if members.is_empty() {
                 card = card.child(text(tr("This channel has no agents yet.")).font(k.ty.small).color(k.c.warning.fg));
             } else {
-                let names: Vec<&str> = members.iter().map(|a| a.name()).collect();
+                let names: Vec<String> = members.iter().map(|a| a.name().to_string()).collect();
                 let ids: Vec<_> = members.iter().map(|a| a.id).collect();
                 let chosen = ids.iter().position(|&id| Some(id) == step.agent);
-                card = card.child(
-                    SegmentedControl::new(&names, chosen)
-                        .label(tr("Agent"))
-                        .fit()
-                        .on_pick(move |s: &mut App, choice: usize, _| {
-                            if let (Some(step), Some(&agent)) = (s.workflow_editor.steps.get_mut(i), ids.get(choice)) {
-                                step.agent = Some(agent);
-                            }
-                        })
-                        .build(k)
-                        .key(format!("step-{i}-agent")),
-                );
+                card = card.child(row().child(style::segmented(
+                    &format!("step-{i}-agent"),
+                    tr("Agent"),
+                    &names,
+                    chosen,
+                    false,
+                    move |s: &mut App, choice| {
+                        if let (Some(step), Some(&agent)) = (s.workflow_editor.steps.get_mut(i), ids.get(choice)) {
+                            step.agent = Some(agent);
+                        }
+                    },
+                    k,
+                )));
             }
         }
         let placeholder = match step.kind {

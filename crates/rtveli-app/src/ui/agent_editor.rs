@@ -11,7 +11,7 @@ use rune::{El, FileDialogOptions, col, icon, row, spacer, text};
 use rune_kit::glyphs::{CARET_RIGHT, CHEVRON_DOWN};
 use rune_kit::{Button, ButtonVariant, Checkbox, Kit, TextArea, TextInput};
 
-use super::{avatar, form, header_bar, logos, model_picker, separator, tone};
+use super::{avatar, form, header_bar, logos, model_picker, separator};
 use crate::app::{App, TEMPLATES, Which};
 
 /// The form's width.
@@ -129,7 +129,7 @@ fn shapes(app: &App, k: &Kit) -> El {
             .border(2.0, if chosen { k.c.border_focus } else { rune::Color::TRANSPARENT })
             .child(avatar::look(rtveli_core::model::Look { shape, color: look.color }, 26.0))
             .on_press(move |s: &mut App| s.set_shape(shape));
-        out = out.child(if chosen { tile.fill(tone(k, 0.06)) } else { k.interactive(tile) });
+        out = out.child(if chosen { tile.fill(super::style::hovered(k)) } else { k.interactive(tile) });
     }
     out
 }
@@ -207,7 +207,7 @@ fn model_button(app: &App, which: Which, k: &Kit) -> El {
         .gap(8.0)
         .center_y()
         .radius(12.0)
-        .fill(tone(k, 0.025))
+        .fill(super::style::subtle(k))
         .border(1.0, if open { k.c.border_focus } else { k.c.border_weak })
         .child(text(label).font(k.ty.ui).color(k.c.text_muted))
         .child(spacer())
@@ -369,7 +369,7 @@ fn mcp_servers(app: &App, k: &Kit) -> El {
                 .px(10.0)
                 .py(7.0)
                 .radius(8.0)
-                .fill(super::tone(k, 0.04))
+                .fill(super::style::subtle(k))
                 .border(1.0, k.c.border_weak)
                 .center_y()
                 .child(text(server.name.clone()).font(k.ty.ui_medium).color(k.c.text_base))

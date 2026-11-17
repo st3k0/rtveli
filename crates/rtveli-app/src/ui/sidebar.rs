@@ -8,6 +8,7 @@ use rune::{Color, El, Icon, col, el, icon, row, spacer, text};
 use rune_kit::glyphs::SEARCH;
 use rune_kit::{Kit, TextInput};
 
+use super::style::{self, FACE_LIST, M, S};
 use super::{avatar, icons, panes, time};
 use crate::app::{App, Pane, Section, short_label};
 
@@ -50,7 +51,7 @@ pub fn view(app: &App, k: &Kit) -> El {
             (tr("Workflows"), rows, tr("Workflows run steps for agents, by hand or on a schedule."))
         }
     };
-    let mut list = col().key("sidebar-list").w_full().px(8.0).pb(12.0).gap(1.0);
+    let mut list = col().key("sidebar-list").w_full().px(S).pb(M).gap(2.0);
     if rows.is_empty() {
         list = list.child(empty(if query.is_empty() { nothing } else { tr("Nothing matches.") }, k));
     }
@@ -142,11 +143,11 @@ fn search(app: &App, k: &Kit) -> El {
         field = field.clear_button();
     }
     let field = field.width(None).on_edit(|s: &mut App| &mut s.search).build(k).key("search");
-    row().w_full().px(12.0).pb(8.0).child(field)
+    row().w_full().px(M).pb(S).child(field)
 }
 
 fn empty(note: String, k: &Kit) -> El {
-    text(note).font(k.ty.small).color(k.c.text_faint).px(10.0).py(8.0).wrap().w_full()
+    style::note(note, k).px(S).py(S)
 }
 
 /// A channel's two lines: its name and when it last moved, then what was said last.
@@ -172,15 +173,10 @@ fn channel_row(app: &App, channel: &Channel, now: Timestamp, k: &Kit) -> El {
 fn cluster(app: &App, members: &[&Agent], k: &Kit) -> El {
     let ring = k.c.bg_deep;
     match members {
-        [] => row()
-            .size(32.0, 32.0)
-            .radius(10.0)
-            .fill(k.c.surface_raised)
-            .center()
-            .child(icon(&icons::HASH, 16.0).color(k.c.text_muted)),
-        [only] => avatar::agent(app, only.id, 32.0),
+        [] => style::icon_tile(&icons::HASH, FACE_LIST, k),
+        [only] => avatar::agent(app, only.id, FACE_LIST),
         [first, second, ..] => el()
-            .size(32.0, 32.0)
+            .size(FACE_LIST, FACE_LIST)
             .child(avatar::agent(app, first.id, 22.0).absolute(0.0, 0.0))
             .child(row().radius(8.0).border(2.0, ring).child(avatar::agent(app, second.id, 22.0)).absolute(8.0, 8.0)),
     }
@@ -200,25 +196,17 @@ fn workflow_row(app: &App, workflow: &Workflow, k: &Kit) -> El {
             (None, when)
         }
     };
-    let tile = row()
-        .size(32.0, 32.0)
-        .radius(10.0)
-        .fill(k.c.surface_raised)
-        .center()
-        .child(rune::icon(&icons::WORKFLOW, 16.0).color(k.c.text_muted));
     let selected = app.pane == Pane::WorkflowEditor && app.workflow_editor.workflow == Some(id);
-    let row = base_row(format!("workflow-{}", id.0), workflow.name(), k)
-        .child(tile)
+    base_row(format!("workflow-{}", id.0), workflow.name(), selected, k)
+        .child(style::icon_tile(&icons::WORKFLOW, FACE_LIST, k))
         .child(lines(workflow.name(), None, None, line, marker, None, k))
-        .on_press(move |s: &mut App| s.edit_workflow(id));
-    if selected { row.fill(k.c.surface_raised) } else { k.interactive(row) }
+        .on_press(move |s: &mut App| s.edit_workflow(id))
 }
 
 fn agent_row(app: &App, agent: &Agent, now: Timestamp, k: &Kit) -> El {
     let id = agent.id;
     let status = app.core.agent_status(id);
     let channel = app.core.direct_channel(id);
-    let kind = app.core.active_provider(id).map(|p| tr(short_label(p.kind())));
     let preview =
         channel.and_then(|c| draft_line(app, c).or_else(|| Some(preview_line(app, c)))).filter(|p| !p.is_empty());
     let role = agent.role();
@@ -226,8 +214,8 @@ fn agent_row(app: &App, agent: &Agent, now: Timestamp, k: &Kit) -> El {
     let when = channel.and_then(|c| app.core.preview(c)).map(|p| time::short(p.at, now));
     let marker = if status.is_busy() { Some(k.c.info.fg) } else { None };
     item(format!("agent-{}", id.0), agent.name(), app, channel, k)
-        .child(avatar::agent_with_status(app, id, status, 32.0, k.c.bg_deep, k))
-        .child(lines(agent.name(), kind.as_deref(), when, line, marker, unread(app, channel, k), k))
+        .child(avatar::agent_with_status(app, id, status, FACE_LIST, k.c.bg_deep, k))
+        .child(lines(agent.name(), None, when, line, marker, unread(app, channel, k), k))
         .on_press(move |s: &mut App| s.open_agent(id))
 }
 
@@ -247,7 +235,7 @@ fn roster_row(app: &App, agent: &Agent, k: &Kit) -> El {
     };
     let marker = if status.is_busy() { Some(k.c.info.fg) } else { None };
     item(format!("roster-{}", id.0), agent.name(), app, channel, k)
-        .child(avatar::agent_with_status(app, id, status, 32.0, k.c.bg_deep, k))
+        .child(avatar::agent_with_status(app, id, status, FACE_LIST, k.c.bg_deep, k))
         .child(lines(agent.name(), kind.as_deref(), None, line, marker, unread(app, channel, k), k))
         .on_press(move |s: &mut App| s.open_agent(id))
 }
@@ -290,17 +278,7 @@ fn unread(app: &App, channel: Option<ChannelId>, k: &Kit) -> Option<El> {
 
 /// A count in a small filled pill: "3", or "99+".
 pub fn count_pill(key: &str, count: usize, k: &Kit) -> El {
-    let label = if count > 99 { "99+".to_string() } else { count.to_string() };
-    text(label)
-        .key(key.to_string())
-        .font(k.ty.small)
-        .color(k.c.white)
-        .px(6.0)
-        .min_w(18.0)
-        .h(18.0)
-        .radius(9.0)
-        .fill(k.c.bg_accent)
-        .center()
+    style::badge(count, k).key(key.to_string())
 }
 
 /// A row's text: the name (with a tag) and a time, then a muted line with a dot when something
@@ -320,16 +298,7 @@ fn lines(
         .center_y()
         .child(text(name.to_string()).font(k.ty.ui_medium).color(k.c.text_base).truncate().shrink());
     if let Some(tag) = tag {
-        top = top.child(
-            text(tag.to_string())
-                .font(k.ty.small)
-                .color(k.c.text_muted)
-                .px(5.0)
-                .py(1.0)
-                .radius(k.radius.sm)
-                .fill(k.c.surface_raised)
-                .truncate(),
-        );
+        top = top.child(style::tag(tag.to_string(), style::Tone::Neutral, k).shrink());
     }
     top = top.child(spacer());
     if let Some(when) = when {
@@ -344,7 +313,7 @@ fn lines(
             .grow(1.0),
     );
     if let Some(color) = marker {
-        bottom = bottom.child(super::dot(color, 7.0));
+        bottom = bottom.child(super::dot(color, style::DOT));
     }
     if let Some(pill) = unread {
         bottom = bottom.child(pill);
@@ -352,24 +321,13 @@ fn lines(
     col().gap(2.0).grow(1.0).shrink().min_w(0.0).child(top).child(bottom)
 }
 
-fn base_row(key: String, label: &str, k: &Kit) -> El {
-    row()
-        .key(key)
-        .role("button")
-        .label(label.to_string())
-        .focusable(true)
-        .w_full()
-        .min_h(48.0)
-        .px(8.0)
-        .py(6.0)
-        .gap(10.0)
-        .center_y()
-        .radius(k.radius.lg)
+/// A two-line row in the list, 48 tall.
+fn base_row(key: String, label: &str, selected: bool, k: &Kit) -> El {
+    style::list_row(key, label.to_string(), selected, k).min_h(48.0).py(6.0)
 }
 
 /// A selectable sidebar row; `channel` is what it opens.
 fn item(key: String, label: &str, app: &App, channel: Option<ChannelId>, k: &Kit) -> El {
     let selected = channel.is_some() && app.selected == channel && app.pane == Pane::Chat;
-    let row = base_row(key, label, k);
-    if selected { row.fill(k.c.surface_raised) } else { k.interactive(row) }
+    base_row(key, label, selected, k)
 }

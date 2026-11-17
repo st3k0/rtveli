@@ -11,7 +11,7 @@ use rtveli_i18n::{tr, trf, trn};
 use rune::{Color, El, col, icon, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit, Spinner};
 
-use super::{avatar, icons, message, tone};
+use super::{avatar, icons, message};
 use crate::app::App;
 
 /// How far back a channel's messages are read for an agent's running step.
@@ -231,7 +231,7 @@ pub fn strip(app: &App, channel: &Channel, k: &Kit) -> Option<El> {
         .mb(8.0)
         .padding(2.0)
         .radius(12.0)
-        .fill(tone(k, 0.035))
+        .fill(super::style::subtle(k))
         .border(1.0, k.c.border_weak)
         .child(top);
     if open {
@@ -323,7 +323,7 @@ fn line_view(app: &App, line: &Line, channel: &Channel, k: &Kit) -> El {
         .gap(8.0)
         .radius(8.0)
         .center_y()
-        .child(avatar::agent(app, id, 18.0))
+        .child(avatar::agent(app, id, super::style::FACE_CHIP))
         .child(text(agent.name().to_string()).font(k.ty.small_medium).color(k.c.text_base))
         .child(
             text(doing)

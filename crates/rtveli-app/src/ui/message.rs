@@ -231,14 +231,13 @@ fn actions(app: &App, said: &Said, k: &Kit) -> El {
         IconButton::new(glyph).variant(IconButtonVariant::GhostMuted).label(label.clone()).help(label)
     };
     let text = said.text.clone();
-    let mut bar = row()
+    let mut bar = super::style::lift(row())
         .key(format!("actions-{}", anchor.0))
         .gap(2.0)
         .padding(2.0)
         .radius(8.0)
         .fill(k.c.surface_raised)
-        .border(1.0, k.c.border_weak)
-        .shadow(2.0, 8.0, rune::Color::BLACK.alpha(0.12));
+        .border(1.0, k.c.border_weak);
     if !text.is_empty() {
         let key = copy_key.clone();
         bar = bar.child(
@@ -347,7 +346,7 @@ pub fn attachment_chip(attachment: &Attachment, k: &Kit) -> El {
         .py(4.0)
         .center_y()
         .radius(8.0)
-        .fill(super::tone(k, 0.06))
+        .fill(super::style::hovered(k))
         .border(1.0, k.c.border_weak)
         .label(format!("{} ({})", attachment.name, attachment.size_label()))
         .child(rune::icon(glyph, 14.0).color(k.c.text_muted))
@@ -407,7 +406,7 @@ fn mine(app: &App, message: &Message, k: &Kit) -> El {
                 .px(14.0)
                 .py(9.0)
                 .radius(18.0)
-                .fill(super::tone(k, 0.1))
+                .fill(super::style::bubble(k))
                 .child(text(said).font(k.ty.ui).color(k.c.text_base).wrap().selectable(true)),
         );
     }
@@ -449,7 +448,7 @@ fn edit_field(field: &rune::TextEdit, k: &Kit) -> El {
         .px(14.0)
         .py(10.0)
         .radius(16.0)
-        .fill(super::tone(k, 0.06))
+        .fill(super::style::hovered(k))
         .border(1.0, k.c.info.fg)
         .child(input)
         .child(
@@ -706,7 +705,7 @@ fn attempts_card(app: &App, channel: rtveli_core::model::ChannelId, message: &Me
         .gap(10.0)
         .padding(14.0)
         .radius(k.radius.lg)
-        .fill(super::tone(k, 0.05))
+        .fill(super::style::subtle(k))
         .border(1.0, if choosing { k.c.warning.fg } else { k.c.border_weak })
         .child(
             row()
@@ -759,7 +758,7 @@ fn plan_card(app: &App, channel: rtveli_core::model::ChannelId, message: &Messag
         .gap(10.0)
         .padding(14.0)
         .radius(k.radius.lg)
-        .fill(super::tone(k, 0.05))
+        .fill(super::style::subtle(k))
         .border(1.0, if waiting { k.c.warning.fg } else { k.c.border_weak })
         .child(head)
         .child(Markdown::new(summary.to_string()).style(super::markdown_style(k)).selectable(true).build(k));
@@ -854,7 +853,7 @@ fn question_card(
         .gap(10.0)
         .padding(14.0)
         .radius(k.radius.lg)
-        .fill(super::tone(k, 0.05))
+        .fill(super::style::subtle(k))
         .border(1.0, if waiting { k.c.warning.fg } else { k.c.border_weak })
         .child(
             row()
@@ -1119,7 +1118,7 @@ fn step_details(id: MessageId, call: &ToolCall, indented: bool, k: &Kit) -> El {
             .w_full()
             .max_h(240.0)
             .radius(k.radius.md)
-            .fill(super::tone(k, 0.05))
+            .fill(super::style::subtle(k))
             .border(1.0, k.c.border_weak)
             // The padding goes inside what scrolls, or its bottom is cut off.
             .child(col().w_full().px(12.0).py(10.0).child(body))
@@ -1264,13 +1263,13 @@ fn event(app: &App, message: &Message, k: &Kit) -> El {
                 row()
                     .gap(6.0)
                     .center_y()
-                    .children(message.author.agent().map(|a| avatar::agent(app, a, 16.0)))
+                    .children(message.author.agent().map(|a| avatar::agent(app, a, super::style::FACE_INLINE)))
                     .child(
                         text(trf("{name} handed a task to {to}", &[("name", &by), ("to", &to.name)]))
                             .font(k.ty.small_medium)
                             .color(k.c.text_muted),
                     )
-                    .child(avatar::agent(app, to.id, 16.0))
+                    .child(avatar::agent(app, to.id, super::style::FACE_INLINE))
                     .children(branch.as_ref().map(|branch| {
                         text(trf("with {branch}", &[("branch", branch)])).font(k.ty.mono).color(k.c.text_faint)
                     }))
@@ -1291,7 +1290,7 @@ fn event(app: &App, message: &Message, k: &Kit) -> El {
                             .font(k.ty.small_medium)
                             .color(k.c.text_muted),
                     )
-                    .child(avatar::agent(app, to.id, 16.0)),
+                    .child(avatar::agent(app, to.id, super::style::FACE_INLINE)),
             ))
             .child(quote(Markdown::new(step.clone()).style(super::markdown_style(k)).selectable(true).build(k), k)),
         MessageBody::Approval { workflow, run, text: question, approved } => {
@@ -1339,7 +1338,7 @@ fn approval(app: &App, key: &str, workflow: &str, run: RunId, question: &str, ap
         .gap(10.0)
         .padding(14.0)
         .radius(k.radius.lg)
-        .fill(super::tone(k, 0.05))
+        .fill(super::style::subtle(k))
         .border(1.0, if waiting { k.c.warning.fg } else { k.c.border_weak })
         .child(
             row()

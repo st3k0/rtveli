@@ -9,7 +9,7 @@ use rtveli_i18n::{tr, trf, trn};
 use rune::{El, col, icon, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, Kit, Markdown, TextInput};
 
-use super::{avatar, chat, header_bar, icons, separator, tone};
+use super::{avatar, chat, header_bar, icons, separator};
 use crate::app::{App, SettingsTab};
 
 pub fn view(app: &App, k: &Kit) -> El {
@@ -54,15 +54,7 @@ fn nothing(app: &App, k: &Kit) -> El {
     } else {
         tr("Questions, approvals and finished work show here, from every chat.")
     };
-    col()
-        .key("needs-nothing")
-        .w_full()
-        .py(48.0)
-        .gap(6.0)
-        .items_center()
-        .child(icon(&icons::CHECK, 22.0).color(k.c.success.fg))
-        .child(text(tr("Nothing is waiting on you")).font(k.ty.ui_medium).color(k.c.text_base))
-        .child(text(note).font(k.ty.ui).color(k.c.text_muted).wrap().max_w(420.0))
+    super::style::empty_state("needs-nothing", &icons::CHECK, tr("Nothing is waiting on you"), note, None, k)
 }
 
 fn card(app: &App, need: &Need, k: &Kit) -> El {
@@ -88,7 +80,7 @@ fn frame(app: &App, key: &str, who: Option<AgentId>, heading: String, place: Opt
             .size(28.0, 28.0)
             .radius(14.0)
             .center()
-            .fill(tone(k, 0.08))
+            .fill(super::style::selected(k))
             .child(icon(&icons::WORKFLOW, 15.0).color(k.c.text_muted)),
     };
     let mut line = row()
@@ -106,7 +98,7 @@ fn frame(app: &App, key: &str, who: Option<AgentId>, heading: String, place: Opt
         .items_start()
         .padding(14.0)
         .radius(k.radius.lg)
-        .fill(tone(k, 0.03))
+        .fill(super::style::subtle(k))
         .border(1.0, k.c.border_weak)
         .child(face);
     (outer, col().grow(1.0).min_w(0.0).gap(8.0).child(line))

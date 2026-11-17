@@ -24,17 +24,7 @@ pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
                 .px(10.0)
                 .py(7.0)
                 .center_y()
-                .child(
-                    row().w(110.0).child(
-                        text(keys)
-                            .font(k.ty.small_medium)
-                            .color(k.c.text_base)
-                            .px(7.0)
-                            .py(2.0)
-                            .radius(6.0)
-                            .fill(super::tone(k, 0.08)),
-                    ),
-                )
+                .child(row().w(110.0).child(super::style::keycap(keys, k)))
                 .child(text(tr(what)).font(k.ty.small).color(k.c.text_muted).wrap().grow(1.0).shrink()),
         );
     }
@@ -43,7 +33,7 @@ pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
         .role("dialog")
         .label(tr("Keyboard shortcuts"))
         .w_full()
-        .max_w(560.0)
+        .max_w(super::style::DIALOG)
         .child(
             row()
                 .w_full()
@@ -51,7 +41,7 @@ pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
                 .py(12.0)
                 .child(text(tr("Keyboard shortcuts")).font(k.ty.ui_medium).color(k.c.text_base)),
         )
-        .child(el().w_full().h(1.0).fill(k.c.border_weak))
+        .child(crate::ui::separator(k))
         .child(col().w_full().child(list).scroll(ScrollSpec { stick_bottom: false }).max_h(460.0))
         .modal(true, App::close_shortcuts)
         .modal_click_outside(true);

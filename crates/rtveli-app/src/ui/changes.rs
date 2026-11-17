@@ -112,7 +112,7 @@ pub fn pull_request(pull: &rtveli_core::model::PullRequest, k: &Kit) -> El {
         .padding(12.0)
         .center_y()
         .radius(k.radius.lg)
-        .fill(super::tone(k, 0.04))
+        .fill(super::style::subtle(k))
         .border(1.0, k.c.border_weak)
         .child(rune::el().size(8.0, 8.0).radius(4.0).fill(color))
         .child(
@@ -161,7 +161,7 @@ fn review(app: &App, name: &str, branch: Option<&rtveli_core::BranchState>, k: &
         .gap(8.0)
         .padding(12.0)
         .radius(k.radius.lg)
-        .fill(super::tone(k, 0.04))
+        .fill(super::style::subtle(k))
         .border(1.0, k.c.border_weak)
         .child(
             row()

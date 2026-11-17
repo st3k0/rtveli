@@ -7,7 +7,7 @@ use rune::{El, Key, ScrollSpec, Span, col, el, icon, row, text};
 use rune_kit::glyphs::SEARCH;
 use rune_kit::{Kit, TextInput, popover};
 
-use super::{avatar, icons, tone};
+use super::{avatar, icons};
 use crate::app::{App, Item, Palette, Target};
 
 /// The most the list grows before it scrolls.
@@ -35,9 +35,9 @@ pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
         .role("dialog")
         .label(tr("Go to or search"))
         .w_full()
-        .max_w(600.0)
+        .max_w(super::style::DIALOG)
         .child(row().w_full().padding(10.0).child(field(palette, k)))
-        .child(rune::el().w_full().h(1.0).fill(k.c.border_weak))
+        .child(crate::ui::separator(k))
         // Padded inside what scrolls, so the last item keeps its margin.
         .child(col().w_full().child(list).scroll(ScrollSpec { stick_bottom: false }).max_h(LIST_HEIGHT))
         .modal(true, App::close_palette)
@@ -105,7 +105,7 @@ fn line(app: &App, i: usize, item: &Item, chosen: bool, k: &Kit) -> El {
         Target::Channel(_) => row()
             .size(24.0, 24.0)
             .radius(7.0)
-            .fill(tone(k, 0.06))
+            .fill(super::style::hovered(k))
             .center()
             .child(icon(&icons::HASH, 14.0).color(k.c.text_muted)),
         Target::Workflow(_) | Target::NewWorkflow => glyph(&icons::WORKFLOW, k),
@@ -141,11 +141,16 @@ fn line(app: &App, i: usize, item: &Item, chosen: bool, k: &Kit) -> El {
                 .child(text(item.detail.clone()).font(k.ty.small).color(k.c.text_muted).truncate()),
         )
         .on_press_tx(move |s: &mut App, tx| s.palette_go(Some(i), tx));
-    if chosen { row.fill(tone(k, 0.08)) } else { k.interactive(row) }
+    if chosen { row.fill(super::style::selected(k)) } else { k.interactive(row) }
 }
 
 fn glyph(glyph: &'static rune::Icon, k: &Kit) -> El {
-    row().size(24.0, 24.0).radius(7.0).fill(tone(k, 0.06)).center().child(icon(glyph, 15.0).color(k.c.text_muted))
+    row()
+        .size(24.0, 24.0)
+        .radius(7.0)
+        .fill(super::style::hovered(k))
+        .center()
+        .child(icon(glyph, 15.0).color(k.c.text_muted))
 }
 
 /// A search hit's words, the matched ones in bold.

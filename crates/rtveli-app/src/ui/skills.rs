@@ -22,7 +22,7 @@ pub fn view(app: &App, k: &Kit) -> El {
         let mut line = row()
             .key(format!("skill-{}", id.0))
             .w_full()
-            .py(7.0)
+            .py(super::style::S)
             .gap(10.0)
             .center_y()
             .child(text(format!("/{}", skill.spec.name)).font(k.ty.mono).color(k.c.text_base))
@@ -52,7 +52,7 @@ pub fn view(app: &App, k: &Kit) -> El {
                     k,
                 ));
         }
-        body = body.child(rune::el().w_full().h(1.0).fill(k.c.border_weak)).child(line);
+        body = body.child(super::separator(k)).child(line);
     }
     if !manage {
         return body;
@@ -60,7 +60,9 @@ pub fn view(app: &App, k: &Kit) -> El {
     let editor = &app.skill_form;
     if !editor.open {
         return body.child(
-            row().pt(8.0).child(Button::new(tr("New skill")).on_press(App::new_skill).build(k).key("skill-new")),
+            row()
+                .pt(super::style::S)
+                .child(Button::new(tr("New skill")).on_press(App::new_skill).build(k).key("skill-new")),
         );
     }
     let name = TextInput::new(&editor.name)

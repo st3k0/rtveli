@@ -6,9 +6,10 @@ use rtveli_i18n::{mark, tr, trf};
 use rune::{El, col, el, row, text};
 use rune_kit::{Button, Kit, Switch, TextInput};
 
-use super::people::{divided, shown_once};
-use super::{card, section};
+use super::people::shown_once;
+use super::{card, divided, section};
 use crate::app::{App, PHONE_COPIED, Paired, Secret};
+use crate::ui::style;
 use crate::ui::{avatar, form, icons};
 
 /// The QR code's side on screen, in points.
@@ -51,7 +52,8 @@ pub fn view(app: &App, k: &Kit) -> El {
     };
     body = body.child(text(reach).key("phones-address").font(k.ty.small).color(k.c.text_muted).wrap().w_full());
 
-    let mut list = col().key("phones-list").w_full().radius(10.0).border(1.0, k.c.border_weak);
+    let mut list =
+        col().key("phones-list").w_full().radius(style::R_ROW).clip_rounded(style::R_ROW).border(1.0, k.c.border_weak);
     for (i, person) in phones.people.iter().enumerate() {
         let id = person.id;
         let line = row()
@@ -59,7 +61,7 @@ pub fn view(app: &App, k: &Kit) -> El {
             .w_full()
             .px(12.0)
             .py(8.0)
-            .gap(12.0)
+            .gap(style::M)
             .center_y()
             .child(avatar::person(id, &person.name, 28.0, k))
             .child(text(person.name.clone()).font(k.ty.ui_medium).color(k.c.text_base).truncate().grow(1.0).shrink())
@@ -74,9 +76,7 @@ pub fn view(app: &App, k: &Kit) -> El {
         list = list.child(divided(i, line, k));
     }
     if phones.people.is_empty() {
-        list = list.child(
-            row().px(12.0).py(10.0).child(text(tr("No phone is paired yet.")).font(k.ty.small).color(k.c.text_muted)),
-        );
+        list = list.child(style::card_note(tr("No phone is paired yet."), k));
     }
     body = body.child(list);
 

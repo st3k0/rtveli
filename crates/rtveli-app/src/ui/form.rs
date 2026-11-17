@@ -4,14 +4,14 @@ use rtveli_i18n::tr;
 use rune::{El, col, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, Field, Kit};
 
-use super::{header_bar, separator};
+use super::{header_bar, separator, style};
 use crate::app::App;
 
-const FORM_WIDTH: f32 = 560.0;
+const FORM_WIDTH: f32 = style::FORM;
 
 /// A form page: a header with the title, then the fields, scrolling when tall.
 pub fn page(key: &str, title: &str, fields: Vec<El>, k: &Kit) -> El {
-    let mut form = col().key(format!("{key}-form")).w_full().max_w(FORM_WIDTH).gap(18.0);
+    let mut form = col().key(format!("{key}-form")).w_full().max_w(FORM_WIDTH).gap(style::PAGE);
     for field in fields {
         form = form.child(field);
     }
@@ -20,31 +20,14 @@ pub fn page(key: &str, title: &str, fields: Vec<El>, k: &Kit) -> El {
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .child(header_bar(&format!("{key}-header")).child(text(tr(title)).font(k.ty.ui_medium).color(k.c.text_base)))
+        .child(header_bar(&format!("{key}-header")).child(style::header_title(tr(title), k)))
         .child(separator(k))
-        .child(super::scrolling(format!("{key}-scroll"), col().w_full().padding(24.0).child(form)))
+        .child(super::scrolling(format!("{key}-scroll"), col().w_full().padding(style::PAGE).child(form)))
 }
 
-/// One choice among a few, as a pill: chosen, it's filled. Agents to assign, places to work.
+/// One choice among a few, as a pill: chosen, it's lit. Agents to assign, places to work.
 pub fn chip(key: String, label: String, chosen: bool, face: Option<El>, press: Box<dyn Fn(&mut App)>, k: &Kit) -> El {
-    let mut chip = row()
-        .key(key)
-        .role("button")
-        .label(label.clone())
-        .focusable(true)
-        .checked(chosen)
-        .gap(6.0)
-        .px(10.0)
-        .py(5.0)
-        .radius(14.0)
-        .center_y()
-        .border(1.0, if chosen { k.c.text_base } else { k.c.border_weak })
-        .on_press(move |s: &mut App| press(s));
-    if let Some(face) = face {
-        chip = chip.child(face);
-    }
-    chip = chip.child(text(label).font(k.ty.small_medium).color(k.c.text_base));
-    if chosen { chip.fill(super::tone(k, 0.08)) } else { k.interactive(chip) }
+    style::toggle_chip(key, label, None, face, chosen, k).on_press(move |s: &mut App| press(s))
 }
 
 /// A checkbox with what it means under it, wrapping to the width it's given. rune_kit's own
@@ -110,25 +93,14 @@ pub struct Delete {
     pub press: fn(&mut App),
 }
 
-/// Save, Cancel (when there is somewhere to go back to) and Delete. `save` is translated here:
+/// Delete at the left (two presses: the first asks), then Cancel (when there is somewhere to go
+/// back to) and Save at the right, as every form's footer has them. `save` is translated here:
 /// pass a `mark("…")` literal.
 pub fn actions(key: &str, save: &str, on_save: fn(&mut App), can_cancel: bool, delete: Option<Delete>, k: &Kit) -> El {
-    let mut bar = row().key(format!("{key}-actions")).w_full().gap(8.0).center_y().child(
-        Button::new(tr(save)).variant(ButtonVariant::Submit).on_press(on_save).build(k).key(format!("{key}-save")),
-    );
-    if can_cancel {
-        bar = bar.child(
-            Button::new(tr("Cancel"))
-                .variant(ButtonVariant::Ghost)
-                .on_press(App::close_editor)
-                .build(k)
-                .key(format!("{key}-cancel")),
-        );
-    }
-    bar = bar.child(spacer());
+    let mut bar = row().key(format!("{key}-actions")).w_full().gap(style::S).center_y();
     if let Some(delete) = delete {
         bar = if delete.confirming {
-            bar.child(text(delete.question).font(k.ty.ui).color(k.c.danger.fg)).child(
+            bar.child(text(delete.question).font(k.ty.ui).color(k.c.danger.fg).wrap().shrink()).child(
                 Button::new(tr("Delete"))
                     .variant(ButtonVariant::Danger)
                     .on_press(delete.press)
@@ -138,12 +110,25 @@ pub fn actions(key: &str, save: &str, on_save: fn(&mut App), can_cancel: bool, d
         } else {
             bar.child(
                 Button::new(tr(delete.label))
-                    .variant(ButtonVariant::Ghost)
+                    .variant(ButtonVariant::GhostMuted)
+                    .icon(&super::icons::TRASH_2)
                     .on_press(delete.press)
                     .build(k)
                     .key(format!("{key}-delete")),
             )
         };
     }
-    bar
+    bar = bar.child(spacer());
+    if can_cancel {
+        bar = bar.child(
+            Button::new(tr("Cancel"))
+                .variant(ButtonVariant::GhostMuted)
+                .on_press(App::close_editor)
+                .build(k)
+                .key(format!("{key}-cancel")),
+        );
+    }
+    bar.child(
+        Button::new(tr(save)).variant(ButtonVariant::Submit).on_press(on_save).build(k).key(format!("{key}-save")),
+    )
 }
