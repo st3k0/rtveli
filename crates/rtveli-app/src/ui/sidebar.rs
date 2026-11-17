@@ -299,7 +299,7 @@ pub fn count_pill(key: &str, count: usize, k: &Kit) -> El {
         .min_w(18.0)
         .h(18.0)
         .radius(9.0)
-        .fill(k.c.info.fg)
+        .fill(k.c.bg_accent)
         .center()
 }
 

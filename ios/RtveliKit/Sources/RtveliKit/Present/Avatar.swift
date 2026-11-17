@@ -103,24 +103,24 @@ public enum Avatar {
     /// A colour as OKLCH: lightness in percent, chroma, hue in degrees.
     public static func oklch(swatch: String) -> (l: Double, c: Double, h: Double) {
         switch swatch {
-        case "red": (63, 0.19, 28)
-        case "orange": (72, 0.16, 55)
-        case "amber": (81, 0.15, 85)
-        case "lime": (79, 0.17, 128)
-        case "green": (73, 0.15, 155)
-        case "teal": (69, 0.11, 182)
-        case "sky": (77, 0.12, 230)
-        case "blue": (64, 0.16, 255)
-        case "navy": (45, 0.12, 265)
-        case "indigo": (58, 0.19, 275)
-        case "purple": (60, 0.2, 300)
-        case "magenta": (65, 0.2, 340)
-        case "pink": (77, 0.12, 355)
-        case "wine": (48, 0.14, 12)
-        case "brown": (52, 0.08, 55)
-        case "sand": (85, 0.06, 80)
+        case "red": (63, 0.24, 28)
+        case "orange": (72, 0.17, 55)
+        case "amber": (81, 0.16, 85)
+        case "lime": (79, 0.2, 128)
+        case "green": (73, 0.18, 155)
+        case "teal": (69, 0.12, 182)
+        case "sky": (77, 0.14, 230)
+        case "blue": (64, 0.19, 255)
+        case "navy": (45, 0.15, 265)
+        case "indigo": (58, 0.23, 275)
+        case "purple": (60, 0.25, 300)
+        case "magenta": (65, 0.26, 340)
+        case "pink": (77, 0.15, 355)
+        case "wine": (48, 0.17, 12)
+        case "brown": (52, 0.1, 55)
+        case "sand": (85, 0.08, 80)
         case "gray": (70, 0, 0)
-        default: (62, 0.19, 290)
+        default: (62, 0.22, 290)
         }
     }
 
@@ -147,9 +147,9 @@ public enum Avatar {
 
     /// A person's colour, by their id: the web client's hues.
     public static func personColor(id: PersonID) -> RGB {
-        let hues: [Double] = [265, 150, 45, 320, 200, 95, 15, 285]
+        let hues: [Double] = [255, 150, 45, 320, 285, 130, 15, 350]
         let seed = Int((id &* 7 &+ 3) % 8)
-        return RGB(oklchLightness: 64, chroma: 0.13, hue: hues[(seed + 8) % 8])
+        return RGB(oklchLightness: 64, chroma: 0.17, hue: hues[(seed + 8) % 8])
     }
 
     /// The letter on a person's avatar: their name's first letter or digit.

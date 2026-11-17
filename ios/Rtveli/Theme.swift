@@ -4,10 +4,10 @@ import SwiftUI
 /// The colours the app is drawn in, beyond the system's own: the web client's, so the two feel
 /// like one thing.
 enum Theme {
-    static let ok = Color(red: 0.086, green: 0.639, blue: 0.290)
-    static let info = Color(red: 0.145, green: 0.388, blue: 0.922)
-    static let warn = Color(red: 0.851, green: 0.467, blue: 0.024)
-    static let bad = Color(red: 0.863, green: 0.149, blue: 0.149)
+    static let ok = Color(red: 0.012, green: 0.631, blue: 0.290)
+    static let info = Color(red: 0.067, green: 0.467, blue: 0.906)
+    static let warn = Color(red: 0.851, green: 0.545, blue: 0.035)
+    static let bad = Color(red: 0.918, green: 0.122, blue: 0.184)
     /// Someone else's bubble, a card, a code block.
     static let tone = Color(uiColor: .secondarySystemBackground)
     static let border = Color(uiColor: .separator)

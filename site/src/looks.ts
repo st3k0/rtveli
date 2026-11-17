@@ -24,10 +24,10 @@ export const SHAPES = {
 };
 export const EYE_LINE = { triangle: 0.62, drop: 0.62, cloud: 0.56, pebble: 0.56, gem: 0.55, shield: 0.45 };
 export const SWATCHES = {
-  violet: [62, 0.19, 290], red: [63, 0.19, 28], orange: [72, 0.16, 55], amber: [81, 0.15, 85], lime: [79, 0.17, 128],
-  green: [73, 0.15, 155], teal: [69, 0.11, 182], sky: [77, 0.12, 230], blue: [64, 0.16, 255], navy: [45, 0.12, 265],
-  indigo: [58, 0.19, 275], purple: [60, 0.2, 300], magenta: [65, 0.2, 340], pink: [77, 0.12, 355], wine: [48, 0.14, 12],
-  brown: [52, 0.08, 55], sand: [85, 0.06, 80], gray: [70, 0, 0],
+  violet: [62, 0.22, 290], red: [63, 0.24, 28], orange: [72, 0.17, 55], amber: [81, 0.16, 85], lime: [79, 0.2, 128],
+  green: [73, 0.18, 155], teal: [69, 0.12, 182], sky: [77, 0.14, 230], blue: [64, 0.19, 255], navy: [45, 0.15, 265],
+  indigo: [58, 0.23, 275], purple: [60, 0.25, 300], magenta: [65, 0.26, 340], pink: [77, 0.15, 355], wine: [48, 0.17, 12],
+  brown: [52, 0.1, 55], sand: [85, 0.08, 80], gray: [70, 0, 0],
 };
 
 export type Shape = keyof typeof SHAPES;
