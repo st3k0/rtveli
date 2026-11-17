@@ -238,6 +238,10 @@ pub struct App {
     pub create_menu: bool,
     /// The top bar's workspace menu is open.
     pub workspace_menu: bool,
+    /// A model picked for the message being written, instead of its agent's own.
+    pub composer_model: Option<String>,
+    /// The message box's model menu is open.
+    pub model_menu: bool,
     /// The strip above the composer that shows who's working is folded to its header.
     pub activity_folded: bool,
     /// The message a search went to, marked until another channel opens.
@@ -393,6 +397,8 @@ impl App {
             shortcuts: false,
             create_menu: false,
             workspace_menu: false,
+            composer_model: None,
+            model_menu: false,
             activity_folded: false,
             highlight: None,
             left: PaneState::new(272.0).range(220.0, 360.0),
@@ -559,6 +565,8 @@ impl App {
         if self.selected != Some(id) {
             self.editing = None;
             self.hint = None;
+            self.composer_model = None;
+            self.model_menu = false;
         }
         self.select(Some(id));
         self.pane = Pane::Chat;
@@ -723,7 +731,9 @@ impl App {
         let attachments = std::mem::take(&mut self.attaching);
         let ids = attachments.iter().map(|a| a.id).collect();
         let reply_to = self.replying.take().map(|r| r.message);
-        let command = Command::Send { channel, text: text.clone(), attachments: ids, reply_to };
+        // A model picked for this message, while it goes to one agent.
+        let model = self.composer_model.take().filter(|_| self.chip_agent().is_some());
+        let command = Command::Send { channel, text: text.clone(), attachments: ids, reply_to, model };
         self.post(command, Followup::Send { channel, text, attachments });
     }
 

@@ -395,3 +395,38 @@ fn people_are_found_by_token_and_tokens_can_change() {
     store.delete_person(nino.id).unwrap();
     assert_eq!(store.person_by_token("hash-4").unwrap(), None);
 }
+
+#[test]
+fn a_turns_model_is_kept_with_its_spend_and_copied_into_a_fork() {
+    use rtveli_model::{Spend, Tokens};
+    let mut store = Store::open_in_memory().unwrap();
+    let ada = store.create_agent(&spec("Ada")).unwrap();
+    let direct = store.direct_channel(ada.id).unwrap();
+    let asked = store.append_message(direct, Author::User, MessageBody::user("Try the bigger model")).unwrap();
+    let mut reply = store.append_message(direct, ada_ref(ada.id), MessageBody::Agent { text: "Done".into() }).unwrap();
+    reply.spent = Some(Spend { tokens: Tokens { input: 10, output: 2, cached: 0 }, cost_micros: None });
+    reply.model = Some("fake-2".into());
+    store.update_messages([&reply]).unwrap();
+    // A row from before models were kept reads as before.
+    store
+        .conn
+        .execute(
+            "UPDATE messages SET spent = ?1 WHERE id = ?2",
+            rusqlite::params![r#"{"tokens":{"input":1,"output":1,"cached":0}}"#, asked.id.0],
+        )
+        .unwrap();
+
+    let kept = store.messages_through(direct, reply.id).unwrap();
+    assert_eq!(kept.iter().map(|m| m.model.as_deref()).collect::<Vec<_>>(), [None, Some("fake-2")]);
+    assert_eq!(kept[0].spent.map(|s| s.tokens.input), Some(1));
+
+    let fork = store.create_channel(&group("ada-fork", &[ada.id])).unwrap();
+    store.copy_messages(fork.id, &kept).unwrap();
+    let copied = store.recent_messages(fork.id, 10).unwrap();
+    assert_eq!(copied.len(), 2);
+    assert_eq!(
+        (copied[1].model.as_deref(), copied[1].spent, &copied[1].author),
+        (Some("fake-2"), reply.spent, &ada_ref(ada.id))
+    );
+    assert!(copied[0].id > reply.id, "copies get ids of their own");
+}

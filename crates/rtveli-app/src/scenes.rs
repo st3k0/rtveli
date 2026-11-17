@@ -189,7 +189,9 @@ pub fn reply(app: &mut App) {
         return;
     };
     let text = "Why `<=` and not `<`? A tasting may end right at closing.".to_string();
-    if let Err(e) = app.core.execute(Command::Send { channel, text, attachments: Vec::new(), reply_to: Some(fix) }) {
+    if let Err(e) =
+        app.core.execute(Command::Send { channel, text, attachments: Vec::new(), reply_to: Some(fix), model: None })
+    {
         panic!("preview reply: {e}");
     }
     app.reply_to(fix);
@@ -274,7 +276,9 @@ pub fn files(app: &mut App) {
     .map(|a| a.id)
     .collect();
     let text = "Still failing after the update. Here's the page and the server log.".to_string();
-    if let Err(e) = app.core.execute(Command::Send { channel, text, attachments: attached, reply_to: None }) {
+    if let Err(e) =
+        app.core.execute(Command::Send { channel, text, attachments: attached, reply_to: None, model: None })
+    {
         panic!("preview message: {e}");
     }
 }

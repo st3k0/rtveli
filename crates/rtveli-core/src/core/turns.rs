@@ -55,7 +55,8 @@ pub(crate) struct SessionKey {
 #[derive(Clone, Debug)]
 pub(crate) enum Work {
     /// A person's message (`id`) addressed the agent; `from` names them on a shared workspace.
-    Message { id: MessageId, text: String, from: Option<String> },
+    /// `model` is one picked for this message alone, instead of the agent's own.
+    Message { id: MessageId, text: String, from: Option<String>, model: Option<String> },
     /// Another agent handed over a task, in message `id`. `depth` counts handoffs in the chain.
     Handoff { id: MessageId, from: String, task: String, depth: u8 },
     /// A workflow's step for the agent, posted as message `id`; its turn ending moves `run` on.
@@ -112,6 +113,14 @@ impl Work {
         }
     }
 
+    /// The model picked for this work alone, if one was.
+    fn model(&self) -> Option<&str> {
+        match self {
+            Work::Message { model, .. } => model.as_deref(),
+            _ => None,
+        }
+    }
+
     fn depth(&self) -> u8 {
         match self {
             Work::Message { .. } | Work::Workflow { .. } => 0,
@@ -164,6 +173,10 @@ pub(crate) struct Live {
     crashed: Option<(Option<Work>, Option<i32>)>,
     /// What the running turn has spent so far.
     pub(super) tokens: rtveli_model::Tokens,
+    /// The model the session was last told to use for a turn of its own; `None`: the agent's.
+    model: Option<String>,
+    /// The model picked for the running turn alone, if one was.
+    pub(super) turn_model: Option<String>,
 }
 
 impl Live {
@@ -187,6 +200,8 @@ impl Live {
             task: None,
             crashed: None,
             tokens: rtveli_model::Tokens::default(),
+            model: None,
+            turn_model: None,
         }
     }
 
@@ -217,9 +232,40 @@ impl Core {
         text: &str,
         attachments: &[rtveli_model::AttachmentId],
         reply_to: Option<MessageId>,
+        model: Option<String>,
     ) -> Result<Outcome, CoreError> {
-        let (_, to) = self.post_from_actor(channel_id, text, attachments, reply_to)?;
+        let model = model.filter(|m| !m.trim().is_empty());
+        if let Some(model) = &model {
+            self.check_model_for(channel_id, text, reply_to, model)?;
+        }
+        let (_, to) = self.post_with_model(channel_id, text, attachments, reply_to, model)?;
         Ok(Outcome::Sent { to })
+    }
+
+    /// A model picked for one message goes to one agent, and one its provider offers.
+    fn check_model_for(
+        &self,
+        channel_id: ChannelId,
+        text: &str,
+        reply_to: Option<MessageId>,
+        model: &str,
+    ) -> Result<(), CoreError> {
+        let channel = self.channel(channel_id).cloned().ok_or(StoreError::NoSuchChannel(channel_id))?;
+        let (mut targets, _) = self.route(&channel, text.trim());
+        if targets.is_empty()
+            && mentions(text).is_empty()
+            && let Some(answered) = reply_to.and_then(|m| self.author_agent(channel_id, m))
+            && channel.spec.members.contains(&answered)
+        {
+            targets.push(answered);
+        }
+        let [agent] = targets[..] else { return Err(CoreError::ModelForOne) };
+        let agent = self.agent(agent).ok_or(StoreError::NoSuchAgent(agent))?;
+        let offered = self.models(self.provider_of(agent).kind());
+        if !offered.is_empty() && !offered.iter().any(|m| m.id == model) {
+            return Err(CoreError::NoSuchModel { name: agent.name().to_string(), model: model.to_string() });
+        }
+        Ok(())
     }
 
     /// A message in the channel: held, or read from the store.
@@ -249,6 +295,18 @@ impl Core {
         text: &str,
         attachments: &[rtveli_model::AttachmentId],
         reply_to: Option<MessageId>,
+    ) -> Result<(MessageId, Vec<AgentId>), CoreError> {
+        self.post_with_model(channel_id, text, attachments, reply_to, None)
+    }
+
+    /// [`Core::post_from_actor`], with a model picked for the work it asks for.
+    fn post_with_model(
+        &mut self,
+        channel_id: ChannelId,
+        text: &str,
+        attachments: &[rtveli_model::AttachmentId],
+        reply_to: Option<MessageId>,
+        model: Option<String>,
     ) -> Result<(MessageId, Vec<AgentId>), CoreError> {
         let text = text.trim();
         if text.is_empty() && attachments.is_empty() {
@@ -283,7 +341,7 @@ impl Core {
         }
         for (agent, text) in texts {
             let key = SessionKey { agent, channel: channel_id };
-            self.queue.push_back(key, Work::Message { id, text, from: from.clone() });
+            self.queue.push_back(key, Work::Message { id, text, from: from.clone(), model: model.clone() });
             self.start_next(key);
         }
         Ok((id, targets))
@@ -383,6 +441,13 @@ impl Core {
         // What was changed under it since its last turn, said first.
         let edits = std::mem::take(&mut live.edits);
         let prompt = if edits.is_empty() { prompt } else { format!("{}\n\n{prompt}", edits.join("\n")) };
+        // A model picked for this message alone, or the agent's own again after one.
+        let wanted = work.model().map(String::from);
+        if live.model != wanted {
+            live.send(SessionCommand::UseModel(wanted.clone()));
+            live.model.clone_from(&wanted);
+        }
+        live.turn_model = wanted;
         if !live.send(SessionCommand::Prompt(prompt)) {
             return Err(CoreError::Io(format!("{name} has stopped.")));
         }

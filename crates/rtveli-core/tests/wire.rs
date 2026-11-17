@@ -58,7 +58,7 @@ fn lela() -> Person {
 }
 
 fn message(id: i64, author: Author, minutes: i64, body: MessageBody) -> Message {
-    Message { id: MessageId(id), channel: LAUNCH, author, at: at(minutes), body, spent: None }
+    Message { id: MessageId(id), channel: LAUNCH, author, at: at(minutes), body, spent: None, model: None }
 }
 
 fn agent(id: AgentId, name: &str, instructions: &str, provider: Provider, look: Option<Look>) -> Agent {
@@ -337,6 +337,7 @@ fn messages() -> Vec<Message> {
     );
     spent.spent =
         Some(Spend { tokens: Tokens { input: 12_400, output: 380, cached: 9_000 }, cost_micros: Some(31_000) });
+    spent.model = Some("claude-opus-5-5".into());
     vec![
         message(
             100,
@@ -565,6 +566,7 @@ fn commands() -> Vec<Command> {
             text: "Here it is.".into(),
             attachments: vec![AttachmentId(9), AttachmentId(10)],
             reply_to: Some(MessageId(107)),
+            model: None,
         },
         Command::EditMessage { channel: LAUNCH, message: MessageId(102), text: "@Rusa fix it".into() },
         Command::MarkRead { channel: LAUNCH, message: MessageId(117) },

@@ -4,7 +4,7 @@
 use rtveli_core::Usage;
 use rtveli_core::model::{Agent, AgentId, Channel, ChannelKind, PermissionRequest, Timestamp};
 use rtveli_i18n::{tr, trf, trn};
-use rune::{El, ScrollSpec, col, row, spacer, text, text_input};
+use rune::{El, ScrollSpec, col, icon, row, spacer, text, text_input};
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit};
 
 use super::{avatar, header_bar, message, separator, status_label};
@@ -263,6 +263,14 @@ pub fn menu_overlays(app: &App, k: &Kit) -> Vec<El> {
                 .on_select(move |s: &mut App| s.begin_edit(anchor, &mine)),
         );
     }
+    if app.core.place().can_manage() {
+        let last = said.last;
+        m = m.item(
+            rune_kit::MenuItem::new(tr("Fork from here"))
+                .icon(&super::icons::GIT_BRANCH)
+                .on_select(move |s: &mut App| s.fork_from(last)),
+        );
+    }
     let mut layer = Vec::new();
     let _ = m.build(k, &mut layer);
     layer
@@ -485,6 +493,7 @@ fn composer(app: &App, channel: &Channel, k: &Kit) -> El {
                 .build(k)
                 .key("attach"),
         )
+        .children(model_chip(app, k))
         .child(text(route_hint(app, channel)).key("route").font(k.ty.small).color(k.c.text_faint).truncate().shrink())
         .child(spacer());
     // Messages sent while agents work wait their turn, so Send stays. The chat has one Stop: the
@@ -526,6 +535,82 @@ fn composer(app: &App, channel: &Channel, k: &Kit) -> El {
             .child(field)
             .child(actions),
     )
+}
+
+/// Which model answers the message being written, while it goes to one agent: its own, or
+/// one picked for this message alone. Pressing it lists the models.
+fn model_chip(app: &App, k: &Kit) -> Option<El> {
+    app.chip_agent()?;
+    let picked = app.composer_model.is_some();
+    let label = app.composer_model.clone().unwrap_or_else(|| tr("Its own model"));
+    let chip = row()
+        .key("model-chip")
+        .role("button")
+        .label(trf("Model: {model}", &[("model", &label)]))
+        .focusable(true)
+        .h(26.0)
+        .px(8.0)
+        .gap(6.0)
+        .radius(13.0)
+        .center_y()
+        .fill(if picked { k.c.info.bg } else { super::tone(k, 0.06) })
+        .child(icon(&super::icons::SPARKLES, 13.0).color(if picked { k.c.text_accent } else { k.c.text_muted }))
+        .child(
+            text(label)
+                .font(k.ty.small)
+                .color(if picked { k.c.text_base } else { k.c.text_muted })
+                .truncate()
+                .max_w(180.0),
+        )
+        .on_press(App::toggle_model_menu);
+    Some(k.interactive(chip))
+}
+
+/// The model menu over the message box: the agent's own model, then each one its provider
+/// offers.
+pub fn model_overlays(app: &App, k: &Kit) -> Vec<El> {
+    if !app.model_menu {
+        return Vec::new();
+    }
+    let Some(agent) = app.chip_agent().and_then(|a| app.core.agent(a)) else { return Vec::new() };
+    let kind = app.core.active_provider(agent.id).map_or_else(|| agent.spec.provider.kind(), |p| p.kind());
+    let own = agent.spec.provider.model().filter(|m| !m.is_empty()).map(String::from);
+    let mut rows = vec![super::popmenu::caption(
+        tr("Model for this message"),
+        Some(trf("{name} goes back to its own after it.", &[("name", agent.name())])),
+        k,
+    )];
+    rows.push(super::popmenu::divider(k));
+    let own_label = match &own {
+        Some(model) => trf("Its own ({model})", &[("model", model)]),
+        None => tr("Its own"),
+    };
+    let current = app.composer_model.clone();
+    let mark = |chosen: bool| if chosen { &super::icons::CHECK } else { &super::icons::SPARKLES };
+    rows.push(super::popmenu::item(
+        "model-own",
+        mark(current.is_none()),
+        own_label,
+        |s: &mut App| s.pick_model(None),
+        k,
+    ));
+    let models = app.core.models(kind);
+    if models.is_empty() {
+        rows.push(super::popmenu::caption(tr("Its models show once it has started here."), None, k));
+    }
+    for (i, model) in models.iter().enumerate() {
+        let id = model.id.clone();
+        let chosen = current.as_deref() == Some(id.as_str());
+        let label = if model.name == model.id { model.id.clone() } else { format!("{} ({})", model.name, model.id) };
+        rows.push(super::popmenu::item(
+            &format!("model-{i}"),
+            mark(chosen),
+            label,
+            move |s: &mut App| s.pick_model(Some(id.clone())),
+            k,
+        ));
+    }
+    super::popmenu::overlays("model-menu", "model-chip", rune_kit::Placement::TopStart, App::close_model_menu, rows, k)
 }
 
 /// After an `@`: the agents and files it could be, the chosen one marked.

@@ -73,6 +73,11 @@ public struct Turn: Equatable, Sendable {
         }
     }
 
+    /// The model that answered, when the turn was given one of its own.
+    public var model: String? {
+        messages.compactMap(\.model).last
+    }
+
     /// The words of the turn, for copying: its replies, a blank line between.
     public var words: String {
         items.compactMap { item -> String? in

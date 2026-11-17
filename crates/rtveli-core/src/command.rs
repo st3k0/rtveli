@@ -41,6 +41,15 @@ pub enum Command {
         channel: ChannelId,
         spec: ChannelSpec,
     },
+    /// A new channel with the same agents and the history up to and including `message`, where
+    /// the conversation can go another way. The agents start afresh there; their files are
+    /// shared with the original's. Named `<channel>-fork` unless `name` says otherwise.
+    ForkChannel {
+        channel: ChannelId,
+        message: MessageId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
     /// Delete a group channel and its history.
     DeleteChannel {
         channel: ChannelId,
@@ -157,6 +166,9 @@ pub enum Command {
         /// The message in the channel it answers.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reply_to: Option<MessageId>,
+        /// A model for this message alone, instead of the agent's own. It must go to one agent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
     },
     /// Change the words of a message you wrote. Work it asked for that hasn't started takes them;
     /// agents that already had it are told at their next turn.
@@ -254,7 +266,7 @@ pub enum Command {
 impl Command {
     /// A message with nothing attached.
     pub fn send(channel: ChannelId, text: impl Into<String>) -> Command {
-        Command::Send { channel, text: text.into(), attachments: Vec::new(), reply_to: None }
+        Command::Send { channel, text: text.into(), attachments: Vec::new(), reply_to: None, model: None }
     }
 }
 
@@ -350,6 +362,10 @@ pub enum CoreError {
     ChangesWithoutNote,
     #[error("That's no longer waiting.")]
     NotWaiting,
+    #[error("Pick a model for a message to one agent: mention just one.")]
+    ModelForOne,
+    #[error("{name}'s provider has no model called {model}.")]
+    NoSuchModel { name: String, model: String },
     #[error("A workflow's step is running. Wait for it to finish, or stop the run.")]
     WorkflowStepRunning,
     /// A remote workspace's server refused the command, or couldn't be reached; the message is

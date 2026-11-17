@@ -23,11 +23,13 @@ impl Core {
             return;
         }
         let after = live.seen;
+        // A model picked for this turn alone answered it, and is priced as itself.
+        let picked = live.turn_model.clone();
         let Some(agent) = self.agent(key.agent).cloned() else { return };
         let provider = self.provider_of(&agent).clone();
         // A provider left on its own choice of model: priced per provider, not all at once.
-        let model = match provider.model().filter(|m| !m.is_empty()) {
-            Some(model) => model.to_string(),
+        let model = match picked.clone().or_else(|| provider.model().filter(|m| !m.is_empty()).map(String::from)) {
+            Some(model) => model,
             None => format!("{}/default", provider.kind().id()),
         };
         let price = self.store.price(&model).unwrap_or_else(|e| {
@@ -41,7 +43,8 @@ impl Core {
             (None, _) => None,
         };
         let spend = Spend { tokens, cost_micros };
-        let message = self.conversations.get_mut(&key.channel).and_then(|c| c.mark_spent(key.agent, after, spend));
+        let message =
+            self.conversations.get_mut(&key.channel).and_then(|c| c.mark_spent(key.agent, after, spend, picked));
         let record = UsageRecord {
             agent: key.agent,
             agent_name: agent.name().to_string(),

@@ -9,6 +9,7 @@ mod checks;
 mod edits;
 mod export;
 mod files;
+mod forks;
 mod hooks;
 mod memory;
 mod models;
@@ -420,7 +421,9 @@ impl Core {
             Command::CreateChannel { spec } => self.create_channel(&spec).map(Outcome::ChannelCreated),
             Command::UpdateChannel { channel, spec } => self.update_channel(channel, &spec).map(done),
             Command::DeleteChannel { channel } => self.delete_channel(channel).map(done),
-            Command::Send { channel, text, attachments, reply_to } => self.send(channel, &text, &attachments, reply_to),
+            Command::Send { channel, text, attachments, reply_to, model } => {
+                self.send(channel, &text, &attachments, reply_to, model)
+            }
             Command::EditMessage { channel, message, text } => self.edit_message(channel, message, &text).map(done),
             Command::AnswerPermission { channel, agent, option_id } => {
                 self.answer(SessionKey { agent, channel }, option_id).map(done)
@@ -439,6 +442,7 @@ impl Core {
                 Ok(outcome)
             }
             Command::PauseAgent { agent, paused } => self.pause_agent(agent, paused),
+            Command::ForkChannel { channel, message, name } => self.fork_channel(channel, message, name),
             Command::SetBudget { budget } => {
                 self.set_budget(budget)?;
                 self.flush();

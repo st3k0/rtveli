@@ -105,11 +105,20 @@ fn run(launch: &HttpLaunch, emit: &Emit, commands: &Receiver<SessionCommand>) {
     emit.send(SessionEvent::Ready { session_id: format!("{}:{}", launch.base_url, launch.model), resumed: false });
 
     let mut history: Vec<Value> = Vec::new();
+    // A model picked for the prompts that follow; `None`: the agent's own.
+    let mut model: Option<String> = None;
     while let Ok(command) = commands.recv() {
-        // Permission answers and cancels only mean something during a turn.
-        let SessionCommand::Prompt(text) = command else { continue };
+        let text = match command {
+            SessionCommand::Prompt(text) => text,
+            SessionCommand::UseModel(wanted) => {
+                model = wanted;
+                continue;
+            }
+            // Permission answers and cancels only mean something during a turn.
+            _ => continue,
+        };
         history.push(json!({ "role": "user", "content": text }));
-        match turn(&api, &history, emit, commands) {
+        match turn(&api, model.as_deref().unwrap_or(&launch.model), &history, emit, commands) {
             Turn::Done { reply, cancelled } => {
                 if !reply.is_empty() {
                     history.push(json!({ "role": "assistant", "content": reply }));
@@ -167,14 +176,14 @@ struct Piece {
     tokens: Option<rtveli_model::Tokens>,
 }
 
-fn turn(api: &Api<'_>, history: &[Value], emit: &Emit, commands: &Receiver<SessionCommand>) -> Turn {
+fn turn(api: &Api<'_>, model: &str, history: &[Value], emit: &Emit, commands: &Receiver<SessionCommand>) -> Turn {
     let launch = api.launch;
     let (path, body) = match launch.api {
-        HttpApi::Ollama => ("/api/chat", json!({ "model": launch.model, "messages": history, "stream": true })),
+        HttpApi::Ollama => ("/api/chat", json!({ "model": model, "messages": history, "stream": true })),
         HttpApi::OpenAi => (
             "/chat/completions",
             // The last chunk then says what the reply spent.
-            json!({ "model": launch.model, "messages": history, "stream": true, "stream_options": { "include_usage": true } }),
+            json!({ "model": model, "messages": history, "stream": true, "stream_options": { "include_usage": true } }),
         ),
     };
     let response = match api.post(path, &body) {

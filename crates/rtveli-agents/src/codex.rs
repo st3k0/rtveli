@@ -125,12 +125,20 @@ fn drive(
         }
     }
     // The thread it had, if Codex still has it; else a new one.
+    // The thread's own model, as Codex says it opened it with: a model picked for one message
+    // goes back to it afterwards.
+    let mut own_model: Option<String> = thread_start.get("model").and_then(Value::as_str).map(String::from);
     let resumed = resume.and_then(|id| {
         let mut params = thread_start.clone();
         params["threadId"] = json!(id);
         params["excludeTurns"] = json!(true);
         match wait(conn.request("thread/resume", params)) {
-            Ok(reply) => Some(reply.pointer("/thread/id").and_then(Value::as_str).map_or(id, String::from)),
+            Ok(reply) => {
+                if let Some(model) = reply.get("model").and_then(Value::as_str) {
+                    own_model = Some(model.to_string());
+                }
+                Some(reply.pointer("/thread/id").and_then(Value::as_str).map_or(id, String::from))
+            }
             Err(e) => {
                 tracing::info!(thread = id, "could not resume the thread, starting a new one: {e}");
                 None
@@ -141,7 +149,12 @@ fn drive(
         Some(id) => (id, true),
         None => match wait(conn.request("thread/start", thread_start)) {
             Ok(reply) => match reply.pointer("/thread/id").and_then(Value::as_str) {
-                Some(id) => (id.to_string(), false),
+                Some(id) => {
+                    if let Some(model) = reply.get("model").and_then(Value::as_str) {
+                        own_model = Some(model.to_string());
+                    }
+                    (id.to_string(), false)
+                }
                 None => return emit.send(SessionEvent::Error("Codex opened no thread.".into())),
             },
             Err(e) => return emit.send(SessionEvent::Error(format!("Codex could not open a thread: {e}"))),
@@ -150,6 +163,10 @@ fn drive(
     lock(turn).thread = Some(thread_id.clone());
     emit.send(SessionEvent::Ready { session_id: thread_id.clone(), resumed });
 
+    // The model the next `turn/start` names. Codex keeps a turn's model for the turns after it,
+    // so going back to the thread's own one is said too.
+    let mut current_model = own_model.clone();
+    let mut next_model: Option<String> = None;
     for command in commands {
         match command {
             SessionCommand::Prompt(text) => {
@@ -158,8 +175,12 @@ fn drive(
                     turn.failed = false;
                     turn.streamed.clear();
                 }
-                let params =
+                let mut params =
                     json!({ "threadId": thread_id, "input": [{ "type": "text", "text": text, "text_elements": [] }] });
+                if let Some(model) = next_model.take() {
+                    params["model"] = json!(model);
+                    current_model = Some(model);
+                }
                 // Codex answers at once with the turn's id; the turn ends with `turn/completed`.
                 match wait(conn.request("turn/start", params)) {
                     Ok(reply) => lock(turn).id = reply.pointer("/turn/id").and_then(Value::as_str).map(String::from),
@@ -183,6 +204,10 @@ fn drive(
                     // The answer doesn't matter: the turn ends with `turn/completed` (interrupted).
                     let _ = conn.request("turn/interrupt", json!({ "threadId": thread_id, "turnId": turn_id }));
                 }
+            }
+            SessionCommand::UseModel(wanted) => {
+                let target = wanted.or_else(|| own_model.clone());
+                next_model = target.filter(|t| current_model.as_deref() != Some(t.as_str()));
             }
         }
     }
