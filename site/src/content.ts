@@ -58,6 +58,11 @@ export const MORE: { title: string; text: string; shot: ShotName }[] = [
     shot: "steps",
   },
   {
+    title: "A queue you can steer",
+    text: "Ask a busy agent for more and it waits its turn. Move what waits up or down, run one now, take one out, or pause the agent after its turn.",
+    shot: "queue",
+  },
+  {
     title: "What agents spend",
     text: "Each turn shows its tokens and cost. Cap an agent's spending in a day or the workspace's in a month, and an agent at its cap waits.",
     shot: "usage",

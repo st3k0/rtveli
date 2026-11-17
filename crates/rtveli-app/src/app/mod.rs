@@ -32,6 +32,7 @@ mod people;
 mod phones;
 mod places;
 mod prefs;
+mod queue;
 mod rules;
 mod skills;
 mod spend;

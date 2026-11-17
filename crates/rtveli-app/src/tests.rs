@@ -2798,3 +2798,40 @@ fn the_phones_card_pairs_and_removes() {
     assert!(!rt.state.phones.serving() && !places.prefs().phones.on);
     assert!(rt.find("phone-pair").is_none());
 }
+
+/// The strip lists what waits for a busy agent: it moves up, comes out, and the agent pauses
+/// after its turn and resumes, all from the strip's buttons.
+#[test]
+fn the_queue_list_moves_takes_out_and_pauses() {
+    let mut rt = preview(scenes::queue);
+    let channel = rt.state.selected.unwrap_or_else(|| panic!("no chat"));
+    let dato = rt.state.core.agents()[1].id;
+    let waiting = |rt: &Runtime<App>| rt.state.core.waiting(dato, channel).iter().map(|w| w.id).collect::<Vec<_>>();
+    let [first, second] = waiting(&rt)[..] else { panic!("two waiting: {:?}", waiting(&rt)) };
+    assert_on_screen(
+        &rt,
+        &[
+            &format!("queued-{}", first.0),
+            &format!("queued-{}-down", first.0),
+            &format!("queued-{}-up", second.0),
+            &format!("queued-{}-now", second.0),
+            &format!("pause-{}", dato.0),
+        ],
+    );
+    assert!(rt.find(&format!("queued-{}-up", first.0)).is_none(), "the first can't go sooner");
+    assert!(
+        text_of(&rt, &format!("queued-{}-preview", first.0)).is_some_and(|t| t.contains("last slot of the day")),
+        "it says what waits"
+    );
+
+    press(&mut rt, &format!("queued-{}-up", second.0));
+    assert_eq!(waiting(&rt), [second, first]);
+    press(&mut rt, &format!("queued-{}-cancel", first.0));
+    assert_eq!(waiting(&rt), [second]);
+    assert!(rt.find(&format!("queued-{}", first.0)).is_none());
+
+    press(&mut rt, &format!("pause-{}", dato.0));
+    assert!(rt.state.core.is_paused(dato));
+    press(&mut rt, &format!("resume-{}", dato.0));
+    assert!(!rt.state.core.is_paused(dato));
+}

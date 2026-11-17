@@ -85,12 +85,13 @@ fn agent_state(agent: Agent, status: Status, direct: i64) -> AgentState {
         face: agent.look(),
         branch: None,
         held: None,
+        paused: false,
         agent,
     }
 }
 
 fn session(agent: AgentId, status: Status, queued: usize, streaming: bool) -> SessionState {
-    SessionState { agent, status, queued, usage: None, streaming }
+    SessionState { agent, status, queued, waiting: Vec::new(), usage: None, streaming }
 }
 
 fn direct(id: i64, agent: AgentId, name: &str, status: Status) -> ChannelState {
@@ -146,6 +147,7 @@ fn snapshot() -> Snapshot {
         4,
     );
     eka_state.held = Some("Eka reached today's budget.".into());
+    eka_state.paused = true;
 
     let harvest = ChannelState {
         channel: Channel {
@@ -163,6 +165,13 @@ fn snapshot() -> Snapshot {
                 agent: RUSA,
                 status: Status::Working,
                 queued: 1,
+                waiting: vec![rtveli_core::Waiting {
+                    id: rtveli_core::WorkId(7),
+                    kind: rtveli_core::WaitingKind::Handoff,
+                    from: Some("Dato".into()),
+                    preview: "Add a test for the last slot of the day.".into(),
+                    message: Some(MessageId(118)),
+                }],
                 usage: Some(Usage { used: 41_200, size: 200_000 }),
                 streaming: false,
             },
@@ -565,6 +574,8 @@ fn commands() -> Vec<Command> {
         Command::AnswerApproval { run: RunId(5), approve: true },
         Command::AnswerQuestion { channel: LAUNCH, message: MessageId(112), answer: "Squash".into() },
         Command::Cancel { channel: LAUNCH },
+        Command::CancelQueued { channel: LAUNCH, item: rtveli_core::WorkId(7) },
+        Command::PauseAgent { agent: EKA, paused: true },
         Command::RestartAgent { agent: EKA, channel: ChannelId(4) },
         Command::ContinueOnce { agent: EKA },
         Command::StopAll,

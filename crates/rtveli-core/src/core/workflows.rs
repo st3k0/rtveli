@@ -170,7 +170,7 @@ impl Core {
                 };
                 let key = SessionKey { agent, channel };
                 let work = Work::Workflow { id, run: run_id, workflow: flow.name().to_string(), text };
-                self.queue.entry(key).or_default().push_back(work);
+                self.queue.push_back(key, work);
                 self.start_next(key);
                 RunStatus::Running
             }
@@ -256,9 +256,7 @@ impl Core {
             tracing::error!(run = %run.id, "could not store a run: {e}");
         }
         // Work still waiting for this run's step goes too.
-        for queue in self.queue.values_mut() {
-            queue.retain(|w| w.run() != Some(run_id));
-        }
+        self.queue.retain_work(|w| w.run() != Some(run_id));
         if let Some(flow) = self.workflow(run.workflow).cloned() {
             let name = flow.name();
             let text = match status {

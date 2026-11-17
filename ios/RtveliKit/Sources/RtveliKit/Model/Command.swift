@@ -17,6 +17,10 @@ public enum Command: Encodable, Equatable, Sendable {
     case answerQuestion(channel: ChannelID, message: MessageID, answer: String)
     /// Stop every turn and workflow run in the channel.
     case cancel(channel: ChannelID)
+    /// Take one waiting turn out of its agent's queue.
+    case cancelQueued(channel: ChannelID, item: WorkID)
+    /// Pause an agent, or let it carry on (owners).
+    case pauseAgent(agent: AgentID, paused: Bool)
     /// Start an agent that stopped again, with the work it kept.
     case restartAgent(agent: AgentID, channel: ChannelID)
     /// Let an agent held by a budget start one more turn (owners).
@@ -28,6 +32,7 @@ public enum Command: Encodable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case command, channel, text, attachments, message, agent, pattern, allow, run, approve, answer, workflow
+        case item, paused
         case replyTo = "reply_to"
         case optionID = "option_id"
     }
@@ -73,6 +78,14 @@ public enum Command: Encodable, Equatable, Sendable {
         case .cancel(let channel):
             try c.encode("cancel", forKey: .command)
             try c.encode(channel, forKey: .channel)
+        case .cancelQueued(let channel, let item):
+            try c.encode("cancel_queued", forKey: .command)
+            try c.encode(channel, forKey: .channel)
+            try c.encode(item, forKey: .item)
+        case .pauseAgent(let agent, let paused):
+            try c.encode("pause_agent", forKey: .command)
+            try c.encode(agent, forKey: .agent)
+            try c.encode(paused, forKey: .paused)
         case .restartAgent(let agent, let channel):
             try c.encode("restart_agent", forKey: .command)
             try c.encode(agent, forKey: .agent)

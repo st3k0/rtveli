@@ -1,0 +1,244 @@
+//! The work waiting for each agent in each channel, and steering it: cancelling a waiting turn,
+//! moving it up or down, running it now, and pausing an agent.
+
+use std::collections::{HashMap, VecDeque};
+
+use rtveli_model::{AgentId, Author, ChannelId, MessageBody};
+use serde::{Deserialize, Serialize};
+
+use super::Core;
+use super::turns::{SessionKey, Work};
+use crate::command::{CoreError, Outcome};
+
+/// A waiting turn's number, for steering it. Numbers count up while the core runs; the queue
+/// isn't kept across a restart, and neither are they.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct WorkId(pub u64);
+
+/// One waiting turn.
+#[derive(Clone, Debug)]
+pub(crate) struct Queued {
+    pub id: WorkId,
+    pub work: Work,
+}
+
+/// Every agent's waiting work, per channel, first in line first.
+#[derive(Default)]
+pub(crate) struct Queues {
+    next: u64,
+    lines: HashMap<SessionKey, VecDeque<Queued>>,
+}
+
+impl Queues {
+    fn number(&mut self) -> WorkId {
+        self.next += 1;
+        WorkId(self.next)
+    }
+
+    /// Wait at the back of the line.
+    pub fn push_back(&mut self, key: SessionKey, work: Work) -> WorkId {
+        let id = self.number();
+        self.lines.entry(key).or_default().push_back(Queued { id, work });
+        id
+    }
+
+    /// Go first: work that was interrupted.
+    pub fn push_front(&mut self, key: SessionKey, work: Work) {
+        let id = self.number();
+        self.lines.entry(key).or_default().push_front(Queued { id, work });
+    }
+
+    /// Put back work just taken from the front, keeping its number.
+    pub fn put_back(&mut self, key: SessionKey, queued: Queued) {
+        self.lines.entry(key).or_default().push_front(queued);
+    }
+
+    pub fn pop_front(&mut self, key: SessionKey) -> Option<Queued> {
+        self.lines.get_mut(&key).and_then(VecDeque::pop_front)
+    }
+
+    pub fn get(&self, key: &SessionKey) -> Option<&VecDeque<Queued>> {
+        self.lines.get(key)
+    }
+
+    pub fn len(&self, key: &SessionKey) -> usize {
+        self.lines.get(key).map_or(0, VecDeque::len)
+    }
+
+    pub fn has_waiting(&self, key: &SessionKey) -> bool {
+        self.len(key) > 0
+    }
+
+    pub fn works_mut(&mut self, key: &SessionKey) -> impl Iterator<Item = &mut Work> {
+        self.lines.get_mut(key).into_iter().flatten().map(|q| &mut q.work)
+    }
+
+    pub fn remove(&mut self, key: &SessionKey) {
+        self.lines.remove(key);
+    }
+
+    /// Keep only the lines of the sessions `keep` says yes to.
+    pub fn retain(&mut self, mut keep: impl FnMut(&SessionKey) -> bool) {
+        self.lines.retain(|k, _| keep(k));
+    }
+
+    /// Keep only the waiting work `keep` says yes to, in every line.
+    pub fn retain_work(&mut self, mut keep: impl FnMut(&Work) -> bool) {
+        for line in self.lines.values_mut() {
+            line.retain(|q| keep(&q.work));
+        }
+    }
+
+    /// Every session with work waiting.
+    pub fn keys(&self) -> impl Iterator<Item = &SessionKey> {
+        self.lines.iter().filter(|(_, line)| !line.is_empty()).map(|(k, _)| k)
+    }
+
+    /// Where `item` waits, and its place in that line.
+    fn find(&self, item: WorkId) -> Option<(SessionKey, usize)> {
+        self.lines.iter().find_map(|(k, line)| line.iter().position(|q| q.id == item).map(|i| (*k, i)))
+    }
+}
+
+/// What kind of turn waits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WaitingKind {
+    /// A person's message.
+    Message,
+    /// A task another agent handed over.
+    Handoff,
+    /// A workflow's step.
+    Workflow,
+    /// Work that was interrupted and starts again.
+    Resume,
+}
+
+/// A turn waiting for its agent, as clients show it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Waiting {
+    pub id: WorkId,
+    pub kind: WaitingKind,
+    /// Who asked: a person's or an agent's name, or the workflow's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    /// What it asks, cut short to one line.
+    pub preview: String,
+    /// The message that asked for it, to go to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<rtveli_model::MessageId>,
+}
+
+/// How long a waiting turn's preview gets.
+const PREVIEW_CHARS: usize = 120;
+
+impl Waiting {
+    fn of(queued: &Queued) -> Waiting {
+        let (kind, from) = match &queued.work {
+            Work::Message { from, .. } => (WaitingKind::Message, from.clone()),
+            Work::Handoff { from, .. } => (WaitingKind::Handoff, Some(from.clone())),
+            Work::Workflow { workflow, .. } => (WaitingKind::Workflow, Some(workflow.clone())),
+            Work::Resume { .. } => (WaitingKind::Resume, None),
+        };
+        let text = queued.work.request();
+        let line = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
+        let mut preview: String = line.chars().take(PREVIEW_CHARS).collect();
+        if line.chars().count() > PREVIEW_CHARS {
+            preview.push('…');
+        }
+        Waiting { id: queued.id, kind, from, preview, message: queued.work.origin() }
+    }
+}
+
+impl Core {
+    /// What waits for `agent` in `channel`, first in line first.
+    pub fn waiting(&self, agent: AgentId, channel: ChannelId) -> Vec<Waiting> {
+        self.queue.get(&SessionKey { agent, channel }).into_iter().flatten().map(Waiting::of).collect()
+    }
+
+    /// Whether `agent` is paused: it finishes the turn it's on and starts nothing new.
+    pub fn is_paused(&self, agent: AgentId) -> bool {
+        self.paused.contains(&agent)
+    }
+
+    pub(super) fn cancel_queued(&mut self, channel: ChannelId, item: WorkId) -> Result<Outcome, CoreError> {
+        let (key, at) = self.queued_in(channel, item)?;
+        let Some(gone) = self.queue.lines.get_mut(&key).and_then(|line| line.remove(at)) else {
+            return Err(CoreError::NotWaiting);
+        };
+        if let Some(run) = gone.work.run() {
+            self.step_done(run, false, "its step was taken out of the queue");
+        }
+        let name = self.agent_ref(key.agent).name;
+        let text = format!("Took \u{201c}{}\u{201d} out of {name}'s queue.", Waiting::of(&gone).preview);
+        self.note(channel, text);
+        Ok(Outcome::Done)
+    }
+
+    pub(super) fn move_queued(&mut self, channel: ChannelId, item: WorkId, up: bool) -> Result<Outcome, CoreError> {
+        let (key, at) = self.queued_in(channel, item)?;
+        let Some(line) = self.queue.lines.get_mut(&key) else { return Err(CoreError::NotWaiting) };
+        let to = if up { at.checked_sub(1) } else { Some(at + 1).filter(|&to| to < line.len()) };
+        if let Some(to) = to {
+            line.swap(at, to);
+        }
+        Ok(Outcome::Done)
+    }
+
+    /// Move `item` to the front and stop the agent's running turn, so it starts next.
+    pub(super) fn run_queued_now(&mut self, channel: ChannelId, item: WorkId) -> Result<Outcome, CoreError> {
+        let (key, at) = self.queued_in(channel, item)?;
+        if self.live.get(&key).is_some_and(|l| l.is_working() && l.run.is_some()) {
+            return Err(CoreError::WorkflowStepRunning);
+        }
+        if let Some(line) = self.queue.lines.get_mut(&key)
+            && let Some(queued) = line.remove(at)
+        {
+            line.push_front(queued);
+        }
+        if self.live.get(&key).is_some_and(|l| l.is_working()) {
+            let name = self.agent_ref(key.agent).name;
+            self.note(channel, format!("Stopped {name}'s turn to start the next one now."));
+            self.stop_turns_where(|k| *k == key);
+        } else {
+            self.start_next(key);
+        }
+        Ok(Outcome::Done)
+    }
+
+    pub(super) fn pause_agent(&mut self, agent: AgentId, paused: bool) -> Result<Outcome, CoreError> {
+        let name =
+            self.agent(agent).map(|a| a.name().to_string()).ok_or(rtveli_store::StoreError::NoSuchAgent(agent))?;
+        let changed = if paused { self.paused.insert(agent) } else { self.paused.remove(&agent) };
+        if !changed {
+            return Ok(Outcome::Done);
+        }
+        let keys: Vec<SessionKey> = self.queue.keys().filter(|k| k.agent == agent).copied().collect();
+        let text = if paused {
+            format!("{name} is paused: the turn under way finishes, and nothing new starts until {name} is resumed.")
+        } else {
+            format!("{name} is back at work.")
+        };
+        let channels: Vec<ChannelId> = self.live.keys().filter(|k| k.agent == agent).map(|k| k.channel).collect();
+        for channel in channels {
+            if let Some(conversation) = self.conversations.get_mut(&channel)
+                && let Err(e) =
+                    conversation.push(&self.store, Author::System, MessageBody::Notice { text: text.clone() })
+            {
+                tracing::error!("could not store a notice: {e}");
+            }
+        }
+        if !paused {
+            for key in keys {
+                self.start_next(key);
+            }
+        }
+        Ok(Outcome::Done)
+    }
+
+    /// Where `item` waits, if that's in `channel`.
+    fn queued_in(&self, channel: ChannelId, item: WorkId) -> Result<(SessionKey, usize), CoreError> {
+        self.queue.find(item).filter(|(k, _)| k.channel == channel).ok_or(CoreError::NotWaiting)
+    }
+}

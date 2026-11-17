@@ -44,6 +44,8 @@ pub enum Need {
     },
     /// An agent's work waits on a budget ([`Command::ContinueOnce`](crate::Command::ContinueOnce)).
     Held { agent: AgentId, reason: String },
+    /// A paused agent has work waiting ([`Command::PauseAgent`](crate::Command::PauseAgent)).
+    Paused { agent: AgentId, waiting: usize },
     /// Checks fail on an agent's open pull request, and the agent isn't working on them.
     Checks { agent: AgentId, number: u64, url: String, failing: Vec<String> },
     /// A task's turn ended: its work waits to be checked
@@ -58,14 +60,17 @@ impl Need {
             Need::Permission { channel, .. } | Need::Question { channel, .. } | Need::Approval { channel, .. } => {
                 Some(*channel)
             }
-            Need::Held { .. } | Need::Checks { .. } | Need::Review { .. } => None,
+            Need::Held { .. } | Need::Paused { .. } | Need::Checks { .. } | Need::Review { .. } => None,
         }
     }
 
     /// The agent it is about.
     pub fn agent(&self) -> Option<AgentId> {
         match self {
-            Need::Permission { agent, .. } | Need::Held { agent, .. } | Need::Checks { agent, .. } => Some(*agent),
+            Need::Permission { agent, .. }
+            | Need::Held { agent, .. }
+            | Need::Paused { agent, .. }
+            | Need::Checks { agent, .. } => Some(*agent),
             Need::Question { agent, .. } | Need::Review { agent, .. } => *agent,
             Need::Approval { .. } => None,
         }
@@ -125,6 +130,10 @@ impl Core {
         for agent in Core::agents(self) {
             if let Some(reason) = Core::budget_hold(self, agent.id) {
                 needs.push(Need::Held { agent: agent.id, reason: reason.to_string() });
+            }
+            let waiting: usize = Core::channels(self).iter().map(|c| Core::queued(self, agent.id, c.id)).sum();
+            if Core::is_paused(self, agent.id) && waiting > 0 {
+                needs.push(Need::Paused { agent: agent.id, waiting });
             }
         }
         for agent in Core::agents(self) {

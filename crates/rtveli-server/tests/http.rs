@@ -724,3 +724,36 @@ fn a_chat_exports_as_markdown_for_anyone() {
     assert!(text.contains("**Lela** · ") && text.contains("@Eka the weekly report, please"), "{text}");
     assert_eq!(server.get(&server.lela, "/api/channels/999/export").0, 404);
 }
+
+#[test]
+fn members_steer_the_queue_and_owners_pause() {
+    let server = server();
+    let (_, state) = server.get(&server.owner, "/api/state");
+    let harvest = ids(&state, "channels", "harvest");
+    let rusa = ids(&state, "agents", "Rusa");
+
+    let pause = json!({ "command": "pause_agent", "agent": rusa, "paused": true });
+    assert_eq!(server.command(&server.lela, pause.clone()).0, 403, "pausing is the owner's");
+    assert_eq!(server.command(&server.owner, pause).0, 200);
+    for text in ["@Rusa write the harvest notes", "@Rusa then review them"] {
+        assert_eq!(server.command(&server.lela, json!({ "command": "send", "channel": harvest, "text": text })).0, 200);
+    }
+
+    let (_, state) = server.get(&server.lela, "/api/state");
+    let agent = state["agents"].as_array().unwrap().iter().find(|a| a["id"] == rusa).unwrap();
+    assert_eq!(agent["paused"], true);
+    let channel = state["channels"].as_array().unwrap().iter().find(|c| c["id"] == harvest).unwrap();
+    let session = channel["sessions"].as_array().unwrap().iter().find(|s| s["agent"] == rusa).unwrap();
+    let waiting = session["waiting"].as_array().unwrap();
+    assert_eq!(waiting.len(), 2);
+    assert_eq!((waiting[0]["kind"].as_str(), waiting[0]["from"].as_str()), (Some("message"), Some("Lela")));
+    let (first, second) = (waiting[0]["id"].clone(), waiting[1]["id"].clone());
+
+    let moved = json!({ "command": "move_queued", "channel": harvest, "item": second, "up": true });
+    assert_eq!(server.command(&server.lela, moved).0, 200);
+    let cancel = json!({ "command": "cancel_queued", "channel": harvest, "item": first });
+    assert_eq!(server.command(&server.lela, cancel.clone()).0, 200);
+    let (status, body) = server.command(&server.lela, cancel);
+    assert_eq!(status, 400);
+    assert!(body.to_string().contains("no longer waiting"), "{body}");
+}

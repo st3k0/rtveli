@@ -176,6 +176,9 @@ fn members_may(command: &Command) -> bool {
             | Command::AnswerPermission { .. }
             | Command::AnswerApproval { .. }
             | Command::Cancel { .. }
+            | Command::CancelQueued { .. }
+            | Command::MoveQueued { .. }
+            | Command::RunQueuedNow { .. }
             | Command::RestartAgent { .. }
             | Command::AnswerQuestion { .. }
             | Command::ReviewBranch { .. }

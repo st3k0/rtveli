@@ -266,6 +266,46 @@ private struct WorkingRows: View {
                 }
             }
         }
+        ForEach(channel.sessions.filter { snapshot?.agent($0.agent)?.paused == true && !$0.status.isBusy }, id: \.agent) { session in
+            row(session.agent, snapshot) {
+                Image(systemName: "pause.circle").foregroundStyle(Theme.warn)
+                Text(
+                    session.queued > 0
+                        ? trn(session.queued, "{name} is paused. {n} thing waits.", "{name} is paused. {n} things wait.", ["name": name(session.agent)])
+                        : trf("{name} is paused.", ["name": name(session.agent)]))
+                if snapshot?.isOwner == true {
+                    Button(tr("Resume")) { Task { await store.run(.pauseAgent(agent: session.agent, paused: false)) } }
+                        .buttonStyle(.bordered).controlSize(.small)
+                }
+            }
+            .accessibilityIdentifier("paused-\(session.agent)")
+        }
+        // What waits for each agent, first in line first; each can be taken out.
+        ForEach(channel.sessions.filter { !$0.waiting.isEmpty }, id: \.agent) { session in
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(Array(session.waiting.enumerated()), id: \.element.id) { place, item in
+                    HStack(spacing: 8) {
+                        Text("\(place + 1).").foregroundStyle(.tertiary)
+                        Text(waitingFrom(item)).fontWeight(.semibold).foregroundStyle(.secondary)
+                        Text(item.preview).lineLimit(1).truncationMode(.tail)
+                        Spacer(minLength: 4)
+                        Button {
+                            Task { await store.run(.cancelQueued(channel: channel.id, item: item.id)) }
+                        } label: {
+                            Image(systemName: "xmark")
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel(tr("Take out of the queue"))
+                        .accessibilityIdentifier("queued-\(item.id)-cancel")
+                    }
+                    .font(.footnote)
+                    .accessibilityIdentifier("queued-\(item.id)")
+                }
+            }
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .background(Theme.tone, in: RoundedRectangle(cornerRadius: 14))
+            .padding(.leading, 42)
+        }
         ForEach(channel.sessions.filter { $0.status == .stopped && $0.queued > 0 }, id: \.agent) { session in
             row(session.agent, snapshot) {
                 Image(systemName: "exclamationmark.circle").foregroundStyle(Theme.bad)
@@ -276,6 +316,15 @@ private struct WorkingRows: View {
                 Button(tr("Restart")) { Task { await store.run(.restartAgent(agent: session.agent, channel: channel.id)) } }
                     .buttonStyle(.bordered).controlSize(.small)
             }
+        }
+    }
+
+    /// Who asked for a waiting turn, as its line starts.
+    private func waitingFrom(_ item: Waiting) -> String {
+        switch item.kind {
+        case "handoff": item.from.map { trf("From {name}", ["name": $0]) } ?? tr("You")
+        case "resume": tr("Carrying on")
+        default: item.from ?? tr("You")
         }
     }
 

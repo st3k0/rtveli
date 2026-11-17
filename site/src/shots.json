@@ -15,7 +15,7 @@
     "height": 1520
   },
   "workflow": {
-    "alt": "Editing the Weekly report workflow: Mondays at 09:00, with a step for each agent",
+    "alt": "Editing the Harvest notes workflow: Mondays at 09:00, with a step for each agent",
     "width": 2480,
     "height": 1520
   },
@@ -28,5 +28,10 @@
     "alt": "Pairing a phone: the switch, the phones already paired, and a new one's QR code and link",
     "width": 2480,
     "height": 1800
+  },
+  "queue": {
+    "alt": "Dato at work in #harvest, with two more turns waiting: each one can move up or down, run now or come out of the queue",
+    "width": 2480,
+    "height": 1520
   }
 }

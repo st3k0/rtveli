@@ -1675,3 +1675,138 @@ fn a_chat_exports_as_markdown() {
     assert!(text.contains("*Allow once: Run `ls`*"));
     assert!(text.contains("> Replying to Ada: Ran it."), "{text}");
 }
+
+// Steering the queue
+
+/// What waits for `agent` in `channel`, by preview, first in line first.
+fn waiting(core: &Core, agent: AgentId, channel: ChannelId) -> Vec<String> {
+    core.waiting(agent, channel).into_iter().map(|w| w.preview).collect()
+}
+
+fn item(core: &Core, agent: AgentId, channel: ChannelId, preview: &str) -> rtveli_core::WorkId {
+    core.waiting(agent, channel)
+        .into_iter()
+        .find(|w| w.preview == preview)
+        .map(|w| w.id)
+        .unwrap_or_else(|| panic!("{preview} isn't waiting"))
+}
+
+/// Ada's replies to the plain messages, without the slow first one.
+fn said_after_first(core: &Core, channel: ChannelId, agent: AgentId) -> Vec<String> {
+    replies(core, channel, agent).into_iter().skip(1).collect()
+}
+
+#[test]
+fn moving_a_queued_item_changes_what_starts_next() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let channel = dm(&core, ada);
+    send(&mut core, channel, "one [slow]");
+    send(&mut core, channel, "two");
+    send(&mut core, channel, "three");
+    assert_eq!(waiting(&core, ada, channel), ["two", "three"]);
+    let three = item(&core, ada, channel, "three");
+    core.execute(Command::MoveQueued { channel, item: three, up: true }).unwrap();
+    assert_eq!(waiting(&core, ada, channel), ["three", "two"]);
+    // Already first: nothing moves.
+    core.execute(Command::MoveQueued { channel, item: three, up: true }).unwrap();
+    settle(&mut core);
+    assert_eq!(said_after_first(&core, channel, ada), ["You said: three", "You said: two"]);
+}
+
+#[test]
+fn cancelling_a_queued_item_takes_it_out_and_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let channel = dm(&core, ada);
+    send(&mut core, channel, "one [slow]");
+    send(&mut core, channel, "two");
+    send(&mut core, channel, "three");
+    let two = item(&core, ada, channel, "two");
+    core.execute(Command::CancelQueued { channel, item: two }).unwrap();
+    assert_eq!(waiting(&core, ada, channel), ["three"]);
+    let noted = core.messages(channel).iter().any(
+        |m| matches!(&m.body, MessageBody::Notice { text } if text == "Took \u{201c}two\u{201d} out of Ada's queue."),
+    );
+    assert!(noted, "the chat says what was taken out");
+    settle(&mut core);
+    assert_eq!(said_after_first(&core, channel, ada), ["You said: three"]);
+    // Gone now: steering it again says so.
+    let again = core.execute(Command::CancelQueued { channel, item: two });
+    assert!(matches!(again, Err(CoreError::NotWaiting)), "{again:?}");
+}
+
+#[test]
+fn run_now_stops_the_turn_and_starts_the_item() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let channel = dm(&core, ada);
+    send(&mut core, channel, "one [slow]");
+    send(&mut core, channel, "two");
+    send(&mut core, channel, "three");
+    let three = item(&core, ada, channel, "three");
+    core.execute(Command::RunQueuedNow { channel, item: three }).unwrap();
+    assert_eq!(waiting(&core, ada, channel), ["three", "two"], "first in line, while the turn stops");
+    settle(&mut core);
+    let said = replies(&core, channel, ada);
+    let at = |text: &str| said.iter().position(|r| r == text).unwrap_or_else(|| panic!("{text}: {said:?}"));
+    assert!(at("You said: three") < at("You said: two"), "{said:?}");
+}
+
+#[test]
+fn paused_agents_start_nothing_and_resume_in_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let channel = dm(&core, ada);
+    core.execute(Command::PauseAgent { agent: ada, paused: true }).unwrap();
+    assert!(core.is_paused(ada));
+    send(&mut core, channel, "one");
+    send(&mut core, channel, "two");
+    assert!(!core.any_busy(), "paused work isn't about to run");
+    assert_eq!(waiting(&core, ada, channel), ["one", "two"]);
+    assert!(replies(&core, channel, ada).is_empty());
+    let needs = core.needs();
+    assert!(needs.contains(&rtveli_core::Need::Paused { agent: ada, waiting: 2 }), "{needs:?}");
+
+    core.execute(Command::PauseAgent { agent: ada, paused: false }).unwrap();
+    settle(&mut core);
+    let said = replies(&core, channel, ada);
+    // The first turn of a session carries its instructions, then the message.
+    assert!(said.len() == 2 && said[0].ends_with("one") && said[1] == "You said: two", "{said:?}");
+}
+
+#[test]
+fn queued_items_keep_their_number_when_the_message_is_edited() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let channel = dm(&core, ada);
+    send(&mut core, channel, "one [slow]");
+    send(&mut core, channel, "two");
+    let before = core.waiting(ada, channel);
+    let message = before[0].message.unwrap_or_else(|| panic!("no message"));
+    core.execute(Command::EditMessage { channel, message, text: "two, edited".into() }).unwrap();
+    let after = core.waiting(ada, channel);
+    assert_eq!((after[0].id, after[0].preview.as_str()), (before[0].id, "two, edited"));
+    settle(&mut core);
+}
+
+#[test]
+fn a_queued_item_is_steered_only_in_its_own_channel() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let channel = dm(&core, ada);
+    let other = group(&mut core, "launch", &[ada]);
+    send(&mut core, channel, "one [slow]");
+    send(&mut core, channel, "two");
+    let two = item(&core, ada, channel, "two");
+    let elsewhere = core.execute(Command::CancelQueued { channel: other, item: two });
+    assert!(matches!(elsewhere, Err(CoreError::NotWaiting)), "{elsewhere:?}");
+    assert_eq!(waiting(&core, ada, channel), ["two"]);
+    settle(&mut core);
+}

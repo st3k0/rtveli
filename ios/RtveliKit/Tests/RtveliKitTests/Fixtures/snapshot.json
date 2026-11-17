@@ -45,7 +45,8 @@
           "deletions": 3
         },
         "needs_review": false
-      }
+      },
+      "paused": false
     },
     {
       "id": 2,
@@ -69,7 +70,8 @@
         "shape": "gem",
         "color": "teal"
       },
-      "branch": null
+      "branch": null,
+      "paused": false
     },
     {
       "id": 3,
@@ -91,7 +93,8 @@
         "color": "brown"
       },
       "branch": null,
-      "held": "Eka reached today's budget."
+      "held": "Eka reached today's budget.",
+      "paused": true
     }
   ],
   "channels": [
@@ -110,6 +113,15 @@
           "agent": 1,
           "status": "Working",
           "queued": 1,
+          "waiting": [
+            {
+              "id": 7,
+              "kind": "handoff",
+              "from": "Dato",
+              "preview": "Add a test for the last slot of the day.",
+              "message": 118
+            }
+          ],
           "usage": {
             "used": 41200,
             "size": 200000
@@ -120,6 +132,7 @@
           "agent": 2,
           "status": "Ready",
           "queued": 0,
+          "waiting": [],
           "usage": null,
           "streaming": true
         }
@@ -178,6 +191,7 @@
           "agent": 1,
           "status": "Idle",
           "queued": 0,
+          "waiting": [],
           "usage": null,
           "streaming": false
         }
@@ -201,6 +215,7 @@
           "agent": 2,
           "status": "Idle",
           "queued": 0,
+          "waiting": [],
           "usage": null,
           "streaming": false
         }
@@ -224,6 +239,7 @@
           "agent": 3,
           "status": "Stopped",
           "queued": 0,
+          "waiting": [],
           "usage": null,
           "streaming": false
         }

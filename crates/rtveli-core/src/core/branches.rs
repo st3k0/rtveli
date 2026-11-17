@@ -169,7 +169,7 @@ impl Core {
             let work = format!(
                 "{by} reviewed your branch and asked for changes:\n{note}\n\nMake them on your branch, then say what you changed."
             );
-            self.queue.entry(key).or_default().push_back(super::turns::Work::Message { id, text: work, from: None });
+            self.queue.push_back(key, super::turns::Work::Message { id, text: work, from: None });
             self.start_next(key);
         }
         Ok(())

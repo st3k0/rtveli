@@ -75,6 +75,10 @@ pub trait Workspace {
     fn agent_status(&self, agent: AgentId) -> Status;
     /// Tasks and messages waiting for the agent in the channel.
     fn queued(&self, agent: AgentId, channel: ChannelId) -> usize;
+    /// What waits for the agent in the channel, first in line first.
+    fn waiting(&self, agent: AgentId, channel: ChannelId) -> Vec<crate::Waiting>;
+    /// Whether the agent is paused: it starts nothing new until resumed.
+    fn is_paused(&self, agent: AgentId) -> bool;
     /// The channel's pending permission questions, in member order.
     fn permissions(&self, channel: ChannelId) -> Vec<(AgentId, &PermissionRequest)>;
     fn usage(&self, agent: AgentId, channel: ChannelId) -> Option<Usage>;
@@ -380,6 +384,12 @@ impl Workspace for Core {
     fn queued(&self, agent: AgentId, channel: ChannelId) -> usize {
         Core::queued(self, agent, channel)
     }
+    fn waiting(&self, agent: AgentId, channel: ChannelId) -> Vec<crate::Waiting> {
+        Core::waiting(self, agent, channel)
+    }
+    fn is_paused(&self, agent: AgentId) -> bool {
+        Core::is_paused(self, agent)
+    }
     fn permissions(&self, channel: ChannelId) -> Vec<(AgentId, &PermissionRequest)> {
         Core::permissions(self, channel)
     }
@@ -544,6 +554,9 @@ pub struct AgentState {
     /// Why its work waits on a budget, while it does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub held: Option<String>,
+    /// It finishes its turn and starts nothing new until resumed.
+    #[serde(default)]
+    pub paused: bool,
 }
 
 /// An isolated agent's branch, as clients show it.
@@ -608,6 +621,9 @@ pub struct SessionState {
     pub agent: AgentId,
     pub status: Status,
     pub queued: usize,
+    /// What waits, first in line first (`queued` counts it, for older clients).
+    #[serde(default)]
+    pub waiting: Vec<crate::Waiting>,
     pub usage: Option<Usage>,
     /// Whether its streamed text is arriving now.
     pub streaming: bool,
@@ -716,6 +732,7 @@ impl Core {
                 face: agent.look(),
                 branch: Workspace::branch_of(self, agent.id),
                 held: Core::budget_hold(self, agent.id).map(String::from),
+                paused: Core::is_paused(self, agent.id),
                 agent: agent.clone(),
             })
             .collect();
@@ -777,6 +794,7 @@ impl Core {
                 agent,
                 status: Core::status(self, agent, id),
                 queued: Core::queued(self, agent, id),
+                waiting: Core::waiting(self, agent, id),
                 usage: Core::usage(self, agent, id),
                 streaming: Core::is_streaming_from(self, id, agent),
             })

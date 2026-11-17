@@ -36,6 +36,7 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
     #expect(snapshot.agent(2)?.branch == nil)
     #expect(snapshot.agent(3)?.status == .stopped)
     #expect(snapshot.agent(3)?.held == "Eka reached today's budget.")
+    #expect(snapshot.agent(3)?.paused == true && snapshot.agent(1)?.paused == false)
 
     // Channels, flattened the same way.
     #expect(snapshot.channels.map(\.name) == ["harvest", "Rusa", "Dato", "Eka"])
@@ -43,6 +44,9 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
     #expect(harvest.kind == .group && harvest.topic == "Ship v2")
     #expect(harvest.members == [1, 2] && harvest.lead == 1)
     #expect(harvest.streaming == [117] && harvest.asking && harvest.unread == 2)
+    #expect(harvest.sessions.first?.waiting == [
+        Waiting(id: 7, kind: "handoff", from: "Dato", preview: "Add a test for the last slot of the day.", message: 118),
+    ])
     #expect(harvest.sessions.map(\.status) == [.working, .ready])
     #expect(harvest.sessions[0].queued == 1 && harvest.sessions[1].streaming)
     #expect(harvest.busySessions.map(\.agent) == [1])
@@ -176,6 +180,8 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
         .answerApproval(run: 5, approve: true),
         .answerQuestion(channel: 1, message: 112, answer: "Squash"),
         .cancel(channel: 1),
+        .cancelQueued(channel: 1, item: 7),
+        .pauseAgent(agent: 3, paused: true),
         .restartAgent(agent: 3, channel: 4),
         .continueOnce(agent: 3),
         .stopAll,

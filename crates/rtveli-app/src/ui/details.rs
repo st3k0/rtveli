@@ -52,6 +52,15 @@ fn agent_parts(app: &App, agent: &Agent, channel: &Channel, k: &Kit) -> Vec<El> 
                     .child(row().child(status_pill(status_color(status, k), &tr(status_label(status)), k))),
             ),
     );
+    if app.core.is_paused(id) {
+        let waiting: usize = app.core.channels().iter().map(|c| app.core.queued(id, c.id)).sum();
+        let note = if waiting > 0 {
+            trn(waiting as u64, "Paused. {n} thing waits for it.", "Paused. {n} things wait for it.", &[])
+        } else {
+            tr("Paused. It starts nothing new until resumed.")
+        };
+        hero = hero.child(text(note).key("details-paused").font(k.ty.small).color(k.c.warning.fg).wrap().w_full());
+    }
     if !agent.role().is_empty() {
         hero = hero.child(text(agent.role().to_string()).font(k.ty.small).color(k.c.text_muted).wrap().w_full());
     }
@@ -64,6 +73,20 @@ fn agent_parts(app: &App, agent: &Agent, channel: &Channel, k: &Kit) -> Vec<El> 
                 .on_press(move |s: &mut App| s.edit_agent(id))
                 .build(k)
                 .key("edit-agent"),
+        );
+        let paused = app.core.is_paused(id);
+        let (label, help) = if paused {
+            (tr("Resume"), tr("Start what waits for it again"))
+        } else {
+            (tr("Pause"), tr("Let it finish this turn, then start nothing new until resumed"))
+        };
+        buttons = buttons.child(
+            Button::new(label)
+                .variant(ButtonVariant::Neutral)
+                .help(help)
+                .on_press(move |s: &mut App| s.pause_agent(id, !paused))
+                .build(k)
+                .key("details-pause"),
         );
     }
     hero = hero.child(buttons.child(export_button(k)));
