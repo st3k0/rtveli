@@ -33,15 +33,35 @@ pub fn view(app: &App, k: &Kit) -> El {
     for kind in providers_in_use(app) {
         rail = rail.child(provider(app, kind, k));
     }
+    // The foot of the rail: what's added to the workspace, how it's set up, help, and whose it is.
     let settings = app.pane == Pane::Settings;
-    rail.child(el().w(24.0).h(1.0).my(4.0).fill(k.c.border_weak)).child(button(
-        "rail-settings",
-        &tr("Settings"),
-        icon(&icons::SETTINGS, 20.0).color(if settings { k.c.text_base } else { k.c.text_muted }),
-        settings,
-        App::open_settings,
-        k,
-    ))
+    let market = app.pane == Pane::Market;
+    rail.child(el().w(24.0).h(1.0).my(4.0).fill(k.c.border_weak))
+        .child(button(
+            "rail-market",
+            &tr("Marketplace"),
+            icon(&icons::STORE, 20.0).color(if market { k.c.text_base } else { k.c.text_muted }),
+            market,
+            App::open_market,
+            k,
+        ))
+        .child(button(
+            "rail-settings",
+            &tr("Settings"),
+            icon(&icons::SETTINGS, 20.0).color(if settings { k.c.text_base } else { k.c.text_muted }),
+            settings,
+            App::open_settings,
+            k,
+        ))
+        .child(button(
+            "rail-help",
+            &tr("Help"),
+            icon(&icons::CIRCLE_HELP, 20.0).color(if app.help_menu { k.c.text_base } else { k.c.text_muted }),
+            app.help_menu,
+            App::toggle_help_menu,
+            k,
+        ))
+        .child(row().w(WIDTH).justify_center().child(super::topbar::workspace_tile(app, k)))
 }
 
 /// + : a menu of what can be made.
@@ -105,7 +125,7 @@ fn needs_button(app: &App, k: &Kit) -> El {
 
 /// A section of the list, with a dot when something there needs you or is under way.
 fn section_button(app: &App, section: Section, glyph: &'static Icon, label: &str, k: &Kit) -> El {
-    let chosen = app.section == section && !matches!(app.pane, Pane::Settings | Pane::Needs);
+    let chosen = app.section == section && !matches!(app.pane, Pane::Settings | Pane::Needs | Pane::Market);
     let color = if chosen { k.c.text_base } else { k.c.text_muted };
     let mut face = el().size(20.0, 20.0).child(icon(glyph, 20.0).color(color).absolute(0.0, 0.0));
     let unread: usize = match section {
@@ -254,7 +274,8 @@ fn provider(app: &App, kind: ProviderKind, k: &Kit) -> El {
         .radius(10.0)
         .center()
         .child(face)
-        .on_press(|s: &mut App| s.open_settings_tab(crate::app::SettingsTab::Providers));
+        .on_press(|s: &mut App| s.open_settings_tab(crate::app::SettingsTab::Providers))
+        .on_secondary_press(move |s: &mut App, at, _| s.open_context(crate::app::MenuTarget::Provider(kind), at));
     k.interactive(tile)
 }
 

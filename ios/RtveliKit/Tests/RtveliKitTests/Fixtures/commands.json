@@ -156,5 +156,76 @@
   {
     "command": "run_workflow",
     "workflow": 2
+  },
+  {
+    "command": "create_agent",
+    "spec": {
+      "name": "Fixer",
+      "instructions": "You fix bugs and keep the tests green.",
+      "provider": {
+        "kind": "claude_code"
+      },
+      "folder": "/srv/rtveli/agents/Fixer",
+      "look": {
+        "shape": "triangle",
+        "color": "sky"
+      },
+      "isolated": true
+    }
+  },
+  {
+    "command": "update_agent",
+    "agent": 1,
+    "spec": {
+      "name": "Rusa",
+      "instructions": "You fix failing tests.",
+      "provider": {
+        "kind": "open_ai",
+        "base_url": "https://api.example.com/v1",
+        "model": "gpt-5",
+        "api_key_env": "EXAMPLE_KEY"
+      },
+      "folder": "/srv/rtveli/agents/Rusa",
+      "fallback": {
+        "kind": "codex",
+        "model": "gpt-5-codex"
+      },
+      "effort": "high",
+      "isolated": true,
+      "mcp_servers": [
+        {
+          "name": "git",
+          "source": "uvx mcp-server-git"
+        },
+        {
+          "name": "fetch",
+          "source": "uvx mcp-server-fetch"
+        }
+      ],
+      "needs_review": true,
+      "plan_first": true,
+      "browser": true
+    }
+  },
+  {
+    "command": "update_channel",
+    "channel": 1,
+    "spec": {
+      "name": "launch",
+      "topic": "Ship v2 by Friday",
+      "members": [
+        1,
+        2
+      ],
+      "lead": 2
+    }
+  },
+  {
+    "command": "create_skill",
+    "spec": {
+      "name": "review",
+      "description": "Review changes for bugs and risks",
+      "text": "Review the changes named below."
+    }
   }
 ]

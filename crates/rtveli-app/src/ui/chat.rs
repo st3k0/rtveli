@@ -66,7 +66,7 @@ fn direct_header(app: &App, channel: &Channel, k: &Kit) -> El {
         .child(text(provider_line(app, agent.id)).font(k.ty.small).color(k.c.text_muted).truncate().shrink())
         .child(super::dot(super::status_color(status, k), 6.0))
         .child(text(tr(status_label(status))).key("chat-status").font(k.ty.small).color(k.c.text_muted));
-    let mut bar = leading(app, header_bar("chat-header"), k)
+    let mut bar = header_bar("chat-header")
         .child(avatar::agent_with_status(app, id, status, style::FACE_LIST, k.c.bg_base, k))
         .child(titles(agent.name(), subtitle, k));
     if let Some(branch) = app.core.branch_of(id) {
@@ -90,16 +90,11 @@ fn group_header(app: &App, channel: &Channel, k: &Kit) -> El {
         .collect();
     let names: Vec<&str> = members.iter().map(|a| a.name()).collect();
     let stack = avatar::stack(faces, members.len(), 24.0, k).key("member-faces").help(names.join(", "));
-    leading(app, header_bar("chat-header"), k)
+    header_bar("chat-header")
         .child(style::icon_tile(&super::icons::HASH, style::FACE_LIST, k))
         .child(titles(channel.name(), text(topic).font(k.ty.small).color(k.c.text_muted).truncate(), k))
         .child(stack)
         .child(super::panes::right_toggle(app, k))
-}
-
-/// With the list folded away, the button that brings it back starts the header.
-fn leading(app: &App, bar: El, k: &Kit) -> El {
-    if app.left.is_open() { bar } else { bar.child(super::panes::left_toggle(app, k)) }
 }
 
 /// An isolated agent's branch and what it changed: `rtveli/ada  +12 −3`.
@@ -224,61 +219,6 @@ fn jump(app: &App, k: &Kit) -> El {
             .child(text(trn(unseen as u64, "{n} new", "{n} new", &[])).font(k.ty.small_medium).color(k.c.text_base));
     }
     k.interactive(button)
-}
-
-/// A message's menu, while a right-click has it open: the same actions as its hover strip.
-pub fn menu_overlays(app: &App, k: &Kit) -> Vec<El> {
-    let Some(menu) = &app.menu else { return Vec::new() };
-    let said = menu.said.clone();
-    let anchor = said.anchor;
-    let mut m = rune_kit::context_menu("message-menu", rune::el(), Some(menu.at)).on_close(App::close_menu);
-    if !said.text.is_empty() {
-        let text = said.text.clone();
-        let key = format!("copy-{}", anchor.0);
-        m = m.item(
-            rune_kit::MenuItem::new(tr("Copy"))
-                .icon(&super::icons::COPY)
-                .on_select_tx(move |s: &mut App, tx| s.copy(key.clone(), &text, tx)),
-        );
-        let quoted = said.text.clone();
-        m = m.item(
-            rune_kit::MenuItem::new(tr("Quote"))
-                .icon(&super::icons::QUOTE)
-                .on_select(move |s: &mut App| s.quote(&quoted)),
-        );
-    }
-    if let Some(message) = said.reply {
-        m = m.item(
-            rune_kit::MenuItem::new(tr("Reply"))
-                .icon(&super::icons::REPLY)
-                .on_select(move |s: &mut App| s.reply_to(message)),
-        );
-    }
-    if let Some(again) = said.retry.clone() {
-        m = m.item(
-            rune_kit::MenuItem::new(tr("Ask again"))
-                .icon(&super::icons::ROTATE_CCW)
-                .on_select(move |s: &mut App| s.retry(again.clone())),
-        );
-    }
-    if let Some(mine) = said.edit.clone() {
-        m = m.item(
-            rune_kit::MenuItem::new(tr("Edit"))
-                .icon(&super::icons::PENCIL)
-                .on_select(move |s: &mut App| s.begin_edit(anchor, &mine)),
-        );
-    }
-    if app.core.place().can_manage() {
-        let last = said.last;
-        m = m.item(
-            rune_kit::MenuItem::new(tr("Fork from here"))
-                .icon(&super::icons::GIT_BRANCH)
-                .on_select(move |s: &mut App| s.fork_from(last)),
-        );
-    }
-    let mut layer = Vec::new();
-    let _ = m.build(k, &mut layer);
-    layer
 }
 
 /// A channel with nothing in it yet: who's here, and a card for each agent that starts a message

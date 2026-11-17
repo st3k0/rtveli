@@ -9,13 +9,16 @@ mod changes;
 mod channel_editor;
 pub mod chat;
 mod connect;
+mod context;
 mod details;
 pub mod diff;
 mod form;
+mod help;
 #[rustfmt::skip]
 pub mod icons;
 mod first_run;
 pub mod logos;
+mod market;
 mod memory;
 pub mod message;
 mod model_picker;
@@ -233,8 +236,8 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     // height (all that's left) never runs past the window.
     let mut panes =
         row().key("panes").w_full().grow(1.0).min_h(0.0).pr(CARD_GAP).pb(CARD_GAP).child(rail::view(app, k));
-    // The board takes the list's place; it has room for every column then.
-    if app.left.is_open() && app.pane != Pane::Board {
+    // The board and the Marketplace take the list's place: they have room for every column then.
+    if app.left.is_open() && !matches!(app.pane, Pane::Board | Pane::Market) {
         let list = if app.pane == Pane::Settings { settings::nav(app, k) } else { sidebar::view(app, k) };
         panes = panes.child(panes::docked("left", &app.left, |s: &mut App| &mut s.left, true, list, k));
     }
@@ -294,9 +297,10 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     overlays.extend(topbar::overlays(app, k));
     overlays.extend(details::overlays(app, k));
     overlays.extend(rail::overlays(app, k));
+    overlays.extend(help::overlays(app, k));
     overlays.extend(palette::overlays(app, k));
     overlays.extend(shortcuts::overlays(app, k));
-    overlays.extend(chat::menu_overlays(app, k));
+    overlays.extend(context::overlays(app, k));
     overlays.extend(chat::model_overlays(app, k));
     rune_kit::root(base, overlays)
 }
@@ -315,6 +319,7 @@ fn main_pane(app: &App, k: &Kit) -> El {
         (Pane::Changes, _) => changes::view(app, k),
         (Pane::Board, _) => board::view(app, k),
         (Pane::Needs, _) => needs::view(app, k),
+        (Pane::Market, _) => market::view(app, k),
         // Only someone who can make agents gets the form for the first one.
         (Pane::Chat, _) if !app.core.place().can_manage() => nothing_yet(k),
         (Pane::AgentEditor | Pane::Chat, _) => agent_editor::view(app, k),

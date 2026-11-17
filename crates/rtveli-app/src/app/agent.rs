@@ -273,19 +273,21 @@ impl App {
     }
 
     /// Fill the form from a suggestion. Words the person typed stay; a previous suggestion's go.
+    /// Fill the form from the catalog's `index`th agent, leaving what was typed over it.
     pub fn take_template(&mut self, index: usize) {
-        let Some(template) = TEMPLATES.get(index) else { return };
+        let agents = &rtveli_core::catalog().agents;
+        let Some(template) = agents.get(index) else { return };
         let editor = &mut self.agent_editor;
-        let previous = editor.template.and_then(|i| TEMPLATES.get(i));
-        let untouched = |current: &str, of: fn(&Template) -> &str| {
+        let previous = editor.template.and_then(|i| agents.get(i));
+        let untouched = |current: &str, of: fn(&rtveli_core::model::CatalogAgent) -> &str| {
             current.trim().is_empty() || previous.is_some_and(|p| of(p) == current.trim())
         };
-        if untouched(&editor.name.text, |t| t.name) {
-            editor.name = TextEdit::new(template.name);
+        if untouched(&editor.name.text, |t| &t.name) {
+            editor.name = TextEdit::new(&template.name);
             editor.name_changed();
         }
-        if untouched(&editor.instructions.text, |t| t.instructions) {
-            editor.instructions = TextEdit::new(template.instructions);
+        if untouched(&editor.instructions.text, |t| &t.instructions) {
+            editor.instructions = TextEdit::new(&template.instructions);
         }
         editor.look = template.look;
         editor.template = Some(index);
@@ -463,81 +465,10 @@ pub fn hint(kind: ProviderKind) -> &'static str {
     }
 }
 
-/// A ready-made agent to start from.
-pub struct Template {
-    /// Its name, which becomes the agent's: kept as it is, like any agent's name.
-    pub name: &'static str,
-    /// One line for its card, translated where shown.
-    pub about: &'static str,
-    pub instructions: &'static str,
-    pub look: Look,
-}
-
-const fn look(shape: Shape, color: Swatch) -> Look {
-    Look { shape, color }
-}
-
-pub const TEMPLATES: [Template; 6] = [
-    Template {
-        name: "Fixer",
-        about: mark("Finds why tests fail and fixes the cause."),
-        instructions: "You fix bugs and keep the tests green.\nFind the cause before you change code, and say what it was.",
-        look: look(Shape::Triangle, Swatch::Sky),
-    },
-    Template {
-        name: "Reviewer",
-        about: mark("Reviews changes before they ship."),
-        instructions: "You review changes before they ship.\nBe specific: say what to change and why, and approve when it's right.",
-        look: look(Shape::Square, Swatch::Orange),
-    },
-    Template {
-        name: "Writer",
-        about: mark("Keeps the README, guides and changelog current."),
-        instructions: "You write and update the docs: the README, guides and the changelog.\nKeep them short and true to the code.",
-        look: look(Shape::Flower, Swatch::Magenta),
-    },
-    Template {
-        name: "Tester",
-        about: mark("Adds tests where there are none."),
-        instructions: "You write tests for code that has none.\nCover the edge cases, and keep each test about one behaviour.",
-        look: look(Shape::Hexagon, Swatch::Green),
-    },
-    Template {
-        name: "Releaser",
-        about: mark("Prepares releases: versions, changelog, build."),
-        instructions: "You prepare releases: bump versions, write the changelog and check the build.\nAsk before you publish anything.",
-        look: look(Shape::Shield, Swatch::Indigo),
-    },
-    Template {
-        name: "Guide",
-        about: mark("Reads the code and explains how it works."),
-        instructions: "You answer questions about this codebase.\nRead before you answer, and name the files you read.",
-        look: look(Shape::Drop, Swatch::Teal),
-    },
-];
-
 /// `~/x` → the home folder's `x`, as people type folders.
 fn expand_home(path: &str) -> String {
     match (path.strip_prefix("~/"), std::env::var_os("HOME")) {
         (Some(rest), Some(home)) => PathBuf::from(home).join(rest).to_string_lossy().into_owned(),
         _ => path.to_string(),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_suggestion_is_a_valid_agent() {
-        for template in &TEMPLATES {
-            let spec = AgentSpec {
-                name: template.name.into(),
-                instructions: template.instructions.into(),
-                folder: PathBuf::from("/tmp/x"),
-                ..AgentSpec::default()
-            };
-            assert_eq!(spec.validate(), Ok(()), "{}", template.name);
-        }
     }
 }

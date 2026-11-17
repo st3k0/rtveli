@@ -82,6 +82,14 @@ impl App {
         self.mark_read();
     }
 
+    /// A chat read up to its last message, from its menu in the list.
+    pub fn mark_chat_read(&mut self, channel: ChannelId) {
+        self.menu = None;
+        let Some(last) = self.core.messages(channel).last().map(|m| m.id) else { return };
+        self.watch.marked.insert(channel, last);
+        self.post(Command::MarkRead { channel, message: last }, Followup::Chat);
+    }
+
     /// The open channel is read up to its last message, while the window has focus.
     pub(super) fn mark_read(&mut self) {
         if !self.focused || self.pane != Pane::Chat {

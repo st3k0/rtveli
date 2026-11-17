@@ -29,3 +29,51 @@ pub use jiff::tz::TimeZone;
 pub use rtveli_agents::browse::INSTALL_PAGE as BROWSE_INSTALL_PAGE;
 pub use rtveli_agents::{SessionEvent, ToolCallUpdate, Wake};
 pub use rtveli_model as model;
+
+/// The Marketplace's catalog, as shipped in `assets/catalog.json`. A file that doesn't read is a
+/// bug the catalog's test catches; here it means an empty Marketplace rather than no window.
+pub fn catalog() -> &'static model::Catalog {
+    static CATALOG: std::sync::OnceLock<model::Catalog> = std::sync::OnceLock::new();
+    CATALOG.get_or_init(|| {
+        serde_json::from_str(CATALOG_JSON).unwrap_or_else(|error| {
+            tracing::error!(%error, "the catalog doesn't read");
+            model::Catalog::default()
+        })
+    })
+}
+
+/// The catalog as shipped, for the server to serve as it is.
+pub const CATALOG_JSON: &str = include_str!("../../../assets/catalog.json");
+
+#[cfg(test)]
+mod catalog_tests {
+    use std::collections::HashSet;
+
+    /// Every listing is one Rtveli can use: each app's server is a valid MCP server, each skill a
+    /// valid skill, each agent a valid agent; and ids are unique within their kind.
+    #[test]
+    fn the_catalog_lists_only_what_rtveli_can_use() {
+        let catalog: crate::model::Catalog = serde_json::from_str(super::CATALOG_JSON).unwrap();
+        assert!(!catalog.apps.is_empty() && !catalog.agents.is_empty() && !catalog.skills.is_empty());
+        for app in &catalog.apps {
+            assert_eq!(app.mcp.validate(), Ok(()), "{}", app.id);
+        }
+        for skill in &catalog.skills {
+            assert_eq!(skill.skill.validate(), Ok(()), "{}", skill.id);
+        }
+        for agent in &catalog.agents {
+            let spec = crate::model::AgentSpec {
+                name: agent.name.clone(),
+                instructions: agent.instructions.clone(),
+                folder: "/tmp/x".into(),
+                look: Some(agent.look),
+                ..crate::model::AgentSpec::default()
+            };
+            assert_eq!(spec.validate(), Ok(()), "{}", agent.id);
+        }
+        let unique = |ids: Vec<&str>| ids.iter().collect::<HashSet<_>>().len() == ids.len();
+        assert!(unique(catalog.apps.iter().map(|a| a.id.as_str()).collect()));
+        assert!(unique(catalog.agents.iter().map(|a| a.id.as_str()).collect()));
+        assert!(unique(catalog.skills.iter().map(|s| s.id.as_str()).collect()));
+    }
+}

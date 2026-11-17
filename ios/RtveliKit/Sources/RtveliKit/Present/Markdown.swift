@@ -79,8 +79,8 @@ public func markdownBlocks(_ text: String) -> [MarkdownBlock] {
                 if let item = listItem(lines[i]) {
                     items.append(item)
                 } else if !lines[i].trimmingCharacters(in: .whitespaces).isEmpty, lines[i].hasPrefix(" "), !items.isEmpty {
-                    // An indented line carries the item above on.
-                    items[items.count - 1].text += "\n" + lines[i].trimmingCharacters(in: .whitespaces)
+                    // An indented line carries the item above on: one item, wrapped where it's shown (as the web client reads it).
+                    items[items.count - 1].text += " " + lines[i].trimmingCharacters(in: .whitespaces)
                 } else {
                     break
                 }

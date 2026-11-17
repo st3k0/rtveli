@@ -9,7 +9,7 @@ use rune_kit::glyphs::SEARCH;
 use rune_kit::{Kit, TextInput};
 
 use super::style::{self, FACE_LIST, M, S};
-use super::{avatar, icons, panes, time};
+use super::{avatar, icons, time};
 use crate::app::{App, Pane, Section, short_label};
 
 pub fn view(app: &App, k: &Kit) -> El {
@@ -70,10 +70,7 @@ pub fn view(app: &App, k: &Kit) -> El {
     list = list.children(rows);
 
     // As tall as the chat's header beside it, so the two read as one line across the window.
-    let bar = style::header_bar("sidebar-header")
-        .pr(S)
-        .child(style::header_title(title, k).grow(1.0))
-        .child(panes::left_toggle(app, k));
+    let bar = style::header_bar("sidebar-header").pr(S).child(style::header_title(title, k).grow(1.0));
     col()
         .key("sidebar")
         .w_full()
@@ -174,6 +171,7 @@ fn channel_row(app: &App, channel: &Channel, now: Timestamp, k: &Kit) -> El {
         .child(cluster(app, &members, k))
         .child(lines(&format!("# {}", channel.name()), None, when, preview, marker, unread(app, Some(id), k), k))
         .on_press(move |s: &mut App| s.open_channel(id))
+        .on_secondary_press(move |s: &mut App, at, _| s.open_context(crate::app::MenuTarget::Chat(id), at))
 }
 
 /// Up to two members' tiles, overlapping, or a # when there are none.
@@ -208,6 +206,7 @@ fn workflow_row(app: &App, workflow: &Workflow, k: &Kit) -> El {
         .child(style::icon_tile(&icons::WORKFLOW, FACE_LIST, k))
         .child(lines(workflow.name(), None, None, line, marker, None, k))
         .on_press(move |s: &mut App| s.edit_workflow(id))
+        .on_secondary_press(move |s: &mut App, at, _| s.open_context(crate::app::MenuTarget::Workflow(id), at))
 }
 
 fn agent_row(app: &App, agent: &Agent, now: Timestamp, k: &Kit) -> El {
@@ -224,6 +223,7 @@ fn agent_row(app: &App, agent: &Agent, now: Timestamp, k: &Kit) -> El {
         .child(avatar::agent_with_status(app, id, status, FACE_LIST, k.c.bg_deep, k))
         .child(lines(agent.name(), None, when, line, marker, unread(app, channel, k), k))
         .on_press(move |s: &mut App| s.open_agent(id))
+        .on_secondary_press(move |s: &mut App, at, _| s.open_context(crate::app::MenuTarget::Agent(id), at))
 }
 
 /// An agent in the Agents list: how it's doing, what it runs on, and what it's on now (or what
@@ -245,6 +245,7 @@ fn roster_row(app: &App, agent: &Agent, k: &Kit) -> El {
         .child(avatar::agent_with_status(app, id, status, FACE_LIST, k.c.bg_deep, k))
         .child(lines(agent.name(), kind.as_deref(), None, line, marker, unread(app, channel, k), k))
         .on_press(move |s: &mut App| s.open_agent(id))
+        .on_secondary_press(move |s: &mut App, at, _| s.open_context(crate::app::MenuTarget::Agent(id), at))
 }
 
 /// "Draft: the words so far" for a chat with a message still being written.

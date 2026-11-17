@@ -120,6 +120,7 @@ pub fn view(app: &App, message: MessageId, index: usize, edit: &FileEdit, folder
     };
     let new_file = edit.old_text.is_none();
 
+    let menu_path = whole.clone();
     let name = text(shown_path.clone())
         .key(format!("diff-path-{}-{index}", message.0))
         .role("link")
@@ -130,7 +131,10 @@ pub fn view(app: &App, message: MessageId, index: usize, edit: &FileEdit, folder
         .color(k.c.text_base)
         .truncate()
         .shrink()
-        .on_press_tx(move |s: &mut App, tx| s.open_path(&whole, tx));
+        .on_press_tx(move |s: &mut App, tx| s.open_path(&whole, tx))
+        .on_secondary_press(move |s: &mut App, at, _| {
+            s.open_context(crate::app::MenuTarget::File(menu_path.clone()), at)
+        });
     let header = row()
         .key(format!("diff-head-{}-{index}", message.0))
         .w_full()

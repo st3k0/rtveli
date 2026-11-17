@@ -215,6 +215,24 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
         .continueOnce(agent: 3),
         .stopAll,
         .runWorkflow(workflow: 2),
+        .createAgent(
+            spec: AgentSpec(
+                name: "Fixer", instructions: "You fix bugs and keep the tests green.", provider: .object(["kind": "claude_code"]),
+                folder: "/srv/rtveli/agents/Fixer", look: Look(shape: "triangle", color: "sky"), isolated: true)),
+        .updateAgent(
+            agent: 1,
+            spec: AgentSpec(
+                name: "Rusa", instructions: "You fix failing tests.",
+                provider: .object([
+                    "kind": "open_ai", "base_url": "https://api.example.com/v1", "model": "gpt-5", "api_key_env": "EXAMPLE_KEY",
+                ]),
+                folder: "/srv/rtveli/agents/Rusa", fallback: .object(["kind": "codex", "model": "gpt-5-codex"]), effort: "high",
+                isolated: true,
+                mcpServers: [McpServer(name: "git", source: "uvx mcp-server-git"), McpServer(name: "fetch", source: "uvx mcp-server-fetch")],
+                needsReview: true, planFirst: true, browser: true)),
+        .updateChannel(channel: 1, spec: ChannelSpec(name: "launch", topic: "Ship v2 by Friday", members: [1, 2], lead: 2)),
+        .createSkill(
+            spec: SkillSpec(name: "review", description: "Review changes for bugs and risks", text: "Review the changes named below.")),
     ]
     let theirs = try #require(try JSONSerialization.jsonObject(with: fixture("commands")) as? [NSDictionary])
     #expect(ours.count == theirs.count)

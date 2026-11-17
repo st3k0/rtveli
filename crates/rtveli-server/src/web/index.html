@@ -20,13 +20,11 @@
   </div>
 
   <div id="app" class="app" hidden>
-    <!-- The bar across the top, as the desktop app has it: the workspace, finding anything, and
-         Stop all while anything runs. -->
+    <!-- The bar across the top, as the desktop app has it: the button that folds the list,
+         finding anything, and Stop all while anything runs. -->
     <header class="topbar">
       <div class="topbar-start">
-        <img class="logo" src="/logo.svg" alt="">
-        <span id="list-place" class="workspace-name"></span>
-        <span class="dot ok" aria-hidden="true"></span>
+        <button id="toggle-left" class="ghost icon toggle-left" data-icon="panel-left" title="Hide the list (⇧⌘B)" aria-label="Hide the list"></button>
       </div>
       <button id="topbar-find" type="button" class="find"><span data-icon="search"></span><span id="find-label" class="find-label">Find a chat, an agent or an action</span><kbd id="find-key">⌘K</kbd></button>
       <div class="topbar-end">
@@ -42,7 +40,11 @@
       <span class="rail-space"></span>
       <div id="rail-providers" class="rail-providers"></div>
       <span class="rail-rule"></span>
+      <button id="rail-market" class="rail-button" title="Marketplace" aria-label="Marketplace"></button>
       <button id="rail-settings" class="rail-button" title="Settings" aria-label="Settings"></button>
+      <button id="rail-help" class="rail-button" title="Help" aria-label="Help" aria-haspopup="menu"></button>
+      <!-- Whose workspace this is: the server, and who you are there. -->
+      <button id="workspace-menu" class="rail-button workspace-tile" aria-haspopup="menu"><img class="logo" src="/logo.svg" alt=""><span class="dot ok corner"></span></button>
     </nav>
 
     <nav id="sidebar" class="sidebar" aria-label="Chats and workflows">
@@ -54,7 +56,6 @@
         <button id="new-channel" class="ghost icon owner-only" data-icon="hash" title="New channel" aria-label="New channel"></button>
         <button id="new-agent" class="ghost icon owner-only" data-icon="bot" title="New agent" aria-label="New agent"></button>
         <button id="new-workflow" class="ghost icon owner-only" data-icon="plus" title="New workflow" aria-label="New workflow" hidden></button>
-        <button class="ghost icon toggle-left" data-icon="panel-left" title="Hide the list (⇧⌘B)" aria-label="Hide the list"></button>
       </header>
       <div id="search-box" class="search">
         <input id="search" type="search" placeholder="Search" autocomplete="off" aria-label="Search">
@@ -68,7 +69,6 @@
     <div class="card-pane">
     <main class="main">
       <header id="chat-head" class="chat-head">
-        <button id="show-left" class="ghost icon toggle-left" data-icon="panel-left" title="Show the list (⇧⌘B)" aria-label="Show the list" hidden></button>
         <div id="head-face"></div>
         <div class="titles">
           <div id="title" class="title"></div>

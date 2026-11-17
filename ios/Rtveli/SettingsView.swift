@@ -2,7 +2,7 @@ import RtveliKit
 import SwiftUI
 import UserNotifications
 
-/// Settings: who you are and where, the language, notifications, and signing out.
+/// Settings: who you are and where, the language, notifications, help, and signing out.
 struct SettingsView: View {
     @Environment(WorkspaceStore.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -11,6 +11,10 @@ struct SettingsView: View {
     @AppStorage(Preference.accent) private var accent = Accent.grape.rawValue
     @State private var blocked = false
     @State private var confirming = false
+
+    private var version: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+    }
 
     var body: some View {
         NavigationStack {
@@ -72,11 +76,24 @@ struct SettingsView: View {
                             : tr("You're told when an agent asks, a workflow waits for approval, or an agent replies or fails. Only while Rtveli is open, or for a short while after you leave it: a server can't wake a phone yet."))
                 }
 
+                Section(tr("Help")) {
+                    if let docs = Help.docsURL {
+                        Link(destination: docs) { Label(tr("Documentation"), systemImage: "book") }
+                            .accessibilityIdentifier("help-docs")
+                    }
+                    if let issue = Help.issueURL(version: version, system: UIDevice.current.systemName + " " + UIDevice.current.systemVersion) {
+                        Link(destination: issue) { Label(tr("Report a problem"), systemImage: "ladybug") }
+                            .accessibilityIdentifier("help-report")
+                    }
+                    NavigationLink { WhatsNewView() } label: { Label(tr("What's new"), systemImage: "gift") }
+                        .accessibilityIdentifier("help-whats-new")
+                }
+
                 Section {
                     Button(tr("Sign out"), role: .destructive) { confirming = true }
                         .accessibilityIdentifier("sign-out")
                 } footer: {
-                    Text(trf("Rtveli {version}", ["version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""]))
+                    Text(trf("Rtveli {version}", ["version": version]))
                 }
             }
             .navigationTitle(tr("Settings"))
@@ -93,5 +110,25 @@ struct SettingsView: View {
                 Text(tr("This phone forgets the link. Open it again to come back."))
             }
         }
+    }
+}
+
+/// What changed lately, newest first: the same page the other clients show, from the server.
+private struct WhatsNewView: View {
+    @Environment(WorkspaceStore.self) private var store
+
+    var body: some View {
+        ScrollView {
+            if let text = store.whatsNew {
+                MarkdownView(text: text, streaming: false)
+                    .padding(16)
+                    .accessibilityIdentifier("whats-new")
+            }
+        }
+        .overlay { if store.whatsNew == nil { ProgressView() } }
+        .background(Theme.card)
+        .navigationTitle(tr("What's new"))
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await store.loadWhatsNew() }
     }
 }

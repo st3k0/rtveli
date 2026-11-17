@@ -12,7 +12,7 @@ use rune_kit::glyphs::CHEVRON_DOWN;
 use rune_kit::{Button, ButtonVariant, Checkbox, Kit, TextArea, TextInput};
 
 use super::{avatar, form, header_bar, icons, logos, model_picker, separator, style};
-use crate::app::{App, TEMPLATES, Which};
+use crate::app::{App, Which};
 
 /// The form's width.
 const WIDTH: f32 = style::FORM;
@@ -529,11 +529,11 @@ fn actions(app: &App, editing: Option<&str>, k: &Kit) -> El {
 /// Ready-made agents to start from: pressing one fills in the form.
 fn suggestions(k: &Kit) -> El {
     let mut cards = row().w_full().gap(style::S).flex_wrap();
-    for (i, template) in TEMPLATES.iter().enumerate() {
+    for (i, template) in rtveli_core::catalog().agents.iter().enumerate() {
         let card = row()
             .key(format!("template-{i}"))
             .role("button")
-            .label(trf("Start from {name}", &[("name", template.name)]))
+            .label(trf("Start from {name}", &[("name", &template.name)]))
             .focusable(true)
             .w(300.0)
             .padding(style::M)
@@ -548,8 +548,8 @@ fn suggestions(k: &Kit) -> El {
                     .gap(2.0)
                     .grow(1.0)
                     .shrink()
-                    .child(text(template.name).font(k.ty.ui_medium).color(k.c.text_base))
-                    .child(text(tr(template.about)).font(k.ty.small).color(k.c.text_muted).wrap().w_full()),
+                    .child(text(template.name.clone()).font(k.ty.ui_medium).color(k.c.text_base))
+                    .child(text(template.about.clone()).font(k.ty.small).color(k.c.text_muted).wrap().w_full()),
             )
             .on_press(move |s: &mut App| s.take_template(i));
         cards = cards.child(k.interactive(card));

@@ -44,10 +44,18 @@ public enum Command: Encodable, Equatable, Sendable {
     case stopAll
     /// Start a workflow now.
     case runWorkflow(workflow: WorkflowID)
+    /// A new agent, with its own chat (owners).
+    case createAgent(spec: AgentSpec)
+    /// Change an agent's settings, sent whole (owners).
+    case updateAgent(agent: AgentID, spec: AgentSpec)
+    /// Rename a group channel, change its topic, members or lead (owners).
+    case updateChannel(channel: ChannelID, spec: ChannelSpec)
+    /// Add a skill to the workspace (owners).
+    case createSkill(spec: SkillSpec)
 
     enum CodingKeys: String, CodingKey {
         case command, channel, text, attachments, message, agent, pattern, allow, run, approve, answer, workflow
-        case item, paused, kind, note, model, plan, agents, merge, up
+        case item, paused, kind, note, model, plan, agents, merge, up, spec
         case replyTo = "reply_to"
         case optionID = "option_id"
     }
@@ -152,6 +160,20 @@ public enum Command: Encodable, Equatable, Sendable {
         case .runWorkflow(let workflow):
             try c.encode("run_workflow", forKey: .command)
             try c.encode(workflow, forKey: .workflow)
+        case .createAgent(let spec):
+            try c.encode("create_agent", forKey: .command)
+            try c.encode(spec, forKey: .spec)
+        case .updateAgent(let agent, let spec):
+            try c.encode("update_agent", forKey: .command)
+            try c.encode(agent, forKey: .agent)
+            try c.encode(spec, forKey: .spec)
+        case .updateChannel(let channel, let spec):
+            try c.encode("update_channel", forKey: .command)
+            try c.encode(channel, forKey: .channel)
+            try c.encode(spec, forKey: .spec)
+        case .createSkill(let spec):
+            try c.encode("create_skill", forKey: .command)
+            try c.encode(spec, forKey: .spec)
         }
     }
 }

@@ -6,10 +6,13 @@ import SwiftUI
 /// on. For a channel: its name, how many agents, its topic, and its members.
 struct DetailsView: View {
     @Environment(WorkspaceStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
     let channel: ChannelState
 
     @State private var exported: ExportedFile?
     @State private var exporting = false
+    @State private var editingAgent: Shown<AgentDraft>?
+    @State private var editingChannel: Shown<ChannelDraft>?
 
     var body: some View {
         ScrollView {
@@ -30,6 +33,8 @@ struct DetailsView: View {
         .sheet(item: $exported) { file in
             ShareSheet(items: [file.url]).ignoresSafeArea()
         }
+        .sheet(item: $editingAgent) { AgentForm(draft: $0.value) }
+        .sheet(item: $editingChannel) { ChannelForm(draft: $0.value) }
         .accessibilityIdentifier("details-sheet")
     }
 
@@ -127,7 +132,6 @@ struct DetailsView: View {
                     Text(trn(channel.members.count, "{n} agent", "{n} agents")).font(Theme.small).foregroundStyle(Theme.muted)
                 }
                 .accessibilityElement(children: .combine)
-                // Editing a channel isn't on the phone yet, so the menu is its only action.
                 Spacer(minLength: 0)
                 more
             }
@@ -154,6 +158,10 @@ struct DetailsView: View {
                 }
                 .padding(.horizontal, 12).padding(.vertical, 8)
                 .accessibilityElement(children: .combine)
+                .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: Theme.rowRadius))
+                .contextMenu {
+                    AgentMenu(agent: agent, opened: { dismiss() }) { editingAgent = Shown(value: $0) }
+                }
             }
             if agents.isEmpty {
                 Text(tr("No agents here yet.")).font(Theme.small).foregroundStyle(Theme.muted)
@@ -165,9 +173,22 @@ struct DetailsView: View {
 
     // Both
 
-    /// The rest of what can be done with the chat: saving it as Markdown.
+    /// The rest of what can be done with the chat: changing it (owners) and saving it as Markdown.
     private var more: some View {
         Menu {
+            if store.snapshot?.isOwner == true {
+                if channel.kind == .group {
+                    Button { editingChannel = Shown(value: ChannelDraft(channel)) } label: {
+                        Label(tr("Edit channel…"), systemImage: "pencil")
+                    }
+                    .accessibilityIdentifier("edit-channel")
+                } else if let id = channel.members.first, let agent = store.snapshot?.agent(id), let spec = agent.spec {
+                    Button { editingAgent = Shown(value: AgentDraft(agent: id, spec: spec, face: agent.face)) } label: {
+                        Label(tr("Edit agent…"), systemImage: "pencil")
+                    }
+                    .accessibilityIdentifier("edit-agent")
+                }
+            }
             Button {
                 exporting = true
                 Task {
@@ -199,19 +220,3 @@ struct DetailsView: View {
     }
 }
 
-/// A file made to be shared.
-private struct ExportedFile: Identifiable {
-    let url: URL
-    var id: URL { url }
-}
-
-/// The system's share sheet, for a file the app made.
-private struct ShareSheet: UIViewControllerRepresentable {
-    let items: [Any]
-
-    func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: items, applicationActivities: nil)
-    }
-
-    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
-}

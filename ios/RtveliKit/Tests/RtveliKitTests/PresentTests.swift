@@ -156,7 +156,7 @@ private func tool(_ id: MessageID, _ title: String, at: Timestamp, status: ToolS
         .paragraph("The expiry check was off by one,\nso tokens lived a second too long."),
         .list([
             .init(marker: "•", text: "`src/session.rs`", depth: 0),
-            .init(marker: "•", text: "**one** test\nthat was wrong", depth: 0),
+            .init(marker: "•", text: "**one** test that was wrong", depth: 0),
             .init(marker: "1.", text: "nested", depth: 1),
         ]),
         .code(language: "rust", text: "if now >= expires_at {\n\n}"),

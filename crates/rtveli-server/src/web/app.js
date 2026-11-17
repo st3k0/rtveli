@@ -124,6 +124,7 @@ function translatePage() {
   set($("rail-chats"), tr("Chats"), "title", "aria-label");
   set($("rail-tasks"), tr("Tasks"), "title", "aria-label");
   set($("rail-workflows"), tr("Workflows"), "title", "aria-label");
+  set($("rail-market"), tr("Marketplace"), "title", "aria-label");
   set($("rail-settings"), tr("Settings"), "title", "aria-label");
   set($("sidebar"), tr("Chats and workflows"), "aria-label");
   set($("settings-back"), tr("Back to the chats"), "title", "aria-label");
@@ -131,11 +132,8 @@ function translatePage() {
   set($("new-channel"), tr("New channel"), "title", "aria-label");
   set($("new-agent"), tr("New agent"), "title", "aria-label");
   set($("new-workflow"), tr("New workflow"), "title", "aria-label");
-  set(q(".sidebar-head .toggle-left"), tr("Hide the list (⇧⌘B)"), "title");
-  set(q(".sidebar-head .toggle-left"), tr("Hide the list"), "aria-label");
+  set($("rail-help"), tr("Help"), "title", "aria-label");
   set($("search"), tr("Search"), "placeholder", "aria-label");
-  set($("show-left"), tr("Show the list (⇧⌘B)"), "title");
-  set($("show-left"), tr("Show the list"), "aria-label");
   set($("toggle-right"), tr("Details (⌥⌘I)"), "title");
   set($("toggle-right"), tr("Show or hide details"), "aria-label");
   set($("text"), tr("Message"), "placeholder", "aria-label");
@@ -466,8 +464,8 @@ function render() {
   document.title = unread ? `(${unread}) Rtveli` : "Rtveli";
   for (const node of document.querySelectorAll(".owner-only")) node.hidden = !isOwner();
   $("stop-all").hidden = !isOwner() || !data.busy;
-  $("list-place").textContent = location.host;
-  $("list-place").title = trf("{name} on {host}", { name: data.me.name, host: location.host });
+  $("workspace-menu").title = trf("{name} on {host}", { name: data.me.name, host: location.host });
+  $("workspace-menu").setAttribute("aria-label", location.host);
   renderRail(data);
   renderSidebar(data);
   renderPanes(data);
@@ -478,6 +476,7 @@ function render() {
   else if (state.page === "changes") renderChanges(data);
   else if (state.page === "workflow") renderWorkflow(data);
   else if (state.page === "board") renderBoard(data);
+  else if (state.page === "market") renderMarket(data);
   else renderChannel(data, state.view);
 }
 
@@ -515,10 +514,13 @@ function renderRail(data) {
     button.replaceChildren(...[icon(RAIL_ICONS[section], 21), badge].filter(Boolean));
     button.title = tr(SECTION_TITLES[section]);
     button.setAttribute("aria-label", tr(SECTION_TITLES[section]));
-    button.setAttribute("aria-current", String(state.page !== "settings" && state.section === section));
+    button.setAttribute("aria-current", String(!["settings", "market"].includes(state.page) && state.section === section));
   }
   $("rail-settings").replaceChildren(icon(RAIL_ICONS.settings, 21));
   $("rail-settings").setAttribute("aria-current", String(state.page === "settings"));
+  $("rail-market").replaceChildren(icon("store", 21));
+  $("rail-market").setAttribute("aria-current", String(state.page === "market"));
+  $("rail-help").replaceChildren(icon("circle-help", 21));
   const kinds = Object.keys(PROVIDER_LABELS).filter((kind) => data.agents.some((a) => a.provider?.kind === kind));
   $("rail-providers").replaceChildren(...kinds.map((kind) => {
     const on = data.agents.filter((a) => a.provider?.kind === kind);
@@ -530,8 +532,8 @@ function renderRail(data) {
     const used = planUsed(kind);
     // Inside the ring: how much of the plan is used, where the provider says.
     const arc = used == null ? null : el("span", { class: "usage", style: `--used:${Math.round(used)}%` });
-    return el("button", { class: "rail-provider", title, onclick: () => openSettings("providers") },
-      ...[arc, logo(kind, 16), el("span", { class: `dot corner ${ring}` })].filter(Boolean));
+    return withMenu(el("button", { class: "rail-provider", title, onclick: () => openSettings("providers") },
+      ...[arc, logo(kind, 16), el("span", { class: `dot corner ${ring}` })].filter(Boolean)), () => providerMenu(kind));
   }));
 }
 
@@ -643,16 +645,67 @@ function channelRow(c) {
     : members.length === 1 ? agentFace(members[0], 32)
     : el("span", { class: "cluster" }, agentFace(members[0], 22), agentFace(members[1], 22));
   const marker = c.asking ? "warn" : busyIn(c).length ? "info" : null;
-  return rowButton(!state.page && state.channel === c.id, () => openChannel(c.id), face, `# ${c.name}`, null,
-    c.preview ? short(c.preview.at) : null, previewLine(c.preview) || c.topic || "", marker, c.unread, c.id);
+  return withMenu(rowButton(!state.page && state.channel === c.id, () => openChannel(c.id), face, `# ${c.name}`, null,
+    c.preview ? short(c.preview.at) : null, previewLine(c.preview) || c.topic || "", marker, c.unread, c.id), () => chatMenu(c));
+}
+
+// The menus a right-click opens, the same as the desktop app's (`ui/context.rs`).
+function chatMenu(c) {
+  const items = [["message-square", tr("Open"), () => openChannel(c.id)]];
+  if (c.unread) items.push(["check", tr("Mark as read"), () => markChatRead(c.id)]);
+  if (isOwner() && c.kind === "group") items.push(["pencil", tr("Edit channel…"), () => channelDialog(c)]);
+  items.push(["file", tr("Export chat…"), () => exportChat(c)]);
+  return items;
+}
+async function markChatRead(id) {
+  try {
+    const view = await api(`/api/channels/${id}`);
+    const last = view?.messages?.at(-1)?.id;
+    if (last == null) return;
+    state.marked[id] = last;
+    await run({ command: "mark_read", channel: id, message: last });
+  } catch (e) { showError(e.message); }
+}
+function agentMenu(a) {
+  const items = [["message-square", tr("Open chat"), () => openChannel(a.direct_channel)]];
+  if (isOwner()) {
+    items.push(["pencil", tr("Edit agent…"), () => agentDialog(a)]);
+    items.push([null, a.paused ? tr("Resume") : tr("Pause"), () => run({ command: "pause_agent", agent: a.id, paused: !a.paused })]);
+  }
+  if (a.branch) items.push(["git-branch", tr("Review changes"), () => openChanges(a.id)]);
+  return items;
+}
+function workflowMenu(w) {
+  const items = isOwner() ? [["workflow", tr("Run now"), () => run({ command: "run_workflow", workflow: w.id })]] : [];
+  items.push(["pencil", isOwner() ? tr("Edit workflow…") : tr("Open"), () => openWorkflow(w.id)]);
+  return items;
+}
+const TASK_STATUSES = [["todo", mark("To do")], ["doing", mark("Doing")], ["review", mark("Review")], ["done", mark("Done")]];
+function taskMenu(t) {
+  const items = [];
+  if (t.channel != null) items.push(["message-square", tr("Open chat"), () => openChannel(t.channel)]);
+  items.push(["pencil", tr("Edit task…"), () => taskDialog(t)]);
+  for (const [status, word] of TASK_STATUSES.filter(([s]) => s !== t.status)) {
+    items.push([null, trf("Move to {status}", { status: tr(word) }), () => run({ command: "move_task", task: t.id, status })]);
+  }
+  return items;
+}
+function providerMenu(kind) {
+  const items = [];
+  if (isOwner()) {
+    items.push(["shield-check", tr("Check sign-in"), () => run({ command: "check_provider", provider: kind })]);
+    items.push(["sparkles", tr("List models"), () => run({ command: "load_models", provider: kind })]);
+  }
+  items.push(["settings", tr("Provider settings"), () => openSettings("providers")]);
+  return items;
 }
 
 function agentRow(a) {
   const direct = channelOf(a.direct_channel);
   // No program tag here: the chat's header says what it runs on, and the list stays calm.
-  return rowButton(!state.page && state.channel === a.direct_channel, () => openChannel(a.direct_channel), agentFace(a.id, 32, a.status), a.name, null,
+  return withMenu(rowButton(!state.page && state.channel === a.direct_channel, () => openChannel(a.direct_channel), agentFace(a.id, 32, a.status), a.name, null,
     direct?.preview ? short(direct.preview.at) : null, previewLine(direct?.preview) || a.role || tr("No messages yet"), busy(a.status) ? "info" : null,
-    direct?.unread, a.direct_channel);
+    direct?.unread, a.direct_channel), () => agentMenu(a));
 }
 
 // An isolated agent's branch and what it changed: "rtveli/ada  +12 −3".
@@ -666,7 +719,7 @@ function branchPill(branch) {
 function workflowRow(w) {
   const status = w.run ? (w.run.status === "awaiting_approval" ? tr("Waiting for approval") : tr("Running")) : !w.enabled ? tr("Paused") : (w.schedule_text || tr("By hand"));
   const marker = w.run ? (w.run.status === "awaiting_approval" ? "warn" : "info") : null;
-  const item = rowButton(state.page === "workflow" && state.workflow === w.id, () => openWorkflow(w.id), el("span", { class: "tile" }, icon("workflow", 16)), w.name, null, null, status, marker);
+  const item = withMenu(rowButton(state.page === "workflow" && state.workflow === w.id, () => openWorkflow(w.id), el("span", { class: "tile" }, icon("workflow", 16)), w.name, null, null, status, marker), () => workflowMenu(w));
   return w.run ? [item] : [item, el("li", {}, el("button", { class: "run-now", onclick: () => run({ command: "run_workflow", workflow: w.id }) }, tr("Run now")))];
 }
 
@@ -1010,12 +1063,12 @@ function taskCard(t, command) {
   }
   if (t.status === "review") actions.push(act(tr("Back to To do"), "ghost", { command: "move_task", task: t.id, status: "todo" }));
   if (t.status === "done") actions.push(act(tr("Reopen"), "ghost", { command: "move_task", task: t.id, status: "todo" }));
-  return el("div", { class: "task-card", id: `task-${t.id}`, title: tr("Edit"), onclick: () => taskDialog(t) },
+  return withMenu(el("div", { class: "task-card", id: `task-${t.id}`, title: tr("Edit"), onclick: () => taskDialog(t) },
     el("strong", {}, t.title),
     t.notes ? el("div", { class: "note clip" }, t.notes.split("\n")[0]) : null,
     el("div", { class: "who" }, agent ? [agentFace(agent.id, 18), agent.name, agent.branch ? branchPill(agent.branch) : null] : el("span", { class: "note" }, tr("Nobody yet"))),
     t.source ? el("div", { class: "note clip" }, t.source) : null,
-    actions.length ? el("div", { class: "actions" }, ...actions) : null);
+    actions.length ? el("div", { class: "actions" }, ...actions) : null), () => taskMenu(t));
 }
 
 // The open issues of an agent's GitHub repository, as its tasks (through the server's `gh`).
@@ -1595,13 +1648,50 @@ const togglePane = (side) => setPane(side, side === "left" ? !panes.left : !righ
 for (const node of document.querySelectorAll(".toggle-left")) node.addEventListener("click", () => togglePane("left"));
 $("toggle-right").addEventListener("click", () => togglePane("right"));
 $("topbar-find").addEventListener("click", () => togglePalette());
+$("rail-market").addEventListener("click", () => openMarket());
+// Help, beside the rail's ?: the shortcuts, the documentation, reporting a problem, What's new.
+// The links are the desktop app's (`app/help.rs`).
+const DOCS = "https://github.com/st3k0/rtveli#readme";
+const ISSUES = "https://github.com/st3k0/rtveli/issues/new";
+$("rail-help").addEventListener("click", (event) => {
+  event.stopPropagation();
+  railMenu($("rail-help"), [
+    ["type", tr("Keyboard shortcuts"), () => shortcutsDialog()],
+    ["book-open", tr("Documentation"), () => window.open(DOCS, "_blank", "noopener")],
+    ["bug", tr("Report a problem"), () => window.open(`${ISSUES}?body=${encodeURIComponent(`Rtveli web client on ${navigator.userAgent}`)}`, "_blank", "noopener")],
+    null,
+    ["gift", tr("What's new"), () => whatsNew()],
+  ]);
+});
+async function whatsNew() {
+  try {
+    const response = await fetch("/whats-new.md");
+    dialog(tr("What's new"), [el("div", { id: "whats-new", class: "text whats-new" }, markdown(await response.text()))], "", null);
+  } catch (e) { showError(e.message); }
+}
+// Whose workspace this is, at the foot of the rail: the server, who you are there, Settings.
+$("workspace-menu").addEventListener("click", (event) => {
+  event.stopPropagation();
+  const me = state.data?.me;
+  railMenu($("workspace-menu"), [
+    ["server", me ? trf("{name} on {host}", { name: me.name, host: location.host }) : location.host, () => openSettings("workspace")],
+    null,
+    ["settings", tr("Workspace settings"), () => openSettings("workspace")],
+    ["copy", tr("Copy the server's address"), () => copyText(location.origin, null)],
+  ]);
+});
 $("find-key").textContent = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl+K";
 window.addEventListener("resize", () => { if (!narrow()) floating = false; if (state.data) renderPanes(state.data); });
 
 function renderPanes(data) {
   // The board takes the list's place; it has room for every column then.
-  $("sidebar").hidden = !panes.left || state.page === "board";
-  $("show-left").hidden = panes.left;
+  // The board and the Marketplace take the list's place, and the whole width of the page.
+  const wide = ["board", "market"].includes(state.page);
+  $("sidebar").hidden = !panes.left || wide;
+  $("page").classList.toggle("wide", wide);
+  const open = panes.left && state.page !== "board";
+  $("toggle-left").title = open ? tr("Hide the list (⇧⌘B)") : tr("Show the list (⇧⌘B)");
+  $("toggle-left").setAttribute("aria-label", open ? tr("Hide the list") : tr("Show the list"));
   const view = state.view;
   const channel = !state.page && view ? channelOf(view.channel) : null;
   const shown = Boolean(channel) && rightShown();
@@ -1626,7 +1716,7 @@ const linkRow = (face, name, onclick, ...extra) => el("button", { class: "link-r
 
 function details(data, channel) {
   const tasks = (match) => (data.tasks || []).filter((t) => t.status !== "done" && match(t));
-  const taskList = (list) => list.map((t) => linkRow(el("span", { class: `dot ${t.status === "review" ? "warn" : t.status === "doing" ? "info" : ""}` }), t.title, () => taskDialog(t)));
+  const taskList = (list) => list.map((t) => withMenu(linkRow(el("span", { class: `dot ${t.status === "review" ? "warn" : t.status === "doing" ? "info" : ""}` }), t.title, () => taskDialog(t)), () => taskMenu(t)));
   if (channel.kind === "direct") {
     const agent = agentOf(channel.members[0]);
     if (!agent) return [];
@@ -1672,7 +1762,8 @@ function details(data, channel) {
   out.push(part(mark("Members"), ...(channel.members.length ? channel.members.map((id) => {
     const status = channel.sessions.find((s) => s.agent === id)?.status;
     const lead = channel.lead === id ? el("span", { class: "lead-badge", id: `lead-badge-${id}`, title: tr("Messages that mention nobody go to it.") }, tr("Lead")) : null;
-    return linkRow(agentFace(id, 24, status), agentName(id), () => openChannel(agentOf(id)?.direct_channel), lead, el("span", { class: "note" }, statusWord(status)));
+    const member = linkRow(agentFace(id, 24, status), agentName(id), () => openChannel(agentOf(id)?.direct_channel), lead, el("span", { class: "note" }, statusWord(status)));
+    return agentOf(id) ? withMenu(member, () => agentMenu(agentOf(id))) : member;
   }) : [el("p", { class: "note" }, tr("No agents here yet."))])));
   const here = tasks((t) => t.channel === channel.id);
   if (here.length) out.push(part(mark("Tasks"), ...taskList(here)));
@@ -2102,11 +2193,35 @@ async function send(text) {
 }
 
 let messageMenu = null;
-function openMessageMenu(said, x, y) {
+// A menu at a point: items are [icon, label, action] (icon may be null), or null for a line. The
+// desktop app has the same menus (`ui/context.rs`).
+function openMenu(items, x, y) {
   closeMessageMenu();
   messageMenu = el("div", { class: "message-menu", role: "menu", style: `left:${x}px;top:${y}px` },
-    messageActions(said).map(([name, label, act]) => el("button", { type: "button", role: "menuitem", onclick: () => { closeMessageMenu(); act(null); } }, icon(name, 15), label)));
+    items.map((item) => item == null ? el("div", { class: "menu-line", role: "separator" })
+      : el("button", { type: "button", role: "menuitem", onclick: () => { closeMessageMenu(); item[2](); } }, item[0] ? icon(item[0], 15) : el("span", { class: "menu-gap" }), item[1])));
   document.body.append(messageMenu);
+  // Kept inside the window.
+  const box = messageMenu.getBoundingClientRect();
+  if (box.right > innerWidth) messageMenu.style.left = `${Math.max(4, innerWidth - box.width - 4)}px`;
+  if (box.bottom > innerHeight) messageMenu.style.top = `${Math.max(4, innerHeight - box.height - 4)}px`;
+}
+function openMessageMenu(said, x, y) {
+  openMenu(messageActions(said).map(([name, label, act]) => [name, label, () => act(null)]), x, y);
+}
+// A right-click on `node` opens `items()` there.
+function withMenu(node, items) {
+  node.addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    openMenu(items(), event.clientX, event.clientY);
+  });
+  return node;
+}
+// A menu beside a rail button.
+function railMenu(button, items) {
+  const box = button.getBoundingClientRect();
+  openMenu(items, box.right + 6, box.top);
 }
 function closeMessageMenu() {
   messageMenu?.remove();
@@ -2484,7 +2599,8 @@ function diff(edit, message, index) {
   const head = el("div", { class: "path" },
     el("button", { type: "button", class: "ghost icon", "aria-expanded": String(!folded), title: folded ? tr("Show the changes") : tr("Fold the changes"), onclick: flip(foldedDiffs) }, icon(folded ? "chevron-right" : "chevron-down", 13)),
     // Files are on the server: their path is copied.
-    el("button", { type: "button", class: "path-name", title: trf("Copy {path}", { path: edit.path }), onclick: (event) => copyText(edit.path, null).then(() => { event.target.textContent = tr("Path copied"); }) }, edit.path.split("/").slice(-3).join("/")),
+    withMenu(el("button", { type: "button", class: "path-name", title: trf("Copy {path}", { path: edit.path }), onclick: (event) => copyText(edit.path, null).then(() => { event.target.textContent = tr("Path copied"); }) }, edit.path.split("/").slice(-3).join("/")),
+      () => [["copy", tr("Copy path"), () => copyText(edit.path, null)]]),
     el("span", {}, `+${added} −${removed}`));
   if (folded) return el("div", { class: "diff" }, head);
   return el("div", { class: "diff" }, head,
@@ -2531,8 +2647,22 @@ function markdown(text, streaming) {
       return;
     }
     for (const paragraph of block.split(/\n{2,}/)) {
-      const lines = paragraph.split("\n").filter((l) => l.trim());
+      let lines = paragraph.split("\n").filter((l) => l.trim());
+      // A heading starts a paragraph of its own, as the desktop's Markdown draws it.
+      while (lines.length && /^#{1,3}\s/.test(lines[0])) {
+        const level = lines[0].match(/^#+/)[0].length;
+        root.append(el(level === 1 ? "h2" : "h3", {}, ...inline(lines[0].replace(/^#+\s+/, ""))));
+        lines = lines.slice(1);
+      }
       if (!lines.length) continue;
+      // A list item wrapped onto indented lines is one item.
+      if (/^\s*([-*]|\d+\.)\s/.test(lines[0])) {
+        lines = lines.reduce((items, l) => {
+          if (/^\s*([-*]|\d+\.)\s/.test(l) || !items.length) items.push(l);
+          else items[items.length - 1] += ` ${l.trim()}`;
+          return items;
+        }, []);
+      }
       if (lines.every((l) => /^\s*([-*]|\d+\.)\s/.test(l))) {
         root.append(el("ul", {}, lines.map((l) => el("li", {}, inline(l.replace(/^\s*([-*]|\d+\.)\s/, ""))))));
       } else {
@@ -3267,10 +3397,11 @@ function deleteButton(id, label, asking, onDelete) {
 }
 
 // A new agent, or one to change (owners): the same form either way.
-function agentDialog(agent) {
-  const name = el("input", { id: "agent-name", placeholder: "Ada", autocomplete: "off", value: agent?.name || "" });
+// An agent's form: one to change, or a new one (filled in from `preset`, a Marketplace agent).
+function agentDialog(agent, preset) {
+  const name = el("input", { id: "agent-name", placeholder: "Ada", autocomplete: "off", value: agent?.name || preset?.name || "" });
   const instructions = el("textarea", { id: "agent-instructions", rows: 3, placeholder: tr("You fix failing tests.") });
-  instructions.value = agent?.instructions || "";
+  instructions.value = agent?.instructions || preset?.instructions || "";
   const provider = providerPicker("agent", agent?.provider, false);
   const effort = el("select", { id: "agent-effort" },
     [["default", tr("The provider's default")], ["low", tr("Low")], ["medium", tr("Medium")], ["high", tr("High")], ["max", tr("Max")]]
@@ -3282,7 +3413,7 @@ function agentDialog(agent) {
   showEffort();
   const fallback = providerPicker("fallback", agent?.fallback, true);
   // The look: a shape in a colour, like the desktop app's agent page.
-  const look = { ...(agent?.look || lookForId(agent?.id ?? (state.data.agents.reduce((m, a) => Math.max(m, a.id), 0)) + 1)) };
+  const look = { ...(agent?.look || preset?.look || lookForId(agent?.id ?? (state.data.agents.reduce((m, a) => Math.max(m, a.id), 0)) + 1)) };
   const preview = el("div", { class: "look-preview" });
   const colors = el("div", { class: "picker-colors" });
   const shapes = el("div", { class: "picker-shapes" });
@@ -3411,3 +3542,87 @@ $("new-workflow").addEventListener("click", () => workflowDialog(null));
 
 // The language first, so the page's first words are in it.
 loadLanguage().finally(start);
+
+
+// The Marketplace: apps (MCP servers) to add to agents, ready-made agents to start from, and
+// skills to add, from the catalog Rtveli ships (`assets/catalog.json`), as the desktop app has it.
+const market = { tab: "apps", query: "", open: null, picked: new Set(), catalog: null };
+async function openMarket() {
+  state.page = "market";
+  render();
+  if (!market.catalog) {
+    try { market.catalog = await (await fetch("/catalog.json")).json(); } catch (e) { showError(e.message); }
+    if (state.page === "market") render();
+  }
+}
+// The agents that already call an app's server, by its name.
+const agentsWithApp = (app) => state.data.agents.filter((a) => (a.mcp_servers || []).some((m) => m.name.toLowerCase() === app.mcp.name.toLowerCase()));
+async function addApp(app) {
+  const has = agentsWithApp(app).map((a) => a.id);
+  for (const id of market.picked) {
+    const a = agentOf(id);
+    if (!a || has.includes(id)) continue;
+    const spec = {
+      name: a.name, instructions: a.instructions, provider: a.provider, folder: a.folder, fallback: a.fallback ?? null,
+      effort: a.effort ?? null, look: a.look, isolated: a.isolated, needs_review: a.needs_review, plan_first: a.plan_first,
+      mcp_servers: [...(a.mcp_servers || []), app.mcp],
+    };
+    if (!(await run({ command: "update_agent", agent: id, spec }))) return;
+  }
+  market.open = null;
+  market.picked.clear();
+  refresh();
+}
+function renderMarket(data) {
+  const catalog = market.catalog;
+  const q = market.query.trim().toLowerCase();
+  const hit = (...texts) => !q || texts.some((t) => (t || "").toLowerCase().includes(q));
+  const owner = isOwner();
+  const card = (id, face, name, line, about, ...rest) => el("div", { class: "market-card", id },
+    el("div", { class: "market-head" }, face, el("div", { class: "lines" }, el("strong", {}, name), el("div", { class: "note" }, line))),
+    el("p", { class: "note market-about" }, about), ...rest);
+  const initial = (name) => el("span", { class: "tile market-initial" }, name.slice(0, 1).toUpperCase());
+  let cards = [];
+  if (catalog && market.tab === "apps") {
+    cards = catalog.apps.filter((a) => hit(a.name, a.about, a.publisher, a.tags.join(" "))).map((app) => {
+      const has = agentsWithApp(app);
+      const open = market.open === app.id;
+      const actions = el("div", { class: "market-actions" },
+        owner && data.agents.length ? el("button", { id: `market-install-${app.id}`, class: open ? "ghost" : null, onclick: () => { market.open = open ? null : app.id; market.picked.clear(); render(); } }, open ? tr("Close") : tr("Add to agents…")) : null,
+        el("span", { class: "grow" }),
+        el("a", { class: "ghost-link", href: app.homepage, target: "_blank", rel: "noopener noreferrer" }, icon("external-link", 14), tr("Homepage")));
+      const pick = open ? el("div", { class: "market-pick" },
+        el("div", { class: "chips" }, data.agents.map((a) => {
+          const already = has.some((h) => h.id === a.id);
+          const on = already || market.picked.has(a.id);
+          return el("button", { type: "button", class: "chip", id: `market-agent-${app.id}-${a.id}`, "aria-pressed": String(on), disabled: already,
+            onclick: () => { if (market.picked.has(a.id)) market.picked.delete(a.id); else market.picked.add(a.id); render(); } }, agentFace(a.id, 16), el("span", {}, a.name));
+        })),
+        app.needs.length ? el("p", { class: "note" }, trf("Set {variables} where Rtveli runs: the server reads them there.", { variables: app.needs.join(", ") })) : null,
+        el("div", {}, el("button", { class: "primary", id: `market-add-${app.id}`, disabled: market.picked.size === 0, onclick: () => addApp(app) }, tr("Add")))) : null;
+      return card(`market-app-${app.id}`, initial(app.name), app.name, app.tags.length ? `${app.publisher} · ${app.tags.join(", ")}` : app.publisher, app.about,
+        has.length ? el("div", { class: "market-added" }, icon("check", 13), trf("Added to {agents}", { agents: has.map((a) => a.name).join(", ") })) : null,
+        actions, pick);
+    });
+  } else if (catalog && market.tab === "agents") {
+    cards = catalog.agents.filter((a) => hit(a.name, a.about)).map((a) => card(`market-agent-${a.id}`, lookAvatar(a.look, 32), a.name, tr("Agent"), a.about,
+      owner ? el("div", { class: "market-actions" }, el("button", { id: `market-install-${a.id}`, onclick: () => agentDialog(null, a) }, tr("Use"))) : null));
+  } else if (catalog) {
+    const have = new Set((data.skills || []).map((s) => s.name));
+    cards = catalog.skills.filter((s) => hit(s.name, s.description)).map((s) => {
+      const added = have.has(s.name);
+      return card(`market-skill-${s.id}`, el("span", { class: "tile" }, "/"), `/${s.name}`, tr("Skill"), s.description,
+        owner ? el("div", { class: "market-actions" }, el("button", { id: `market-install-${s.id}`, disabled: added,
+          onclick: () => run({ command: "create_skill", spec: { name: s.name, description: s.description, text: s.text } }).then(refresh) }, icon(added ? "check" : "plus", 14), added ? tr("Added") : tr("Add"))) : null);
+    });
+  }
+  const intro = { apps: tr("Tools agents call through MCP. Add one to the agents that need it."), agents: tr("Ready-made agents. Start from one, then pick what it runs on."), skills: tr("Instructions any agent follows when a message starts with /name.") }[market.tab];
+  const search = el("input", { id: "market-search", type: "search", placeholder: tr("Search the Marketplace"), value: market.query, autocomplete: "off" });
+  search.addEventListener("input", () => { market.query = search.value; render(); $("market-search")?.focus(); const box = $("market-search"); if (box) box.setSelectionRange(box.value.length, box.value.length); });
+  $("page").replaceChildren(
+    el("div", { class: "market-title" }, el("h2", {}, tr("Marketplace")), search),
+    el("div", { class: "market-tabs" }, segmented("market-tab", [["apps", tr("Apps")], ["agents", tr("Agents")], ["skills", tr("Skills")]], market.tab, (v) => { market.tab = v; market.open = null; render(); }), el("span", { class: "note" }, intro)),
+    !catalog ? el("p", { class: "note" }, tr("Loading…"))
+      : cards.length ? el("div", { class: "market-grid" }, cards)
+      : el("div", { class: "welcome" }, el("div", { class: "heading" }, tr("Nothing matches")), el("div", { class: "hint" }, tr("Try another word."))));
+}

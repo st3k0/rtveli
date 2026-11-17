@@ -1,0 +1,215 @@
+//! Right-click menus: on a message, a chat, an agent, a workflow, a task, a provider or a file,
+//! the things that can be done with it. Each item does what a button elsewhere does, through the
+//! same `App` action, so it works on a server too; owners' items show only to owners.
+
+use rtveli_core::model::{AgentId, ChannelId, ProviderKind, TaskId, TaskStatus, WorkflowId};
+use rtveli_i18n::tr;
+use rune::{El, PointerPress};
+use rune_kit::{Kit, MenuItem, context_menu};
+
+use super::icons;
+use crate::app::{App, MenuTarget, Said, SettingsTab};
+
+/// The open menu, if a right-click opened one.
+pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
+    let Some(menu) = &app.menu else { return Vec::new() };
+    let manage = app.core.place().can_manage();
+    let at = menu.at;
+    let items = match &menu.target {
+        MenuTarget::Message(said) => return message(said, at, manage, k),
+        MenuTarget::Chat(channel) => chat_items(app, *channel, manage),
+        MenuTarget::Agent(agent) => agent_items(app, *agent, manage),
+        MenuTarget::Workflow(workflow) => workflow_items(*workflow, manage),
+        MenuTarget::Task(task) => task_items(app, *task),
+        MenuTarget::Provider(kind) => provider_items(*kind, manage),
+        MenuTarget::File(path) => file_items(path),
+    };
+    let mut m = context_menu("context-menu", rune::el(), Some(at)).on_close(App::close_menu);
+    for item in items {
+        m = m.item(item);
+    }
+    let mut layer = Vec::new();
+    let _ = m.build(k, &mut layer);
+    layer
+}
+
+/// A chat in the list: open it, mark it read, edit or export it.
+fn chat_items(app: &App, channel: ChannelId, manage: bool) -> Vec<MenuItem> {
+    let mut items = vec![
+        MenuItem::new(tr("Open")).icon(&icons::MESSAGE_SQUARE).on_select(move |s: &mut App| s.in_chat(channel, |_| {})),
+    ];
+    if app.core.unread(channel) > 0 {
+        items.push(
+            MenuItem::new(tr("Mark as read"))
+                .icon(&icons::CHECK)
+                .on_select(move |s: &mut App| s.mark_chat_read(channel)),
+        );
+    }
+    let group = app.core.channel(channel).is_some_and(|c| c.kind == rtveli_core::model::ChannelKind::Group);
+    if manage && group {
+        items.push(
+            MenuItem::new(tr("Edit channel…"))
+                .icon(&icons::PENCIL)
+                .on_select(move |s: &mut App| s.in_chat(channel, App::edit_channel)),
+        );
+    }
+    items.push(MenuItem::new(tr("Export chat…")).icon(&icons::FILE).on_select_tx(move |s: &mut App, tx| {
+        s.in_chat(channel, |s| s.export_chat(tx));
+    }));
+    items
+}
+
+/// An agent (in the list, or a channel's member): its chat, its settings, pausing it, its branch.
+fn agent_items(app: &App, agent: AgentId, manage: bool) -> Vec<MenuItem> {
+    let mut items = vec![MenuItem::new(tr("Open chat")).icon(&icons::MESSAGE_SQUARE).on_select(move |s: &mut App| {
+        s.close_menu();
+        s.open_agent(agent);
+    })];
+    if manage {
+        items.push(MenuItem::new(tr("Edit agent…")).icon(&icons::PENCIL).on_select(move |s: &mut App| {
+            s.close_menu();
+            s.edit_agent(agent);
+        }));
+        let paused = app.core.is_paused(agent);
+        items.push(MenuItem::new(if paused { tr("Resume") } else { tr("Pause") }).on_select(move |s: &mut App| {
+            s.close_menu();
+            s.pause_agent(agent, !paused);
+        }));
+    }
+    if app.core.branch_of(agent).is_some() {
+        items.push(MenuItem::new(tr("Review changes")).icon(&icons::GIT_BRANCH).on_select(move |s: &mut App| {
+            s.close_menu();
+            s.open_changes(agent);
+        }));
+    }
+    items
+}
+
+/// A workflow in the list: run it now, or edit it.
+fn workflow_items(workflow: WorkflowId, manage: bool) -> Vec<MenuItem> {
+    let mut items = Vec::new();
+    if manage {
+        items.push(
+            MenuItem::new(tr("Run now"))
+                .icon(&icons::WORKFLOW)
+                .on_select(move |s: &mut App| s.run_workflow_now(workflow)),
+        );
+    }
+    items.push(MenuItem::new(if manage { tr("Edit workflow…") } else { tr("Open") }).icon(&icons::PENCIL).on_select(
+        move |s: &mut App| {
+            s.close_menu();
+            s.edit_workflow(workflow);
+        },
+    ));
+    items
+}
+
+/// A task: its chat, its form, and where it stands.
+fn task_items(app: &App, task: TaskId) -> Vec<MenuItem> {
+    let Some(t) = app.core.tasks().iter().find(|t| t.id == task) else { return Vec::new() };
+    let mut items = Vec::new();
+    if let Some(channel) = t.spec.channel {
+        items.push(
+            MenuItem::new(tr("Open chat"))
+                .icon(&icons::MESSAGE_SQUARE)
+                .on_select(move |s: &mut App| s.in_chat(channel, |_| {})),
+        );
+    }
+    items.push(MenuItem::new(tr("Edit task…")).icon(&icons::PENCIL).on_select(move |s: &mut App| {
+        s.close_menu();
+        s.edit_task(task);
+    }));
+    for status in TaskStatus::ALL.into_iter().filter(|&st| st != t.status) {
+        let word = rtveli_i18n::trf("Move to {status}", &[("status", &super::plan::status_word(status))]);
+        items.push(MenuItem::new(word).on_select(move |s: &mut App| {
+            s.close_menu();
+            s.move_task(task, status);
+        }));
+    }
+    items
+}
+
+/// A provider on the rail: check it, list its models, or its settings.
+fn provider_items(kind: ProviderKind, manage: bool) -> Vec<MenuItem> {
+    let mut items = Vec::new();
+    if manage && kind.is_program() {
+        items.push(MenuItem::new(tr("Check sign-in")).icon(&icons::SHIELD_CHECK).on_select(move |s: &mut App| {
+            s.close_menu();
+            s.check_provider(kind);
+        }));
+        items.push(MenuItem::new(tr("List models")).icon(&icons::SPARKLES).on_select(move |s: &mut App| {
+            s.close_menu();
+            s.load_models(kind);
+        }));
+    }
+    items.push(MenuItem::new(tr("Provider settings")).icon(&icons::SETTINGS).on_select(|s: &mut App| {
+        s.close_menu();
+        s.open_settings_tab(SettingsTab::Providers);
+    }));
+    items
+}
+
+/// A file: open it, or copy where it is.
+fn file_items(path: &std::path::Path) -> Vec<MenuItem> {
+    let open = path.to_path_buf();
+    let copied = path.display().to_string();
+    vec![
+        MenuItem::new(tr("Open")).icon(&icons::EXTERNAL_LINK).on_select_tx(move |s: &mut App, tx| {
+            s.close_menu();
+            s.open_path(&open, tx);
+        }),
+        MenuItem::new(tr("Copy path")).icon(&icons::COPY).on_select_tx(move |s: &mut App, tx| {
+            s.copy("copy-path".into(), &copied, tx);
+        }),
+    ]
+}
+
+/// A message's menu, while a right-click has it open: the same actions as its hover strip.
+fn message(said: &Said, at: PointerPress, can_manage: bool, k: &Kit) -> Vec<El> {
+    let said = said.clone();
+    let anchor = said.anchor;
+    let mut m = rune_kit::context_menu("message-menu", rune::el(), Some(at)).on_close(App::close_menu);
+    if !said.text.is_empty() {
+        let text = said.text.clone();
+        let key = format!("copy-{}", anchor.0);
+        m = m.item(
+            rune_kit::MenuItem::new(tr("Copy"))
+                .icon(&icons::COPY)
+                .on_select_tx(move |s: &mut App, tx| s.copy(key.clone(), &text, tx)),
+        );
+        let quoted = said.text.clone();
+        m = m.item(
+            rune_kit::MenuItem::new(tr("Quote")).icon(&icons::QUOTE).on_select(move |s: &mut App| s.quote(&quoted)),
+        );
+    }
+    if let Some(message) = said.reply {
+        m = m.item(
+            rune_kit::MenuItem::new(tr("Reply")).icon(&icons::REPLY).on_select(move |s: &mut App| s.reply_to(message)),
+        );
+    }
+    if let Some(again) = said.retry.clone() {
+        m = m.item(
+            rune_kit::MenuItem::new(tr("Ask again"))
+                .icon(&icons::ROTATE_CCW)
+                .on_select(move |s: &mut App| s.retry(again.clone())),
+        );
+    }
+    if let Some(mine) = said.edit.clone() {
+        m = m.item(
+            rune_kit::MenuItem::new(tr("Edit"))
+                .icon(&icons::PENCIL)
+                .on_select(move |s: &mut App| s.begin_edit(anchor, &mine)),
+        );
+    }
+    if can_manage {
+        let last = said.last;
+        m = m.item(
+            rune_kit::MenuItem::new(tr("Fork from here"))
+                .icon(&icons::GIT_BRANCH)
+                .on_select(move |s: &mut App| s.fork_from(last)),
+        );
+    }
+    let mut layer = Vec::new();
+    let _ = m.build(k, &mut layer);
+    layer
+}
