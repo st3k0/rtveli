@@ -18,6 +18,7 @@ pub const M: f32 = 12.0;
 pub const L: f32 = 16.0;
 pub const XL: f32 = 20.0;
 pub const PAGE: f32 = 24.0;
+pub const XXL: f32 = 32.0;
 /// A card row's vertical padding: a line of text and a 24-point control fit in 44.
 pub const ROW_PY: f32 = 10.0;
 

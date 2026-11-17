@@ -8,14 +8,14 @@ use rtveli_core::Place;
 use rtveli_core::model::{ProviderKind, Shape, Swatch};
 use rtveli_i18n::{mark, tr, trf, trn};
 use rune::{El, FileDialogOptions, col, icon, row, spacer, text};
-use rune_kit::glyphs::{CARET_RIGHT, CHEVRON_DOWN};
+use rune_kit::glyphs::CHEVRON_DOWN;
 use rune_kit::{Button, ButtonVariant, Checkbox, Kit, TextArea, TextInput};
 
-use super::{avatar, form, header_bar, logos, model_picker, separator};
+use super::{avatar, form, header_bar, icons, logos, model_picker, separator, style};
 use crate::app::{App, TEMPLATES, Which};
 
 /// The form's width.
-const WIDTH: f32 = 520.0;
+const WIDTH: f32 = style::FORM;
 
 pub fn view(app: &App, k: &Kit) -> El {
     let editor = &app.agent_editor;
@@ -25,36 +25,25 @@ pub fn view(app: &App, k: &Kit) -> El {
         None if app.core.agents().is_empty() => tr("Create your first agent"),
         None => tr("New agent"),
     };
-    let mut header = header_bar("agent-editor-header")
-        .child(avatar::look(editor.look, 22.0))
-        .child(text(title).font(k.ty.ui_medium).color(k.c.text_base))
-        .child(spacer());
-    if !app.core.agents().is_empty() {
-        header = header.child(
-            Button::new(tr("Cancel"))
-                .variant(ButtonVariant::GhostMuted)
-                .on_press(App::close_editor)
-                .build(k)
-                .key("agent-cancel"),
-        );
-    }
+    let header = header_bar("agent-editor-header")
+        .child(avatar::look(editor.look, style::FACE_CHIP))
+        .child(style::header_title(title, k));
 
-    let mut form = col()
-        .key("agent-form")
-        .w_full()
-        .max_w(WIDTH)
-        .gap(18.0)
-        .items_center()
-        .child(avatar::look(editor.look, 88.0).key("agent-avatar").mb(4.0))
-        .child(colors(app, k))
-        .child(shapes(app, k))
-        .child(fields(app, k));
+    // How it looks, in one card: the face as it will be, beside its colours and shapes.
+    let look = style::card(k).padding(style::L).child(
+        row()
+            .w_full()
+            .gap(style::XL)
+            .center_y()
+            .child(avatar::look(editor.look, 72.0).key("agent-avatar"))
+            .child(col().grow(1.0).shrink().min_w(0.0).gap(style::M).child(colors(app, k)).child(shapes(app, k))),
+    );
+    let mut form = col().key("agent-form").w_full().max_w(WIDTH).gap(style::PAGE).child(look).child(fields(app, k));
     if let Some(error) = &editor.error {
         form = form.child(form::error("agent-error", error, k));
     }
-    form = form.child(actions(app, editing.map(|a| a.name()), k));
 
-    let mut body = col().w_full().padding(28.0).gap(40.0).items_center();
+    let mut body = col().w_full().padding(style::PAGE).gap(style::XXL).items_center();
     if editing.is_none() && app.first_run() {
         body = body.child(super::first_run::checklist(app, k, WIDTH));
     }
@@ -65,16 +54,27 @@ pub fn view(app: &App, k: &Kit) -> El {
                 .key("agent-rules")
                 .w_full()
                 .max_w(WIDTH)
-                .gap(10.0)
-                .child(text(tr("What it remembers")).font(k.ty.small_medium).color(k.c.text_muted))
-                .child(super::memory::view(app, Some(agent.id), k))
-                .child(text(tr("Permission rules")).font(k.ty.small_medium).color(k.c.text_muted).pt(14.0))
-                .child(super::rules::list(app, Some(agent.id), k)),
+                .gap(style::PAGE)
+                .child(style::section(
+                    "agent-memory-part".into(),
+                    tr("What it remembers"),
+                    None,
+                    style::card(k).padding(style::L).child(super::memory::view(app, Some(agent.id), k)),
+                    k,
+                ))
+                .child(style::section(
+                    "agent-rules-part".into(),
+                    tr("Permission rules"),
+                    None,
+                    style::card(k).padding(style::L).child(super::rules::list(app, Some(agent.id), k)),
+                    k,
+                )),
         );
     }
     if editing.is_none() {
         body = body.child(suggestions(k));
     }
+    // The footer stays in view under the page, so Save is never scrolled away or cut off.
     col()
         .key("agent-editor")
         .w_full()
@@ -83,24 +83,26 @@ pub fn view(app: &App, k: &Kit) -> El {
         .child(header)
         .child(separator(k))
         .child(super::scrolling("agent-editor-scroll", body))
+        .child(separator(k))
+        .child(actions(app, editing.map(|a| a.name()), k))
 }
 
 /// The agent's colour: a bright row and a deep one.
 fn colors(app: &App, k: &Kit) -> El {
     let chosen = app.agent_editor.look.color;
-    let mut rows = col().key("agent-colors").gap(10.0).items_center();
+    let mut rows = col().key("agent-colors").gap(6.0);
     for line in Swatch::ALL.chunks(9) {
-        let mut out = row().gap(10.0);
+        let mut out = row().gap(6.0);
         for &swatch in line {
             let i = Swatch::ALL.iter().position(|&s| s == swatch).unwrap_or(0);
-            let dot = rune::el().size(22.0, 22.0).radius(11.0).fill(avatar::swatch_color(swatch));
+            let dot = rune::el().size(20.0, 20.0).radius(10.0).fill(avatar::swatch_color(swatch));
             let ring = row()
                 .key(format!("color-{i}"))
                 .role("button")
                 .label(swatch_name(swatch))
                 .focusable(true)
-                .size(30.0, 30.0)
-                .radius(15.0)
+                .size(28.0, 28.0)
+                .radius(14.0)
                 .center()
                 .border(2.0, if swatch == chosen { k.c.border_focus } else { rune::Color::TRANSPARENT })
                 .child(dot)
@@ -115,7 +117,7 @@ fn colors(app: &App, k: &Kit) -> El {
 /// The agent's shape, each drawn in the chosen colour.
 fn shapes(app: &App, k: &Kit) -> El {
     let look = app.agent_editor.look;
-    let mut out = row().key("agent-shapes").gap(4.0).flex_wrap().justify_center();
+    let mut out = row().key("agent-shapes").gap(4.0).flex_wrap();
     for (i, &shape) in Shape::ALL.iter().enumerate() {
         let chosen = shape == look.shape;
         let tile = row()
@@ -123,13 +125,13 @@ fn shapes(app: &App, k: &Kit) -> El {
             .role("button")
             .label(shape_name(shape))
             .focusable(true)
-            .size(38.0, 38.0)
-            .radius(11.0)
+            .size(34.0, 34.0)
+            .radius(style::R_ROW)
             .center()
             .border(2.0, if chosen { k.c.border_focus } else { rune::Color::TRANSPARENT })
-            .child(avatar::look(rtveli_core::model::Look { shape, color: look.color }, 26.0))
+            .child(avatar::look(rtveli_core::model::Look { shape, color: look.color }, 22.0))
             .on_press(move |s: &mut App| s.set_shape(shape));
-        out = out.child(if chosen { tile.fill(super::style::hovered(k)) } else { k.interactive(tile) });
+        out = out.child(if chosen { tile.fill(style::selected(k)) } else { k.interactive(tile) });
     }
     out
 }
@@ -152,7 +154,7 @@ fn fields(app: &App, k: &Kit) -> El {
         .key("agent-instructions");
     let mut out = col()
         .w_full()
-        .gap(16.0)
+        .gap(style::XL)
         .child(labelled(mark("Name"), mark("A short handle; mention it with @ in channels."), name, k))
         .child(labelled(mark("What should this agent help with?"), "", instructions, k))
         .child(model_button(app, Which::Main, k));
@@ -164,9 +166,9 @@ fn fields(app: &App, k: &Kit) -> El {
 /// they're passed as `mark("…")`.
 fn labelled(label: &str, help: &str, control: El, k: &Kit) -> El {
     let mut out =
-        col().w_full().gap(6.0).child(text(tr(label)).font(k.ty.ui_medium).color(k.c.text_muted)).child(control);
+        col().w_full().gap(6.0).child(text(tr(label)).font(k.ty.ui_medium).color(k.c.text_base)).child(control);
     if !help.is_empty() {
-        out = out.child(text(tr(help)).font(k.ty.small).color(k.c.text_faint).wrap().w_full());
+        out = out.child(text(tr(help)).font(k.ty.small).color(k.c.text_muted).wrap().w_full());
     }
     out
 }
@@ -202,14 +204,14 @@ fn model_button(app: &App, which: Which, k: &Kit) -> El {
         .label(choose)
         .focusable(true)
         .w_full()
-        .h(48.0)
-        .px(14.0)
-        .gap(8.0)
+        .h(40.0)
+        .px(style::M)
+        .gap(style::S)
         .center_y()
-        .radius(12.0)
-        .fill(super::style::subtle(k))
+        .radius(style::R_ROW)
+        .fill(style::subtle(k))
         .border(1.0, if open { k.c.border_focus } else { k.c.border_weak })
-        .child(text(label).font(k.ty.ui).color(k.c.text_muted))
+        .child(text(label).font(k.ty.ui_medium).color(k.c.text_base))
         .child(spacer())
         .child(value)
         .child(icon(&CHEVRON_DOWN, 12.0).color(k.c.text_muted))
@@ -286,11 +288,11 @@ fn more(app: &App, k: &Kit) -> El {
         .label(tr("More options"))
         .focusable(true)
         .w_full()
-        .gap(8.0)
+        .gap(style::S)
         .py(4.0)
         .center_y()
-        .child(icon(if editor.more { &CHEVRON_DOWN } else { &CARET_RIGHT }, 12.0).color(k.c.text_muted))
-        .child(text(tr("More options")).font(k.ty.small_medium).color(k.c.text_muted))
+        .child(style::chevron(editor.more, k))
+        .child(text(tr("More options")).font(k.ty.ui_medium).color(k.c.text_base))
         .child(text(summary).font(k.ty.small).color(k.c.text_faint).truncate().shrink())
         .on_press(App::toggle_more);
     let mut out = col().w_full().gap(14.0).child(toggle);
@@ -452,57 +454,72 @@ fn folder_picker(app: &App, k: &Kit) -> El {
     if app.core.place() == Place::Here { field.child(choose) } else { field }
 }
 
-/// Create (or Save), and for an agent that exists, Delete.
+/// The page's footer: Delete (for an agent that exists) at the left, then Cancel and Create (or
+/// Save) at the right, as every form has them.
 fn actions(app: &App, editing: Option<&str>, k: &Kit) -> El {
     let editor = &app.agent_editor;
-    let save = Button::new(if editing.is_some() { tr("Save") } else { tr("Create agent") })
-        .variant(ButtonVariant::Submit)
-        .on_press(App::save_agent)
-        .build(k)
-        .key("agent-save");
-    let mut out = col().w_full().gap(10.0).items_center().pt(6.0).child(save);
+    let mut bar = row().key("agent-actions").w_full().px(style::PAGE).py(style::M).gap(style::S).center_y();
     if let Some(name) = editing {
-        out = out.child(if editor.confirm_delete {
-            row()
-                .gap(10.0)
-                .center_y()
-                .child(
-                    text(trf("Delete {name} and its direct messages?", &[("name", name)]))
-                        .font(k.ty.ui)
-                        .color(k.c.danger.fg),
-                )
-                .child(
-                    Button::new(tr("Delete"))
-                        .variant(ButtonVariant::Danger)
-                        .on_press(App::delete_agent)
-                        .build(k)
-                        .key("agent-confirm-delete"),
-                )
+        bar = if editor.confirm_delete {
+            bar.child(
+                text(trf("Delete {name} and its direct messages?", &[("name", name)]))
+                    .font(k.ty.ui)
+                    .color(k.c.danger.fg)
+                    .wrap()
+                    .shrink(),
+            )
+            .child(
+                Button::new(tr("Delete"))
+                    .variant(ButtonVariant::Danger)
+                    .on_press(App::delete_agent)
+                    .build(k)
+                    .key("agent-confirm-delete"),
+            )
         } else {
-            Button::new(tr("Delete agent"))
-                .variant(ButtonVariant::GhostMuted)
-                .on_press(App::delete_agent)
-                .build(k)
-                .key("agent-delete")
-        });
+            bar.child(
+                Button::new(tr("Delete agent"))
+                    .variant(ButtonVariant::GhostMuted)
+                    .icon(&icons::TRASH_2)
+                    .on_press(App::delete_agent)
+                    .build(k)
+                    .key("agent-delete"),
+            )
+        };
     }
-    out
+    bar = bar.child(spacer());
+    if !app.core.agents().is_empty() {
+        bar = bar.child(
+            Button::new(tr("Cancel"))
+                .variant(ButtonVariant::GhostMuted)
+                .on_press(App::close_editor)
+                .build(k)
+                .key("agent-cancel"),
+        );
+    }
+    bar.child(
+        Button::new(if editing.is_some() { tr("Save") } else { tr("Create agent") })
+            .variant(ButtonVariant::Submit)
+            .on_press(App::save_agent)
+            .build(k)
+            .key("agent-save"),
+    )
 }
 
 /// Ready-made agents to start from: pressing one fills in the form.
 fn suggestions(k: &Kit) -> El {
-    let mut cards = row().w_full().gap(12.0).flex_wrap().justify_center();
+    let mut cards = row().w_full().gap(style::S).flex_wrap();
     for (i, template) in TEMPLATES.iter().enumerate() {
         let card = row()
             .key(format!("template-{i}"))
             .role("button")
             .label(trf("Start from {name}", &[("name", template.name)]))
             .focusable(true)
-            .w(260.0)
-            .padding(14.0)
-            .gap(12.0)
+            .w(300.0)
+            .padding(style::M)
+            .gap(style::M)
             .center_y()
-            .radius(14.0)
+            .radius(style::R_CARD)
+            .fill(style::subtle(k))
             .border(1.0, k.c.border_weak)
             .child(avatar::look(template.look, 40.0))
             .child(
@@ -519,8 +536,8 @@ fn suggestions(k: &Kit) -> El {
     col()
         .key("agent-suggestions")
         .w_full()
-        .max_w(820.0)
-        .gap(12.0)
+        .max_w(WIDTH)
+        .gap(style::S)
         .child(text(tr("Suggestions")).font(k.ty.small_medium).color(k.c.text_muted))
         .child(cards)
 }

@@ -54,6 +54,18 @@ pub fn view(app: &App, k: &Kit) -> El {
     let mut list = col().key("sidebar-list").w_full().px(S).pb(M).gap(2.0);
     if rows.is_empty() {
         list = list.child(empty(if query.is_empty() { nothing } else { tr("Nothing matches.") }, k));
+        // With no agents at all, the way to make the first one, where the list would be.
+        if query.is_empty() && manage && app.core.agents().is_empty() && app.section != Section::Workflows {
+            list = list.child(
+                row().px(S).child(
+                    rune_kit::Button::new(tr("New agent"))
+                        .icon(&icons::PLUS)
+                        .on_press(App::new_agent)
+                        .build(k)
+                        .key("sidebar-new-agent"),
+                ),
+            );
+        }
     }
     list = list.children(rows);
 

@@ -65,8 +65,8 @@ function Event({ children }: { children: ReactNode }) {
 
 function StepRow({ label, state }: { label: ReactNode; state: string }) {
   return (
-    <p className="flex items-center gap-2 rounded-lg bg-app-tone px-3 py-1.5 text-[13px]">
-      <i className={`size-1.5 rounded-full ${state === "running" ? "bg-app-sky" : "bg-app-faint"}`} />
+    <p className="flex items-center gap-2 rounded-lg border border-app-line bg-app-tone px-3 py-1.5 text-[13px]">
+      <i className={`size-2 rounded-full ${state === "running" ? "bg-app-sky" : "border-[1.5px] border-app-faint"}`} />
       <span className="flex-1 truncate">{label}</span>
       <span className="text-xs text-app-faint">{state}</span>
     </p>
@@ -127,7 +127,7 @@ export function AskPiece() {
         <Avatar {...DATO} size={22} />
       </Channel>
       <Mine>@Rusa the booking test fails. Fix it, then get Dato to review.</Mine>
-      <p className="rounded-xl bg-app-tone px-3.5 py-2.5 text-app-faint">Message #harvest</p>
+      <p className="rounded-xl border border-app-line bg-app-tone px-3.5 py-2.5 text-app-faint">Message #harvest</p>
     </Piece>
   );
 }
@@ -139,16 +139,14 @@ export function PermissionPiece() {
         <p>I'll run the tests first.</p>
         <StepRow label="Run `cargo test`" state="pending" />
       </Turn>
-      <div className="rounded-xl border border-amber/70 bg-app-tone p-4">
-        <div className="flex gap-3">
-          <Avatar {...RUSA} size={32} />
-          <div>
-            <p className="text-xs text-app-muted">Rusa asks to</p>
-            <p className="mt-0.5">Run `cargo test`</p>
-          </div>
-        </div>
-        <p className="mt-4 flex flex-wrap gap-2">
-          <span className={`${chip} bg-app-text text-app`}>Allow once</span>
+      <div className="overflow-hidden rounded-xl border border-amber/45 bg-app-tone">
+        <p className="flex items-center gap-2 bg-amber/15 px-3 py-2 text-xs font-medium">
+          <Avatar {...RUSA} size={16} />
+          Rusa asks to
+        </p>
+        <p className="px-3 pt-3 font-mono text-[13px]">Run `cargo test`</p>
+        <p className="flex flex-wrap gap-2 p-3">
+          <span className={`${chip} bg-app-accent text-white`}>Allow once</span>
           <span className={`${chip} bg-app-raised`}>Always allow</span>
           <span className={`${chip} bg-app-raised`}>Reject</span>
         </p>
@@ -215,7 +213,7 @@ export function MergePiece() {
         <p>The tests pass, and the fix is right. Ready to merge.</p>
       </Turn>
       <p className="flex flex-wrap gap-2 border-t border-app-line pt-4">
-        <span className={`${chip} bg-app-text text-app`}>Merge</span>
+        <span className={`${chip} bg-app-accent text-white`}>Merge</span>
         <span className={`${chip} bg-app-raised`}>Open a pull request</span>
         <span className={`${chip} bg-app-raised`}>Discard</span>
       </p>
