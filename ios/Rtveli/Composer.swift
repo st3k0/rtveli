@@ -73,7 +73,7 @@ struct Composer: View {
                     }
                     .accessibilityLabel(tr("Don't reply"))
                 }
-                .font(.footnote).foregroundStyle(.secondary)
+                .font(Theme.small).foregroundStyle(.secondary)
             }
             if !draft.attachments.isEmpty || store.uploading > 0 {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -100,6 +100,7 @@ struct Composer: View {
                 .accessibilityLabel(tr("Attach a file"))
 
                 TextField(tr("Message"), text: text, selection: caret, axis: .vertical)
+                    .font(Theme.text)
                     .lineLimit(1...6)
                     .focused($typing)
                     .padding(.horizontal, 12).padding(.vertical, 8)
@@ -121,7 +122,7 @@ struct Composer: View {
                 .accessibilityIdentifier("composer-send")
             }
             ComposerChips(channel: channel)
-            Text(note).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+            Text(note).font(Theme.small).foregroundStyle(.secondary).lineLimit(2)
                 .accessibilityIdentifier("composer-note")
         }
         .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 6)
@@ -272,7 +273,7 @@ private struct SeveralPicker: View {
     var body: some View {
         let snapshot = store.snapshot
         FlowButtons(spacing: 6) {
-            Text(tr("Ask at once:")).font(.caption).foregroundStyle(.secondary)
+            Text(tr("Ask at once:")).font(Theme.small).foregroundStyle(.secondary)
             ForEach(channel.members, id: \.self) { id in
                 if let agent = snapshot?.agent(id) {
                     let on = picked.contains(id)
@@ -291,7 +292,7 @@ private struct SeveralPicker: View {
                 }
             }
             Text(picked.count < 2 ? tr("Pick two or three.") : trn(picked.count, "Each of the {n} tries on its own.", "Each of the {n} tries on its own."))
-                .font(.caption).foregroundStyle(.tertiary)
+                .font(Theme.small).foregroundStyle(.tertiary)
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("several-pick")
@@ -321,7 +322,7 @@ private struct Chip: View {
 
 extension View {
     fileprivate func chipStyle(on: Bool) -> some View {
-        font(.caption)
+        font(Theme.small)
             .foregroundStyle(on ? Theme.info : Color.secondary)
             .padding(.horizontal, 9).padding(.vertical, 5)
             .background(on ? Theme.info.opacity(0.16) : Theme.tone, in: Capsule())
@@ -346,7 +347,7 @@ private struct SuggestionList: View {
                         glyph(suggestion)
                         Text(suggestion.kind == .skill ? "/" + suggestion.text : suggestion.text).lineLimit(1).truncationMode(.head)
                         Spacer(minLength: 4)
-                        Text(suggestion.detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        Text(suggestion.detail).font(Theme.small).foregroundStyle(.secondary).lineLimit(1)
                     }
                     .padding(.horizontal, 10).padding(.vertical, 7)
                     .contentShape(Rectangle())
@@ -356,7 +357,7 @@ private struct SuggestionList: View {
                 if suggestion.id != offered.last?.id { Divider() }
             }
         }
-        .font(.callout)
+        .font(Theme.text)
         .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.border, lineWidth: 0.5))
     }

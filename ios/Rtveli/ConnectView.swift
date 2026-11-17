@@ -16,8 +16,8 @@ struct ConnectView: View {
         ScrollView {
             VStack(spacing: 20) {
                 Image("Logo").resizable().scaledToFit().frame(width: 96, height: 96).accessibilityHidden(true)
-                Text(verbatim: "Rtveli").font(.largeTitle.bold())
-                Text(tr("Open the invite link you were given, or paste it here.")).multilineTextAlignment(.center).foregroundStyle(.secondary)
+                Text(verbatim: "Rtveli").font(Theme.display)
+                Text(tr("Open the invite link you were given, or paste it here.")).font(Theme.text).multilineTextAlignment(.center).foregroundStyle(.secondary)
 
                 VStack(spacing: 12) {
                     TextField(tr("Invite link"), text: $link, axis: .vertical)
@@ -37,7 +37,7 @@ struct ConnectView: View {
                         .accessibilityIdentifier("connect-link")
 
                     if let error = store.signInError {
-                        Text(error).font(.callout).foregroundStyle(Theme.bad).frame(maxWidth: .infinity, alignment: .leading)
+                        Text(error).font(Theme.text).foregroundStyle(Theme.bad).frame(maxWidth: .infinity, alignment: .leading)
                             .accessibilityIdentifier("connect-error")
                     }
 
@@ -70,7 +70,7 @@ struct ConnectView: View {
                 }
 
                 Text(tr("Rtveli runs your agents on a server or on your computer. This app talks to them from here: an owner there makes your link."))
-                    .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    .font(Theme.small).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
             .padding(24)
             .frame(maxWidth: 440)

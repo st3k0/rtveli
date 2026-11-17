@@ -10,7 +10,7 @@ struct PlanPill: View {
         HStack(spacing: 4) {
             ForEach(usage.prefix(2)) { PlanRing(usage: $0, size: 28) }
             if usage.count > 2 {
-                Text("+" + String(usage.count - 2)).font(.footnote.weight(.medium)).foregroundStyle(.secondary)
+                Text("+" + String(usage.count - 2)).font(Theme.smallStrong).foregroundStyle(.secondary)
                     .padding(.horizontal, 3)
             }
         }
@@ -31,7 +31,7 @@ struct PlanLimitsView: View {
                     ForEach(usage) { PlanCard(usage: $0) }
                     if !usage.isEmpty {
                         Text(tr("As each provider last said. One shows here once an agent on it has run."))
-                            .font(.footnote).foregroundStyle(.secondary)
+                            .font(Theme.small).foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 4)
                     }
@@ -63,7 +63,7 @@ private struct PlanCard: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
                 PlanRing(usage: usage, size: 36)
-                Text(providerName(usage.kind)).font(.headline)
+                Text(providerName(usage.kind)).font(Theme.strong)
             }
             .padding(16)
             ForEach(usage.windows, id: \.label) { window in
@@ -74,9 +74,10 @@ private struct PlanCard: View {
                         Spacer(minLength: 8)
                         Text(window.leftText).monospacedDigit()
                     }
+                    .font(Theme.text)
                     Meter(fraction: window.left / 100, tint: window.level.color)
                     if let reset = window.resetText {
-                        Text(reset).font(.footnote).foregroundStyle(.secondary)
+                        Text(reset).font(Theme.small).foregroundStyle(.secondary)
                     }
                 }
                 .padding(16)

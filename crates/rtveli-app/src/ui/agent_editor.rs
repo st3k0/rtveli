@@ -164,7 +164,7 @@ fn fields(app: &App, k: &Kit) -> El {
 /// they're passed as `mark("…")`.
 fn labelled(label: &str, help: &str, control: El, k: &Kit) -> El {
     let mut out =
-        col().w_full().gap(6.0).child(text(tr(label)).font(k.ty.small_medium).color(k.c.text_muted)).child(control);
+        col().w_full().gap(6.0).child(text(tr(label)).font(k.ty.ui_medium).color(k.c.text_muted)).child(control);
     if !help.is_empty() {
         out = out.child(text(tr(help)).font(k.ty.small).color(k.c.text_faint).wrap().w_full());
     }

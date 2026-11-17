@@ -21,7 +21,7 @@ pub fn view(app: &App, channel: &Channel, k: &Kit) -> El {
     };
     let bar = header_bar("details-header")
         .px(12.0)
-        .child(text(tr("Details")).font(k.ty.small_medium).color(k.c.text_faint))
+        .child(text(tr("Details")).font(k.ty.ui_medium).color(k.c.text_base))
         .child(spacer())
         .child(panes::right_toggle(app, k));
     col()
@@ -48,7 +48,7 @@ fn agent_parts(app: &App, agent: &Agent, channel: &Channel, k: &Kit) -> Vec<El> 
                     .shrink()
                     .min_w(0.0)
                     .gap(4.0)
-                    .child(text(agent.name().to_string()).font(k.ty.body_medium).color(k.c.text_base).truncate())
+                    .child(text(agent.name().to_string()).font(super::title(k)).color(k.c.text_base).truncate())
                     .child(row().child(status_pill(status_color(status, k), &tr(status_label(status)), k))),
             ),
     );
@@ -236,7 +236,7 @@ fn channel_parts(app: &App, channel: &Channel, k: &Kit) -> Vec<El> {
                         .shrink()
                         .min_w(0.0)
                         .gap(4.0)
-                        .child(text(channel.name().to_string()).font(k.ty.body_medium).color(k.c.text_base).truncate())
+                        .child(text(channel.name().to_string()).font(super::title(k)).color(k.c.text_base).truncate())
                         .child(
                             text(trn(channel.spec.members.len() as u64, "{n} agent", "{n} agents", &[]))
                                 .font(k.ty.small)
@@ -329,7 +329,7 @@ fn member(app: &App, agent: AgentId, channel: &Channel, k: &Kit) -> El {
         name = name.child(
             text(tr("Lead"))
                 .key(format!("lead-badge-{}", agent.0))
-                .font(k.ty.text_xsmall_medium)
+                .font(k.ty.small_medium)
                 .color(k.c.info.fg)
                 .px(6.0)
                 .py(1.0)
@@ -457,7 +457,7 @@ fn fact_row(key: &str, glyph: El, label: String, value: El, k: &Kit) -> El {
                 .shrink()
                 .min_w(0.0)
                 .gap(3.0)
-                .child(text(label).font(k.ty.text_xsmall_medium).color(k.c.text_faint))
+                .child(text(label).font(k.ty.small_medium).color(k.c.text_faint))
                 .child(value),
         )
 }

@@ -172,7 +172,7 @@ pub fn webhooks(app: &App, k: &Kit) -> El {
     );
     let mut body = card(k)
         .child(form::field(mark("Name"), mark("What posts to it, in a few words."), name, k))
-        .child(text(tr("Its tasks go to")).font(k.ty.small_medium).color(k.c.text_muted))
+        .child(text(tr("Its tasks go to")).font(k.ty.ui_medium).color(k.c.text_muted))
         .child(who)
         .child(start)
         .child(row().child(Button::new(tr("Make a webhook")).on_press(App::create_hook).build(k).key("hook-create")));

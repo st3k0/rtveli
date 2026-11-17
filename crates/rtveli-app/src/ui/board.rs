@@ -240,9 +240,9 @@ fn task_form(app: &App, k: &Kit) -> El {
         .border(1.0, k.c.border_weak)
         .child(title)
         .child(notes)
-        .child(text(tr("Who does it")).font(k.ty.small_medium).color(k.c.text_muted))
+        .child(text(tr("Who does it")).font(k.ty.ui_medium).color(k.c.text_muted))
         .child(who)
-        .child(text(tr("Where it's worked on")).font(k.ty.small_medium).color(k.c.text_muted))
+        .child(text(tr("Where it's worked on")).font(k.ty.ui_medium).color(k.c.text_muted))
         .child(place);
     if let Some(error) = &editor.error {
         out = out.child(form::error("task-error", error, k));

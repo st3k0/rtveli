@@ -54,14 +54,14 @@ private struct WorkflowLabel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(workflow.name).font(.headline).lineLimit(1)
+            Text(workflow.name).font(Theme.strong).lineLimit(1)
             if let run = workflow.run {
                 Text(run.awaitsApproval ? tr("Waiting for approval") : tr("Running"))
-                    .font(.subheadline).foregroundStyle(run.awaitsApproval ? Theme.warn : Theme.info)
+                    .font(Theme.small).foregroundStyle(run.awaitsApproval ? Theme.warn : Theme.info)
             } else if let schedule = workflow.scheduleText {
-                Text(schedule).font(.subheadline).foregroundStyle(.secondary)
+                Text(schedule).font(Theme.small).foregroundStyle(.secondary)
             }
-            Text(detail).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+            Text(detail).font(Theme.small).foregroundStyle(.secondary).lineLimit(1)
         }
         .padding(.vertical, 2)
     }

@@ -63,7 +63,7 @@ struct Banner: View {
         if let message = store.banner {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Image(systemName: store.offline ? "wifi.slash" : "exclamationmark.triangle.fill")
-                Text(message).font(.callout).frame(maxWidth: .infinity, alignment: .leading)
+                Text(message).font(Theme.text).frame(maxWidth: .infinity, alignment: .leading)
                 if !store.offline {
                     Button { store.dismissBanner() } label: { Image(systemName: "xmark") }
                         .accessibilityLabel(tr("Close"))
@@ -172,14 +172,14 @@ struct ChatRow: View {
             face(snapshot)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(agent?.name ?? "# \(channel.name)").font(.headline).lineLimit(1)
+                    Text(agent?.name ?? "# \(channel.name)").font(Theme.strong).lineLimit(1)
                     Spacer(minLength: 4)
                     if let preview = channel.preview {
-                        Text(Clock.short(preview.at)).font(.caption).foregroundStyle(.secondary)
+                        Text(Clock.short(preview.at)).font(Theme.small).foregroundStyle(.secondary)
                     }
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    line(snapshot).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                    line(snapshot).font(Theme.small).foregroundStyle(.secondary).lineLimit(2)
                     Spacer(minLength: 4)
                     if channel.asking {
                         Circle().fill(Theme.warn).frame(width: 9, height: 9).accessibilityLabel(tr("Waits for an answer"))

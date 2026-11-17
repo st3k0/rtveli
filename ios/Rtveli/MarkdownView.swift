@@ -29,7 +29,7 @@ private struct MarkdownBlockView: View, Equatable {
         case .paragraph(let text):
             line(text)
         case .heading(let level, let text):
-            line(text).font(level <= 1 ? .title3.bold() : level == 2 ? .headline : .subheadline.weight(.semibold))
+            line(text).font(level <= 1 ? Theme.title : Theme.strong)
                 .padding(.top, 2)
         case .list(let items):
             VStack(alignment: .leading, spacing: 4) {
@@ -60,7 +60,7 @@ private struct MarkdownBlockView: View, Equatable {
                         }
                     }
                 }
-                .font(.callout)
+                .font(Theme.text)
                 .padding(10)
             }
             .background(Theme.tone.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
@@ -82,7 +82,7 @@ private struct CodeBlock: View {
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            Text(text).font(.callout.monospaced()).textSelection(.enabled)
+            Text(text).font(Theme.mono).textSelection(.enabled)
                 .padding(.horizontal, 12).padding(.vertical, 10)
                 .padding(.trailing, 28)
         }

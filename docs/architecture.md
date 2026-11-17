@@ -826,6 +826,14 @@ marked dirty and written in one transaction per poll.
   notifications, panes), kept by `Places` as `prefs.json`. A missing field takes its default, a broken
   file starts over with a warning, and the older `notifications-off` marker is read once and folded
   in. `ui::kit` builds one `Kit` per theme and text size; Large adds two points to every style.
+- **Three text sizes and code, in every client.** small 11/16 (captions, timestamps, counts,
+  section headers), text 13/20 (everything read or pressed; names at medium weight), title 15/20
+  (headings, Markdown h1), mono 12/18 (code, paths, diffs). `ui::tidy` folds rune-kit's other slots
+  into these, `ui::title` and `ui::markdown_style` give headings and Markdown the same scale, and
+  `text_comes_in_three_sizes_and_code` keeps it so. The web client has the same four as `--small`,
+  `--text`, `--title` and `--mono` in `style.css`, and Large raises each by 2px there too; the iOS
+  app maps them to Dynamic Type styles in `Theme` (`.caption`, `.subheadline`, `.headline`,
+  `.footnote.monospaced()`).
 - **A tool call keeps its input and output.** `ToolCall::input` (the command, or its arguments) and
   `output` (text content or `rawOutput` from ACP, `aggregatedOutput` from Codex) are optional fields,
   so stored messages need no migration. `ToolCall::keep_output` keeps the last 16 KB from a line

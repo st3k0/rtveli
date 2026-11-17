@@ -90,7 +90,7 @@ struct ChatView: View {
                     withAnimation { position.scrollTo(id: Self.end, anchor: .bottom) }
                 } label: {
                     Label(fresh > 0 ? trn(fresh, "{n} new", "{n} new") : tr("Latest"), systemImage: "arrow.down")
-                        .font(.footnote.weight(.semibold))
+                        .font(Theme.smallStrong)
                         .padding(.horizontal, 12).padding(.vertical, 8)
                         .background(.regularMaterial, in: Capsule())
                         .overlay(Capsule().stroke(Theme.border, lineWidth: 0.5))
@@ -145,9 +145,9 @@ private struct ChatTitle: View {
                 agentFace(agent, in: snapshot, size: 26, busy: snapshot?.agent(agent)?.status.isBusy == true)
             }
             VStack(spacing: 0) {
-                Text(channel.kind == .direct ? channel.name : "# \(channel.name)").font(.headline).lineLimit(1)
+                Text(channel.kind == .direct ? channel.name : "# \(channel.name)").font(Theme.title).lineLimit(1)
                 if let line = subtitle(snapshot) {
-                    Text(line).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    Text(line).font(Theme.small).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
         }
@@ -175,7 +175,7 @@ private struct EarlierRow: View {
                 if loading { ProgressView() }
                 Text(tr("Earlier messages"))
             }
-            .font(.footnote).frame(maxWidth: .infinity)
+            .font(Theme.small).frame(maxWidth: .infinity)
         }
         .buttonStyle(.borderless)
         .disabled(loading)
@@ -195,8 +195,8 @@ private struct Welcome: View {
         let snapshot = store.snapshot
         let members = channel.members.compactMap { snapshot?.agent($0) }
         VStack(alignment: .leading, spacing: 12) {
-            Text(channel.kind == .direct ? channel.name : "# \(channel.name)").font(.title2.bold())
-            Text(hint(members, snapshot)).foregroundStyle(.secondary)
+            Text(channel.kind == .direct ? channel.name : "# \(channel.name)").font(Theme.title)
+            Text(hint(members, snapshot)).font(Theme.text).foregroundStyle(.secondary)
             ForEach(members) { agent in
                 Button {
                     var draft = store.drafts[channel.id] ?? .init()
@@ -207,8 +207,8 @@ private struct Welcome: View {
                     HStack(spacing: 10) {
                         AgentFace(look: agent.face, size: 32)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(agent.name).font(.headline).foregroundStyle(.primary)
-                            Text(agent.role.isEmpty ? agent.runsOn : agent.role).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                            Text(agent.name).font(Theme.strong).foregroundStyle(.primary)
+                            Text(agent.role.isEmpty ? agent.runsOn : agent.role).font(Theme.small).foregroundStyle(.secondary).lineLimit(2)
                         }
                         Spacer(minLength: 0)
                     }
@@ -301,7 +301,7 @@ private struct WorkingRows: View {
         HStack(alignment: .top, spacing: 10) {
             agentFace(agent, in: snapshot, size: 32)
             HStack(spacing: 8) { content() }
-                .font(.subheadline).foregroundStyle(.secondary)
+                .font(Theme.small).foregroundStyle(.secondary)
                 .padding(.horizontal, 12).padding(.vertical, 8)
                 .background(Theme.tone, in: RoundedRectangle(cornerRadius: 14))
         }
@@ -378,7 +378,7 @@ private struct QueueList: View {
                 .accessibilityIdentifier("queued-\(item.id)")
             }
         }
-        .font(.footnote)
+        .font(Theme.small)
         .padding(.horizontal, 12).padding(.vertical, 8)
         .background(Theme.tone, in: RoundedRectangle(cornerRadius: 14))
         .padding(.leading, 42)
@@ -411,8 +411,8 @@ private struct Asks: View {
             HStack(alignment: .top, spacing: 10) {
                 agentFace(ask.agent, in: snapshot, size: 28)
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(trf("{name} asks to", ["name": name])).font(.caption).foregroundStyle(.secondary)
-                    Text(inlineMarkdown(ask.request.title)).font(.callout.weight(.medium))
+                    Text(trf("{name} asks to", ["name": name])).font(Theme.small).foregroundStyle(.secondary)
+                    Text(inlineMarkdown(ask.request.title)).font(Theme.strong)
                     FlowButtons {
                         ForEach(Array(ask.request.options.enumerated()), id: \.element.id) { index, option in
                             let answer = { Task { await store.run(.answerPermission(channel: channel.id, agent: ask.agent, optionID: option.id)) } }
