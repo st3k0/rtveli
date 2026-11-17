@@ -48,6 +48,8 @@ pub fn router_with(engine: Engine, rates: crate::limits::Rates) -> Router {
         .route("/app.js", get(|| async { file("text/javascript; charset=utf-8", include_str!("web/app.js")) }))
         .route("/icons.js", get(|| async { file("text/javascript; charset=utf-8", include_str!("web/icons.js")) }))
         .route("/style.css", get(|| async { file("text/css; charset=utf-8", include_str!("web/style.css")) }))
+        // The Marketplace's listings, as the desktop app reads them.
+        .route("/catalog.json", get(|| async { file("application/json", rtveli_core::CATALOG_JSON) }))
         // What changed lately: the same page the desktop app's Help opens.
         .route(
             "/whats-new.md",

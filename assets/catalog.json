@@ -1,0 +1,322 @@
+{
+  "apps": [
+    {
+      "id": "github",
+      "name": "GitHub",
+      "about": "Read and change issues, pull requests, branches and files on GitHub.",
+      "publisher": "GitHub",
+      "homepage": "https://github.com/github/github-mcp-server",
+      "mcp": {
+        "name": "github",
+        "source": "https://api.githubcopilot.com/mcp/"
+      },
+      "needs": [],
+      "tags": [
+        "code",
+        "issues"
+      ]
+    },
+    {
+      "id": "git",
+      "name": "Git",
+      "about": "Read a repository's history, diffs and branches, and make commits.",
+      "publisher": "Model Context Protocol",
+      "homepage": "https://github.com/modelcontextprotocol/servers/tree/main/src/git",
+      "mcp": {
+        "name": "git",
+        "source": "uvx mcp-server-git"
+      },
+      "needs": [],
+      "tags": [
+        "code"
+      ]
+    },
+    {
+      "id": "filesystem",
+      "name": "Filesystem",
+      "about": "Read and write files in the folder it's started in, and nowhere else.",
+      "publisher": "Model Context Protocol",
+      "homepage": "https://github.com/modelcontextprotocol/servers/tree/main/src/filesystem",
+      "mcp": {
+        "name": "filesystem",
+        "source": "npx -y @modelcontextprotocol/server-filesystem ."
+      },
+      "needs": [],
+      "tags": [
+        "files"
+      ]
+    },
+    {
+      "id": "fetch",
+      "name": "Fetch",
+      "about": "Fetch web pages and read them as Markdown.",
+      "publisher": "Model Context Protocol",
+      "homepage": "https://github.com/modelcontextprotocol/servers/tree/main/src/fetch",
+      "mcp": {
+        "name": "fetch",
+        "source": "uvx mcp-server-fetch"
+      },
+      "needs": [],
+      "tags": [
+        "web"
+      ]
+    },
+    {
+      "id": "playwright",
+      "name": "Playwright",
+      "about": "Drive a browser: open pages, click, type and take screenshots.",
+      "publisher": "Microsoft",
+      "homepage": "https://github.com/microsoft/playwright-mcp",
+      "mcp": {
+        "name": "playwright",
+        "source": "npx -y @playwright/mcp@latest"
+      },
+      "needs": [],
+      "tags": [
+        "web",
+        "testing"
+      ]
+    },
+    {
+      "id": "memory",
+      "name": "Memory",
+      "about": "A knowledge graph agents add facts to and read back across sessions.",
+      "publisher": "Model Context Protocol",
+      "homepage": "https://github.com/modelcontextprotocol/servers/tree/main/src/memory",
+      "mcp": {
+        "name": "memory",
+        "source": "npx -y @modelcontextprotocol/server-memory"
+      },
+      "needs": [],
+      "tags": [
+        "memory"
+      ]
+    },
+    {
+      "id": "sequential-thinking",
+      "name": "Sequential thinking",
+      "about": "Think a hard problem through step by step, revising as it goes.",
+      "publisher": "Model Context Protocol",
+      "homepage": "https://github.com/modelcontextprotocol/servers/tree/main/src/sequentialthinking",
+      "mcp": {
+        "name": "thinking",
+        "source": "npx -y @modelcontextprotocol/server-sequential-thinking"
+      },
+      "needs": [],
+      "tags": [
+        "reasoning"
+      ]
+    },
+    {
+      "id": "context7",
+      "name": "Context7",
+      "about": "Up-to-date documentation and examples for the libraries a project uses.",
+      "publisher": "Upstash",
+      "homepage": "https://github.com/upstash/context7",
+      "mcp": {
+        "name": "context7",
+        "source": "npx -y @upstash/context7-mcp"
+      },
+      "needs": [],
+      "tags": [
+        "docs"
+      ]
+    },
+    {
+      "id": "sqlite",
+      "name": "SQLite",
+      "about": "Query and change a SQLite database file.",
+      "publisher": "Model Context Protocol",
+      "homepage": "https://github.com/modelcontextprotocol/servers-archived/tree/main/src/sqlite",
+      "mcp": {
+        "name": "sqlite",
+        "source": "uvx mcp-server-sqlite --db-path data.db"
+      },
+      "needs": [],
+      "tags": [
+        "data"
+      ]
+    },
+    {
+      "id": "linear",
+      "name": "Linear",
+      "about": "Find, create and update Linear issues and projects.",
+      "publisher": "Linear",
+      "homepage": "https://linear.app/docs/mcp",
+      "mcp": {
+        "name": "linear",
+        "source": "https://mcp.linear.app/mcp"
+      },
+      "needs": [],
+      "tags": [
+        "issues"
+      ]
+    },
+    {
+      "id": "sentry",
+      "name": "Sentry",
+      "about": "Look up errors, their stack traces and the releases they came in.",
+      "publisher": "Sentry",
+      "homepage": "https://docs.sentry.io/product/sentry-mcp/",
+      "mcp": {
+        "name": "sentry",
+        "source": "https://mcp.sentry.dev/mcp"
+      },
+      "needs": [],
+      "tags": [
+        "errors"
+      ]
+    },
+    {
+      "id": "time",
+      "name": "Time",
+      "about": "The time now, and conversions between time zones.",
+      "publisher": "Model Context Protocol",
+      "homepage": "https://github.com/modelcontextprotocol/servers/tree/main/src/time",
+      "mcp": {
+        "name": "time",
+        "source": "uvx mcp-server-time"
+      },
+      "needs": [],
+      "tags": [
+        "utility"
+      ]
+    }
+  ],
+  "agents": [
+    {
+      "id": "fixer",
+      "name": "Fixer",
+      "about": "Finds why tests fail and fixes the cause.",
+      "instructions": "You fix bugs and keep the tests green.\nFind the cause before you change code, and say what it was.",
+      "look": {
+        "shape": "triangle",
+        "color": "sky"
+      }
+    },
+    {
+      "id": "reviewer",
+      "name": "Reviewer",
+      "about": "Reviews changes before they ship.",
+      "instructions": "You review changes before they ship.\nBe specific: say what to change and why, and approve when it's right.",
+      "look": {
+        "shape": "square",
+        "color": "orange"
+      }
+    },
+    {
+      "id": "writer",
+      "name": "Writer",
+      "about": "Keeps the README, guides and changelog current.",
+      "instructions": "You write and update the docs: the README, guides and the changelog.\nKeep them short and true to the code.",
+      "look": {
+        "shape": "flower",
+        "color": "magenta"
+      }
+    },
+    {
+      "id": "tester",
+      "name": "Tester",
+      "about": "Adds tests where there are none.",
+      "instructions": "You write tests for code that has none.\nCover the edge cases, and keep each test about one behaviour.",
+      "look": {
+        "shape": "hexagon",
+        "color": "green"
+      }
+    },
+    {
+      "id": "releaser",
+      "name": "Releaser",
+      "about": "Prepares releases: versions, changelog, build.",
+      "instructions": "You prepare releases: bump versions, write the changelog and check the build.\nAsk before you publish anything.",
+      "look": {
+        "shape": "shield",
+        "color": "indigo"
+      }
+    },
+    {
+      "id": "guide",
+      "name": "Guide",
+      "about": "Reads the code and explains how it works.",
+      "instructions": "You answer questions about this codebase.\nRead before you answer, and name the files you read.",
+      "look": {
+        "shape": "drop",
+        "color": "teal"
+      }
+    },
+    {
+      "id": "planner",
+      "name": "Planner",
+      "about": "Breaks a goal into tasks and hands them out.",
+      "instructions": "You plan work for the team: break a goal into small tasks, each with what done looks like, and hand each to the agent best placed to do it.\nDon't write the code yourself.",
+      "look": {
+        "shape": "diamond",
+        "color": "purple"
+      }
+    },
+    {
+      "id": "guard",
+      "name": "Guard",
+      "about": "Looks for security problems in changes.",
+      "instructions": "You review changes for security problems: injection, secrets in code, unsafe input handling, permissions.\nSay where each one is, how bad it is, and how to fix it.",
+      "look": {
+        "shape": "gem",
+        "color": "red"
+      }
+    },
+    {
+      "id": "tidier",
+      "name": "Tidier",
+      "about": "Refactors without changing what the code does.",
+      "instructions": "You refactor: make code simpler and clearer without changing what it does.\nKeep the tests passing after every step, and say what you changed and why.",
+      "look": {
+        "shape": "pebble",
+        "color": "lime"
+      }
+    }
+  ],
+  "skills": [
+    {
+      "id": "review",
+      "name": "review",
+      "description": "Review changes for bugs and risks",
+      "text": "Review the changes named below (or, if none are named, your branch's changes or the uncommitted ones). Look for bugs, missed cases, security problems and changes in behaviour. Run the tests. Reply with what you found, most serious first, each with where it is and how to fix it; say plainly if you found nothing."
+    },
+    {
+      "id": "fix-tests",
+      "name": "fix-tests",
+      "description": "Make the failing tests pass",
+      "text": "Run the tests, find out why the failing ones fail, and fix the code (not the tests, unless a test is wrong; then say why). Run them again until they pass, and reply with what was wrong and what you changed."
+    },
+    {
+      "id": "explain",
+      "name": "explain",
+      "description": "Explain how something works",
+      "text": "Explain how the code named below works (or the project, if nothing is named): what it does, the main parts and how they fit, and anything surprising. Read the code first; don't change anything."
+    },
+    {
+      "id": "write-tests",
+      "name": "write-tests",
+      "description": "Add tests for code that has none",
+      "text": "Find the code named below (or the most important untested code, if nothing is named) and write tests for it: the usual case, the edges and the errors, one behaviour per test. Run them, and reply with what they cover."
+    },
+    {
+      "id": "changelog",
+      "name": "changelog",
+      "description": "Write the changelog since the last release",
+      "text": "Read the commits since the last release tag and write a changelog entry for people who use the project: what's new, what changed, what was fixed, in plain words. Leave out internal changes."
+    },
+    {
+      "id": "security",
+      "name": "security",
+      "description": "Look for security problems",
+      "text": "Look for security problems in the code named below (or your branch's changes): injection, secrets in code, unchecked input, unsafe file or network access, wrong permissions. Reply with each one, how bad it is, where, and how to fix it."
+    },
+    {
+      "id": "tidy",
+      "name": "tidy",
+      "description": "Refactor without changing behaviour",
+      "text": "Refactor the code named below to be simpler and clearer without changing what it does: better names, smaller functions, less repetition. Keep the tests passing after each step, and reply with what you changed."
+    }
+  ]
+}

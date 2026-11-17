@@ -5,6 +5,7 @@
 
 mod activity;
 mod agent;
+mod catalog;
 mod channel;
 mod look;
 mod memory;
@@ -24,6 +25,7 @@ pub use agent::{
     Agent, AgentId, AgentSpec, Branch, CheckState, McpServerSpec, ModelOption, Provider, ProviderCheck, ProviderKind,
     Review, SpecError, UsageWindow,
 };
+pub use catalog::{Catalog, CatalogAgent, CatalogApp, CatalogSkill};
 pub use channel::{Channel, ChannelError, ChannelId, ChannelKind, ChannelSpec, MAX_CHANNEL_NAME_LEN};
 pub use look::{Effort, Look, Shape, Swatch};
 pub use memory::{Memory, MemoryError, MemoryId, memory_text};

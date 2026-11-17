@@ -56,7 +56,7 @@ cargo run -p rtveli-app
   agents' direct messages, the latest first), Agents (every agent, with what each is on now), the
   task board and Workflows. Below them sit the providers your agents run on, each with a dot at
   its corner (green when ready, blue while working, amber when a plan ran out) and a ring around
-  its mark for how much of the plan is used; then Settings, **Help** (the keyboard shortcuts, the
+  its mark for how much of the plan is used; then the **Marketplace**, Settings, **Help** (the keyboard shortcuts, the
   documentation, reporting a problem, and what's new), and at the foot the **workspace**: this
   computer, or a server and who you are there, with a dot for whether it answers. Press it for
   the workspace's settings, connecting to a server, copying its address or going back to this
@@ -199,6 +199,11 @@ cargo run -p rtveli-app
 - **Skills.** Start a message with `/review src/session.rs` and the agents it goes to follow the
   skill's instructions, with the rest as what it's for. Typing `/` lists them. Three come with
   Rtveli (`/review`, `/fix-tests`, `/explain`); write your own in Settings.
+- **Marketplace.** The store at the foot of the rail opens, across the whole window as the board
+  does, apps, agents and skills curated for Rtveli and shipped with it. **Apps** are MCP servers (GitHub, Git, Fetch, Playwright, Linear, Sentry and more):
+  choose agents and **Add**, and each starts calling it, with any keys it needs set where Rtveli
+  runs. **Agents** are ready-made ones to start from; **Skills** add a `/name` to the workspace.
+  In both clients; members browse, owners add.
 - **Memory.** Agents keep facts for their next sessions with a `remember` tool (how to run the
   tests, your preferences, decisions made), their own or the whole team's, and the chat says what
   they kept. Each session starts with what the agent and the team remember. See, add and forget

@@ -115,7 +115,18 @@ pub const SCENES: &[Scene] = &[
     ("queue", queue),
     ("plan-first", plan_first),
     ("several", several),
+    ("market", market),
 ];
+
+/// The Marketplace on its apps, with GitHub's card open to add it to the team.
+pub fn market(app: &mut App) {
+    team(app);
+    app.open_market();
+    app.toggle_market_app("github");
+    if let Some(rusa) = app.core.agents().first().map(|a| a.id) {
+        app.toggle_market_agent(rusa);
+    }
+}
 
 /// Everything that waits on the user at once, on its own page: Dato asks before running a
 /// command in his chat, and asks the team something in #harvest; the harvest notes wait to be

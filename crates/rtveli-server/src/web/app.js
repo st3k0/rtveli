@@ -124,6 +124,7 @@ function translatePage() {
   set($("rail-chats"), tr("Chats"), "title", "aria-label");
   set($("rail-tasks"), tr("Tasks"), "title", "aria-label");
   set($("rail-workflows"), tr("Workflows"), "title", "aria-label");
+  set($("rail-market"), tr("Marketplace"), "title", "aria-label");
   set($("rail-settings"), tr("Settings"), "title", "aria-label");
   set($("sidebar"), tr("Chats and workflows"), "aria-label");
   set($("settings-back"), tr("Back to the chats"), "title", "aria-label");
@@ -475,6 +476,7 @@ function render() {
   else if (state.page === "changes") renderChanges(data);
   else if (state.page === "workflow") renderWorkflow(data);
   else if (state.page === "board") renderBoard(data);
+  else if (state.page === "market") renderMarket(data);
   else renderChannel(data, state.view);
 }
 
@@ -512,10 +514,12 @@ function renderRail(data) {
     button.replaceChildren(...[icon(RAIL_ICONS[section], 21), badge].filter(Boolean));
     button.title = tr(SECTION_TITLES[section]);
     button.setAttribute("aria-label", tr(SECTION_TITLES[section]));
-    button.setAttribute("aria-current", String(state.page !== "settings" && state.section === section));
+    button.setAttribute("aria-current", String(!["settings", "market"].includes(state.page) && state.section === section));
   }
   $("rail-settings").replaceChildren(icon(RAIL_ICONS.settings, 21));
   $("rail-settings").setAttribute("aria-current", String(state.page === "settings"));
+  $("rail-market").replaceChildren(icon("store", 21));
+  $("rail-market").setAttribute("aria-current", String(state.page === "market"));
   $("rail-help").replaceChildren(icon("circle-help", 21));
   const kinds = Object.keys(PROVIDER_LABELS).filter((kind) => data.agents.some((a) => a.provider?.kind === kind));
   $("rail-providers").replaceChildren(...kinds.map((kind) => {
@@ -1619,6 +1623,7 @@ const togglePane = (side) => setPane(side, side === "left" ? !panes.left : !righ
 for (const node of document.querySelectorAll(".toggle-left")) node.addEventListener("click", () => togglePane("left"));
 $("toggle-right").addEventListener("click", () => togglePane("right"));
 $("topbar-find").addEventListener("click", () => togglePalette());
+$("rail-market").addEventListener("click", () => openMarket());
 // Help, beside the rail's ?: the shortcuts, the documentation, reporting a problem, What's new.
 // The links are the desktop app's (`app/help.rs`).
 const DOCS = "https://github.com/st3k0/rtveli#readme";
@@ -1655,7 +1660,10 @@ window.addEventListener("resize", () => { if (!narrow()) floating = false; if (s
 
 function renderPanes(data) {
   // The board takes the list's place; it has room for every column then.
-  $("sidebar").hidden = !panes.left || state.page === "board";
+  // The board and the Marketplace take the list's place, and the whole width of the page.
+  const wide = ["board", "market"].includes(state.page);
+  $("sidebar").hidden = !panes.left || wide;
+  $("page").classList.toggle("wide", wide);
   const open = panes.left && state.page !== "board";
   $("toggle-left").title = open ? tr("Hide the list (⇧⌘B)") : tr("Show the list (⇧⌘B)");
   $("toggle-left").setAttribute("aria-label", open ? tr("Hide the list") : tr("Show the list"));
@@ -3353,10 +3361,11 @@ function deleteButton(id, label, asking, onDelete) {
 }
 
 // A new agent, or one to change (owners): the same form either way.
-function agentDialog(agent) {
-  const name = el("input", { id: "agent-name", placeholder: "Ada", autocomplete: "off", value: agent?.name || "" });
+// An agent's form: one to change, or a new one (filled in from `preset`, a Marketplace agent).
+function agentDialog(agent, preset) {
+  const name = el("input", { id: "agent-name", placeholder: "Ada", autocomplete: "off", value: agent?.name || preset?.name || "" });
   const instructions = el("textarea", { id: "agent-instructions", rows: 3, placeholder: tr("You fix failing tests.") });
-  instructions.value = agent?.instructions || "";
+  instructions.value = agent?.instructions || preset?.instructions || "";
   const provider = providerPicker("agent", agent?.provider, false);
   const effort = el("select", { id: "agent-effort" },
     [["default", tr("The provider's default")], ["low", tr("Low")], ["medium", tr("Medium")], ["high", tr("High")], ["max", tr("Max")]]
@@ -3368,7 +3377,7 @@ function agentDialog(agent) {
   showEffort();
   const fallback = providerPicker("fallback", agent?.fallback, true);
   // The look: a shape in a colour, like the desktop app's agent page.
-  const look = { ...(agent?.look || lookForId(agent?.id ?? (state.data.agents.reduce((m, a) => Math.max(m, a.id), 0)) + 1)) };
+  const look = { ...(agent?.look || preset?.look || lookForId(agent?.id ?? (state.data.agents.reduce((m, a) => Math.max(m, a.id), 0)) + 1)) };
   const preview = el("div", { class: "look-preview" });
   const colors = el("div", { class: "picker-colors" });
   const shapes = el("div", { class: "picker-shapes" });
@@ -3477,3 +3486,87 @@ $("new-workflow").addEventListener("click", () => workflowDialog(null));
 
 // The language first, so the page's first words are in it.
 loadLanguage().finally(start);
+
+
+// The Marketplace: apps (MCP servers) to add to agents, ready-made agents to start from, and
+// skills to add, from the catalog Rtveli ships (`assets/catalog.json`), as the desktop app has it.
+const market = { tab: "apps", query: "", open: null, picked: new Set(), catalog: null };
+async function openMarket() {
+  state.page = "market";
+  render();
+  if (!market.catalog) {
+    try { market.catalog = await (await fetch("/catalog.json")).json(); } catch (e) { showError(e.message); }
+    if (state.page === "market") render();
+  }
+}
+// The agents that already call an app's server, by its name.
+const agentsWithApp = (app) => state.data.agents.filter((a) => (a.mcp_servers || []).some((m) => m.name.toLowerCase() === app.mcp.name.toLowerCase()));
+async function addApp(app) {
+  const has = agentsWithApp(app).map((a) => a.id);
+  for (const id of market.picked) {
+    const a = agentOf(id);
+    if (!a || has.includes(id)) continue;
+    const spec = {
+      name: a.name, instructions: a.instructions, provider: a.provider, folder: a.folder, fallback: a.fallback ?? null,
+      effort: a.effort ?? null, look: a.look, isolated: a.isolated, needs_review: a.needs_review, plan_first: a.plan_first,
+      mcp_servers: [...(a.mcp_servers || []), app.mcp],
+    };
+    if (!(await run({ command: "update_agent", agent: id, spec }))) return;
+  }
+  market.open = null;
+  market.picked.clear();
+  refresh();
+}
+function renderMarket(data) {
+  const catalog = market.catalog;
+  const q = market.query.trim().toLowerCase();
+  const hit = (...texts) => !q || texts.some((t) => (t || "").toLowerCase().includes(q));
+  const owner = isOwner();
+  const card = (id, face, name, line, about, ...rest) => el("div", { class: "market-card", id },
+    el("div", { class: "market-head" }, face, el("div", { class: "lines" }, el("strong", {}, name), el("div", { class: "note" }, line))),
+    el("p", { class: "note market-about" }, about), ...rest);
+  const initial = (name) => el("span", { class: "tile market-initial" }, name.slice(0, 1).toUpperCase());
+  let cards = [];
+  if (catalog && market.tab === "apps") {
+    cards = catalog.apps.filter((a) => hit(a.name, a.about, a.publisher, a.tags.join(" "))).map((app) => {
+      const has = agentsWithApp(app);
+      const open = market.open === app.id;
+      const actions = el("div", { class: "market-actions" },
+        owner && data.agents.length ? el("button", { id: `market-install-${app.id}`, class: open ? "ghost" : null, onclick: () => { market.open = open ? null : app.id; market.picked.clear(); render(); } }, open ? tr("Close") : tr("Add to agents…")) : null,
+        el("span", { class: "grow" }),
+        el("a", { class: "ghost-link", href: app.homepage, target: "_blank", rel: "noopener noreferrer" }, icon("external-link", 14), tr("Homepage")));
+      const pick = open ? el("div", { class: "market-pick" },
+        el("div", { class: "chips" }, data.agents.map((a) => {
+          const already = has.some((h) => h.id === a.id);
+          const on = already || market.picked.has(a.id);
+          return el("button", { type: "button", class: "chip", id: `market-agent-${app.id}-${a.id}`, "aria-pressed": String(on), disabled: already,
+            onclick: () => { if (market.picked.has(a.id)) market.picked.delete(a.id); else market.picked.add(a.id); render(); } }, agentFace(a.id, 16), el("span", {}, a.name));
+        })),
+        app.needs.length ? el("p", { class: "note" }, trf("Set {variables} where Rtveli runs: the server reads them there.", { variables: app.needs.join(", ") })) : null,
+        el("div", {}, el("button", { class: "primary", id: `market-add-${app.id}`, disabled: market.picked.size === 0, onclick: () => addApp(app) }, tr("Add")))) : null;
+      return card(`market-app-${app.id}`, initial(app.name), app.name, app.tags.length ? `${app.publisher} · ${app.tags.join(", ")}` : app.publisher, app.about,
+        has.length ? el("div", { class: "market-added" }, icon("check", 13), trf("Added to {agents}", { agents: has.map((a) => a.name).join(", ") })) : null,
+        actions, pick);
+    });
+  } else if (catalog && market.tab === "agents") {
+    cards = catalog.agents.filter((a) => hit(a.name, a.about)).map((a) => card(`market-agent-${a.id}`, lookAvatar(a.look, 32), a.name, tr("Agent"), a.about,
+      owner ? el("div", { class: "market-actions" }, el("button", { id: `market-install-${a.id}`, onclick: () => agentDialog(null, a) }, tr("Use"))) : null));
+  } else if (catalog) {
+    const have = new Set((data.skills || []).map((s) => s.name));
+    cards = catalog.skills.filter((s) => hit(s.name, s.description)).map((s) => {
+      const added = have.has(s.name);
+      return card(`market-skill-${s.id}`, el("span", { class: "tile" }, "/"), `/${s.name}`, tr("Skill"), s.description,
+        owner ? el("div", { class: "market-actions" }, el("button", { id: `market-install-${s.id}`, disabled: added,
+          onclick: () => run({ command: "create_skill", spec: { name: s.name, description: s.description, text: s.text } }).then(refresh) }, icon(added ? "check" : "plus", 14), added ? tr("Added") : tr("Add"))) : null);
+    });
+  }
+  const intro = { apps: tr("Tools agents call through MCP. Add one to the agents that need it."), agents: tr("Ready-made agents. Start from one, then pick what it runs on."), skills: tr("Instructions any agent follows when a message starts with /name.") }[market.tab];
+  const search = el("input", { id: "market-search", type: "search", placeholder: tr("Search the Marketplace"), value: market.query, autocomplete: "off" });
+  search.addEventListener("input", () => { market.query = search.value; render(); $("market-search")?.focus(); const box = $("market-search"); if (box) box.setSelectionRange(box.value.length, box.value.length); });
+  $("page").replaceChildren(
+    el("div", { class: "market-title" }, el("h2", {}, tr("Marketplace")), search),
+    el("div", { class: "market-tabs" }, segmented("market-tab", [["apps", tr("Apps")], ["agents", tr("Agents")], ["skills", tr("Skills")]], market.tab, (v) => { market.tab = v; market.open = null; render(); }), el("span", { class: "note" }, intro)),
+    !catalog ? el("p", { class: "note" }, tr("Loading…"))
+      : cards.length ? el("div", { class: "market-grid" }, cards)
+      : el("div", { class: "welcome" }, el("div", { class: "heading" }, tr("Nothing matches")), el("div", { class: "hint" }, tr("Try another word."))));
+}
