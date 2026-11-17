@@ -1,12 +1,14 @@
-//! The bar across the top of the window: whose workspace this is (this computer, or a server and
-//! who you are there) with a menu, the way to find anything (the palette, ⌘K) in its middle, and
-//! Stop all while anything runs. It drags the window, and on macOS leaves room at its left end
-//! for the window buttons.
+//! The bar across the top of the window: the button that folds the list at its start, the way
+//! to find anything (the palette, ⌘K) in its middle, and Stop all while anything runs. It drags
+//! the window, and on macOS leaves room at its left end for the window buttons.
+//!
+//! Whose workspace this is (this computer, or a server and who you are there) is the tile at the
+//! foot of the rail, [`workspace_tile`], with its menu here.
 
 use rtveli_core::Place;
 use rtveli_core::model::Role;
 use rtveli_i18n::{tr, trf};
-use rune::{El, icon, row, text};
+use rune::{El, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, Kit, Placement};
 
 use super::style::{self, M, S};
@@ -40,7 +42,7 @@ pub fn view(app: &App, k: &Kit) -> El {
         .gap(S)
         .center_y()
         .window_drag()
-        .child(row().w(START).child(workspace_button(app, k)))
+        .child(row().w(START).center_y().child(super::panes::left_toggle(app, k)))
         .child(row().grow(1.0).shrink().min_w(0.0).justify_center().child(find_button(k)))
         .child(end)
 }
@@ -90,33 +92,31 @@ fn stops_more(app: &App) -> bool {
     elsewhere || !here
 }
 
-/// The workspace's name, with a dot saying whether a server answers; it opens the menu.
-fn workspace_button(app: &App, k: &Kit) -> El {
-    let (name, dot, help) = match app.core.place() {
+/// The workspace as a tile at the foot of the rail: Rtveli's mark, with a dot saying whether a
+/// server answers; pressing it opens the menu. Its name is in its label and on hover.
+pub fn workspace_tile(app: &App, k: &Kit) -> El {
+    let (name, dot, state) = match app.core.place() {
         Place::Here => (tr("This computer"), k.c.success.fg, tr("The agents run on this computer.")),
         Place::Server { address, problem: None, .. } => (address.clone(), k.c.success.fg, tr("Connected")),
         Place::Server { address, problem: Some(problem), .. } => (address.clone(), k.c.warning.fg, problem.clone()),
     };
-    let button = row()
+    let face = el()
+        .size(28.0, 28.0)
+        .child(row().size(28.0, 28.0).absolute(0.0, 0.0).center().child(sidebar::logo(24.0)))
+        .child(super::dot(dot, style::DOT).key("workspace-state").border(2.0, k.c.bg_deep).absolute(20.0, 20.0));
+    let tile = row()
         .key("workspace-menu")
         .role("button")
         .label(name.clone())
-        .help(help)
+        .help(format!("{name}\n{state}"))
         .focusable(true)
         .expanded(app.workspace_menu)
-        .h(30.0)
-        .max_w(START)
-        .pl(4.0)
-        .pr(S)
-        .gap(S)
-        .radius(style::R_ROW)
-        .center_y()
-        .child(sidebar::logo(24.0))
-        .child(text(name).key("sidebar-server").font(k.ty.ui_medium).color(k.c.text_base).truncate().shrink())
-        .child(super::dot(dot, style::DOT).key("workspace-state"))
-        .child(icon(&icons::CHEVRON_DOWN, 14.0).color(k.c.text_faint))
+        .size(40.0, 40.0)
+        .radius(10.0)
+        .center()
+        .child(face)
         .on_press(App::toggle_workspace_menu);
-    if app.workspace_menu { button.fill(super::style::selected(k)) } else { k.interactive(button) }
+    if app.workspace_menu { tile.fill(style::selected(k)) } else { k.interactive(tile) }
 }
 
 /// The workspace menu, while open.
@@ -179,7 +179,7 @@ pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
             ));
         }
     }
-    popmenu::overlays("workspace", "workspace-menu", Placement::BottomStart, App::close_workspace_menu, rows, k)
+    popmenu::overlays("workspace", "workspace-menu", Placement::Right, App::close_workspace_menu, rows, k)
 }
 
 fn settings_item(k: &Kit) -> El {

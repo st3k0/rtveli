@@ -48,17 +48,24 @@ are installed and signed in, without starting an agent. For local models, run
 cargo run -p rtveli-app
 ```
 
-- **The top bar** says whose workspace this is: this computer, or a server's address with who you
-  are there (owner or member) and whether it answers. Press it for the workspace's settings,
-  connecting to a server, copying its address or going back to this computer. In its middle,
-  **Find** opens the palette (⌘K); Stop all sits at its right while anything runs. The web client
-  has the same bar.
+- **The top bar** starts with the button that folds the list (⇧⌘B). In its middle, **Find** opens
+  the palette (⌘K); Stop all sits at its right while anything runs. The web client has the same
+  bar.
 - **The rail** down the left starts with **+** (a new channel, agent, task or workflow), then the
   bell (what waits on you, with how many things do), then switches between Chats (channels and
   agents' direct messages, the latest first), Agents (every agent, with what each is on now), the
   task board and Workflows. Below them sit the providers your agents run on, each with a dot at
   its corner (green when ready, blue while working, amber when a plan ran out) and a ring around
-  its mark for how much of the plan is used; then Settings.
+  its mark for how much of the plan is used; then Settings, **Help** (the keyboard shortcuts, the
+  documentation, reporting a problem, and what's new), and at the foot the **workspace**: this
+  computer, or a server and who you are there, with a dot for whether it answers. Press it for
+  the workspace's settings, connecting to a server, copying its address or going back to this
+  computer.
+- **Right-click menus.** A chat in the list (open it, mark it read, edit or export it), an agent
+  (its chat, editing it, pausing it, its changes), a workflow (run it now, edit it), a task (its
+  chat, editing it, moving it along the board), a provider on the rail (check its sign-in, list
+  its models, its settings) and a changed file (open it, copy its path) each have a menu, in both
+  clients, besides a message's own.
 - **Who's doing what.** Above the composer, a strip lists each agent at work in the channel, waiting
   there, or holding a task of the latest plan, with the step it's running (or its task) and where it
   stands: working, waiting, in review, done. It counts the plan's tasks done, folds to one line, and

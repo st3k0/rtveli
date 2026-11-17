@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use rtveli_core::model::{AgentId, Attachment, ChannelId, MessageBody, MessageId};
+use rtveli_core::model::{AgentId, Attachment, ChannelId, MessageBody, MessageId, ProviderKind, TaskId, WorkflowId};
 use rtveli_core::{Command, Place};
 use rtveli_i18n::{tr, trf};
 use rune::FileDialogOptions;
@@ -37,11 +37,35 @@ pub struct Said {
     pub last: MessageId,
 }
 
-/// The menu a right-click opened on a message, where it was opened.
+/// What a right-click opened a menu on.
 #[derive(Clone, Debug, PartialEq)]
-pub struct MessageMenu {
-    pub said: Said,
+pub enum MenuTarget {
+    Message(Said),
+    /// A channel or an agent's direct messages, in the list.
+    Chat(ChannelId),
+    Agent(AgentId),
+    Workflow(WorkflowId),
+    Task(TaskId),
+    Provider(ProviderKind),
+    /// A file a message names or carries.
+    File(PathBuf),
+}
+
+/// The menu a right-click opened, and where it was opened.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ContextMenu {
+    pub target: MenuTarget,
     pub at: PointerPress,
+}
+
+impl ContextMenu {
+    /// The message it was opened on, if it was.
+    pub fn said(&self) -> Option<&Said> {
+        match &self.target {
+            MenuTarget::Message(said) => Some(said),
+            _ => None,
+        }
+    }
 }
 
 /// Where opened files go: the system's default app, or kept, for tests.
@@ -352,7 +376,38 @@ impl App {
     }
 
     pub fn open_menu(&mut self, said: Said, at: PointerPress) {
-        self.menu = Some(MessageMenu { said, at });
+        self.open_context(MenuTarget::Message(said), at);
+    }
+
+    /// A right-click's menu on anything that has one.
+    pub fn open_context(&mut self, target: MenuTarget, at: PointerPress) {
+        self.create_menu = false;
+        self.workspace_menu = false;
+        self.details_menu = false;
+        self.help_menu = false;
+        self.menu = Some(ContextMenu { target, at });
+    }
+
+    /// Open a chat, then do something there: edit it, export it.
+    pub fn in_chat(&mut self, channel: ChannelId, then: impl FnOnce(&mut App)) {
+        self.menu = None;
+        self.open_channel(channel);
+        if self.selected == Some(channel) {
+            then(self);
+        }
+    }
+
+    /// Start a workflow from its menu in the list, and show its channel.
+    pub fn run_workflow_now(&mut self, workflow: WorkflowId) {
+        self.menu = None;
+        match self.core.execute(Command::RunWorkflow { workflow }) {
+            Ok(_) => {
+                if let Some(channel) = self.core.workflow(workflow).map(|w| w.spec.channel) {
+                    self.open_channel(channel);
+                }
+            }
+            Err(e) => self.error = Some(e.to_string()),
+        }
     }
 
     pub fn close_menu(&mut self) {

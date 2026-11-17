@@ -9,9 +9,11 @@ mod changes;
 mod channel_editor;
 pub mod chat;
 mod connect;
+mod context;
 mod details;
 pub mod diff;
 mod form;
+mod help;
 #[rustfmt::skip]
 pub mod icons;
 mod first_run;
@@ -294,9 +296,10 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     overlays.extend(topbar::overlays(app, k));
     overlays.extend(details::overlays(app, k));
     overlays.extend(rail::overlays(app, k));
+    overlays.extend(help::overlays(app, k));
     overlays.extend(palette::overlays(app, k));
     overlays.extend(shortcuts::overlays(app, k));
-    overlays.extend(chat::menu_overlays(app, k));
+    overlays.extend(context::overlays(app, k));
     overlays.extend(chat::model_overlays(app, k));
     rune_kit::root(base, overlays)
 }

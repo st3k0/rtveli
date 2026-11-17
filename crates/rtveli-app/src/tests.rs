@@ -727,8 +727,81 @@ fn a_right_click_opens_the_same_actions() {
     rt.secondary_down(x, y);
     rt.secondary_up(x, y);
     rt.frame(1.0 / 60.0);
-    assert_eq!(rt.state.menu.as_ref().map(|m| m.said.anchor), Some(turn));
-    assert!(rt.state.menu.as_ref().is_some_and(|m| m.said.retry.is_some()));
+    assert_eq!(rt.state.menu.as_ref().and_then(|m| m.said()).map(|s| s.anchor), Some(turn));
+    assert!(rt.state.menu.as_ref().and_then(|m| m.said()).is_some_and(|s| s.retry.is_some()));
+}
+
+/// A right-click on `key`, then a frame for its menu to open.
+fn right_click(rt: &mut Runtime<App>, key: &str) {
+    let Some((x, y)) = rt.find(key) else { panic!("no `{key}` on screen") };
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    rt.frame(1.0 / 60.0);
+}
+
+/// Press the menu item that says `words`.
+fn pick(rt: &mut Runtime<App>, words: &str) {
+    let item = rt
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && (e.label.as_deref() == Some(words) || e.text.as_deref() == Some(words)))
+        .unwrap_or_else(|| panic!("no item says {words:?}"));
+    let (x, y) = (item.rect[0] + item.rect[2] / 2.0, item.rect[1] + item.rect[3] / 2.0);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(1.0 / 60.0);
+}
+
+/// A chat in the list has a menu: Mark as read clears what's unread without opening it.
+#[test]
+fn a_chat_in_the_list_is_marked_read_from_its_menu() {
+    use crate::app::MenuTarget;
+    let mut rt = preview(scenes::team);
+    let news =
+        rt.state.core.channels().iter().map(|c| c.id).find(|&c| rt.state.core.unread(c) > 0).expect("a chat with news");
+    right_click(&mut rt, &format!("channel-{}", news.0));
+    assert_eq!(rt.state.menu.as_ref().map(|m| m.target.clone()), Some(MenuTarget::Chat(news)));
+    pick(&mut rt, "Mark as read");
+    for _ in 0..10 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert_eq!(rt.state.core.unread(news), 0, "read from the menu");
+}
+
+/// A provider on the rail has a menu: Check sign-in checks it.
+#[test]
+fn a_provider_is_checked_from_its_menu() {
+    use crate::app::MenuTarget;
+    let mut rt = preview(scenes::chat);
+    let key = rt
+        .elements()
+        .into_iter()
+        .filter_map(|e| e.key)
+        .find(|k| k.starts_with("rail-provider-"))
+        .expect("a provider on the rail");
+    right_click(&mut rt, &key);
+    assert!(matches!(rt.state.menu.as_ref().map(|m| &m.target), Some(MenuTarget::Provider(_))));
+    pick(&mut rt, "Provider settings");
+    assert_eq!(rt.state.pane, Pane::Settings);
+    assert!(rt.state.menu.is_none(), "choosing closes the menu");
+}
+
+/// The rail's ? opens Help: the shortcuts, the documentation, reporting a problem, and What's new.
+#[test]
+fn help_opens_from_the_rail() {
+    let mut rt = preview(scenes::chat);
+    press(&mut rt, "rail-help");
+    assert_on_screen(&rt, &["help-shortcuts", "help-docs", "help-report", "help-whats-new"]);
+    press(&mut rt, "help-whats-new");
+    assert_on_screen(&rt, &["whats-new"]);
+    assert!(!rt.state.help_menu);
+    key(&mut rt, rune::Key::Escape, false);
+    assert!(!rt.state.whats_new, "Escape closes it");
+    press(&mut rt, "rail-help");
+    press(&mut rt, "help-shortcuts");
+    assert!(rt.state.shortcuts);
+    assert!(crate::app::help::issue_url().contains("body=Rtveli%20"), "{}", crate::app::help::issue_url());
 }
 
 #[test]
@@ -2641,11 +2714,13 @@ fn the_rail_plus_makes_channels_agents_tasks_and_workflows() {
     assert!(titles.contains(&"New task".to_string()), "the palette makes tasks too: {titles:?}");
 }
 
-/// The top bar names the workspace; its menu goes to the workspace's settings.
+/// The tile at the foot of the rail names the workspace; its menu goes to the workspace's
+/// settings.
 #[test]
-fn the_top_bar_names_the_workspace_and_opens_its_settings() {
+fn the_rail_names_the_workspace_and_opens_its_settings() {
     let mut rt = preview(scenes::chat);
-    assert_eq!(text_of(&rt, "sidebar-server").as_deref(), Some("This computer"));
+    let label = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("workspace-menu")).and_then(|e| e.label);
+    assert_eq!(label.as_deref(), Some("This computer"));
     press(&mut rt, "workspace-menu");
     assert_on_screen(&rt, &["workspace", "workspace-settings"]);
     press(&mut rt, "workspace-settings");

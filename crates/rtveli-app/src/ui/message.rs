@@ -208,7 +208,8 @@ pub fn said(app: &App, channel: &Channel, blocks: &[Block<'_>]) -> Vec<Option<Sa
 /// A message with its actions: shown while the pointer is over it, and on a right-click.
 fn actionable(app: &App, said: Said, drawn: El, k: &Kit) -> El {
     let anchor = said.anchor;
-    let shown = app.hovered == Some(anchor) || app.menu.as_ref().is_some_and(|m| m.said.anchor == anchor);
+    let shown = app.hovered == Some(anchor)
+        || app.menu.as_ref().and_then(|m| m.said()).is_some_and(|said| said.anchor == anchor);
     let menu_said = said.clone();
     let mut out = col()
         .key(format!("said-{}", anchor.0))

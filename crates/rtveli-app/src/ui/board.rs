@@ -94,6 +94,7 @@ fn card(app: &App, task: &Task, k: &Kit) -> El {
     let id = task.id;
     let mut out = col()
         .key(format!("task-{}", id.0))
+        .on_secondary_press(move |s: &mut App, at, _| s.open_context(crate::app::MenuTarget::Task(id), at))
         .role("button")
         .label(task.spec.title.clone())
         .help(tr("Edit"))
