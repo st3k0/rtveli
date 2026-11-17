@@ -244,6 +244,8 @@ pub struct App {
     pub create_menu: bool,
     /// The top bar's workspace menu is open.
     pub workspace_menu: bool,
+    /// The details' "more" menu (Export chat…) is open.
+    pub details_menu: bool,
     /// A model picked for the message being written, instead of its agent's own.
     pub composer_model: Option<String>,
     /// The message box's model menu is open.
@@ -406,6 +408,7 @@ impl App {
             shortcuts: false,
             create_menu: false,
             workspace_menu: false,
+            details_menu: false,
             composer_model: None,
             model_menu: false,
             activity_folded: false,
@@ -790,6 +793,16 @@ impl App {
 
     pub fn close_workspace_menu(&mut self) {
         self.workspace_menu = false;
+    }
+
+    pub fn toggle_details_menu(&mut self) {
+        self.details_menu = !self.details_menu;
+        self.create_menu = false;
+        self.workspace_menu = false;
+    }
+
+    pub fn close_details_menu(&mut self) {
+        self.details_menu = false;
     }
 
     /// Fold the strip above the composer to its header, or open it again.

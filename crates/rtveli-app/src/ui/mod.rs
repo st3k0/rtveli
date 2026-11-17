@@ -259,6 +259,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     // Popovers draw over everything: the model picker, while the agent page has it open.
     let mut overlays = if app.pane == Pane::AgentEditor { agent_editor::overlays(app, k) } else { Vec::new() };
     overlays.extend(topbar::overlays(app, k));
+    overlays.extend(details::overlays(app, k));
     overlays.extend(rail::overlays(app, k));
     overlays.extend(palette::overlays(app, k));
     overlays.extend(shortcuts::overlays(app, k));

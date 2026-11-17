@@ -5,8 +5,8 @@
 
 use rtveli_core::model::{Agent, AgentId, Channel, ChannelKind, Task, TaskStatus};
 use rtveli_i18n::{mark, tr, trf, trn};
-use rune::{El, col, icon, row, text};
-use rune_kit::{Button, ButtonVariant, Kit};
+use rune::{El, col, icon, row, spacer, text};
+use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit, Placement};
 
 use super::style::{self, Fold, L, M, S, Tone, XL};
 use super::{activity, avatar, chat, icons, logos, memory, rules, status_color, status_label};
@@ -33,6 +33,16 @@ fn agent_parts(app: &App, agent: &Agent, channel: &Channel, k: &Kit) -> Vec<El> 
     let id = agent.id;
     let manage = app.core.place().can_manage();
     let status = app.core.status(id, channel.id);
+    let waiting = app.core.queued(id, channel.id);
+    let mut state = row().gap(S).center_y().flex_wrap().child(style::status_tag(
+        status_color(status, k),
+        tr(status_label(status)),
+        k,
+    ));
+    if waiting > 0 {
+        state = state
+            .child(text(trn(waiting as u64, "{n} waiting", "{n} waiting", &[])).font(k.ty.small).color(k.c.text_muted));
+    }
     let mut hero = col().key("details-agent").w_full().gap(M).child(
         row()
             .w_full()
@@ -46,9 +56,22 @@ fn agent_parts(app: &App, agent: &Agent, channel: &Channel, k: &Kit) -> Vec<El> 
                     .min_w(0.0)
                     .gap(4.0)
                     .child(text(agent.name().to_string()).font(super::title(k)).color(k.c.text_base).truncate())
-                    .child(row().child(style::status_tag(status_color(status, k), tr(status_label(status)), k))),
+                    .child(state),
             ),
     );
+    // What it's on now, as a line under who it is: a spinner and the step, while it works. Without
+    // a step to name, the status above says it.
+    if let Some(doing) = activity::doing_now(app, id, channel).filter(|_| status.is_busy()) {
+        hero = hero.child(
+            row()
+                .key("details-now")
+                .w_full()
+                .gap(S)
+                .items_start()
+                .child(row().h(20.0).center_y().child(rune_kit::Spinner::new().size(12.0).color(k.c.info.fg).build(k)))
+                .child(text(doing).font(k.ty.ui).color(k.c.text_base).wrap().grow(1.0).shrink()),
+        );
+    }
     if app.core.is_paused(id) {
         let waiting: usize = app.core.channels().iter().map(|c| app.core.queued(id, c.id)).sum();
         let note = if waiting > 0 {
@@ -59,9 +82,10 @@ fn agent_parts(app: &App, agent: &Agent, channel: &Channel, k: &Kit) -> Vec<El> 
         hero = hero.child(text(note).key("details-paused").font(k.ty.small).color(k.c.warning.fg).wrap().w_full());
     }
     if !agent.role().is_empty() {
-        hero = hero.child(text(agent.role().to_string()).font(k.ty.small).color(k.c.text_muted).wrap().w_full());
+        hero = hero
+            .child(text(agent.role().to_string()).font(k.ty.small).color(k.c.text_muted).wrap().w_full().max_lines(3));
     }
-    let mut buttons = row().gap(S).flex_wrap();
+    let mut buttons = row().w_full().gap(S).center_y();
     if manage {
         buttons = buttons.child(
             Button::new(tr("Edit agent"))
@@ -86,35 +110,8 @@ fn agent_parts(app: &App, agent: &Agent, channel: &Channel, k: &Kit) -> Vec<El> 
                 .key("details-pause"),
         );
     }
-    hero = hero.child(buttons.child(export_button(k)));
+    hero = hero.child(buttons.child(spacer()).child(more_button(app, k)));
     let mut parts = vec![hero];
-
-    // What it's on now, while it works or work waits for it.
-    let waiting = app.core.queued(id, channel.id);
-    if status.is_busy() || waiting > 0 {
-        let doing = activity::doing_now(app, id, channel).unwrap_or_else(|| tr(status_label(status)));
-        let mut now = row()
-            .key("details-now")
-            .w_full()
-            .px(M)
-            .py(style::ROW_PY)
-            .gap(10.0)
-            .radius(style::R_ROW)
-            .center_y()
-            .fill(k.c.info.bg)
-            .child(if status.is_busy() {
-                rune_kit::Spinner::new().size(12.0).color(k.c.info.fg).build(k)
-            } else {
-                icon(&icons::LIST_TODO, 14.0).color(k.c.info.fg)
-            })
-            .child(text(doing).font(k.ty.small).color(k.c.text_base).wrap().grow(1.0).shrink());
-        if waiting > 0 {
-            now = now.child(
-                text(trn(waiting as u64, "{n} waiting", "{n} waiting", &[])).font(k.ty.small).color(k.c.text_muted),
-            );
-        }
-        parts.push(now);
-    }
 
     // About: what it runs on, where, and how much it has used.
     let mut about = Vec::new();
@@ -236,8 +233,8 @@ fn channel_parts(app: &App, channel: &Channel, k: &Kit) -> Vec<El> {
                     ),
             ),
         )
-        .child(text(topic).font(k.ty.small).color(k.c.text_muted).wrap().w_full());
-    let mut buttons = row().gap(S).flex_wrap();
+        .child(text(topic).font(k.ty.small).color(k.c.text_muted).wrap().w_full().max_lines(3));
+    let mut buttons = row().w_full().gap(S).center_y();
     if manage {
         buttons = buttons.child(
             Button::new(tr("Edit channel"))
@@ -248,7 +245,7 @@ fn channel_parts(app: &App, channel: &Channel, k: &Kit) -> Vec<El> {
                 .key("edit-channel"),
         );
     }
-    hero = hero.child(buttons.child(export_button(k)));
+    hero = hero.child(buttons.child(spacer()).child(more_button(app, k)));
     let mut parts = vec![hero];
 
     let members: Vec<&Agent> = channel.spec.members.iter().filter_map(|&a| app.core.agent(a)).collect();
@@ -413,11 +410,32 @@ fn link_row(key: String, face: El, name: &str, press: impl Fn(&mut App) + 'stati
         .on_press(press)
 }
 
-/// Save the open chat as Markdown.
-fn export_button(k: &Kit) -> El {
-    Button::new(tr("Export chat…"))
-        .variant(ButtonVariant::GhostMuted)
-        .on_press_tx(App::export_chat)
+/// The rest of what can be done with the chat, in a menu: saving it as Markdown.
+fn more_button(app: &App, k: &Kit) -> El {
+    IconButton::new(&icons::ELLIPSIS)
+        .variant(IconButtonVariant::GhostMuted)
+        .label(tr("More"))
+        .help(tr("More"))
+        .on_press(App::toggle_details_menu)
         .build(k)
-        .key("export-chat")
+        .key("details-more")
+        .expanded(app.details_menu)
+}
+
+/// The details' more menu, while open.
+pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
+    if !app.details_menu {
+        return Vec::new();
+    }
+    let rows = vec![super::popmenu::item_tx(
+        "export-chat",
+        &icons::FILE,
+        tr("Export chat…"),
+        |s: &mut App, tx| {
+            s.details_menu = false;
+            s.export_chat(tx);
+        },
+        k,
+    )];
+    super::popmenu::overlays("details-menu", "details-more", Placement::BottomEnd, App::close_details_menu, rows, k)
 }

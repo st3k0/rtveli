@@ -200,13 +200,25 @@ button.send { display: inline-flex; align-items: center; justify-content: center
 .details { width: 300px; flex: none; background: var(--bg); border-left: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; }
 .details.floating { position: absolute; top: var(--header); right: 0; bottom: 0; z-index: 5; box-shadow: -8px 0 24px rgb(0 0 0 / 0.25); }
 .details-body { flex: 1; overflow-y: auto; padding: var(--l); display: flex; flex-direction: column; gap: var(--xl); }
-.details-card { display: flex; flex-direction: column; gap: 8px; }
-.details-card .who { display: flex; gap: 10px; align-items: center; }
+.details-card { display: flex; flex-direction: column; gap: var(--m); }
+.details-card .who { display: flex; gap: var(--m); align-items: center; }
+.who-lines { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; min-width: 0; }
+.who-name { font: 600 var(--title) var(--sans); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.status-tag { display: inline-flex; gap: 5px; align-items: center; height: 18px; padding: 0 6px; border-radius: var(--r-chip); background: var(--bubble); color: var(--muted); font: var(--small) var(--sans); }
+.status-tag .dot { width: 6px; height: 6px; }
+.note.clamp { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.tile.hero { width: 48px; height: 48px; border-radius: var(--r-card); }
+.part-title { font: 500 var(--small) var(--sans); color: var(--muted); }
+.fact-list { border: 1px solid var(--border); border-radius: var(--r-card); background: var(--tone); overflow: hidden; }
+.fact-list .fact { padding: 10px var(--m); color: var(--ink); font: var(--text) var(--sans); }
+.fact-list > * + * { border-top: 1px solid var(--border); }
+.fact-list > div > .fact { border: none; }
 .details .note { color: var(--muted); font: var(--small) var(--sans); margin: 0; }
 .fact { display: flex; gap: 8px; align-items: flex-start; color: var(--muted); font: var(--small) var(--sans); overflow-wrap: anywhere; }
 .fact svg { flex: none; color: var(--faint); margin-top: 1px; }
 .part { display: flex; flex-direction: column; gap: 6px; }
-.part-head { display: inline-flex; gap: 4px; align-items: center; background: none; border: none; padding: 4px 0; color: var(--muted); font: 600 var(--small) var(--sans); align-self: flex-start; }
+.part-head { display: flex; gap: 4px; align-items: center; justify-content: space-between; width: 100%; background: none; border: none; box-shadow: none; padding: 2px 0; color: var(--muted); font: 500 var(--small) var(--sans); }
+.part-head svg { color: var(--faint); }
 .part .settings-row { padding: 6px 0; }
 .part .settings-row + .settings-row { border-top: none; }
 .link-row { display: flex; gap: 8px; align-items: center; width: 100%; background: none; border: none; padding: 5px 6px; border-radius: 8px; text-align: left; }
@@ -545,6 +557,8 @@ button.mention { background: none; border: none; padding: 0; color: var(--accent
 .plan-steps { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .plan-steps li { display: flex; gap: 8px; align-items: baseline; }
 .plan-steps li.done .step { color: var(--muted); }
+/* A plan's step is words, not a tool call's row. */
+.plan-steps .step { display: block; min-height: 0; padding: 0; border: none; background: none; }
 .plan-steps .step > * { margin: 0; }
 .plan-steps .mark { width: 18px; flex: none; color: var(--faint); text-align: center; }
 .plan-steps li.done .mark { color: var(--ok); }
@@ -622,7 +636,8 @@ dialog .inline input { flex: 1; min-width: 0; }
 .pull-state.bad { color: var(--bad); }
 .pull-state.warn { color: var(--warn); }
 .pull-state.ok { color: var(--ok); }
-.detail-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.detail-buttons { display: flex; align-items: center; gap: var(--s); }
+.detail-buttons .grow { flex: 1; }
 .detail-buttons > button { display: inline-flex; gap: 6px; align-items: center; }
 .usage-days { display: flex; align-items: flex-end; gap: 3px; width: 100%; height: 96px; }
 .usage-days .bar { flex: 1; border-radius: 2px; background: var(--info); }

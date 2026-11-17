@@ -234,8 +234,8 @@ cargo run -p rtveli-app
   ![Pairing a phone: the switch, the phones paired, and a new one's QR code and link](docs/shots/phones.png)
 - **Backups and exports.** Settings → Workspace → **Back up…** writes a folder with your chats,
   agents, tasks and settings and the files attached to messages; **Restore from a backup…** puts one
-  back, setting what was there aside. On a server, `rtveli-server backup FOLDER`. **Export chat**,
-  in a chat's details, saves it as Markdown in either client.
+  back, setting what was there aside. On a server, `rtveli-server backup FOLDER`. **Export chat…**,
+  in the **…** menu of a chat's details, saves it as Markdown in either client.
 - **Activity.** Settings → Activity lists who decided what: permission answers (and the rules that
   answered for you), workflow approvals, branch reviews, merges, discards and pull requests,
   invites and removals, and the tasks webhooks put on the board. Filter by kind; Export CSV saves
