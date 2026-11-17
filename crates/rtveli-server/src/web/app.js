@@ -1660,7 +1660,10 @@ window.addEventListener("resize", () => { if (!narrow()) floating = false; if (s
 
 function renderPanes(data) {
   // The board takes the list's place; it has room for every column then.
-  $("sidebar").hidden = !panes.left || state.page === "board";
+  // The board and the Marketplace take the list's place, and the whole width of the page.
+  const wide = ["board", "market"].includes(state.page);
+  $("sidebar").hidden = !panes.left || wide;
+  $("page").classList.toggle("wide", wide);
   const open = panes.left && state.page !== "board";
   $("toggle-left").title = open ? tr("Hide the list (⇧⌘B)") : tr("Show the list (⇧⌘B)");
   $("toggle-left").setAttribute("aria-label", open ? tr("Hide the list") : tr("Show the list"));

@@ -672,7 +672,8 @@ dialog .inline input { flex: 1; min-width: 0; }
 .jump { position: absolute; right: 24px; transform: translateY(-48px); display: inline-flex; gap: 6px; align-items: center; border-radius: 16px; padding: 6px 12px; box-shadow: 0 4px 12px rgb(0 0 0 / 0.18); z-index: 3; }
 #chat-foot { position: relative; }
 
-/* The Marketplace: a grid of cards, as the desktop draws it. */
+/* The Marketplace: a grid of cards, as the desktop draws it, across the whole page. */
+.column.wide { max-width: none; }
 .market-title { display: flex; align-items: center; justify-content: space-between; gap: var(--m); margin-bottom: var(--l); }
 .market-title h2 { margin: 0; }
 .market-title input { max-width: 260px; }

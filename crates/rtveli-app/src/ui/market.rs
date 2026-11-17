@@ -11,7 +11,8 @@ use super::style::{self, M, S};
 use super::{avatar, icons};
 use crate::app::{App, MarketTab};
 
-const CARD: f32 = 300.0;
+/// The narrowest a card gets; as many fit across the page as this allows, sharing the width.
+const CARD: f32 = 280.0;
 
 pub fn view(app: &App, k: &Kit) -> El {
     let market = &app.market;
@@ -48,7 +49,7 @@ pub fn view(app: &App, k: &Kit) -> El {
     let body = if cards.is_empty() {
         style::empty_state("market-nothing", &icons::SEARCH, tr("Nothing matches"), tr("Try another word."), None, k)
     } else {
-        row().key("market-cards").w_full().gap(M).flex_wrap().items_start().children(cards)
+        grid(cards, columns(app.width))
     };
     let tabs: Vec<String> = [tr("Apps"), tr("Agents"), tr("Skills")].into();
     let chosen = MarketTab::ALL.iter().position(|&t| t == market.tab);
@@ -98,11 +99,34 @@ pub fn view(app: &App, k: &Kit) -> El {
         ))
 }
 
+/// How many cards fit across the page in a window `width` wide: the rail, the card's edges and
+/// the page's padding taken off.
+fn columns(width: f32) -> usize {
+    let room = width - 56.0 - 8.0 - 2.0 * style::PAGE;
+    (((room + M) / (CARD + M)).floor() as usize).max(1)
+}
+
+/// Cards in rows of `n`, each as wide as the others; the last row keeps its places empty.
+fn grid(cards: Vec<El>, n: usize) -> El {
+    let mut out = col().key("market-cards").w_full().gap(M);
+    let mut cards = cards.into_iter().peekable();
+    while cards.peek().is_some() {
+        let mut line = row().w_full().gap(M).items_start();
+        for _ in 0..n {
+            line = match cards.next() {
+                Some(card) => line.child(card.w(0.0).grow(1.0).min_w(0.0)),
+                None => line.child(rune::el().w(0.0).grow(1.0)),
+            };
+        }
+        out = out.child(line);
+    }
+    out
+}
+
 /// A listing's card: its face, name and line under it, what it does, then `rest`.
 fn card(key: String, face: El, name: String, line: String, about: String, k: &Kit) -> El {
     style::card(k)
         .key(key)
-        .w(CARD)
         .padding(M)
         .gap(S)
         .child(row().w_full().gap(10.0).center_y().child(face).child(style::two_lines(
