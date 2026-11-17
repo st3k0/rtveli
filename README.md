@@ -67,7 +67,7 @@ cargo run -p rtveli-app
   here stops and this one starts; not while a workflow's step runs), or take it out. **Pause** an
   agent (on its row, or its details) and it finishes the turn it's on, then starts nothing new
   until you resume it; Waiting on you lists a paused agent with work waiting. In both clients and on
-  the phone, which shows what waits and takes it out. Anyone signed in to a server steers the queue;
+  the phone. Anyone signed in to a server steers the queue;
   pausing is the owners'. The queue lives in memory: after a restart, only work that was interrupted
   carries on.
 - **Two side panes fold away.** The list beside the rail (⇧⌘B) and the **details** beside a chat
@@ -90,7 +90,7 @@ cargo run -p rtveli-app
   stays as it was. The agents start afresh there with the conversation so far (its last 30
   messages). Their files aren't forked: they work in the same folders and on the same branches. A
   question or approval still waiting is copied as a note, so it can't be answered twice. In both
-  clients; the phone shows forks like any other chat.
+  clients and on the phone (hold a message).
 - **Plan first, then act.** Turn on **Plan before acting** for an agent (its page, More options),
   or press **Plan first** in the message box for one message. The agent first works out how it
   would do it and posts a plan: what it does, and its steps. It changes nothing until someone
@@ -108,13 +108,13 @@ cargo run -p rtveli-app
   branch of its own): the others' branches go back to where they started, and they hear theirs
   wasn't kept. Each must be free when asked, and two agents working in the same folder (without
   branches of their own) can't be asked at once, since their changes would collide. In both
-  clients; the phone shows the card and which attempt was kept.
+  clients and on the phone.
 - **A model for one message.** When a message goes to one agent, a chip in the message box says
   which model answers: its own, or one you pick from those its provider offers, for that message
   alone. The turn says "answered by" the model, its spending is priced as that model, and the agent
   goes back to its own model after it. Claude Code and other ACP agents switch through their
-  `model` option; Codex takes it on the turn; chat APIs send it with the request. In both clients;
-  the phone shows which model answered.
+  `model` option; Codex takes it on the turn; chat APIs send it with the request. In both clients
+  and on the phone.
 - **Settings** has a part for each thing, in the list's place: General (light, dark or as the
   system is; default or large text; notifications), Workspace, Providers, Skills, Team memory,
   Permissions, Webhooks (on a server) and About. The window keeps these and the panes' layout in

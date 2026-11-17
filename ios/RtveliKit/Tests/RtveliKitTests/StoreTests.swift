@@ -366,6 +366,62 @@ private func until(_ done: @MainActor () -> Bool) async {
 }
 
 @MainActor
+@Test func aMessageCanAskForAPlanAModelOrSeveralAgents() async throws {
+    let (store, server, _) = try await signedIn()
+    // A model and a plan, for a message to one agent.
+    store.drafts[1, default: .init()].text = "@Dato check it"
+    store.pickModel("gpt-6-luna", in: 1)
+    store.togglePlan(in: 1)
+    await store.send(in: 1)
+    #expect(server.commands.last == .send(channel: 1, text: "@Dato check it", model: "gpt-6-luna", plan: true))
+    #expect(store.drafts[1] == nil, "it goes back to the agent's own model, and no plan")
+
+    // A model picked for one agent isn't sent once the message names two.
+    store.pickModel("gpt-6-luna", in: 1)
+    store.drafts[1, default: .init()].text = "@Rusa @Dato both"
+    await store.send(in: 1)
+    #expect(server.commands.last == .send(channel: 1, text: "@Rusa @Dato both"))
+
+    // Several at once: the first two to start with, up to three.
+    store.toggleSeveral(in: 1)
+    #expect(store.drafts[1]?.several == [1, 2])
+    store.toggleAsked(1, in: 1)
+    store.toggleAsked(3, in: 1)
+    store.toggleAsked(1, in: 1)
+    #expect(store.drafts[1]?.several == [2, 3, 1])
+    store.toggleAsked(4, in: 1)
+    #expect(store.drafts[1]?.several == [2, 3, 1], "three at most")
+    store.drafts[1]?.text = "Make sign-in faster"
+    server.change { $0.refusal = .refused("Rusa is busy. Ask several only when each one is free.") }
+    await store.send(in: 1)
+    #expect(server.commands.last == .sendAttempts(channel: 1, text: "Make sign-in faster", agents: [2, 3, 1]))
+    #expect(store.drafts[1]?.several == [2, 3, 1], "refused: who it was for comes back too")
+    store.toggleSeveral(in: 1)
+    #expect(store.drafts[1]?.several == nil)
+}
+
+@MainActor
+@Test func aForkOpensOnceTheStateHasIt() async throws {
+    let (store, server, _) = try await signedIn()
+    store.open(1)
+    let kept = try #require(store.snapshot?.channel(4))
+    server.change { $0.snapshot.channels.removeAll { $0.id == 4 } }
+    server.signal()
+    await until { store.snapshot?.channel(4) == nil }
+
+    server.change { $0.outcome = .channelCreated(4) }
+    await store.fork(1, from: 117)
+    #expect(server.commands.last == .forkChannel(channel: 1, message: 117))
+    #expect(store.selected == 1, "not there yet")
+    server.change { $0.snapshot.channels.append(kept) }
+    server.signal()
+    await until { store.selected == 4 }
+    #expect(store.selected == 4)
+    await until { store.views[4] != nil || server.asked.contains("messages 4 whole") }
+    #expect(server.asked.contains("messages 4 whole"))
+}
+
+@MainActor
 @Test func aMessageThatReachesNobodySaysSo() async throws {
     let (store, server, _) = try await signedIn()
     server.change { $0.outcome = .sent(to: []) }

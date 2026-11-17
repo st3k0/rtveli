@@ -35,6 +35,8 @@ public struct Snapshot: Decodable, Equatable, Sendable {
     public var channels: [ChannelState]
     public var workflows: [WorkflowState]
     public var skills: [Skill]
+    /// The models each kind of provider offered, once an agent on it has started.
+    public var models: [ProviderModels]
     /// How much of each provider's plan is used, as its sessions last said. Empty until an agent
     /// on that provider has run: the server doesn't keep it.
     public var planUsage: [ProviderUsage]
@@ -45,7 +47,7 @@ public struct Snapshot: Decodable, Equatable, Sendable {
     public var desktop: Bool
 
     enum CodingKeys: String, CodingKey {
-        case me, people, agents, channels, workflows, skills, busy, desktop
+        case me, people, agents, channels, workflows, skills, busy, desktop, models
         case planUsage = "plan_usage"
     }
 
@@ -57,6 +59,7 @@ public struct Snapshot: Decodable, Equatable, Sendable {
         channels = try c.decode(Lossy<ChannelState>.self, forKey: .channels).items
         workflows = try c.decodeIfPresent(Lossy<WorkflowState>.self, forKey: .workflows)?.items ?? []
         skills = try c.decodeIfPresent(Lossy<Skill>.self, forKey: .skills)?.items ?? []
+        models = try c.decodeIfPresent(Lossy<ProviderModels>.self, forKey: .models)?.items ?? []
         planUsage = try c.decodeIfPresent(Lossy<ProviderUsage>.self, forKey: .planUsage)?.items ?? []
         busy = try c.decodeIfPresent(Bool.self, forKey: .busy) ?? false
         desktop = try c.decodeIfPresent(Bool.self, forKey: .desktop) ?? false
@@ -64,7 +67,7 @@ public struct Snapshot: Decodable, Equatable, Sendable {
 
     init(
         me: Person?, people: [Person] = [], agents: [AgentState] = [], channels: [ChannelState] = [],
-        workflows: [WorkflowState] = [], skills: [Skill] = [], planUsage: [ProviderUsage] = [], busy: Bool = false,
+        workflows: [WorkflowState] = [], skills: [Skill] = [], models: [ProviderModels] = [], planUsage: [ProviderUsage] = [], busy: Bool = false,
         desktop: Bool = false
     ) {
         self.me = me
@@ -73,6 +76,7 @@ public struct Snapshot: Decodable, Equatable, Sendable {
         self.channels = channels
         self.workflows = workflows
         self.skills = skills
+        self.models = models
         self.planUsage = planUsage
         self.busy = busy
         self.desktop = desktop
@@ -82,6 +86,12 @@ public struct Snapshot: Decodable, Equatable, Sendable {
 
     public func agent(_ id: AgentID) -> AgentState? { agents.first { $0.id == id } }
     public func channel(_ id: ChannelID) -> ChannelState? { channels.first { $0.id == id } }
+
+    /// The models an agent's provider offers, as the server last heard.
+    public func models(for agent: AgentID) -> [ModelOption] {
+        guard let kind = self.agent(agent)?.providerKind else { return [] }
+        return models.first { $0.kind == kind }?.models ?? []
+    }
 
     /// Whether a workflow run still waits for its approval.
     public func isWaiting(run: RunID) -> Bool {
@@ -137,6 +147,8 @@ public struct AgentState: Decodable, Hashable, Sendable, Identifiable {
     public var runsOn: String
     /// `claude_code`, `codex`…
     public var providerKind: String?
+    /// The model it runs on, when one is set rather than its provider's default.
+    public var providerModel: String?
     public var status: Status
     public var directChannel: ChannelID?
     public var face: Look
@@ -154,6 +166,7 @@ public struct AgentState: Decodable, Hashable, Sendable, Identifiable {
 
     private struct ProviderRef: Decodable {
         var kind: String
+        var model: String?
     }
 
     public init(from decoder: Decoder) throws {
@@ -162,7 +175,9 @@ public struct AgentState: Decodable, Hashable, Sendable, Identifiable {
         name = try c.decode(String.self, forKey: .name)
         role = try c.decodeIfPresent(String.self, forKey: .role) ?? ""
         runsOn = try c.decodeIfPresent(String.self, forKey: .runsOn) ?? ""
-        providerKind = (try? c.decodeIfPresent(ProviderRef.self, forKey: .provider))?.kind
+        let provider = try? c.decodeIfPresent(ProviderRef.self, forKey: .provider)
+        providerKind = provider?.kind
+        providerModel = provider?.model.flatMap { $0.isEmpty ? nil : $0 }
         status = try c.decodeIfPresent(Status.self, forKey: .status) ?? .idle
         directChannel = try c.decodeIfPresent(ChannelID.self, forKey: .directChannel)
         face = (try? c.decodeIfPresent(Look.self, forKey: .face)) ?? Avatar.look(forID: id)
@@ -173,7 +188,7 @@ public struct AgentState: Decodable, Hashable, Sendable, Identifiable {
 
     init(
         id: AgentID, name: String, role: String = "", runsOn: String = "", providerKind: String? = nil,
-        status: Status = .idle, directChannel: ChannelID? = nil, face: Look? = nil, held: String? = nil,
+        providerModel: String? = nil, status: Status = .idle, directChannel: ChannelID? = nil, face: Look? = nil, held: String? = nil,
         paused: Bool = false
     ) {
         self.id = id
@@ -181,12 +196,30 @@ public struct AgentState: Decodable, Hashable, Sendable, Identifiable {
         self.role = role
         self.runsOn = runsOn
         self.providerKind = providerKind
+        self.providerModel = providerModel
         self.status = status
         self.directChannel = directChannel
         self.face = face ?? Avatar.look(forID: id)
         self.branch = nil
         self.held = held
         self.paused = paused
+    }
+}
+
+/// The models one kind of provider offers.
+public struct ProviderModels: Decodable, Hashable, Sendable {
+    public var kind: String
+    public var models: [ModelOption]
+}
+
+/// A model to pick: its id ("gpt-6-luna") and what to call it ("GPT-6-Luna").
+public struct ModelOption: Decodable, Hashable, Sendable, Identifiable {
+    public var id: String
+    public var name: String
+
+    public init(id: String, name: String) {
+        self.id = id
+        self.name = name
     }
 }
 

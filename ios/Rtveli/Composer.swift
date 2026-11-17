@@ -4,7 +4,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// The box a message is written in: what it answers and the files on it above, suggestions
-/// after an `@` (or a `/` that starts the message), and where it will go.
+/// after an `@` (or a `/` that starts the message), and under it how it goes: a plan first, to
+/// several agents at once, on another model, and where.
 struct Composer: View {
     @Environment(WorkspaceStore.self) private var store
     let channel: ChannelState
@@ -86,6 +87,9 @@ struct Composer: View {
                     }
                 }
             }
+            if let several = draft.several {
+                SeveralPicker(channel: channel, picked: several)
+            }
             HStack(alignment: .bottom, spacing: 8) {
                 Menu {
                     Button { choosingPhotos = true } label: { Label(tr("Photo library"), systemImage: "photo.on.rectangle") }
@@ -116,6 +120,7 @@ struct Composer: View {
                 .accessibilityLabel(tr("Send"))
                 .accessibilityIdentifier("composer-send")
             }
+            ComposerChips(channel: channel)
             Text(note).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
                 .accessibilityIdentifier("composer-note")
         }
@@ -171,6 +176,157 @@ struct Composer: View {
             guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { continue }
             await store.attach(name: url.lastPathComponent, data: data, to: channel.id)
         }
+    }
+}
+
+/// How the message goes: whether it asks for a plan first, whether it goes to several agents at
+/// once, and (while it goes to one) the model that answers it. As the desktop app's chips.
+private struct ComposerChips: View {
+    @Environment(WorkspaceStore.self) private var store
+    let channel: ChannelState
+
+    var body: some View {
+        let draft = store.drafts[channel.id] ?? .init()
+        let snapshot = store.snapshot
+        let group = channel.kind == .group && channel.members.count >= 2
+        let one = snapshot.flatMap { chipAgent(in: channel, text: draft.text, replyingTo: draft.replyingTo, snapshot: $0) }
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                Button {
+                    store.togglePlan(in: channel.id)
+                } label: {
+                    Chip(tr("Plan first"), systemImage: "checklist", on: draft.plan)
+                }
+                .accessibilityHint(tr("The agents propose a plan and wait for your approval before they change anything"))
+                .accessibilityAddTraits(draft.plan ? .isSelected : [])
+                .accessibilityIdentifier("plan-chip")
+                if group {
+                    Button {
+                        store.toggleSeveral(in: channel.id)
+                    } label: {
+                        Chip(tr("Ask several"), systemImage: "person.2", on: draft.several != nil)
+                    }
+                    .accessibilityHint(tr("Ask two or three agents at once, each on its own, and keep the best"))
+                    .accessibilityAddTraits(draft.several != nil ? .isSelected : [])
+                    .accessibilityIdentifier("several-chip")
+                }
+                if draft.several == nil, let one, let agent = snapshot?.agent(one) {
+                    ModelMenu(channel: channel, agent: agent, models: snapshot?.models(for: one) ?? [], picked: draft.model)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Which model answers the message being written: the agent's own, or one picked for this
+/// message alone from those its provider offers.
+private struct ModelMenu: View {
+    @Environment(WorkspaceStore.self) private var store
+    let channel: ChannelState
+    let agent: AgentState
+    let models: [ModelOption]
+    let picked: String?
+
+    var body: some View {
+        let label = picked ?? tr("Its own model")
+        Menu {
+            Section {
+                Button {
+                    store.pickModel(nil, in: channel.id)
+                } label: {
+                    let own = agent.providerModel.map { trf("Its own ({model})", ["model": $0]) } ?? tr("Its own")
+                    if picked == nil { Label(own, systemImage: "checkmark") } else { Text(own) }
+                }
+                if models.isEmpty {
+                    Text(tr("Its models show once it has started here."))
+                }
+                ForEach(models) { model in
+                    Button {
+                        store.pickModel(model.id, in: channel.id)
+                    } label: {
+                        let name = model.name == model.id ? model.id : "\(model.name) (\(model.id))"
+                        if picked == model.id { Label(name, systemImage: "checkmark") } else { Text(name) }
+                    }
+                }
+            } header: {
+                Text(tr("Model for this message"))
+            }
+            // A menu shows no section footers: the note is a line of its own.
+            Text(trf("{name} goes back to its own after it.", ["name": agent.name]))
+        } label: {
+            Chip(label, systemImage: "sparkles", on: picked != nil)
+        }
+        .accessibilityLabel(trf("Model: {model}", ["model": label]))
+        .accessibilityIdentifier("model-chip")
+    }
+}
+
+/// Who the message goes to at once while asking several: each of the channel's agents, picked
+/// or not.
+private struct SeveralPicker: View {
+    @Environment(WorkspaceStore.self) private var store
+    let channel: ChannelState
+    let picked: [AgentID]
+
+    var body: some View {
+        let snapshot = store.snapshot
+        FlowButtons(spacing: 6) {
+            Text(tr("Ask at once:")).font(.caption).foregroundStyle(.secondary)
+            ForEach(channel.members, id: \.self) { id in
+                if let agent = snapshot?.agent(id) {
+                    let on = picked.contains(id)
+                    Button {
+                        store.toggleAsked(id, in: channel.id)
+                    } label: {
+                        HStack(spacing: 5) {
+                            AgentFace(look: agent.face, size: 16)
+                            Text(agent.name)
+                        }
+                        .chipStyle(on: on)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                    .accessibilityIdentifier("several-\(id)")
+                }
+            }
+            Text(picked.count < 2 ? tr("Pick two or three.") : trn(picked.count, "Each of the {n} tries on its own.", "Each of the {n} tries on its own."))
+                .font(.caption).foregroundStyle(.tertiary)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("several-pick")
+    }
+}
+
+/// A small switch under the message box: an icon and a word, filled while it's on.
+private struct Chip: View {
+    let title: String
+    let systemImage: String
+    let on: Bool
+
+    init(_ title: String, systemImage: String, on: Bool) {
+        self.title = title
+        self.systemImage = systemImage
+        self.on = on
+    }
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: systemImage).imageScale(.small)
+            Text(title).lineLimit(1)
+        }
+        .chipStyle(on: on)
+    }
+}
+
+extension View {
+    fileprivate func chipStyle(on: Bool) -> some View {
+        font(.caption)
+            .foregroundStyle(on ? Theme.info : Color.secondary)
+            .padding(.horizontal, 9).padding(.vertical, 5)
+            .background(on ? Theme.info.opacity(0.16) : Theme.tone, in: Capsule())
+            .overlay(Capsule().stroke(on ? Theme.info.opacity(0.6) : Theme.border, lineWidth: 0.5))
+            .contentShape(Capsule())
     }
 }
 

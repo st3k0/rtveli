@@ -4,8 +4,17 @@ import Foundation
 /// tagged by `command`. Only those a phone sends are here.
 public enum Command: Encodable, Equatable, Sendable {
     /// Post a message. In a direct channel it goes to the agent; in a group channel to the
-    /// agents it mentions, or the lead.
-    case send(channel: ChannelID, text: String, attachments: [AttachmentID] = [], replyTo: MessageID? = nil)
+    /// agents it mentions, or the lead. `model` answers it instead of the agent's own (it must go
+    /// to one agent); with `plan`, the agents propose a plan and wait for approval before they act.
+    case send(
+        channel: ChannelID, text: String, attachments: [AttachmentID] = [], replyTo: MessageID? = nil, model: String? = nil,
+        plan: Bool = false)
+    /// Ask two or three of the channel's agents the same thing at once, each on its own.
+    case sendAttempts(channel: ChannelID, text: String, attachments: [AttachmentID] = [], agents: [AgentID])
+    /// Keep one agent's attempt (owners); `merge` merges its branch too.
+    case keepAttempt(channel: ChannelID, message: MessageID, agent: AgentID, merge: Bool)
+    /// A new chat with this one's agents and its history up to `message` (owners).
+    case forkChannel(channel: ChannelID, message: MessageID)
     case editMessage(channel: ChannelID, message: MessageID, text: String)
     /// The one who asks has read the channel up to `message`.
     case markRead(channel: ChannelID, message: MessageID)
@@ -19,6 +28,10 @@ public enum Command: Encodable, Equatable, Sendable {
     case cancel(channel: ChannelID)
     /// Take one waiting turn out of its agent's queue.
     case cancelQueued(channel: ChannelID, item: WorkID)
+    /// Move a waiting turn one place sooner (`up`) or later in its agent's queue.
+    case moveQueued(channel: ChannelID, item: WorkID, up: Bool)
+    /// Run a waiting turn next, stopping the agent's running turn for it.
+    case runQueuedNow(channel: ChannelID, item: WorkID)
     /// Pause an agent, or let it carry on (owners).
     case pauseAgent(agent: AgentID, paused: Bool)
     /// Answer an agent's plan: carry it out, change it (with what to change), or drop it.
@@ -34,7 +47,7 @@ public enum Command: Encodable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case command, channel, text, attachments, message, agent, pattern, allow, run, approve, answer, workflow
-        case item, paused, kind, note
+        case item, paused, kind, note, model, plan, agents, merge, up
         case replyTo = "reply_to"
         case optionID = "option_id"
     }
@@ -42,12 +55,30 @@ public enum Command: Encodable, Equatable, Sendable {
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         switch self {
-        case .send(let channel, let text, let attachments, let replyTo):
+        case .send(let channel, let text, let attachments, let replyTo, let model, let plan):
             try c.encode("send", forKey: .command)
             try c.encode(channel, forKey: .channel)
             try c.encode(text, forKey: .text)
             if !attachments.isEmpty { try c.encode(attachments, forKey: .attachments) }
             try c.encodeIfPresent(replyTo, forKey: .replyTo)
+            try c.encodeIfPresent(model, forKey: .model)
+            if plan { try c.encode(plan, forKey: .plan) }
+        case .sendAttempts(let channel, let text, let attachments, let agents):
+            try c.encode("send_attempts", forKey: .command)
+            try c.encode(channel, forKey: .channel)
+            try c.encode(text, forKey: .text)
+            if !attachments.isEmpty { try c.encode(attachments, forKey: .attachments) }
+            try c.encode(agents, forKey: .agents)
+        case .keepAttempt(let channel, let message, let agent, let merge):
+            try c.encode("keep_attempt", forKey: .command)
+            try c.encode(channel, forKey: .channel)
+            try c.encode(message, forKey: .message)
+            try c.encode(agent, forKey: .agent)
+            if merge { try c.encode(merge, forKey: .merge) }
+        case .forkChannel(let channel, let message):
+            try c.encode("fork_channel", forKey: .command)
+            try c.encode(channel, forKey: .channel)
+            try c.encode(message, forKey: .message)
         case .editMessage(let channel, let message, let text):
             try c.encode("edit_message", forKey: .command)
             try c.encode(channel, forKey: .channel)
@@ -82,6 +113,15 @@ public enum Command: Encodable, Equatable, Sendable {
             try c.encode(channel, forKey: .channel)
         case .cancelQueued(let channel, let item):
             try c.encode("cancel_queued", forKey: .command)
+            try c.encode(channel, forKey: .channel)
+            try c.encode(item, forKey: .item)
+        case .moveQueued(let channel, let item, let up):
+            try c.encode("move_queued", forKey: .command)
+            try c.encode(channel, forKey: .channel)
+            try c.encode(item, forKey: .item)
+            try c.encode(up, forKey: .up)
+        case .runQueuedNow(let channel, let item):
+            try c.encode("run_queued_now", forKey: .command)
             try c.encode(channel, forKey: .channel)
             try c.encode(item, forKey: .item)
         case .pauseAgent(let agent, let paused):
@@ -126,6 +166,8 @@ public enum PlanAnswer: Equatable, Sendable {
 /// What a command produced, beyond the state change: `"Done"`, or `{"Sent": {"to": […]}}`.
 public enum Outcome: Decodable, Equatable, Sendable {
     case done
+    /// A chat was made (a fork): the one to open.
+    case channelCreated(ChannelID)
     /// The message was posted and went to these agents (none: it only sits in the channel).
     case sent(to: [AgentID])
     /// One this app has no use for (or doesn't know yet), by its name.
@@ -154,6 +196,8 @@ public enum Outcome: Decodable, Equatable, Sendable {
         }
         if name.stringValue == "Sent", let sent = try? c.decode(Sent.self, forKey: name) {
             self = .sent(to: sent.to)
+        } else if name.stringValue == "ChannelCreated", let id = try? c.decode(ChannelID.self, forKey: name) {
+            self = .channelCreated(id)
         } else {
             self = .other(name.stringValue)
         }
