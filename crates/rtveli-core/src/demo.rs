@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use rtveli_model::{
-    AgentId, AgentSpec, ChannelSpec, Look, Provider, Schedule, Shape, Step, Swatch, Weekday, WorkflowSpec,
+    AgentId, AgentSpec, ChannelKind, ChannelSpec, Look, Provider, Schedule, Shape, Step, Swatch, Weekday, WorkflowSpec,
 };
 
 use crate::{Command, Core, CoreError, Outcome};
@@ -13,8 +13,14 @@ use crate::{Command, Core, CoreError, Outcome};
 /// The argument that runs this binary as a scripted demo agent.
 pub const AGENT_FLAG: &str = "--demo-agent";
 
-/// Fill an empty workspace with the demo team. A workspace that has agents is left alone.
+/// The team an earlier version of the demo seeded. A demo folder holding only them is cleared,
+/// so the demo shows the current crew rather than whatever an old run left.
+const OLD_TEAM: [&str; 3] = ["Ada", "Linus", "Grace"];
+
+/// Fill an empty workspace with the demo crew. A workspace that has agents is left alone, unless
+/// they're the scripted team of an earlier demo, which is replaced.
 pub fn seed(core: &mut Core, program: &Path, folder: &Path) -> Result<(), CoreError> {
+    retire_old_team(core)?;
     if !core.agents().is_empty() {
         return Ok(());
     }
@@ -38,20 +44,25 @@ pub fn seed(core: &mut Core, program: &Path, folder: &Path) -> Result<(), CoreEr
         }
     };
     let look = |shape, color| Look { shape, color };
-    let ada = agent(
-        "Ada",
+    let rusa = agent(
+        "Rusa",
         "You fix bugs and keep the tests green.\nExplain the cause before changing code.",
         look(Shape::Triangle, Swatch::Sky),
     )?;
-    let linus = agent(
-        "Linus",
+    let dato = agent(
+        "Dato",
         "You review changes before they ship.\nBe specific: say what to change and why.",
         look(Shape::Square, Swatch::Orange),
     )?;
-    let grace = agent(
-        "Grace",
-        "You write the docs and the weekly report.\nKeep them short.",
+    let eka = agent(
+        "Eka",
+        "You write the guides and the weekly harvest notes.\nKeep them short.",
         look(Shape::Flower, Swatch::Magenta),
+    )?;
+    let sandro = agent(
+        "Sandro",
+        "You design the bigger changes: lay out the steps before anyone writes code.",
+        look(Shape::Hexagon, Swatch::Lime),
     )?;
 
     let mut channel = |name: &str, topic: &str, members: Vec<AgentId>| -> Result<_, CoreError> {
@@ -61,19 +72,26 @@ pub fn seed(core: &mut Core, program: &Path, folder: &Path) -> Result<(), CoreEr
             _ => unreachable!("creating a channel creates a channel"),
         }
     };
-    let launch =
-        channel("launch", "Try: @Ada fix the failing sign-in test, then get Linus to review", vec![ada, linus])?;
-    let docs = channel("docs", "Guides and the weekly report. Try: @Grace write this week's report", vec![grace, ada])?;
+    let harvest = channel(
+        "harvest",
+        "The tasting-booking app. Try: @Rusa fix the failing booking test, then get Dato to review",
+        vec![rusa, dato, sandro],
+    )?;
+    let cellar =
+        channel("cellar", "Guides and the weekly notes. Try: @Eka write this week's harvest notes", vec![eka, rusa])?;
 
     core.execute(Command::CreateWorkflow {
         spec: WorkflowSpec {
-            name: "Weekly report".into(),
-            channel: docs,
+            name: "Harvest notes".into(),
+            channel: cellar,
             schedule: Some(Schedule { days: vec![Weekday::Monday], hour: 9, minute: 0 }),
             steps: vec![
-                Step::Ask { agent: grace, text: "Write this week's report in `report.md`, from the git log.".into() },
-                Step::Approve { text: "Read `report.md`. Publish it?".into() },
-                Step::Ask { agent: grace, text: "Publish the report.".into() },
+                Step::Ask {
+                    agent: eka,
+                    text: "Write this week's harvest notes in `notes.md`, from the git log.".into(),
+                },
+                Step::Approve { text: "Read `notes.md`. Publish the notes?".into() },
+                Step::Ask { agent: eka, text: "Publish the harvest notes.".into() },
             ],
             enabled: true,
         },
@@ -81,17 +99,42 @@ pub fn seed(core: &mut Core, program: &Path, folder: &Path) -> Result<(), CoreEr
     core.execute(Command::CreateWorkflow {
         spec: WorkflowSpec {
             name: "Release".into(),
-            channel: launch,
+            channel: harvest,
             schedule: None,
             steps: vec![
-                Step::Ask { agent: ada, text: "Fix anything failing before the release.".into() },
-                Step::Ask { agent: linus, text: "Review today's changes.".into() },
-                Step::Approve { text: "Ship v2.0.1 to production?".into() },
-                Step::Ask { agent: ada, text: "Deploy v2.0.1.".into() },
+                Step::Ask { agent: rusa, text: "Fix anything failing before the release.".into() },
+                Step::Ask { agent: dato, text: "Review today's changes.".into() },
+                Step::Approve { text: "Ship v3.1.0 to production?".into() },
+                Step::Ask { agent: rusa, text: "Deploy v3.1.0.".into() },
             ],
             enabled: true,
         },
     })?;
+    Ok(())
+}
+
+/// Clear a workspace that holds nothing but an earlier demo's scripted team.
+fn retire_old_team(core: &mut Core) -> Result<(), CoreError> {
+    let agents = core.agents();
+    let scripted = |p: &Provider| matches!(p, Provider::Custom { command } if command.ends_with(AGENT_FLAG));
+    let old = !agents.is_empty()
+        && agents.len() == OLD_TEAM.len()
+        && agents.iter().all(|a| OLD_TEAM.contains(&a.name()) && scripted(&a.spec.provider));
+    if !old {
+        return Ok(());
+    }
+    let workflows: Vec<_> = core.workflows().iter().map(|w| w.id).collect();
+    for workflow in workflows {
+        core.execute(Command::DeleteWorkflow { workflow })?;
+    }
+    let channels: Vec<_> = core.channels().iter().filter(|c| c.kind == ChannelKind::Group).map(|c| c.id).collect();
+    for channel in channels {
+        core.execute(Command::DeleteChannel { channel })?;
+    }
+    let agents: Vec<_> = core.agents().iter().map(|a| a.id).collect();
+    for agent in agents {
+        core.execute(Command::DeleteAgent { agent })?;
+    }
     Ok(())
 }
 
@@ -107,17 +150,59 @@ mod tests {
         let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
         seed(&mut core, Path::new("/Applications/Rtveli"), dir.path()).unwrap();
         let names: Vec<&str> = core.agents().iter().map(|a| a.name()).collect();
-        assert_eq!(names, ["Ada", "Linus", "Grace"]);
+        assert_eq!(names, ["Rusa", "Dato", "Eka", "Sandro"]);
         assert_eq!(core.workflows().len(), 2);
         assert_eq!(
             core.agents()[0].spec.provider,
             Provider::Custom { command: "\"/Applications/Rtveli\" --demo-agent".into() }
         );
         seed(&mut core, Path::new("/Applications/Rtveli"), dir.path()).unwrap();
-        assert_eq!(core.agents().len(), 3, "a second start adds nothing");
+        assert_eq!(core.agents().len(), 4, "a second start adds nothing");
     }
 
-    /// The demo team for real: scripted agent processes, the team tools, a handoff, and the
+    fn spec(name: &str, provider: Provider) -> AgentSpec {
+        AgentSpec {
+            name: name.into(),
+            instructions: String::new(),
+            provider,
+            folder: std::env::temp_dir().join(name),
+            fallback: None,
+            effort: None,
+            look: None,
+            isolated: false,
+            mcp_servers: Vec::new(),
+            needs_review: false,
+        }
+    }
+
+    #[test]
+    fn an_earlier_demo_team_is_replaced_by_the_crew() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+        let scripted = Provider::Custom { command: format!("\"/old/rtveli\" {AGENT_FLAG}") };
+        for name in OLD_TEAM {
+            core.execute(Command::CreateAgent { spec: spec(name, scripted.clone()) }).unwrap();
+        }
+        seed(&mut core, Path::new("/Applications/Rtveli"), dir.path()).unwrap();
+        let names: Vec<&str> = core.agents().iter().map(|a| a.name()).collect();
+        assert_eq!(names, ["Rusa", "Dato", "Eka", "Sandro"]);
+        assert_eq!(core.channels().iter().filter(|c| c.kind == ChannelKind::Group).count(), 2);
+    }
+
+    #[test]
+    fn agents_of_your_own_named_like_the_old_team_are_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+        let mine = Provider::Custom { command: "my-agent".into() };
+        for name in OLD_TEAM {
+            core.execute(Command::CreateAgent { spec: spec(name, mine.clone()) }).unwrap();
+        }
+        seed(&mut core, Path::new("/Applications/Rtveli"), dir.path()).unwrap();
+        let names: Vec<&str> = core.agents().iter().map(|a| a.name()).collect();
+        assert_eq!(names, OLD_TEAM);
+    }
+
+    /// The demo crew for real: scripted agent processes, the team tools, a handoff, and the
     /// Release workflow through its approval and a deploy that asks first.
     #[test]
     fn the_demo_team_hands_off_and_releases() {
@@ -150,21 +235,21 @@ mod tests {
         let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
         core.enable_team_tools(rtveli_mcp(), vec![]).unwrap();
         seed(&mut core, &demo_agent(), dir.path()).unwrap();
-        let (ada, linus) = (core.agents()[0].id, core.agents()[1].id);
-        let launch = core.channels().iter().find(|c| c.name() == "launch").map(|c| c.id).unwrap();
+        let (rusa, dato) = (core.agents()[0].id, core.agents()[1].id);
+        let harvest = core.channels().iter().find(|c| c.name() == "harvest").map(|c| c.id).unwrap();
 
-        let text = "@Ada fix the failing sign-in test, then get Linus to review";
-        core.execute(Command::send(launch, text)).unwrap();
-        settle(&mut core, |c| !c.any_busy() && c.messages(launch).iter().any(|m| m.author.agent() == Some(linus)));
+        let text = "@Rusa fix the failing booking test, then get Dato to review";
+        core.execute(Command::send(harvest, text)).unwrap();
+        settle(&mut core, |c| !c.any_busy() && c.messages(harvest).iter().any(|m| m.author.agent() == Some(dato)));
         let said = |c: &Core, agent| -> String {
-            c.messages(launch)
+            c.messages(harvest)
                 .iter()
                 .filter(|m| m.author.agent() == Some(agent))
                 .filter_map(|m| if let MessageBody::Agent { text } = &m.body { Some(text.clone()) } else { None })
                 .collect()
         };
-        assert!(said(&core, ada).contains("I've handed the review to Linus."), "{}", said(&core, ada));
-        assert!(said(&core, linus).contains("Approved."));
+        assert!(said(&core, rusa).contains("I've handed the review to Dato."), "{}", said(&core, rusa));
+        assert!(said(&core, dato).contains("Approved."));
 
         let release = core.workflows().iter().find(|w| w.name() == "Release").map(|w| w.id).unwrap();
         core.execute(Command::RunWorkflow { workflow: release }).unwrap();
@@ -172,12 +257,12 @@ mod tests {
         let run = core.active_run(release).map(|r| r.id).unwrap();
         core.execute(Command::AnswerApproval { run, approve: true }).unwrap();
         // The deploy asks first; allow it, as the user would.
-        settle(&mut core, |c| !c.permissions(launch).is_empty());
-        let (agent, request) = core.permissions(launch)[0];
+        settle(&mut core, |c| !c.permissions(harvest).is_empty());
+        let (agent, request) = core.permissions(harvest)[0];
         let allow = request.options.iter().find(|o| o.kind.allows()).map(|o| o.id.clone());
-        core.execute(Command::AnswerPermission { channel: launch, agent, option_id: allow }).unwrap();
+        core.execute(Command::AnswerPermission { channel: harvest, agent, option_id: allow }).unwrap();
         settle(&mut core, |c| c.active_run(release).is_none());
         assert_eq!(core.last_run(release).map(|r| r.status), Some(RunStatus::Done));
-        assert!(said(&core, ada).contains("Deployed **v2.0.1**"));
+        assert!(said(&core, rusa).contains("Deployed **v3.1.0**"));
     }
 }

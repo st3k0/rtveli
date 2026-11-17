@@ -26,7 +26,7 @@
   "agents": [
     {
       "id": 1,
-      "name": "Ada",
+      "name": "Rusa",
       "spend": {
         "tokens": {
           "input": 1200000,
@@ -51,7 +51,7 @@
   "channels": [
     {
       "id": 1,
-      "name": "launch",
+      "name": "harvest",
       "spend": {
         "tokens": {
           "input": 1240000,
@@ -120,7 +120,7 @@
         "kind": "tokens",
         "amount": 500000
       },
-      "name": "Grace",
+      "name": "Eka",
       "spent": {
         "tokens": {
           "input": 480000,

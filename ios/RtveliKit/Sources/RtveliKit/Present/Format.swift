@@ -80,7 +80,7 @@ extension Snapshot {
         desktop ? tr("The computer") : tr("Someone at the server")
     }
 
-    /// A channel's latest entry as a list's line: "Ada: Fixed it."
+    /// A channel's latest entry as a list's line: "Rusa: Fixed it."
     public func previewLine(_ preview: Preview?) -> String {
         guard let preview else { return "" }
         let who: String? =

@@ -5,7 +5,7 @@
 import type { ReactNode } from "react";
 import { ArrowRight, GitBranch, Link2 } from "lucide-react";
 import type { Look } from "../looks";
-import { ADA, Avatar, LINUS } from "./Avatar";
+import { RUSA, Avatar, DATO } from "./Avatar";
 
 /** The frame every piece sits in. `label` says what the picture shows, for someone who can't
  *  see it. */
@@ -84,19 +84,19 @@ function Diff() {
   return (
     <div className="overflow-hidden rounded-lg border border-app-line bg-app-tone font-mono text-xs leading-relaxed">
       <p className="flex items-center border-b border-app-line px-3 py-2 font-sans text-[13px]">
-        src/session.rs
+        src/booking.rs
         <span className="ml-auto font-mono text-add">+1</span>
         <span className="ml-2 font-mono text-remove">−1</span>
       </p>
       <pre className="overflow-x-auto py-2">
         <span className={line}>
-          <i className="w-2 not-italic" /> {"fn expired(&self, now: u64) -> bool {"}
+          <i className="w-2 not-italic" /> {"fn fits(&self, t: &Tasting) -> bool {"}
         </span>
         <span className={`${line} bg-remove/15`}>
-          <i className="w-2 text-remove not-italic">−</i> {"    now > self.expires_at"}
+          <i className="w-2 text-remove not-italic">−</i> {"    t.ends_at < self.closes_at"}
         </span>
         <span className={`${line} bg-add/15`}>
-          <i className="w-2 text-add not-italic">+</i> {"    now >= self.expires_at"}
+          <i className="w-2 text-add not-italic">+</i> {"    t.ends_at <= self.closes_at"}
         </span>
         <span className={line}>
           <i className="w-2 not-italic" /> {"}"}
@@ -110,7 +110,7 @@ function BranchLine() {
   return (
     <p className="flex items-center gap-2 text-[13px]">
       <GitBranch size={14} className="text-app-muted" aria-hidden="true" />
-      <span className="font-mono">rtveli/ada</span>
+      <span className="font-mono">rtveli/rusa</span>
       <span className="font-mono text-add">+1</span>
       <span className="font-mono text-remove">−1</span>
     </p>
@@ -121,29 +121,29 @@ function BranchLine() {
 
 export function AskPiece() {
   return (
-    <Piece label="In the #launch channel, you write: @Ada the sign-in test fails. Fix it, then get Linus to review.">
-      <Channel name="launch">
-        <Avatar {...ADA} size={22} />
-        <Avatar {...LINUS} size={22} />
+    <Piece label="In the #harvest channel, you write: @Rusa the booking test fails. Fix it, then get Dato to review.">
+      <Channel name="harvest">
+        <Avatar {...RUSA} size={22} />
+        <Avatar {...DATO} size={22} />
       </Channel>
-      <Mine>@Ada the sign-in test fails. Fix it, then get Linus to review.</Mine>
-      <p className="rounded-xl bg-app-tone px-3.5 py-2.5 text-app-faint">Message #launch</p>
+      <Mine>@Rusa the booking test fails. Fix it, then get Dato to review.</Mine>
+      <p className="rounded-xl bg-app-tone px-3.5 py-2.5 text-app-faint">Message #harvest</p>
     </Piece>
   );
 }
 
 export function PermissionPiece() {
   return (
-    <Piece label="Ada says it will run the tests, and asks to run cargo test. The choices are Allow once, Always allow and Reject.">
-      <Turn look={ADA} name="Ada" time="10:22">
+    <Piece label="Rusa says it will run the tests, and asks to run cargo test. The choices are Allow once, Always allow and Reject.">
+      <Turn look={RUSA} name="Rusa" time="10:22">
         <p>I'll run the tests first.</p>
         <StepRow label="Run `cargo test`" state="pending" />
       </Turn>
       <div className="rounded-xl border border-amber/70 bg-app-tone p-4">
         <div className="flex gap-3">
-          <Avatar {...ADA} size={32} />
+          <Avatar {...RUSA} size={32} />
           <div>
-            <p className="text-xs text-app-muted">Ada asks to</p>
+            <p className="text-xs text-app-muted">Rusa asks to</p>
             <p className="mt-0.5">Run `cargo test`</p>
           </div>
         </div>
@@ -159,13 +159,13 @@ export function PermissionPiece() {
 
 export function BranchPiece() {
   return (
-    <Piece label="Ada's reply: three steps folded into one line, then the change to src/session.rs, one line removed and one added, on the branch rtveli/ada.">
+    <Piece label="Rusa's reply: three steps folded into one line, then the change to src/booking.rs, one line removed and one added, on the branch rtveli/rusa.">
       <BranchLine />
-      <Turn look={ADA} name="Ada" time="10:22">
+      <Turn look={RUSA} name="Rusa" time="10:22">
         <StepRow label="3 steps" state="done" />
         <Diff />
         <p>
-          The check used <Code>&gt;</Code> where it needed <Code>&gt;=</Code>.
+          The check used <Code>&lt;</Code> where it needed <Code>&lt;=</Code>.
         </p>
       </Turn>
     </Piece>
@@ -174,12 +174,12 @@ export function BranchPiece() {
 
 export function HandoffPiece() {
   return (
-    <Piece label="Ada handed a task to Linus: review the fix and run the tests. Linus is running cargo test and says: On it.">
-      <Event>Ada handed a task to Linus</Event>
+    <Piece label="Rusa handed a task to Dato: review the fix and run the tests. Dato is running cargo test and says: On it.">
+      <Event>Rusa handed a task to Dato</Event>
       <p className="rounded-xl bg-app-tone px-3.5 py-3 leading-snug">
-        Review the expiry fix in <Code>src/session.rs</Code>. Run <Code>cargo test</Code> and reply with your verdict.
+        Review the booking fix in <Code>src/booking.rs</Code>. Run <Code>cargo test</Code> and reply with your verdict.
       </p>
-      <Turn look={LINUS} name="Linus" time="10:22">
+      <Turn look={DATO} name="Dato" time="10:22">
         <StepRow label="Run `cargo test`" state="running" />
         <p>On it.</p>
       </Turn>
@@ -189,18 +189,18 @@ export function HandoffPiece() {
 
 export function FallbackPiece() {
   return (
-    <Piece label="Ada is working on Claude Code when its plan runs out. Ada moves to Codex, the fallback, and carries on.">
+    <Piece label="Rusa is working on Claude Code when its plan runs out. Rusa moves to Codex, the fallback, and carries on.">
       <p className="flex flex-wrap items-center gap-2.5 border-b border-app-line pb-3">
-        <Avatar {...ADA} size={22} />
-        <span className="font-semibold">Ada</span>
+        <Avatar {...RUSA} size={22} />
+        <span className="font-semibold">Rusa</span>
         <span className="ml-auto flex items-center gap-2 text-[13px]">
           <span className="rounded-lg border border-app-line px-2.5 py-1 text-app-faint line-through">Claude Code</span>
           <ArrowRight size={14} className="text-app-faint" aria-hidden="true" />
           <span className="rounded-lg border border-lilac/60 bg-lilac/10 px-2.5 py-1">Codex</span>
         </span>
       </p>
-      <Event>Claude Code's plan ran out. Ada moved to Codex.</Event>
-      <Turn look={ADA} name="Ada" time="10:31" tag="Codex">
+      <Event>Claude Code's plan ran out. Rusa moved to Codex.</Event>
+      <Turn look={RUSA} name="Rusa" time="10:31" tag="Codex">
         <p>Carrying on where I stopped.</p>
       </Turn>
     </Piece>
@@ -209,9 +209,9 @@ export function FallbackPiece() {
 
 export function MergePiece() {
   return (
-    <Piece label="The changes on Ada's branch: one file, src/session.rs. The choices are Merge, Open a pull request and Discard.">
+    <Piece label="The changes on Rusa's branch: one file, src/booking.rs. The choices are Merge, Open a pull request and Discard.">
       <BranchLine />
-      <Turn look={LINUS} name="Linus" time="10:34">
+      <Turn look={DATO} name="Dato" time="10:34">
         <p>The tests pass, and the fix is right. Ready to merge.</p>
       </Turn>
       <p className="flex flex-wrap gap-2 border-t border-app-line pt-4">
@@ -226,29 +226,29 @@ export function MergePiece() {
 // ── For your team ──
 
 /** A channel on a server: a teammate and an agent, and the link that brought the teammate in.
- *  Mirian and Nino are the names the README uses for an owner and an invited teammate. */
+ *  Mirian and Lela are the names the README uses for an owner and an invited teammate. */
 export function TeamPiece() {
   return (
-    <Piece label="On a server, in the #launch channel, a teammate called Nino asks Ada whether the fix can ship, and Ada answers. Below, the invite link the owner made for Nino.">
-      <Channel name="launch">
-        <span className="pl-3 text-xs font-normal text-app-faint">Mirian · Nino · Ada · Linus</span>
+    <Piece label="On a server, in the #harvest channel, a teammate called Lela asks Rusa whether the fix can ship, and Rusa answers. Below, the invite link the owner made for Lela.">
+      <Channel name="harvest">
+        <span className="pl-3 text-xs font-normal text-app-faint">Mirian · Lela · Rusa · Dato</span>
       </Channel>
       <div className="flex gap-3">
         <Person initial="N" color="#16a34a" />
         <div>
           <p className="flex items-baseline gap-2">
-            <span className="font-semibold">Nino</span>
+            <span className="font-semibold">Lela</span>
             <span className="text-xs text-app-faint">11:02</span>
           </p>
-          <p className="mt-1 leading-snug">@Ada can the sign-in fix ship today?</p>
+          <p className="mt-1 leading-snug">@Rusa can the booking fix ship today?</p>
         </div>
       </div>
-      <Turn look={ADA} name="Ada" time="11:02">
-        <p>Yes. Linus reviewed it, and the tests pass.</p>
+      <Turn look={RUSA} name="Rusa" time="11:02">
+        <p>Yes. Dato reviewed it, and the tests pass.</p>
       </Turn>
       <p className="flex items-center gap-2.5 rounded-xl bg-app-tone px-3.5 py-2.5 text-[13px]">
         <Link2 size={15} className="text-app-muted" aria-hidden="true" />
-        <span className="text-app-muted">Nino's link</span>
+        <span className="text-app-muted">Lela's link</span>
         <span className="truncate font-mono text-xs text-app-faint">rtveli.example.com/#token=…</span>
       </p>
     </Piece>

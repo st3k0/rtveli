@@ -66,7 +66,7 @@ private struct WorkflowLabel: View {
         .padding(.vertical, 2)
     }
 
-    /// "# launch · Next run Mon 17 Nov 09:00"
+    /// "# harvest · Next run Mon 17 Nov 09:00"
     private var detail: String {
         let next = workflow.run == nil && workflow.enabled ? workflow.nextRunText.map { trf("Next run {time}", ["time": $0]) } : nil
         let paused = workflow.scheduleText != nil && !workflow.enabled ? tr("Paused") : nil

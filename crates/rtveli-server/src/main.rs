@@ -7,8 +7,8 @@
 //! rtveli-server --data /var/lib/rtveli   # data elsewhere (RTVELI_DATA_DIR works too)
 //! rtveli-server --demo                   # a demo workspace with scripted agents
 //! rtveli-server --owner Mirian           # the first start's owner, by name
-//! rtveli-server invite Nino              # a link for a teammate
-//! rtveli-server link Nino                # a new link for someone who lost theirs
+//! rtveli-server invite Lela              # a link for a teammate
+//! rtveli-server link Lela                # a new link for someone who lost theirs
 //! ```
 //!
 //! The first start creates the owner and prints their link. Agents run on this machine, on the
@@ -114,7 +114,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
             "--owner" => options.owner = args.next().ok_or("--owner needs a name")?.clone(),
             "invite" => {
                 options.task =
-                    Task::Invite(args.next().ok_or("invite needs a name: rtveli-server invite Nino")?.clone())
+                    Task::Invite(args.next().ok_or("invite needs a name: rtveli-server invite Lela")?.clone())
             }
             "backup" => {
                 options.task = Task::Backup(PathBuf::from(
@@ -122,7 +122,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
                 ))
             }
             "link" => {
-                options.task = Task::Link(args.next().ok_or("link needs a name: rtveli-server link Nino")?.clone())
+                options.task = Task::Link(args.next().ok_or("link needs a name: rtveli-server link Lela")?.clone())
             }
             other => return Err(format!("unknown argument `{other}`")),
         }
@@ -272,7 +272,7 @@ mod tests {
     fn arguments_choose_what_a_start_does() {
         let args = |line: &str| parse(&line.split_whitespace().map(String::from).collect::<Vec<_>>());
         assert_eq!(args("").unwrap().task, Task::Serve);
-        assert_eq!(args("--data /srv invite Nino").unwrap().task, Task::Invite("Nino".into()));
+        assert_eq!(args("--data /srv invite Lela").unwrap().task, Task::Invite("Lela".into()));
         assert_eq!(args("backup /tmp/b").unwrap().task, Task::Backup("/tmp/b".into()));
         assert_eq!(args("link Mirian --data /srv").unwrap().task, Task::Link("Mirian".into()));
         assert!(args("invite").unwrap_err().contains("needs a name"));

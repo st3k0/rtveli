@@ -62,7 +62,7 @@ Everything is a channel. Every agent has a **direct channel** with the user, cre
 it (an M1 database's conversations moved into these). **Group channels** have members.
 
 Each agent has **one session per channel** it works in, so each channel is its own context. A message in a
-direct channel goes to its agent. In a group channel it goes to the agents it mentions (`@Ada`, `@all`);
+direct channel goes to its agent. In a group channel it goes to the agents it mentions (`@Rusa`, `@all`);
 mentioning nobody, to the channel's **lead** (`ChannelSpec.lead`, one of its members), else to the only
 member if there is one, else to nobody. Mentioning an agent who isn't a member posts a notice instead.
 
@@ -94,9 +94,9 @@ builder (`rtveli_core::prompt`) makes up for it:
   message, its author's name, the first 200 characters) in its body, so the quote shows even when
   the original is too far back to be loaded, and no lookup is needed to draw it. In a group channel
   a reply that mentions no one goes to the agent who wrote the original (if it's a member), ahead
-  of the lead; the agent's turn starts "In reply to Ada: “…”", and replayed history marks replies.
+  of the lead; the agent's turn starts "In reply to Rusa: “…”", and replayed history marks replies.
 - **Later prompts** carry what others said in the channel since the agent's last turn, then what the turn
-  is for: the user's message, or "Ada handed you a task: …".
+  is for: the user's message, or "Rusa handed you a task: …".
 
 A direct channel's first message with no instructions and no history goes as typed, and later ones too.
 
@@ -121,7 +121,7 @@ Every ACP session (and Codex, through its `mcp_servers` setting) gets an MCP ser
 `ask_person` doesn't wait for the answer: a person may take minutes or days, longer than the hub
 (60 seconds) or an agent program will hold a tool call open. The card is a `MessageBody::Question`;
 `Command::AnswerQuestion` (anyone signed in) fills in its answer and queues a message for the agent
-that asked ("Nino answered your question (…): …").
+that asked ("Lela answered your question (…): …").
 
 An agent can have MCP servers of its own too (`AgentSpec.mcp_servers`): a name and a command line
 (split as a shell would) or an address (`https://…`). They go to its sessions after `rtveli`, as
@@ -274,7 +274,7 @@ client of it like the window.
   Only its SHA-256 is stored. Invite links carry the token in the URL's fragment, which browsers
   never send to the server.
 - **Who wrote it.** Each command runs with `Core::execute_as(Author::Person(..), command)`, so
-  messages carry their author and agents' prompts say "Nino wrote, mentioning you".
+  messages carry their author and agents' prompts say "Lela wrote, mentioning you".
 - **Roles.** Members may send, answer permission questions and approvals, run workflows and stop
   work. Budgets and letting a held agent continue are the owner's, since they spend the
   workspace's money. Everything else (agents, channels, workflows, people) is the owner's, because an agent's
@@ -578,7 +578,7 @@ repository never touch each other's files or the user's checkout.
   each time an `@` is typed.
 - **Agents are told.** `file_mentions` finds `@paths` (with a `/` or an extension; never `..` or
   an absolute path), and the prompt for each agent the message goes to lists those that exist in
-  its working folder. `mentions` leaves them alone, so `@Ada.md` doesn't call Ada.
+  its working folder. `mentions` leaves them alone, so `@Rusa.md` doesn't call Rusa.
 
 ## Search and the palette
 

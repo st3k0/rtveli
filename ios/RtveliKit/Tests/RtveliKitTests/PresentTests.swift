@@ -3,8 +3,8 @@ import Testing
 
 @testable import RtveliKit
 
-private let ada = Author.agent(id: 1, name: "Ada")
-private let linus = Author.agent(id: 2, name: "Linus")
+private let rusa = Author.agent(id: 1, name: "Rusa")
+private let dato = Author.agent(id: 2, name: "Dato")
 private let me = Author.person(id: 1, name: "Mirian")
 private let minute: Timestamp = 60_000
 /// Noon, so a few minutes either way stay within the day in any time zone's calendar below.
@@ -17,24 +17,24 @@ private var utc: Calendar {
 }
 
 private func tool(_ id: MessageID, _ title: String, at: Timestamp, status: ToolStatus = .completed) -> Message {
-    Message(id: id, author: ada, at: at, body: .tool(ToolCall(title: title, status: status)))
+    Message(id: id, author: rusa, at: at, body: .tool(ToolCall(title: title, status: status)))
 }
 
 // Grouping
 
 @Test func historyIsGroupedIntoDaysMineTurnsAndEvents() {
     let messages = [
-        Message(id: 1, author: me, at: noon, body: .user(text: "@Ada fix it", attachments: [], replyTo: nil, edited: nil)),
-        Message(id: 2, author: ada, at: noon + minute, body: .thought(text: "Hm.")),
+        Message(id: 1, author: me, at: noon, body: .user(text: "@Rusa fix it", attachments: [], replyTo: nil, edited: nil)),
+        Message(id: 2, author: rusa, at: noon + minute, body: .thought(text: "Hm.")),
         tool(3, "Read src/session.rs", at: noon + minute),
         tool(4, "Edit src/session.rs", at: noon + 2 * minute),
-        Message(id: 5, author: ada, at: noon + 3 * minute, body: .agent(text: "Fixed.")),
+        Message(id: 5, author: rusa, at: noon + 3 * minute, body: .agent(text: "Fixed.")),
         tool(6, "Run `cargo test`", at: noon + 3 * minute),
-        Message(id: 7, author: ada, at: noon + 4 * minute, body: .handoff(to: AgentRef(id: 2, name: "Linus"), task: "Review", branch: nil)),
-        Message(id: 8, author: linus, at: noon + 5 * minute, body: .agent(text: "Looks right.")),
+        Message(id: 7, author: rusa, at: noon + 4 * minute, body: .handoff(to: AgentRef(id: 2, name: "Dato"), task: "Review", branch: nil)),
+        Message(id: 8, author: dato, at: noon + 5 * minute, body: .agent(text: "Looks right.")),
         Message(id: 9, author: .system, at: noon + 6 * minute, body: .notice(text: "Stopped.")),
-        Message(id: 10, author: .person(id: 2, name: "Nino"), at: noon + 7 * minute, body: .user(text: "Thanks", attachments: [], replyTo: nil, edited: nil)),
-        Message(id: 11, author: linus, at: noon + 24 * 60 * minute, body: .agent(text: "Morning.")),
+        Message(id: 10, author: .person(id: 2, name: "Lela"), at: noon + 7 * minute, body: .user(text: "Thanks", attachments: [], replyTo: nil, edited: nil)),
+        Message(id: 11, author: dato, at: noon + 24 * 60 * minute, body: .agent(text: "Morning.")),
     ]
     let grouped = blocks(messages, me: 1, calendar: utc)
     #expect(grouped.map(\.id) == [
@@ -42,14 +42,14 @@ private func tool(_ id: MessageID, _ title: String, at: Timestamp, status: ToolS
         "day-\(noon + 24 * 60 * minute)", "turn-11",
     ])
     guard case .mine(let mine) = grouped[1], case .turn(let turn) = grouped[2], case .event(let handoff) = grouped[3],
-        case .turn(let nino) = grouped[6]
+        case .turn(let lela) = grouped[6]
     else {
         Issue.record("\(grouped.map(\.id))")
         return
     }
     #expect(mine.id == 1 && handoff.id == 7)
-    // Ada's turn: a thought, two steps in a row, her words, one more step.
-    #expect(turn.author == ada && turn.at == noon + minute)
+    // Rusa's turn: a thought, two steps in a row, her words, one more step.
+    #expect(turn.author == rusa && turn.at == noon + minute)
     #expect(turn.items.map(\.id) == [2, 3, 5, 6])
     guard case .steps(let steps) = turn.items[1] else {
         Issue.record("steps fold together")
@@ -59,11 +59,11 @@ private func tool(_ id: MessageID, _ title: String, at: Timestamp, status: ToolS
     #expect(turn.words == "Fixed.")
     #expect(grouped[2].messageIDs == [2, 3, 4, 5, 6])
     // Someone else's message is a turn of theirs, not a bubble of mine.
-    #expect(nino.author == .person(id: 2, name: "Nino"))
+    #expect(lela.author == .person(id: 2, name: "Lela"))
 }
 
 @Test func aLongPauseStartsANewTurn() {
-    let said = { (id: MessageID, at: Timestamp) in Message(id: id, author: ada, at: at, body: .agent(text: "…")) }
+    let said = { (id: MessageID, at: Timestamp) in Message(id: id, author: rusa, at: at, body: .agent(text: "…")) }
     let near = blocks([said(1, noon), said(2, noon + 9 * minute)], me: 1, calendar: utc)
     #expect(near.map(\.id) == ["day-\(noon)", "turn-1"])
     let far = blocks([said(1, noon), said(2, noon + 11 * minute)], me: 1, calendar: utc)
@@ -75,7 +75,7 @@ private func tool(_ id: MessageID, _ title: String, at: Timestamp, status: ToolS
     let turns = blocks(complete.messages, me: 1, calendar: utc).compactMap { block -> Turn? in
         if case .turn(let turn) = block { turn } else { nil }
     }
-    let adas = try #require(turns.first { $0.author == ada })
+    let adas = try #require(turns.first { $0.author == rusa })
     #expect(adas.spent?.tokens.total == 12_780 && adas.spent?.costMicros == 31_000)
     #expect(spendLabel(try #require(adas.spent)) == "12.8k tokens · $0.031")
 }
@@ -198,7 +198,7 @@ private func snapshotFixture() throws -> Snapshot { try decode(Snapshot.self, "s
     let query = mentionQuery(in: text, caret: middle)
     #expect(query?.typed == "Li" && query.map { String(text[$0.range]) } == "@Li")
     #expect(mentionQuery(in: "mail@example", caret: "mail@example".endIndex) == nil, "an address isn't a mention")
-    #expect(mentionQuery(in: "@Ada fix", caret: "@Ada fix".endIndex) == nil, "past the name")
+    #expect(mentionQuery(in: "@Rusa fix", caret: "@Rusa fix".endIndex) == nil, "past the name")
     #expect(mentionQuery(in: "no sign", caret: "no sign".endIndex) == nil)
     let skill = mentionQuery(in: "/rev", caret: "/rev".endIndex)
     #expect(skill?.isSkill == true && skill?.typed == "rev")
@@ -207,15 +207,15 @@ private func snapshotFixture() throws -> Snapshot { try decode(Snapshot.self, "s
 
 @Test func suggestionsAreTheChannelsAgentsThenFiles() throws {
     let snapshot = try snapshotFixture()
-    let launch = try #require(snapshot.channel(1))
+    let harvest = try #require(snapshot.channel(1))
     let files = ["src/session.rs", "src/lib.rs", "docs/sessions.md", "tests/sign_in.rs"]
-    func offered(_ text: String, in channel: ChannelState = launch) -> [String] {
+    func offered(_ text: String, in channel: ChannelState = harvest) -> [String] {
         guard let query = mentionQuery(in: text, caret: text.endIndex) else { return [] }
         return suggestions(for: query, in: channel, snapshot: snapshot, files: files).map(\.id)
     }
-    #expect(offered("@") == ["@Ada", "@Linus", "@all"])
-    #expect(offered("@l") == ["@Linus", "@src/lib.rs"])
-    #expect(offered("@a") == ["@Ada", "@all"])
+    #expect(offered("@") == ["@Rusa", "@Dato", "@all"])
+    #expect(offered("@d") == ["@Dato", "@docs/sessions.md"])
+    #expect(offered("@al") == ["@all"])
     #expect(offered("@ses") == ["@src/session.rs", "@docs/sessions.md"], "a name starting with it, the shorter first")
     #expect(offered("@sgn") == ["@tests/sign_in.rs"], "its letters in order")
     #expect(offered("/re") == ["/review"])
@@ -228,9 +228,9 @@ private func snapshotFixture() throws -> Snapshot { try decode(Snapshot.self, "s
     let text = "ask @Li   about it"
     let caret = text.index(text.startIndex, offsetBy: 7)
     let query = try #require(mentionQuery(in: text, caret: caret))
-    let (now, at) = accept(Suggestion(kind: .agent(2), text: "Linus", detail: ""), for: query, in: text)
-    #expect(now == "ask @Linus about it")
-    #expect(String(now[..<at]) == "ask @Linus ")
+    let (now, at) = accept(Suggestion(kind: .agent(2), text: "Dato", detail: ""), for: query, in: text)
+    #expect(now == "ask @Dato about it")
+    #expect(String(now[..<at]) == "ask @Dato ")
     let skill = try #require(mentionQuery(in: "/re", caret: "/re".endIndex))
     #expect(accept(Suggestion(kind: .skill, text: "review", detail: ""), for: skill, in: "/re").text == "/review ")
 }
@@ -238,7 +238,7 @@ private func snapshotFixture() throws -> Snapshot { try decode(Snapshot.self, "s
 // Avatars
 
 @Test func anAgentWithoutALookGetsRtvelisOwn() throws {
-    // The same as `Look::for_id` in the core: the fixture's Ada (id 1) has no look of her own.
+    // The same as `Look::for_id` in the core: the fixture's Rusa (id 1) has no look of her own.
     #expect(Avatar.look(forID: 1) == Look(shape: "square", color: "green"))
     #expect(Avatar.look(forID: 0) == Look(shape: "round", color: "violet"))
     #expect(Avatar.look(forID: 12) == Look(shape: "round", color: "teal"))
@@ -271,7 +271,7 @@ private func snapshotFixture() throws -> Snapshot { try decode(Snapshot.self, "s
 }
 
 @Test func peopleGetALetterAndAColour() {
-    #expect(Avatar.initial(of: "nino") == "N" && Avatar.initial(of: "  #7up") == "7" && Avatar.initial(of: "") == "?")
+    #expect(Avatar.initial(of: "lela") == "L" && Avatar.initial(of: "  #7up") == "7" && Avatar.initial(of: "") == "?")
     #expect(Avatar.personColor(id: 1) != Avatar.personColor(id: 2))
 }
 
@@ -285,12 +285,12 @@ private func snapshotFixture() throws -> Snapshot { try decode(Snapshot.self, "s
 
 @Test func aMessageSaysWhereItGoes() throws {
     let snapshot = try snapshotFixture()
-    let launch = try #require(snapshot.channel(1))
-    #expect(snapshot.routeText(launch, replyingTo: nil) == "Goes to Ada, who leads. Type @ to reach someone else.")
-    let reply = WorkspaceStore.ReplyTarget(message: 117, author: "Linus", text: "Reading", agent: 2)
-    #expect(snapshot.routeText(launch, replyingTo: reply) == "Goes to Linus, whose message it answers. Type @ to reach someone else.")
-    #expect(snapshot.routeText(try #require(snapshot.channel(3)), replyingTo: nil) == "Goes to Linus.")
-    #expect(snapshot.previewLine(launch.preview) == "Linus: Reading the diff")
+    let harvest = try #require(snapshot.channel(1))
+    #expect(snapshot.routeText(harvest, replyingTo: nil) == "Goes to Rusa, who leads. Type @ to reach someone else.")
+    let reply = WorkspaceStore.ReplyTarget(message: 117, author: "Dato", text: "Reading", agent: 2)
+    #expect(snapshot.routeText(harvest, replyingTo: reply) == "Goes to Dato, whose message it answers. Type @ to reach someone else.")
+    #expect(snapshot.routeText(try #require(snapshot.channel(3)), replyingTo: nil) == "Goes to Dato.")
+    #expect(snapshot.previewLine(harvest.preview) == "Dato: Reading the diff")
 }
 
 @Test func whatIsTypedAtAPairedComputerIsTheComputers() throws {
@@ -389,5 +389,5 @@ private func snapshotFixture() throws -> Snapshot { try decode(Snapshot.self, "s
     #expect(tokens.fraction(of: spent) == 1 && tokens.reached(spent))
     #expect(Limit(kind: "tokens", amount: 0).fraction(of: spent) == 1)
     #expect(BudgetState(agent: nil, limit: dollars, name: nil, spent: spent).text == "$2.17 of $20.00 this month")
-    #expect(BudgetState(agent: 3, limit: tokens, name: "Grace", spent: spent).text == "500k tokens of 500k tokens today")
+    #expect(BudgetState(agent: 3, limit: tokens, name: "Eka", spent: spent).text == "500k tokens of 500k tokens today")
 }

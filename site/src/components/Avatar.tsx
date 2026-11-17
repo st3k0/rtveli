@@ -42,6 +42,6 @@ export function Avatar({ shape, color, size = 36, className }: Look & { size?: n
   );
 }
 
-/** The two agents in the app's own screenshots. */
-export const ADA: Look = { shape: "triangle", color: "sky" };
-export const LINUS: Look = { shape: "square", color: "orange" };
+/** The two agents in the app's own screenshots: Rusa and Dato. */
+export const RUSA: Look = { shape: "triangle", color: "sky" };
+export const DATO: Look = { shape: "square", color: "orange" };
