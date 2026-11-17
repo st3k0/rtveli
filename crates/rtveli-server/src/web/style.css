@@ -671,3 +671,24 @@ dialog .inline input { flex: 1; min-width: 0; }
 .earlier:hover { background: var(--hover); filter: none; }
 .jump { position: absolute; right: 24px; transform: translateY(-48px); display: inline-flex; gap: 6px; align-items: center; border-radius: 16px; padding: 6px 12px; box-shadow: 0 4px 12px rgb(0 0 0 / 0.18); z-index: 3; }
 #chat-foot { position: relative; }
+
+/* The Marketplace: a grid of cards, as the desktop draws it. */
+.market-title { display: flex; align-items: center; justify-content: space-between; gap: var(--m); margin-bottom: var(--l); }
+.market-title h2 { margin: 0; }
+.market-title input { max-width: 260px; }
+.market-tabs { display: flex; align-items: center; gap: var(--m); margin-bottom: var(--l); }
+.market-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: var(--m); align-items: start; }
+.market-card { border: 1px solid var(--border); border-radius: var(--r-card); background: var(--tone); padding: var(--m); display: flex; flex-direction: column; gap: var(--s); }
+.market-head { display: flex; align-items: center; gap: 10px; }
+.market-head .lines { min-width: 0; }
+.market-head strong { display: block; }
+.market-about { margin: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.market-initial { color: var(--accent-ink); background: color-mix(in oklab, var(--bg), var(--accent) 16%); font-weight: 600; }
+.market-actions { display: flex; align-items: center; gap: var(--s); }
+.market-actions .grow { flex: 1; }
+.market-actions button { display: inline-flex; gap: 6px; align-items: center; }
+.ghost-link { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); text-decoration: none; font: var(--text) var(--sans); padding: 5px 8px; border-radius: var(--r-row); }
+.ghost-link:hover { background: var(--hover); }
+.market-added { display: flex; gap: 6px; align-items: center; font: var(--small) var(--sans); }
+.market-added svg { color: var(--ok); }
+.market-pick { display: flex; flex-direction: column; gap: var(--s); border-top: 1px solid var(--border); padding-top: var(--s); }

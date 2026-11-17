@@ -29,6 +29,15 @@ pub fn view(app: &App, k: &Kit) -> El {
     ] {
         rail = rail.child(section_button(app, section, glyph, &tr(label), k));
     }
+    let market = app.pane == Pane::Market;
+    rail = rail.child(button(
+        "rail-market",
+        &tr("Marketplace"),
+        icon(&icons::STORE, 20.0).color(if market { k.c.text_base } else { k.c.text_muted }),
+        market,
+        App::open_market,
+        k,
+    ));
     rail = rail.child(spacer());
     for kind in providers_in_use(app) {
         rail = rail.child(provider(app, kind, k));
@@ -115,7 +124,7 @@ fn needs_button(app: &App, k: &Kit) -> El {
 
 /// A section of the list, with a dot when something there needs you or is under way.
 fn section_button(app: &App, section: Section, glyph: &'static Icon, label: &str, k: &Kit) -> El {
-    let chosen = app.section == section && !matches!(app.pane, Pane::Settings | Pane::Needs);
+    let chosen = app.section == section && !matches!(app.pane, Pane::Settings | Pane::Needs | Pane::Market);
     let color = if chosen { k.c.text_base } else { k.c.text_muted };
     let mut face = el().size(20.0, 20.0).child(icon(glyph, 20.0).color(color).absolute(0.0, 0.0));
     let unread: usize = match section {

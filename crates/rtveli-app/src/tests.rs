@@ -787,6 +787,43 @@ fn a_provider_is_checked_from_its_menu() {
     assert!(rt.state.menu.is_none(), "choosing closes the menu");
 }
 
+/// The Marketplace adds an app's MCP server to the agents chosen, once; a skill, once; and
+/// starts an agent from a ready-made one.
+#[test]
+fn the_marketplace_adds_apps_skills_and_agents() {
+    use crate::app::MarketTab;
+    let mut rt = preview(scenes::team);
+    press(&mut rt, "rail-market");
+    assert_eq!(rt.state.pane, Pane::Market);
+    let rusa = rt.state.core.agents()[0].id;
+    let servers = |rt: &Runtime<App>| rt.state.core.agent(rusa).map_or(0, |a| a.spec.mcp_servers.len());
+    let before = servers(&rt);
+    press(&mut rt, "market-install-github");
+    press(&mut rt, &format!("market-agent-github-{}", rusa.0));
+    press(&mut rt, "market-add-github");
+    assert_eq!(servers(&rt), before + 1, "GitHub is added to Rusa");
+    assert_eq!(rt.state.agents_with_app("github"), vec![rusa]);
+    set(&mut rt, |app| {
+        app.toggle_market_app("github");
+        app.toggle_market_agent(rusa);
+        app.add_app("github");
+    });
+    assert_eq!(servers(&rt), before + 1, "not twice");
+
+    press(&mut rt, "market-tab-2");
+    assert_eq!(rt.state.market.tab, MarketTab::Skills);
+    let skills = rt.state.core.skills().len();
+    press(&mut rt, "market-install-changelog");
+    assert_eq!(rt.state.core.skills().len(), skills + 1);
+    set(&mut rt, |app| app.add_skill("changelog"));
+    assert_eq!(rt.state.core.skills().len(), skills + 1, "not twice");
+
+    press(&mut rt, "market-tab-1");
+    press(&mut rt, "market-install-planner");
+    assert_eq!(rt.state.pane, Pane::AgentEditor);
+    assert_eq!(rt.state.agent_editor.name.text, "Planner");
+}
+
 /// The rail's ? opens Help: the shortcuts, the documentation, reporting a problem, and What's new.
 #[test]
 fn help_opens_from_the_rail() {
@@ -1469,6 +1506,8 @@ fn every_screen_shows_its_words_translated() {
         ["Open the autumn bookings by Friday", "Weekly report", "Fix the failing sign-in test"].contains(&said)
             || (scene, said) == ("permission", "Reject")
             || (scene, said) == ("activity", "You")
+            // The Marketplace's listings are the catalog's names, as written there.
+            || (scene == "market" && rtveli_core::catalog().apps.iter().any(|a| a.name == said))
     };
     rtveli_i18n::use_marked();
     let mut plain = Vec::new();

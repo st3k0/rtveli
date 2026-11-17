@@ -572,6 +572,18 @@ repository never touch each other's files or the user's checkout.
 - **Clients suggest** skills while the caret is in a leading `/word`, as they do agents and files
   after an `@`.
 
+## The Marketplace's catalog
+
+- **One file.** `assets/catalog.json` lists apps (an `McpServerSpec` with who publishes it, its
+  homepage and the environment variables it reads), ready-made agents (name, instructions, look)
+  and skills (a `SkillSpec`). It's curated and changed by pull request; a test checks that every
+  listing is one Rtveli can use. `rtveli_core::catalog()` reads it once; the server serves it as it
+  is at `/catalog.json` for the web client. The agent page's suggestions are its agents.
+- **Adding uses the commands there are.** An app is appended to each chosen agent's
+  `mcp_servers` with `UpdateAgent` (skipped where an agent has one by that name); a skill is
+  `CreateSkill`; an agent opens the agent page filled in. So nothing about the wire changed, and
+  a server's owners add from either client.
+
 ## Memory
 
 - **Notes.** A `Memory` is one short fact (up to 500 characters, kept on one line), an agent's or

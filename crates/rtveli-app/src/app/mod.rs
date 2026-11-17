@@ -26,6 +26,7 @@ mod files;
 mod first_run;
 pub mod help;
 mod keys;
+mod market;
 mod memory;
 mod needs;
 mod palette;
@@ -42,13 +43,14 @@ mod tasks;
 mod workflow;
 
 pub use activity::ActivityView;
-pub use agent::{AgentEditor, Picker, ProviderFields, TEMPLATES, Which, hint, short_label};
+pub use agent::{AgentEditor, Picker, ProviderFields, Which, hint, short_label};
 pub use attention::Notifier;
 use attention::Watch;
 pub use backup::BackupView;
 pub use changes::{BranchAction, ChangesView};
 pub use chat::{AGENT_LINK, ContextMenu, MenuTarget, Opener, Said, THUMBNAIL_WIDTH};
 pub use keys::{ChatRef, SHORTCUTS};
+pub use market::{MarketTab, MarketView};
 pub use memory::MemoryForm;
 pub use palette::{Item, Palette, Target};
 pub use people::{HOOK_COPIED, Hooks, INVITE_COPIED, People, Secret};
@@ -80,6 +82,8 @@ pub enum Pane {
     Board,
     /// What waits for you, from every chat.
     Needs,
+    /// Apps, agents and skills to add.
+    Market,
 }
 
 /// The part of Settings shown.
@@ -247,6 +251,8 @@ pub struct App {
     pub workspace_menu: bool,
     /// The details' "more" menu (Export chat…) is open.
     pub details_menu: bool,
+    /// The Marketplace as it's being looked at.
+    pub market: MarketView,
     /// The rail's help menu is open.
     pub help_menu: bool,
     /// The What's new sheet is open.
@@ -414,6 +420,7 @@ impl App {
             create_menu: false,
             workspace_menu: false,
             details_menu: false,
+            market: MarketView::default(),
             help_menu: false,
             whats_new: false,
             composer_model: None,
@@ -625,7 +632,7 @@ impl App {
         self.section = section;
         if section == Section::Tasks {
             self.pane = Pane::Board;
-        } else if matches!(self.pane, Pane::Board | Pane::Needs) {
+        } else if matches!(self.pane, Pane::Board | Pane::Needs | Pane::Market) {
             self.close_editor();
         }
     }

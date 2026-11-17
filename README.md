@@ -199,6 +199,11 @@ cargo run -p rtveli-app
 - **Skills.** Start a message with `/review src/session.rs` and the agents it goes to follow the
   skill's instructions, with the rest as what it's for. Typing `/` lists them. Three come with
   Rtveli (`/review`, `/fix-tests`, `/explain`); write your own in Settings.
+- **Marketplace.** The rail's store opens apps, agents and skills curated for Rtveli and shipped
+  with it. **Apps** are MCP servers (GitHub, Git, Fetch, Playwright, Linear, Sentry and more):
+  choose agents and **Add**, and each starts calling it, with any keys it needs set where Rtveli
+  runs. **Agents** are ready-made ones to start from; **Skills** add a `/name` to the workspace.
+  In both clients; members browse, owners add.
 - **Memory.** Agents keep facts for their next sessions with a `remember` tool (how to run the
   tests, your preferences, decisions made), their own or the whole team's, and the chat says what
   they kept. Each session starts with what the agent and the team remember. See, add and forget
