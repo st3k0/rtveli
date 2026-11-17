@@ -97,12 +97,14 @@
             <button id="several-chip" type="button" class="chip" title="Ask two or three agents at once, each on its own, and keep the best" aria-pressed="false" hidden></button>
             <button id="plan-chip" type="button" class="chip" title="The agents propose a plan and wait for your approval before they change anything" aria-pressed="false"></button>
             <button id="model-chip" type="button" class="chip" hidden></button>
-            <span id="route" class="route"></span>
+            <span class="grow"></span>
             <button id="stop" type="button" class="ghost" hidden>Stop</button>
             <button id="send" type="submit" class="send" data-icon="arrow-up" title="Send (Return)" aria-label="Send"></button>
           </div>
         </form>
         <p id="hint" class="send-hint" hidden></p>
+        <!-- Who the message goes to, under the box where it has the whole width. -->
+        <p id="route" class="route"></p>
       </div>
     </main>
 

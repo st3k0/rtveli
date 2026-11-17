@@ -269,8 +269,8 @@ pub fn badge(count: usize, k: &Kit) -> El {
         .child(text(shown).font(rune::TextStyle { weight: 600.0, ..k.ty.small }).color(Color::WHITE))
 }
 
-/// A pill that turns something on or off, or picks one of a few: lit while on. The caller adds
-/// what pressing it does.
+/// A pill that turns something on or off, or picks one of a few: tinted with the accent while
+/// on. The caller adds what pressing it does.
 pub fn toggle_chip(
     key: String,
     label: String,
@@ -291,15 +291,20 @@ pub fn toggle_chip(
         .gap(6.0)
         .radius(13.0)
         .center_y()
-        .border(1.0, if on { k.c.border_strong } else { k.c.border_weak });
+        .border(1.0, if on { k.c.bg_accent.alpha(0.45) } else { k.c.border_weak });
     if let Some(glyph) = glyph {
-        chip = chip.child(icon(glyph, 14.0).color(ink));
+        chip = chip.child(icon(glyph, 14.0).color(if on { k.c.text_accent } else { k.c.icon_muted }));
     }
     if let Some(face) = face {
         chip = chip.child(face);
     }
-    chip = chip.child(text(label).font(k.ty.small_medium).color(ink).truncate());
-    if on { chip.fill(selected(k)) } else { k.interactive(chip) }
+    chip = chip.child(text(label).font(k.ty.small_medium).color(ink).truncate().shrink());
+    if on { chip.fill(chosen(k)) } else { k.interactive(chip) }
+}
+
+/// What a chip or pick that's on is filled with: a little of the accent.
+pub fn chosen(k: &Kit) -> Color {
+    k.c.bg_base.mix(k.c.bg_accent, 0.16)
 }
 
 /// An icon on a rounded square, standing in for a face: a channel's `#`, a workflow, a program.

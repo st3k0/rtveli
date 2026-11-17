@@ -134,9 +134,9 @@ pub fn view(app: &App, message: MessageId, index: usize, edit: &FileEdit, folder
     let header = row()
         .key(format!("diff-head-{}-{index}", message.0))
         .w_full()
+        .h(super::style::ROW)
         .px(10.0)
-        .py(6.0)
-        .gap(8.0)
+        .gap(super::style::S)
         .center_y()
         .child(
             row()
@@ -145,10 +145,7 @@ pub fn view(app: &App, message: MessageId, index: usize, edit: &FileEdit, folder
                 .label(if folded { tr("Show the changes") } else { tr("Fold the changes") })
                 .focusable(true)
                 .expanded(!folded)
-                .child(
-                    rune::icon(if folded { &super::icons::CHEVRON_RIGHT } else { &super::icons::CHEVRON_DOWN }, 13.0)
-                        .color(k.c.text_faint),
-                )
+                .child(super::style::chevron(!folded, k))
                 .on_press(move |s: &mut App| s.toggle_diff(message, index)),
         )
         .child(name)
@@ -195,9 +192,9 @@ pub fn view(app: &App, message: MessageId, index: usize, edit: &FileEdit, folder
     let out = col()
         .key(format!("diff-{}-{index}", message.0))
         .w_full()
-        .radius(k.radius.md)
+        .radius(super::style::R_ROW)
         .border(1.0, k.c.border_weak)
-        .clip_rounded(k.radius.md)
+        .clip_rounded(super::style::R_ROW)
         .child(header);
     if folded { out } else { out.child(super::separator(k)).child(body) }
 }

@@ -1727,10 +1727,10 @@ function renderChannel(data, view) {
     }
   }
 
+  // An agent's question: a strip saying who asks across the top, the request and answers under it.
   $("asks").replaceChildren(...channel.permissions.map((p) => el("div", { class: "ask" },
-    agentFace(p.agent, 28),
-    el("div", { style: "flex:1;min-width:0" },
-      el("div", { class: "card-label note" }, trf("{name} asks to", { name: agentName(p.agent) })),
+    el("div", { class: "ask-head" }, icon("circle-alert", 14), agentFace(p.agent, 16), el("span", {}, trf("{name} asks to", { name: agentName(p.agent) }))),
+    el("div", { class: "ask-body" },
       el("div", { class: "what" }, p.request.title),
       el("div", { class: "actions" }, p.request.options.map((option, i) => el("button", {
         class: i === 0 && option.kind.startsWith("allow") ? "primary" : null,
@@ -2150,8 +2150,9 @@ function steps(messages) {
     out.append(el("button", { class: "steps-toggle", "aria-expanded": String(open), onclick: () => {
       if (!toggled.delete(first)) toggled.add(first);
       render();
-    } }, el("span", { class: `caret${open ? " open" : ""}` }, "›"), el("span", { class: "steps-count" }, trn(calls.length, "{n} step", "{n} steps")),
-    el("span", { class: "last" }, toolTitle(calls[calls.length - 1])), el("span", { class: `status ${cls}` }, state_)));
+    } }, icon(open ? "chevron-down" : "chevron-right", 14), el("span", { class: "steps-count" }, trn(calls.length, "{n} step", "{n} steps")),
+    el("span", { class: "last" }, toolTitle(calls[calls.length - 1])), el("span", { class: `status ${cls}` }, state_),
+    stepMark(calls.some(runningCall) ? "in_progress" : failed ? "failed" : "completed")));
   }
   messages.forEach((m, i) => {
     const call = calls[i];
@@ -2169,7 +2170,7 @@ function step(m, call, inner) {
   const open = has && ((call.status === "failed") !== stepsToggled.has(m.id));
   const line = el(has ? "button" : "div", { class: `step${inner ? " inner" : ""}`, type: has ? "button" : null, "aria-expanded": has ? String(open) : null,
     onclick: has ? () => { if (!stepsToggled.delete(m.id)) stepsToggled.add(m.id); render(); } : null },
-    el("span", { class: `dot ${call.status}` }), el("span", { class: "name" }, toolTitle(call)),
+    stepMark(call.status), el("span", { class: "name" }, toolTitle(call)),
     el("span", { class: `status ${call.status === "failed" ? "failed" : ""}` }, tr(STATUS[call.status] || call.status)),
     has ? icon(open ? "chevron-down" : "chevron-right", 13) : null);
   if (!open) return line;
@@ -2178,20 +2179,30 @@ function step(m, call, inner) {
     call.output ? el("span", { class: call.status === "failed" ? "output failed" : "output" }, call.output) : null));
 }
 
+// How a step went, as a mark that doesn't need its colour to be read: a check, a cross, a spinner
+// while it runs, a ring while it waits. The desktop draws the same.
+function stepMark(status) {
+  if (status === "completed") return el("span", { class: "mark ok" }, icon("check", 14));
+  if (status === "failed") return el("span", { class: "mark bad" }, icon("x", 14));
+  if (status === "in_progress") return el("span", { class: "mark spinner" });
+  return el("span", { class: "mark waiting" });
+}
+
+// Work handed to an agent (by another agent, or by a workflow's step): one card, who handed what
+// to whom across its top and the task under it.
+const handed = (head, task) => el("div", { class: "handed" }, el("div", { class: "handed-head" }, ...head), el("div", { class: "handed-body" }, task));
+
 function event(m) {
   const body = m.body;
   const by = m.author.kind === "agent" || m.author.kind === "person" ? m.author.name : m.author.kind === "user" ? tr("Someone") : "Rtveli";
   switch (body.type) {
     case "handoff":
-      return el("div", { class: "event" },
-        el("div", { class: "event-line" }, m.author.kind === "agent" ? agentFace(m.author.id, 16) : null,
-          trf("{name} handed a task to {to}", { name: by, to: body.to.name }), agentFace(body.to.id, 16),
-          body.branch ? el("span", {}, tr("with"), " ", el("code", {}, body.branch)) : null, el("span", { class: "time" }, clock(m.at))),
-        el("div", { class: "quote" }, markdown(body.task)));
+      return handed([m.author.kind === "agent" ? agentFace(m.author.id, 16) : null,
+        el("span", {}, trf("{name} handed a task to {to}", { name: by, to: body.to.name })), agentFace(body.to.id, 16),
+        body.branch ? el("span", {}, tr("with"), " ", el("code", {}, body.branch)) : null, el("span", { class: "time" }, clock(m.at))], markdown(body.task));
     case "workflow_step":
-      return el("div", { class: "event" },
-        el("div", { class: "event-line" }, el("span", {}, "✦"), trf("{workflow} asked {name}", { workflow: body.workflow, name: body.to.name }), agentFace(body.to.id, 16)),
-        el("div", { class: "quote" }, markdown(body.text)));
+      return handed([el("span", {}, "✦"), el("span", {}, trf("{workflow} asked {name}", { workflow: body.workflow, name: body.to.name })), agentFace(body.to.id, 16)],
+        markdown(body.text));
     case "approval":
       return el("div", { class: "event" }, approval(body, body.approved == null && waitingRun(body.run)));
     case "error":
