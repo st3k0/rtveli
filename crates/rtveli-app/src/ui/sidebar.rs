@@ -57,15 +57,10 @@ pub fn view(app: &App, k: &Kit) -> El {
     }
     list = list.children(rows);
 
-    let bar = row()
-        .key("sidebar-header")
-        .w_full()
-        .h(40.0)
-        .pl(16.0)
-        .pr(8.0)
-        .gap(4.0)
-        .center_y()
-        .child(text(title).font(k.ty.ui_medium).color(k.c.text_base).grow(1.0).shrink().truncate())
+    // As tall as the chat's header beside it, so the two read as one line across the window.
+    let bar = style::header_bar("sidebar-header")
+        .pr(S)
+        .child(style::header_title(title, k).grow(1.0))
         .child(panes::left_toggle(app, k));
     col()
         .key("sidebar")

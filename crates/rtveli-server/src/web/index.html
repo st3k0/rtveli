@@ -20,6 +20,21 @@
   </div>
 
   <div id="app" class="app" hidden>
+    <!-- The bar across the top, as the desktop app has it: the workspace, finding anything, and
+         Stop all while anything runs. -->
+    <header class="topbar">
+      <div class="topbar-start">
+        <img class="logo" src="/logo.svg" alt="">
+        <span id="list-place" class="workspace-name"></span>
+        <span class="dot ok" aria-hidden="true"></span>
+      </div>
+      <button id="topbar-find" type="button" class="find"><span data-icon="search"></span><span id="find-label" class="find-label">Find a chat, an agent or an action</span><kbd id="find-key">⌘K</kbd></button>
+      <div class="topbar-end">
+        <button id="stop-all" class="ghost owner-only" hidden>Stop all</button>
+      </div>
+    </header>
+
+    <div class="panes">
     <nav class="rail" aria-label="Sections">
       <button id="rail-chats" class="rail-button" data-section="chats" title="Chats" aria-label="Chats"></button>
       <button id="rail-tasks" class="rail-button" data-section="tasks" title="Tasks" aria-label="Tasks"></button>
@@ -35,9 +50,7 @@
         <button id="settings-back" class="ghost icon" data-icon="arrow-left" title="Back to the chats" aria-label="Back to the chats" hidden></button>
         <div class="list-titles">
           <div id="list-title" class="list-title">Chats</div>
-          <div id="list-place" class="list-place"></div>
         </div>
-        <button id="stop-all" class="ghost owner-only" hidden>Stop all</button>
         <button id="new-channel" class="ghost icon owner-only" data-icon="hash" title="New channel" aria-label="New channel"></button>
         <button id="new-agent" class="ghost icon owner-only" data-icon="bot" title="New agent" aria-label="New agent"></button>
         <button id="new-workflow" class="ghost icon owner-only" data-icon="plus" title="New workflow" aria-label="New workflow" hidden></button>
@@ -51,6 +64,8 @@
       </div>
     </nav>
 
+    <!-- The chat and its details, raised on a card beside the list. -->
+    <div class="card-pane">
     <main class="main">
       <header id="chat-head" class="chat-head">
         <button id="show-left" class="ghost icon toggle-left" data-icon="panel-left" title="Show the list (⇧⌘B)" aria-label="Show the list" hidden></button>
@@ -92,12 +107,10 @@
     </main>
 
     <aside id="details" class="details" aria-label="Details" hidden>
-      <header class="details-head">
-        <div class="list-title">Details</div>
-        <button id="hide-right" class="ghost icon" data-icon="panel-right" title="Hide details (⌥⌘I)" aria-label="Hide details"></button>
-      </header>
       <div id="details-body" class="details-body"></div>
     </aside>
+    </div>
+    </div>
   </div>
 
   <dialog id="dialog">

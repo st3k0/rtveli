@@ -50,14 +50,15 @@ cargo run -p rtveli-app
 
 - **The top bar** says whose workspace this is: this computer, or a server's address with who you
   are there (owner or member) and whether it answers. Press it for the workspace's settings,
-  connecting to a server, copying its address or going back to this computer. Stop all sits at its
-  right while anything runs.
+  connecting to a server, copying its address or going back to this computer. In its middle,
+  **Find** opens the palette (⌘K); Stop all sits at its right while anything runs. The web client
+  has the same bar.
 - **The rail** down the left starts with **+** (a new channel, agent, task or workflow), then the
   bell (what waits on you, with how many things do), then switches between Chats (channels and
   agents' direct messages, the latest first), Agents (every agent, with what each is on now), the
-  task board and Workflows. Below them sit the providers your
-  agents run on, ringed green when ready, blue while working, amber when a plan ran out, with how
-  much of each plan is used inside the ring; then Settings.
+  task board and Workflows. Below them sit the providers your agents run on, each with a dot at
+  its corner (green when ready, blue while working, amber when a plan ran out) and a ring around
+  its mark for how much of the plan is used; then Settings.
 - **Who's doing what.** Above the composer, a strip lists each agent at work in the channel, waiting
   there, or holding a task of the latest plan, with the step it's running (or its task) and where it
   stands: working, waiting, in review, done. It counts the plan's tasks done, folds to one line, and
@@ -74,7 +75,8 @@ cargo run -p rtveli-app
   (⌥⌘I), which share the chat's card: for an agent, how it is and what it's on now, an About card
   (what it runs on, its folder, its context and each plan window as a bar), its branch, tasks,
   memory and permission rules; for a channel, its members with what each is on, tasks and
-  workflows. Drag a pane's edge to resize it. In a narrow window the details float over the chat.
+  workflows. The button at the right of the chat's header shows and hides them. Drag a pane's edge
+  to resize it. In a narrow window the details float over the chat, under its header.
 - **The chat answers back.** Point at a message for Copy, Quote, Reply, Ask again (an agent's
   latest answer) and Edit (what you wrote), or right-click it. An edit changes the message in place,
   marked edited: work it asked for that hasn't started takes the new words, and agents that already
@@ -186,7 +188,7 @@ cargo run -p rtveli-app
   agent's instructions or folder starts it afresh.
 - **Plan usage.** How much of your Claude Code and Codex plans is used, window by window (the five
   hours, the week, the month) with when each starts again, as the providers report it: a ring
-  around each provider on the rail, and the numbers in Settings.
+  around each provider's mark on the rail, and the numbers in Settings.
 - **Skills.** Start a message with `/review src/session.rs` and the agents it goes to follow the
   skill's instructions, with the rest as what it's for. Typing `/` lists them. Three come with
   Rtveli (`/review`, `/fix-tests`, `/explain`); write your own in Settings.
