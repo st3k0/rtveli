@@ -44,6 +44,8 @@ The site keeps no pictures of its own in git.
   ones named in `src/shots.json` into `public/shots/`, and stops the build if one is missing or
   its size isn't the one written there. To show another shot, add it to `src/shots.json`. When a
   screen changes and its shot is rendered again, the site has the new one at its next build.
+  Render a shot at the size `src/shots.json` gives it, halved for points: most are the default
+  window, but `phones` is taller (`--snap docs/shots/phones.png --scene phones --size 1240x900`).
 - **The logo** is copied from `assets/logo/`.
 - **Agents' avatars** are drawn by `src/components/Avatar.tsx` from `src/looks.ts`, where
   `SHAPES`, `EYE_LINE` and `SWATCHES` are copies of the ones in

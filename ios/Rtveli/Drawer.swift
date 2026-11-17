@@ -88,8 +88,8 @@ struct MenuView: View {
                 }
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Rtveli").font(.title2.bold())
-                Text(place(snapshot)).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                Text("Rtveli").font(Theme.display)
+                Text(place(snapshot)).font(Theme.small).foregroundStyle(.secondary).lineLimit(1)
             }
         }
         .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 22)
@@ -122,12 +122,12 @@ struct MenuView: View {
         Button(action: action) {
             HStack(spacing: 16) {
                 Image(systemName: symbol).font(.body).frame(width: 26)
-                Text(title).font(.title3)
+                Text(title).font(Theme.text)
                 Spacer(minLength: 8)
                 if unread > 0 {
                     CountPill(count: unread)
                 } else if let note {
-                    Text(note).font(.callout).monospacedDigit().foregroundStyle(.secondary)
+                    Text(note).font(Theme.small).monospacedDigit().foregroundStyle(.secondary)
                 }
             }
             .padding(.horizontal, 12).padding(.vertical, 13)
@@ -142,8 +142,8 @@ struct MenuView: View {
             HStack(spacing: 12) {
                 PersonFace(id: me.id, name: me.name, size: 40)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(me.name).font(.headline).lineLimit(1)
-                    Text(me.role == .owner ? tr("Owner") : tr("Member")).font(.subheadline).foregroundStyle(.secondary)
+                    Text(me.name).font(Theme.strong).lineLimit(1)
+                    Text(me.role == .owner ? tr("Owner") : tr("Member")).font(Theme.small).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
             }

@@ -50,6 +50,7 @@ pub fn kit(dark: bool, size: TextSize) -> &'static Kit {
     KITS[usize::from(dark) * 2 + usize::from(large)].get_or_init(|| {
         let mut kit = Kit::neutral(dark);
         retone(&mut kit, dark);
+        kit.ty = tidy(kit.ty);
         if large {
             kit.ty = larger(kit.ty);
         }
@@ -131,6 +132,42 @@ fn vivid(l: f32, c: f32, h: f32) -> Color {
         }
     }
     oklch(l, low, h)
+}
+
+/// Three sizes and code, the same in every client: small (11/16) for captions, timestamps,
+/// counts and section headers; text (13/20) for everything read or pressed; mono (12/18) for
+/// code; and `title` (15) for headings. The kit's other slots (the older 12, 13 and 14 point
+/// styles) fold into these, so kit widgets that read them match the rest of the window.
+fn tidy(mut ty: rune_kit::Type) -> rune_kit::Type {
+    ty.ui = ty.ui.lh(20.0);
+    ty.ui_medium = ty.ui_medium.lh(20.0);
+    ty.small = ty.small.lh(16.0);
+    ty.small_medium = ty.small_medium.lh(16.0);
+    ty.body = ty.ui;
+    ty.body_medium = ty.ui_medium;
+    ty.text_small = ty.ui;
+    ty.text_small_medium = ty.ui_medium;
+    ty.text_xsmall = ty.small;
+    ty.text_xsmall_medium = ty.small_medium;
+    ty
+}
+
+/// Headings: an empty page's title, an agent's or chat's name over its details, a Markdown h1.
+pub fn title(k: &Kit) -> rune::TextStyle {
+    let ui = k.ty.ui_medium;
+    rune::TextStyle { size: ui.size + 2.0, weight: 600.0, ..ui }
+}
+
+/// Markdown on the type scale: body as text, h1 as `title`, the rest as text at weight 600,
+/// and code blocks as mono. Built from the kit, so the Large text size reaches it too.
+pub fn markdown_style(k: &Kit) -> rune_kit::MarkdownStyle {
+    let heading = rune::TextStyle { weight: 600.0, ..k.ty.ui };
+    rune_kit::MarkdownStyle::from_kit(k)
+        .body_font(k.ty.ui)
+        .heading_font(1, title(k))
+        .heading_font(2, heading)
+        .heading_font(3, heading)
+        .code_block_font(k.ty.mono)
 }
 
 /// Every text style a little bigger: 13 points become 15.

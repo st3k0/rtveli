@@ -14,7 +14,7 @@ struct UsageView: View {
                 if let usage, usage.total.tokens.total > 0 {
                     Section(tr("Last 30 days")) {
                         VStack(alignment: .leading, spacing: 14) {
-                            Text(spendLabel(usage.total)).font(.title3.weight(.semibold)).monospacedDigit()
+                            Text(spendLabel(usage.total)).font(Theme.title).monospacedDigit()
                             DayBars(days: usage.days)
                         }
                         .padding(.vertical, 6)
@@ -50,6 +50,7 @@ struct UsageView: View {
             Section(title) {
                 ForEach(Array(shares.enumerated()), id: \.offset) { share in
                     LabeledContent(share.element.name) { Text(spendLabel(share.element.spend)).monospacedDigit() }
+                        .font(Theme.text)
                 }
             }
         }
@@ -82,7 +83,7 @@ private struct DayBars: View {
                 Spacer()
                 Text(days.count > 1 ? days.last?.day ?? "" : "")
             }
-            .font(.caption).foregroundStyle(.secondary)
+            .font(Theme.small).foregroundStyle(.secondary)
         }
     }
 }
@@ -93,9 +94,9 @@ private struct BudgetRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(budget.agent == nil ? tr("The workspace, monthly") : budget.name ?? tr("An agent"))
+            Text(budget.agent == nil ? tr("The workspace, monthly") : budget.name ?? tr("An agent")).font(Theme.text)
             Meter(fraction: budget.limit.fraction(of: budget.spent), tint: budget.limit.reached(budget.spent) ? Theme.bad : Color.accentColor)
-            Text(budget.text).font(.footnote).foregroundStyle(.secondary).monospacedDigit()
+            Text(budget.text).font(Theme.small).foregroundStyle(.secondary).monospacedDigit()
         }
         .padding(.vertical, 4)
         .accessibilityElement(children: .combine)

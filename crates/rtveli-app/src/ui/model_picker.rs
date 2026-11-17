@@ -217,7 +217,7 @@ fn choice(
     if let Some(badge) = badge {
         line = line.child(
             text(badge.to_string())
-                .font(k.ty.text_xsmall)
+                .font(k.ty.small)
                 .color(k.c.text_muted)
                 .px(6.0)
                 .py(1.0)
@@ -250,7 +250,7 @@ fn effort(app: &App, k: &Kit) -> El {
         .child(control)
         .child(
             text(tr("How hard it thinks before answering, where the provider lets you choose."))
-                .font(k.ty.text_xsmall)
+                .font(k.ty.small)
                 .color(k.c.text_faint)
                 .wrap()
                 .w_full(),

@@ -13,14 +13,14 @@ struct MembersView: View {
             List(people) { person in
                 HStack(spacing: 12) {
                     PersonFace(id: person.id, name: person.name, size: 36)
-                    Text(person.name)
+                    Text(person.name).font(Theme.text)
                     if person.id == snapshot?.me?.id {
-                        Text(tr("You")).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                        Text(tr("You")).font(Theme.smallStrong).foregroundStyle(.secondary)
                             .padding(.horizontal, 7).padding(.vertical, 2)
                             .background(Theme.tone, in: Capsule())
                     }
                     Spacer(minLength: 8)
-                    Text(person.role == .owner ? tr("Owner") : tr("Member")).foregroundStyle(.secondary)
+                    Text(person.role == .owner ? tr("Owner") : tr("Member")).font(Theme.text).foregroundStyle(.secondary)
                 }
                 .accessibilityElement(children: .combine)
             }

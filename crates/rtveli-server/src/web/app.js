@@ -757,7 +757,7 @@ function workflowDialog(workflow) {
   const DAY_NAMES = { monday: tr("Mon"), tuesday: tr("Tue"), wednesday: tr("Wed"), thursday: tr("Thu"), friday: tr("Fri"), saturday: tr("Sat"), sunday: tr("Sun") };
   const dayRow = el("div", { class: "day-row" });
   const drawDays = () => dayRow.replaceChildren(...DAYS.map((d) => el("button", {
-    type: "button", class: "day", id: `workflow-day-${d.slice(0, 3)}`, "aria-pressed": String(days.has(d)),
+    type: "button", class: "weekday", id: `workflow-day-${d.slice(0, 3)}`, "aria-pressed": String(days.has(d)),
     onclick: () => { if (days.has(d)) days.delete(d); else days.add(d); drawDays(); },
   }, DAY_NAMES[d])));
   drawDays();
@@ -2612,7 +2612,7 @@ function blobUrl(a) {
 }
 
 function chip(a, remove) {
-  return el("span", { class: "chip", title: a.name },
+  return el("span", { class: "chip file", title: a.name },
     el("span", { class: "chip-name" }, a.name), el("span", { class: "chip-size" }, sizeLabel(a.size)),
     remove ? el("button", { type: "button", class: "chip-remove", "aria-label": trf("Remove {name}", { name: a.name }), onclick: remove }, icon("x", 14)) : null);
 }

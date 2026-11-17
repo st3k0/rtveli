@@ -13,6 +13,24 @@ enum Theme {
     static let border = Color(uiColor: .separator)
     /// The widest a chat's column gets, on an iPad.
     static let column: CGFloat = 760
+
+    // The type scale every client shares, as Dynamic Type styles so the phone's own text size
+    // still scales it. Text goes through these roles, never a size of its own.
+
+    /// What people read: messages, rows, inputs.
+    static let text = Font.subheadline
+    /// Names and row titles.
+    static let strong = Font.subheadline.weight(.semibold)
+    /// Captions, times, counts, badges, statuses, previews, card headers.
+    static let small = Font.caption
+    static let smallStrong = Font.caption.weight(.semibold)
+    /// A screen's or a chat's title, and a heading in Markdown.
+    static let title = Font.headline
+    /// Code, diffs, what a tool was given and printed, branches.
+    static let mono = Font.footnote.monospaced()
+    /// The app's name where it introduces itself: signing in, the drawer. The one size above
+    /// `title`.
+    static let display = Font.title2.bold()
 }
 
 extension Color {
@@ -118,7 +136,7 @@ struct CountPill: View {
 
     var body: some View {
         Text(count > 99 ? "99+" : String(count))
-            .font(.caption2.weight(.semibold)).monospacedDigit()
+            .font(Theme.smallStrong).monospacedDigit()
             .foregroundStyle(.white)
             .padding(.horizontal, 6).padding(.vertical, 2)
             .background(Color.accentColor, in: Capsule())

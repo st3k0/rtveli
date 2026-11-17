@@ -343,7 +343,7 @@ fn empty_state(app: &App, channel: &Channel, k: &Kit) -> El {
         .pt(48.0)
         .gap(10.0)
         .items_center()
-        .child(text(title).font(k.ty.body_medium).color(k.c.text_base))
+        .child(text(title).font(super::title(k)).color(k.c.text_base))
         .child(text(hint).key("hint").font(k.ty.ui).color(k.c.text_muted).wrap().max_w(520.0))
         .child(cards.pt(14.0))
 }
@@ -470,7 +470,7 @@ fn composer(app: &App, channel: &Channel, k: &Kit) -> El {
         ChannelKind::Direct => trf("Message {name}", &[("name", channel.name())]),
         ChannelKind::Group => trf("Message #{name}", &[("name", channel.name())]),
     };
-    let field = text_input(&app.composer, k.ty.body)
+    let field = text_input(&app.composer, k.ty.ui)
         .key("composer")
         .w_full()
         .color(k.c.text_base)

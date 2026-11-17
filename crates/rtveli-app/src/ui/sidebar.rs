@@ -293,7 +293,7 @@ pub fn count_pill(key: &str, count: usize, k: &Kit) -> El {
     let label = if count > 99 { "99+".to_string() } else { count.to_string() };
     text(label)
         .key(key.to_string())
-        .font(k.ty.text_xsmall)
+        .font(k.ty.small)
         .color(k.c.white)
         .px(6.0)
         .min_w(18.0)
@@ -322,7 +322,7 @@ fn lines(
     if let Some(tag) = tag {
         top = top.child(
             text(tag.to_string())
-                .font(k.ty.text_xsmall)
+                .font(k.ty.small)
                 .color(k.c.text_muted)
                 .px(5.0)
                 .py(1.0)
@@ -333,7 +333,7 @@ fn lines(
     }
     top = top.child(spacer());
     if let Some(when) = when {
-        top = top.child(text(when).font(k.ty.text_xsmall).color(k.c.text_faint));
+        top = top.child(text(when).font(k.ty.small).color(k.c.text_faint));
     }
     let mut bottom = row().w_full().gap(6.0).center_y().child(
         text(line)

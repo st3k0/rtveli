@@ -923,6 +923,36 @@ fn notifications_turned_off_before_preferences_had_a_file_stay_off() {
 }
 
 #[test]
+fn text_comes_in_three_sizes_and_code() {
+    use crate::app::TextSize;
+    let sizes = |size| {
+        let k = ui::kit(false, size);
+        let t = &k.ty;
+        let mut text: Vec<f32> = [
+            t.ui,
+            t.ui_medium,
+            t.ui_compact,
+            t.small,
+            t.small_medium,
+            t.body,
+            t.body_medium,
+            t.text_small,
+            t.text_small_medium,
+            t.text_xsmall,
+            t.text_xsmall_medium,
+        ]
+        .iter()
+        .map(|s| s.size)
+        .collect();
+        text.sort_by(f32::total_cmp);
+        text.dedup();
+        (text, t.mono.size, ui::title(k).size)
+    };
+    assert_eq!(sizes(TextSize::Default), (vec![11.0, 13.0], 12.0, 15.0));
+    assert_eq!(sizes(TextSize::Large), (vec![13.0, 15.0], 14.0, 17.0), "Large adds two points to each");
+}
+
+#[test]
 fn appearance_text_size_and_panes_are_kept_for_the_next_start() {
     let dir = tempfile::tempdir().unwrap();
     let open = || {

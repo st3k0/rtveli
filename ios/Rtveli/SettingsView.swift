@@ -24,7 +24,7 @@ struct SettingsView: View {
                         LabeledContent(tr("Address")) { Text(link.host).textSelection(.enabled) }
                         if !link.isSecure {
                             Label(tr("This connection isn't encrypted. Use it only on a network you trust."), systemImage: "lock.open")
-                                .font(.footnote).foregroundStyle(.secondary)
+                                .font(Theme.small).foregroundStyle(.secondary)
                         }
                     }
                 }

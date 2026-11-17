@@ -148,7 +148,7 @@ fn permission(app: &App, channel: ChannelId, agent: AgentId, request: &Permissio
     let name = name_of(app, Some(agent));
     let (outer, mut body) =
         frame(app, &key, Some(agent), trf("{name} asks to", &[("name", &name)]), place_of(app, channel), k);
-    body = body.child(text(request.title.clone()).font(k.ty.ui).color(k.c.text_base).wrap().w_full());
+    body = body.child(text(request.title.clone()).font(k.ty.mono).color(k.c.text_base).wrap().w_full());
     let mut buttons = row().gap(8.0).flex_wrap();
     let first_allow = request.options.iter().position(|o| o.kind.allows());
     for (i, option) in request.options.iter().enumerate() {
@@ -191,7 +191,7 @@ fn plan(
     let name = name_of(app, Some(agent));
     let (outer, mut body) =
         frame(app, &key, Some(agent), trf("{name} plans", &[("name", &name)]), place_of(app, channel), k);
-    body = body.child(Markdown::new(summary.to_string()).selectable(true).build(k));
+    body = body.child(Markdown::new(summary.to_string()).style(super::markdown_style(k)).selectable(true).build(k));
     if !steps.is_empty() {
         let lines: Vec<String> = steps.iter().enumerate().map(|(i, s)| format!("{}. {s}", i + 1)).collect();
         body = body.child(text(lines.join("\n")).font(k.ty.ui).color(k.c.text_muted).wrap().w_full());
@@ -230,7 +230,7 @@ fn question(
     let name = name_of(app, agent);
     let (outer, mut body) =
         frame(app, &key, agent, trf("{name} asks you", &[("name", &name)]), place_of(app, channel), k);
-    body = body.child(Markdown::new(asks.to_string()).selectable(true).build(k));
+    body = body.child(Markdown::new(asks.to_string()).style(super::markdown_style(k)).selectable(true).build(k));
     if !options.is_empty() {
         let mut picks = row().gap(8.0).flex_wrap();
         for (i, option) in options.iter().enumerate() {
@@ -275,7 +275,7 @@ fn approval(app: &App, channel: ChannelId, run: RunId, workflow: &str, asks: &st
     let (outer, mut body) =
         frame(app, &key, None, trf("{workflow} asks you", &[("workflow", workflow)]), place_of(app, channel), k);
     if !asks.is_empty() {
-        body = body.child(Markdown::new(asks.to_string()).selectable(true).build(k));
+        body = body.child(Markdown::new(asks.to_string()).style(super::markdown_style(k)).selectable(true).build(k));
     }
     let buttons = row()
         .gap(8.0)

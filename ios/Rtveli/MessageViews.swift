@@ -10,7 +10,7 @@ struct BlockView: View {
     var body: some View {
         switch block {
         case .day(let at):
-            Text(Clock.day(at)).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+            Text(Clock.day(at)).font(Theme.smallStrong).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity).padding(.top, 4)
         case .mine(let message):
             MineView(message: message)
@@ -75,10 +75,10 @@ private struct MineView: View {
                     if edited != nil { Text(tr("edited")) }
                     Text(Clock.time(message.at))
                 }
-                .font(.caption2).foregroundStyle(.secondary)
+                .font(Theme.small).foregroundStyle(.secondary)
             } else if let text = message.body.text, !text.isEmpty {
                 bubble(text)
-                Text(Clock.time(message.at)).font(.caption2).foregroundStyle(.secondary)
+                Text(Clock.time(message.at)).font(Theme.small).foregroundStyle(.secondary)
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -86,7 +86,7 @@ private struct MineView: View {
     }
 
     private func bubble(_ text: String) -> some View {
-        Text(text)
+        Text(text).font(Theme.text)
             .foregroundStyle(.white)
             .padding(.horizontal, 12).padding(.vertical, 8)
             .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 16))
@@ -102,7 +102,7 @@ private struct ReplyQuote: View {
             Image(systemName: "arrowshape.turn.up.left").imageScale(.small)
             (Text(reply.author).fontWeight(.semibold) + Text(verbatim: " ") + Text(reply.text)).lineLimit(2)
         }
-        .font(.caption).foregroundStyle(.secondary)
+        .font(Theme.small).foregroundStyle(.secondary)
     }
 }
 
@@ -117,14 +117,14 @@ private struct TurnView: View {
             face
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(name).font(.subheadline.weight(.semibold))
-                    Text(Clock.time(turn.at)).font(.caption2).foregroundStyle(.secondary)
+                    Text(name).font(Theme.strong)
+                    Text(Clock.time(turn.at)).font(Theme.small).foregroundStyle(.secondary)
                     if let spent = turn.spent {
-                        Text(spendLabel(spent)).font(.caption2).foregroundStyle(.secondary)
+                        Text(spendLabel(spent)).font(Theme.small).foregroundStyle(.secondary)
                             .accessibilityLabel(tr("What this turn spent") + ": " + spendLabel(spent))
                     }
                     if let model = turn.model {
-                        Text(trf("answered by {model}", ["model": model])).font(.caption2).foregroundStyle(Color.accentColor)
+                        Text(trf("answered by {model}", ["model": model])).font(Theme.small).foregroundStyle(Color.accentColor)
                             .accessibilityIdentifier("answered-by-\(turn.id)")
                     }
                 }
@@ -163,16 +163,16 @@ private struct EntryView: View {
     var body: some View {
         switch message.body {
         case .agent(let text):
-            MarkdownView(text: text, streaming: channel.streaming.contains(message.id))
+            MarkdownView(text: text, streaming: channel.streaming.contains(message.id)).font(Theme.text)
         case .user(let text, let attachments, let reply, let edited):
             VStack(alignment: .leading, spacing: 4) {
                 if let reply { ReplyQuote(reply: reply) }
                 if !text.isEmpty {
-                    Text(text).padding(.horizontal, 12).padding(.vertical, 8)
+                    Text(text).font(Theme.text).padding(.horizontal, 12).padding(.vertical, 8)
                         .background(Theme.tone, in: RoundedRectangle(cornerRadius: 16))
                 }
                 Files(attachments: attachments)
-                if edited != nil { Text(tr("edited")).font(.caption2).foregroundStyle(.secondary) }
+                if edited != nil { Text(tr("edited")).font(Theme.small).foregroundStyle(.secondary) }
             }
         case .thought(let text):
             ThoughtView(id: message.id, text: text, arriving: channel.streaming.contains(message.id))
@@ -181,18 +181,18 @@ private struct EntryView: View {
         case .checkpoint(let commit, let files, let insertions, let deletions):
             HStack(spacing: 8) {
                 Circle().fill(Theme.ok).frame(width: 7, height: 7)
-                Text(tr("Checkpoint")) + Text(verbatim: " ") + Text(commit.prefix(7)).font(.caption.monospaced())
+                Text(tr("Checkpoint")) + Text(verbatim: " ") + Text(commit.prefix(7)).font(Theme.mono)
                 Text(trn(files, "{n} file", "{n} files")).foregroundStyle(.secondary)
                 Text(verbatim: "+\(insertions)").foregroundStyle(Theme.ok)
                 Text(verbatim: "−\(deletions)").foregroundStyle(Theme.bad)
             }
-            .font(.caption)
+            .font(Theme.small)
         case .question(let text, let options, let answer):
             QuestionCard(message: message, text: text, options: options, answer: answer)
         case .plan(let text, let steps, let state, let by):
             PlanCard(message: message, text: text, steps: steps, state: state, by: by)
         default:
-            Text(message.body.text ?? "").font(.footnote).foregroundStyle(.secondary)
+            Text(message.body.text ?? "").font(Theme.small).foregroundStyle(.secondary)
         }
     }
 }
@@ -201,7 +201,7 @@ private struct ErrorBox: View {
     let text: String
 
     var body: some View {
-        Text(text).font(.callout).foregroundStyle(Theme.bad)
+        Text(text).font(Theme.text).foregroundStyle(Theme.bad)
             .padding(10).frame(maxWidth: .infinity, alignment: .leading)
             .background(Theme.bad.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
     }
@@ -224,11 +224,11 @@ private struct ThoughtView: View {
                     Text(arriving ? tr("Thinking") : tr("Thought"))
                     Image(systemName: open ? "chevron.down" : "chevron.right").imageScale(.small)
                 }
-                .font(.caption).foregroundStyle(.secondary)
+                .font(Theme.small).foregroundStyle(.secondary)
             }
             .buttonStyle(.plain)
             if open {
-                Text(text).font(.footnote).italic().foregroundStyle(.secondary)
+                Text(text).font(Theme.small).italic().foregroundStyle(.secondary)
                     .padding(.leading, 10)
                     .overlay(alignment: .leading) { Rectangle().fill(Theme.border).frame(width: 2) }
             }
@@ -264,7 +264,7 @@ private struct StepsView: View {
                             Text(tr("done")).foregroundStyle(.secondary)
                         }
                     }
-                    .font(.footnote)
+                    .font(Theme.small)
                     .padding(.horizontal, 10).padding(.vertical, 7)
                     .background(Theme.tone, in: RoundedRectangle(cornerRadius: 10))
                 }
@@ -304,7 +304,7 @@ private struct StepRow: View {
                     Text(statusWord(call.status)).foregroundStyle(call.status == .failed ? Theme.bad : .secondary)
                     if has { Image(systemName: open ? "chevron.down" : "chevron.right").imageScale(.small).foregroundStyle(.secondary) }
                 }
-                .font(.footnote)
+                .font(Theme.small)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -314,7 +314,7 @@ private struct StepRow: View {
                     if let input = call.input { Text(verbatim: "$ \(input)").foregroundStyle(.secondary) }
                     if let output = call.output { Text(output).foregroundStyle(call.status == .failed ? Theme.bad : .primary) }
                 }
-                .font(.caption.monospaced())
+                .font(Theme.mono)
                 .textSelection(.enabled)
                 .padding(8).frame(maxWidth: .infinity, alignment: .leading)
                 .background(Theme.tone, in: RoundedRectangle(cornerRadius: 8))
@@ -355,7 +355,7 @@ private struct DiffView: View {
                     Text(verbatim: "+\(diff.added)").foregroundStyle(Theme.ok)
                     Text(verbatim: "−\(diff.removed)").foregroundStyle(Theme.bad)
                 }
-                .font(.caption.monospaced())
+                .font(Theme.mono)
                 .padding(.horizontal, 10).padding(.vertical, 7)
                 .contentShape(Rectangle())
             }
@@ -371,13 +371,13 @@ private struct DiffView: View {
                                 .background(ground(line.kind))
                         }
                     }
-                    .font(.caption.monospaced())
+                    .font(Theme.mono)
                 }
                 if diff.lines.count > FileDiff.folded {
                     Button(full ? tr("Show less") : trn(diff.lines.count - shown.count, "… {n} more line", "… {n} more lines")) {
                         if folds.fullDiffs.remove(key) == nil { folds.fullDiffs.insert(key) }
                     }
-                    .font(.caption).padding(.horizontal, 10).padding(.vertical, 6)
+                    .font(Theme.small).padding(.horizontal, 10).padding(.vertical, 6)
                 }
             }
         }
@@ -421,11 +421,11 @@ private struct EventView: View {
                     Text(trf("{name} handed a task to {to}", ["name": by, "to": to.name]))
                     agentFace(to.id, in: snapshot, size: 18)
                     if let branch {
-                        Text(tr("with")) + Text(verbatim: " ") + Text(branch).font(.caption.monospaced())
+                        Text(tr("with")) + Text(verbatim: " ") + Text(branch).font(Theme.mono)
                     }
                     Text(Clock.time(message.at)).foregroundStyle(.tertiary)
                 }
-                .font(.footnote).foregroundStyle(.secondary)
+                .font(Theme.small).foregroundStyle(.secondary)
                 quote(task)
             }
         case .workflowStep(let workflow, _, let to, let text):
@@ -435,7 +435,7 @@ private struct EventView: View {
                     Text(trf("{workflow} asked {name}", ["workflow": workflow, "name": to.name]))
                     agentFace(to.id, in: snapshot, size: 18)
                 }
-                .font(.footnote).foregroundStyle(.secondary)
+                .font(Theme.small).foregroundStyle(.secondary)
                 quote(text)
             }
         case .approval(let workflow, let run, let text, let approved):
@@ -447,7 +447,7 @@ private struct EventView: View {
         case .question(let text, let options, let answer):
             QuestionCard(message: message, text: text, options: options, answer: answer)
         default:
-            Text(message.body.text ?? "").font(.footnote).foregroundStyle(.secondary)
+            Text(message.body.text ?? "").font(Theme.small).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .center)
         }
     }
@@ -462,7 +462,7 @@ private struct EventView: View {
 
     private func quote(_ text: String) -> some View {
         MarkdownView(text: text, streaming: false)
-            .font(.callout)
+            .font(Theme.text)
             .padding(.leading, 10)
             .overlay(alignment: .leading) { Rectangle().fill(Theme.border).frame(width: 2) }
     }
@@ -479,11 +479,11 @@ private struct ApprovalCard: View {
 
     var body: some View {
         Card(waiting: waiting) {
-            Label(trf("{workflow} asks you", ["workflow": workflow]), systemImage: "sparkle").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-            MarkdownView(text: text, streaming: false)
+            Label(trf("{workflow} asks you", ["workflow": workflow]), systemImage: "sparkle").font(Theme.smallStrong).foregroundStyle(.secondary)
+            MarkdownView(text: text, streaming: false).font(Theme.text)
             switch approved {
-            case true?: Text(tr("Approved")).font(.footnote.weight(.semibold)).foregroundStyle(Theme.ok)
-            case false?: Text(tr("Rejected")).font(.footnote.weight(.semibold)).foregroundStyle(Theme.bad)
+            case true?: Text(tr("Approved")).font(Theme.smallStrong).foregroundStyle(Theme.ok)
+            case false?: Text(tr("Rejected")).font(Theme.smallStrong).foregroundStyle(Theme.bad)
             case nil:
                 if waiting {
                     HStack(spacing: 8) {
@@ -493,7 +493,7 @@ private struct ApprovalCard: View {
                             .buttonStyle(.bordered).accessibilityIdentifier("reject")
                     }
                 } else {
-                    Text(tr("No longer waiting")).font(.footnote).foregroundStyle(.secondary)
+                    Text(tr("No longer waiting")).font(Theme.small).foregroundStyle(.secondary)
                 }
             }
         }
@@ -516,11 +516,11 @@ private struct QuestionCard: View {
 
     var body: some View {
         Card(waiting: answer == nil) {
-            Text(answer == nil ? tr("Asks you") : tr("Asked")).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-            MarkdownView(text: text, streaming: false)
+            Text(answer == nil ? tr("Asks you") : tr("Asked")).font(Theme.smallStrong).foregroundStyle(.secondary)
+            MarkdownView(text: text, streaming: false).font(Theme.text)
             if let answer {
                 (Text(trf("{name} answered:", ["name": answer.by])).foregroundStyle(Theme.ok).fontWeight(.semibold) + Text(verbatim: " ") + Text(answer.text))
-                    .font(.footnote)
+                    .font(Theme.text)
             } else {
                 FlowButtons {
                     ForEach(options, id: \.self) { option in
@@ -590,8 +590,8 @@ private struct PlanCard: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            .font(.caption)
-            MarkdownView(text: text, streaming: false)
+            .font(Theme.small)
+            MarkdownView(text: text, streaming: false).font(Theme.text)
             ForEach(Array(steps.enumerated()), id: \.offset) { i, step in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Group {
@@ -604,7 +604,7 @@ private struct PlanCard: View {
                     .frame(width: 18)
                     MarkdownView(text: step.text, streaming: false).foregroundStyle(step.status == "done" ? .secondary : .primary)
                 }
-                .font(.footnote)
+                .font(Theme.text)
             }
             if state == .proposed {
                 FlowButtons {
@@ -664,8 +664,8 @@ private struct AttemptsCard: View {
                 Text(tr("Asked of several")).fontWeight(.semibold)
                 Text(head).foregroundStyle(.secondary)
             }
-            .font(.caption)
-            Text(text).font(.footnote).foregroundStyle(.secondary)
+            .font(Theme.small)
+            Text(text).font(Theme.small).foregroundStyle(.secondary)
             ForEach(attempts, id: \.agent.id) { attempt in
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 6) {
@@ -674,11 +674,11 @@ private struct AttemptsCard: View {
                         Spacer()
                         Text(word(attempt)).foregroundStyle(attempt.agent.id == kept ? Theme.ok : .secondary)
                     }
-                    .font(.footnote)
+                    .font(Theme.small)
                     if let answer = attempt.answer {
-                        MarkdownView(text: answer.count > 600 ? String(answer.prefix(600)) + "…" : answer, streaming: false)
+                        MarkdownView(text: answer.count > 600 ? String(answer.prefix(600)) + "…" : answer, streaming: false).font(Theme.text)
                     } else {
-                        Text(attempt.status == "running" ? tr("Working…") : tr("No answer")).font(.footnote).foregroundStyle(.secondary)
+                        Text(attempt.status == "running" ? tr("Working…") : tr("No answer")).font(Theme.small).foregroundStyle(.secondary)
                     }
                     if let changes = attempt.changes {
                         HStack(spacing: 8) {
@@ -686,7 +686,7 @@ private struct AttemptsCard: View {
                             Text(verbatim: "+\(changes.insertions)").foregroundStyle(Theme.ok)
                             Text(verbatim: "−\(changes.deletions)").foregroundStyle(Theme.bad)
                         }
-                        .font(.caption)
+                        .font(Theme.small)
                     }
                     if choosing && attempt.status == "done" {
                         HStack(spacing: 8) {
@@ -804,7 +804,7 @@ struct FileChip: View {
                     .accessibilityLabel(trf("Download {name}", ["name": attachment.name]))
             }
         }
-        .font(.footnote)
+        .font(Theme.small)
         .padding(.horizontal, 10).padding(.vertical, 6)
         .background(Theme.tone, in: Capsule())
     }

@@ -408,7 +408,7 @@ fn mine(app: &App, message: &Message, k: &Kit) -> El {
                 .py(9.0)
                 .radius(18.0)
                 .fill(super::tone(k, 0.1))
-                .child(text(said).font(k.ty.body).color(k.c.text_base).wrap().selectable(true)),
+                .child(text(said).font(k.ty.ui).color(k.c.text_base).wrap().selectable(true)),
         );
     }
     if let Some(files) = attachments(app, message, k) {
@@ -419,7 +419,7 @@ fn mine(app: &App, message: &Message, k: &Kit) -> El {
             .help(trf("Changed {time}", &[("time", &app.core.local_time(at))])),
         None => text(time::clock(message.at)).help(app.core.local_time(message.at)),
     };
-    out.child(clock.key(format!("time-{}", message.id.0)).font(k.ty.text_xsmall).color(k.c.text_faint).pr(6.0))
+    out.child(clock.key(format!("time-{}", message.id.0)).font(k.ty.small).color(k.c.text_faint).pr(6.0))
 }
 
 /// When its writer last changed it, if they did.
@@ -433,7 +433,7 @@ fn edited_at(message: &Message) -> Option<Timestamp> {
 /// Your message's words being changed: a field in the bubble's place, with Save and Cancel.
 /// Return saves, Shift+Return starts a new line, Escape lets go.
 fn edit_field(field: &rune::TextEdit, k: &Kit) -> El {
-    let input = text_input(field, k.ty.body)
+    let input = text_input(field, k.ty.ui)
         .key("edit-text")
         .w_full()
         .color(k.c.text_base)
@@ -474,7 +474,7 @@ fn edit_field(field: &rune::TextEdit, k: &Kit) -> El {
         )
         .child(
             text(tr("Agents that already had it hear of the change at their next turn."))
-                .font(k.ty.text_xsmall)
+                .font(k.ty.small)
                 .color(k.c.text_faint)
                 .wrap()
                 .w_full(),
@@ -494,7 +494,7 @@ fn turn(app: &App, channel: &Channel, author: &Author, at: Timestamp, items: &[I
         .gap(8.0)
         .center_y()
         .child(text(name).font(k.ty.ui_medium).color(k.c.text_base))
-        .child(text(time::clock(at)).font(k.ty.text_xsmall).color(k.c.text_faint).help(app.core.local_time(at)));
+        .child(text(time::clock(at)).font(k.ty.small).color(k.c.text_faint).help(app.core.local_time(at)));
     // What the turn spent, once it ended.
     let messages = items.iter().flat_map(|item| match item {
         Item::Entry(message) => std::slice::from_ref(message).to_vec(),
@@ -517,7 +517,7 @@ fn turn(app: &App, channel: &Channel, author: &Author, at: Timestamp, items: &[I
         head = head.child(
             text(trf("answered by {model}", &[("model", &model)]))
                 .key(format!("answered-by-{}", first.0))
-                .font(k.ty.text_xsmall)
+                .font(k.ty.small)
                 .color(k.c.text_accent)
                 .help(tr("A model picked for this message, instead of the agent's own")),
         );
@@ -526,7 +526,7 @@ fn turn(app: &App, channel: &Channel, author: &Author, at: Timestamp, items: &[I
         head = head.child(
             text(spent.label())
                 .key(format!("spent-{}", first.0))
-                .font(k.ty.text_xsmall)
+                .font(k.ty.small)
                 .color(k.c.text_faint)
                 .help(tr("What this turn spent")),
         );
@@ -558,14 +558,13 @@ fn entry_body(app: &App, channel: &Channel, message: &Message, k: &Kit) -> El {
                 out = out.child(reply_quote(message.id, reply, k));
             }
             if !said.is_empty() {
-                out =
-                    out.child(text(said.clone()).font(k.ty.body).color(k.c.text_base).wrap().w_full().selectable(true));
+                out = out.child(text(said.clone()).font(k.ty.ui).color(k.c.text_base).wrap().w_full().selectable(true));
             }
             if let Some(at) = edited_at(message) {
                 out = out.child(
                     text(tr("edited"))
                         .key(format!("edited-{}", message.id.0))
-                        .font(k.ty.text_xsmall)
+                        .font(k.ty.small)
                         .color(k.c.text_faint)
                         .help(trf("Changed {time}", &[("time", &app.core.local_time(at))])),
                 );
@@ -660,7 +659,7 @@ fn attempts_card(app: &App, channel: rtveli_core::model::ChannelId, message: &Me
                 if answer.chars().count() > ATTEMPT_ANSWER {
                     short.push('…');
                 }
-                Markdown::new(short).selectable(true).build(k)
+                Markdown::new(short).style(super::markdown_style(k)).selectable(true).build(k)
             }
             None if attempt.status == AttemptStatus::Running => {
                 rune_kit::Spinner::new().size(12.0).color(k.c.info.fg).build(k)
@@ -763,7 +762,7 @@ fn plan_card(app: &App, channel: rtveli_core::model::ChannelId, message: &Messag
         .fill(super::tone(k, 0.05))
         .border(1.0, if waiting { k.c.warning.fg } else { k.c.border_weak })
         .child(head)
-        .child(Markdown::new(summary.to_string()).selectable(true).build(k));
+        .child(Markdown::new(summary.to_string()).style(super::markdown_style(k)).selectable(true).build(k));
     if !steps.is_empty() {
         let mut list = col().w_full().gap(6.0);
         for (i, step) in steps.iter().enumerate() {
@@ -778,7 +777,13 @@ fn plan_card(app: &App, channel: rtveli_core::model::ChannelId, message: &Messag
                     .w_full()
                     .gap(8.0)
                     .child(row().size(18.0, 18.0).center().child(mark))
-                    .child(col().grow(1.0).shrink().min_w(0.0).child(Markdown::new(step.text.clone()).build(k))),
+                    .child(
+                        col()
+                            .grow(1.0)
+                            .shrink()
+                            .min_w(0.0)
+                            .child(Markdown::new(step.text.clone()).style(super::markdown_style(k)).build(k)),
+                    ),
             );
         }
         card = card.child(list);
@@ -866,7 +871,7 @@ fn question_card(
                         .color(k.c.text_muted),
                 ),
         )
-        .child(Markdown::new(question.to_string()).selectable(true).build(k));
+        .child(Markdown::new(question.to_string()).style(super::markdown_style(k)).selectable(true).build(k));
     let Some(answer) = answer else {
         if !options.is_empty() {
             let mut picks = row().gap(8.0).flex_wrap();
@@ -1130,6 +1135,7 @@ fn agent_text(app: &App, channel: &Channel, id: MessageId, said: &str, k: &Kit) 
     // The same kit, for building the code blocks' buttons later.
     let kit = super::kit(k.dark, app.prefs.text_size);
     Markdown::new(link_mentions(said, &agents))
+        .style(super::markdown_style(k))
         .streaming(app.core.is_streaming(channel.id, id))
         .selectable(true)
         .on_link_tx(|s: &mut App, url, tx| s.open_link(url, tx))
@@ -1227,9 +1233,7 @@ fn thought_view(app: &App, channel: &Channel, id: MessageId, thought: &str, k: &
         .py(2.0)
         .center_y()
         .child(
-            text(if arriving { tr("Thinking") } else { tr("Thought") })
-                .font(k.ty.text_xsmall_medium)
-                .color(k.c.text_faint),
+            text(if arriving { tr("Thinking") } else { tr("Thought") }).font(k.ty.small_medium).color(k.c.text_faint),
         )
         .child(rune::icon(if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, 12.0).color(k.c.text_faint))
         .on_press(move |s: &mut App| s.toggle_thought(id));
@@ -1270,9 +1274,9 @@ fn event(app: &App, message: &Message, k: &Kit) -> El {
                     .children(branch.as_ref().map(|branch| {
                         text(trf("with {branch}", &[("branch", branch)])).font(k.ty.mono).color(k.c.text_faint)
                     }))
-                    .child(text(time::clock(message.at)).font(k.ty.text_xsmall).color(k.c.text_faint)),
+                    .child(text(time::clock(message.at)).font(k.ty.small).color(k.c.text_faint)),
             ))
-            .child(quote(Markdown::new(task.clone()).selectable(true).build(k), k)),
+            .child(quote(Markdown::new(task.clone()).style(super::markdown_style(k)).selectable(true).build(k), k)),
         MessageBody::WorkflowStep { workflow, to, text: step, .. } => col()
             .key(key)
             .w_full()
@@ -1289,7 +1293,7 @@ fn event(app: &App, message: &Message, k: &Kit) -> El {
                     )
                     .child(avatar::agent(app, to.id, 16.0)),
             ))
-            .child(quote(Markdown::new(step.clone()).selectable(true).build(k), k)),
+            .child(quote(Markdown::new(step.clone()).style(super::markdown_style(k)).selectable(true).build(k), k)),
         MessageBody::Approval { workflow, run, text: question, approved } => {
             approval(app, &key, workflow, *run, question, *approved, k)
         }
@@ -1348,7 +1352,7 @@ fn approval(app: &App, key: &str, workflow: &str, run: RunId, question: &str, ap
                         .color(k.c.text_muted),
                 ),
         )
-        .child(Markdown::new(question.to_string()).selectable(true).build(k));
+        .child(Markdown::new(question.to_string()).style(super::markdown_style(k)).selectable(true).build(k));
     card = match approved {
         Some(true) => card.child(text(tr("Approved")).font(k.ty.small_medium).color(k.c.success.fg)),
         Some(false) => card.child(text(tr("Rejected")).font(k.ty.small_medium).color(k.c.danger.fg)),
