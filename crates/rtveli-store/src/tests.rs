@@ -20,6 +20,7 @@ fn spec(name: &str) -> AgentSpec {
         mcp_servers: Vec::new(),
         needs_review: false,
         plan_first: false,
+        browser: false,
     }
 }
 
@@ -67,6 +68,21 @@ fn an_agents_look_and_effort_are_kept() {
     store.update_agent(linus.id, &styled).unwrap();
     assert_eq!(store.agent(linus.id).unwrap().spec.effort, Some(Effort::Low));
     assert_eq!(store.agent(plain.id).unwrap().spec.look, None);
+}
+
+#[test]
+fn an_agents_own_servers_and_browser_are_kept() {
+    use rtveli_model::McpServerSpec;
+    let mut store = Store::open_in_memory().unwrap();
+    let mut spec = spec("Ada");
+    spec.browser = true;
+    spec.mcp_servers = vec![McpServerSpec { name: "docs".into(), source: "https://docs.example.com/mcp".into() }];
+    let ada = store.create_agent(&spec).unwrap();
+    assert_eq!(store.agent(ada.id).unwrap().spec, spec);
+    spec.browser = false;
+    spec.mcp_servers.clear();
+    store.update_agent(ada.id, &spec).unwrap();
+    assert_eq!(store.agent(ada.id).unwrap().spec, spec);
 }
 
 #[test]

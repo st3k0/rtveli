@@ -36,6 +36,8 @@ pub struct AgentEditor {
     pub needs_review: bool,
     /// It proposes a plan and waits for approval before acting.
     pub plan_first: bool,
+    /// It may use the person's web browser, through Browse.
+    pub browser: bool,
     /// Its own MCP servers, and the one being added: a name, and a command or an address.
     pub mcp: Vec<McpServerSpec>,
     pub mcp_name: TextEdit,
@@ -98,6 +100,7 @@ impl AgentEditor {
             isolated: spec.isolated,
             needs_review: spec.needs_review,
             plan_first: spec.plan_first,
+            browser: spec.browser,
             mcp: spec.mcp_servers.clone(),
             // Servers to look after show the folder's part of the form.
             more: !spec.mcp_servers.is_empty(),
@@ -129,6 +132,8 @@ impl AgentEditor {
             mcp_servers: self.mcp.clone(),
             needs_review: self.needs_review && self.isolated,
             plan_first: self.plan_first,
+            // Only providers with tools take Browse.
+            browser: self.browser && self.provider.provider().has_tools(),
         }
     }
 
@@ -255,6 +260,14 @@ impl App {
         self.agent_editor.plan_first = !self.agent_editor.plan_first;
     }
 
+    /// Turned on, Rtveli looks for Browse, so the form can say if it's missing.
+    pub fn toggle_browser(&mut self) {
+        self.agent_editor.browser = !self.agent_editor.browser;
+        if self.agent_editor.browser {
+            self.check_browser();
+        }
+    }
+
     pub fn toggle_more(&mut self) {
         self.agent_editor.more = !self.agent_editor.more;
     }
@@ -334,6 +347,13 @@ impl App {
         let can = self.core.place().can_manage();
         if can && self.core.models(kind).is_empty() && !self.core.loading_models(kind) {
             self.post(Command::LoadModels { provider: kind }, Followup::Chat);
+        }
+    }
+
+    /// Look for Browse where agents run.
+    pub fn check_browser(&mut self) {
+        if self.core.place().can_manage() {
+            self.post(Command::CheckBrowser, Followup::Chat);
         }
     }
 

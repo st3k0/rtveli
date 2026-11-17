@@ -312,6 +312,31 @@ pub struct ToolCall {
 }
 
 impl ToolCall {
+    /// What Browse asks the person to do, when this call is Browse handing them a browser tab (a
+    /// sign-in, a code, a payment): its own `handoff` tool, or an `execute` script that calls
+    /// `handoff(…)`, as it gives every program but OpenCode. Empty when it doesn't say.
+    pub fn browse_handoff(&self) -> Option<String> {
+        let tool = browse_tool(&self.title)?;
+        let input: Option<serde_json::Value> = self.input.as_deref().and_then(|i| serde_json::from_str(i).ok());
+        match tool {
+            "handoff" => Some(
+                input
+                    .as_ref()
+                    .and_then(|i| i.get("message")?.as_str())
+                    .map(|m| m.trim().to_string())
+                    .unwrap_or_default(),
+            ),
+            "execute" => {
+                let script = match &input {
+                    Some(input) => strings(input).find(|s| s.contains("handoff("))?,
+                    None => self.input.as_deref().filter(|i| i.contains("handoff("))?,
+                };
+                Some(handoff_message(script).unwrap_or_default())
+            }
+            _ => None,
+        }
+    }
+
     /// The most of a call's output kept, in bytes.
     pub const OUTPUT_LIMIT: usize = 16 * 1024;
 
@@ -367,6 +392,49 @@ impl ToolStatus {
     }
 }
 
+/// The Browse tool a call's title names: `mcp__browse__handoff` as most programs title MCP tools,
+/// `browse_handoff` as OpenCode does.
+fn browse_tool(title: &str) -> Option<&str> {
+    let title = title.trim();
+    let server = crate::McpServerSpec::BROWSE;
+    title
+        .strip_prefix("mcp__")
+        .and_then(|t| t.strip_prefix(server))
+        .and_then(|t| t.strip_prefix("__"))
+        .or_else(|| title.strip_prefix(server).and_then(|t| t.strip_prefix('_')))
+}
+
+/// Every string in a tool's arguments, however deep.
+fn strings(value: &serde_json::Value) -> Box<dyn Iterator<Item = &str> + '_> {
+    match value {
+        serde_json::Value::String(s) => Box::new(std::iter::once(s.as_str())),
+        serde_json::Value::Array(items) => Box::new(items.iter().flat_map(strings)),
+        serde_json::Value::Object(fields) => Box::new(fields.values().flat_map(strings)),
+        _ => Box::new(std::iter::empty()),
+    }
+}
+
+/// The message a script's first `handoff("…")` passes, written as a string literal or as
+/// `handoff({ message: "…" })`.
+fn handoff_message(script: &str) -> Option<String> {
+    let (_, after) = script.split_once("handoff(")?;
+    let mut rest = after.trim_start();
+    if rest.starts_with('{') {
+        rest = rest.split_once("message")?.1.trim_start().strip_prefix(':')?.trim_start();
+    }
+    let quote = rest.chars().next().filter(|c| matches!(c, '"' | '\'' | '`'))?;
+    let mut text = String::new();
+    let mut chars = rest[quote.len_utf8()..].chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => text.push(chars.next()?),
+            c if c == quote => return Some(text.trim().to_string()),
+            c => text.push(c),
+        }
+    }
+    None
+}
+
 /// One file's change: the whole old and new text, as ACP reports it (`old_text` is `None` for a
 /// new file), or a patch.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -395,6 +463,36 @@ impl FileEdit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn browse_handing_a_tab_to_the_person_is_recognised_in_either_form() {
+        let call = |title: &str, input: &str| ToolCall {
+            title: title.into(),
+            input: Some(input.into()),
+            ..ToolCall::default()
+        };
+        let own = call("mcp__browse__handoff", r#"{"message":" Sign in to GitHub, then press Continue. ","tab":"t1"}"#);
+        assert_eq!(own.browse_handoff().as_deref(), Some("Sign in to GitHub, then press Continue."));
+        assert_eq!(call("browse_handoff", "{}").browse_handoff().as_deref(), Some(""), "as OpenCode titles it");
+
+        let script = r#"{"code":"await page.goto('https://bank.example');\nawait handoff('Approve the payment in your bank\\'s app');"}"#;
+        assert_eq!(
+            call("mcp__browse__execute", script).browse_handoff().as_deref(),
+            Some("Approve the payment in your bank's app")
+        );
+        let object = r#"{"code":"await handoff({ message: \"Enter the code we texted you\", tab })"}"#;
+        assert_eq!(
+            call("mcp__browse__execute", object).browse_handoff().as_deref(),
+            Some("Enter the code we texted you")
+        );
+        let unsaid = r#"{"code":"await handoff(reason)"}"#;
+        assert_eq!(call("mcp__browse__execute", unsaid).browse_handoff().as_deref(), Some(""));
+
+        assert_eq!(call("mcp__browse__execute", r#"{"code":"await page.click('Save')"}"#).browse_handoff(), None);
+        assert_eq!(call("mcp__browse__navigate", r#"{"url":"https://example.com"}"#).browse_handoff(), None);
+        assert_eq!(call("mcp__rtveli__handoff", r#"{"message":"x"}"#).browse_handoff(), None, "Rtveli's own handoff");
+        assert_eq!(call("mcp__browser__handoff", r#"{"message":"x"}"#).browse_handoff(), None);
+    }
 
     #[test]
     fn summaries_are_one_short_line() {

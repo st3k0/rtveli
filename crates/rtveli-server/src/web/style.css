@@ -396,6 +396,8 @@ button.send { display: inline-flex; align-items: center; justify-content: center
 .ask-head svg { color: var(--warn); flex: none; }
 .ask-body { padding: var(--m); }
 .ask .what { font: var(--mono) var(--mono-family); overflow-wrap: anywhere; }
+.ask .said { overflow-wrap: anywhere; }
+.ask .help { color: var(--muted); font: var(--small) var(--sans); margin: 4px 0 0; }
 .composer { margin: 8px 0 16px; border: 1px solid var(--border); background: var(--tone); border-radius: var(--r-card); padding: 12px 14px 8px; }
 .composer textarea { border: none; background: none; padding: 0; resize: none; max-height: 200px; outline: none; }
 .composer-bar { display: flex; align-items: center; gap: 8px; margin-top: 6px; }

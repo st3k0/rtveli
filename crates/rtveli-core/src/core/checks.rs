@@ -1,7 +1,9 @@
 //! Checking a provider's program: is it installed, and signed in? The check runs commands that
 //! can take seconds (some ask over the network), so it runs on a thread of its own and its
-//! answer comes back through `poll`.
+//! answer comes back through `poll`. Whether Browse is installed is only a look at a few
+//! folders, so that's answered at once.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc;
 
@@ -13,11 +15,17 @@ use crate::command::{CoreError, Outcome};
 /// What checks a provider: the real one runs its program; tests give their own.
 pub type Checker = Arc<dyn Fn(ProviderKind) -> Option<ProviderCheck> + Send + Sync>;
 
+/// What finds Browse's program: the real one looks on this computer; tests give their own.
+pub type BrowseLocator = Arc<dyn Fn() -> Option<PathBuf> + Send + Sync>;
+
 /// Checks under way and done.
 pub(super) struct Checks {
     pub(super) done: std::collections::HashMap<ProviderKind, ProviderCheck>,
     pub(super) running: std::collections::HashSet<ProviderKind>,
     checker: Checker,
+    /// Whether Browse was found, the last time anyone looked.
+    pub(super) browse: Option<bool>,
+    locate_browse: BrowseLocator,
     tx: mpsc::Sender<(ProviderKind, Option<ProviderCheck>)>,
     rx: mpsc::Receiver<(ProviderKind, Option<ProviderCheck>)>,
 }
@@ -29,6 +37,8 @@ impl Default for Checks {
             done: Default::default(),
             running: Default::default(),
             checker: Arc::new(rtveli_agents::checkup::check),
+            browse: None,
+            locate_browse: Arc::new(|| rtveli_agents::browse::locate(&rtveli_agents::checkup::Here)),
             tx,
             rx,
         }
@@ -78,5 +88,29 @@ impl Core {
 
     pub fn checking_provider(&self, kind: ProviderKind) -> bool {
         self.checks.running.contains(&kind)
+    }
+
+    /// Find Browse with this instead of looking on this computer (tests).
+    pub fn set_browse_locator(&mut self, locate: BrowseLocator) {
+        self.checks.locate_browse = locate;
+    }
+
+    /// Look for Browse again; the answer shows in `browser_installed`.
+    pub(super) fn check_browser(&mut self) -> Outcome {
+        self.browse_program();
+        Outcome::Done
+    }
+
+    /// Where Browse is installed, looked up now so installing it needs no restart.
+    pub(super) fn browse_program(&mut self) -> Option<PathBuf> {
+        let program = (self.checks.locate_browse)();
+        self.checks.browse = Some(program.is_some());
+        program
+    }
+
+    /// Whether Browse was found on this computer, once someone looked
+    /// ([`Command::CheckBrowser`](crate::Command::CheckBrowser), or an agent starting to browse).
+    pub fn browser_installed(&self) -> Option<bool> {
+        self.checks.browse
     }
 }

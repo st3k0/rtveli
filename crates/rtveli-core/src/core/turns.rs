@@ -171,6 +171,8 @@ pub(crate) struct Live {
     pub(super) depth: u8,
     /// This session's team tools token.
     token: Option<String>,
+    /// The session was given Browse, the person's web browser.
+    browser: bool,
     /// The provider's limit message, when this turn hit the plan's limit.
     limit: Option<String>,
     /// The workflow run whose step this turn is.
@@ -221,6 +223,7 @@ impl Live {
             seen: None,
             depth: 0,
             token: None,
+            browser: false,
             limit: None,
             run: None,
             last_stop: None,
@@ -561,6 +564,7 @@ impl Core {
             others: &others,
             memory: &memory,
             team_tools: live.token.is_some(),
+            browser: live.browser,
             branch: self.branches.get(&agent.id).map(|(branch, _)| branch),
             fresh: live.fresh,
             history: &history,
@@ -597,6 +601,26 @@ impl Core {
             team.tokens.insert(new.clone(), key);
             token = Some(new);
         }
+        let mut browser = false;
+        if agent.spec.browser && provider.has_tools() {
+            match self.browse_program() {
+                Some(program) => {
+                    launch = launch.with_mcp_server(rtveli_agents::browse::server(program));
+                    browser = true;
+                }
+                None => {
+                    let text = format!(
+                        "{} can't use the browser: Browse isn't installed on this computer. Install it and its \
+                         browser extension from {}.",
+                        agent.name(),
+                        rtveli_agents::browse::INSTALL_PAGE
+                    );
+                    if let Some(conversation) = self.conversations.get_mut(&key.channel) {
+                        conversation.push(&self.store, Author::System, MessageBody::Notice { text })?;
+                    }
+                }
+            }
+        }
         for server in own {
             launch = launch.with_mcp_server(server);
         }
@@ -615,7 +639,7 @@ impl Core {
         }
         let resuming = saved.is_some() && provider.has_tools();
         let seen = saved.and_then(|s| s.seen).filter(|_| resuming);
-        self.live.insert(key, Live { session: Some(session), token, resuming, seen, ..Live::new() });
+        self.live.insert(key, Live { session: Some(session), token, browser, resuming, seen, ..Live::new() });
         Ok(())
     }
 

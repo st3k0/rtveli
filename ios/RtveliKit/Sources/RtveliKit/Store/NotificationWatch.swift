@@ -8,7 +8,7 @@ public struct Alert: Equatable, Sendable {
 }
 
 /// What changed between one state and the next that's worth telling: an agent asking before it
-/// does something, a workflow waiting for approval, and news in a chat once its turn is over
+/// does something or waiting for the person in their browser, a workflow waiting for approval, and news in a chat once its turn is over
 /// (not each time an agent pauses). As the web client's `watch` in `app.js`.
 public struct NotificationWatch: Sendable {
     private var primed = false
@@ -31,6 +31,17 @@ public struct NotificationWatch: Sendable {
                         Alert(
                             channel: channel.id, title: trf("{name} asks to", ["name": snapshot.agentName(ask.agent)]),
                             body: ask.request.title))
+                }
+                asking.insert(key)
+            }
+            for wait in snapshot.browserWaits(in: channel.id) {
+                let key = "\(channel.id):\(wait.agent):browser: \(wait.text)"
+                if !asked.contains(key) {
+                    alerts.append(
+                        Alert(
+                            channel: channel.id,
+                            title: trf("{name} is waiting for you in the browser", ["name": snapshot.agentName(wait.agent)]),
+                            body: wait.text.isEmpty ? tr("Finish there, then press Continue on the page.") : wait.text))
                 }
                 asking.insert(key)
             }

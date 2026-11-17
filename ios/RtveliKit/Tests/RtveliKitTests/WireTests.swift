@@ -56,6 +56,9 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
     #expect(ask.request.options.map(\.id) == ["allow", "always", "reject"])
     #expect(ask.request.options.map(\.allows) == [true, true, false])
     #expect(snapshot.channel(2)?.kind == .direct)
+    // Of what waits, only an agent waiting in the person's browser is read from the list.
+    #expect(snapshot.browserWaits == [BrowserWait(channel: 1, agent: 1, text: "Sign in to GitHub, then press Continue.")])
+    #expect(snapshot.browserWaits(in: 1).count == 1 && snapshot.browserWaits(in: 2).isEmpty)
 
     // Workflows and the run that waits.
     #expect(snapshot.workflows.map(\.name) == ["Release", "Harvest notes"])

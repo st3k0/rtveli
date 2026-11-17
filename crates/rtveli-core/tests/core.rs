@@ -627,6 +627,54 @@ fn a_message_starting_with_a_skill_gives_agents_its_instructions() {
 }
 
 #[test]
+fn a_running_browse_handoff_waits_on_the_person() {
+    use rtveli_agents::{SessionEvent, ToolCallUpdate};
+    use rtveli_core::Need;
+    use rtveli_core::model::ToolCall;
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, AgentSpec { browser: true, ..spec("Ada", dir.path(), "") });
+    let channel = dm(&core, ada);
+    let call = |id: &str, title: &str, input: &str| {
+        SessionEvent::ToolCall(ToolCall {
+            call_id: id.into(),
+            title: title.into(),
+            kind: "other".into(),
+            status: ToolStatus::InProgress,
+            input: Some(input.into()),
+            ..ToolCall::default()
+        })
+    };
+    let browser_needs =
+        |core: &Core| -> Vec<Need> { core.needs().into_iter().filter(|n| matches!(n, Need::Browser { .. })).collect() };
+    let done = |id: &str| {
+        SessionEvent::ToolCallUpdate(ToolCallUpdate {
+            call_id: id.into(),
+            status: Some(ToolStatus::Completed),
+            ..ToolCallUpdate::default()
+        })
+    };
+
+    core.apply_event(ada, channel, call("1", "mcp__browse__navigate", r#"{"url":"https://github.com"}"#)).unwrap();
+    assert_eq!(browser_needs(&core), [], "browsing alone needs nobody");
+    core.apply_event(ada, channel, done("1")).unwrap();
+
+    let script = r#"{"code":"await handoff('Sign in to GitHub')"}"#;
+    core.apply_event(ada, channel, call("2", "mcp__browse__execute", script)).unwrap();
+    let waiting = Need::Browser { channel, agent: ada, text: "Sign in to GitHub".into() };
+    assert_eq!(browser_needs(&core), std::slice::from_ref(&waiting));
+    assert!(waiting.blocks() && waiting.channel() == Some(channel) && waiting.agent() == Some(ada));
+    core.apply_event(ada, channel, done("2")).unwrap();
+    assert_eq!(browser_needs(&core), [], "Continue was pressed");
+
+    // A program that stops with the call still running leaves nobody waiting.
+    core.apply_event(ada, channel, call("3", "mcp__browse__handoff", r#"{"message":"Pay"}"#)).unwrap();
+    assert_eq!(browser_needs(&core).len(), 1);
+    core.apply_event(ada, channel, SessionEvent::Exited(Some(0))).unwrap();
+    assert_eq!(browser_needs(&core), []);
+}
+
+#[test]
 fn plan_usage_is_kept_per_provider_window_by_window() {
     use rtveli_agents::SessionEvent;
     use rtveli_core::model::UsageWindow;
@@ -1377,6 +1425,58 @@ fn an_agents_own_mcp_servers_reach_its_sessions() {
         let error = core.execute(Command::UpdateAgent { agent: ada, spec }).unwrap_err().to_string();
         assert!(error.contains(why), "{error}");
     }
+}
+
+#[test]
+fn an_agent_that_may_browse_gets_browse_after_rtveli() {
+    use rtveli_core::model::McpServerSpec;
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = with_team_tools();
+    assert_eq!(core.browser_installed(), None, "nobody looked yet");
+    core.set_browse_locator(std::sync::Arc::new(|| Some(std::path::PathBuf::from("/home/nino/.local/bin/browse"))));
+    let github = McpServerSpec { name: "github".into(), source: "npx -y @modelcontextprotocol/server-github".into() };
+    let browsing = AgentSpec { browser: true, mcp_servers: vec![github], ..spec("Ada", dir.path(), "") };
+    let ada = create(&mut core, browsing);
+    let ada_dm = dm(&core, ada);
+    send(&mut core, ada_dm, "[servers]");
+    settle(&mut core);
+    let heard = replies(&core, dm(&core, ada), ada).join("\n");
+    assert!(heard.contains("Servers: rtveli, browse, github."), "{heard}");
+    assert_eq!(core.browser_installed(), Some(true));
+
+    // A server of its own can't take Browse's name while it browses.
+    let mut spec = core.agent(ada).unwrap().spec.clone();
+    spec.mcp_servers.push(McpServerSpec { name: "Browse".into(), source: "browse mcp".into() });
+    let error = core.execute(Command::UpdateAgent { agent: ada, spec }).unwrap_err().to_string();
+    assert!(error.contains("browser this agent uses"), "{error}");
+}
+
+#[test]
+fn a_missing_browse_posts_a_notice_and_the_turn_goes_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = with_team_tools();
+    core.set_browse_locator(std::sync::Arc::new(|| None));
+    let ada = create(&mut core, AgentSpec { browser: true, ..spec("Ada", dir.path(), "") });
+    let ada_dm = dm(&core, ada);
+    send(&mut core, ada_dm, "[servers]");
+    settle(&mut core);
+    let heard = replies(&core, dm(&core, ada), ada).join("\n");
+    assert!(heard.contains("Servers: rtveli."), "{heard}");
+    let notices: Vec<String> = core
+        .messages(dm(&core, ada))
+        .iter()
+        .filter_map(|m| if let MessageBody::Notice { text } = &m.body { Some(text.clone()) } else { None })
+        .collect();
+    assert!(
+        notices.iter().any(|n| n.starts_with("Ada can't use the browser: Browse isn't installed on this computer.")),
+        "{notices:?}"
+    );
+    assert_eq!(core.browser_installed(), Some(false));
+
+    // Installed since: looking again finds it, with no restart.
+    core.set_browse_locator(std::sync::Arc::new(|| Some(std::path::PathBuf::from("/usr/local/bin/browse"))));
+    core.execute(Command::CheckBrowser).unwrap();
+    assert_eq!(core.browser_installed(), Some(true));
 }
 
 /// A channel's lead gets the messages that mention nobody, is told it leads, and the tasks it

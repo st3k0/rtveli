@@ -42,6 +42,14 @@ pub enum Need {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         steps: Vec<String>,
     },
+    /// An agent handed the person a tab in their browser (a sign-in, a code, a payment) and waits
+    /// for them to press Continue there. Nothing to answer here.
+    Browser {
+        channel: ChannelId,
+        agent: AgentId,
+        /// What the agent asked them to do there; empty when it didn't say.
+        text: String,
+    },
     /// A workflow's run waits at an approval step
     /// ([`Command::AnswerApproval`](crate::Command::AnswerApproval)).
     Approval {
@@ -71,6 +79,7 @@ impl Need {
             Need::Permission { channel, .. }
             | Need::Question { channel, .. }
             | Need::Plan { channel, .. }
+            | Need::Browser { channel, .. }
             | Need::Approval { channel, .. } => Some(*channel),
             Need::Held { .. } | Need::Paused { .. } | Need::Checks { .. } | Need::Review { .. } => None,
         }
@@ -83,6 +92,7 @@ impl Need {
             | Need::Held { agent, .. }
             | Need::Paused { agent, .. }
             | Need::Plan { agent, .. }
+            | Need::Browser { agent, .. }
             | Need::Checks { agent, .. } => Some(*agent),
             Need::Question { agent, .. } | Need::Review { agent, .. } => *agent,
             Need::Approval { .. } => None,
@@ -103,6 +113,24 @@ impl Core {
     ///
     /// Questions are found among the messages held (each channel's latest), so one asked very
     /// long ago and never answered is not listed.
+    /// The agents in the channel waiting for the person in their browser, and what each asked
+    /// them to do there: Browse's hand-back running in the agent's turn, the latest per agent. A
+    /// call left running by a turn that ended (a stop, a crash) waits for nobody.
+    pub fn browser_waits(&self, channel: ChannelId) -> Vec<(AgentId, String)> {
+        let mut waits: Vec<(AgentId, String)> = Vec::new();
+        for message in Core::messages(self, channel).iter().rev() {
+            if let (MessageBody::Tool(call), Some(agent)) = (&message.body, message.author.agent())
+                && !call.status.is_finished()
+                && !waits.iter().any(|(a, _)| *a == agent)
+                && Core::status(self, agent, channel).is_busy()
+                && let Some(text) = call.browse_handoff()
+            {
+                waits.push((agent, text));
+            }
+        }
+        waits
+    }
+
     pub fn needs(&self) -> Vec<Need> {
         let mut needs = Vec::new();
         for channel in Core::channels(self) {
@@ -132,6 +160,9 @@ impl Core {
                         steps: steps.iter().map(|s| s.text.clone()).collect(),
                     });
                 }
+            }
+            for (agent, text) in self.browser_waits(channel.id) {
+                needs.push(Need::Browser { channel: channel.id, agent, text });
             }
         }
         for workflow in Core::workflows(self) {

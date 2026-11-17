@@ -161,7 +161,7 @@ fn empty(note: String, k: &Kit) -> El {
 fn channel_row(app: &App, channel: &Channel, now: Timestamp, k: &Kit) -> El {
     let id = channel.id;
     let members: Vec<&Agent> = channel.spec.members.iter().filter_map(|&a| app.core.agent(a)).collect();
-    let marker = if !app.core.permissions(id).is_empty() || waits_for_approval(app, id) {
+    let marker = if super::rail::asks(app, channel) || waits_for_approval(app, id) {
         Some(k.c.warning.fg)
     } else if !app.core.busy(id).is_empty() {
         Some(k.c.info.fg)

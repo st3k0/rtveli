@@ -43,6 +43,12 @@ pub fn plan_first(team_tools: bool) -> &'static str {
     }
 }
 
+/// What an agent that may use the browser is told: Browse names its hand-back `handoff`, as a tool
+/// of its own or inside its `execute` scripts.
+pub const BROWSER: &str = "\nYou can use the user's web browser through the MCP server named browse. When a page needs a \
+     sign-in, a code or a payment, hand the tab to the user with Browse's handoff and wait; never type passwords \
+     or card numbers yourself.\n";
+
 /// Everything a turn's prompt is built from.
 pub struct Prompt<'a> {
     pub agent: &'a Agent,
@@ -51,6 +57,8 @@ pub struct Prompt<'a> {
     pub others: &'a [&'a Agent],
     /// Whether the agent has Rtveli's team tools in this session.
     pub team_tools: bool,
+    /// Whether the agent has Browse, the person's web browser, in this session.
+    pub browser: bool,
     /// The branch of its own the agent works on, when it's isolated in a repository.
     pub branch: Option<&'a rtveli_model::Branch>,
     /// The folder its session works in, for agents with tools: said outright, since not every agent
@@ -77,6 +85,7 @@ impl Prompt<'_> {
             return self.trigger_text();
         }
         if direct
+            && !self.browser
             && instructions.is_empty()
             && lines.is_empty()
             && self.memory.is_empty()
@@ -120,6 +129,9 @@ impl Prompt<'_> {
                      They come from the MCP server named rtveli; your program may show them under a longer name \
                      with rtveli in it.\n",
                 );
+            }
+            if self.browser {
+                prompt.push_str(BROWSER);
             }
         }
         if !lines.is_empty() {
@@ -358,6 +370,7 @@ mod tests {
             channel: &dm,
             others: &[],
             team_tools: true,
+            browser: false,
             branch: None,
             memory: &[],
             fresh: true,
@@ -392,6 +405,7 @@ mod tests {
             channel: &dm,
             others: &[],
             team_tools: false,
+            browser: false,
             branch: None,
             memory: &[],
             fresh: true,
@@ -419,6 +433,7 @@ mod tests {
             channel: &dm,
             others: &[],
             team_tools: false,
+            browser: false,
             branch: None,
             folder: Some(folder),
             memory: &[],
@@ -455,6 +470,7 @@ mod tests {
             channel: &dm,
             others: &[],
             team_tools: false,
+            browser: false,
             branch: None,
             memory: &[&mine, &team],
             fresh: true,
@@ -486,6 +502,7 @@ mod tests {
             channel: &launch,
             others: &[&linus],
             team_tools: true,
+            browser: false,
             branch: None,
             memory: &[],
             fresh: true,
@@ -503,6 +520,33 @@ mod tests {
         assert!(text.ends_with("The user wrote, mentioning you:\n@Ada fix the sign-in test"));
         let without_tools = Prompt { team_tools: false, ..prompt }.render();
         assert!(!without_tools.contains("handoff"));
+    }
+
+    #[test]
+    fn an_agent_with_the_browser_is_told_to_leave_sign_ins_to_the_user() {
+        let ada = agent(1, "Ada", "");
+        let dm = channel(ChannelKind::Direct, "Ada", "");
+        let prompt = Prompt {
+            agent: &ada,
+            channel: &dm,
+            others: &[],
+            team_tools: false,
+            browser: true,
+            branch: None,
+            memory: &[],
+            fresh: true,
+            history: &[],
+            trigger: Trigger::Message { text: "Check the dashboard", from: None },
+            folder: None,
+        };
+        let expected = "You are Ada, an AI agent working for the user in the Rtveli app.\n\
+            \nYou can use the user's web browser through the MCP server named browse. When a page needs a sign-in, \
+            a code or a payment, hand the tab to the user with Browse's handoff and wait; never type passwords or \
+            card numbers yourself.\n\
+            \nThe user's new message:\nCheck the dashboard";
+        assert_eq!(prompt.render(), expected, "said even when there's nothing else to say first");
+        assert_eq!(Prompt { fresh: false, ..prompt }.render(), "Check the dashboard", "said once, at the start");
+        assert_eq!(Prompt { browser: false, ..prompt }.render(), "Check the dashboard");
     }
 
     #[test]
@@ -526,6 +570,7 @@ mod tests {
             channel: &launch,
             others: &[&ada],
             team_tools: true,
+            browser: false,
             branch: None,
             memory: &[],
             fresh: false,
@@ -558,6 +603,7 @@ mod tests {
             channel: &dm,
             others: &[],
             team_tools: false,
+            browser: false,
             branch: None,
             memory: &[],
             fresh: true,

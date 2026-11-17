@@ -332,6 +332,10 @@ impl Workspace for Remote {
         self.state.snapshot.checking.contains(&kind)
     }
 
+    fn browser_installed(&self) -> Option<bool> {
+        self.state.snapshot.browser_installed
+    }
+
     fn changes(&mut self, agent: AgentId) -> Result<Vec<rtveli_core::model::FileEdit>, CoreError> {
         self.http.get(&format!("/api/agents/{}/changes", agent.0)).map_err(|e| CoreError::Remote(e.to_string()))
     }

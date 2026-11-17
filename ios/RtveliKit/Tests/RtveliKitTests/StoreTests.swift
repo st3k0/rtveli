@@ -136,6 +136,14 @@ private func changed(_ messages: [Message], epoch: UInt64 = 7, rev: UInt64) -> C
     direct.channels[1].unread = 1
     direct.channels[1].preview = Preview(author: .agent(id: 1, name: "Rusa"), text: "Done.", at: 6)
     #expect(watch.alerts(for: direct) == [Alert(channel: 2, title: "Rusa", body: "Done.")])
+
+    // Dato hands a tab over in the browser: told once, with what to do there.
+    var browsing = direct
+    browsing.browserWaits.append(BrowserWait(channel: 3, agent: 2, text: "Enter the code we texted you"))
+    #expect(watch.alerts(for: browsing) == [
+        Alert(channel: 3, title: "Dato is waiting for you in the browser", body: "Enter the code we texted you"),
+    ])
+    #expect(watch.alerts(for: browsing).isEmpty)
 }
 
 // The store, against a server that answers from memory

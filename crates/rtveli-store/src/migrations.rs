@@ -337,6 +337,10 @@ const MIGRATIONS: &[&str] = &[
     r#"
     ALTER TABLE agents ADD COLUMN plan_first INTEGER NOT NULL DEFAULT 0;
     "#,
+    // 25: agents that may use the person's web browser, through Browse.
+    r#"
+    ALTER TABLE agents ADD COLUMN browser INTEGER NOT NULL DEFAULT 0;
+    "#,
 ];
 
 /// The schema version this build writes.

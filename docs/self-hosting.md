@@ -37,6 +37,14 @@ the agents in as that user: `sudo -iu rtveli claude` and `sudo -iu rtveli codex 
 keeps agents to `/var/lib/rtveli` (`ProtectSystem`, `ProtectHome`), so put their folders under
 `/var/lib/rtveli/work`.
 
+## The browser
+
+An agent with **Can use the browser** on uses [Browse](https://opencode.ai/product/browse) where it
+runs: on a server, that's a browser on the server, signed in as that machine's user, not the one on
+your laptop. A headless box has none, so leave it off there, or install Browse and a Chromium
+browser with its extension for the server's user. Settings → Providers says whether the server has
+Browse.
+
 ## HTTPS
 
 `rtveli-server` speaks plain HTTP; put it behind a reverse proxy that adds HTTPS, because invite
