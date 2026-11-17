@@ -494,7 +494,8 @@ fn composer(app: &App, channel: &Channel, k: &Kit) -> El {
                 .key("attach"),
         )
         .child(plan_chip(app, k))
-        .children(model_chip(app, k))
+        .children(several_chip(app, channel, k))
+        .children(model_chip(app, k).filter(|_| app.asking_several.is_none()))
         .child(text(route_hint(app, channel)).key("route").font(k.ty.small).color(k.c.text_faint).truncate().shrink())
         .child(spacer());
     // Messages sent while agents work wait their turn, so Send stays. The chat has one Stop: the
@@ -533,6 +534,7 @@ fn composer(app: &App, channel: &Channel, k: &Kit) -> El {
             .border(1.0, k.c.border_weak)
             .child(attaching(app, k))
             .children(replying(app, k))
+            .children(asking_several(app, channel, k))
             .child(field)
             .child(actions),
     )
@@ -559,6 +561,71 @@ fn plan_chip(app: &App, k: &Kit) -> El {
         .child(text(tr("Plan first")).font(k.ty.small).color(if on { k.c.text_base } else { k.c.text_muted }))
         .on_press(App::toggle_composer_plan);
     k.interactive(chip)
+}
+
+/// Ask several: in a channel with two agents or more, send the message to two or three of them
+/// at once, each on its own, and compare.
+fn several_chip(app: &App, channel: &Channel, k: &Kit) -> Option<El> {
+    if channel.kind != ChannelKind::Group || channel.spec.members.len() < 2 {
+        return None;
+    }
+    let on = app.asking_several.is_some();
+    let chip = row()
+        .key("several-chip")
+        .role("switch")
+        .label(tr("Ask several"))
+        .help(tr("Ask two or three agents at once, each on its own, and keep the best"))
+        .focusable(true)
+        .checked(on)
+        .h(26.0)
+        .px(8.0)
+        .gap(6.0)
+        .radius(13.0)
+        .center_y()
+        .fill(if on { k.c.info.bg } else { super::tone(k, 0.06) })
+        .child(icon(&super::icons::USERS, 13.0).color(if on { k.c.text_accent } else { k.c.text_muted }))
+        .child(text(tr("Ask several")).font(k.ty.small).color(if on { k.c.text_base } else { k.c.text_muted }))
+        .on_press(App::toggle_ask_several);
+    Some(k.interactive(chip))
+}
+
+/// Who the message goes to at once, while asking several: each of the channel's agents, picked
+/// or not.
+fn asking_several(app: &App, channel: &Channel, k: &Kit) -> Option<El> {
+    let asked = app.asking_several.as_ref()?;
+    let mut line = row()
+        .key("several-pick")
+        .w_full()
+        .gap(6.0)
+        .flex_wrap()
+        .center_y()
+        .child(text(tr("Ask at once:")).font(k.ty.small).color(k.c.text_muted));
+    for &agent in &channel.spec.members {
+        let Some(a) = app.core.agent(agent) else { continue };
+        let on = asked.contains(&agent);
+        let pick = row()
+            .key(format!("several-{}", agent.0))
+            .role("switch")
+            .label(a.name().to_string())
+            .focusable(true)
+            .checked(on)
+            .h(26.0)
+            .px(8.0)
+            .gap(6.0)
+            .radius(13.0)
+            .center_y()
+            .fill(if on { k.c.info.bg } else { super::tone(k, 0.06) })
+            .border(1.0, if on { k.c.border_focus } else { k.c.border_weak })
+            .child(avatar::agent(app, agent, 16.0))
+            .child(text(a.name().to_string()).font(k.ty.small).color(if on { k.c.text_base } else { k.c.text_muted }))
+            .on_press(move |s: &mut App| s.toggle_asked(agent));
+        line = line.child(k.interactive(pick));
+    }
+    let note = match asked.len() {
+        0 | 1 => tr("Pick two or three."),
+        n => trn(n as u64, "Each of the {n} tries on its own.", "Each of the {n} tries on its own.", &[]),
+    };
+    Some(line.child(text(note).font(k.ty.small).color(k.c.text_faint)))
 }
 
 /// Which model answers the message being written, while it goes to one agent: its own, or

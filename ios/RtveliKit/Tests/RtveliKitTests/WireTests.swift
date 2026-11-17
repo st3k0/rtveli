@@ -112,7 +112,7 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
     #expect(channel.channel == 1 && channel.complete && channel.earlier && channel.rev == 40)
     // A run of the server is a number over the whole 64 bits: more than a signed one holds.
     #expect(channel.epoch == 17_293_822_569_102_704_642)
-    #expect(channel.messages.map(\.id) == Array(100...118))
+    #expect(channel.messages.map(\.id) == Array(100...119))
 
     // Nothing the server sends today is unknown to the app.
     for message in channel.messages {
@@ -123,7 +123,7 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
     #expect(
         kinds == [
             "user", "agent", "thought", "tool", "handoff", "checkpoint", "workflow_step", "approval", "question",
-            "plan", "notice", "error",
+            "plan", "attempts", "notice", "error",
         ])
     #expect(channel.messages.first { $0.id == 118 }?.body == .plan(
         text: "Open group bookings for the autumn",
@@ -133,6 +133,13 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
             PlanStep(text: "Write the tests"),
         ],
         state: .approved, by: "Lela"))
+    guard case .attempts(let asked, let attempts, let kept, _) = channel.messages.first(where: { $0.id == 119 })?.body else {
+        Issue.record("no attempts")
+        return
+    }
+    #expect(asked == "Why is the last tasting refused?" && kept == nil)
+    #expect(attempts.map(\.status) == ["done", "running"])
+    #expect(attempts.first?.changes == Changes(files: 1, insertions: 1, deletions: 1) && attempts.first?.answer == "Changed `<` to `<=`.")
 
     let byID = Dictionary(uniqueKeysWithValues: channel.messages.map { ($0.id, $0) })
     let first = try #require(byID[100])
@@ -172,7 +179,7 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
 
 @Test func changesAndEarlierPagesRead() throws {
     let changes = try decode(ChannelMessages.self, "channel_changes")
-    #expect(!changes.complete && changes.rev == 42 && changes.messages.map(\.id) == [117, 118])
+    #expect(!changes.complete && changes.rev == 42 && changes.messages.map(\.id) == [117, 130])
     let page = try decode(EarlierMessages.self, "earlier")
     #expect(page.more && page.messages.map(\.id) == [89, 90])
 }

@@ -136,6 +136,32 @@ impl App {
         self.post(Command::AnswerPlan { channel, message, answer }, Followup::Chat);
     }
 
+    /// Send the message being written to several agents at once, or not: the channel's first two
+    /// are picked to start with.
+    pub fn toggle_ask_several(&mut self) {
+        self.asking_several = match self.asking_several.take() {
+            Some(_) => None,
+            None => Some(
+                self.selected_channel().map(|c| c.spec.members.iter().take(2).copied().collect()).unwrap_or_default(),
+            ),
+        };
+    }
+
+    /// Add or take out one of the agents the message goes to at once (up to three).
+    pub fn toggle_asked(&mut self, agent: AgentId) {
+        let Some(asked) = &mut self.asking_several else { return };
+        if let Some(i) = asked.iter().position(|&a| a == agent) {
+            asked.remove(i);
+        } else if asked.len() < 3 {
+            asked.push(agent);
+        }
+    }
+
+    /// Keep one agent's attempt; the others' branches go back.
+    pub fn keep_attempt(&mut self, channel: ChannelId, message: MessageId, agent: AgentId, merge: bool) {
+        self.post(Command::KeepAttempt { channel, message, agent, merge }, Followup::Chat);
+    }
+
     /// Ask for a plan first with the message being written, or not.
     pub fn toggle_composer_plan(&mut self) {
         self.composer_plan = !self.composer_plan;

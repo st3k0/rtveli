@@ -456,3 +456,78 @@ fn a_pull_requests_failing_checks_send_the_task_back() {
     assert!(notes(&core).contains(&"Pull request #12 was merged.".to_string()));
     assert_eq!(status(&core), TaskStatus::Done);
 }
+
+/// Asking two agents at once: each tries on its own branch, the card says how each went, and
+/// keeping one takes the other's branch back to where it started (and merges the one kept).
+#[test]
+fn ask_several_compares_attempts_and_keeps_one() {
+    use rtveli_core::CoreError;
+    use rtveli_core::model::{AttemptStatus, ChannelId};
+    let dir = tempfile::tempdir().unwrap();
+    let root = repo(dir.path());
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = agent(&mut core, "Ada", &root, true);
+    let linus = agent(&mut core, "Linus", &root, true);
+    let spec = ChannelSpec { name: "launch".into(), topic: String::new(), members: vec![ada, linus], lead: None };
+    let Ok(Outcome::ChannelCreated(launch)) = core.execute(Command::CreateChannel { spec }) else {
+        panic!("no channel")
+    };
+    let ask = |agents: Vec<AgentId>| Command::SendAttempts {
+        channel: launch,
+        text: "write app.txt tried".into(),
+        attachments: Vec::new(),
+        agents,
+    };
+    assert!(matches!(core.execute(ask(vec![ada])), Err(CoreError::AttemptsNeedTwo)));
+    core.execute(ask(vec![ada, linus])).unwrap();
+    // While they work, neither can be asked again.
+    assert!(matches!(core.execute(ask(vec![ada, linus])), Err(CoreError::AttemptBusy { .. })));
+    settle(&mut core);
+
+    let card = |core: &Core, channel: ChannelId| {
+        core.messages(channel).iter().find_map(|m| match &m.body {
+            MessageBody::Attempts { attempts, kept, .. } => Some((m.id, attempts.clone(), *kept)),
+            _ => None,
+        })
+    };
+    let (id, attempts, kept) = card(&core, launch).unwrap_or_else(|| panic!("no card"));
+    assert_eq!(kept, None);
+    for attempt in &attempts {
+        assert_eq!(attempt.status, AttemptStatus::Done, "{attempt:?}");
+        assert!(attempt.answer.as_deref().is_some_and(|a| a.contains("You said:")), "{attempt:?}");
+        assert_eq!(attempt.changes.map(|c| c.files), Some(1), "{attempt:?}");
+        assert!(attempt.start.is_some() && attempt.spent.is_some());
+    }
+
+    core.execute(Command::KeepAttempt { channel: launch, message: id, agent: ada, merge: true }).unwrap();
+    let (_, _, kept) = card(&core, launch).unwrap_or_else(|| panic!("no card"));
+    assert_eq!(kept, Some(ada));
+    let linus_tree = core.branch(linus).unwrap().worktree.clone();
+    assert_eq!(std::fs::read_to_string(linus_tree.join("app.txt")).unwrap(), "one\n", "Linus's attempt was taken back");
+    assert_eq!(std::fs::read_to_string(root.join("app.txt")).unwrap(), "tried\n", "Ada's was merged");
+    let again = core.execute(Command::KeepAttempt { channel: launch, message: id, agent: linus, merge: false });
+    assert!(matches!(again, Err(CoreError::NoSuchAttempts)), "{again:?}");
+}
+
+#[test]
+fn agents_sharing_a_folder_cant_try_at_once() {
+    use rtveli_core::CoreError;
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let shared = dir.path().join("shared");
+    let ada = agent(&mut core, "Ada", &shared, false);
+    let linus = agent(&mut core, "Linus", &shared, false);
+    let spec = ChannelSpec { name: "launch".into(), topic: String::new(), members: vec![ada, linus], lead: None };
+    let Ok(Outcome::ChannelCreated(launch)) = core.execute(Command::CreateChannel { spec }) else {
+        panic!("no channel")
+    };
+    let both = Command::SendAttempts {
+        channel: launch,
+        text: "fix it".into(),
+        attachments: Vec::new(),
+        agents: vec![ada, linus],
+    };
+    let refused = core.execute(both);
+    assert!(matches!(&refused, Err(CoreError::SharedFolder { .. })), "{refused:?}");
+    assert!(core.messages(launch).is_empty(), "nothing was posted");
+}

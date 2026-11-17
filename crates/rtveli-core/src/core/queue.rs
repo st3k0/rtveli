@@ -143,6 +143,7 @@ impl Waiting {
             Work::Workflow { workflow, .. } => (WaitingKind::Workflow, Some(workflow.clone())),
             Work::Resume { .. } => (WaitingKind::Resume, None),
             Work::Plan { .. } => (WaitingKind::Plan, None),
+            Work::Attempt { from, .. } => (WaitingKind::Message, from.clone()),
         };
         let text = queued.work.request();
         let line = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();

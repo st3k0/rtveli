@@ -287,6 +287,14 @@ pub(crate) fn history_line(message: &Message, reader: &Agent) -> Option<String> 
             };
             format!("[{who} proposed a plan: {} ({}) ({state})]", clip(text), clip(&steps.join("; ")))
         }
+        MessageBody::Attempts { text, attempts, kept, .. } => {
+            let names: Vec<&str> = attempts.iter().map(|a| a.agent.name.as_str()).collect();
+            let kept = kept
+                .and_then(|k| attempts.iter().find(|a| a.agent.id == k))
+                .map(|a| format!(" ({}'s was kept)", a.agent.name))
+                .unwrap_or_default();
+            format!("[{} were each asked: {}{kept}]", names.join(", "), clip(text))
+        }
         MessageBody::Question { text, answer, .. } => match answer {
             Some(answer) => format!("[{who} asked: {} ({} answered: {})]", clip(text), answer.by, clip(&answer.text)),
             None => format!("[{who} asked: {} (no answer yet)]", clip(text)),

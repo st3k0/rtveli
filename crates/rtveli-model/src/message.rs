@@ -183,6 +183,19 @@ pub enum MessageBody {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         by: Option<String>,
     },
+    /// One request put to several agents at once, each on its own: how each attempt went, side
+    /// by side, until someone keeps one.
+    Attempts {
+        /// What was asked.
+        text: String,
+        attempts: Vec<Attempt>,
+        /// The agent whose attempt was kept.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kept: Option<AgentId>,
+        /// Who kept it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<String>,
+    },
     /// A note from Rtveli ("Stopped.").
     Notice { text: String },
     /// Something went wrong ("Claude Code stopped (exit code 1)").
@@ -216,6 +229,7 @@ impl MessageBody {
             MessageBody::Approval { .. } => "approval",
             MessageBody::Question { .. } => "question",
             MessageBody::Plan { .. } => "plan",
+            MessageBody::Attempts { .. } => "attempts",
             MessageBody::Notice { .. } => "notice",
             MessageBody::Error { .. } => "error",
         }
@@ -233,7 +247,8 @@ impl MessageBody {
             | MessageBody::WorkflowStep { text, .. }
             | MessageBody::Approval { text, .. }
             | MessageBody::Question { text, .. }
-            | MessageBody::Plan { text, .. } => Some(text),
+            | MessageBody::Plan { text, .. }
+            | MessageBody::Attempts { text, .. } => Some(text),
             MessageBody::Tool(_) | MessageBody::Checkpoint { .. } => None,
         }
     }
@@ -253,6 +268,10 @@ impl MessageBody {
             MessageBody::Approval { workflow, .. } => format!("{workflow}: answered"),
             MessageBody::Question { text, answer: None, .. } => format!("asks: {text}"),
             MessageBody::Plan { text, state: PlanState::Proposed, .. } => format!("plans: {text}"),
+            MessageBody::Attempts { attempts, kept: None, .. } => {
+                let names: Vec<&str> = attempts.iter().map(|a| a.agent.name.as_str()).collect();
+                format!("{} are trying", names.join(", "))
+            }
             other => other.text().unwrap_or_default().to_string(),
         };
         let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -553,4 +572,40 @@ pub enum PlanState {
     Done,
     /// Approved, but its turn was stopped or failed.
     Stopped,
+}
+
+/// One agent's go at a request several were asked.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Attempt {
+    pub agent: AgentRef,
+    pub status: AttemptStatus,
+    /// What it answered, once its turn ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<String>,
+    /// What it changed on its branch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changes: Option<Changes>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spent: Option<crate::Spend>,
+    /// The commit its branch was on when it started, to go back to if it isn't kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AttemptStatus {
+    /// Waiting for its turn, or at work.
+    Running,
+    Done,
+    /// Its turn was stopped or failed.
+    Failed,
+}
+
+/// Files changed, and lines added and taken out.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Changes {
+    pub files: u32,
+    pub insertions: u32,
+    pub deletions: u32,
 }

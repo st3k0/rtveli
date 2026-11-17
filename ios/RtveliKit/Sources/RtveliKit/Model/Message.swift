@@ -117,6 +117,8 @@ public enum MessageBody: Decodable, Hashable, Sendable {
     case question(text: String, options: [String], answer: Answer?)
     /// An agent proposes how it will do what it was asked, and waits for an answer.
     case plan(text: String, steps: [PlanStep], state: PlanState, by: String?)
+    /// One request put to several agents at once, each on its own, until one is kept.
+    case attempts(text: String, attempts: [Attempt], kept: AgentID?, by: String?)
     /// A note from Rtveli.
     case notice(text: String)
     case error(text: String)
@@ -125,7 +127,7 @@ public enum MessageBody: Decodable, Hashable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case type, text, attachments, edited, to, task, branch, commit, files, insertions, deletions, workflow, run
-        case approved, options, answer, steps, state, by
+        case approved, options, answer, steps, state, by, attempts, kept
         case replyTo = "reply_to"
     }
 
@@ -177,6 +179,12 @@ public enum MessageBody: Decodable, Hashable, Sendable {
                 steps: try c.decodeIfPresent([PlanStep].self, forKey: .steps) ?? [],
                 state: (try? c.decode(PlanState.self, forKey: .state)) ?? .done,
                 by: try c.decodeIfPresent(String.self, forKey: .by))
+        case "attempts":
+            self = .attempts(
+                text: try text(),
+                attempts: try c.decodeIfPresent([Attempt].self, forKey: .attempts) ?? [],
+                kept: try c.decodeIfPresent(AgentID.self, forKey: .kept),
+                by: try c.decodeIfPresent(String.self, forKey: .by))
         case "notice": self = .notice(text: try text())
         case "error": self = .error(text: try text())
         default: self = .unknown(type: type, text: try? c.decodeIfPresent(String.self, forKey: .text))
@@ -196,6 +204,7 @@ public enum MessageBody: Decodable, Hashable, Sendable {
         case .approval: "approval"
         case .question: "question"
         case .plan: "plan"
+        case .attempts: "attempts"
         case .notice: "notice"
         case .error: "error"
         case .unknown(let type, _): type
@@ -207,7 +216,7 @@ public enum MessageBody: Decodable, Hashable, Sendable {
         switch self {
         case .user(let text, _, _, _), .agent(let text), .thought(let text), .notice(let text), .error(let text),
             .handoff(_, let text, _), .workflowStep(_, _, _, let text), .approval(_, _, let text, _),
-            .question(let text, _, _), .plan(let text, _, _, _):
+            .question(let text, _, _), .plan(let text, _, _, _), .attempts(let text, _, _, _):
             text
         case .unknown(_, let text): text
         case .tool, .checkpoint: nil
@@ -237,6 +246,31 @@ public struct PlanStep: Decodable, Hashable, Sendable {
         self.text = text
         self.status = status
     }
+}
+
+/// One agent's go at a request several were asked.
+public struct Attempt: Decodable, Hashable, Sendable {
+    public var agent: AgentRef
+    /// `running`, `done` or `failed`.
+    public var status: String
+    public var answer: String?
+    public var changes: Changes?
+    public var spent: Spend?
+
+    public init(agent: AgentRef, status: String, answer: String? = nil, changes: Changes? = nil, spent: Spend? = nil) {
+        self.agent = agent
+        self.status = status
+        self.answer = answer
+        self.changes = changes
+        self.spent = spent
+    }
+}
+
+/// Files changed, and lines added and taken out.
+public struct Changes: Decodable, Hashable, Sendable {
+    public var files: Int
+    public var insertions: Int
+    public var deletions: Int
 }
 
 /// Where a plan stands.

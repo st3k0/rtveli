@@ -182,6 +182,7 @@ fn members_may(command: &Command) -> bool {
             | Command::RestartAgent { .. }
             | Command::AnswerQuestion { .. }
             | Command::AnswerPlan { .. }
+            | Command::SendAttempts { .. }
             | Command::ReviewBranch { .. }
             | Command::RunWorkflow { .. }
             | Command::MarkRead { .. }

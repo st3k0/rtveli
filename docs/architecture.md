@@ -97,6 +97,17 @@ agent's `plan` updates then move the card's steps instead of posting a notice, a
 marks it done or stopped), asks for changes (queues a planning `Work::Plan` with the note), or
 discards it (the agent hears so at its next turn).
 
+**Attempts.** `Command::SendAttempts` (anyone signed in) sends one message to two or three of a
+channel's agents at once. Each must be idle with nothing waiting (one worktree each: other work
+would mix in), and no two may work in the same folder without branches of their own. The person's
+message is posted, then a `MessageBody::Attempts` card by Rtveli, and each agent gets a
+`Work::Attempt` whose prompt says who else is trying. When its turn starts, the card records its
+branch's commit (`start`); when it ends, its answer (what it said that turn), its changes since
+`start` and its spend. The turns themselves stay in the chat as any turn does, so no client groups
+history differently. `Command::KeepAttempt` (owners) marks one kept: the others' worktrees are reset
+to their `start` (an agent without a branch keeps what it changed, and the chat says so), they hear
+it at their next turn, and with `merge` the kept branch is merged as Merge does.
+
 **Forks.** `Command::ForkChannel` (owners, as making a channel is) creates a group channel with the
 source's members, lead and topic, named `<name>-fork` (then `-fork-2`…), and copies the history up
 to and including the chosen message in one transaction (`Store::copy_messages`), keeping authors,

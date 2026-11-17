@@ -356,6 +356,48 @@
         "state": "approved",
         "by": "Lela"
       }
+    },
+    {
+      "id": 119,
+      "channel": 1,
+      "author": {
+        "kind": "system"
+      },
+      "at": 1762856340000,
+      "body": {
+        "type": "attempts",
+        "text": "Why is the last tasting refused?",
+        "attempts": [
+          {
+            "agent": {
+              "id": 1,
+              "name": "Rusa"
+            },
+            "status": "done",
+            "answer": "Changed `<` to `<=`.",
+            "changes": {
+              "files": 1,
+              "insertions": 1,
+              "deletions": 1
+            },
+            "spent": {
+              "tokens": {
+                "input": 1000,
+                "output": 200,
+                "cached": 0
+              }
+            },
+            "start": "a1b2c3d"
+          },
+          {
+            "agent": {
+              "id": 2,
+              "name": "Dato"
+            },
+            "status": "running"
+          }
+        ]
+      }
     }
   ],
   "earlier": true

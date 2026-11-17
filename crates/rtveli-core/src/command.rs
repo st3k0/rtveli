@@ -173,6 +173,24 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         plan: bool,
     },
+    /// Ask two or three of the channel's agents the same thing at once, each on its own, and
+    /// compare what they do side by side. Each must be free, and no two may work in one folder.
+    SendAttempts {
+        channel: ChannelId,
+        text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<AttachmentId>,
+        agents: Vec<AgentId>,
+    },
+    /// Keep one agent's attempt: the others' branches go back to where they started, and they
+    /// hear theirs wasn't kept. `merge` merges the kept one's branch too.
+    KeepAttempt {
+        channel: ChannelId,
+        message: MessageId,
+        agent: AgentId,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        merge: bool,
+    },
     /// Answer an agent's proposed plan: carry it out, change it, or drop it.
     AnswerPlan {
         channel: ChannelId,
@@ -385,6 +403,16 @@ pub enum CoreError {
     NotWaiting,
     #[error("That plan isn't waiting for an answer any more.")]
     NoSuchPlan,
+    #[error("Pick two or three of the agents here to ask.")]
+    AttemptsNeedTwo,
+    #[error("{name} is busy. Ask several only when each one is free.")]
+    AttemptBusy { name: String },
+    #[error("{a} and {b} work in the same folder, so their attempts would overwrite each other.")]
+    SharedFolder { a: String, b: String },
+    #[error("Those attempts aren't waiting for a choice any more.")]
+    NoSuchAttempts,
+    #[error("Wait until every attempt has finished, then keep one.")]
+    AttemptsRunning,
     #[error("Pick a model for a message to one agent: mention just one.")]
     ModelForOne,
     #[error("{name}'s provider has no model called {model}.")]

@@ -56,6 +56,33 @@ pub fn plan_first(app: &mut App) {
     event(app, rusa, harvest, SessionEvent::TurnEnded { stop_reason: "end_turn".into() });
 }
 
+/// The same request to Rusa and Dato at once: both answered, side by side, waiting for one to be
+/// kept.
+pub fn several(app: &mut App) {
+    team(app);
+    let Some(harvest) = app.selected else { return };
+    let ids: Vec<AgentId> = app.core.agents().iter().map(|a| a.id).take(2).collect();
+    let command = Command::SendAttempts {
+        channel: harvest,
+        text: "Why does the last tasting of the day get refused? Fix it.".into(),
+        attachments: Vec::new(),
+        agents: ids.clone(),
+    };
+    if let Err(e) = app.core.execute(command) {
+        panic!("preview attempts: {e}");
+    }
+    let answers = [
+        "The check compares `ends_at < closes_at`, so a tasting ending right at closing is refused. I changed it to `<=` and added a test for the last slot.",
+        "Closing time is stored in UTC but tastings in local time, so late slots look an hour long. I compare both in the cellar's time zone; the tests pass.",
+    ];
+    for (&agent, answer) in ids.iter().zip(answers) {
+        event(app, agent, harvest, SessionEvent::Ready { session_id: "preview".into(), resumed: false });
+        event(app, agent, harvest, SessionEvent::MessageChunk(answer.into()));
+        event(app, agent, harvest, SessionEvent::Tokens(Tokens { input: 18_000, output: 2_400, cached: 9_000 }));
+        event(app, agent, harvest, SessionEvent::TurnEnded { stop_reason: "end_turn".into() });
+    }
+}
+
 pub const SCENES: &[Scene] = &[
     ("welcome", welcome),
     ("chat", chat),
@@ -87,6 +114,7 @@ pub const SCENES: &[Scene] = &[
     ("needs", needs),
     ("queue", queue),
     ("plan-first", plan_first),
+    ("several", several),
 ];
 
 /// Everything that waits on the user at once, on its own page: Dato asks before running a

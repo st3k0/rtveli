@@ -434,6 +434,8 @@ private struct EventView: View {
             ApprovalCard(workflow: workflow, run: run, text: text, approved: approved, waiting: approved == nil && snapshot?.isWaiting(run: run) == true)
         case .error(let text):
             ErrorBox(text: text)
+        case .attempts(let text, let attempts, let kept, let by):
+            AttemptsCard(text: text, attempts: attempts, kept: kept, by: by)
         case .question(let text, let options, let answer):
             QuestionCard(message: message, text: text, options: options, answer: answer)
         default:
@@ -622,6 +624,65 @@ private struct PlanCard: View {
 
     private func send(_ answer: PlanAnswer) {
         Task { await store.run(.answerPlan(channel: message.channel, message: message.id, answer: answer)) }
+    }
+}
+
+/// One request, several agents' goes at it: each one's answer, what it changed and spent, and
+/// which was kept. Keeping one is done in the desktop app or the web client.
+private struct AttemptsCard: View {
+    @Environment(WorkspaceStore.self) private var store
+    let text: String
+    let attempts: [Attempt]
+    let kept: AgentID?
+    let by: String?
+
+    var body: some View {
+        Card(waiting: false) {
+            HStack(spacing: 6) {
+                Image(systemName: "person.2")
+                Text(tr("Asked of several")).fontWeight(.semibold)
+                if let kept, let by, let name = attempts.first(where: { $0.agent.id == kept })?.agent.name {
+                    Text(trf("{by} kept {name}'s", ["by": by, "name": name])).foregroundStyle(.secondary)
+                }
+            }
+            .font(.caption)
+            Text(text).font(.footnote).foregroundStyle(.secondary)
+            ForEach(attempts, id: \.agent.id) { attempt in
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        agentFace(attempt.agent.id, in: store.snapshot, size: 18)
+                        Text(attempt.agent.name).fontWeight(.semibold)
+                        Spacer()
+                        Text(word(attempt)).foregroundStyle(attempt.agent.id == kept ? Theme.ok : .secondary)
+                    }
+                    .font(.footnote)
+                    if let answer = attempt.answer {
+                        MarkdownView(text: String(answer.prefix(600)), streaming: false)
+                    }
+                    if let changes = attempt.changes {
+                        HStack(spacing: 8) {
+                            Text(trn(changes.files, "{n} file", "{n} files")).foregroundStyle(.secondary)
+                            Text(verbatim: "+\(changes.insertions)").foregroundStyle(Theme.ok)
+                            Text(verbatim: "−\(changes.deletions)").foregroundStyle(Theme.bad)
+                        }
+                        .font(.caption)
+                    }
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(attempt.agent.id == kept ? Theme.ok : Theme.border))
+                .accessibilityIdentifier("attempt-\(attempt.agent.id)")
+            }
+        }
+    }
+
+    private func word(_ attempt: Attempt) -> String {
+        if attempt.agent.id == kept { return tr("kept") }
+        return switch attempt.status {
+        case "running": tr("working")
+        case "failed": tr("stopped")
+        default: tr("done")
+        }
     }
 }
 

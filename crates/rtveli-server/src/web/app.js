@@ -218,6 +218,7 @@ async function refresh() {
     return;
   }
   state.refreshing = true;
+  const started = Date.now();
   try {
     state.data = await api("/api/state");
     // A just-made agent's chat opens once the state has it.
@@ -247,11 +248,16 @@ async function refresh() {
   } finally {
     state.refreshing = false;
     if (state.again) {
+      // While agents stream, changes come faster than a round trip: refetch at most ten times a
+      // second, which still reads as live and stays well inside the server's rate limit.
       state.again = false;
-      refresh();
+      setTimeout(refresh, Math.max(0, REFRESH_GAP - (Date.now() - started)));
     }
   }
 }
+
+// The shortest time between one refresh's start and the next, in milliseconds.
+const REFRESH_GAP = 100;
 
 // A channel's messages: only what changed since `held` (what we have of it), merged by id.
 const KEPT_MESSAGES = 300;
@@ -1654,6 +1660,7 @@ function openChannel(id) {
     state.highlight = null;
     state.model = null;
     state.plan = false;
+    state.several = null;
   }
   state.channel = id;
   swapDraft(id);
@@ -1870,6 +1877,26 @@ function modelsOf(agent) {
 // The chip in the message box: which model answers this message; and whether it asks for a plan
 // first.
 function drawChip() {
+  const channel = channelOf(state.channel);
+  const group = channel?.kind === "group" && channel.members.length >= 2;
+  const severalChip = $("several-chip");
+  severalChip.hidden = !group;
+  if (!group) state.several = null;
+  severalChip.classList.toggle("picked", Boolean(state.several));
+  severalChip.setAttribute("aria-pressed", String(Boolean(state.several)));
+  severalChip.replaceChildren(icon("users", 13), el("span", {}, tr("Ask several")));
+  const pick = $("several-pick");
+  pick.hidden = !state.several;
+  if (state.several && channel) {
+    pick.replaceChildren(el("span", { class: "faint" }, tr("Ask at once:")), ...channel.members.map((id) => {
+      const on = state.several.includes(id);
+      return el("button", { type: "button", class: `chip ${on ? "picked" : ""}`, id: `several-${id}`, "aria-pressed": String(on), onclick: () => {
+        const i = state.several.indexOf(id);
+        if (i >= 0) state.several.splice(i, 1); else if (state.several.length < 3) state.several.push(id);
+        drawChip();
+      } }, agentFace(id, 16), el("span", {}, agentName(id)));
+    }), el("span", { class: "faint" }, state.several.length < 2 ? tr("Pick two or three.") : trn(state.several.length, "Each of the {n} tries on its own.", "Each of the {n} tries on its own.")));
+  }
   const planChip = $("plan-chip");
   planChip.classList.toggle("picked", Boolean(state.plan));
   planChip.setAttribute("aria-pressed", String(Boolean(state.plan)));
@@ -1884,6 +1911,12 @@ function drawChip() {
   chip.replaceChildren(icon("sparkles", 13), el("span", {}, label));
 }
 
+$("several-chip").addEventListener("click", () => {
+  const channel = channelOf(state.channel);
+  state.several = state.several ? null : (channel?.members || []).slice(0, 2);
+  drawChip();
+  $("text").focus();
+});
 $("plan-chip").addEventListener("click", () => {
   state.plan = !state.plan;
   drawChip();
@@ -2163,9 +2196,44 @@ function event(m) {
       return el("div", { class: "event" }, approval(body, body.approved == null && waitingRun(body.run)));
     case "error":
       return el("div", { class: "event" }, el("div", { class: "oops" }, body.text));
+    case "attempts":
+      return attemptsCard(m);
     default:
       return el("div", { class: "event" }, el("div", { class: "note" }, body.text || ""));
   }
+}
+
+// One request, several agents' goes at it, side by side; once all are done, keep one.
+function attemptsCard(m) {
+  const body = m.body;
+  const running = body.attempts.some((a) => a.status === "running");
+  const choosing = body.kept == null && !running && isOwner();
+  const keptName = body.attempts.find((a) => a.agent.id === body.kept)?.agent.name;
+  const head = keptName && body.by ? trf("{by} kept {name}'s", { by: body.by, name: keptName })
+    : running ? tr("Each is trying on its own") : tr("Keep the one you like best");
+  const keep = (agent, merge) => run({ command: "keep_attempt", channel: m.channel, message: m.id, agent, merge });
+  const words = { running: tr("working"), done: tr("done"), failed: tr("stopped") };
+  return el("div", { class: `card attempts ${choosing ? "waiting" : ""}`, id: `attempts-${m.id}` },
+    el("div", { class: "label" }, icon("users", 14), el("strong", {}, tr("Asked of several")), el("span", { class: "state" }, head)),
+    el("div", { class: "asked" }, body.text),
+    el("div", { class: "attempt-columns" }, body.attempts.map((a) => {
+      const kept = body.kept === a.agent.id;
+      const answer = a.answer ? (a.answer.length > 600 ? `${a.answer.slice(0, 600)}…` : a.answer) : null;
+      const facts = [
+        a.changes ? el("span", {}, trn(a.changes.files, "{n} file", "{n} files")) : null,
+        a.changes ? el("span", { class: "add" }, `+${a.changes.insertions}`) : null,
+        a.changes ? el("span", { class: "remove" }, `−${a.changes.deletions}`) : null,
+        a.spent ? el("span", {}, spendLabel(a.spent)) : null,
+      ].filter(Boolean);
+      return el("div", { class: `attempt ${kept ? "kept" : ""}`, id: `attempt-${m.id}-${a.agent.id}` },
+        el("div", { class: "attempt-head" }, agentFace(a.agent.id, 20), el("strong", {}, a.agent.name),
+          el("span", { class: `state ${a.status}` }, kept ? tr("kept") : words[a.status] || a.status)),
+        answer ? markdown(answer) : el("div", { class: "faint" }, a.status === "running" ? tr("Working…") : tr("No answer")),
+        facts.length ? el("div", { class: "facts" }, facts) : null,
+        choosing && a.status === "done" ? el("div", { class: "actions" },
+          el("button", { class: "primary", id: `attempt-${m.id}-${a.agent.id}-keep`, onclick: () => keep(a.agent.id, false) }, tr("Keep this one")),
+          agentOf(a.agent.id)?.branch ? el("button", { id: `attempt-${m.id}-${a.agent.id}-merge`, onclick: () => keep(a.agent.id, true) }, tr("Keep and merge")) : null) : null);
+    })));
 }
 
 function approval(body, waiting) {
@@ -2461,6 +2529,16 @@ $("composer").addEventListener("submit", async (event) => {
   const replying = state.replying?.channel === channel ? state.replying : null;
   stopReplying();
   // A model picked for this message, while it goes to one agent.
+  // Asked of several at once: each on its own, compared on a card.
+  const several = state.several?.length >= 2 ? state.several : null;
+  if (several) {
+    state.several = null;
+    state.plan = false;
+    state.model = null;
+    drawChip();
+    await run({ command: "send_attempts", channel, text, attachments: attached.map((a) => a.id), agents: several });
+    return;
+  }
   const model = chipAgent(channelOf(channel)) != null ? state.model : null;
   const plan = Boolean(state.plan);
   state.model = null;

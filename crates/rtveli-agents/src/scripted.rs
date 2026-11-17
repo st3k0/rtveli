@@ -323,6 +323,32 @@ fn demo_turn<W: Write>(
     let has = |words: &[&str]| words.iter().any(|w| ask.contains(w));
     let resumed = prompt.contains("Rtveli moved you") && !prompt.contains("handed you a task:");
 
+    // One of several trying the same thing: each demo agent goes about it its own way.
+    if prompt.contains("trying this too, each on their own") {
+        let me = state.name.clone().unwrap_or_default();
+        let path = cwd.join("src/booking.rs").to_string_lossy().into_owned();
+        let (title, old, new, said) = if me.starts_with(['R', 'E']) {
+            (
+                "Edit src/booking.rs",
+                "    tasting.ends_at < self.closes_at\n",
+                "    tasting.ends_at <= self.closes_at\n",
+                "The check compares `ends_at < closes_at`, so a tasting ending right at closing is refused. I changed it to `<=` and added a test for the last slot. Small and safe.",
+            )
+        } else {
+            (
+                "Edit src/booking.rs",
+                "    let closes_at = self.closes_at;\n",
+                "    let closes_at = self.closes_at.in_zone(&self.cellar.time_zone);\n",
+                "Closing time is stored in UTC but tastings in the cellar's local time, so in autumn the last slot looks an hour too long. I compare both in the cellar's time zone; that fixes it for every day, not only the last slot.",
+            )
+        };
+        agent.tool(&id("a1"), "Read src/booking.rs", "read", "completed", json!([]))?;
+        let diff = json!([{ "type": "diff", "path": path, "oldText": old, "newText": new }]);
+        agent.tool(&id("a2"), title, "edit", "completed", diff)?;
+        agent.run(&id("a3"), "cargo test booking", "completed", "running 6 tests\n...\ntest result: ok. 6 passed")?;
+        agent.type_out(said)?;
+        return Ok("end_turn");
+    }
     // Asked to plan first: propose the steps, and wait.
     if prompt.contains("Plan first.") && prompt.contains("propose_plan") {
         let request = request.split("\n\nPlan first.").next().unwrap_or(request).trim();

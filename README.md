@@ -101,6 +101,14 @@ cargo run -p rtveli-app
   it asks to do is refused, and if it changes files anyway the turn stops and, on a branch of its
   own, the changes are undone (without one, they stay, and the chat says so). In both clients and
   on the phone. In the demo, Sandro plans first.
+- **Ask several, pick one.** In a channel, press **Ask several** in the message box, pick two or
+  three of its agents, and send: each tries on its own, at once. A card shows their attempts side
+  by side, each one's answer, what it changed (+/−) and what it spent, and their turns show in the
+  chat as usual. Once all are done, **Keep this one** (or **Keep and merge**, for an agent on a
+  branch of its own): the others' branches go back to where they started, and they hear theirs
+  wasn't kept. Each must be free when asked, and two agents working in the same folder (without
+  branches of their own) can't be asked at once, since their changes would collide. In both
+  clients; the phone shows the card and which attempt was kept.
 - **A model for one message.** When a message goes to one agent, a chip in the message box says
   which model answers: its own, or one you pick from those its provider offers, for that message
   alone. The turn says "answered by" the model, its spending is priced as that model, and the agent

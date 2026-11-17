@@ -510,6 +510,23 @@ button.mention { background: none; border: none; padding: 0; color: var(--accent
 .plan-steps .step > * { margin: 0; }
 .plan-steps .mark { width: 18px; flex: none; color: var(--faint); text-align: center; }
 .plan-steps li.done .mark { color: var(--ok); }
+/* One request, several agents' attempts, side by side. */
+.card.attempts { max-width: none; }
+.card.attempts .label { display: flex; align-items: center; gap: 6px; }
+.card.attempts .label .state, .card.attempts .asked { color: var(--muted); font-weight: 400; }
+.attempt-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin-top: 8px; }
+.attempt { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; background: var(--bg); display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.attempt.kept { border-color: var(--ok); }
+.attempt-head { display: flex; align-items: center; gap: 6px; }
+.attempt-head .state { margin-left: auto; color: var(--muted); font-size: 12px; }
+.attempt-head .state.running { color: var(--info); }
+.attempt-head .state.failed { color: var(--bad); }
+.attempt.kept .attempt-head .state { color: var(--ok); }
+.attempt .facts { display: flex; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--faint); }
+.attempt .facts .add { color: var(--ok); }
+.attempt .facts .remove { color: var(--bad); }
+.several-pick { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; margin-bottom: 6px; }
+.several-pick .faint, .attempt .faint { color: var(--faint); }
 /* What waits for an agent, under the working bubbles. */
 .queue { border: 1px solid var(--border); border-radius: var(--radius); background: var(--weak); padding: 6px 8px; display: flex; flex-direction: column; gap: 2px; }
 .queue-head { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; padding: 2px 2px 4px; }

@@ -61,6 +61,8 @@ pub(crate) enum Work {
     /// Someone answered the agent's plan, card `card`: carry it out (`plan: false`), or plan
     /// again with their changes (`plan: true`).
     Plan { card: MessageId, text: String, plan: bool },
+    /// One of several agents' goes at a person's message `id`, shown side by side on `card`.
+    Attempt { id: MessageId, card: MessageId, text: String, from: Option<String> },
     /// Another agent handed over a task, in message `id`. `depth` counts handoffs in the chain.
     Handoff { id: MessageId, from: String, task: String, depth: u8 },
     /// A workflow's step for the agent, posted as message `id`; its turn ending moves `run` on.
@@ -74,7 +76,10 @@ impl Work {
     /// What the work asks, in full.
     pub(super) fn request(&self) -> &str {
         match self {
-            Work::Message { text, .. } | Work::Workflow { text, .. } | Work::Plan { text, .. } => text.as_str(),
+            Work::Message { text, .. }
+            | Work::Workflow { text, .. }
+            | Work::Plan { text, .. }
+            | Work::Attempt { text, .. } => text.as_str(),
             Work::Handoff { task, .. } => task.as_str(),
             Work::Resume { reason, .. } => reason.as_str(),
         }
@@ -94,7 +99,10 @@ impl Work {
     /// The message that asked for this work, which the prompt shows as its trigger.
     fn message(&self) -> Option<MessageId> {
         match self {
-            Work::Message { id, .. } | Work::Handoff { id, .. } | Work::Workflow { id, .. } => Some(*id),
+            Work::Message { id, .. }
+            | Work::Handoff { id, .. }
+            | Work::Workflow { id, .. }
+            | Work::Attempt { id, .. } => Some(*id),
             Work::Plan { card, .. } => Some(*card),
             Work::Resume { .. } => None,
         }
@@ -114,7 +122,7 @@ impl Work {
         match self {
             Work::Workflow { run, .. } => Some(*run),
             Work::Resume { run, .. } => *run,
-            Work::Message { .. } | Work::Handoff { .. } | Work::Plan { .. } => None,
+            Work::Message { .. } | Work::Handoff { .. } | Work::Plan { .. } | Work::Attempt { .. } => None,
         }
     }
 
@@ -133,7 +141,7 @@ impl Work {
 
     fn depth(&self) -> u8 {
         match self {
-            Work::Message { .. } | Work::Workflow { .. } | Work::Plan { .. } => 0,
+            Work::Message { .. } | Work::Workflow { .. } | Work::Plan { .. } | Work::Attempt { .. } => 0,
             Work::Handoff { depth, .. } | Work::Resume { depth, .. } => *depth,
         }
     }
@@ -197,6 +205,8 @@ pub(crate) struct Live {
     pub(super) tripped: bool,
     /// The approved plan the running turn carries out.
     pub(super) plan_card: Option<MessageId>,
+    /// The card of the attempts the running turn is one of.
+    pub(super) attempt_card: Option<MessageId>,
 }
 
 impl Live {
@@ -227,6 +237,7 @@ impl Live {
             proposed: false,
             tripped: false,
             plan_card: None,
+            attempt_card: None,
         }
     }
 
@@ -497,6 +508,10 @@ impl Core {
             Work::Plan { card, plan: false, .. } => Some(*card),
             _ => None,
         };
+        live.attempt_card = match &work {
+            Work::Attempt { card, .. } => Some(*card),
+            _ => None,
+        };
         if !live.send(SessionCommand::Prompt(prompt)) {
             return Err(CoreError::Io(format!("{name} has stopped.")));
         }
@@ -508,6 +523,9 @@ impl Core {
         live.origin = work.origin();
         live.seen = seen;
         self.store.session_seen(key.agent, key.channel, seen)?;
+        if let Work::Attempt { card, .. } = work {
+            self.attempt_started(key, card);
+        }
         Ok(())
     }
 
@@ -532,6 +550,7 @@ impl Core {
             Work::Resume { reason, .. } => Trigger::Resume(reason),
             Work::Workflow { workflow, text, .. } => Trigger::Workflow { workflow, text },
             Work::Plan { text, .. } => Trigger::Plan(text),
+            Work::Attempt { text, from, .. } => Trigger::Message { text, from: from.as_deref() },
         };
         let memory = self.memory_of(agent.id);
         let has_tools = self.provider_of(agent).has_tools();
@@ -716,6 +735,7 @@ impl Core {
         let (limit, run, stop) = (live.limit.take(), live.run.take(), live.last_stop.take());
         let planned = std::mem::take(&mut live.planning).then_some((live.proposed, live.tripped, live.seen));
         let carried = live.plan_card.take();
+        let attempted = live.attempt_card.take().map(|card| (card, live.seen));
         if let Some(limit) = limit {
             return self.fall_back(key, &limit, run);
         }
@@ -724,6 +744,9 @@ impl Core {
         }
         if let Some(card) = carried {
             self.plan_carried_out(key.channel, card, stop.as_deref() == Some("end_turn"));
+        }
+        if let Some((card, seen)) = attempted {
+            self.attempt_ended(key, card, seen, stop.as_deref() == Some("end_turn"));
         }
         if let Some(origin) = self.live.get_mut(&key).and_then(|l| l.origin.take()) {
             self.task_turn_ended(origin, stop.as_deref().unwrap_or_default());
