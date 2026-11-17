@@ -7,11 +7,11 @@ use rtveli_i18n::{tr, trf, trn};
 use rune::{El, ScrollSpec, col, icon, row, spacer, text, text_input};
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit};
 
-use super::{avatar, header_bar, message, separator, status_label};
+use super::{avatar, header_bar, message, separator, status_label, style};
 use crate::app::{App, Suggestion};
 
 /// The widest the conversation gets.
-const COLUMN: f32 = 820.0;
+const COLUMN: f32 = super::style::READING;
 
 pub fn view(app: &App, channel: &Channel, k: &Kit) -> El {
     let mut pane = col()
@@ -83,7 +83,7 @@ fn group_header(app: &App, channel: &Channel, k: &Kit) -> El {
             row()
                 .size(30.0, 30.0)
                 .radius(9.0)
-                .fill(super::tone(k, 0.08))
+                .fill(super::style::selected(k))
                 .center()
                 .child(rune::icon(&super::icons::HASH, 16.0).color(k.c.text_muted)),
         )
@@ -113,7 +113,7 @@ pub fn branch_pill(branch: &rtveli_core::BranchState, k: &Kit) -> El {
         .px(8.0)
         .py(3.0)
         .radius(10.0)
-        .fill(super::tone(k, 0.06))
+        .fill(super::style::hovered(k))
         .child(text(branch.name.clone()).font(k.ty.mono).color(k.c.text_muted));
     if changes.files > 0 {
         pill = pill
@@ -198,7 +198,7 @@ fn jump_line(app: &App, k: &Kit) -> El {
 /// Back to the newest message, with how many came since you scrolled up.
 fn jump(app: &App, k: &Kit) -> El {
     let unseen = app.unseen();
-    let mut button = row()
+    let mut button = style::lift(row())
         .key("jump-latest")
         .role("button")
         .label(tr("Jump to the latest"))
@@ -211,7 +211,6 @@ fn jump(app: &App, k: &Kit) -> El {
         .center_y()
         .fill(k.c.surface_raised)
         .border(1.0, k.c.border_weak)
-        .shadow(4.0, 12.0, rune::Color::BLACK.alpha(0.18))
         .child(rune::icon(&super::icons::ARROW_DOWN, 15.0).color(k.c.text_base))
         .on_press_tx(App::jump_to_latest);
     if unseen > 0 {
@@ -381,7 +380,7 @@ fn permission(app: &App, agent: &Agent, request: &PermissionRequest, k: &Kit) ->
         .padding(14.0)
         .gap(12.0)
         .radius(k.radius.lg)
-        .fill(super::tone(k, 0.05))
+        .fill(super::style::subtle(k))
         .border(1.0, k.c.warning.fg)
         .child(avatar::agent(app, id, 28.0))
         .child(
@@ -530,7 +529,7 @@ fn composer(app: &App, channel: &Channel, k: &Kit) -> El {
             .pb(8.0)
             .gap(8.0)
             .radius(16.0)
-            .fill(super::tone(k, 0.035))
+            .fill(super::style::subtle(k))
             .border(1.0, k.c.border_weak)
             .child(attaching(app, k))
             .children(replying(app, k))
@@ -556,7 +555,7 @@ fn plan_chip(app: &App, k: &Kit) -> El {
         .gap(6.0)
         .radius(13.0)
         .center_y()
-        .fill(if on { k.c.info.bg } else { super::tone(k, 0.06) })
+        .fill(if on { k.c.info.bg } else { super::style::hovered(k) })
         .child(icon(&super::icons::LIST_TODO, 13.0).color(if on { k.c.text_accent } else { k.c.text_muted }))
         .child(text(tr("Plan first")).font(k.ty.small).color(if on { k.c.text_base } else { k.c.text_muted }))
         .on_press(App::toggle_composer_plan);
@@ -582,7 +581,7 @@ fn several_chip(app: &App, channel: &Channel, k: &Kit) -> Option<El> {
         .gap(6.0)
         .radius(13.0)
         .center_y()
-        .fill(if on { k.c.info.bg } else { super::tone(k, 0.06) })
+        .fill(if on { k.c.info.bg } else { super::style::hovered(k) })
         .child(icon(&super::icons::USERS, 13.0).color(if on { k.c.text_accent } else { k.c.text_muted }))
         .child(text(tr("Ask several")).font(k.ty.small).color(if on { k.c.text_base } else { k.c.text_muted }))
         .on_press(App::toggle_ask_several);
@@ -614,9 +613,9 @@ fn asking_several(app: &App, channel: &Channel, k: &Kit) -> Option<El> {
             .gap(6.0)
             .radius(13.0)
             .center_y()
-            .fill(if on { k.c.info.bg } else { super::tone(k, 0.06) })
+            .fill(if on { k.c.info.bg } else { super::style::hovered(k) })
             .border(1.0, if on { k.c.border_focus } else { k.c.border_weak })
-            .child(avatar::agent(app, agent, 16.0))
+            .child(avatar::agent(app, agent, super::style::FACE_INLINE))
             .child(text(a.name().to_string()).font(k.ty.small).color(if on { k.c.text_base } else { k.c.text_muted }))
             .on_press(move |s: &mut App| s.toggle_asked(agent));
         line = line.child(k.interactive(pick));
@@ -644,7 +643,7 @@ fn model_chip(app: &App, k: &Kit) -> Option<El> {
         .gap(6.0)
         .radius(13.0)
         .center_y()
-        .fill(if picked { k.c.info.bg } else { super::tone(k, 0.06) })
+        .fill(if picked { k.c.info.bg } else { super::style::hovered(k) })
         .child(icon(&super::icons::SPARKLES, 13.0).color(if picked { k.c.text_accent } else { k.c.text_muted }))
         .child(
             text(label)
@@ -748,7 +747,7 @@ fn suggestions(app: &App, k: &Kit) -> Option<El> {
             .child(text(label).font(k.ty.ui).color(k.c.text_base).truncate().grow(1.0).shrink())
             .child(text(detail).font(k.ty.small).color(k.c.text_faint))
             .on_press(move |s: &mut App| s.accept_suggestion(i));
-        list = list.child(if i == chosen { line.fill(super::tone(k, 0.08)) } else { k.interactive(line) });
+        list = list.child(if i == chosen { line.fill(super::style::selected(k)) } else { k.interactive(line) });
     }
     Some(list)
 }

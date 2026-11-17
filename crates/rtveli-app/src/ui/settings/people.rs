@@ -6,8 +6,9 @@ use rtveli_i18n::{mark, tr, trf};
 use rune::{El, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Checkbox, Kit, TextInput};
 
-use super::{card, section};
+use super::{card, divided, list_card, section};
 use crate::app::{App, HOOK_COPIED, INVITE_COPIED, Secret};
+use crate::ui::style;
 use crate::ui::{avatar, form, icons};
 
 pub fn people(app: &App, k: &Kit) -> El {
@@ -15,7 +16,7 @@ pub fn people(app: &App, k: &Kit) -> El {
     let me = place.me().map(|p| p.id);
     let manage = place.can_manage();
     let form_state = &app.people;
-    let mut list = card(k).key("people").gap(0.0).padding(0.0);
+    let mut list = list_card(k).key("people");
     for (i, person) in app.core.team().iter().enumerate() {
         let id = person.id;
         let you = Some(id) == me;
@@ -27,9 +28,9 @@ pub fn people(app: &App, k: &Kit) -> El {
         let mut line = row()
             .key(format!("person-{}", id.0))
             .w_full()
-            .px(14.0)
-            .py(10.0)
-            .gap(12.0)
+            .px(style::M)
+            .py(style::ROW_PY)
+            .gap(style::M)
             .center_y()
             .child(avatar::person(id, &person.name, 28.0, k))
             .child(
@@ -92,7 +93,7 @@ pub fn people(app: &App, k: &Kit) -> El {
 /// The server's webhooks, which put tasks on its board, and a form for a new one.
 pub fn webhooks(app: &App, k: &Kit) -> El {
     let hooks = &app.hooks;
-    let mut list = card(k).key("hooks").gap(0.0).padding(0.0);
+    let mut list = list_card(k).key("hooks");
     for (i, hook) in app.core.hooks().iter().enumerate() {
         let id = hook.id;
         let who = hook
@@ -108,9 +109,9 @@ pub fn webhooks(app: &App, k: &Kit) -> El {
         let line = row()
             .key(format!("hook-{}", id.0))
             .w_full()
-            .px(14.0)
-            .py(10.0)
-            .gap(12.0)
+            .px(style::M)
+            .py(style::ROW_PY)
+            .gap(style::M)
             .center_y()
             .child(
                 col()
@@ -131,7 +132,7 @@ pub fn webhooks(app: &App, k: &Kit) -> El {
         list = list.child(divided(i, line, k));
     }
     if app.core.hooks().is_empty() {
-        list = list.child(row().px(14.0).py(12.0).child(text(tr("None yet.")).font(k.ty.small).color(k.c.text_muted)));
+        list = list.child(style::card_note(tr("None yet."), k));
     }
 
     let name = TextInput::new(&hooks.name)
@@ -155,7 +156,7 @@ pub fn webhooks(app: &App, k: &Kit) -> El {
             format!("hook-assignee-{}", id.0),
             agent.name().to_string(),
             hooks.assignee == Some(id),
-            Some(avatar::agent(app, id, 16.0)),
+            Some(avatar::agent(app, id, crate::ui::style::FACE_INLINE)),
             Box::new(move |s| s.choose_hook_assignee(Some(id))),
             k,
         ));
@@ -201,11 +202,6 @@ pub fn webhooks(app: &App, k: &Kit) -> El {
     .wrap()
     .w_full();
     section(mark("Webhooks"), col().w_full().gap(10.0).child(intro).child(list).child(body), k)
-}
-
-/// A row in a card, under a line unless it's the first.
-pub(super) fn divided(i: usize, line: El, k: &Kit) -> El {
-    if i == 0 { line } else { col().w_full().child(rune::el().w_full().h(1.0).fill(k.c.border_weak)).child(line) }
 }
 
 /// A secret just made: what it is, then the address in one line with Copy.

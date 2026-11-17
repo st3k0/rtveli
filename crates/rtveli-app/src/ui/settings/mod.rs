@@ -15,7 +15,8 @@ use rtveli_i18n::{mark, tr, trf, trn};
 use rune::{El, col, icon, row, text};
 use rune_kit::{Button, ButtonVariant, Kit, Spinner, TextInput};
 
-use super::{avatar, form, header_bar, icons, logos, rules, sidebar, tidy_path, tone};
+use super::style::{self, L, M, S};
+use super::{avatar, form, header_bar, icons, logos, rules, sidebar, tidy_path};
 use crate::app::{App, SettingsTab, hint, short_label};
 
 pub fn view(app: &App, k: &Kit) -> El {
@@ -56,7 +57,7 @@ fn offered(app: &App, tab: SettingsTab) -> bool {
 /// The parts of Settings, in the list's place beside the rail.
 pub fn nav(app: &App, k: &Kit) -> El {
     let current = shown(app);
-    let mut list = col().key("settings-nav").w_full().px(8.0).pb(12.0).gap(1.0);
+    let mut list = col().key("settings-nav").w_full().px(S).pb(M).gap(2.0);
     for tab in SettingsTab::ALL.into_iter().filter(|&t| offered(app, t)) {
         let chosen = tab == current;
         let glyph = match tab {
@@ -71,22 +72,13 @@ pub fn nav(app: &App, k: &Kit) -> El {
             SettingsTab::Activity => &icons::HISTORY,
             SettingsTab::About => &icons::INFO,
         };
-        let line = row()
-            .key(format!("settings-tab-{}", tab.id()))
+        let line = style::list_row(format!("settings-tab-{}", tab.id()), tr(tab.label()), chosen, k)
             .role("tab")
-            .label(tr(tab.label()))
-            .focusable(true)
             .checked(chosen)
-            .w_full()
-            .h(34.0)
-            .px(10.0)
-            .gap(10.0)
-            .radius(k.radius.lg)
-            .center_y()
-            .child(icon(glyph, 16.0).color(if chosen { k.c.text_base } else { k.c.text_muted }))
+            .child(icon(glyph, 16.0).color(if chosen { k.c.icon_base } else { k.c.icon_muted }))
             .child(text(tr(tab.label())).font(k.ty.ui).color(k.c.text_base))
             .on_press(move |s: &mut App| s.choose_settings_tab(tab));
-        list = list.child(if chosen { line.fill(tone(k, 0.08)) } else { k.interactive(line) });
+        list = list.child(line);
     }
     let back = row()
         .key("settings-back")
@@ -95,9 +87,9 @@ pub fn nav(app: &App, k: &Kit) -> El {
         .help(tr("Back to the chats"))
         .focusable(true)
         .size(28.0, 28.0)
-        .radius(8.0)
+        .radius(style::R_ROW)
         .center()
-        .child(icon(&icons::ARROW_LEFT, 17.0).color(k.c.text_muted))
+        .child(icon(&icons::ARROW_LEFT, 16.0).color(k.c.icon_muted))
         .on_press(App::close_editor);
     col()
         .key("sidebar")
@@ -114,19 +106,32 @@ pub fn nav(app: &App, k: &Kit) -> El {
         .child(super::scrolling("settings-nav-scroll", list))
 }
 
+/// A titled part of a settings page. `title` is translated here: pass a `mark("…")` literal.
 pub(super) fn section(title: &str, body: El, k: &Kit) -> El {
-    col().w_full().gap(10.0).child(text(tr(title)).font(k.ty.small_medium).color(k.c.text_muted)).child(body)
+    let key = format!("section-{}", title.to_lowercase().replace(' ', "-"));
+    style::section(key, tr(title), None, body, k)
 }
 
+/// A card holding rows, with a line between each (see [`divided`]).
+pub(super) fn list_card(k: &Kit) -> El {
+    style::card(k).clip_rounded(style::R_CARD)
+}
+
+/// The `i`th row of a [`list_card`], with a line above all but the first.
+pub(super) fn divided(i: usize, line: El, k: &Kit) -> El {
+    if i == 0 { line } else { col().w_full().child(style::separator(k)).child(line) }
+}
+
+/// A card for prose and controls; lists use `style::card_list`.
 pub(super) fn card(k: &Kit) -> El {
-    col().w_full().padding(14.0).gap(12.0).radius(12.0).fill(tone(k, 0.03)).border(1.0, k.c.border_weak)
+    style::card(k).padding(L).gap(M)
 }
 
 /// This computer, or a server with who you are there; connect or disconnect.
 fn workspace(app: &App, k: &Kit) -> El {
     let place = app.core.place();
     let line = |face: El, title: String, under: String| {
-        row().w_full().gap(12.0).center_y().child(face).child(
+        row().w_full().gap(M).center_y().child(face).child(
             col()
                 .grow(1.0)
                 .shrink()
@@ -189,7 +194,7 @@ fn backups(app: &App, k: &Kit) -> El {
         )
         .child(
             row()
-                .gap(8.0)
+                .gap(S)
                 .child(Button::new(tr("Back up…")).on_press_tx(App::choose_backup_place).build(k).key("backup-make"))
                 .children(app.places.is_some().then(|| {
                     Button::new(tr("Restore from a backup…"))
@@ -245,8 +250,8 @@ fn backups(app: &App, k: &Kit) -> El {
 /// Each provider: what it is, which agents run on it, and the models it offers.
 fn providers(app: &App, k: &Kit) -> El {
     let manage = app.core.place().can_manage();
-    let mut body = card(k).gap(0.0).padding(0.0);
-    for (i, &kind) in ProviderKind::ALL.iter().enumerate() {
+    let mut rows = Vec::new();
+    for &kind in ProviderKind::ALL.iter() {
         let agents: Vec<&str> = app
             .core
             .agents()
@@ -284,14 +289,16 @@ fn providers(app: &App, k: &Kit) -> El {
                 .build(k)
                 .key(format!("provider-check-{}", kind.id()))
         });
-        let line = row()
+        let line = style::card_row()
             .key(format!("provider-row-{}", kind.id()))
-            .w_full()
-            .px(14.0)
-            .py(12.0)
-            .gap(12.0)
-            .center_y()
-            .child(row().size(32.0, 32.0).radius(9.0).fill(tone(k, 0.06)).center().child(logos::logo(kind, 18.0, k)))
+            .child(
+                row()
+                    .size(style::FACE_LIST, style::FACE_LIST)
+                    .radius(style::R_ROW)
+                    .fill(style::selected(k))
+                    .center()
+                    .child(logos::logo(kind, 18.0, k)),
+            )
             .child(
                 col()
                     .grow(1.0)
@@ -316,12 +323,9 @@ fn providers(app: &App, k: &Kit) -> El {
                     .children(checked(app, kind, k)),
             )
             .child(row().gap(4.0).center_y().children(check_button).child(models_el));
-        body = body.child(line);
-        if i + 1 < ProviderKind::ALL.len() {
-            body = body.child(rune::el().w_full().h(1.0).fill(k.c.border_weak));
-        }
+        rows.push(line);
     }
-    section(mark("Providers"), body, k)
+    section(mark("Providers"), style::card_list(rows, k), k)
 }
 
 /// What checking the provider's program found: a dot for how it stands, its version, and what it
@@ -351,7 +355,7 @@ fn checked(app: &App, kind: ProviderKind, k: &Kit) -> Option<El> {
             .key(format!("provider-checked-{}", kind.id()))
             .w_full()
             .gap(6.0)
-            .child(rune::el().size(7.0, 7.0).radius(4.0).fill(color).mt(5.0))
+            .child(style::dot(color, 7.0).mt(6.0))
             .child(
                 text(format!("{word}{version}. {}", check.detail))
                     .font(k.ty.small)
@@ -383,7 +387,7 @@ fn permission_rules(app: &App, k: &Kit) -> El {
         body = body.child(
             row()
                 .w_full()
-                .gap(8.0)
+                .gap(S)
                 .center_y()
                 .child(row().grow(1.0).shrink().child(field))
                 .child(Button::new(tr("Allow")).on_press(|s: &mut App| s.add_rule(true)).build(k).key("rule-allow"))

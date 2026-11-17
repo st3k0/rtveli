@@ -3,33 +3,32 @@
 
 use rtveli_core::model::{CheckState, ProviderKind};
 use rtveli_i18n::tr;
-use rune::{El, col, el, row, spacer, text};
+use rune::{El, col, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, Kit, Spinner};
 
-use super::{logos, tone};
+use super::style::{self, L, M, S};
+use super::{icons, logos};
 use crate::app::{App, short_label};
 
 pub fn checklist(app: &App, k: &Kit, width: f32) -> El {
-    let mut list = col().key("first-run-programs").w_full().gap(0.0);
     let chosen = app.agent_editor.provider.kind;
-    for kind in ProviderKind::ALL.into_iter().filter(|k| k.is_program()) {
-        list = list.child(program(app, kind, kind == chosen, k));
-    }
+    let rows = ProviderKind::ALL
+        .into_iter()
+        .filter(|k| k.is_program())
+        .map(|kind| program(app, kind, kind == chosen, k))
+        .collect();
+    let list = style::card_list(rows, k).key("first-run-programs");
     let checking = ProviderKind::ALL.into_iter().any(|kind| app.core.checking_provider(kind));
     col()
         .key("first-run")
-        .padding(16.0)
-        .radius(12.0)
-        .fill(tone(k, 0.03))
-        .border(1.0, k.c.border_weak)
         .w_full()
         .max_w(width)
-        .gap(12.0)
+        .gap(M)
         .child(
             row()
                 .w_full()
                 .center_y()
-                .child(text(tr("Get set up")).font(k.ty.ui_medium).color(k.c.text_base))
+                .child(text(tr("Get set up")).font(super::title(k)).color(k.c.text_base))
                 .child(spacer())
                 .child(
                     Button::new(tr("Check again"))
@@ -49,11 +48,11 @@ pub fn checklist(app: &App, k: &Kit, width: f32) -> El {
             .w_full(),
         )
         .child(list)
-        .child(el().w_full().h(1.0).fill(k.c.border_weak))
         .child(
             row()
                 .w_full()
-                .gap(12.0)
+                .pt(S)
+                .gap(L)
                 .center_y()
                 .child(
                     text(tr("Not ready to choose? A demo agent answers and pretends to work, spending nothing."))
@@ -108,27 +107,34 @@ fn program(app: &App, kind: ProviderKind, chosen: bool, k: &Kit) -> El {
     } else {
         (text(tr("Not checked")).font(k.ty.small).color(k.c.text_faint), k.c.text_faint, false)
     };
-    let mut line = row()
-        .key(format!("first-run-{}", kind.id()))
-        .w_full()
-        .gap(10.0)
-        .py(7.0)
+    let name = row()
+        .gap(6.0)
         .center_y()
-        .child(el().size(7.0, 7.0).radius(4.0).fill(color))
-        .child(logos::logo(kind, 16.0, k))
+        .child(text(tr(short_label(kind))).font(k.ty.ui_medium).color(k.c.text_base))
+        .child(style::dot(color, 6.0));
+    let mut line = style::card_row()
+        .key(format!("first-run-{}", kind.id()))
         .child(
-            col()
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0)
-                .gap(1.0)
-                .child(text(tr(short_label(kind))).font(k.ty.small_medium).color(k.c.text_base))
-                .child(status),
-        );
+            row()
+                .size(style::FACE_LIST, style::FACE_LIST)
+                .radius(style::R_ROW)
+                .fill(style::selected(k))
+                .center()
+                .child(logos::logo(kind, 18.0, k)),
+        )
+        .child(style::two_lines(name, Some(status)));
+    if chosen && ready {
+        line = line.fill(style::selected(k));
+    }
     if ready {
+        // The chosen one says so with a check; the others offer themselves.
+        let button = if chosen {
+            Button::new(tr("Chosen")).variant(ButtonVariant::Ghost).icon(&icons::CHECK)
+        } else {
+            Button::new(tr("Use")).variant(ButtonVariant::Neutral)
+        };
         line = line.child(
-            Button::new(if chosen { tr("Chosen") } else { tr("Use") })
-                .variant(if chosen { ButtonVariant::Submit } else { ButtonVariant::GhostMuted })
+            button
                 .on_press(move |s: &mut App| s.use_provider(kind))
                 .build(k)
                 .key(format!("first-run-use-{}", kind.id())),

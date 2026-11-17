@@ -78,7 +78,7 @@ fn workspace_button(app: &App, k: &Kit) -> El {
         .child(super::dot(dot, 7.0).key("workspace-state"))
         .child(icon(&icons::CHEVRON_DOWN, 14.0).color(k.c.text_faint))
         .on_press(App::toggle_workspace_menu);
-    if app.workspace_menu { button.fill(super::tone(k, 0.08)) } else { k.interactive(button) }
+    if app.workspace_menu { button.fill(super::style::selected(k)) } else { k.interactive(button) }
 }
 
 /// The workspace menu, while open.

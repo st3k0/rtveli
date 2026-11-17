@@ -18,14 +18,14 @@ pub fn view(app: &App, agent: Option<AgentId>, k: &Kit) -> El {
             Some(_) => tr("Nothing yet. Agents keep facts here with their remember tool; you can add one too."),
             None => tr("Nothing yet. What every agent should know: how you work, decisions made."),
         };
-        body = body.child(text(note).key("memory-empty").font(k.ty.small).color(k.c.text_muted).wrap().w_full());
+        body = body.child(super::style::note(note, k).key("memory-empty"));
     }
     for (i, note) in notes.into_iter().enumerate() {
         let id = note.id;
         let mut line = row()
             .key(format!("memory-{}", id.0))
             .w_full()
-            .py(7.0)
+            .py(super::style::S)
             .gap(10.0)
             .center_y()
             .child(text(note.text.clone()).font(k.ty.ui).color(k.c.text_base).wrap().grow(1.0).shrink());
@@ -40,7 +40,7 @@ pub fn view(app: &App, agent: Option<AgentId>, k: &Kit) -> El {
             ));
         }
         if i > 0 {
-            body = body.child(rune::el().w_full().h(1.0).fill(k.c.border_weak));
+            body = body.child(super::separator(k));
         }
         body = body.child(line);
     }
@@ -52,10 +52,20 @@ pub fn view(app: &App, agent: Option<AgentId>, k: &Kit) -> El {
             .on_submit(move |s: &mut App, _| s.add_memory(agent))
             .build(k)
             .key("memory-text");
-        body =
-            body.child(row().w_full().pt(6.0).gap(8.0).center_y().child(row().grow(1.0).shrink().child(field)).child(
-                Button::new(tr("Remember")).on_press(move |s: &mut App| s.add_memory(agent)).build(k).key("memory-add"),
-            ));
+        body = body.child(
+            row()
+                .w_full()
+                .pt(super::style::S)
+                .gap(super::style::S)
+                .center_y()
+                .child(row().grow(1.0).shrink().child(field))
+                .child(
+                    Button::new(tr("Remember"))
+                        .on_press(move |s: &mut App| s.add_memory(agent))
+                        .build(k)
+                        .key("memory-add"),
+                ),
+        );
         if let Some(error) = &app.memory_form.error {
             body = body.child(form::error("memory-error", error, k));
         }

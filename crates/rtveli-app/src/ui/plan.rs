@@ -7,7 +7,7 @@ use rtveli_i18n::{tr, trf};
 use rune::{El, col, row, text};
 use rune_kit::Kit;
 
-use super::{avatar, icons, tone};
+use super::{avatar, icons};
 use crate::app::App;
 
 /// The plan answering one of `messages`, if an agent made one: the tasks asked in them.
@@ -23,7 +23,7 @@ pub fn view(app: &App, messages: &[MessageId], k: &Kit) -> Option<El> {
         .gap(4.0)
         .padding(12.0)
         .radius(k.radius.lg)
-        .fill(tone(k, 0.04))
+        .fill(super::style::subtle(k))
         .border(1.0, k.c.border_weak)
         .child(
             row()
@@ -81,7 +81,7 @@ fn step(app: &App, task: &Task, k: &Kit) -> El {
         );
     if let Some(agent) = task.spec.assignee.and_then(|a| app.core.agent(a)) {
         line = line
-            .child(avatar::agent(app, agent.id, 16.0))
+            .child(avatar::agent(app, agent.id, super::style::FACE_INLINE))
             .child(text(agent.name().to_string()).font(k.ty.small).color(k.c.text_muted));
     }
     line = line

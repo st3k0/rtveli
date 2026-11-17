@@ -86,7 +86,7 @@ fn lead_picker(app: &App, k: &Kit) -> El {
             format!("lead-{}", id.0),
             agent.name().to_string(),
             editor.lead == Some(id),
-            Some(super::avatar::agent(app, id, 16.0)),
+            Some(super::avatar::agent(app, id, super::style::FACE_INLINE)),
             Box::new(move |s| s.choose_lead(Some(id))),
             k,
         ));

@@ -1362,6 +1362,26 @@ fn the_main_screens_go_through_translation() {
     assert_eq!(rtveli_i18n::tr("General"), "General", "English again");
 }
 
+/// Every control on a screen has a key of its own: tests (and people's scripts) find a control by
+/// its key, and a second one with the same key would be pressed in its place.
+#[test]
+fn keys_are_unique_on_every_scene() {
+    let mut twice = Vec::new();
+    for (name, scene) in scenes::SCENES {
+        let rt = preview(*scene);
+        let mut seen = std::collections::BTreeMap::<String, usize>::new();
+        for e in rt.elements() {
+            // `input` is the kit's own name for the field inside a text input, which is keyed
+            // around it.
+            if let Some(key) = e.key.filter(|k| e.focusable && !e.exiting && k != "input") {
+                *seen.entry(key).or_default() += 1;
+            }
+        }
+        twice.extend(seen.into_iter().filter(|(_, n)| *n > 1).map(|(key, n)| format!("{name}: `{key}` ×{n}")));
+    }
+    assert!(twice.is_empty(), "keys used by more than one control:\n{}", twice.join("\n"));
+}
+
 /// No screen shows a string the translators have unmarked: with every translated string marked,
 /// none of the template's strings is on screen as plain English. (A string drawn without `tr`
 /// would be.)

@@ -5,9 +5,9 @@ use rtveli_core::model::{Effort, ProviderKind};
 use rtveli_i18n::{tr, trf};
 use rune::{El, ScrollSpec, col, el, icon, row, text};
 use rune_kit::glyphs::{CHECK_SMALL, SEARCH};
-use rune_kit::{Kit, Placement, SegmentedControl, Spinner, TextInput, popover, scrim};
+use rune_kit::{Kit, Placement, Spinner, TextInput, popover, scrim};
 
-use super::{logos, tone};
+use super::{logos, style};
 use crate::app::{App, Picker, Which, hint, short_label};
 
 /// The providers a fallback can be: those that need nothing but a model.
@@ -45,7 +45,7 @@ fn panel(app: &App, picker: &Picker, k: &Kit) -> El {
             .center()
             .child(logos::logo(kind, 18.0, k))
             .on_press(move |s: &mut App| s.picker_tab(kind));
-        rail = rail.child(if chosen { tab.fill(tone(k, 0.1)) } else { k.interactive(tab) });
+        rail = rail.child(if chosen { tab.fill(super::style::selected(k)) } else { k.interactive(tab) });
     }
     let mut main = col().grow(1.0).min_w(0.0).min_h(0.0).padding(14.0).gap(10.0).child(
         col()
@@ -222,7 +222,7 @@ fn choice(
                 .px(6.0)
                 .py(1.0)
                 .radius(6.0)
-                .fill(tone(k, 0.08)),
+                .fill(super::style::selected(k)),
         );
     }
     k.interactive(line.on_press(press))
@@ -236,16 +236,20 @@ fn effort(app: &App, k: &Kit) -> El {
         None => 0,
         Some(effort) => Effort::ALL.iter().position(|&e| e == effort).map_or(0, |i| i + 1),
     };
-    let control = SegmentedControl::new(&labels, Some(chosen))
-        .width(None)
-        .on_pick(|s: &mut App, i: usize, _| s.set_effort(i.checked_sub(1).and_then(|i| Effort::ALL.get(i).copied())))
-        .build(k)
-        .key("agent-effort");
+    let control = style::segmented(
+        "agent-effort",
+        tr("Effort"),
+        &labels,
+        Some(chosen),
+        true,
+        |s: &mut App, i| s.set_effort(i.checked_sub(1).and_then(|i| Effort::ALL.get(i).copied())),
+        k,
+    );
     col()
         .w_full()
         .gap(8.0)
         .pt(8.0)
-        .child(el().w_full().h(1.0).fill(k.c.border_weak))
+        .child(crate::ui::separator(k))
         .child(text(tr("Effort")).font(k.ty.small_medium).color(k.c.text_muted))
         .child(control)
         .child(

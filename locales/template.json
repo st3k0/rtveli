@@ -162,6 +162,7 @@
   "Could not save {file}: {error}": "",
   "Could not save {name}: {error}": "",
   "Could not set up the demo: {error}": "",
+  "Counted in": "",
   "Create": "",
   "Create a channel first: workflows run in one, with its agents.": "",
   "Create agent": "",
