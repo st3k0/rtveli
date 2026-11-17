@@ -119,6 +119,36 @@ public func authorName(_ author: Author) -> String {
     }
 }
 
+/// How an agent is, in a word, as the other clients say it.
+public func statusWord(_ status: Status) -> String {
+    switch status {
+    case .idle: tr("idle")
+    case .starting: tr("starting")
+    case .ready: tr("ready")
+    case .working: tr("working")
+    case .stopped: tr("stopped")
+    default: status.rawValue.lowercased()
+    }
+}
+
+/// What an agent is on in a chat while it works: the step it's running, from the latest
+/// messages, as the desktop's details say it. Nil when no step of its runs.
+public func doingNow(_ agent: AgentID, in messages: [Message]) -> String? {
+    messages.suffix(80).reversed().lazy.compactMap { message -> String? in
+        guard message.author.agentID == agent, let call = message.body.toolCall,
+            call.status == .inProgress || call.status == .pending
+        else { return nil }
+        return toolTitle(call)
+    }.first
+}
+
+/// A chat's file name when it's exported: its name, with what a file name can't hold taken out.
+public func exportName(_ chat: String) -> String {
+    let kept = chat.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+        .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
+    return (kept.isEmpty ? "chat" : kept) + ".md"
+}
+
 /// A tool call's status, in words.
 public func statusWord(_ status: ToolStatus) -> String {
     switch status {

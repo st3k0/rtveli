@@ -435,6 +435,11 @@ client of a running Rtveli: `rtveli-server`, or the desktop app with "Let phones
   nothing left unknown, and check that the commands Swift writes are the commands in the file.
   Going the other way, the Swift types keep what they don't know (a new kind of entry, a new
   status) rather than fail, so a newer server never blanks an older app.
+- **One look with the other clients.** `Theme` in the app holds the design system the desktop's
+  `ui::style` and the web's `style.css` share: the window and card surfaces, the fills mixed from
+  them, the status colours with their tints, three corner sizes and the type scale (as Dynamic Type
+  styles of the same sizes, so the phone's text size still applies). The chat's blocks, the
+  composer and the details sheet are built from it as the desktop's are.
 - **`epoch` is read as an unsigned 64-bit number.** It is random over the whole range, which is
   more than a signed one (or a JavaScript number) holds.
 - **Plain http only nearby.** The app allows local networking and nothing else, so `http://` works

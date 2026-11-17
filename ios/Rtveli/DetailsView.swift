@@ -1,0 +1,217 @@
+import RtveliKit
+import SwiftUI
+
+/// What a chat is about, as the desktop's details beside it. For an agent: its face, name and
+/// status, while it works the step it's on, what it's for, Pause and a … menu; then what it runs
+/// on. For a channel: its name, how many agents, its topic, and its members.
+struct DetailsView: View {
+    @Environment(WorkspaceStore.self) private var store
+    let channel: ChannelState
+
+    @State private var exported: ExportedFile?
+    @State private var exporting = false
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                if channel.kind == .direct, let id = channel.members.first, let agent = store.snapshot?.agent(id) {
+                    agentHero(agent)
+                    section(tr("About")) { about(agent) }
+                } else {
+                    channelHero
+                    section(tr("Members")) { members }
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .background(Theme.card)
+        .presentationDragIndicator(.visible)
+        .sheet(item: $exported) { file in
+            ShareSheet(items: [file.url]).ignoresSafeArea()
+        }
+        .accessibilityIdentifier("details-sheet")
+    }
+
+    // An agent
+
+    private func agentHero(_ agent: AgentState) -> some View {
+        let session = channel.sessions.first { $0.agent == agent.id }
+        let status = session?.status ?? agent.status
+        let waiting = session?.queued ?? 0
+        let doing = status.isBusy ? store.views[channel.id].flatMap { doingNow(agent.id, in: $0.messages) } : nil
+        let owner = store.snapshot?.isOwner == true
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                AgentFace(look: agent.face, size: Theme.hero, busy: status.isBusy)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(agent.name).font(Theme.title).lineLimit(1)
+                    HStack(spacing: 8) {
+                        StatusTag(status: status)
+                        if waiting > 0 {
+                            Text(trn(waiting, "{n} waiting", "{n} waiting")).font(Theme.small).foregroundStyle(Theme.muted)
+                        }
+                    }
+                }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("details-agent")
+            // What it's on now, under who it is: a spinner and the step, while it works.
+            if let doing {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Spinner(size: 12).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2 }
+                    Text(inlineMarkdown(doing)).font(Theme.text).fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("details-now")
+            }
+            if agent.paused {
+                Text(tr("Paused. It starts nothing new until resumed.")).font(Theme.small).foregroundStyle(Theme.warn)
+                    .accessibilityIdentifier("details-paused")
+            }
+            if !agent.role.isEmpty {
+                Text(agent.role).font(Theme.small).foregroundStyle(Theme.muted).lineLimit(3)
+            }
+            HStack(spacing: 8) {
+                if owner {
+                    Button(agent.paused ? tr("Resume") : tr("Pause")) {
+                        Task { await store.run(.pauseAgent(agent: agent.id, paused: !agent.paused)) }
+                    }
+                    .buttonStyle(.bordered).controlSize(.small)
+                    .accessibilityHint(agent.paused ? tr("Start what waits for it again") : tr("Let it finish this turn, then start nothing new until resumed"))
+                    .accessibilityIdentifier("details-pause")
+                }
+                Spacer(minLength: 0)
+                more
+            }
+        }
+    }
+
+    @ViewBuilder private func about(_ agent: AgentState) -> some View {
+        VStack(spacing: 0) {
+            fact(tr("Runs on"), agent.runsOn) {
+                if let kind = agent.providerKind { ProviderMark(kind: kind) } else { Image(systemName: "cpu").foregroundStyle(Theme.muted) }
+            }
+            if let branch = agent.branch {
+                Theme.border.frame(height: 1)
+                fact(tr("Branch"), branch.name) { Image(systemName: "arrow.triangle.branch").foregroundStyle(Theme.muted) }
+            }
+        }
+        .boxed(Theme.cardRadius)
+    }
+
+    private func fact<Icon: View>(_ title: String, _ value: String, @ViewBuilder icon: () -> Icon) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            icon().font(Theme.text).frame(width: 16)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(Theme.small).foregroundStyle(Theme.muted)
+                Text(value).font(Theme.text).lineLimit(2).truncationMode(.middle)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 10)
+        .accessibilityElement(children: .combine)
+    }
+
+    // A channel
+
+    private var channelHero: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                Image(systemName: "number").font(.system(size: 22, weight: .medium)).foregroundStyle(Theme.muted)
+                    .frame(width: Theme.hero, height: Theme.hero)
+                    .background(Theme.selected, in: RoundedRectangle(cornerRadius: Theme.cardRadius))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(channel.name).font(Theme.title).lineLimit(1)
+                    Text(trn(channel.members.count, "{n} agent", "{n} agents")).font(Theme.small).foregroundStyle(Theme.muted)
+                }
+                .accessibilityElement(children: .combine)
+                // Editing a channel isn't on the phone yet, so the menu is its only action.
+                Spacer(minLength: 0)
+                more
+            }
+            Text(channel.topic.isEmpty ? tr("No topic") : channel.topic).font(Theme.small).foregroundStyle(Theme.muted).lineLimit(3)
+        }
+    }
+
+    private var members: some View {
+        let snapshot = store.snapshot
+        let agents = channel.members.compactMap { snapshot?.agent($0) }
+        return VStack(spacing: 0) {
+            ForEach(Array(agents.enumerated()), id: \.element.id) { index, agent in
+                if index > 0 { Theme.border.frame(height: 1) }
+                HStack(spacing: 10) {
+                    AgentFace(look: agent.face, size: 28)
+                    Text(agent.name).font(Theme.text).lineLimit(1)
+                    if channel.lead == agent.id {
+                        Text(tr("Lead")).font(Theme.small).foregroundStyle(Theme.info)
+                            .padding(.horizontal, 6).frame(minHeight: 18)
+                            .background(Theme.infoBg, in: RoundedRectangle(cornerRadius: Theme.chipRadius))
+                    }
+                    Spacer(minLength: 4)
+                    StatusTag(status: channel.sessions.first { $0.agent == agent.id }?.status ?? agent.status)
+                }
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .accessibilityElement(children: .combine)
+            }
+            if agents.isEmpty {
+                Text(tr("No agents here yet.")).font(Theme.small).foregroundStyle(Theme.muted)
+                    .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .boxed(Theme.cardRadius)
+    }
+
+    // Both
+
+    /// The rest of what can be done with the chat: saving it as Markdown.
+    private var more: some View {
+        Menu {
+            Button {
+                exporting = true
+                Task {
+                    let name = channel.kind == .direct ? channel.name : "#" + channel.name
+                    if let url = await store.exportChat(channel.id, name: name) { exported = ExportedFile(url: url) }
+                    exporting = false
+                }
+            } label: {
+                Label(tr("Export chat…"), systemImage: "doc")
+            }
+            .accessibilityIdentifier("export-chat")
+        } label: {
+            Group {
+                if exporting { ProgressView().controlSize(.small) } else { Image(systemName: "ellipsis") }
+            }
+            .foregroundStyle(Theme.muted)
+            .frame(width: 32, height: 32)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel(tr("More"))
+        .accessibilityIdentifier("details-more")
+    }
+
+    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(Theme.small.weight(.medium)).foregroundStyle(Theme.muted)
+            content()
+        }
+    }
+}
+
+/// A file made to be shared.
+private struct ExportedFile: Identifiable {
+    let url: URL
+    var id: URL { url }
+}
+
+/// The system's share sheet, for a file the app made.
+private struct ShareSheet: UIViewControllerRepresentable {
+    let items: [Any]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}

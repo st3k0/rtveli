@@ -140,3 +140,10 @@ private func client(_ answers: [ScriptedTransport.Answer]) throws -> (APIClient,
     await #expect(throws: APIError.insecureHost) { try await api.state() }
     #expect(transport.asked.isEmpty)
 }
+
+@Test func aChatIsExportedFromItsOwnAddress() async throws {
+    let (api, transport) = try client([.init(body: Data("# harvest\n".utf8))])
+    let text = try await api.exportChat(channel: 4)
+    #expect(text == Data("# harvest\n".utf8))
+    #expect(transport.asked.first?.url?.path == "/api/channels/4/export")
+}

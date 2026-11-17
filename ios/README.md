@@ -13,7 +13,9 @@ notifications while the app is open or just left. Under the message box, **Plan 
 several** (in a channel, then **Keep this one** or **Keep and merge** on the attempts card) and,
 for a message to one agent, the model that answers it. What waits for a busy agent can go sooner
 or later, run now or be taken out, and owners can pause the agent; holding a message offers
-**Fork from here** to owners. A drawer over the chats opens the workflows (when each runs,
+**Fork from here** to owners. The chat's title opens its details: an agent's face, status and the
+step it's on while it works, with Pause and **Export chat…** in its … menu; a channel's members
+and how each is. A drawer over the chats opens the workflows (when each runs,
 and a button to start it), usage (the last thirty days, budgets, who spent it) and the people
 here; the rings at the top of the list show how much of each provider's plan is left, and open
 every window of it. Not yet: the task board, branch review, and editing agents, channels,
@@ -90,6 +92,9 @@ demo each time, a server's or the desktop app's: it expects the demo's empty cha
   clients. `locales/template.json` is built by reading these calls out of the source, so the string
   comes first and is a plain literal: no `\(…)` in it, no argument label, no constant in its place.
   After adding or changing one: `RTVELI_UPDATE_LOCALES=1 cargo test -p rtveli-i18n`.
+- **One design system with the other clients.** Colours, fills, corners and text sizes come from
+  `Theme`, which mirrors `ui/style.rs` (and the palette in `retone`) and the `:root` of `style.css`.
+  A view uses a token there rather than a value of its own; change all three together.
 - **Shared with the other clients:** the history's grouping (`Present/Blocks.swift`, `ui::message::blocks`,
   `blocks()` in `app.js`), agents' avatars (`Present/Avatar.swift`, `ui::avatar`, `SHAPES` and
   `SWATCHES` in `app.js`) and providers' marks (`Assets.xcassets/Providers`, `ui::logos`, `LOGOS` in

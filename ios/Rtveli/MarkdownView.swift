@@ -63,7 +63,7 @@ private struct MarkdownBlockView: View, Equatable {
                 .font(Theme.text)
                 .padding(10)
             }
-            .background(Theme.tone.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
+            .boxed()
         case .rule:
             Divider()
         }
@@ -87,7 +87,7 @@ private struct CodeBlock: View {
                 .padding(.trailing, 28)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.tone, in: RoundedRectangle(cornerRadius: 10))
+        .boxed()
         .overlay(alignment: .topTrailing) {
             Button {
                 UIPasteboard.general.string = text

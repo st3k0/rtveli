@@ -417,3 +417,24 @@ private func snapshotFixture() throws -> Snapshot { try decode(Snapshot.self, "s
     #expect(BudgetState(agent: nil, limit: dollars, name: nil, spent: spent).text == "$2.17 of $20.00 this month")
     #expect(BudgetState(agent: 3, limit: tokens, name: "Eka", spent: spent).text == "500k tokens of 500k tokens today")
 }
+
+// Details
+
+@Test func whatAnAgentIsOnIsTheStepItRuns() {
+    let messages = [
+        tool(1, "Read a.rs", at: noon),
+        tool(2, "Run `cargo test`", at: noon, status: .inProgress),
+        Message(id: 3, author: dato, at: noon, body: .tool(ToolCall(title: "Read b.rs", status: .inProgress))),
+        Message(id: 4, author: rusa, at: noon, body: .agent(text: "Running the tests.")),
+    ]
+    #expect(doingNow(1, in: messages) == "Run `cargo test`")
+    #expect(doingNow(2, in: messages) == "Read b.rs")
+    #expect(doingNow(3, in: messages) == nil)
+    #expect(doingNow(1, in: Array(messages.prefix(1))) == nil)
+}
+
+@Test func agentsStatusesReadAsTheOtherClientsSayThem() {
+    #expect(statusWord(Status.ready) == "ready")
+    #expect(statusWord(Status.working) == "working")
+    #expect(statusWord(Status(rawValue: "Napping")) == "napping")
+}
