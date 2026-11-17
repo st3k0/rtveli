@@ -29,21 +29,22 @@ pub fn view(app: &App, k: &Kit) -> El {
     ] {
         rail = rail.child(section_button(app, section, glyph, &tr(label), k));
     }
-    let market = app.pane == Pane::Market;
-    rail = rail.child(button(
-        "rail-market",
-        &tr("Marketplace"),
-        icon(&icons::STORE, 20.0).color(if market { k.c.text_base } else { k.c.text_muted }),
-        market,
-        App::open_market,
-        k,
-    ));
     rail = rail.child(spacer());
     for kind in providers_in_use(app) {
         rail = rail.child(provider(app, kind, k));
     }
+    // The foot of the rail: what's added to the workspace, how it's set up, help, and whose it is.
     let settings = app.pane == Pane::Settings;
+    let market = app.pane == Pane::Market;
     rail.child(el().w(24.0).h(1.0).my(4.0).fill(k.c.border_weak))
+        .child(button(
+            "rail-market",
+            &tr("Marketplace"),
+            icon(&icons::STORE, 20.0).color(if market { k.c.text_base } else { k.c.text_muted }),
+            market,
+            App::open_market,
+            k,
+        ))
         .child(button(
             "rail-settings",
             &tr("Settings"),
