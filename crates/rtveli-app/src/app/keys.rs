@@ -94,9 +94,10 @@ impl App {
             self.shortcuts = false;
             return true;
         }
-        if self.create_menu || self.workspace_menu {
+        if self.create_menu || self.workspace_menu || self.details_menu {
             self.create_menu = false;
             self.workspace_menu = false;
+            self.details_menu = false;
             return true;
         }
         if self.close_floating_details() {

@@ -1664,11 +1664,12 @@ fn the_window_connects_to_a_server_and_back() {
     assert_on_screen(&rt, &["open-connect"]);
 }
 
-/// Export chat, in the details: it asks where, then saves the chat as Markdown.
+/// Export chat, in the details' more menu: it asks where, then saves the chat as Markdown.
 #[test]
 fn a_chat_is_saved_as_markdown() {
     let dir = tempfile::tempdir().unwrap();
     let mut rt = preview(scenes::team);
+    press(&mut rt, "details-more");
     press(&mut rt, "export-chat");
     let asked = rt.file_dialog().map(|(kind, options)| (kind, options.file_name.clone()));
     assert_eq!(asked, Some((rune::FileDialogKind::Save, Some("harvest.md".to_string()))));
