@@ -570,6 +570,7 @@ fn owners_edit_and_delete_agents_and_channels_as_the_web_sends_them() {
         "folder": folder, "fallback": { "kind": "codex", "model": "gpt-6-luna" }, "effort": null,
         "look": { "shape": "triangle", "color": "teal" }, "isolated": true,
         "mcp_servers": [{ "name": "docs", "source": "https://mcp.example.com/docs" }], "needs_review": true,
+        "browser": true,
     });
     let update = json!({ "command": "update_agent", "agent": rusa, "spec": spec });
     assert_eq!(server.command(&server.lela, update.clone()).0, 403, "members don't change agents");
@@ -582,7 +583,12 @@ fn owners_edit_and_delete_agents_and_channels_as_the_web_sends_them() {
     assert_eq!(agent["fallback"]["model"], "gpt-6-luna");
     assert_eq!(agent["mcp_servers"][0]["name"], "docs");
     assert_eq!(agent["needs_review"], true);
+    assert_eq!(agent["browser"], true);
     assert_eq!(agent["look"]["shape"], "triangle");
+    assert_eq!(server.command(&server.lela, json!({ "command": "check_browser" })).0, 403, "owners look for Browse");
+    let (status, answer) = server.command(&server.owner, json!({ "command": "check_browser" }));
+    assert_eq!(status, 200, "{answer}");
+    assert!(server.get(&server.owner, "/api/state").1["browser_installed"].is_boolean());
 
     let harvest = ids(&state, "channels", "harvest");
     let delete = json!({ "command": "delete_channel", "channel": harvest });

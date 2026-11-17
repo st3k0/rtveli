@@ -138,6 +138,14 @@ cargo run -p rtveli-app
   hears it as a new message). Rtveli approves these itself and limits handoff chains (4 deep, 20 an
   hour per channel). Everything else an agent asks to do still comes to you. Give an agent MCP
   servers of its own on its page (More options): a command it starts or an address it reaches.
+- **The browser.** Turn on **Can use the browser** on an agent's page (More options) and it opens
+  pages, clicks and types in your own browser, with your sign-ins, through
+  [Browse](https://opencode.ai/product/browse) and its browser extension, which you install
+  yourself (Settings → Providers says whether Rtveli finds it). Each step asks first until you
+  choose **Always allow**. For a sign-in, a code or a payment the agent hands you the tab: the
+  chat, Waiting on you and a notification say **Rusa is waiting for you in the browser**, and the
+  agent carries on once you press Continue on the page. Agents run where Rtveli does, so on a server
+  it's the server's browser.
 - **Providers:** Claude Code, Codex (your installed `codex`, through its own app-server protocol), Gemini
   (the Gemini CLI), OpenCode, Cursor, Grok Build, Cline and Nous Research's Hermes Agent (each in its
   own ACP mode), any ACP agent
@@ -171,7 +179,8 @@ cargo run -p rtveli-app
   shows under your message, each task's status moving as the work does.
 - **Waiting on you.** One page (the bell on the rail, or ⌘0) lists what every chat holds up, and
   each card answers its own without opening the chat: an agent's permission question, a question
-  it asked you, a workflow at an approval step and an agent held by a budget come first; then work
+  it asked you, an agent waiting for you in the browser, a workflow at an approval step and an
+  agent held by a budget come first; then work
   that's over, a task ready to check and checks failing on a pull request the agent has stopped
   fixing. In the desktop app for now; a server sends the same list (`needs` in `/api/state`) for
   the web client and the phone to show.
@@ -297,7 +306,7 @@ write in channels, answer questions and approvals, and run workflows; making age
 workflows stays with owners. In the web client an owner makes, edits and deletes agents and channels
 (Edit agent / Edit channel in the details panel): provider and model, from the models the provider
 lists, a fallback, an OpenAI-compatible API with its key's environment variable, MCP servers of its
-own, a branch of its own and whether merging needs a review, and a channel's members and lead.
+own, whether it can use the browser, a branch of its own and whether merging needs a review, and a channel's members and lead.
 Docker, systemd, HTTPS and backups: [docs/self-hosting.md](docs/self-hosting.md).
 
 Teammates open their link in a browser, or in the desktop app: **Connect to a server…** in

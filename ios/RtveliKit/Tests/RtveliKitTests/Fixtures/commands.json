@@ -203,7 +203,8 @@
         }
       ],
       "needs_review": true,
-      "plan_first": true
+      "plan_first": true,
+      "browser": true
     }
   },
   {

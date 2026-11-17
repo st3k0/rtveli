@@ -127,6 +127,18 @@ private func agent(_ id: AgentID, _ name: String, servers: [McpServer] = []) -> 
     #expect(changed.fallback == spec.fallback && changed.mcpServers == spec.mcpServers)
 }
 
+@Test func theBrowserSwitchIsKeptAndSentOnlyForAgentPrograms() throws {
+    var spec = try #require(agent(2, "Dato").spec)
+    spec.browser = true
+    var draft = AgentDraft(agent: 2, spec: spec, face: Look(shape: "gem", color: "teal"))
+    #expect(draft.browser && draft.spec.browser, "saving from the phone keeps it on")
+    draft.browser = false
+    #expect(!draft.spec.browser)
+    let api = AgentSpec(
+        name: "Nino", instructions: "", provider: .object(["kind": "open_ai", "model": "gpt-5"]), folder: "/a/Nino", browser: true)
+    #expect(!AgentDraft(agent: 4, spec: api, face: Look(shape: "round", color: "red")).spec.browser)
+}
+
 @Test func anAgentOnAnApiKeepsItsProviderUntilAnotherIsPicked() {
     let api: JSONValue = .object(["kind": "open_ai", "base_url": "https://api.example.com/v1", "model": "gpt-5"])
     let spec = AgentSpec(name: "Nino", instructions: "", provider: api, folder: "/a/Nino")

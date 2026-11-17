@@ -69,6 +69,14 @@ struct AgentForm: View {
                 } footer: {
                     Text(tr("What people ask, it first answers with a plan, and changes nothing until someone approves it."))
                 }
+                if draft.picksModel {
+                    Section {
+                        Toggle(tr("Can use the browser"), isOn: $draft.browser)
+                            .accessibilityIdentifier("agent-browser")
+                    } footer: {
+                        Text(tr("It can open pages, click and type in your own browser, through Browse and its browser extension. Sign-ins, codes and payments are handed to you, and each step asks first until you allow it."))
+                    }
+                }
             }
             .navigationTitle(draft.agent == nil ? tr("New agent") : trf("Edit {name}", ["name": draft.name]))
             .navigationBarTitleDisplayMode(.inline)

@@ -65,7 +65,11 @@ fn thread_start_params(cwd: &Path, model: Option<&str>, effort: Option<Effort>, 
         .map(|s| match s {
             McpServer::Stdio { name, command, args, env } => {
                 let env: Map<String, Value> = env.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
-                (name.clone(), json!({ "command": command.to_string_lossy(), "args": args, "env": env }))
+                let mut server = json!({ "command": command.to_string_lossy(), "args": args, "env": env });
+                if name == crate::browse::NAME {
+                    server["tool_timeout_sec"] = json!(crate::browse::TOOL_TIMEOUT_SECS);
+                }
+                (name.clone(), server)
             }
             McpServer::Http { name, url } => (name.clone(), json!({ "url": url })),
         })
@@ -557,7 +561,15 @@ mod tests {
         assert_eq!(params["model"], "gpt-6-luna");
         assert_eq!(params["config"]["mcp_servers"]["rtveli"]["args"], json!(["--mcp"]));
         assert_eq!(params["config"]["mcp_servers"]["rtveli"]["env"]["RTVELI_HUB_TOKEN"], "t");
+        assert!(params["config"]["mcp_servers"]["rtveli"].get("tool_timeout_sec").is_none());
         let plain = thread_start_params(Path::new("/w"), None, None, &[]);
         assert!(plain.get("model").is_none() && plain["config"].get("model_reasoning_effort").is_none());
+    }
+
+    #[test]
+    fn browse_may_wait_for_the_person_longer_than_codexs_minute() {
+        let browse = crate::browse::server("/bin/browse".into());
+        let params = thread_start_params(Path::new("/w"), None, None, &[browse]);
+        assert_eq!(params["config"]["mcp_servers"]["browse"]["tool_timeout_sec"], 660);
     }
 }

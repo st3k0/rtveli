@@ -119,16 +119,41 @@ impl App {
             let id = channel.id;
             let group = (channel.kind == ChannelKind::Group).then(|| channel.name().to_string());
             for need in &needs {
-                let Need::Permission { channel: here, agent, request } = need else { continue };
-                if *here != id {
+                // An agent asks, or hands the person a tab in their browser: told once each.
+                let (here, agent, key, alert) = match need {
+                    Need::Permission { channel, agent, request } => (
+                        *channel,
+                        *agent,
+                        request.title.clone(),
+                        Alert {
+                            title: trf("{name} asks to", &[("name", &self.agent_name(*agent))]),
+                            body: request.title.clone(),
+                        },
+                    ),
+                    Need::Browser { channel, agent, text } => (
+                        *channel,
+                        *agent,
+                        format!("browser: {text}"),
+                        Alert {
+                            title: trf(
+                                "{name} is waiting for you in the browser",
+                                &[("name", &self.agent_name(*agent))],
+                            ),
+                            body: if text.is_empty() {
+                                tr("Finish there, then press Continue on the page.")
+                            } else {
+                                text.clone()
+                            },
+                        },
+                    ),
+                    _ => continue,
+                };
+                if here != id {
                     continue;
                 }
-                let key = (id, *agent, request.title.clone());
+                let key = (id, agent, key);
                 if !self.watch.asked.contains(&key) {
-                    alerts.push(Alert {
-                        title: trf("{name} asks to", &[("name", &self.agent_name(*agent))]),
-                        body: request.title.clone(),
-                    });
+                    alerts.push(alert);
                 }
                 asked.insert(key);
             }

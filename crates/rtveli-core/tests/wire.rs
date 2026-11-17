@@ -122,6 +122,7 @@ fn snapshot() -> Snapshot {
         Status::Working,
         2,
     );
+    rusa_state.agent.spec.browser = true;
     rusa_state.branch = Some(BranchState {
         name: "rtveli/rusa".into(),
         base: "main".into(),
@@ -234,6 +235,7 @@ fn snapshot() -> Snapshot {
             text: "Squash the commits?".into(),
             options: vec!["Squash".into(), "Keep them".into()],
         },
+        Need::Browser { channel: LAUNCH, agent: RUSA, text: "Sign in to GitHub, then press Continue.".into() },
         Need::Approval {
             channel: LAUNCH,
             workflow: WorkflowId(1),
@@ -306,6 +308,7 @@ fn snapshot() -> Snapshot {
         loading_models: vec![ProviderKind::Gemini],
         checks: Vec::new(),
         checking: Vec::new(),
+        browser_installed: Some(true),
         rules: Vec::new(),
         memories: Vec::new(),
         skills: vec![Skill {
@@ -696,6 +699,7 @@ fn commands() -> Vec<Command> {
                 ],
                 needs_review: true,
                 plan_first: true,
+                browser: true,
                 isolated: true,
                 ..AgentSpec::default()
             },

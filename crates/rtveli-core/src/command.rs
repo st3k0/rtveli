@@ -155,6 +155,9 @@ pub enum Command {
     CheckProvider {
         provider: ProviderKind,
     },
+    /// Look for Browse, the program agents use the browser through (owners). The answer shows in
+    /// `browser_installed`.
+    CheckBrowser,
     /// Post the user's message. In a direct channel it goes to the agent; in a group channel to
     /// the agents it mentions (`@Ada`, `@all`), or to the only agent there is.
     Send {

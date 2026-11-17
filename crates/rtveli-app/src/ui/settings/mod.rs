@@ -27,7 +27,7 @@ pub fn view(app: &App, k: &Kit) -> El {
             Place::Here => vec![workspace(app, k), phones::view(app, k)],
             Place::Server { .. } => vec![workspace(app, k), people::people(app, k)],
         },
-        SettingsTab::Providers => vec![providers(app, k)],
+        SettingsTab::Providers => vec![providers(app, k), browser(app, k)],
         SettingsTab::Usage => usage::view(app, k),
         SettingsTab::Skills => vec![section(mark("Skills"), card(k).child(super::skills::view(app, k)), k)],
         SettingsTab::Memory => {
@@ -325,6 +325,71 @@ fn providers(app: &App, k: &Kit) -> El {
         rows.push(line);
     }
     section(mark("Providers"), style::card_list(rows, k), k)
+}
+
+/// Browse, which agents use the person's browser through: whether it's installed where they run.
+fn browser(app: &App, k: &Kit) -> El {
+    let browsing: Vec<&str> = app.core.agents().iter().filter(|a| a.spec.browser).map(|a| a.name()).collect();
+    let used = if browsing.is_empty() { tr("No agents") } else { browsing.join(", ") };
+    let found =
+        app.core.browser_installed().map(|installed| {
+            let (word, color, detail) = if installed {
+                (tr("Ready"), k.c.success.fg, tr("Agents that may use the browser get it."))
+            } else {
+                (
+                    tr("Not installed"),
+                    k.c.danger.fg,
+                    trf(
+                        "Install Browse and its browser extension from {page}.",
+                        &[("page", rtveli_core::BROWSE_INSTALL_PAGE)],
+                    ),
+                )
+            };
+            row().key("browser-checked").w_full().gap(6.0).child(style::dot(color, 7.0).mt(6.0)).child(
+                text(format!("{word}. {detail}")).font(k.ty.small).color(k.c.text_base).wrap().grow(1.0).shrink(),
+            )
+        });
+    let check = app.core.place().can_manage().then(|| {
+        Button::new(if found.is_some() { tr("Check again") } else { tr("Check") })
+            .variant(ButtonVariant::GhostMuted)
+            .on_press(|s: &mut App| s.check_browser())
+            .build(k)
+            .key("browser-check")
+    });
+    let line = style::card_row()
+        .key("browser-row")
+        .child(
+            row()
+                .size(style::FACE_LIST, style::FACE_LIST)
+                .radius(style::R_ROW)
+                .fill(style::selected(k))
+                .center()
+                .child(icon(&icons::EXTERNAL_LINK, 16.0).color(k.c.text_muted)),
+        )
+        .child(
+            col()
+                .grow(1.0)
+                .shrink()
+                .gap(2.0)
+                .child(
+                    row()
+                        .gap(8.0)
+                        .center_y()
+                        .child(text("Browse").font(k.ty.ui_medium).color(k.c.text_base))
+                        .child(text(used).font(k.ty.small).color(k.c.text_faint).truncate().shrink()),
+                )
+                .child(
+                    text(tr("Lets agents use your own browser, with your sign-ins. Turn it on for an agent in its \
+                             settings."))
+                    .font(k.ty.small)
+                    .color(k.c.text_muted)
+                    .wrap()
+                    .w_full(),
+                )
+                .children(found),
+        )
+        .child(row().gap(4.0).center_y().children(check));
+    section(mark("Browser"), style::card_list(vec![line], k), k)
 }
 
 /// What checking the provider's program found: a dot for how it stands, its version, and what it

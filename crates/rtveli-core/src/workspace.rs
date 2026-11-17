@@ -132,6 +132,12 @@ pub trait Workspace {
         false
     }
 
+    /// Whether Browse, the program agents use the browser through, is installed where they run;
+    /// `None` until someone looked ([`Command::CheckBrowser`]).
+    fn browser_installed(&self) -> Option<bool> {
+        None
+    }
+
     /// The branch of its own an isolated agent works on, and what it has changed.
     fn branch_of(&self, _agent: AgentId) -> Option<BranchState> {
         None
@@ -414,6 +420,9 @@ impl Workspace for Core {
     fn checking_provider(&self, kind: ProviderKind) -> bool {
         Core::checking_provider(self, kind)
     }
+    fn browser_installed(&self) -> Option<bool> {
+        Core::browser_installed(self)
+    }
     fn plan_usage(&self, kind: ProviderKind) -> &[rtveli_model::UsageWindow] {
         Core::plan_usage(self, kind)
     }
@@ -510,6 +519,9 @@ pub struct Snapshot {
     pub checks: Vec<rtveli_model::ProviderCheck>,
     #[serde(default)]
     pub checking: Vec<ProviderKind>,
+    /// Whether Browse is installed on the server, once someone looked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub browser_installed: Option<bool>,
     /// Standing answers to permission questions.
     #[serde(default)]
     pub rules: Vec<rtveli_model::PermissionRule>,
@@ -588,7 +600,8 @@ pub struct ChannelState {
     pub permissions: Vec<Asking>,
     /// Messages still receiving streamed text.
     pub streaming: Vec<MessageId>,
-    /// Whether someone must answer something here: a permission question or an approval.
+    /// Whether someone must answer something here: a permission question or an approval, or an
+    /// agent waits for them in their browser.
     pub asking: bool,
     /// The latest entry, as one line.
     pub preview: Option<Preview>,
@@ -772,6 +785,7 @@ impl Core {
             loading_models: ProviderKind::ALL.into_iter().filter(|&k| Core::loading_models(self, k)).collect(),
             checks: ProviderKind::ALL.into_iter().filter_map(|k| Core::provider_check(self, k).cloned()).collect(),
             checking: ProviderKind::ALL.into_iter().filter(|&k| Core::checking_provider(self, k)).collect(),
+            browser_installed: Core::browser_installed(self),
             rules: Core::rules(self).to_vec(),
             memories: Core::memories(self).to_vec(),
             skills: Core::skills(self).to_vec(),
@@ -813,7 +827,7 @@ impl Core {
             .iter()
             .any(|m| matches!(m.body, MessageBody::Plan { state: rtveli_model::PlanState::Proposed, .. }));
         ChannelState {
-            asking: !permissions.is_empty() || approval_waits || plan_waits,
+            asking: !permissions.is_empty() || approval_waits || plan_waits || !self.browser_waits(id).is_empty(),
             preview: Preview::of(Core::messages(self, id)),
             unread: self.unread_for(reader, id),
             channel: channel.clone(),

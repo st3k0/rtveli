@@ -2,7 +2,8 @@
 //! channel, waiting there, or holding a task of its latest plan, and what each is on (the step it
 //! runs, else its task). It's the one place the chat says so: an agent that stopped is started
 //! again from its row, one held by a budget let through from it, and the chat's Stop is here. An
-//! agent that asks isn't listed: its card, just above, speaks for it. It folds to its header.
+//! agent that asks, or waits for the person in their browser, isn't listed: its card, just
+//! above, speaks for it. It folds to its header.
 //! Also what an agent is on, for the list and the details.
 
 use rtveli_core::model::{AgentId, Channel, MessageBody, Task, TaskId, TaskStatus, ToolStatus};
@@ -27,7 +28,10 @@ pub fn doing_now(app: &App, agent: AgentId, channel: &Channel) -> Option<String>
                 if m.author.agent() == Some(agent)
                     && matches!(call.status, ToolStatus::InProgress | ToolStatus::Pending) =>
             {
-                Some(message::tool_title(call))
+                Some(match call.browse_handoff() {
+                    Some(_) => tr("Waiting for you in the browser"),
+                    None => message::tool_title(call),
+                })
             }
             _ => None,
         });
@@ -40,6 +44,23 @@ pub fn doing_now(app: &App, agent: AgentId, channel: &Channel) -> Option<String>
         .iter()
         .find(|t| t.status == TaskStatus::Doing && t.spec.assignee == Some(agent) && t.spec.channel == Some(channel.id))
         .map(|t| t.spec.title.clone())
+}
+
+/// The agents in the channel waiting for the person in their browser (a sign-in, a code, a
+/// payment), and what each asked them to do there: the core's `Need::Browser`, for one channel.
+pub fn in_browser(app: &App, channel: &Channel) -> Vec<(AgentId, String)> {
+    let mut out: Vec<(AgentId, String)> = Vec::new();
+    for message in app.core.messages(channel.id).iter().rev().take(LOOK_BACK) {
+        if let (MessageBody::Tool(call), Some(agent)) = (&message.body, message.author.agent())
+            && !call.status.is_finished()
+            && !out.iter().any(|(a, _)| *a == agent)
+            && app.core.status(agent, channel.id).is_busy()
+            && let Some(said) = call.browse_handoff()
+        {
+            out.push((agent, said));
+        }
+    }
+    out
 }
 
 /// What the agent is on anywhere: where it's busy first, else a task it's doing.
@@ -117,7 +138,12 @@ fn latest_plan<'a>(app: &'a App, channel: &Channel) -> Vec<&'a Task> {
 
 fn lines(app: &App, channel: &Channel, plan: &[&Task]) -> Vec<Line> {
     let core = &app.core;
-    let asking: Vec<AgentId> = core.permissions(channel.id).iter().map(|(a, _)| *a).collect();
+    let asking: Vec<AgentId> = core
+        .permissions(channel.id)
+        .iter()
+        .map(|(a, _)| *a)
+        .chain(in_browser(app, channel).into_iter().map(|(a, _)| a))
+        .collect();
     let mut out = Vec::new();
     for &agent in &channel.spec.members {
         // Its card says what it asks, and takes the answer.

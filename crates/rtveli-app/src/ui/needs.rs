@@ -65,6 +65,7 @@ fn card(app: &App, need: &Need, k: &Kit) -> El {
         }
         Need::Approval { channel, run, name, text, .. } => approval(app, *channel, *run, name, text, k),
         Need::Plan { channel, agent, message, text, steps } => plan(app, *channel, *agent, *message, text, steps, k),
+        Need::Browser { channel, agent, text } => in_browser(app, *channel, *agent, text, k),
         Need::Held { agent, reason } => held(app, *agent, reason, k),
         Need::Paused { agent, waiting } => paused(app, *agent, *waiting, k),
         Need::Checks { agent, number, failing, .. } => checks(app, *agent, *number, failing, k),
@@ -166,6 +167,21 @@ fn permission(app: &App, channel: ChannelId, agent: AgentId, request: &Permissio
         );
     }
     outer.child(body.child(buttons.child(open_chat(&key, Some(channel), Some(agent), k))))
+}
+
+/// An agent handed the person a tab in their browser. Continue is pressed there, not here.
+fn in_browser(app: &App, channel: ChannelId, agent: AgentId, said: &str, k: &Kit) -> El {
+    let key = format!("need-browser-{}-{}", channel.0, agent.0);
+    let name = name_of(app, Some(agent));
+    let heading = trf("{name} is waiting for you in the browser", &[("name", &name)]);
+    let (outer, mut body) = frame(app, &key, Some(agent), heading, place_of(app, channel), k);
+    // What the agent asked says what to do; when it said nothing, say where Continue is.
+    body = body.child(if said.is_empty() {
+        text(tr("Finish there, then press Continue on the page.")).font(k.ty.ui).color(k.c.text_muted).wrap().w_full()
+    } else {
+        text(said.to_string()).font(k.ty.ui).color(k.c.text_base).wrap().w_full()
+    });
+    outer.child(body.child(row().gap(8.0).child(open_chat(&key, Some(channel), Some(agent), k))))
 }
 
 /// A plan waiting for approval: what it does, its steps, and the answers. Changing it is done

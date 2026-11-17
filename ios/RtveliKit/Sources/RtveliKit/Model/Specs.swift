@@ -24,18 +24,21 @@ public struct AgentSpec: Codable, Hashable, Sendable {
     public var mcpServers: [McpServer]
     public var needsReview: Bool
     public var planFirst: Bool
+    /// It may use the person's web browser, through Browse.
+    public var browser: Bool
 
     enum CodingKeys: String, CodingKey {
         case name, instructions, provider, folder, fallback, effort, look, isolated
         case mcpServers = "mcp_servers"
         case needsReview = "needs_review"
         case planFirst = "plan_first"
+        case browser
     }
 
     public init(
         name: String, instructions: String, provider: JSONValue, folder: String, fallback: JSONValue? = nil,
         effort: String? = nil, look: Look? = nil, isolated: Bool = false, mcpServers: [McpServer] = [],
-        needsReview: Bool = false, planFirst: Bool = false
+        needsReview: Bool = false, planFirst: Bool = false, browser: Bool = false
     ) {
         self.name = name
         self.instructions = instructions
@@ -48,6 +51,7 @@ public struct AgentSpec: Codable, Hashable, Sendable {
         self.mcpServers = mcpServers
         self.needsReview = needsReview
         self.planFirst = planFirst
+        self.browser = browser
     }
 
     public init(from decoder: Decoder) throws {
@@ -63,6 +67,7 @@ public struct AgentSpec: Codable, Hashable, Sendable {
         mcpServers = try c.decodeIfPresent([McpServer].self, forKey: .mcpServers) ?? []
         needsReview = try c.decodeIfPresent(Bool.self, forKey: .needsReview) ?? false
         planFirst = try c.decodeIfPresent(Bool.self, forKey: .planFirst) ?? false
+        browser = try c.decodeIfPresent(Bool.self, forKey: .browser) ?? false
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -78,6 +83,7 @@ public struct AgentSpec: Codable, Hashable, Sendable {
         if !mcpServers.isEmpty { try c.encode(mcpServers, forKey: .mcpServers) }
         if needsReview { try c.encode(needsReview, forKey: .needsReview) }
         if planFirst { try c.encode(planFirst, forKey: .planFirst) }
+        if browser { try c.encode(browser, forKey: .browser) }
     }
 
     /// The kind of provider it runs on (`claude_code`, `open_ai`…).

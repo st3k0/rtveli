@@ -38,6 +38,7 @@ pub fn seed(core: &mut Core, program: &Path, folder: &Path) -> Result<(), CoreEr
             mcp_servers: Vec::new(),
             needs_review: false,
             plan_first: false,
+            browser: false,
         };
         match core.execute(Command::CreateAgent { spec })? {
             Outcome::AgentCreated(id) => Ok(id),
@@ -178,6 +179,7 @@ mod tests {
             mcp_servers: Vec::new(),
             needs_review: false,
             plan_first: false,
+            browser: false,
         }
     }
 

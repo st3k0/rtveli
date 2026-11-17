@@ -112,6 +112,7 @@ pub const SCENES: &[Scene] = &[
     ("mention", mention),
     ("board", board),
     ("needs", needs),
+    ("browser", browser),
     ("queue", queue),
     ("plan-first", plan_first),
     ("several", several),
@@ -169,6 +170,38 @@ pub fn needs(app: &mut App) {
         let _ = app.core.execute(Command::MoveTask { task, status: TaskStatus::Review });
     }
     app.open_needs();
+}
+
+/// Rusa uses the browser and hands a tab over for a sign-in: the card in her chat, above the
+/// box, saying what to do there. (It's on the Waiting on you page too.)
+pub fn browser(app: &mut App) {
+    team(app);
+    let Some(rusa) = app.core.agents().first().map(|a| a.id) else { return };
+    if let Some(spec) = app.core.agent(rusa).map(|a| AgentSpec { browser: true, ..a.spec.clone() }) {
+        let _ = app.core.execute(Command::UpdateAgent { agent: rusa, spec });
+    }
+    let own = direct(app, rusa);
+    event(app, rusa, own, SessionEvent::Ready { session_id: "preview".into(), resumed: false });
+    say(app, own, "Check why the deploy on the dashboard failed.");
+    let opened = SessionEvent::ToolCall(ToolCall {
+        call_id: "b1".into(),
+        title: "mcp__browse__execute".into(),
+        kind: "other".into(),
+        status: ToolStatus::Completed,
+        input: Some(r#"{"code":"await page.goto('https://dash.example.com/deploys')"}"#.into()),
+        ..ToolCall::default()
+    });
+    event(app, rusa, own, opened);
+    let handed = SessionEvent::ToolCall(ToolCall {
+        call_id: "b2".into(),
+        title: "mcp__browse__execute".into(),
+        kind: "other".into(),
+        status: ToolStatus::InProgress,
+        input: Some(r#"{"code":"await handoff('Sign in to the dashboard, then press Continue.')"}"#.into()),
+        ..ToolCall::default()
+    });
+    event(app, rusa, own, handed);
+    app.open_agent(rusa);
 }
 
 /// The team's board: a task in each column, one being written.
@@ -820,6 +853,7 @@ fn add_agent(app: &mut App, name: &str, provider: Provider, instructions: &str) 
         mcp_servers: Vec::new(),
         needs_review: false,
         plan_first: false,
+        browser: false,
     };
     match app.core.execute(Command::CreateAgent { spec }) {
         Ok(Outcome::AgentCreated(id)) => id,

@@ -1341,6 +1341,23 @@ function checkLine(check) {
     el("span", {}, `${word}${check.version ? ` ${check.version}` : ""}. ${check.detail}`));
 }
 
+// Where to get Browse, which agents use the person's browser through.
+const BROWSE_PAGE = "https://opencode.ai/product/browse";
+
+// Browse: which agents may use it, and whether it's installed on the server.
+function browserRow(data) {
+  const browsing = data.agents.filter((a) => a.browser).map((a) => a.name);
+  const found = data.browser_installed;
+  const line = found == null ? null : el("div", { class: `check-line ${found ? "ok" : "bad"}`, id: "browser-checked" }, el("i"),
+    el("span", {}, found ? `${tr("Ready")}. ${tr("Agents that may use the browser get it.")}`
+      : `${tr("Not installed")}. ${trf("Install Browse and its browser extension from {page}.", { page: BROWSE_PAGE })}`));
+  const check = isOwner() ? el("button", { class: "ghost", id: "browser-check", onclick: () => run({ command: "check_browser" }) },
+    found == null ? tr("Check") : tr("Check again")) : null;
+  return el("div", { class: "settings-row", id: "browser-row" }, el("span", { class: "tile" }, icon("external-link", 16)),
+    el("div", { class: "grow" }, el("strong", {}, "Browse"), el("div", { class: "note" }, browsing.length ? browsing.join(", ") : tr("No agents")),
+      el("div", { class: "note" }, tr("Lets agents use your own browser, with your sign-ins. Turn it on for an agent in its settings.")), line), check);
+}
+
 function renderSettings(data) {
   const card = (...children) => el("div", { class: "settings-card" }, ...children);
   const section = (title, ...children) => el("section", {}, el("h3", {}, tr(title)), ...children);
@@ -1386,7 +1403,7 @@ function renderSettings(data) {
           removeButton("sign-out", tr("Sign out"), tr("Sure? Press again"), () => { localStorage.removeItem(TOKEN_KEY); location.reload(); }, { id: "sign-out" })))),
       section(mark("People"), card(...people, isOwner() ? el("div", { class: "settings-row" }, el("button", { onclick: invite }, tr("Invite a teammate"))) : null)),
     ],
-    providers: () => [section(mark("Providers"), card(...providers))],
+    providers: () => [section(mark("Providers"), card(...providers)), section(mark("Browser"), card(browserRow(data)))],
     usage: () => usageParts(),
     skills: () => [section(mark("Skills"), card(...skills(data)))],
     memory: () => [section(mark("What every agent knows"), card(...memories(data)))],
@@ -1466,6 +1483,14 @@ function watch(data) {
     for (const p of c.permissions) {
       const key = `${c.id}:${p.agent}:${p.request.title}`;
       if (!w.asked.has(key)) alerts.push({ channel: c.id, title: trf("{name} asks to", { name: agentName(p.agent) }), body: p.request.title });
+      asked.add(key);
+    }
+    for (const n of (data.needs || []).filter((n) => n.kind === "browser" && n.channel === c.id)) {
+      const key = `${c.id}:${n.agent}:browser: ${n.text}`;
+      if (!w.asked.has(key)) {
+        alerts.push({ channel: c.id, title: trf("{name} is waiting for you in the browser", { name: agentName(n.agent) }),
+          body: n.text || tr("Finish there, then press Continue on the page.") });
+      }
       asked.add(key);
     }
     const unread = c.unread || 0;
@@ -1863,7 +1888,12 @@ function renderChannel(data, view) {
         class: "ghost",
         title: tr("Saves a rule: Rtveli says yes to this for it from now on, in every session."),
         onclick: () => run({ command: "add_permission_rule", agent: p.agent, pattern: p.request.title, allow: true }),
-      }, trf("Always allow for {name}", { name: agentName(p.agent) })) : null)))));
+      }, trf("Always allow for {name}", { name: agentName(p.agent) })) : null)))),
+  // An agent waiting in the person's browser: Continue is pressed on the page, not here.
+  ...inBrowser(channel).map((n) => el("div", { class: "ask", id: `in-browser-${n.agent}` },
+    el("div", { class: "ask-head" }, icon("circle-alert", 14), agentFace(n.agent, 16), el("span", {}, trf("{name} is waiting for you in the browser", { name: agentName(n.agent) }))),
+    el("div", { class: "ask-body" },
+      n.text ? el("div", { class: "said" }, n.text) : el("p", { class: "help" }, tr("Finish there, then press Continue on the page."))))));
   $("stop").hidden = busyIn(channel).length === 0;
 }
 
@@ -2471,10 +2501,16 @@ function planCard(m, channel) {
       el("button", { class: "ghost", id: `plan-${m.id}-discard`, onclick: () => answer({ kind: "discard" }) }, tr("Discard"))) : null);
 }
 
+// The agents here waiting for the person in their browser, and what each asked: the core's needs.
+function inBrowser(channel) {
+  return (state.data?.needs || []).filter((n) => n.kind === "browser" && n.channel === channel.id);
+}
+
 // Agents that are busy but quiet: their avatar and a "working" bubble.
 function working(channel) {
+  const waiting = inBrowser(channel);
   const busyRows = busyIn(channel)
-    .filter((s) => !s.streaming && !channel.permissions.some((p) => p.agent === s.agent))
+    .filter((s) => !s.streaming && !channel.permissions.some((p) => p.agent === s.agent) && !waiting.some((n) => n.agent === s.agent))
     .map((s) => el("div", { class: "working" }, agentFace(s.agent, 32), el("div", { class: "bubble" },
       el("span", { class: "typing" }, el("i"), el("i"), el("i")),
       s.status === "Starting" ? trf("Starting {name}…", { name: agentName(s.agent) }) : trf("{name} is working…", { name: agentName(s.agent) }),
@@ -3402,6 +3438,23 @@ function agentDialog(agent, preset) {
     el("p", { class: "help" }, tr("Its branch merges only once a person or another agent approves it as it is.")));
   const planFirst = el("input", { id: "agent-plan-first", type: "checkbox" });
   planFirst.checked = Boolean(agent?.plan_first);
+  const browser = el("input", { id: "agent-browser", type: "checkbox" });
+  browser.checked = Boolean(agent?.browser);
+  const browserHelp = el("p", { class: "help", id: "agent-browser-help" });
+  const showBrowser = () => {
+    browserHelp.textContent = browser.checked && state.data.browser_installed === false
+      ? trf("Browse isn't installed where this agent runs. Install it and its browser extension from {page}, then save.", { page: BROWSE_PAGE })
+      : tr("It can open pages, click and type in your own browser, through Browse and its browser extension. Sign-ins, codes and payments are handed to you, and each step asks first until you allow it.");
+  };
+  // Turned on, the server looks for Browse, so the form can say if it's missing.
+  browser.addEventListener("change", async () => {
+    if (browser.checked && isOwner()) {
+      await api("/api/command", { method: "POST", body: JSON.stringify({ command: "check_browser" }) });
+      state.data.browser_installed = (await api("/api/state")).browser_installed;
+    }
+    showBrowser();
+  });
+  showBrowser();
   const showReview = () => { reviewPart.hidden = !isolated.checked; };
   isolated.addEventListener("change", showReview);
   showReview();
@@ -3427,6 +3480,7 @@ function agentDialog(agent, preset) {
     reviewPart,
     el("label", { class: "check" }, planFirst, " ", tr("Plan before acting")),
     el("p", { class: "help" }, tr("What people ask, it first answers with a plan, and changes nothing until someone approves it.")),
+    el("label", { class: "check" }, browser, " ", tr("Can use the browser")), browserHelp,
     ...servers.elements,
     agent ? deleteButton("agent-delete", tr("Delete agent"), trf("Delete {name} and its chat? Press again", { name: agent.name }), async () => {
       await api("/api/command", { method: "POST", body: JSON.stringify({ command: "delete_agent", agent: agent.id }) });
@@ -3440,6 +3494,8 @@ function agentDialog(agent, preset) {
       name: name.value, instructions: instructions.value, provider: provider.read(), folder: folder.value,
       fallback: fallback.read(), effort: chosen, look: { ...look }, isolated: isolated.checked,
       mcp_servers: servers.read(), needs_review: isolated.checked && review.checked, plan_first: planFirst.checked,
+      // Chat-only providers take no tools, so no browser.
+      browser: browser.checked && !["ollama", "open_ai"].includes(k),
     };
     const command = agent ? { command: "update_agent", agent: agent.id, spec } : { command: "create_agent", spec };
     const answer = await api("/api/command", { method: "POST", body: JSON.stringify(command) });

@@ -8,6 +8,7 @@
 //! - chat models behind an HTTP API (`http`): Ollama and OpenAI-compatible servers.
 
 pub mod acp;
+pub mod browse;
 pub mod checkup;
 mod codex;
 mod event;

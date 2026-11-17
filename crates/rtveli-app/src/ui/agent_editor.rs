@@ -343,6 +343,7 @@ fn more(app: &App, k: &Kit) -> El {
                 },
                 k,
             ))
+            .children(editor.provider.provider().has_tools().then(|| browser(app, k)))
             .child(model_button(app, Which::Fallback, k))
             .child(
                 text(tr("If the main provider's plan runs out, the agent carries on here, where it stopped."))
@@ -355,6 +356,26 @@ fn more(app: &App, k: &Kit) -> El {
             .child(mcp_servers(app, k));
     }
     out
+}
+
+/// Whether it may use the person's browser, and what that takes: Browse and its extension.
+fn browser(app: &App, k: &Kit) -> El {
+    let on = app.agent_editor.browser;
+    let note = if on && app.core.browser_installed() == Some(false) {
+        trf(
+            "Browse isn't installed where this agent runs. Install it and its browser extension from {page}, \
+             then save.",
+            &[("page", rtveli_core::BROWSE_INSTALL_PAGE)],
+        )
+    } else {
+        tr("It can open pages, click and type in your own browser, through Browse and its browser extension. \
+            Sign-ins, codes and payments are handed to you, and each step asks first until you allow it.")
+    };
+    form::described(
+        Checkbox::new(on).label(tr("Can use the browser")).on_toggle(App::toggle_browser).build(k).key("agent-browser"),
+        &note,
+        k,
+    )
 }
 
 /// The agent's own MCP servers, and a line to add one: a name, and a command or an address.

@@ -2109,7 +2109,8 @@ fn settings_scroll_to_their_end_margin_and_all() {
     let mut rt = Runtime::new(app, ui::view, (1240.0, height), Env::new(true, 2.0));
     rt.poll = Some(poll);
     rt.frame(0.0);
-    let (x, y) = rt.find("settings-page-providers-form").unwrap();
+    // The middle of what shows: the form's own runs past the window's foot.
+    let (x, y) = rt.find("settings-page-providers-scroll").unwrap();
     rt.pointer_move(x, y);
     for _ in 0..20 {
         rt.wheel_xy(x, y, 0.0, -200.0);
@@ -2118,7 +2119,7 @@ fn settings_scroll_to_their_end_margin_and_all() {
     for _ in 0..10 {
         rt.frame(1.0 / 60.0);
     }
-    let last = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("provider-row-custom")).unwrap().rect;
+    let last = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("browser-row")).unwrap().rect;
     let bottom = last[1] + last[3];
     assert!(bottom <= height - 20.0, "the last row ends at {bottom}, in a {height} window");
     assert_eq!(rt.scroll_at_bottom("settings-page-providers-form"), Some(true));
@@ -2631,6 +2632,24 @@ fn an_agent_gets_mcp_servers_of_its_own_from_its_page() {
     let kept: Vec<String> =
         rt.state.core.agent(rusa).unwrap().spec.mcp_servers.iter().map(|s| s.name.clone()).collect();
     assert_eq!(kept, ["docs"]);
+}
+
+#[test]
+fn an_agent_may_use_the_browser_from_its_page() {
+    let mut rt = preview(scenes::chat);
+    let rusa = rt.state.core.agents().iter().find(|a| a.name() == "Rusa").map(|a| a.id).unwrap();
+    set(&mut rt, |app| app.edit_agent(rusa));
+    press(&mut rt, "agent-more");
+    press(&mut rt, "agent-browser");
+    assert!(rt.state.core.browser_installed().is_some(), "turning it on looks for Browse");
+    press(&mut rt, "agent-save");
+    assert!(rt.state.core.agent(rusa).unwrap().spec.browser);
+
+    set(&mut rt, |app| app.edit_agent(rusa));
+    press(&mut rt, "agent-more");
+    press(&mut rt, "agent-browser");
+    press(&mut rt, "agent-save");
+    assert!(!rt.state.core.agent(rusa).unwrap().spec.browser);
 }
 
 /// Choosing a channel's lead, and the lead's plan under the message it answered: its tasks,

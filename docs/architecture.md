@@ -175,6 +175,20 @@ the agent is saved, and a bad command line fails the session before its team tok
 There's deliberately no environment per server: agent specs reach every client, so a command
 inherits Rtveli's environment, where keys belong.
 
+An agent with `AgentSpec.browser` also gets [Browse](https://opencode.ai/product/browse), the
+person's own browser through an extension, as a server named `browse` (`rtveli_agents::browse`),
+between `rtveli` and its own. Rtveli doesn't install it: each session start looks for the program
+on the PATH, then in `$XDG_BIN_HOME` and `~/.local/bin` (an app opened from the Dock has no shell
+PATH), and when it isn't there posts a notice and starts without it. `Command::CheckBrowser` looks
+on demand, and the snapshot carries what it found (`browser_installed`). The prompt tells such an
+agent to leave sign-ins, codes and payments to the person through Browse's handoff, and Codex gets
+an 11-minute tool limit for it, since a hand-back waits up to ten. Browse gives OpenCode its tools
+one by one and every other program a single `execute` that runs scripts, so a hand-back is found
+either way (`ToolCall::browse_handoff`: `mcp__browse__handoff`, or an `execute` whose script calls
+`handoff(`). While one runs in a busy session, `Need::Browser` says so (and the channel's `asking`),
+with what the agent asked the person to do; nothing answers it in Rtveli, since Continue is pressed
+on the page.
+
 ```
 agent ──stdio MCP──► rtveli --mcp ──TCP 127.0.0.1, one JSON line each way──► Hub ──► Core::poll
 ```
@@ -610,7 +624,8 @@ repository never touch each other's files or the user's checkout.
 - **Reading.** Clients mark the open channel read up to its last message while their window or tab
   is in front.
 - **Notifications are the client's.** Each client compares what it sees after a poll with what it saw
-  before: a new permission question, a run waiting for approval, or more unread news in a channel
+  before: a new permission question, an agent waiting in the person's browser (`Need::Browser`), a
+  run waiting for approval, or more unread news in a channel
   (told once no agent there is still working, so a turn is one notification). Nothing is told for
   what was there when the workspace opened, or while the window is in front. The desktop app shows
   system notifications (`notify-rust`, off a background thread; off in Settings, kept as a file in

@@ -26,6 +26,7 @@ pub use crate::workspace::{
     ProviderModels, ProviderUsage, Seen, SessionState, Snapshot, Ticket, WorkflowState, Workspace, time_in,
 };
 pub use jiff::tz::TimeZone;
+pub use rtveli_agents::browse::INSTALL_PAGE as BROWSE_INSTALL_PAGE;
 pub use rtveli_agents::{SessionEvent, ToolCallUpdate, Wake};
 pub use rtveli_model as model;
 

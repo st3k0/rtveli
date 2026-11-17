@@ -170,7 +170,7 @@ fn attention(app: &App, section: Section, k: &Kit) -> Option<Color> {
     let core = &app.core;
     match section {
         Section::Chats => {
-            let asking = core.channels().iter().any(|c| !core.permissions(c.id).is_empty());
+            let asking = core.channels().iter().any(|c| asks(app, c));
             let approving = core
                 .workflows()
                 .iter()
@@ -179,7 +179,7 @@ fn attention(app: &App, section: Section, k: &Kit) -> Option<Color> {
         }
         // An agent asking something, else one at work.
         Section::Agents => {
-            let asking = core.channels().iter().any(|c| !core.permissions(c.id).is_empty());
+            let asking = core.channels().iter().any(|c| asks(app, c));
             if asking {
                 Some(k.c.warning.fg)
             } else {
@@ -277,4 +277,10 @@ fn provider(app: &App, kind: ProviderKind, k: &Kit) -> El {
         .on_press(|s: &mut App| s.open_settings_tab(crate::app::SettingsTab::Providers))
         .on_secondary_press(move |s: &mut App, at, _| s.open_context(crate::app::MenuTarget::Provider(kind), at));
     k.interactive(tile)
+}
+
+/// Whether an agent in the channel waits for the person: a permission question, or a tab handed
+/// to them in their browser.
+pub(super) fn asks(app: &App, channel: &rtveli_core::model::Channel) -> bool {
+    !app.core.permissions(channel.id).is_empty() || !super::activity::in_browser(app, channel).is_empty()
 }

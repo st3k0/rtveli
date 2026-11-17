@@ -27,6 +27,7 @@
       },
       "folder": "/srv/rtveli/agents/Rusa",
       "isolated": false,
+      "browser": true,
       "role": "You fix failing tests.",
       "runs_on": "Claude Code (claude-sonnet-4-5)",
       "on_fallback": false,
@@ -345,6 +346,7 @@
   ],
   "checks": [],
   "checking": [],
+  "browser_installed": true,
   "rules": [],
   "memories": [],
   "skills": [
@@ -394,6 +396,12 @@
         "Squash",
         "Keep them"
       ]
+    },
+    {
+      "kind": "browser",
+      "channel": 1,
+      "agent": 1,
+      "text": "Sign in to GitHub, then press Continue."
     },
     {
       "kind": "approval",

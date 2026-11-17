@@ -47,9 +47,12 @@ public struct Snapshot: Decodable, Equatable, Sendable {
     public var desktop: Bool
     /// Where a new agent's folder goes by default, on the computer agents run on.
     public var agentsFolder: String?
+    /// Agents waiting for the person in their browser: the needs of kind `browser`. The rest of
+    /// what waits is read from the channels.
+    public var browserWaits: [BrowserWait]
 
     enum CodingKeys: String, CodingKey {
-        case me, people, agents, channels, workflows, skills, busy, desktop, models
+        case me, people, agents, channels, workflows, skills, busy, desktop, models, needs
         case planUsage = "plan_usage"
         case agentsFolder = "agents_folder"
     }
@@ -67,12 +70,13 @@ public struct Snapshot: Decodable, Equatable, Sendable {
         busy = try c.decodeIfPresent(Bool.self, forKey: .busy) ?? false
         desktop = try c.decodeIfPresent(Bool.self, forKey: .desktop) ?? false
         agentsFolder = try c.decodeIfPresent(String.self, forKey: .agentsFolder)
+        browserWaits = try c.decodeIfPresent(Lossy<BrowserWait>.self, forKey: .needs)?.items ?? []
     }
 
     init(
         me: Person?, people: [Person] = [], agents: [AgentState] = [], channels: [ChannelState] = [],
         workflows: [WorkflowState] = [], skills: [Skill] = [], models: [ProviderModels] = [], planUsage: [ProviderUsage] = [], busy: Bool = false,
-        desktop: Bool = false, agentsFolder: String? = nil
+        desktop: Bool = false, agentsFolder: String? = nil, browserWaits: [BrowserWait] = []
     ) {
         self.me = me
         self.people = people
@@ -85,6 +89,7 @@ public struct Snapshot: Decodable, Equatable, Sendable {
         self.busy = busy
         self.desktop = desktop
         self.agentsFolder = agentsFolder
+        self.browserWaits = browserWaits
     }
 
     public var isOwner: Bool { me?.role == .owner }
@@ -96,6 +101,11 @@ public struct Snapshot: Decodable, Equatable, Sendable {
     public func models(for agent: AgentID) -> [ModelOption] {
         guard let kind = self.agent(agent)?.providerKind else { return [] }
         return models.first { $0.kind == kind }?.models ?? []
+    }
+
+    /// The agents in a channel waiting for the person in their browser.
+    public func browserWaits(in channel: ChannelID) -> [BrowserWait] {
+        browserWaits.filter { $0.channel == channel }
     }
 
     /// Whether a workflow run still waits for its approval.
@@ -376,6 +386,33 @@ public struct Waiting: Decodable, Hashable, Sendable, Identifiable {
 }
 
 /// An agent asking before it does something.
+/// An agent that handed the person a tab in their browser (a sign-in, a code, a payment) and waits
+/// for them to press Continue there. Other kinds of need don't decode as one.
+public struct BrowserWait: Decodable, Hashable, Sendable {
+    public var channel: ChannelID
+    public var agent: AgentID
+    /// What the agent asked them to do there; empty when it didn't say.
+    public var text: String
+
+    enum CodingKeys: String, CodingKey { case kind, channel, agent, text }
+
+    public init(channel: ChannelID, agent: AgentID, text: String) {
+        self.channel = channel
+        self.agent = agent
+        self.text = text
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        guard try c.decode(String.self, forKey: .kind) == "browser" else {
+            throw DecodingError.dataCorruptedError(forKey: .kind, in: c, debugDescription: "Not a browser wait")
+        }
+        channel = try c.decode(ChannelID.self, forKey: .channel)
+        agent = try c.decode(AgentID.self, forKey: .agent)
+        text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
+    }
+}
+
 public struct Asking: Decodable, Hashable, Sendable {
     public var agent: AgentID
     public var request: PermissionRequest

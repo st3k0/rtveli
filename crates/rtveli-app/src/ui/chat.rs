@@ -28,6 +28,11 @@ pub fn view(app: &App, channel: &Channel, k: &Kit) -> El {
             pane = pane.child(column(permission(app, agent, request, k)));
         }
     }
+    for (agent, said) in super::activity::in_browser(app, channel) {
+        if let Some(agent) = app.core.agent(agent) {
+            pane = pane.child(column(in_browser(app, agent, &said, k)));
+        }
+    }
     if let Some(strip) = super::activity::strip(app, channel, k) {
         pane = pane.child(column(strip));
     }
@@ -348,6 +353,45 @@ fn permission(app: &App, agent: &Agent, request: &PermissionRequest, k: &Kit) ->
                 .child(text(request.title.clone()).font(k.ty.mono).color(k.c.text_base).wrap().w_full())
                 .child(buttons),
         )
+}
+
+/// An agent waiting for the person in their browser: what it asked them to do there. Nothing to
+/// press here, since Continue is on the page; Stop in the strip ends the wait.
+fn in_browser(app: &App, agent: &Agent, said: &str, k: &Kit) -> El {
+    let id = agent.id;
+    let head = row()
+        .w_full()
+        .px(style::M)
+        .py(style::S)
+        .gap(style::S)
+        .center_y()
+        .fill(k.c.warning.bg)
+        .child(rune::icon(&super::icons::CIRCLE_ALERT, 14.0).color(k.c.warning.fg))
+        .child(avatar::agent(app, id, style::FACE_INLINE))
+        .child(
+            text(trf("{name} is waiting for you in the browser", &[("name", agent.name())]))
+                .font(k.ty.small_medium)
+                .color(k.c.text_base)
+                .truncate()
+                .shrink(),
+        );
+    let mut body = col().w_full().padding(style::M).gap(style::S);
+    // What the agent asked says what to do; when it said nothing, say where Continue is.
+    body = body.child(if said.is_empty() {
+        text(tr("Finish there, then press Continue on the page.")).font(k.ty.ui).color(k.c.text_muted).wrap().w_full()
+    } else {
+        text(said.to_string()).font(k.ty.ui).color(k.c.text_base).wrap().w_full()
+    });
+    col()
+        .key(format!("in-browser-{}", id.0))
+        .w_full()
+        .mb(style::S)
+        .radius(style::R_CARD)
+        .clip_rounded(style::R_CARD)
+        .fill(style::subtle(k))
+        .border(1.0, k.c.warning.border)
+        .child(head)
+        .child(body)
 }
 
 /// Who a message here goes to, in a word.

@@ -512,6 +512,7 @@ impl Core {
             }
             Command::LoadModels { provider } => self.load_models(provider),
             Command::CheckProvider { provider } => self.check_provider(provider),
+            Command::CheckBrowser => Ok(self.check_browser()),
             Command::MergeBranch { agent } => self.merge_branch(agent).map(done),
             Command::ReviewBranch { agent, approve, note } => {
                 let by = match &self.actor {
@@ -693,6 +694,7 @@ fn normalized_agent(spec: &AgentSpec) -> AgentSpec {
             .collect(),
         needs_review: spec.needs_review,
         plan_first: spec.plan_first,
+        browser: spec.browser,
     }
 }
 

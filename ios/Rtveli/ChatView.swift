@@ -258,7 +258,7 @@ private struct WorkingRows: View {
     var body: some View {
         let snapshot = store.snapshot
         let name = { (agent: AgentID) in snapshot?.agentName(agent) ?? "" }
-        let asking = Set(channel.permissions.map(\.agent))
+        let asking = Set(channel.permissions.map(\.agent) + (snapshot?.browserWaits(in: channel.id).map(\.agent) ?? []))
         ForEach(channel.busySessions.filter { !$0.streaming && !asking.contains($0.agent) }, id: \.agent) { session in
             row(session.agent, snapshot) {
                 ProgressView().controlSize(.small)
@@ -412,7 +412,7 @@ private struct QueueList: View {
 }
 
 /// Agents' permission questions, above the box: a strip saying who asks across the top, then
-/// what it wants to do and the answers it offers.
+/// what it wants to do and the answers it offers. Then agents waiting in the person's browser.
 private struct Asks: View {
     @Environment(WorkspaceStore.self) private var store
     let channel: ChannelState
@@ -450,6 +450,23 @@ private struct Asks: View {
             .padding(.horizontal, 12).padding(.top, 8)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("ask")
+        }
+        // An agent waiting in the person's browser: Continue is pressed on the page, not here.
+        ForEach(snapshot?.browserWaits(in: channel.id) ?? [], id: \.agent) { wait in
+            HeadedCard(strip: Theme.warnBg, edge: Theme.waiting) {
+                Image(systemName: "exclamationmark.circle").foregroundStyle(Theme.warn)
+                agentFace(wait.agent, in: snapshot, size: 16)
+                Text(trf("{name} is waiting for you in the browser", ["name": snapshot?.agentName(wait.agent) ?? ""]))
+            } content: {
+                if wait.text.isEmpty {
+                    Text(tr("Finish there, then press Continue on the page.")).foregroundStyle(.secondary)
+                } else {
+                    Text(wait.text).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.horizontal, 12).padding(.top, 8)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("in-browser-\(wait.agent)")
         }
     }
 }

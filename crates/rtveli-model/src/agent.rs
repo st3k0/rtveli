@@ -363,6 +363,10 @@ pub struct AgentSpec {
     /// It proposes a plan and waits for approval before carrying out what people ask.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub plan_first: bool,
+    /// It may use the person's web browser, through Browse's MCP server, named
+    /// [`McpServerSpec::BROWSE`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub browser: bool,
 }
 
 /// A verdict on an isolated agent's branch, as it was at one commit: someone (a person, or
@@ -393,6 +397,8 @@ pub struct McpServerSpec {
 impl McpServerSpec {
     /// The name Rtveli's own team tools go by.
     pub const RESERVED: &'static str = "rtveli";
+    /// The name Browse's server goes by for an agent that may use the browser.
+    pub const BROWSE: &'static str = "browse";
 
     /// Whether it's reached at an address rather than started.
     pub fn is_address(&self) -> bool {
@@ -469,6 +475,9 @@ impl AgentSpec {
             if self.mcp_servers[..i].iter().any(|s| s.name.trim().eq_ignore_ascii_case(server.name.trim())) {
                 return Err(SpecError::McpNameTaken);
             }
+            if self.browser && server.name.trim().eq_ignore_ascii_case(McpServerSpec::BROWSE) {
+                return Err(SpecError::McpNameBrowse);
+            }
         }
         Ok(())
     }
@@ -500,6 +509,8 @@ pub enum SpecError {
     McpNameReserved,
     #[error("Two MCP servers have the same name: give each its own.")]
     McpNameTaken,
+    #[error("browse is the name of the browser this agent uses: give the MCP server another.")]
+    McpNameBrowse,
     #[error("Enter the command that starts the MCP server, or its address.")]
     McpSourceEmpty,
 }
@@ -573,6 +584,20 @@ mod tests {
         assert_eq!(same.validate(), Err(SpecError::FallbackSame));
         let codex = AgentSpec { fallback: Some(Provider::Codex { model: Some("gpt-6-luna".into()) }), ..spec("Ada") };
         assert_eq!(codex.validate(), Ok(()));
+    }
+
+    #[test]
+    fn a_server_named_browse_is_refused_while_the_browser_is_on() {
+        let browse = McpServerSpec { name: "Browse".into(), source: "browse mcp".into() };
+        let by_hand = AgentSpec { mcp_servers: vec![browse], ..spec("Ada") };
+        assert_eq!(by_hand.validate(), Ok(()), "without the browser, the name is free");
+        let both = AgentSpec { browser: true, ..by_hand };
+        assert_eq!(both.validate(), Err(SpecError::McpNameBrowse));
+        // Off, it is left out of the JSON, so clients that don't know it read the same agent.
+        let json = serde_json::to_value(spec("Ada")).unwrap();
+        assert!(json.get("browser").is_none());
+        let on = serde_json::to_value(AgentSpec { browser: true, ..spec("Ada") }).unwrap();
+        assert_eq!(on["browser"], true);
     }
 
     #[test]
