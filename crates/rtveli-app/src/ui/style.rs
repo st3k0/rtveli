@@ -56,7 +56,15 @@ pub const DIALOG: f32 = 560.0;
 /// The background with a little of the text colour in it: a fill that shows on the background in
 /// light and dark alike. Views use the named fills below rather than an amount of their own.
 pub fn tone(k: &Kit, amount: f32) -> Color {
-    k.c.bg_base.mix(k.c.text_base, amount)
+    mix(k.c.bg_base, k.c.text_base, amount)
+}
+
+/// `t` of the way from `a` to `b` in Oklab, as the web client's `color-mix(in oklab, …)` does.
+/// `Color::mix` goes straight in linear light, where 4% of white over a dark card is a big step
+/// and 4% of black over white hardly any.
+pub fn mix(a: Color, b: Color, t: f32) -> Color {
+    let (x, y) = (a.to_oklab(), b.to_oklab());
+    Color::from_oklab([0, 1, 2, 3].map(|i| x[i] + (y[i] - x[i]) * t))
 }
 
 /// Cards and blocks: a box that sits on the background without shouting.
@@ -305,7 +313,7 @@ pub fn toggle_chip(
 
 /// What a chip or pick that's on is filled with: a little of the accent.
 pub fn chosen(k: &Kit) -> Color {
-    k.c.bg_base.mix(k.c.bg_accent, 0.16)
+    mix(k.c.bg_base, k.c.bg_accent, 0.16)
 }
 
 /// An icon on a rounded square, standing in for a face: a channel's `#`, a workflow, a program.

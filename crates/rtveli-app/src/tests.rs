@@ -926,7 +926,7 @@ fn notifications_turned_off_before_preferences_had_a_file_stay_off() {
 fn text_comes_in_three_sizes_and_code() {
     use crate::app::TextSize;
     let sizes = |size| {
-        let k = ui::kit(false, size);
+        let k = ui::kit(false, size, crate::app::Accent::default());
         let t = &k.ty;
         let mut text: Vec<f32> = [
             t.ui,
@@ -1424,6 +1424,28 @@ fn the_language_choice_is_kept() {
     assert_eq!(rt.state.prefs.language.as_deref(), Some("en"));
     let json = serde_json::to_string(&rt.state.prefs).unwrap();
     assert!(json.contains(r#""language":"en""#), "{json}");
+}
+
+/// Settings → General picks the accent, which colours the window's buttons at once and is kept
+/// with the preferences; on a Mac, Transparency turns on and off the same way.
+#[test]
+fn the_accent_and_transparency_are_chosen_and_kept() {
+    use crate::app::Accent;
+    let mut rt = preview(scenes::settings);
+    assert_eq!(rt.state.prefs.accent, Accent::Grape, "grape at first");
+    press(&mut rt, "accent-wine");
+    assert_eq!(rt.state.prefs.accent, Accent::Wine);
+    let json = serde_json::to_string(&rt.state.prefs).unwrap();
+    assert!(json.contains(r#""accent":"wine""#), "{json}");
+    let send = ui::kit(false, crate::app::TextSize::Default, Accent::Wine).c.bg_accent;
+    assert_eq!(send, ui::accent_tones(Accent::Wine, false).0, "the kit takes the accent's fill");
+    if cfg!(target_os = "macos") {
+        assert!(!rt.state.prefs.transparent, "opaque at first");
+        press(&mut rt, "transparency");
+        assert!(rt.state.prefs.transparent);
+    } else {
+        assert!(rt.find("transparency").is_none(), "only a Mac window shows what's behind it");
+    }
 }
 
 /// The window's own keys: the shortcut sheet, ⌘1–⌘9 down the list, ⌘N, ⌘F, and Esc back to the

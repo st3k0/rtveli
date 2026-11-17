@@ -22,15 +22,16 @@
   --color-leaf: #4e7f45;
 
   /* The app's dark theme, for what is drawn as the app: the card the chat sits on, its subtle fill,
-     a pill's fill and the hairline, as crates/rtveli-app/src/ui/style.rs mixes them. */
-  --color-app: oklch(27% 0.006 265);
-  --color-app-tone: oklch(30% 0.006 265);
-  --color-app-raised: oklch(34% 0.006 265);
-  --color-app-line: oklch(33% 0.006 265);
-  --color-app-accent: #9f7efb;
-  --color-app-text: #f4f4f5;
-  --color-app-muted: #a1a1aa;
-  --color-app-faint: #6b6b74;
+     a pill's fill, the hairline and the grape accent's fill, as crates/rtveli-app/src/ui/mod.rs
+     (`retone`, `accent_tones`) has them. */
+  --color-app: #1c1b1f;
+  --color-app-tone: #232226;
+  --color-app-raised: #2c2b2f;
+  --color-app-line: #2f2e33;
+  --color-app-accent: #7d40c8;
+  --color-app-text: #eff0f2;
+  --color-app-muted: #a2a5aa;
+  --color-app-faint: #74777c;
   --color-app-sky: oklch(77% 0.14 230);
   --color-add: #4ade80;
   --color-remove: #f87171;

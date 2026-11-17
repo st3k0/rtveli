@@ -53,7 +53,7 @@ pub use palette::{Item, Palette, Target};
 pub use people::{HOOK_COPIED, Hooks, INVITE_COPIED, People, Secret};
 pub use phones::{PHONE_COPIED, Paired, Phones};
 pub use places::{MCP_FLAG, Places};
-pub use prefs::{Prefs, TextSize, Theme};
+pub use prefs::{Accent, Prefs, TextSize, Theme};
 pub use rules::RuleForm;
 pub use skills::SkillForm;
 pub use spend::UsageView;
@@ -647,6 +647,16 @@ impl App {
 
     pub fn set_theme(&mut self, theme: Theme) {
         self.prefs.theme = theme;
+        self.save_prefs();
+    }
+
+    pub fn set_accent(&mut self, accent: Accent) {
+        self.prefs.accent = accent;
+        self.save_prefs();
+    }
+
+    pub fn set_transparent(&mut self, on: bool) {
+        self.prefs.transparent = on;
         self.save_prefs();
     }
 

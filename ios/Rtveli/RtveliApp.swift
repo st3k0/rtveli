@@ -9,11 +9,14 @@ struct RtveliApp: App {
     @State private var store = WorkspaceStore()
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage(Preference.language) private var language = ""
+    @AppStorage(Preference.accent) private var accent = Accent.grape.rawValue
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environment(store)
+                // Prominent buttons and system controls take the accent's fill, white reads on it.
+                .tint((Accent(rawValue: accent) ?? .grape).fill)
                 .onOpenURL { url in
                     // An invite link under the app's own scheme: rtveli://host/#token=…
                     Task { await store.signIn(url.absoluteString) }
@@ -46,6 +49,8 @@ enum Preference {
     static let language = "language"
     /// Whether to notify while the app is in the background.
     static let notify = "notify"
+    /// The accent chosen in Settings (`Accent`'s raw value); grape when unset.
+    static let accent = "accent"
 }
 
 /// Signing in, or the workspace.

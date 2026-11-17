@@ -56,6 +56,54 @@ impl TextSize {
     }
 }
 
+/// The colour of the window's buttons, focus, links and badges. Grape, the logo's, unless
+/// chosen otherwise.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Accent {
+    #[default]
+    Grape,
+    Wine,
+    Vine,
+    Amber,
+    Sky,
+    Graphite,
+}
+
+impl Accent {
+    pub const ALL: [Accent; 6] =
+        [Accent::Grape, Accent::Wine, Accent::Vine, Accent::Amber, Accent::Sky, Accent::Graphite];
+
+    /// Its name for people, translated where shown: `tr(accent.label())`.
+    pub fn label(self) -> &'static str {
+        match self {
+            Accent::Grape => mark("Grape"),
+            Accent::Wine => mark("Wine"),
+            Accent::Vine => mark("Vine"),
+            Accent::Amber => mark("Amber"),
+            Accent::Sky => mark("Sky"),
+            Accent::Graphite => mark("Graphite"),
+        }
+    }
+
+    /// Its name in keys and the web client's `data-accent`.
+    pub fn id(self) -> &'static str {
+        match self {
+            Accent::Grape => "grape",
+            Accent::Wine => "wine",
+            Accent::Vine => "vine",
+            Accent::Amber => "amber",
+            Accent::Sky => "sky",
+            Accent::Graphite => "graphite",
+        }
+    }
+
+    /// Where it is in [`Accent::ALL`].
+    pub fn index(self) -> usize {
+        Accent::ALL.iter().position(|&a| a == self).unwrap_or(0)
+    }
+}
+
 /// A side pane as it was left: open or folded, and how wide.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PaneLayout {
@@ -104,6 +152,9 @@ impl Default for PhonePrefs {
 pub struct Prefs {
     pub theme: Theme,
     pub text_size: TextSize,
+    pub accent: Accent,
+    /// The window shows the desktop, blurred, behind the top bar, the rail and the list (macOS).
+    pub transparent: bool,
     pub notifications: bool,
     pub left: Option<PaneLayout>,
     pub right: Option<PaneLayout>,
@@ -118,6 +169,8 @@ impl Default for Prefs {
         Prefs {
             theme: Theme::default(),
             text_size: TextSize::default(),
+            accent: Accent::default(),
+            transparent: false,
             notifications: true,
             left: None,
             right: None,

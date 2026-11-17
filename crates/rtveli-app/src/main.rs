@@ -207,6 +207,9 @@ fn main() -> ExitCode {
         ..AppSpec::new(if demo_mode() { "Rtveli Demo" } else { "Rtveli" }, (1240.0, 760.0), init, ui::view)
     })
     .on_focus(on_focus)
+    // A Mac window is made able to show what's behind it, so Transparency turns on and off at
+    // once; with it off, the window's colour is drawn opaque over everything.
+    .window_options(rune::WindowOptions { transparent: cfg!(target_os = "macos"), ..rune::WindowOptions::default() })
     .run();
     ExitCode::SUCCESS
 }

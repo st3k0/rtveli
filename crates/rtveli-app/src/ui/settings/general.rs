@@ -1,11 +1,11 @@
 //! General settings: how the window looks, how big its text is, and whether it notifies.
 
 use rtveli_i18n::{mark, tr};
-use rune::El;
+use rune::{El, el, row};
 use rune_kit::{Kit, Switch};
 
 use super::section;
-use crate::app::{App, TextSize, Theme};
+use crate::app::{Accent, App, TextSize, Theme};
 use crate::ui::style;
 
 pub fn view(app: &App, k: &Kit) -> Vec<El> {
@@ -48,7 +48,7 @@ fn appearance(app: &App, k: &Kit) -> El {
     let themes: Vec<String> = Theme::ALL.iter().map(|t| tr(t.label())).collect();
     let size = TextSize::ALL.iter().position(|&t| t == app.prefs.text_size);
     let sizes: Vec<String> = TextSize::ALL.iter().map(|t| tr(t.label())).collect();
-    let rows = vec![
+    let mut rows = vec![
         style::setting_row(
             "setting-theme".into(),
             tr("Theme"),
@@ -79,8 +79,56 @@ fn appearance(app: &App, k: &Kit) -> El {
             ),
             k,
         ),
+        style::setting_row(
+            "setting-accent".into(),
+            tr("Accent"),
+            tr("The colour of buttons, links and what's chosen."),
+            accents(app, k),
+            k,
+        ),
     ];
+    // Only a Mac window shows what's behind it; elsewhere the switch would do nothing.
+    if cfg!(target_os = "macos") {
+        let on = app.prefs.transparent;
+        rows.push(style::setting_row(
+            "setting-transparency".into(),
+            tr("Transparency"),
+            tr("Show your desktop, blurred, behind the rail and the list."),
+            Switch::new(on)
+                .on_toggle(move |s: &mut App| s.set_transparent(!on))
+                .build(k)
+                .key("transparency")
+                .label(tr("Transparency")),
+            k,
+        ));
+    }
     section(mark("Appearance"), style::card_list(rows, k), k)
+}
+
+/// One swatch per accent, in its own fill, a ring around the chosen one.
+fn accents(app: &App, k: &Kit) -> El {
+    let dark = k.dark;
+    let mut out = row().key("accents").role("radiogroup").label(tr("Accent")).gap(4.0).center_y();
+    for (i, accent) in Accent::ALL.into_iter().enumerate() {
+        let chosen = accent == app.prefs.accent;
+        let (fill, _) = crate::ui::accent_tones(accent, dark);
+        let swatch = row()
+            .key(format!("accent-{}", accent.id()))
+            .role("radio")
+            .label(tr(accent.label()))
+            .help(tr(accent.label()))
+            .focusable(true)
+            .checked(chosen)
+            .position_in_set(i + 1, Accent::ALL.len())
+            .size(28.0, 28.0)
+            .radius(14.0)
+            .center()
+            .border(2.0, if chosen { fill } else { rune::Color::TRANSPARENT })
+            .child(el().size(20.0, 20.0).radius(10.0).fill(fill))
+            .on_press(move |s: &mut App| s.set_accent(accent));
+        out = out.child(swatch);
+    }
+    out
 }
 
 /// Whether to be told, while the window is in the background, when an agent needs you or says

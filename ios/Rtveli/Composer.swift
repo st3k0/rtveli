@@ -123,7 +123,7 @@ struct Composer: View {
                     Button(action: send) {
                         Image(systemName: "arrow.up").font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
                             .frame(width: 30, height: 30)
-                            .background(Color.accentColor, in: Circle())
+                            .background(Theme.accentFill, in: Circle())
                             .opacity(draft.canSend && store.uploading == 0 ? 1 : 0.45)
                     }
                     .disabled(!draft.canSend || store.uploading > 0)
