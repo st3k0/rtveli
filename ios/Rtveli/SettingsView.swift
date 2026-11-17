@@ -8,6 +8,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage(Preference.language) private var language = ""
     @AppStorage(Preference.notify) private var notify = false
+    @AppStorage(Preference.accent) private var accent = Accent.grape.rawValue
     @State private var blocked = false
     @State private var confirming = false
 
@@ -27,6 +28,18 @@ struct SettingsView: View {
                                 .font(Theme.small).foregroundStyle(.secondary)
                         }
                     }
+                }
+
+                Section {
+                    Picker(tr("Accent"), selection: $accent) {
+                        ForEach(Accent.allCases) { choice in
+                            Label { Text(choice.label) } icon: { Image(systemName: "circle.fill").foregroundStyle(choice.fill) }
+                                .tag(choice.rawValue)
+                        }
+                    }
+                    .accessibilityIdentifier("accent")
+                } footer: {
+                    Text(tr("The colour of buttons, links and what's chosen."))
                 }
 
                 Section {

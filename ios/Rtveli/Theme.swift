@@ -5,45 +5,53 @@ import SwiftUI
 /// and the web client's (`:root` in `style.css`): two surfaces, a few fills mixed from them, the
 /// status colours, corners and the type scale. Change all three together.
 enum Theme {
-    // Surfaces, cool and a little blue (hue 265 in oklch).
+    // Surfaces, with a trace of the grape's hue (300 in oklch).
 
-    /// The window: the list of chats, behind the cards. oklch(0.952 0.004 265), oklch(0.18 0.006 265).
-    static let window = Color(light: 0xEEEFF2, dark: 0x101214)
-    /// The card a chat and its details sit on. White, and oklch(0.27 0.006 265).
-    static let card = Color(light: 0xFFFFFF, dark: 0x252629)
+    /// The window: the list of chats, behind the cards. oklch(0.965 0.005 300), oklch(0.165 0.008 300).
+    static let window = Color(light: 0xF4F3F6, dark: 0x0F0E11)
+    /// The card a chat and its details sit on. White, and oklch(0.225 0.008 300).
+    static let card = Color(light: 0xFFFFFF, dark: 0x1C1B1F)
     /// Text on the card.
-    static let ink = Color(light: 0x18181B, dark: 0xF4F4F5)
-    static let muted = Color(light: 0x6B6B74, dark: 0xA1A1AA)
-    static let faint = Color(light: 0xA1A1AA, dark: 0x6B6B74)
-    /// A line around a box or between rows. oklch(0.9 0.004 265), and white at 7%.
-    static let border = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.07) : UIColor(rgb: 0xDDDEE1) })
+    static let ink = Color(light: 0x1A1C1F, dark: 0xEFF0F2)
+    static let muted = Color(light: 0x606369, dark: 0xA2A5AA)
+    static let faint = Color(light: 0x8D9096, dark: 0x74777C)
+    /// A line around a box or between rows. oklch(0.9 0.005 300), and white at 8%.
+    static let border = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.08) : UIColor(rgb: 0xDEDDE1) })
 
     // Fills: the card with a little of the ink in it (mixed in oklab), so they show on the card in
     // light and dark alike.
 
     /// Cards and blocks: a box that sits on the card without shouting. 4%.
-    static let tone = Color(light: 0xF4F4F5, dark: 0x2C2D30)
+    static let tone = Color(light: 0xF5F5F5, dark: 0x232226)
     /// Under a finger, where the system's own highlight doesn't apply. 6%.
-    static let hover = Color(light: 0xEFEFEF, dark: 0x2F3134)
+    static let hover = Color(light: 0xEFEFF0, dark: 0x272529)
     /// The chosen row or segment. 9%.
-    static let selected = Color(light: 0xE7E7E8, dark: 0x353639)
+    static let selected = Color(light: 0xE8E8E8, dark: 0x2C2B2F)
     /// Your own messages, and a small pill's fill (a tag). 9%, as `selected`.
     static let bubble = selected
     /// The empty part of a meter. 10%.
-    static let track = Color(light: 0xE5E5E5, dark: 0x36383B)
+    static let track = Color(light: 0xE5E5E6, dark: 0x2E2D31)
+
+    // The accent, as chosen in Settings (grape, the logo's, unless chosen otherwise), in two
+    // tones: a fill white reads on (Send, badges, prominent buttons) and an ink that reads on the
+    // card (accent words and icons). The desktop's `accent_tones()` has the same values.
+
+    static var accent: Accent { Accent(rawValue: UserDefaults.standard.string(forKey: Preference.accent) ?? "") ?? .grape }
+    static var accentFill: Color { accent.fill }
+    static var accentInk: Color { accent.ink }
     /// A chip that's on: the card with 16% of the accent in it.
-    static let chosen = Color(light: 0xE8E3FF, dark: 0x363447)
+    static var chosen: Color { accent.fill.opacity(0.18) }
 
     // States: a colour for the mark or the word, and a tint to fill behind it.
 
-    static let ok = Color(light: 0x03A14A, dark: 0x25D367)
-    static let info = Color(light: 0x1177E7, dark: 0x67A6FB)
-    static let warn = Color(light: 0xD98B09, dark: 0xFCB442)
-    static let bad = Color(light: 0xEA1F2F, dark: 0xFF645F)
-    static let okBg = Color(light: 0xD8F9DD, dark: 0x14361D)
-    static let infoBg = Color(light: 0xE1EFFF, dark: 0x172A44)
-    static let warnBg = Color(light: 0xFFF1D6, dark: 0x3B2A0C)
-    static let badBg = Color(light: 0xFFE0DC, dark: 0x4B1D1B)
+    static let ok = Color(light: 0x007F38, dark: 0x00D463)
+    static let info = Color(light: 0x0065CC, dark: 0x7BB3FF)
+    static let warn = Color(light: 0x8D5E00, dark: 0xEBA000)
+    static let bad = Color(light: 0xC6001F, dark: 0xFF8A82)
+    static let okBg = Color(light: 0xD3FBDA, dark: 0x0F3118)
+    static let infoBg = Color(light: 0xE4F0FF, dark: 0x132946)
+    static let warnBg = Color(light: 0xFFEBD1, dark: 0x3A2400)
+    static let badBg = Color(light: 0xFFE9E6, dark: 0x421C19)
     /// The edge of something that waits on you: the warning colour, softened into the line.
     static let waiting = warn.opacity(0.45)
 
@@ -209,7 +217,7 @@ struct CountPill: View {
             .font(Theme.smallStrong).monospacedDigit()
             .foregroundStyle(.white)
             .padding(.horizontal, 6).padding(.vertical, 2)
-            .background(Color.accentColor, in: Capsule())
+            .background(Theme.accentFill, in: Capsule())
     }
 }
 
@@ -329,7 +337,7 @@ struct ToggleChip<Label: View>: View {
     var body: some View {
         HStack(spacing: 6) {
             if let systemImage {
-                Image(systemName: systemImage).imageScale(.small).foregroundStyle(on ? Color.accentColor : Theme.muted)
+                Image(systemName: systemImage).imageScale(.small).foregroundStyle(on ? Theme.accentInk : Theme.muted)
             }
             label.lineLimit(1)
         }
@@ -337,7 +345,7 @@ struct ToggleChip<Label: View>: View {
         .foregroundStyle(on ? Theme.ink : Theme.muted)
         .padding(.horizontal, 10).frame(minHeight: 26)
         .background(on ? Theme.chosen : .clear, in: Capsule())
-        .overlay(Capsule().strokeBorder(on ? Color.accentColor.opacity(0.45) : Theme.border, lineWidth: 1))
+        .overlay(Capsule().strokeBorder(on ? Theme.accentInk.opacity(0.45) : Theme.border, lineWidth: 1))
         .contentShape(Capsule())
     }
 }
@@ -424,5 +432,46 @@ struct Meter: View {
         }
         .frame(height: 6)
         .accessibilityHidden(true)
+    }
+}
+
+/// The accents Settings offers, as the desktop's (`Accent` in prefs.rs) and the web's.
+enum Accent: String, CaseIterable, Identifiable {
+    case grape, wine, vine, amber, sky, graphite
+
+    var id: String { rawValue }
+
+    /// Its name, translated.
+    var label: String {
+        switch self {
+        case .grape: tr("Grape")
+        case .wine: tr("Wine")
+        case .vine: tr("Vine")
+        case .amber: tr("Amber")
+        case .sky: tr("Sky")
+        case .graphite: tr("Graphite")
+        }
+    }
+
+    var fill: Color {
+        switch self {
+        case .grape: Color(light: 0x7A31CA, dark: 0x7D40C8)
+        case .wine: Color(light: 0xB30069, dark: 0xB8196F)
+        case .vine: Color(light: 0x007835, dark: 0x007F38)
+        case .amber: Color(light: 0x974C00, dark: 0x9F5000)
+        case .sky: Color(light: 0x006A9D, dark: 0x0070A6)
+        case .graphite: Color(light: 0x333333, dark: 0x585858)
+        }
+    }
+
+    var ink: Color {
+        switch self {
+        case .grape: Color(light: 0x7A31CA, dark: 0xC09AFF)
+        case .wine: Color(light: 0xB30069, dark: 0xFE82B6)
+        case .vine: Color(light: 0x007835, dark: 0x58CD78)
+        case .amber: Color(light: 0x974C00, dark: 0xFD923E)
+        case .sky: Color(light: 0x006A9D, dark: 0x51BCFF)
+        case .graphite: Color(light: 0x333333, dark: 0xE4E4E4)
+        }
     }
 }

@@ -217,6 +217,10 @@ cargo run -p rtveli-app
 - **Keys.** ⌘/ lists them all (`?` in the web client). ⌘1–⌘9 open the list's first nine chats, ⌘0 what waits on you, ⌘N
   makes an agent, ⌘F searches what was said, and Esc goes back from a page (from a field, press it
   twice: the first leaves the field). Ctrl instead of ⌘ off macOS.
+- **Colours.** Grape, the logo's violet, is the accent, over greys with a trace of the same hue.
+  Settings → General → **Accent** picks another (wine, vine, amber, sky or graphite) in all three
+  clients, kept on each device. On a Mac, **Transparency** shows the desktop, blurred, behind the
+  top bar, the rail and the list; the chat's card stays solid.
 - **Languages.** Settings → General → Language: the system's (or the browser's), or one chosen.
   Rtveli is in English for now; every screen's words are ready to translate (counts too, in each
   language's own plural forms), and adding a language is one JSON file

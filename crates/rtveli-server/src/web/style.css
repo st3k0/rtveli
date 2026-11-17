@@ -5,13 +5,14 @@
 :root {
   color-scheme: light dark;
   /* Surfaces: the window (rail, list) and the card (chat, details, dialogs). */
-  --window: light-dark(oklch(0.952 0.004 265), oklch(0.18 0.006 265));
-  --bg: light-dark(#ffffff, oklch(0.27 0.006 265));
-  --ink: light-dark(#18181b, #f4f4f5);
-  --muted: light-dark(#6b6b74, #a1a1aa);
-  --faint: light-dark(#a1a1aa, #6b6b74);
-  --border: light-dark(oklch(0.9 0.004 265), rgb(255 255 255 / 0.07));
-  --border-strong: light-dark(oklch(0.85 0.004 265), rgb(255 255 255 / 0.12));
+  /* Both greys carry a trace of the grape's hue (300), as the desktop's do (`retone()`). */
+  --window: light-dark(oklch(0.965 0.005 300), oklch(0.165 0.008 300));
+  --bg: light-dark(#ffffff, oklch(0.225 0.008 300));
+  --ink: light-dark(#1a1c1f, #eff0f2);
+  --muted: light-dark(#606369, #a2a5aa);
+  --faint: light-dark(#8d9096, #74777c);
+  --border: light-dark(oklch(0.9 0.005 300), rgb(255 255 255 / 0.08));
+  --border-strong: light-dark(oklch(0.85 0.005 300), rgb(255 255 255 / 0.12));
   /* Fills: the card with a little of the ink in it. */
   --tone: color-mix(in oklab, var(--bg), var(--ink) 4%);
   --weak: var(--tone);
@@ -20,18 +21,21 @@
   --bubble: var(--selected);
   --track: color-mix(in oklab, var(--bg), var(--ink) 10%);
   /* A neutral button's face: white in the light, a step up from the card in the dark. */
-  --button: light-dark(#ffffff, oklch(0.32 0.006 265));
-  /* Grape violet, the logo's colour, and the status colours. */
-  --accent: light-dark(#8140f5, #9f7efb);
+  --button: light-dark(#ffffff, oklch(0.29 0.008 300));
+  /* The accent in two tones (Settings picks which; grape, the logo's, unless chosen otherwise):
+     a fill white text reads on (buttons, Send, badges), and an ink that reads on the card
+     (links, focus, accent words). The same values as the desktop's `accent_tones()`. */
+  --accent: light-dark(#7a31ca, #7d40c8);
+  --accent-ink: light-dark(#7a31ca, #c09aff);
   --accent-text: #ffffff;
-  --ok: light-dark(#03a14a, #25d367);
-  --info: light-dark(#1177e7, #67a6fb);
-  --warn: light-dark(#d98b09, #fcb442);
-  --bad: light-dark(#ea1f2f, #ff645f);
-  --ok-bg: light-dark(#d8f9dd, #14361d);
-  --info-bg: light-dark(#e1efff, #172a44);
-  --warn-bg: light-dark(#fff1d6, #3b2a0c);
-  --bad-bg: light-dark(#ffe0dc, #4b1d1b);
+  --ok: light-dark(#007f38, #00d463);
+  --info: light-dark(#0065cc, #7bb3ff);
+  --warn: light-dark(#8d5e00, #eba000);
+  --bad: light-dark(#c6001f, #ff8a82);
+  --ok-bg: light-dark(#d3fbda, #0f3118);
+  --info-bg: light-dark(#e4f0ff, #132946);
+  --warn-bg: light-dark(#ffebd1, #3a2400);
+  --bad-bg: light-dark(#ffe9e6, #421c19);
   /* Space, corners and sizes. */
   --xs: 4px;
   --s: 8px;
@@ -55,6 +59,11 @@
   --title: 15px/20px;
   --mono: 12px/18px;
 }
+:root[data-accent="wine"] { --accent: light-dark(#b30069, #b8196f); --accent-ink: light-dark(#b30069, #fe82b6); }
+:root[data-accent="vine"] { --accent: light-dark(#007835, #007f38); --accent-ink: light-dark(#007835, #58cd78); }
+:root[data-accent="amber"] { --accent: light-dark(#974c00, #9f5000); --accent-ink: light-dark(#974c00, #fd923e); }
+:root[data-accent="sky"] { --accent: light-dark(#006a9d, #0070a6); --accent-ink: light-dark(#006a9d, #51bcff); }
+:root[data-accent="graphite"] { --accent: light-dark(#333333, #585858); --accent-ink: light-dark(#333333, #e4e4e4); }
 :root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"] { color-scheme: dark; }
 /* Settings' Large text: every size 2px bigger, like the desktop app's. */
@@ -103,9 +112,9 @@ input, textarea, select {
 .picker-colors { max-width: 310px; }
 .picker-shapes { max-width: 290px; }
 .swatch { width: 26px; height: 26px; border-radius: 50%; padding: 0; border: 2px solid transparent; outline: 2px solid transparent; }
-.swatch[aria-pressed="true"] { outline-color: var(--accent); outline-offset: 2px; }
+.swatch[aria-pressed="true"] { outline-color: var(--accent-ink); outline-offset: 2px; }
 .shape-choice { width: 40px; height: 40px; padding: 0; display: flex; align-items: center; justify-content: center; border-radius: 10px; background: none; border: 2px solid transparent; }
-.shape-choice[aria-pressed="true"] { border-color: var(--accent); background: var(--tone); }
+.shape-choice[aria-pressed="true"] { border-color: var(--accent-ink); background: var(--tone); }
 .look-preview { display: flex; justify-content: center; margin: 4px 0 8px; }
 .avatar .badge {
   position: absolute; right: -2px; bottom: -2px; width: 36%; height: 36%; min-width: 8px; min-height: 8px;
@@ -463,9 +472,9 @@ dialog .checks input { width: auto; }
 .chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 13px; border: 1px solid var(--border); box-shadow: none; background: none; color: var(--muted); font: 500 var(--small) var(--sans); max-width: 220px; flex: none; }
 .chip:hover { background: var(--hover); filter: none; }
 .chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chip.picked, .chip[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 16%, var(--bg)); border-color: color-mix(in srgb, var(--accent) 45%, transparent); color: var(--ink); }
-.chip.picked svg { color: var(--accent); }
-.chips .chip[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 16%, var(--bg)); border-color: color-mix(in srgb, var(--accent) 45%, transparent); color: var(--ink); }
+.chip.picked, .chip[aria-pressed="true"] { background: color-mix(in oklab, var(--bg), var(--accent) 16%); border-color: color-mix(in srgb, var(--accent) 45%, transparent); color: var(--ink); }
+.chip.picked svg { color: var(--accent-ink); }
+.chips .chip[aria-pressed="true"] { background: color-mix(in oklab, var(--bg), var(--accent) 16%); border-color: color-mix(in srgb, var(--accent) 45%, transparent); color: var(--ink); }
 .chip.file { height: auto; padding: 4px 6px 4px 10px; border: 1px solid var(--border); border-radius: 8px; color: var(--ink); max-width: 280px; }
 .chip.download { cursor: pointer; }
 .chip-name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -509,6 +518,13 @@ button.attach { padding: 4px 8px; font-size: 15px; }
 .settings-tab[aria-current="true"] { background: var(--selected); }
 .settings-tab[aria-current="true"] svg { color: var(--ink); }
 /* One choice among a few: the chosen one raised on a sunken track, as the desktop draws it. */
+/* The accent swatches: each its own colour, a ring around the chosen one. */
+.accents { display: flex; gap: 4px; }
+.accent-swatch { width: 28px; height: 28px; padding: 0; border-radius: 50%; border: 2px solid transparent; background: none; box-shadow: none; display: flex; align-items: center; justify-content: center; }
+.accent-swatch::after { content: ""; width: 20px; height: 20px; border-radius: 50%; background: var(--swatch); }
+.accent-swatch[aria-checked="true"] { border-color: var(--swatch); }
+.accent-swatch:hover { filter: none; background: var(--hover); }
+:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
 .segmented { display: inline-flex; background: var(--track); border-radius: var(--r-row); padding: 2px; gap: 2px; height: 30px; }
 .segmented button { border: none; box-shadow: none; background: none; border-radius: var(--r-chip); padding: 0 var(--m); color: var(--muted); }
 .segmented button:hover { background: var(--hover); filter: none; }
@@ -532,8 +548,8 @@ button.step { width: 100%; text-align: left; color: inherit; }
 .code-wrap { position: relative; }
 .code-wrap .code-copy { position: absolute; top: 6px; right: 6px; opacity: 0; }
 .code-wrap:hover .code-copy, .code-copy:focus { opacity: 1; }
-.text a { color: var(--accent); }
-button.mention { background: none; border: none; padding: 0; color: var(--accent); font: inherit; font-weight: 600; }
+.text a { color: var(--accent-ink); }
+button.mention { background: none; border: none; padding: 0; color: var(--accent-ink); font: inherit; font-weight: 600; }
 .diff .path-name { background: none; border: none; padding: 0; font: inherit; color: inherit; flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .diff .path-name:hover { text-decoration: underline; filter: none; }
 .diff button.more { background: none; border: none; width: 100%; text-align: left; }
@@ -544,7 +560,7 @@ button.mention { background: none; border: none; padding: 0; color: var(--accent
 .bubble.held svg { color: var(--warn); flex: none; }
 .bubble.held button { padding: 4px 10px; flex: none; }
 /* Which model answers the message being written. */
-.answered-by { color: var(--accent); }
+.answered-by { color: var(--accent-ink); }
 .menu-caption { padding: 6px 10px; font: 600 var(--small) var(--sans); display: flex; flex-direction: column; gap: 2px; }
 .menu-caption small { font-size: inherit; font-weight: 400; color: var(--muted); }
 /* An agent's plan, waiting for approval or carried out. */
@@ -614,7 +630,7 @@ dialog .inline input { flex: 1; min-width: 0; }
 .step-row select { flex: 1; min-width: 0; }
 .day-row { display: flex; gap: 4px; flex-wrap: wrap; }
 .weekday { height: 26px; padding: 0 10px; border-radius: 13px; box-shadow: none; background: none; color: var(--muted); font: 500 var(--small) var(--sans); }
-.weekday[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 16%, var(--bg)); border-color: color-mix(in srgb, var(--accent) 45%, transparent); color: var(--ink); }
+.weekday[aria-pressed="true"] { background: color-mix(in oklab, var(--bg), var(--accent) 16%); border-color: color-mix(in srgb, var(--accent) 45%, transparent); color: var(--ink); }
 .shortcut-list { display: flex; flex-direction: column; gap: 4px; }
 .shortcut { display: grid; grid-template-columns: 110px 1fr; gap: 14px; align-items: center; padding: 5px 0; }
 .shortcut kbd { justify-self: start; font: 500 var(--small) var(--sans); padding: 2px 6px; border-radius: var(--r-chip); background: var(--bubble); }

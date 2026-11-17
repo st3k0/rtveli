@@ -1317,7 +1317,8 @@ function renderSettings(data) {
         el("div", { class: "settings-row" }, el("div", { class: "grow" }, el("strong", {}, tr("Theme")), el("div", { class: "note" }, tr("System follows your computer's light or dark setting."))),
           segmented("theme", [["system", tr("System")], ["light", tr("Light")], ["dark", tr("Dark")]], look.theme, (v) => setLook({ theme: v }))),
         el("div", { class: "settings-row" }, el("div", { class: "grow" }, el("strong", {}, tr("Text size")), el("div", { class: "note" }, tr("Large makes every word a little bigger."))),
-          segmented("text-size", [["default", tr("Default")], ["large", tr("Large")]], look.text, (v) => setLook({ text: v }))))),
+          segmented("text-size", [["default", tr("Default")], ["large", tr("Large")]], look.text, (v) => setLook({ text: v }))),
+        accentRow())),
       section(mark("Language"), card(
         el("div", { class: "settings-row" }, el("div", { class: "grow" }, el("strong", {}, tr("Language")), el("div", { class: "note" }, tr("The words of the page. More languages come as they're translated; what isn't yet stays English."))),
           segmented("language", [["", tr("Match the browser")], ...i18n.languages.map((l) => [l.id, l.name])], localStorage.getItem(LANGUAGE_KEY) || "", (v) => setLanguage(v))))),
@@ -1355,12 +1356,25 @@ function segmented(id, options, value, pick) {
 // How this browser shows Rtveli: theme and text size, its own to remember.
 const LOOK_KEY = "rtveli.look";
 const look = (() => {
-  try { return { theme: "system", text: "default", ...JSON.parse(localStorage.getItem(LOOK_KEY) || "{}") }; } catch { return { theme: "system", text: "default" }; }
+  try { return { theme: "system", text: "default", accent: "grape", ...JSON.parse(localStorage.getItem(LOOK_KEY) || "{}") }; } catch { return { theme: "system", text: "default", accent: "grape" }; }
 })();
 function applyLook() {
   const root = document.documentElement;
   if (look.theme === "system") delete root.dataset.theme; else root.dataset.theme = look.theme;
   if (look.text === "large") root.dataset.text = "large"; else delete root.dataset.text;
+  if (look.accent && look.accent !== "grape") root.dataset.accent = look.accent; else delete root.dataset.accent;
+}
+
+// The accents Settings offers, as the desktop app's (`Accent` in prefs.rs), each with the fill its
+// swatch shows: the light one, which reads in both appearances.
+const ACCENTS = [["grape", mark("Grape"), "#7a31ca"], ["wine", mark("Wine"), "#b30069"], ["vine", mark("Vine"), "#007835"],
+  ["amber", mark("Amber"), "#974c00"], ["sky", mark("Sky"), "#006a9d"], ["graphite", mark("Graphite"), "#585858"]];
+function accentRow() {
+  return el("div", { class: "settings-row" }, el("div", { class: "grow" }, el("strong", {}, tr("Accent")), el("div", { class: "note" }, tr("The colour of buttons, links and what's chosen."))),
+    el("div", { class: "accents", role: "radiogroup", "aria-label": tr("Accent") }, ACCENTS.map(([id, name, fill]) => el("button", {
+      type: "button", class: "accent-swatch", id: `accent-${id}`, role: "radio", title: tr(name), "aria-label": tr(name),
+      "aria-checked": String(look.accent === id), style: `--swatch:${fill}`, onclick: () => setLook({ accent: id }),
+    }))));
 }
 function setLook(change) {
   Object.assign(look, change);

@@ -65,7 +65,7 @@ private struct DayBars: View {
         VStack(spacing: 4) {
             Chart(Array(days.enumerated()), id: \.offset) { day in
                 BarMark(x: .value(tr("Day"), day.offset), y: .value(tr("Tokens"), Int(clamping: day.element.spend.tokens.total)))
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(Theme.accentInk)
                     .cornerRadius(2)
             }
             .chartXAxis(.hidden)
@@ -95,7 +95,7 @@ private struct BudgetRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(budget.agent == nil ? tr("The workspace, monthly") : budget.name ?? tr("An agent")).font(Theme.text)
-            Meter(fraction: budget.limit.fraction(of: budget.spent), tint: budget.limit.reached(budget.spent) ? Theme.bad : Color.accentColor)
+            Meter(fraction: budget.limit.fraction(of: budget.spent), tint: budget.limit.reached(budget.spent) ? Theme.bad : Theme.accentFill)
             Text(budget.text).font(Theme.small).foregroundStyle(.secondary).monospacedDigit()
         }
         .padding(.vertical, 4)

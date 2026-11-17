@@ -42,16 +42,18 @@ use rtveli_i18n::{mark, tr, trf};
 use rune::{Color, Cx, El, ScrollSpec, col, el, oklch, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 
-use crate::app::{App, Pane, TextSize};
+use crate::app::{Accent, App, Pane, TextSize};
 pub use style::{dot, header_bar, separator};
 
-/// The kit for an appearance and text size, built once for each.
-pub fn kit(dark: bool, size: TextSize) -> &'static Kit {
-    static KITS: [OnceLock<Kit>; 4] = [OnceLock::new(), OnceLock::new(), OnceLock::new(), OnceLock::new()];
+/// The kit for an appearance, text size and accent, built once for each.
+pub fn kit(dark: bool, size: TextSize, accent: Accent) -> &'static Kit {
+    const KINDS: usize = 2 * 2 * Accent::ALL.len();
+    static KITS: [OnceLock<Kit>; KINDS] = [const { OnceLock::new() }; KINDS];
     let large = size == TextSize::Large;
-    KITS[usize::from(dark) * 2 + usize::from(large)].get_or_init(|| {
+    let index = (usize::from(dark) * 2 + usize::from(large)) * Accent::ALL.len() + accent.index();
+    KITS[index].get_or_init(|| {
         let mut kit = Kit::neutral(dark);
-        retone(&mut kit, dark);
+        retone(&mut kit, dark, accent);
         kit.ty = tidy(kit.ty);
         if large {
             kit.ty = larger(kit.ty);
@@ -61,13 +63,14 @@ pub fn kit(dark: bool, size: TextSize) -> &'static Kit {
 }
 
 /// Two levels and no more: the window (rail, list, top bar) on `bg_deep`, and the chat card
-/// raised on `bg_base`. The neutral kit's side panes were a translucent white over the chat's
-/// colour, lighter than the chat itself, with the rail darker again.
-fn retone(kit: &mut Kit, dark: bool) {
+/// raised on `bg_base`. Both greys carry a trace of the grape's hue (300), so the surfaces and
+/// the accent read as one family. The web client (`style.css`) and the iOS app (`Theme.swift`)
+/// have the same values: change them together.
+fn retone(kit: &mut Kit, dark: bool, accent: Accent) {
     let (window, card) = if dark {
-        (oklch(0.18, 0.006, 265.0), oklch(0.27, 0.006, 265.0))
+        (oklch(0.165, 0.008, 300.0), oklch(0.225, 0.008, 300.0))
     } else {
-        (oklch(0.952, 0.004, 265.0), oklch(1.0, 0.0, 0.0))
+        (oklch(0.965, 0.005, 300.0), oklch(1.0, 0.0, 0.0))
     };
     let c = &mut kit.c;
     c.page = window;
@@ -78,27 +81,31 @@ fn retone(kit: &mut Kit, dark: bool) {
     c.surface_raised_base = card;
     // A neutral button on a card (or on a card's subtle fill) needs a face of its own in the dark:
     // the card's colour with only a hairline made "Edit agent" and "Remember" look like labels.
-    c.bg_button_neutral = if dark { oklch(0.32, 0.006, 265.0) } else { card };
+    c.bg_button_neutral = if dark { oklch(0.29, 0.008, 300.0) } else { card };
     if dark {
-        c.border_weak = Color::WHITE.alpha(0.07);
-        c.border_muted = Color::WHITE.alpha(0.07);
-        c.border_strong = Color::WHITE.alpha(0.1);
+        c.border_weak = Color::WHITE.alpha(0.08);
+        c.border_muted = Color::WHITE.alpha(0.08);
+        c.border_strong = Color::WHITE.alpha(0.12);
+    } else {
+        c.border_weak = oklch(0.9, 0.005, 300.0);
+        c.border_muted = oklch(0.9, 0.005, 300.0);
+        c.border_strong = oklch(0.85, 0.005, 300.0);
     }
-    // Grape violet, the logo's colour, as the web client and the phone have it (#8140f5, #9f7efb).
-    let accent = if dark { oklch(0.68, 0.18, 293.0) } else { oklch(0.56, 0.25, 293.0) };
-    c.bg_accent = accent;
-    c.text_accent = accent;
-    c.icon_accent = accent;
-    c.border_focus = accent;
-    c.border_active = accent;
-    // Send is violet, as on the phone and the web.
-    c.bg_icon_button_contrast = accent;
+    // The accent in two tones: a fill white text reads on (buttons, Send, badges), and an ink that
+    // reads on the card (links, focus, accent words and icons).
+    let (fill, ink) = accent_tones(accent, dark);
+    c.bg_accent = fill;
+    c.text_accent = ink;
+    c.icon_accent = ink;
+    c.border_focus = ink;
+    c.border_active = ink;
+    c.bg_icon_button_contrast = fill;
     c.submit_icon = Color::WHITE;
     c.submit_fg = Color::WHITE;
     // Status colours as bright as the screen shows them at their lightness; the neutral kit's
     // were greyer than the web client's.
     let state = |h: f32| rune_kit::StateColors {
-        bg: vivid(if dark { 0.3 } else { 0.95 }, 0.06, h),
+        bg: vivid(if dark { 0.28 } else { 0.95 }, 0.06, h),
         fg: vivid(if dark { 0.76 } else { 0.52 }, 0.22, h),
         border: vivid(if dark { 0.42 } else { 0.85 }, 0.12, h),
         icon: vivid(if dark { 0.76 } else { 0.52 }, 0.22, h),
@@ -107,6 +114,27 @@ fn retone(kit: &mut Kit, dark: bool) {
     c.warning = state(75.0);
     c.danger = state(25.0);
     c.info = state(256.0);
+}
+
+/// An accent's fill and ink for an appearance. The fill is dark enough for white text on it
+/// (4.5:1); the ink is as light as reads on the card. Graphite has no hue: its fill is a deep
+/// grey and its ink the text's own colour.
+pub fn accent_tones(accent: Accent, dark: bool) -> (Color, Color) {
+    let hue = match accent {
+        Accent::Grape => 300.0,
+        Accent::Wine => 355.0,
+        Accent::Vine => 150.0,
+        Accent::Amber => 55.0,
+        Accent::Sky => 240.0,
+        Accent::Graphite => {
+            return if dark {
+                (oklch(0.46, 0.0, 0.0), oklch(0.92, 0.0, 0.0))
+            } else {
+                (oklch(0.32, 0.0, 0.0), oklch(0.32, 0.0, 0.0))
+            };
+        }
+    };
+    if dark { (vivid(0.52, 0.2, hue), vivid(0.76, 0.16, hue)) } else { (vivid(0.5, 0.22, hue), vivid(0.5, 0.22, hue)) }
 }
 
 /// `oklch(l, c, h)` with the chroma lowered until the colour fits in sRGB, so a bright colour
@@ -198,7 +226,7 @@ fn larger(mut ty: rune_kit::Type) -> rune_kit::Type {
 }
 
 pub fn view(app: &App, cx: &mut Cx<App>) -> El {
-    let k = kit(app.prefs.theme.is_dark(cx.system_dark()), app.prefs.text_size);
+    let k = kit(app.prefs.theme.is_dark(cx.system_dark()), app.prefs.text_size, app.prefs.accent);
     // The window: the top bar across it, then the rail and the list on the window's colour, and
     // the chat (with its details) raised on a card.
     // The card keeps a gap to the window's right and bottom edges: padding here, so its own
@@ -248,11 +276,16 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
         .fill(k.c.bg_base)
         .border(1.0, k.c.border_weak)
         .child(inside);
-    let base = col()
-        .key("root")
-        .w_full()
-        .h_full()
-        .fill(k.c.bg_deep)
+    let base = col().key("root").w_full().h_full();
+    // With Transparency on, the window's colour turns to the desktop blurred behind it, tinted so
+    // words stay readable; the chat's card stays solid. Where the system can't (headless renders,
+    // other platforms), Rune draws the tint as it is.
+    let base = if app.prefs.transparent && cfg!(target_os = "macos") {
+        base.system_material(rune::SystemMaterial::Popover).fill(k.c.bg_deep.alpha(if k.dark { 0.55 } else { 0.6 }))
+    } else {
+        base.fill(k.c.bg_deep)
+    };
+    let base = base
         .on_layout(|s: &mut App, [_, _, width, _]| s.window_resized(width))
         .child(topbar::view(app, k))
         .child(panes.child(card));
@@ -442,5 +475,71 @@ pub fn tidy_path(path: &std::path::Path) -> String {
     match std::env::var("HOME") {
         Ok(home) if !home.is_empty() && shown.starts_with(&home) => format!("~{}", &shown[home.len()..]),
         _ => shown,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// WCAG contrast between two opaque colours (linear sRGB, so luminance is a weighted sum).
+    fn contrast(a: Color, b: Color) -> f32 {
+        let lum = |c: Color| 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+        let (x, y) = (lum(a), lum(b));
+        (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    /// Every accent works in both appearances: white reads on its fill (buttons, Send, badges),
+    /// its ink reads on the card (links, accent words), and so do muted words.
+    #[test]
+    fn every_accent_reads_on_its_fill() {
+        let mut short = Vec::new();
+        for dark in [false, true] {
+            for accent in Accent::ALL {
+                let k = kit(dark, TextSize::Default, accent);
+                let fill = contrast(Color::WHITE, k.c.bg_accent);
+                let ink = contrast(k.c.text_accent, k.c.bg_base);
+                if fill < 4.5 || ink < 4.5 {
+                    short.push(format!("{accent:?} dark={dark}: white on fill {fill:.2}, ink on card {ink:.2}"));
+                }
+            }
+            let k = kit(dark, TextSize::Default, Accent::default());
+            let muted = contrast(k.c.text_muted, k.c.bg_base);
+            if muted < 4.5 {
+                short.push(format!("muted on card dark={dark}: {muted:.2}"));
+            }
+        }
+        assert!(short.is_empty(), "too little contrast:\n{}", short.join("\n"));
+    }
+
+    /// The colours the web client and the iOS app copy, as hex: run with `--nocapture`.
+    #[test]
+    fn palette_as_hex() {
+        for dark in [false, true] {
+            let k = kit(dark, TextSize::Default, Accent::default());
+            println!(
+                "dark={dark} window={} card={} button={} border={}",
+                k.c.bg_deep.hex(),
+                k.c.bg_base.hex(),
+                k.c.bg_button_neutral.hex(),
+                k.c.border_weak.hex()
+            );
+            println!("  text={} muted={} faint={}", k.c.text_base.hex(), k.c.text_muted.hex(), k.c.text_faint.hex());
+            for (name, s) in [("ok", k.c.success), ("warn", k.c.warning), ("bad", k.c.danger), ("info", k.c.info)] {
+                println!("  {name} fg={} bg={}", s.fg.hex(), s.bg.hex());
+            }
+            for accent in Accent::ALL {
+                let (fill, ink) = accent_tones(accent, dark);
+                println!("  {accent:?} fill={} ink={}", fill.hex(), ink.hex());
+            }
+            println!(
+                "  subtle={} hover={} selected={} track={} chosen={}",
+                style::subtle(k).hex(),
+                style::hovered(k).hex(),
+                style::selected(k).hex(),
+                style::track(k).hex(),
+                style::chosen(k).hex()
+            );
+        }
     }
 }

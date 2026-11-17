@@ -124,7 +124,7 @@ private struct TurnView: View {
                             .accessibilityLabel(tr("What this turn spent") + ": " + spendLabel(spent))
                     }
                     if let model = turn.model {
-                        Text(trf("answered by {model}", ["model": model])).font(Theme.small).foregroundStyle(Color.accentColor)
+                        Text(trf("answered by {model}", ["model": model])).font(Theme.small).foregroundStyle(Theme.accentInk)
                             .accessibilityIdentifier("answered-by-\(turn.id)")
                     }
                 }
