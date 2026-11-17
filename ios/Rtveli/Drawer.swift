@@ -66,6 +66,7 @@ struct MenuView: View {
                     }
                     row(tr("Usage"), "chart.bar.xaxis", id: "menu-usage", note: spent) { go(.usage) }
                     row(tr("Members"), "person.2", id: "menu-members", note: count(snapshot?.people.count)) { go(.members) }
+                    row(tr("Marketplace"), "storefront", id: "menu-market") { go(.market) }
                     Divider().padding(.vertical, 10).padding(.horizontal, 12)
                     row(tr("Settings"), "slider.horizontal.3", id: "open-settings") { go(.settings) }
                 }

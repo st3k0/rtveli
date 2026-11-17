@@ -3,7 +3,7 @@ import SwiftUI
 
 /// What opens as a sheet over the workspace: from the drawer, or the plan's rings.
 enum Destination: String, Identifiable {
-    case limits, workflows, usage, members, settings
+    case limits, workflows, usage, members, market, settings
 
     var id: String { rawValue }
 }
@@ -48,6 +48,7 @@ struct WorkspaceView: View {
             case .workflows: WorkflowsView()
             case .usage: UsageView()
             case .members: MembersView()
+            case .market: MarketView()
             case .settings: SettingsView()
             }
         }
@@ -84,6 +85,9 @@ struct ChatList: View {
     @Binding var menu: Bool
     @Binding var showing: Destination?
     @State private var search = ""
+    @State private var editingAgent: Shown<AgentDraft>?
+    @State private var editingChannel: Shown<ChannelDraft>?
+    @State private var exported: ExportedFile?
 
     private struct Row: Identifiable {
         var id: ChannelID
@@ -119,6 +123,14 @@ struct ChatList: View {
                     .listRowBackground(
                         RoundedRectangle(cornerRadius: Theme.rowRadius).fill(row.id == store.selected ? Theme.selected : .clear).padding(.horizontal, 8))
                     .accessibilityIdentifier("chat-\(row.channel.name)")
+                    .contextMenu {
+                        // As the desktop's list: an agent's own chat has the agent's menu, a channel the chat's.
+                        if let agent = row.agent {
+                            AgentMenu(agent: agent) { editingAgent = Shown(value: $0) }
+                        } else {
+                            chatMenu(row.channel)
+                        }
+                    }
             }
         }
         .listStyle(.plain)
@@ -136,6 +148,9 @@ struct ChatList: View {
         .safeAreaInset(edge: .top, spacing: 0) { Banner().animation(.default, value: store.banner) }
         .searchable(text: $search, prompt: tr("Search"))
         .refreshable { store.refreshSoon() }
+        .sheet(item: $editingAgent) { AgentForm(draft: $0.value) }
+        .sheet(item: $editingChannel) { ChannelForm(draft: $0.value) }
+        .sheet(item: $exported) { ShareSheet(items: [$0.url]).ignoresSafeArea() }
         .navigationTitle(tr("Chats"))
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
@@ -158,6 +173,27 @@ struct ChatList: View {
                         .accessibilityIdentifier("stop-all")
                 }
             }
+        }
+    }
+}
+
+extension ChatList {
+    /// What can be done with a channel in the list: open it, mark it read, edit it (owners), export it.
+    @ViewBuilder fileprivate func chatMenu(_ channel: ChannelState) -> some View {
+        Button { store.open(channel.id) } label: { Label(tr("Open"), systemImage: "bubble.left") }
+        if channel.unread > 0 {
+            Button { Task { await store.markChatRead(channel.id) } } label: { Label(tr("Mark as read"), systemImage: "checkmark") }
+        }
+        if store.snapshot?.isOwner == true, channel.kind == .group {
+            Button { editingChannel = Shown(value: ChannelDraft(channel)) } label: { Label(tr("Edit channel…"), systemImage: "pencil") }
+        }
+        Button {
+            Task {
+                let name = channel.kind == .direct ? channel.name : "#" + channel.name
+                if let url = await store.exportChat(channel.id, name: name) { exported = ExportedFile(url: url) }
+            }
+        } label: {
+            Label(tr("Export chat…"), systemImage: "doc")
         }
     }
 }

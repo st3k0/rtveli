@@ -1,0 +1,155 @@
+import Foundation
+import Testing
+
+@testable import RtveliKit
+
+// The Marketplace, Help and the forms that change agents and channels.
+
+/// The catalog Rtveli ships (`assets/catalog.json`), which the server serves at `/catalog.json`.
+private func shippedCatalog() throws -> Data {
+    let root = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../../assets/catalog.json")
+    return try Data(contentsOf: root.standardized)
+}
+
+@Test func theShippedCatalogReads() throws {
+    let catalog = try JSONDecoder().decode(Catalog.self, from: try shippedCatalog())
+    let raw = try #require(try JSONSerialization.jsonObject(with: try shippedCatalog()) as? [String: [Any]])
+    // Every listing reads: none was dropped as one this app doesn't understand.
+    #expect(catalog.apps.count == raw["apps"]?.count && !catalog.apps.isEmpty)
+    #expect(catalog.agents.count == raw["agents"]?.count && !catalog.agents.isEmpty)
+    #expect(catalog.skills.count == raw["skills"]?.count && !catalog.skills.isEmpty)
+    let git = try #require(catalog.apps.first { $0.id == "git" })
+    #expect(git.mcp == McpServer(name: "git", source: "uvx mcp-server-git"))
+    #expect(catalog.agents.allSatisfy { Avatar.shapeOrder.contains($0.look.shape) && Avatar.swatchOrder.contains($0.look.color) })
+}
+
+@Test func aCatalogSampleReadsAndAnOddListingIsLeftOut() throws {
+    let json = """
+        {"apps": [
+          {"id": "sentry", "name": "Sentry", "about": "Read errors.", "publisher": "Sentry", "homepage": "https://sentry.io",
+           "mcp": {"name": "sentry", "source": "https://mcp.sentry.dev/mcp"}, "needs": ["SENTRY_TOKEN"], "tags": ["errors"]},
+          {"id": "broken", "name": "Broken"}
+         ],
+         "agents": [{"id": "fixer", "name": "Fixer", "about": "Fixes.", "instructions": "You fix bugs.",
+                     "look": {"shape": "triangle", "color": "sky"}}],
+         "skills": [{"id": "review", "name": "review", "description": "Review changes", "text": "Review them."}]}
+        """
+    let catalog = try JSONDecoder().decode(Catalog.self, from: Data(json.utf8))
+    #expect(catalog.apps.map(\.id) == ["sentry"])
+    #expect(catalog.apps[0].needs == ["SENTRY_TOKEN"] && catalog.apps[0].tags == ["errors"])
+    #expect(catalog.agents == [CatalogAgent(id: "fixer", name: "Fixer", about: "Fixes.", instructions: "You fix bugs.", look: Look(shape: "triangle", color: "sky"))])
+    #expect(catalog.skills == [CatalogSkill(id: "review", skill: SkillSpec(name: "review", description: "Review changes", text: "Review them."))])
+}
+
+@Test func anAgentsSettingsReadFromTheState() throws {
+    let snapshot = try decode(Snapshot.self, "snapshot")
+    let rusa = try #require(snapshot.agent(1)?.spec)
+    #expect(rusa.name == "Rusa" && rusa.instructions == "You fix failing tests.\nKeep changes small.")
+    #expect(rusa.providerKind == "claude_code" && rusa.providerModel == "claude-sonnet-4-5")
+    #expect(rusa.folder == "/srv/rtveli/agents/Rusa")
+    #expect(snapshot.agentsFolder != nil)
+}
+
+private func agent(_ id: AgentID, _ name: String, servers: [McpServer] = []) -> AgentState {
+    let spec = AgentSpec(
+        name: name, instructions: "You help.", provider: .object(["kind": "codex", "model": "gpt-5"]), folder: "/a/\(name)",
+        fallback: .object(["kind": "gemini"]), effort: "high", isolated: true, mcpServers: servers, needsReview: true)
+    return AgentState(id: id, name: name, spec: spec)
+}
+
+@Test func anAppIsAddedOnlyToAgentsWithoutIt() throws {
+    let git = CatalogApp(
+        id: "git", name: "Git", about: "", publisher: "", homepage: "", mcp: McpServer(name: "git", source: "uvx mcp-server-git"))
+    let fetch = McpServer(name: "fetch", source: "uvx mcp-server-fetch")
+    let snapshot = Snapshot(
+        me: nil,
+        agents: [agent(1, "Rusa", servers: [McpServer(name: "Git", source: "git-mcp")]), agent(2, "Dato", servers: [fetch]), agent(3, "Eka")])
+    #expect(Market.agents(with: git, in: snapshot).map(\.id) == [1], "names match whatever their case")
+
+    let commands = Market.adding(git, to: [1, 2, 3, 9], in: snapshot)
+    var dato = try #require(snapshot.agent(2)?.spec)
+    dato.mcpServers = [fetch, git.mcp]
+    var eka = try #require(snapshot.agent(3)?.spec)
+    eka.mcpServers = [git.mcp]
+    // Rusa has it already and agent 9 isn't there; the rest keep every setting and gain the server last.
+    #expect(commands == [.updateAgent(agent: 2, spec: dato), .updateAgent(agent: 3, spec: eka)])
+}
+
+@Test func theSearchLooksAtNamesAboutsPublishersAndTags() {
+    let catalog = Catalog(
+        apps: [
+            CatalogApp(id: "a", name: "Playwright", about: "Drive a browser.", publisher: "Microsoft", homepage: "", mcp: McpServer(name: "p", source: "x"), tags: ["testing"]),
+            CatalogApp(id: "b", name: "Time", about: "Clocks.", publisher: "MCP", homepage: "", mcp: McpServer(name: "t", source: "x")),
+        ],
+        skills: [CatalogSkill(id: "r", skill: SkillSpec(name: "review", description: "Review changes", text: ""))])
+    #expect(Market.apps(in: catalog, matching: "").count == 2)
+    #expect(Market.apps(in: catalog, matching: " TEST ").map(\.id) == ["a"])
+    #expect(Market.apps(in: catalog, matching: "microsoft").map(\.id) == ["a"])
+    #expect(Market.skills(in: catalog, matching: "changes").map(\.id) == ["r"])
+    #expect(Market.skills(in: catalog, matching: "deploy").isEmpty)
+}
+
+@Test func aReadyMadeAgentFillsTheNewAgentForm() {
+    let fixer = CatalogAgent(id: "fixer", name: "Fixer", about: "", instructions: "You fix bugs.", look: Look(shape: "triangle", color: "sky"))
+    var draft = AgentDraft(preset: fixer, look: Look(shape: "round", color: "red"), agentsFolder: "/srv/agents")
+    #expect(draft.folder == "/srv/agents/Fixer" && draft.isolated)
+    draft.setName("Mender")
+    #expect(draft.folder == "/srv/agents/Mender", "the folder follows the name until one is typed")
+    draft.setFolder("/work")
+    draft.setName("Fixer")
+    #expect(draft.folder == "/work")
+    draft.model = "claude-opus-5-5"
+    #expect(
+        draft.command
+            == .createAgent(
+                spec: AgentSpec(
+                    name: "Fixer", instructions: "You fix bugs.", provider: .object(["kind": "claude_code", "model": "claude-opus-5-5"]),
+                    folder: "/work", look: Look(shape: "triangle", color: "sky"), isolated: true)))
+}
+
+@Test func editingAnAgentKeepsWhatTheFormDoesNotShow() throws {
+    let state = agent(2, "Dato", servers: [McpServer(name: "fetch", source: "uvx mcp-server-fetch")])
+    let spec = try #require(state.spec)
+    var draft = AgentDraft(agent: 2, spec: spec, face: state.face)
+    #expect(draft.kind == "codex" && draft.model == "gpt-5")
+    draft.instructions = "You review."
+    var wanted = spec
+    wanted.instructions = "You review."
+    wanted.provider = .object(["kind": "codex", "model": "gpt-5"])
+    wanted.look = state.face
+    #expect(draft.command == .updateAgent(agent: 2, spec: wanted))
+
+    // A provider without effort drops it, and without a branch there's no review to need.
+    draft.setKind("cursor")
+    draft.isolated = false
+    let changed = draft.spec
+    #expect(changed.provider == .object(["kind": "cursor"]) && changed.effort == nil && !changed.needsReview)
+    #expect(changed.fallback == spec.fallback && changed.mcpServers == spec.mcpServers)
+}
+
+@Test func anAgentOnAnApiKeepsItsProviderUntilAnotherIsPicked() {
+    let api: JSONValue = .object(["kind": "open_ai", "base_url": "https://api.example.com/v1", "model": "gpt-5"])
+    let spec = AgentSpec(name: "Nino", instructions: "", provider: api, folder: "/a/Nino")
+    var draft = AgentDraft(agent: 4, spec: spec, face: Look(shape: "round", color: "red"))
+    #expect(draft.kinds.last == "open_ai" && !draft.picksModel)
+    #expect(draft.spec.provider == api)
+    draft.setKind("claude_code")
+    #expect(draft.spec.provider == .object(["kind": "claude_code"]))
+    draft.setKind("open_ai")
+    #expect(draft.spec.provider == api)
+}
+
+@Test func takingTheLeadOutOfAChannelLeavesItWithoutOne() {
+    let channel = ChannelState(id: 1, kind: .group, name: "launch", topic: "Ship", members: [1, 2], lead: 2)
+    var draft = ChannelDraft(channel)
+    draft.toggle(3)
+    draft.toggle(2)
+    draft.name = " launch-v2 "
+    #expect(draft.command == .updateChannel(channel: 1, spec: ChannelSpec(name: "launch-v2", topic: "Ship", members: [1, 3], lead: nil)))
+}
+
+@Test func reportingAProblemSaysWhichRtveli() throws {
+    let url = try #require(Help.issueURL(version: "0.4.0", system: "iOS 18.1"))
+    #expect(url.absoluteString == "https://github.com/st3k0/rtveli/issues/new?body=Rtveli%200.4.0%20for%20iPhone%20on%20iOS%2018.1")
+    #expect(Help.docsURL?.absoluteString == "https://github.com/st3k0/rtveli#readme")
+}

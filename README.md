@@ -65,7 +65,9 @@ cargo run -p rtveli-app
   (its chat, editing it, pausing it, its changes), a workflow (run it now, edit it), a task (its
   chat, editing it, moving it along the board), a provider on the rail (check its sign-in, list
   its models, its settings) and a changed file (open it, copy its path) each have a menu, in both
-  clients, besides a message's own.
+  clients, besides a message's own. On an iPhone or iPad, hold a chat, an agent or a workflow for
+  the same menu, as far as the phone goes (it has no task board, branch review or workflow editor).
+  The phone's Help is in Settings.
 - **Who's doing what.** Above the composer, a strip lists each agent at work in the channel, waiting
   there, or holding a task of the latest plan, with the step it's running (or its task) and where it
   stands: working, waiting, in review, done. It counts the plan's tasks done, folds to one line, and
@@ -203,7 +205,7 @@ cargo run -p rtveli-app
   does, apps, agents and skills curated for Rtveli and shipped with it. **Apps** are MCP servers (GitHub, Git, Fetch, Playwright, Linear, Sentry and more):
   choose agents and **Add**, and each starts calling it, with any keys it needs set where Rtveli
   runs. **Agents** are ready-made ones to start from; **Skills** add a `/name` to the workspace.
-  In both clients; members browse, owners add.
+  In every client (on a phone, from its menu); members browse, owners add.
 - **Memory.** Agents keep facts for their next sessions with a `remember` tool (how to run the
   tests, your preferences, decisions made), their own or the whole team's, and the chat says what
   they kept. Each session starts with what the agent and the team remember. See, add and forget
@@ -313,8 +315,9 @@ code, or open it as `rtveli://rtveli.example.com/#token=…`. (Without a server,
 with the desktop app instead: Settings → Workspace → Let phones connect.) The phone has the chats: replies as
 they stream in, steps and diffs, agents' permission questions and workflows' approvals to answer,
 attachments, and Stop; and beside them how much of each plan is left, what was spent, the people
-here, and workflows to start. Making agents, the task board and reviewing branches stay on the
-desktop and the web for now.
+here, workflows to start, and the Marketplace. Owners can also make agents there and change agents
+and channels. The task board, reviewing branches and editing workflows stay on the desktop and the
+web for now.
 
 ## Website
 

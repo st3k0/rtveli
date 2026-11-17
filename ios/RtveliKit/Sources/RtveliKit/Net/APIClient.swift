@@ -46,6 +46,10 @@ public protocol WorkspaceAPI: Sendable {
     func languages() async throws(APIError) -> [Language]
     /// A language's words, as the server's file.
     func words(language: String) async throws(APIError) -> Data
+    /// The Marketplace's catalog: apps, ready-made agents and skills.
+    func catalog() async throws(APIError) -> Catalog
+    /// What changed lately, newest first, as Markdown.
+    func whatsNew() async throws(APIError) -> String
 }
 
 /// One request and its answer. `URLSession` in the app; a script in tests.
@@ -129,6 +133,14 @@ public struct APIClient: WorkspaceAPI {
 
     public func words(language: String) async throws(APIError) -> Data {
         try await data(request("GET", "/locales/\(language).json"))
+    }
+
+    public func catalog() async throws(APIError) -> Catalog {
+        try await json(request("GET", "/catalog.json"))
+    }
+
+    public func whatsNew() async throws(APIError) -> String {
+        String(decoding: try await data(request("GET", "/whats-new.md")), as: UTF8.self)
     }
 
     /// A request to `path` on the server, signed with the token.

@@ -45,10 +45,13 @@ public struct Snapshot: Decodable, Equatable, Sendable {
     /// Whether this is someone's own computer, sharing its workspace from the desktop app: what
     /// `Author.user` wrote was written at that computer. A server never says so.
     public var desktop: Bool
+    /// Where a new agent's folder goes by default, on the computer agents run on.
+    public var agentsFolder: String?
 
     enum CodingKeys: String, CodingKey {
         case me, people, agents, channels, workflows, skills, busy, desktop, models
         case planUsage = "plan_usage"
+        case agentsFolder = "agents_folder"
     }
 
     public init(from decoder: Decoder) throws {
@@ -63,12 +66,13 @@ public struct Snapshot: Decodable, Equatable, Sendable {
         planUsage = try c.decodeIfPresent(Lossy<ProviderUsage>.self, forKey: .planUsage)?.items ?? []
         busy = try c.decodeIfPresent(Bool.self, forKey: .busy) ?? false
         desktop = try c.decodeIfPresent(Bool.self, forKey: .desktop) ?? false
+        agentsFolder = try c.decodeIfPresent(String.self, forKey: .agentsFolder)
     }
 
     init(
         me: Person?, people: [Person] = [], agents: [AgentState] = [], channels: [ChannelState] = [],
         workflows: [WorkflowState] = [], skills: [Skill] = [], models: [ProviderModels] = [], planUsage: [ProviderUsage] = [], busy: Bool = false,
-        desktop: Bool = false
+        desktop: Bool = false, agentsFolder: String? = nil
     ) {
         self.me = me
         self.people = people
@@ -80,6 +84,7 @@ public struct Snapshot: Decodable, Equatable, Sendable {
         self.planUsage = planUsage
         self.busy = busy
         self.desktop = desktop
+        self.agentsFolder = agentsFolder
     }
 
     public var isOwner: Bool { me?.role == .owner }
@@ -127,7 +132,7 @@ public struct Status: RawRepresentable, Codable, Hashable, Sendable {
 }
 
 /// An agent's avatar, by name: a shape in a colour.
-public struct Look: Decodable, Hashable, Sendable {
+public struct Look: Codable, Hashable, Sendable {
     public var shape: String
     public var color: String
 
@@ -157,6 +162,8 @@ public struct AgentState: Decodable, Hashable, Sendable, Identifiable {
     public var held: String?
     /// It finishes its turn and starts nothing new until resumed.
     public var paused: Bool
+    /// Its settings, to edit and send back whole; nil from a server that didn't send them.
+    public var spec: AgentSpec?
 
     enum CodingKeys: String, CodingKey {
         case id, name, role, status, face, branch, held, provider, paused
@@ -184,12 +191,14 @@ public struct AgentState: Decodable, Hashable, Sendable, Identifiable {
         branch = try? c.decodeIfPresent(BranchState.self, forKey: .branch)
         held = try c.decodeIfPresent(String.self, forKey: .held)
         paused = try c.decodeIfPresent(Bool.self, forKey: .paused) ?? false
+        // The agent's own fields sit beside its state, so they read from the same object.
+        spec = try? AgentSpec(from: decoder)
     }
 
     init(
         id: AgentID, name: String, role: String = "", runsOn: String = "", providerKind: String? = nil,
         providerModel: String? = nil, status: Status = .idle, directChannel: ChannelID? = nil, face: Look? = nil, held: String? = nil,
-        paused: Bool = false
+        paused: Bool = false, spec: AgentSpec? = nil
     ) {
         self.id = id
         self.name = name
@@ -203,6 +212,7 @@ public struct AgentState: Decodable, Hashable, Sendable, Identifiable {
         self.branch = nil
         self.held = held
         self.paused = paused
+        self.spec = spec
     }
 }
 

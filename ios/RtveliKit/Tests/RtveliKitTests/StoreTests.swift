@@ -234,6 +234,18 @@ final class FakeServer: WorkspaceAPI, EventSource {
         try answer("words \(language)") { _ in Data(#"{"Stop": "შეჩერება"}"#.utf8) }
     }
 
+    func catalog() async throws(APIError) -> Catalog {
+        try answer("catalog") { _ in
+            Catalog(apps: [
+                CatalogApp(
+                    id: "git", name: "Git", about: "History and commits.", publisher: "MCP", homepage: "https://example.com",
+                    mcp: McpServer(name: "git", source: "uvx mcp-server-git"))
+            ])
+        }
+    }
+
+    func whatsNew() async throws(APIError) -> String { try answer("whats-new") { _ in "## A calmer window\n" } }
+
     func signals() -> AsyncStream<EventSignal> {
         AsyncStream { continuation in
             state.withLock { $0.signals = continuation }
@@ -570,4 +582,42 @@ private func until(_ done: @MainActor () -> Bool) async {
     server.change { $0.failing = .refused("No such chat.") }
     #expect(await store.exportChat(1, name: "harvest") == nil)
     #expect(store.banner == "No such chat.")
+}
+
+@Test @MainActor func theCatalogIsFetchedOnceAndWhatsNewEachTime() async throws {
+    let (store, server, _) = try await signedIn()
+    await store.loadCatalog()
+    await store.loadCatalog()
+    #expect(store.catalog?.apps.map(\.id) == ["git"])
+    #expect(server.asked.filter { $0 == "catalog" }.count == 1)
+    await store.loadWhatsNew()
+    await store.loadWhatsNew()
+    #expect(store.whatsNew == "## A calmer window\n")
+    #expect(server.asked.filter { $0 == "whats-new" }.count == 2)
+}
+
+@Test @MainActor func aChatIsMarkedReadFromTheListUpToItsLastMessage() async throws {
+    let (store, server, _) = try await signedIn()
+    #expect(store.views[1] == nil)
+    await store.markChatRead(1)
+    #expect(server.commands.last == .markRead(channel: 1, message: 119))
+    #expect(server.asked.contains("messages 1 whole"), "a chat not held is fetched for its last message")
+}
+
+@Test @MainActor func addingAnAppSendsOneUpdatePerAgentWithoutIt() async throws {
+    let (store, server, _) = try await signedIn()
+    let app = CatalogApp(
+        id: "time", name: "Time", about: "", publisher: "", homepage: "", mcp: McpServer(name: "time", source: "uvx mcp-server-time"))
+    #expect(await store.addApp(app, to: [1, 2]))
+    #expect(server.commands.count == 2)
+    guard case .updateAgent(1, let spec) = server.commands.first else {
+        Issue.record("expected an update to Rusa")
+        return
+    }
+    #expect(spec.mcpServers.last == app.mcp && spec.name == "Rusa")
+
+    server.change { $0.refusal = .refused("No.") }
+    #expect(await store.addApp(app, to: [1, 2]) == false)
+    #expect(server.commands.count == 3, "after a refusal the rest aren't sent")
+    #expect(store.banner == "No.")
 }
