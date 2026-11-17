@@ -19,10 +19,9 @@ pub fn view(app: &App, messages: &[MessageId], k: &Kit) -> Option<El> {
     let mut card = col()
         .key(format!("plan-{}", first.0))
         .w_full()
-        .max_w(620.0)
         .gap(4.0)
-        .padding(12.0)
-        .radius(k.radius.lg)
+        .padding(super::style::M)
+        .radius(super::style::R_CARD)
         .fill(super::style::subtle(k))
         .border(1.0, k.c.border_weak)
         .child(

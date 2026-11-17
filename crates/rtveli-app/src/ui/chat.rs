@@ -4,7 +4,7 @@
 use rtveli_core::Usage;
 use rtveli_core::model::{Agent, AgentId, Channel, ChannelKind, PermissionRequest, Timestamp};
 use rtveli_i18n::{tr, trf, trn};
-use rune::{El, ScrollSpec, col, icon, row, spacer, text, text_input};
+use rune::{El, ScrollSpec, col, row, spacer, text, text_input};
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit};
 
 use super::{avatar, header_bar, message, separator, status_label, style};
@@ -53,10 +53,17 @@ fn direct_header(app: &App, channel: &Channel, k: &Kit) -> El {
     };
     let status = app.core.status(agent.id, channel.id);
     let id = agent.id;
-    let subtitle = format!("{} \u{b7} {}", provider_line(app, agent.id), tr(status_label(status)));
+    // What it runs on may be cut; how it is never is: it's the part people look for.
+    let subtitle = row()
+        .w_full()
+        .gap(6.0)
+        .center_y()
+        .child(text(provider_line(app, agent.id)).font(k.ty.small).color(k.c.text_muted).truncate().shrink())
+        .child(super::dot(super::status_color(status, k), 6.0))
+        .child(text(tr(status_label(status))).key("chat-status").font(k.ty.small).color(k.c.text_muted));
     let mut bar = leading(app, header_bar("chat-header"), k)
-        .child(avatar::agent_with_status(app, id, status, 30.0, k.c.bg_base, k))
-        .child(titles(agent.name(), &subtitle, k));
+        .child(avatar::agent_with_status(app, id, status, style::FACE_LIST, k.c.bg_base, k))
+        .child(titles(agent.name(), subtitle, k));
     if let Some(branch) = app.core.branch_of(id) {
         let pill = branch_pill(&branch, k)
             .role("button")
@@ -79,15 +86,8 @@ fn group_header(app: &App, channel: &Channel, k: &Kit) -> El {
     let names: Vec<&str> = members.iter().map(|a| a.name()).collect();
     let stack = avatar::stack(faces, members.len(), 24.0, k).key("member-faces").help(names.join(", "));
     leading(app, header_bar("chat-header"), k)
-        .child(
-            row()
-                .size(30.0, 30.0)
-                .radius(9.0)
-                .fill(super::style::selected(k))
-                .center()
-                .child(rune::icon(&super::icons::HASH, 16.0).color(k.c.text_muted)),
-        )
-        .child(titles(channel.name(), &topic, k))
+        .child(style::icon_tile(&super::icons::HASH, style::FACE_LIST, k))
+        .child(titles(channel.name(), text(topic).font(k.ty.small).color(k.c.text_muted).truncate(), k))
         .child(stack)
         .child(super::panes::right_toggle(app, k))
 }
@@ -110,10 +110,10 @@ pub fn branch_pill(branch: &rtveli_core::BranchState, k: &Kit) -> El {
         ))
         .gap(6.0)
         .center_y()
-        .px(8.0)
-        .py(3.0)
-        .radius(10.0)
-        .fill(super::style::hovered(k))
+        .px(style::S)
+        .h(22.0)
+        .radius(style::R_CHIP)
+        .fill(style::bubble(k))
         .child(text(branch.name.clone()).font(k.ty.mono).color(k.c.text_muted));
     if changes.files > 0 {
         pill = pill
@@ -123,13 +123,14 @@ pub fn branch_pill(branch: &rtveli_core::BranchState, k: &Kit) -> El {
     pill
 }
 
-fn titles(title: &str, subtitle: &str, k: &Kit) -> El {
+fn titles(title: &str, subtitle: El, k: &Kit) -> El {
     col()
         .gap(1.0)
         .grow(1.0)
         .shrink()
+        .min_w(0.0)
         .child(text(title.to_string()).font(k.ty.ui_medium).color(k.c.text_base).truncate())
-        .child(text(subtitle.to_string()).font(k.ty.small).color(k.c.text_muted).truncate())
+        .child(subtitle)
 }
 
 fn conversation(app: &App, channel: &Channel, k: &Kit) -> El {
@@ -349,7 +350,7 @@ fn empty_state(app: &App, channel: &Channel, k: &Kit) -> El {
 
 fn permission(app: &App, agent: &Agent, request: &PermissionRequest, k: &Kit) -> El {
     let id = agent.id;
-    let mut buttons = row().key(format!("permission-buttons-{}", id.0)).gap(8.0).flex_wrap();
+    let mut buttons = row().key(format!("permission-buttons-{}", id.0)).gap(style::S).flex_wrap().center_y();
     let first_allow = request.options.iter().position(|o| o.kind.allows());
     for (i, option) in request.options.iter().enumerate() {
         let option_id = option.id.clone();
@@ -373,26 +374,37 @@ fn permission(app: &App, agent: &Agent, request: &PermissionRequest, k: &Kit) ->
                 .key(format!("perm-{}-rule", id.0)),
         );
     }
-    row()
+    // A strip across the top says who asks; the request and the answers sit under it.
+    let head = row()
+        .w_full()
+        .px(style::M)
+        .py(style::S)
+        .gap(style::S)
+        .center_y()
+        .fill(k.c.warning.bg)
+        .child(rune::icon(&super::icons::CIRCLE_ALERT, 14.0).color(k.c.warning.fg))
+        .child(avatar::agent(app, id, style::FACE_INLINE))
+        .child(
+            text(trf("{name} asks to", &[("name", agent.name())]))
+                .font(k.ty.small_medium)
+                .color(k.c.text_base)
+                .truncate()
+                .shrink(),
+        );
+    col()
         .key(format!("permission-{}", id.0))
         .w_full()
-        .mb(8.0)
-        .padding(14.0)
-        .gap(12.0)
-        .radius(k.radius.lg)
-        .fill(super::style::subtle(k))
-        .border(1.0, k.c.warning.fg)
-        .child(avatar::agent(app, id, 28.0))
+        .mb(style::S)
+        .radius(style::R_CARD)
+        .clip_rounded(style::R_CARD)
+        .fill(style::subtle(k))
+        .border(1.0, k.c.warning.border)
+        .child(head)
         .child(
             col()
-                .gap(8.0)
-                .grow(1.0)
-                .shrink()
-                .child(
-                    text(trf("{name} asks to", &[("name", agent.name())]))
-                        .font(k.ty.small_medium)
-                        .color(k.c.text_muted),
-                )
+                .w_full()
+                .padding(style::M)
+                .gap(style::M)
                 .child(text(request.title.clone()).font(k.ty.mono).color(k.c.text_base).wrap().w_full())
                 .child(buttons),
         )
@@ -495,7 +507,6 @@ fn composer(app: &App, channel: &Channel, k: &Kit) -> El {
         .child(plan_chip(app, k))
         .children(several_chip(app, channel, k))
         .children(model_chip(app, k).filter(|_| app.asking_several.is_none()))
-        .child(text(route_hint(app, channel)).key("route").font(k.ty.small).color(k.c.text_faint).truncate().shrink())
         .child(spacer());
     // Messages sent while agents work wait their turn, so Send stays. The chat has one Stop: the
     // strip's while it lists who's at work, else this one (an agent that only asks isn't listed).
@@ -513,7 +524,7 @@ fn composer(app: &App, channel: &Channel, k: &Kit) -> El {
             .build(k)
             .key("send"),
     );
-    let mut out = col().w_full().pb(16.0).gap(6.0);
+    let mut out = col().w_full().pb(style::M).gap(6.0);
     if let Some(list) = suggestions(app, k) {
         out = out.child(list);
     }
@@ -524,12 +535,12 @@ fn composer(app: &App, channel: &Channel, k: &Kit) -> El {
         col()
             .key("composer-box")
             .w_full()
-            .px(14.0)
-            .pt(12.0)
-            .pb(8.0)
-            .gap(8.0)
-            .radius(16.0)
-            .fill(super::style::subtle(k))
+            .px(style::M)
+            .pt(style::M)
+            .pb(style::S)
+            .gap(style::S)
+            .radius(style::R_CARD)
+            .fill(style::subtle(k))
             .border(1.0, k.c.border_weak)
             .child(attaching(app, k))
             .children(replying(app, k))
@@ -537,29 +548,26 @@ fn composer(app: &App, channel: &Channel, k: &Kit) -> El {
             .child(field)
             .child(actions),
     )
+    // Who the message goes to, under the box where it has the whole width: in the row of chips
+    // it was cut off ("Type @ to ask an agent (@all for everyone) or to…").
+    .child(
+        text(route_hint(app, channel))
+            .key("route")
+            .font(k.ty.small)
+            .color(k.c.text_faint)
+            .wrap()
+            .w_full()
+            .px(style::XS),
+    )
 }
 
 /// Whether the message being written asks for a plan first: the agents it goes to propose their
 /// steps and wait for approval before they change anything.
 fn plan_chip(app: &App, k: &Kit) -> El {
-    let on = app.composer_plan;
-    let chip = row()
-        .key("plan-chip")
+    style::toggle_chip("plan-chip".into(), tr("Plan first"), Some(&super::icons::LIST_TODO), None, app.composer_plan, k)
         .role("switch")
-        .label(tr("Plan first"))
         .help(tr("The agents propose a plan and wait for your approval before they change anything"))
-        .focusable(true)
-        .checked(on)
-        .h(26.0)
-        .px(8.0)
-        .gap(6.0)
-        .radius(13.0)
-        .center_y()
-        .fill(if on { k.c.info.bg } else { super::style::hovered(k) })
-        .child(icon(&super::icons::LIST_TODO, 13.0).color(if on { k.c.text_accent } else { k.c.text_muted }))
-        .child(text(tr("Plan first")).font(k.ty.small).color(if on { k.c.text_base } else { k.c.text_muted }))
-        .on_press(App::toggle_composer_plan);
-    k.interactive(chip)
+        .on_press(App::toggle_composer_plan)
 }
 
 /// Ask several: in a channel with two agents or more, send the message to two or three of them
@@ -569,23 +577,11 @@ fn several_chip(app: &App, channel: &Channel, k: &Kit) -> Option<El> {
         return None;
     }
     let on = app.asking_several.is_some();
-    let chip = row()
-        .key("several-chip")
+    let chip = style::toggle_chip("several-chip".into(), tr("Ask several"), Some(&super::icons::USERS), None, on, k)
         .role("switch")
-        .label(tr("Ask several"))
         .help(tr("Ask two or three agents at once, each on its own, and keep the best"))
-        .focusable(true)
-        .checked(on)
-        .h(26.0)
-        .px(8.0)
-        .gap(6.0)
-        .radius(13.0)
-        .center_y()
-        .fill(if on { k.c.info.bg } else { super::style::hovered(k) })
-        .child(icon(&super::icons::USERS, 13.0).color(if on { k.c.text_accent } else { k.c.text_muted }))
-        .child(text(tr("Ask several")).font(k.ty.small).color(if on { k.c.text_base } else { k.c.text_muted }))
         .on_press(App::toggle_ask_several);
-    Some(k.interactive(chip))
+    Some(chip)
 }
 
 /// Who the message goes to at once, while asking several: each of the channel's agents, picked
@@ -602,23 +598,11 @@ fn asking_several(app: &App, channel: &Channel, k: &Kit) -> Option<El> {
     for &agent in &channel.spec.members {
         let Some(a) = app.core.agent(agent) else { continue };
         let on = asked.contains(&agent);
-        let pick = row()
-            .key(format!("several-{}", agent.0))
+        let face = avatar::agent(app, agent, style::FACE_INLINE);
+        let pick = style::toggle_chip(format!("several-{}", agent.0), a.name().to_string(), None, Some(face), on, k)
             .role("switch")
-            .label(a.name().to_string())
-            .focusable(true)
-            .checked(on)
-            .h(26.0)
-            .px(8.0)
-            .gap(6.0)
-            .radius(13.0)
-            .center_y()
-            .fill(if on { k.c.info.bg } else { super::style::hovered(k) })
-            .border(1.0, if on { k.c.border_focus } else { k.c.border_weak })
-            .child(avatar::agent(app, agent, super::style::FACE_INLINE))
-            .child(text(a.name().to_string()).font(k.ty.small).color(if on { k.c.text_base } else { k.c.text_muted }))
             .on_press(move |s: &mut App| s.toggle_asked(agent));
-        line = line.child(k.interactive(pick));
+        line = line.child(pick);
     }
     let note = match asked.len() {
         0 | 1 => tr("Pick two or three."),
@@ -633,27 +617,11 @@ fn model_chip(app: &App, k: &Kit) -> Option<El> {
     app.chip_agent()?;
     let picked = app.composer_model.is_some();
     let label = app.composer_model.clone().unwrap_or_else(|| tr("Its own model"));
-    let chip = row()
-        .key("model-chip")
-        .role("button")
+    let chip = style::toggle_chip("model-chip".into(), label.clone(), Some(&super::icons::SPARKLES), None, picked, k)
         .label(trf("Model: {model}", &[("model", &label)]))
-        .focusable(true)
-        .h(26.0)
-        .px(8.0)
-        .gap(6.0)
-        .radius(13.0)
-        .center_y()
-        .fill(if picked { k.c.info.bg } else { super::style::hovered(k) })
-        .child(icon(&super::icons::SPARKLES, 13.0).color(if picked { k.c.text_accent } else { k.c.text_muted }))
-        .child(
-            text(label)
-                .font(k.ty.small)
-                .color(if picked { k.c.text_base } else { k.c.text_muted })
-                .truncate()
-                .max_w(180.0),
-        )
+        .max_w(220.0)
         .on_press(App::toggle_model_menu);
-    Some(k.interactive(chip))
+    Some(chip)
 }
 
 /// The model menu over the message box: the agent's own model, then each one its provider

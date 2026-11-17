@@ -13,7 +13,7 @@ use rune::{El, ScrollSpec, col, el, row, spacer, text, text_input};
 use rune_kit::glyphs::SPARKLE;
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit, Markdown};
 
-use super::{avatar, diff, dot, icons, time};
+use super::{avatar, diff, icons, time};
 use crate::app::{AGENT_LINK, App, Said};
 
 /// Entries by the same author this close together read as one turn.
@@ -307,8 +307,9 @@ pub fn reply_quote(reply_id: MessageId, reply: &rtveli_core::model::Reply, k: &K
         .px(8.0)
         .py(4.0)
         .center_y()
-        .radius(k.radius.md)
-        .fill(k.c.surface_weak)
+        .radius(super::style::R_ROW)
+        .fill(super::style::subtle(k))
+        .border(1.0, k.c.border_weak)
         .child(rune::icon(&icons::REPLY, 12.0).color(k.c.text_faint))
         .child(text(reply.author.clone()).font(k.ty.small_medium).color(k.c.text_muted))
         .child(text(reply.text.clone()).font(k.ty.small).color(k.c.text_faint).truncate().shrink())
@@ -318,7 +319,7 @@ pub fn reply_quote(reply_id: MessageId, reply: &rtveli_core::model::Reply, k: &K
 /// The message a search went to stands out until another channel opens.
 fn marked(app: &App, message: &Message, view: El, k: &Kit) -> El {
     if app.highlight == Some(message.id) {
-        view.fill(k.c.warning.bg).radius(k.radius.md).outline(1.0, 3.0, k.c.warning.fg)
+        view.fill(k.c.warning.bg).radius(super::style::R_ROW).outline(1.0, 3.0, k.c.warning.fg)
     } else {
         view
     }
@@ -405,7 +406,7 @@ fn mine(app: &App, message: &Message, k: &Kit) -> El {
                 .max_w(BUBBLE_WIDTH)
                 .px(14.0)
                 .py(9.0)
-                .radius(18.0)
+                .radius(16.0)
                 .fill(super::style::bubble(k))
                 .child(text(said).font(k.ty.ui).color(k.c.text_base).wrap().selectable(true)),
         );
@@ -585,7 +586,7 @@ fn entry_body(app: &App, channel: &Channel, message: &Message, k: &Kit) -> El {
             .w_full()
             .px(10.0)
             .py(6.0)
-            .radius(k.radius.md)
+            .radius(super::style::R_ROW)
             .fill(k.c.danger.bg)
             .selectable(true),
         MessageBody::Checkpoint { commit, files, insertions, deletions } => {
@@ -640,7 +641,7 @@ fn attempts_card(app: &App, channel: rtveli_core::model::ChannelId, message: &Me
             .min_w(0.0)
             .gap(8.0)
             .padding(12.0)
-            .radius(k.radius.md)
+            .radius(super::style::R_ROW)
             .fill(k.c.bg_base)
             .border(1.0, if is_kept { k.c.success.fg } else { k.c.border_weak })
             .child(
@@ -703,10 +704,10 @@ fn attempts_card(app: &App, channel: rtveli_core::model::ChannelId, message: &Me
     let card = col()
         .w_full()
         .gap(10.0)
-        .padding(14.0)
-        .radius(k.radius.lg)
+        .padding(super::style::M)
+        .radius(super::style::R_CARD)
         .fill(super::style::subtle(k))
-        .border(1.0, if choosing { k.c.warning.fg } else { k.c.border_weak })
+        .border(1.0, if choosing { k.c.warning.border } else { k.c.border_weak })
         .child(
             row()
                 .gap(6.0)
@@ -754,12 +755,11 @@ fn plan_card(app: &App, channel: rtveli_core::model::ChannelId, message: &Messag
     }
     let mut card = col()
         .w_full()
-        .max_w(620.0)
         .gap(10.0)
-        .padding(14.0)
-        .radius(k.radius.lg)
+        .padding(super::style::M)
+        .radius(super::style::R_CARD)
         .fill(super::style::subtle(k))
-        .border(1.0, if waiting { k.c.warning.fg } else { k.c.border_weak })
+        .border(1.0, if waiting { k.c.warning.border } else { k.c.border_weak })
         .child(head)
         .child(Markdown::new(summary.to_string()).style(super::markdown_style(k)).selectable(true).build(k));
     if !steps.is_empty() {
@@ -849,12 +849,11 @@ fn question_card(
     let waiting = answer.is_none();
     let mut card = col()
         .w_full()
-        .max_w(620.0)
         .gap(10.0)
-        .padding(14.0)
-        .radius(k.radius.lg)
+        .padding(super::style::M)
+        .radius(super::style::R_CARD)
         .fill(super::style::subtle(k))
-        .border(1.0, if waiting { k.c.warning.fg } else { k.c.border_weak })
+        .border(1.0, if waiting { k.c.warning.border } else { k.c.border_weak })
         .child(
             row()
                 .gap(6.0)
@@ -923,8 +922,9 @@ fn checkpoint(app: &App, message: &Message, commit: &str, (files, plus, minus): 
         .px(10.0)
         .gap(8.0)
         .center_y()
-        .radius(k.radius.md)
-        .fill(k.c.surface_weak)
+        .radius(super::style::R_ROW)
+        .fill(super::style::subtle(k))
+        .border(1.0, k.c.border_weak)
         .child(rune::icon(&rune_kit::glyphs::CHECK_SMALL, 14.0).color(k.c.success.fg))
         .child(text(trf("Checkpoint {commit}", &[("commit", &short)])).font(k.ty.small_medium).color(k.c.text_muted))
         .child(text(trn(u64::from(files), "{n} file", "{n} files", &[])).font(k.ty.small).color(k.c.text_faint))
@@ -1023,47 +1023,76 @@ fn summary(first: MessageId, calls: &[(&Message, &ToolCall)], open: bool, k: &Ki
         (tr("done"), k.c.text_faint)
     };
     let count = trn(calls.len() as u64, "{n} step", "{n} steps", &[]);
-    let line = row()
+    let mark = if running {
+        status_mark(ToolStatus::InProgress, k)
+    } else if failed > 0 {
+        status_mark(ToolStatus::Failed, k)
+    } else {
+        status_mark(ToolStatus::Completed, k)
+    };
+    let line = block_row(k)
         .key(format!("steps-toggle-{}", first.0))
         .role("button")
         .label(count.clone())
         .focusable(true)
-        .w_full()
-        .h(30.0)
-        .px(10.0)
-        .gap(8.0)
-        .center_y()
-        .radius(k.radius.md)
-        .child(rune::icon(if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, 13.0).color(k.c.text_muted))
-        .child(text(count).font(k.ty.small_medium).color(k.c.text_muted))
+        .expanded(open)
+        .child(super::style::chevron(open, k))
+        .child(text(count).font(k.ty.small_medium).color(k.c.text_base))
         .child(text(last).font(k.ty.mono).color(k.c.text_faint).truncate().shrink())
         .child(spacer())
         .child(text(state).font(k.ty.small).color(color))
+        .child(mark)
         .on_press(move |s: &mut App| s.toggle_steps(first));
-    k.interactive(line.fill(k.c.surface_weak))
+    k.interactive(line)
+}
+
+/// A one-line block in an agent's turn (a group of steps, a step): its corners, fill and edge are
+/// the same as a diff's and a card's in the turn, so they read as one set.
+fn block_row(k: &Kit) -> El {
+    row()
+        .w_full()
+        .h(super::style::ROW)
+        .px(10.0)
+        .gap(super::style::S)
+        .center_y()
+        .radius(super::style::R_ROW)
+        .fill(super::style::subtle(k))
+        .border(1.0, k.c.border_weak)
+}
+
+/// How a step went, as a mark that doesn't need its colour to be read: a check, a cross, a
+/// spinner while it runs, a ring while it waits.
+fn status_mark(status: ToolStatus, k: &Kit) -> El {
+    match status {
+        ToolStatus::Completed => rune::icon(&icons::CHECK, 14.0).color(k.c.success.fg),
+        ToolStatus::Failed => rune::icon(&icons::X, 14.0).color(k.c.danger.fg),
+        ToolStatus::InProgress => rune_kit::Spinner::new().size(12.0).color(k.c.info.fg).build(k),
+        ToolStatus::Pending => {
+            row().size(14.0, 14.0).center().child(el().size(8.0, 8.0).radius(4.0).border(1.5, k.c.text_faint))
+        }
+    }
 }
 
 fn step(app: &App, message: &Message, call: &ToolCall, indented: bool, k: &Kit) -> El {
-    let color = match call.status {
-        ToolStatus::Pending => k.c.text_faint,
-        ToolStatus::InProgress => k.c.info.fg,
-        ToolStatus::Completed => k.c.success.fg,
-        ToolStatus::Failed => k.c.danger.fg,
-    };
     let id = message.id;
     let opens = call.input.is_some() || call.output.is_some();
     let open = step_open(app, message, call);
-    let mut line = row()
+    // A step in an open group sits under the group's line, without a box of its own.
+    let line = if indented {
+        row()
+            .w_full()
+            .h(super::style::ROW)
+            .pl(30.0)
+            .pr(10.0)
+            .gap(super::style::S)
+            .center_y()
+            .radius(super::style::R_ROW)
+    } else {
+        block_row(k)
+    };
+    let mut line = line
         .key(format!("step-{}", id.0))
-        .w_full()
-        .h(28.0)
-        .pl(if indented { 30.0 } else { 10.0 })
-        .pr(10.0)
-        .gap(8.0)
-        .center_y()
-        .radius(k.radius.md)
-        .fill(if indented { k.c.surface_base } else { k.c.surface_weak })
-        .child(dot(color, 7.0))
+        .child(status_mark(call.status, k))
         .child(text(tool_title(call)).font(k.ty.mono).color(k.c.text_base).truncate().shrink())
         .child(spacer())
         .child(text(status_word(call.status)).font(k.ty.small).color(k.c.text_muted));
@@ -1073,10 +1102,7 @@ fn step(app: &App, message: &Message, call: &ToolCall, indented: bool, k: &Kit) 
                 .label(trf("{name} details", &[("name", &tool_title(call))]))
                 .focusable(true)
                 .expanded(open)
-                .child(
-                    rune::icon(if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, 13.0)
-                        .color(k.c.text_faint),
-                )
+                .child(super::style::chevron(open, k))
                 .on_press(move |s: &mut App| s.toggle_step(id)),
         );
     }
@@ -1117,7 +1143,7 @@ fn step_details(id: MessageId, call: &ToolCall, indented: bool, k: &Kit) -> El {
         col()
             .w_full()
             .max_h(240.0)
-            .radius(k.radius.md)
+            .radius(super::style::R_ROW)
             .fill(super::style::subtle(k))
             .border(1.0, k.c.border_weak)
             // The padding goes inside what scrolls, or its bottom is cut off.
@@ -1255,44 +1281,41 @@ fn event(app: &App, message: &Message, k: &Kit) -> El {
         Author::System => "Rtveli".into(),
     };
     match &message.body {
-        MessageBody::Handoff { to, task, branch } => col()
-            .key(key)
-            .w_full()
-            .gap(8.0)
-            .child(centered_line(
-                row()
-                    .gap(6.0)
-                    .center_y()
-                    .children(message.author.agent().map(|a| avatar::agent(app, a, super::style::FACE_INLINE)))
-                    .child(
-                        text(trf("{name} handed a task to {to}", &[("name", &by), ("to", &to.name)]))
-                            .font(k.ty.small_medium)
-                            .color(k.c.text_muted),
-                    )
-                    .child(avatar::agent(app, to.id, super::style::FACE_INLINE))
-                    .children(branch.as_ref().map(|branch| {
-                        text(trf("with {branch}", &[("branch", branch)])).font(k.ty.mono).color(k.c.text_faint)
-                    }))
-                    .child(text(time::clock(message.at)).font(k.ty.small).color(k.c.text_faint)),
-            ))
-            .child(quote(Markdown::new(task.clone()).style(super::markdown_style(k)).selectable(true).build(k), k)),
-        MessageBody::WorkflowStep { workflow, to, text: step, .. } => col()
-            .key(key)
-            .w_full()
-            .gap(8.0)
-            .child(centered_line(
-                row()
-                    .gap(6.0)
-                    .center_y()
-                    .child(rune::icon(&SPARKLE, 12.0).color(k.c.text_muted))
-                    .child(
-                        text(trf("{workflow} asked {name}", &[("workflow", workflow), ("name", &to.name)]))
-                            .font(k.ty.small_medium)
-                            .color(k.c.text_muted),
-                    )
-                    .child(avatar::agent(app, to.id, super::style::FACE_INLINE)),
-            ))
-            .child(quote(Markdown::new(step.clone()).style(super::markdown_style(k)).selectable(true).build(k), k)),
+        MessageBody::Handoff { to, task, branch } => handed(
+            key,
+            row()
+                .gap(6.0)
+                .center_y()
+                .children(message.author.agent().map(|a| avatar::agent(app, a, super::style::FACE_INLINE)))
+                .child(
+                    text(trf("{name} handed a task to {to}", &[("name", &by), ("to", &to.name)]))
+                        .font(k.ty.small_medium)
+                        .color(k.c.text_muted),
+                )
+                .child(avatar::agent(app, to.id, super::style::FACE_INLINE))
+                .children(branch.as_ref().map(|branch| {
+                    text(trf("with {branch}", &[("branch", branch)])).font(k.ty.mono).color(k.c.text_faint)
+                }))
+                .child(spacer())
+                .child(text(time::clock(message.at)).font(k.ty.small).color(k.c.text_faint)),
+            Markdown::new(task.clone()).style(super::markdown_style(k)).selectable(true).build(k),
+            k,
+        ),
+        MessageBody::WorkflowStep { workflow, to, text: step, .. } => handed(
+            key,
+            row()
+                .gap(6.0)
+                .center_y()
+                .child(rune::icon(&SPARKLE, 12.0).color(k.c.text_muted))
+                .child(
+                    text(trf("{workflow} asked {name}", &[("workflow", workflow), ("name", &to.name)]))
+                        .font(k.ty.small_medium)
+                        .color(k.c.text_muted),
+                )
+                .child(avatar::agent(app, to.id, super::style::FACE_INLINE)),
+            Markdown::new(step.clone()).style(super::markdown_style(k)).selectable(true).build(k),
+            k,
+        ),
         MessageBody::Approval { workflow, run, text: question, approved } => {
             approval(app, &key, workflow, *run, question, *approved, k)
         }
@@ -1309,22 +1332,23 @@ fn event(app: &App, message: &Message, k: &Kit) -> El {
     }
 }
 
-fn centered_line(content: El) -> El {
-    row().w_full().justify_center().child(content)
+/// Work handed to an agent (by another agent, or by a workflow's step): one card, who handed what
+/// to whom across its top and the task under it.
+fn handed(key: String, head: El, task: El, k: &Kit) -> El {
+    col()
+        .key(key)
+        .w_full()
+        .radius(super::style::R_CARD)
+        .clip_rounded(super::style::R_CARD)
+        .fill(super::style::subtle(k))
+        .border(1.0, k.c.border_weak)
+        .child(row().w_full().px(super::style::M).py(super::style::S).child(head.w_full()))
+        .child(super::separator(k))
+        .child(col().w_full().px(super::style::M).py(10.0).child(task))
 }
 
-/// A handed-over task or a workflow's step, set apart under its line.
-fn quote(content: El, k: &Kit) -> El {
-    row().w_full().justify_center().child(
-        col()
-            .w_full()
-            .max_w(620.0)
-            .padding(12.0)
-            .radius(k.radius.lg)
-            .fill(k.c.surface_weak)
-            .border(1.0, k.c.border_weak)
-            .child(content),
-    )
+fn centered_line(content: El) -> El {
+    row().w_full().justify_center().child(content)
 }
 
 /// A workflow's approval step: buttons while it waits, the answer once given.
@@ -1334,12 +1358,11 @@ fn approval(app: &App, key: &str, workflow: &str, run: RunId, question: &str, ap
     let mut card = col()
         .key(key.to_string())
         .w_full()
-        .max_w(620.0)
         .gap(10.0)
-        .padding(14.0)
-        .radius(k.radius.lg)
+        .padding(super::style::M)
+        .radius(super::style::R_CARD)
         .fill(super::style::subtle(k))
-        .border(1.0, if waiting { k.c.warning.fg } else { k.c.border_weak })
+        .border(1.0, if waiting { k.c.warning.border } else { k.c.border_weak })
         .child(
             row()
                 .gap(6.0)
