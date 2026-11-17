@@ -1,13 +1,15 @@
 //! The bar across the top of the window: whose workspace this is (this computer, or a server and
-//! who you are there) with a menu, and Stop all while anything runs. It drags the window, and on
-//! macOS leaves room at its left end for the window buttons.
+//! who you are there) with a menu, the way to find anything (the palette, ⌘K) in its middle, and
+//! Stop all while anything runs. It drags the window, and on macOS leaves room at its left end
+//! for the window buttons.
 
 use rtveli_core::Place;
 use rtveli_core::model::Role;
 use rtveli_i18n::{tr, trf};
-use rune::{El, icon, row, spacer, text};
+use rune::{El, icon, row, text};
 use rune_kit::{Button, ButtonVariant, Kit, Placement};
 
+use super::style::{self, M, S};
 use super::{icons, popmenu, sidebar};
 use crate::app::{App, Pane, SettingsTab};
 
@@ -17,28 +19,63 @@ pub const HEIGHT: f32 = 44.0;
 const BUTTONS: f32 = if cfg!(target_os = "macos") { 78.0 } else { 0.0 };
 
 pub fn view(app: &App, k: &Kit) -> El {
-    let mut bar = row()
-        .key("topbar")
-        .w_full()
-        .h(HEIGHT)
-        .pl(BUTTONS + 10.0)
-        .pr(12.0)
-        .gap(8.0)
-        .center_y()
-        .window_drag()
-        .child(workspace_button(app, k))
-        .child(spacer());
+    let mut end = row().w(END).gap(S).center_y().justify_end();
     if stops_more(app) {
-        bar = bar.child(
+        end = end.child(
             Button::new(tr("Stop all"))
                 .variant(ButtonVariant::GhostMuted)
+                .icon(&icons::SQUARE)
                 .help(tr("Stop every agent and workflow, everywhere"))
                 .on_press(App::stop_all)
                 .build(k)
                 .key("stop-all"),
         );
     }
-    bar
+    row()
+        .key("topbar")
+        .w_full()
+        .h(HEIGHT)
+        .pl(BUTTONS + 10.0)
+        .pr(M)
+        .gap(S)
+        .center_y()
+        .window_drag()
+        .child(row().w(START).child(workspace_button(app, k)))
+        .child(row().grow(1.0).shrink().min_w(0.0).justify_center().child(find_button(k)))
+        .child(end)
+}
+
+/// The ends of the bar are as wide as each other, so the find button sits in the window's middle.
+const START: f32 = 260.0;
+const END: f32 = START + BUTTONS + 10.0 - M;
+
+/// Find a chat, an agent or an action: the palette, from where everyone looks first.
+fn find_button(k: &Kit) -> El {
+    let label = tr("Find a chat, an agent or an action");
+    // Written as the shortcuts sheet writes it, so it's translated the same way.
+    let shortcut = tr("⌘K");
+    let shortcut = if cfg!(target_os = "macos") { shortcut } else { shortcut.replace('⌘', "Ctrl+") };
+    let button = row()
+        .key("topbar-find")
+        .role("button")
+        .label(label.clone())
+        .help(label.clone())
+        .focusable(true)
+        .w_full()
+        .max_w(420.0)
+        .h(28.0)
+        .pl(10.0)
+        .pr(4.0)
+        .gap(S)
+        .radius(style::R_ROW)
+        .center_y()
+        .fill(style::subtle(k))
+        .border(1.0, k.c.border_weak)
+        .child(icon(&icons::SEARCH, 14.0).color(k.c.icon_faint))
+        .child(text(label).font(k.ty.ui).color(k.c.text_faint).truncate().grow(1.0).shrink())
+        .child(style::keycap(shortcut, k))
+        .on_press(App::toggle_palette);
+    k.interactive(button)
 }
 
 /// Whether Stop all would stop more than the open chat's own Stop: something is at work outside
@@ -68,14 +105,15 @@ fn workspace_button(app: &App, k: &Kit) -> El {
         .focusable(true)
         .expanded(app.workspace_menu)
         .h(30.0)
+        .max_w(START)
         .pl(4.0)
-        .pr(8.0)
-        .gap(8.0)
-        .radius(8.0)
+        .pr(S)
+        .gap(S)
+        .radius(style::R_ROW)
         .center_y()
         .child(sidebar::logo(24.0))
-        .child(text(name).key("sidebar-server").font(k.ty.ui_medium).color(k.c.text_base).truncate().max_w(280.0))
-        .child(super::dot(dot, 7.0).key("workspace-state"))
+        .child(text(name).key("sidebar-server").font(k.ty.ui_medium).color(k.c.text_base).truncate().shrink())
+        .child(super::dot(dot, style::DOT).key("workspace-state"))
         .child(icon(&icons::CHEVRON_DOWN, 14.0).color(k.c.text_faint))
         .on_press(App::toggle_workspace_menu);
     if app.workspace_menu { button.fill(super::style::selected(k)) } else { k.interactive(button) }

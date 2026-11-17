@@ -145,9 +145,8 @@ function translatePage() {
   set($("send"), tr("Send (Return)"), "title");
   set($("send"), tr("Send"), "aria-label");
   set($("details"), tr("Details"), "aria-label");
-  set(q(".details-head .list-title"), tr("Details"));
-  set($("hide-right"), tr("Hide details (⌥⌘I)"), "title");
-  set($("hide-right"), tr("Hide details"), "aria-label");
+  set($("find-label"), tr("Find a chat, an agent or an action"));
+  set($("topbar-find"), tr("Find a chat, an agent or an action"), "title", "aria-label");
   set(q("#dialog-form button[value=cancel]"), tr("Close"));
 }
 async function setLanguage(id) {
@@ -531,7 +530,8 @@ function renderRail(data) {
     const used = planUsed(kind);
     // Inside the ring: how much of the plan is used, where the provider says.
     const arc = used == null ? null : el("span", { class: "usage", style: `--used:${Math.round(used)}%` });
-    return el("button", { class: `rail-provider ${ring}`, title, onclick: () => openSettings("providers") }, ...[arc, logo(kind, 18)].filter(Boolean));
+    return el("button", { class: "rail-provider", title, onclick: () => openSettings("providers") },
+      ...[arc, logo(kind, 16), el("span", { class: `dot corner ${ring}` })].filter(Boolean));
   }));
 }
 
@@ -647,11 +647,10 @@ function channelRow(c) {
     c.preview ? short(c.preview.at) : null, previewLine(c.preview) || c.topic || "", marker, c.unread, c.id);
 }
 
-const providerTag = (kind) => (kind ? [logo(kind, 11), providerLabel(kind)] : null);
-
 function agentRow(a) {
   const direct = channelOf(a.direct_channel);
-  return rowButton(!state.page && state.channel === a.direct_channel, () => openChannel(a.direct_channel), agentFace(a.id, 32, a.status), a.name, providerTag(a.provider?.kind),
+  // No program tag here: the chat's header says what it runs on, and the list stays calm.
+  return rowButton(!state.page && state.channel === a.direct_channel, () => openChannel(a.direct_channel), agentFace(a.id, 32, a.status), a.name, null,
     direct?.preview ? short(direct.preview.at) : null, previewLine(direct?.preview) || a.role || tr("No messages yet"), busy(a.status) ? "info" : null,
     direct?.unread, a.direct_channel);
 }
@@ -1556,7 +1555,8 @@ const rightShown = () => (narrow() ? floating : panes.right);
 const togglePane = (side) => setPane(side, side === "left" ? !panes.left : !rightShown());
 for (const node of document.querySelectorAll(".toggle-left")) node.addEventListener("click", () => togglePane("left"));
 $("toggle-right").addEventListener("click", () => togglePane("right"));
-$("hide-right").addEventListener("click", () => setPane("right", false));
+$("topbar-find").addEventListener("click", () => togglePalette());
+$("find-key").textContent = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl+K";
 window.addEventListener("resize", () => { if (!narrow()) floating = false; if (state.data) renderPanes(state.data); });
 
 function renderPanes(data) {

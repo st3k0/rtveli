@@ -97,8 +97,8 @@ fn needs_button(app: &App, k: &Kit) -> El {
     let mut face = el().size(20.0, 20.0).child(icon(&icons::BELL, 20.0).color(color).absolute(0.0, 0.0));
     let count = app.core.needs().len();
     if count > 0 {
-        let pill = super::sidebar::count_pill("rail-needs-count", count, k).border(1.5, k.c.bg_deep);
-        face = face.child(pill.absolute(11.0, -7.0));
+        let pill = super::sidebar::count_pill("rail-needs-count", count, k).border(2.0, k.c.bg_deep);
+        face = face.child(pill.absolute(10.0, -6.0));
     }
     button("rail-needs", &tr("Waiting on you (⌘0)"), face, chosen, App::open_needs, k)
 }
@@ -115,11 +115,11 @@ fn section_button(app: &App, section: Section, glyph: &'static Icon, label: &str
     match attention(app, section, k) {
         // Something to answer comes first; then what you haven't read; then work under way.
         Some(dot) if dot == k.c.warning.fg || unread == 0 => {
-            face = face.child(el().size(9.0, 9.0).radius(4.5).fill(dot).border(1.5, k.c.bg_deep).absolute(14.0, -2.0));
+            face = face.child(super::dot(dot, super::style::DOT).border(2.0, k.c.bg_deep).absolute(13.0, -1.0));
         }
         _ if unread > 0 => {
-            let pill = super::sidebar::count_pill("rail-unread", unread, k).border(1.5, k.c.bg_deep);
-            face = face.child(pill.absolute(11.0, -7.0));
+            let pill = super::sidebar::count_pill("rail-unread", unread, k).border(2.0, k.c.bg_deep);
+            face = face.child(pill.absolute(10.0, -6.0));
         }
         _ => {}
     }
@@ -229,28 +229,31 @@ fn provider(app: &App, kind: ProviderKind, k: &Kit) -> El {
         help.push('\n');
         help.push_str(&trf("Plan used: {usage}", &[("usage", &usage)]));
     }
-    let mut face = el().size(30.0, 30.0);
-    // Inside the ring: how much of the plan is used, where the provider says.
+    // The plan used, as a ring around the mark where the provider says; how it's doing, as a dot
+    // at its corner like an agent's.
+    let mut face = el().size(32.0, 32.0);
     if let Some(used) = super::plan_used(app, kind) {
         face = face.child(
             rune_kit::ProgressCircle::new(used)
-                .size(30.0)
+                .size(32.0)
                 .build(k)
                 .absolute(0.0, 0.0)
                 .key(format!("rail-usage-{}", kind.id())),
         );
     }
-    face = face.child(row().size(30.0, 30.0).absolute(0.0, 0.0).center().child(logos::logo(kind, 16.0, k)));
-    row()
+    face = face
+        .child(row().size(32.0, 32.0).absolute(0.0, 0.0).center().child(logos::logo(kind, 16.0, k)))
+        .child(super::dot(ring, super::style::DOT).border(2.0, k.c.bg_deep).absolute(23.0, 23.0));
+    let tile = row()
         .key(format!("rail-provider-{}", kind.id()))
         .role("button")
         .label(help.clone())
         .help(help)
         .focusable(true)
-        .size(36.0, 36.0)
-        .radius(18.0)
+        .size(TILE, TILE)
+        .radius(10.0)
         .center()
-        .border(2.0, ring)
         .child(face)
-        .on_press(|s: &mut App| s.open_settings_tab(crate::app::SettingsTab::Providers))
+        .on_press(|s: &mut App| s.open_settings_tab(crate::app::SettingsTab::Providers));
+    k.interactive(tile)
 }
