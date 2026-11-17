@@ -21,11 +21,13 @@
   --color-amber-ink: #a8650a;
   --color-leaf: #4e7f45;
 
-  /* The app's dark theme, for what is drawn as the app. */
-  --color-app: #18181b;
-  --color-app-tone: #202024;
-  --color-app-raised: #2c2c31;
-  --color-app-line: #2e2e33;
+  /* The app's dark theme, for what is drawn as the app: the card the chat sits on, its subtle fill,
+     a pill's fill and the hairline, as crates/rtveli-app/src/ui/style.rs mixes them. */
+  --color-app: oklch(27% 0.006 265);
+  --color-app-tone: oklch(30% 0.006 265);
+  --color-app-raised: oklch(34% 0.006 265);
+  --color-app-line: oklch(33% 0.006 265);
+  --color-app-accent: #9f7efb;
   --color-app-text: #f4f4f5;
   --color-app-muted: #a1a1aa;
   --color-app-faint: #6b6b74;
