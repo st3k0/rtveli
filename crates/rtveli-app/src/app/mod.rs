@@ -193,6 +193,10 @@ pub struct App {
     pub backup: BackupView,
     /// Answers being written to agents' questions, by question.
     pub answers: HashMap<MessageId, TextEdit>,
+    /// The plan whose "what to change" field is open (what's typed is in `answers`).
+    pub changing_plan: Option<MessageId>,
+    /// The message being written asks for a plan first.
+    pub composer_plan: bool,
     pub memory_form: MemoryForm,
     pub skill_form: SkillForm,
     pub task_form: TaskForm,
@@ -371,6 +375,8 @@ impl App {
             activity: ActivityView::default(),
             backup: BackupView::default(),
             answers: HashMap::new(),
+            changing_plan: None,
+            composer_plan: false,
             memory_form: MemoryForm::default(),
             skill_form: SkillForm::default(),
             task_form: TaskForm::default(),
@@ -567,6 +573,8 @@ impl App {
             self.hint = None;
             self.composer_model = None;
             self.model_menu = false;
+            self.composer_plan = false;
+            self.changing_plan = None;
         }
         self.select(Some(id));
         self.pane = Pane::Chat;
@@ -733,7 +741,8 @@ impl App {
         let reply_to = self.replying.take().map(|r| r.message);
         // A model picked for this message, while it goes to one agent.
         let model = self.composer_model.take().filter(|_| self.chip_agent().is_some());
-        let command = Command::Send { channel, text: text.clone(), attachments: ids, reply_to, model };
+        let plan = std::mem::take(&mut self.composer_plan);
+        let command = Command::Send { channel, text: text.clone(), attachments: ids, reply_to, model, plan };
         self.post(command, Followup::Send { channel, text, attachments });
     }
 

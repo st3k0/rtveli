@@ -497,6 +497,19 @@ button.mention { background: none; border: none; padding: 0; color: var(--accent
 .answered-by { color: var(--accent); }
 .menu-caption { padding: 6px 10px; font-size: 12px; font-weight: 600; display: flex; flex-direction: column; gap: 2px; }
 .menu-caption small { font-weight: 400; color: var(--muted); }
+/* An agent's plan, waiting for approval or carried out. */
+.card.plan .label { display: flex; align-items: center; gap: 6px; }
+.card.plan .label .state.warn { color: var(--warn); }
+.card.plan .label .state.info { color: var(--info); }
+.card.plan .label .state.ok { color: var(--ok); }
+.card.plan .label .state.bad { color: var(--bad); }
+.card.plan .label .count { margin-left: auto; color: var(--faint); font-weight: 400; }
+.plan-steps { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.plan-steps li { display: flex; gap: 8px; align-items: baseline; }
+.plan-steps li.done .step { color: var(--muted); }
+.plan-steps .step > * { margin: 0; }
+.plan-steps .mark { width: 18px; flex: none; color: var(--faint); text-align: center; }
+.plan-steps li.done .mark { color: var(--ok); }
 /* What waits for an agent, under the working bubbles. */
 .queue { border: 1px solid var(--border); border-radius: var(--radius); background: var(--weak); padding: 6px 8px; display: flex; flex-direction: column; gap: 2px; }
 .queue-head { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; padding: 2px 2px 4px; }

@@ -69,6 +69,31 @@
     "paused": true
   },
   {
+    "command": "answer_plan",
+    "channel": 1,
+    "message": 118,
+    "answer": {
+      "kind": "approve"
+    }
+  },
+  {
+    "command": "answer_plan",
+    "channel": 1,
+    "message": 118,
+    "answer": {
+      "kind": "edit",
+      "note": "Ask about deposits first"
+    }
+  },
+  {
+    "command": "answer_plan",
+    "channel": 1,
+    "message": 118,
+    "answer": {
+      "kind": "discard"
+    }
+  },
+  {
     "command": "restart_agent",
     "agent": 3,
     "channel": 4

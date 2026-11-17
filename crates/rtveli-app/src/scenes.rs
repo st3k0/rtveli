@@ -22,6 +22,40 @@ pub fn queue(app: &mut App) {
     say(app, harvest, "@Dato and check the group bookings page on a phone.");
 }
 
+/// Rusa asked to plan first: her plan for group deposits waits for approval, and nothing
+/// changes until it's answered.
+pub fn plan_first(app: &mut App) {
+    use rtveli_core::model::{PlanState, PlanStep};
+    team(app);
+    let (Some(harvest), Some(rusa)) = (app.selected, app.core.agents().first().map(|a| a.id)) else { return };
+    say(app, harvest, "@Rusa take deposits for group tastings. Plan it first.");
+    event(app, rusa, harvest, tool("p1", "Read src/booking.rs", "read", ToolStatus::Completed, vec![]));
+    let plan = MessageBody::Plan {
+        text: "Take deposits for group tastings of eight or more".into(),
+        steps: [
+            "Add a deposit field to group bookings in `src/booking.rs`",
+            "Charge it when a group of eight or more books",
+            "Refund it when the cellar cancels",
+            "Test all three, then hand the review to Dato",
+        ]
+        .into_iter()
+        .map(PlanStep::new)
+        .collect(),
+        state: PlanState::Proposed,
+        by: None,
+    };
+    if let Err(e) = core(app).post_as(harvest, rusa, plan) {
+        panic!("preview plan: {e}");
+    }
+    event(
+        app,
+        rusa,
+        harvest,
+        SessionEvent::MessageChunk("Here's how I'd do it. I'll wait for a yes before changing anything.".into()),
+    );
+    event(app, rusa, harvest, SessionEvent::TurnEnded { stop_reason: "end_turn".into() });
+}
+
 pub const SCENES: &[Scene] = &[
     ("welcome", welcome),
     ("chat", chat),
@@ -52,6 +86,7 @@ pub const SCENES: &[Scene] = &[
     ("board", board),
     ("needs", needs),
     ("queue", queue),
+    ("plan-first", plan_first),
 ];
 
 /// Everything that waits on the user at once, on its own page: Dato asks before running a
@@ -189,9 +224,14 @@ pub fn reply(app: &mut App) {
         return;
     };
     let text = "Why `<=` and not `<`? A tasting may end right at closing.".to_string();
-    if let Err(e) =
-        app.core.execute(Command::Send { channel, text, attachments: Vec::new(), reply_to: Some(fix), model: None })
-    {
+    if let Err(e) = app.core.execute(Command::Send {
+        channel,
+        text,
+        attachments: Vec::new(),
+        reply_to: Some(fix),
+        model: None,
+        plan: false,
+    }) {
         panic!("preview reply: {e}");
     }
     app.reply_to(fix);
@@ -276,9 +316,14 @@ pub fn files(app: &mut App) {
     .map(|a| a.id)
     .collect();
     let text = "Still failing after the update. Here's the page and the server log.".to_string();
-    if let Err(e) =
-        app.core.execute(Command::Send { channel, text, attachments: attached, reply_to: None, model: None })
-    {
+    if let Err(e) = app.core.execute(Command::Send {
+        channel,
+        text,
+        attachments: attached,
+        reply_to: None,
+        model: None,
+        plan: false,
+    }) {
         panic!("preview message: {e}");
     }
 }
@@ -735,6 +780,7 @@ fn add_agent(app: &mut App, name: &str, provider: Provider, instructions: &str) 
         fallback: None,
         mcp_servers: Vec::new(),
         needs_review: false,
+        plan_first: false,
     };
     match app.core.execute(Command::CreateAgent { spec }) {
         Ok(Outcome::AgentCreated(id)) => id,

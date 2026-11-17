@@ -72,6 +72,7 @@ fn card(app: &App, need: &Need, k: &Kit) -> El {
             question(app, *channel, *agent, *message, text, options, k)
         }
         Need::Approval { channel, run, name, text, .. } => approval(app, *channel, *run, name, text, k),
+        Need::Plan { channel, agent, message, text, steps } => plan(app, *channel, *agent, *message, text, steps, k),
         Need::Held { agent, reason } => held(app, *agent, reason, k),
         Need::Paused { agent, waiting } => paused(app, *agent, *waiting, k),
         Need::Checks { agent, number, failing, .. } => checks(app, *agent, *number, failing, k),
@@ -173,6 +174,47 @@ fn permission(app: &App, channel: ChannelId, agent: AgentId, request: &Permissio
         );
     }
     outer.child(body.child(buttons.child(open_chat(&key, Some(channel), Some(agent), k))))
+}
+
+/// A plan waiting for approval: what it does, its steps, and the answers. Changing it is done
+/// in its chat, where the field for what to change is.
+fn plan(
+    app: &App,
+    channel: ChannelId,
+    agent: AgentId,
+    message: MessageId,
+    summary: &str,
+    steps: &[String],
+    k: &Kit,
+) -> El {
+    let key = format!("need-plan-{}", message.0);
+    let name = name_of(app, Some(agent));
+    let (outer, mut body) =
+        frame(app, &key, Some(agent), trf("{name} plans", &[("name", &name)]), place_of(app, channel), k);
+    body = body.child(Markdown::new(summary.to_string()).selectable(true).build(k));
+    if !steps.is_empty() {
+        let lines: Vec<String> = steps.iter().enumerate().map(|(i, s)| format!("{}. {s}", i + 1)).collect();
+        body = body.child(text(lines.join("\n")).font(k.ty.ui).color(k.c.text_muted).wrap().w_full());
+    }
+    let buttons = row()
+        .gap(8.0)
+        .flex_wrap()
+        .child(
+            Button::new(tr("Approve"))
+                .variant(ButtonVariant::Submit)
+                .on_press(move |s: &mut App| s.answer_plan(channel, message, true))
+                .build(k)
+                .key(format!("{key}-approve")),
+        )
+        .child(
+            Button::new(tr("Discard"))
+                .variant(ButtonVariant::Neutral)
+                .on_press(move |s: &mut App| s.answer_plan(channel, message, false))
+                .build(k)
+                .key(format!("{key}-discard")),
+        )
+        .child(open_chat(&key, Some(channel), Some(agent), k));
+    outer.child(body.child(buttons))
 }
 
 fn question(

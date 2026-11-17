@@ -44,6 +44,7 @@ impl Message {
                     | MessageBody::WorkflowStep { .. }
                     | MessageBody::Approval { .. }
                     | MessageBody::Question { .. }
+                    | MessageBody::Plan { .. }
             )
     }
 }
@@ -170,6 +171,18 @@ pub enum MessageBody {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         answer: Option<Answer>,
     },
+    /// The author (an agent) proposes how it will do what it was asked, and does nothing until
+    /// someone approves it; its steps move as the approved plan is carried out.
+    Plan {
+        /// What the plan does, in a line.
+        text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        steps: Vec<PlanStep>,
+        state: PlanState,
+        /// Who approved, changed or discarded it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<String>,
+    },
     /// A note from Rtveli ("Stopped.").
     Notice { text: String },
     /// Something went wrong ("Claude Code stopped (exit code 1)").
@@ -202,6 +215,7 @@ impl MessageBody {
             MessageBody::WorkflowStep { .. } => "workflow_step",
             MessageBody::Approval { .. } => "approval",
             MessageBody::Question { .. } => "question",
+            MessageBody::Plan { .. } => "plan",
             MessageBody::Notice { .. } => "notice",
             MessageBody::Error { .. } => "error",
         }
@@ -218,7 +232,8 @@ impl MessageBody {
             | MessageBody::Handoff { task: text, .. }
             | MessageBody::WorkflowStep { text, .. }
             | MessageBody::Approval { text, .. }
-            | MessageBody::Question { text, .. } => Some(text),
+            | MessageBody::Question { text, .. }
+            | MessageBody::Plan { text, .. } => Some(text),
             MessageBody::Tool(_) | MessageBody::Checkpoint { .. } => None,
         }
     }
@@ -237,6 +252,7 @@ impl MessageBody {
             MessageBody::Approval { workflow, approved: None, .. } => format!("{workflow} waits for approval"),
             MessageBody::Approval { workflow, .. } => format!("{workflow}: answered"),
             MessageBody::Question { text, answer: None, .. } => format!("asks: {text}"),
+            MessageBody::Plan { text, state: PlanState::Proposed, .. } => format!("plans: {text}"),
             other => other.text().unwrap_or_default().to_string(),
         };
         let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -486,4 +502,55 @@ impl SearchHit {
         runs.retain(|(text, _)| !text.is_empty());
         runs
     }
+}
+
+/// One step of an agent's plan, and how far it got.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanStep {
+    pub text: String,
+    #[serde(default)]
+    pub status: StepStatus,
+}
+
+impl PlanStep {
+    pub fn new(text: impl Into<String>) -> PlanStep {
+        PlanStep { text: text.into(), status: StepStatus::Pending }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StepStatus {
+    #[default]
+    Pending,
+    Running,
+    Done,
+}
+
+impl StepStatus {
+    /// From the words agents use: ACP's `in_progress`, Codex's `inProgress`, `completed`.
+    pub fn from_agent(word: &str) -> StepStatus {
+        match word.to_ascii_lowercase().replace('_', "").as_str() {
+            "inprogress" | "running" => StepStatus::Running,
+            "completed" | "done" => StepStatus::Done,
+            _ => StepStatus::Pending,
+        }
+    }
+}
+
+/// Where a proposed plan stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanState {
+    /// It waits for someone to approve it, ask for changes or discard it; the agent waits too.
+    Proposed,
+    /// Approved, and being carried out.
+    Approved,
+    /// Someone asked for changes; a new plan follows.
+    Revised,
+    Discarded,
+    /// Carried out.
+    Done,
+    /// Approved, but its turn was stopped or failed.
+    Stopped,
 }

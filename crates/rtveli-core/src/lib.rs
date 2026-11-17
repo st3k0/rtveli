@@ -18,7 +18,7 @@ pub mod prompt;
 mod schedule;
 mod workspace;
 
-pub use crate::command::{Command, CoreError, Outcome};
+pub use crate::command::{Command, CoreError, Outcome, PlanAnswer};
 pub use crate::core::{Core, MAX_HANDOFF_DEPTH, MAX_HANDOFFS_PER_HOUR, Status, Usage, Waiting, WaitingKind, WorkId};
 pub use crate::needs::Need;
 pub use crate::workspace::{

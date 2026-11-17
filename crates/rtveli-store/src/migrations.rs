@@ -333,6 +333,10 @@ const MIGRATIONS: &[&str] = &[
         data     TEXT    NOT NULL
     ) STRICT;
     "#,
+    // 24: agents that propose a plan and wait for approval before they act.
+    r#"
+    ALTER TABLE agents ADD COLUMN plan_first INTEGER NOT NULL DEFAULT 0;
+    "#,
 ];
 
 /// The schema version this build writes.

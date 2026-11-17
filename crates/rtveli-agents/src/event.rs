@@ -16,8 +16,8 @@ pub enum SessionEvent {
     ToolCall(ToolCall),
     /// A tool call changed.
     ToolCallUpdate(ToolCallUpdate),
-    /// The agent's current plan, one line per step.
-    Plan(Vec<String>),
+    /// The agent's current plan: each step, and how far it got.
+    Plan(Vec<rtveli_model::PlanStep>),
     /// The agent asks before doing something; answer with [`SessionCommand::Permission`].
     PermissionRequest(PermissionRequest),
     /// Context window use, in tokens.
@@ -85,4 +85,8 @@ pub enum SessionCommand {
     /// The model for the prompts that follow: `Some` for one picked for them, `None` for the
     /// agent's own again. It takes effect at the next prompt.
     UseModel(Option<String>),
+    /// Whether the prompts that follow may only look, not change anything: a turn that plans.
+    /// Agents with a read-only mode (an ACP `plan` mode, Codex's read-only sandbox) switch to it;
+    /// the rest are kept to it by Rtveli refusing what they ask to do.
+    ReadOnly(bool),
 }

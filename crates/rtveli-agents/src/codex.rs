@@ -167,6 +167,10 @@ fn drive(
     // so going back to the thread's own one is said too.
     let mut current_model = own_model.clone();
     let mut next_model: Option<String> = None;
+    // The sandbox the next `turn/start` names, when it changes: read-only while planning, then
+    // Codex's usual one again.
+    let mut read_only = false;
+    let mut next_sandbox: Option<Value> = None;
     for command in commands {
         match command {
             SessionCommand::Prompt(text) => {
@@ -180,6 +184,9 @@ fn drive(
                 if let Some(model) = next_model.take() {
                     params["model"] = json!(model);
                     current_model = Some(model);
+                }
+                if let Some(sandbox) = next_sandbox.take() {
+                    params["sandboxPolicy"] = sandbox;
                 }
                 // Codex answers at once with the turn's id; the turn ends with `turn/completed`.
                 match wait(conn.request("turn/start", params)) {
@@ -203,6 +210,13 @@ fn drive(
                 if let Some(turn_id) = running {
                     // The answer doesn't matter: the turn ends with `turn/completed` (interrupted).
                     let _ = conn.request("turn/interrupt", json!({ "threadId": thread_id, "turnId": turn_id }));
+                }
+            }
+            SessionCommand::ReadOnly(on) => {
+                if on != read_only {
+                    read_only = on;
+                    next_sandbox =
+                        Some(if on { json!({ "type": "readOnly" }) } else { json!({ "type": "workspaceWrite" }) });
                 }
             }
             SessionCommand::UseModel(wanted) => {
@@ -296,7 +310,16 @@ fn notification(method: &str, params: &Value, turn: &Mutex<Turn>) -> Vec<Session
         "item/completed" => item(params.get("item").unwrap_or(&Value::Null), false, turn),
         "turn/plan/updated" => {
             let steps = params.get("plan").and_then(Value::as_array).cloned().unwrap_or_default();
-            let steps: Vec<String> = steps.iter().filter_map(|s| s.get("step")?.as_str().map(String::from)).collect();
+            let steps: Vec<rtveli_model::PlanStep> = steps
+                .iter()
+                .filter_map(|s| {
+                    let status = s.get("status").and_then(Value::as_str).map(rtveli_model::StepStatus::from_agent);
+                    Some(rtveli_model::PlanStep {
+                        text: s.get("step")?.as_str()?.to_string(),
+                        status: status.unwrap_or_default(),
+                    })
+                })
+                .collect();
             if steps.is_empty() { Vec::new() } else { vec![SessionEvent::Plan(steps)] }
         }
         "account/rateLimits/updated" => {

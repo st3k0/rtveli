@@ -98,6 +98,20 @@ fn body(message: &Message, who: &str) -> String {
             };
             format!("**Approval for “{workflow}” ({state}):** {}", text.trim())
         }
+        MessageBody::Plan { text, steps, state, by } => {
+            let mut out = format!("**{who}'s plan ({}):** {}", plan_state_word(*state), text.trim());
+            if let Some(by) = by {
+                let _ = write!(out, " *({by})*");
+            }
+            for (i, step) in steps.iter().enumerate() {
+                let mark = match step.status {
+                    rtveli_model::StepStatus::Done => "x",
+                    _ => " ",
+                };
+                let _ = write!(out, "\n{}. [{mark}] {}", i + 1, step.text);
+            }
+            out
+        }
         MessageBody::Question { text, options, answer } => {
             let mut out = format!("**Question:** {}", text.trim());
             if !options.is_empty() {
@@ -111,5 +125,17 @@ fn body(message: &Message, who: &str) -> String {
         MessageBody::Notice { text } => format!("*{}*", text.trim()),
         MessageBody::Error { text } => format!("**Error:** {}", text.trim()),
         MessageBody::Thought { .. } => String::new(),
+    }
+}
+
+/// How a plan stands, in a word for the export.
+fn plan_state_word(state: rtveli_model::PlanState) -> &'static str {
+    match state {
+        rtveli_model::PlanState::Proposed => "waiting for approval",
+        rtveli_model::PlanState::Approved => "approved",
+        rtveli_model::PlanState::Revised => "changes asked",
+        rtveli_model::PlanState::Discarded => "discarded",
+        rtveli_model::PlanState::Done => "done",
+        rtveli_model::PlanState::Stopped => "stopped",
     }
 }

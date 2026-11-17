@@ -289,6 +289,7 @@ fn attached_files_are_kept_and_agents_are_told_where() {
             attachments: vec![shot.id],
             reply_to: None,
             model: None,
+            plan: false,
         })
         .unwrap();
     assert_eq!(sent, Outcome::Sent { to: vec![ada] });
@@ -303,7 +304,14 @@ fn attached_files_are_kept_and_agents_are_told_where() {
     assert!(error.starts_with("huge.bin is too big to attach"), "{error}");
     let gone = rtveli_core::model::AttachmentId(999);
     let error = core
-        .execute(Command::Send { channel, text: "see".into(), attachments: vec![gone], reply_to: None, model: None })
+        .execute(Command::Send {
+            channel,
+            text: "see".into(),
+            attachments: vec![gone],
+            reply_to: None,
+            model: None,
+            plan: false,
+        })
         .unwrap_err();
     assert_eq!(error.to_string(), "That attachment is gone. Attach the file again.");
 }
@@ -1549,6 +1557,7 @@ fn a_reply_goes_to_the_agent_it_answers_with_the_quote() {
             attachments: vec![],
             reply_to: Some(answer),
             model: None,
+            plan: false,
         })
     };
     assert_eq!(reply(&mut core, "Why that one?").unwrap(), Outcome::Sent { to: vec![ada] }, "to the agent it answers");
@@ -1575,6 +1584,7 @@ fn a_reply_goes_to_the_agent_it_answers_with_the_quote() {
             attachments: vec![],
             reply_to: Some(answer),
             model: None,
+            plan: false,
         })
         .unwrap_err();
     assert_eq!(error.to_string(), "The message you're answering isn't in this channel any more.");
@@ -1643,6 +1653,7 @@ fn a_backup_holds_the_workspace_and_its_files() {
         attachments: vec![shot.id],
         reply_to: None,
         model: None,
+        plan: false,
     })
     .unwrap();
     settle(&mut core);
@@ -1685,6 +1696,7 @@ fn a_chat_exports_as_markdown() {
         attachments: vec![],
         reply_to: Some(answer),
         model: None,
+        plan: false,
     })
     .unwrap();
     // The quote says "permission" again, so the scripted agent asks again.
@@ -1850,6 +1862,7 @@ fn send_with_model(core: &mut Core, channel: ChannelId, text: &str, model: &str)
         attachments: Vec::new(),
         reply_to: None,
         model: Some(model.into()),
+        plan: false,
     })
 }
 
@@ -1962,4 +1975,173 @@ fn a_fork_leaves_what_waits_for_an_answer_behind() {
     let wrong =
         core.execute(Command::ForkChannel { channel, message: rtveli_core::model::MessageId(9_999), name: None });
     assert!(matches!(wrong, Err(CoreError::NoSuchMessage)), "{wrong:?}");
+}
+
+// Plan first, then act
+
+fn planner(core: &mut Core, dir: &Path) -> (AgentId, ChannelId) {
+    let ada = create(core, AgentSpec { plan_first: true, ..spec("Ada", dir, "") });
+    let channel = dm(core, ada);
+    (ada, channel)
+}
+
+fn plan_card(core: &Core, channel: ChannelId) -> Option<(rtveli_core::model::MessageId, MessageBody)> {
+    core.messages(channel)
+        .iter()
+        .rev()
+        .find(|m| matches!(m.body, MessageBody::Plan { .. }))
+        .map(|m| (m.id, m.body.clone()))
+}
+
+fn plan_state(core: &Core, channel: ChannelId) -> Option<rtveli_core::model::PlanState> {
+    match plan_card(core, channel) {
+        Some((_, MessageBody::Plan { state, .. })) => Some(state),
+        _ => None,
+    }
+}
+
+const PROPOSE: &str = r#"mcp propose_plan {"summary": "Fix the booking check", "steps": ["Read booking.rs", "Change < to <=", "Run the tests"]}"#;
+
+#[test]
+fn a_plan_first_agent_proposes_waits_and_carries_it_out_once_approved() {
+    use rtveli_core::model::{PlanState, StepStatus};
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = with_team_tools();
+    let (ada, channel) = planner(&mut core, dir.path());
+    send(&mut core, channel, &format!("fix it\n{PROPOSE}"));
+    settle(&mut core);
+    let planning = replies(&core, channel, ada).join("\n");
+    assert!(planning.contains("Plan first.") && planning.contains("(plan mode)"), "{planning}");
+    let Some((card, MessageBody::Plan { text, steps, state, .. })) = plan_card(&core, channel) else {
+        panic!("no plan: {:?}", core.messages(channel))
+    };
+    assert_eq!((text.as_str(), steps.len(), state), ("Fix the booking check", 3, PlanState::Proposed));
+    assert!(core.needs().iter().any(|n| matches!(n, rtveli_core::Need::Plan { message, .. } if *message == card)));
+
+    // While it waits, nothing else starts for Ada here.
+    send(&mut core, channel, "and then the docs");
+    settle(&mut core);
+    assert_eq!(core.queued(ada, channel), 1, "held behind the plan");
+
+    core.execute(Command::AnswerPlan { channel, message: card, answer: rtveli_core::PlanAnswer::Approve }).unwrap();
+    settle(&mut core);
+    let said = replies(&core, channel, ada);
+    let carried = said.iter().find(|r| r.contains("approved your plan")).unwrap_or_else(|| panic!("{said:?}"));
+    assert!(carried.contains("1. Read booking.rs") && !carried.contains("(plan mode)"), "{carried}");
+    let first = core.messages(channel).iter().find(|m| m.id == card).map(|m| m.body.clone());
+    let Some(MessageBody::Plan { state, steps, by, .. }) = first else { panic!("gone") };
+    assert_eq!((state, by.as_deref()), (PlanState::Done, Some("The user")));
+    assert!(steps.iter().all(|s| s.status == StepStatus::Done));
+    // The held message ran after, and Ada planned it first in turn.
+    assert!(said.iter().any(|r| r.contains("and then the docs")), "{said:?}");
+    assert_eq!(plan_state(&core, channel), Some(PlanState::Proposed));
+    let again = core.execute(Command::AnswerPlan { channel, message: card, answer: rtveli_core::PlanAnswer::Approve });
+    assert!(matches!(again, Err(CoreError::NoSuchPlan)), "{again:?}");
+}
+
+#[test]
+fn a_plan_can_be_changed_or_discarded() {
+    use rtveli_core::model::PlanState;
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = with_team_tools();
+    let (ada, channel) = planner(&mut core, dir.path());
+    send(&mut core, channel, &format!("fix it\n{PROPOSE}"));
+    settle(&mut core);
+    let (first, _) = plan_card(&core, channel).unwrap_or_else(|| panic!("no plan"));
+    let empty = core.execute(Command::AnswerPlan {
+        channel,
+        message: first,
+        answer: rtveli_core::PlanAnswer::Edit { note: " ".into() },
+    });
+    assert!(matches!(empty, Err(CoreError::ChangesWithoutNote)));
+    let note = format!("Test first.\n{PROPOSE}");
+    core.execute(Command::AnswerPlan { channel, message: first, answer: rtveli_core::PlanAnswer::Edit { note } })
+        .unwrap();
+    settle(&mut core);
+    let replanned = replies(&core, channel, ada).join("\n");
+    assert!(replanned.contains("wants changes to your plan: Test first.") && replanned.contains("Plan first."));
+    let (second, _) = plan_card(&core, channel).unwrap_or_else(|| panic!("no new plan"));
+    assert_ne!(second, first, "a new plan");
+    let first_state = core.messages(channel).iter().find(|m| m.id == first).map(|m| m.body.clone());
+    assert!(matches!(first_state, Some(MessageBody::Plan { state: PlanState::Revised, .. })));
+
+    send(&mut core, channel, "something else");
+    core.execute(Command::AnswerPlan { channel, message: second, answer: rtveli_core::PlanAnswer::Discard }).unwrap();
+    settle(&mut core);
+    assert_eq!(plan_state(&core, channel), Some(PlanState::Proposed), "the next message planned in its turn");
+    let told = replies(&core, channel, ada).join("\n");
+    assert!(told.contains("discarded your plan"), "{told}");
+}
+
+#[test]
+fn a_planning_turn_changes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = with_team_tools();
+    let (_, channel) = planner(&mut core, dir.path());
+    // It asks to do something: Rtveli says no for it, and its reply becomes the plan.
+    send(&mut core, channel, "permission to deploy");
+    settle(&mut core);
+    let notes: Vec<String> = core
+        .messages(channel)
+        .iter()
+        .filter_map(|m| if let MessageBody::Notice { text } = &m.body { Some(text.clone()) } else { None })
+        .collect();
+    assert!(notes.iter().any(|n| n.contains("while planning. Rtveli said no")), "{notes:?}");
+    assert!(core.permissions(channel).is_empty(), "nobody is asked");
+    assert!(matches!(plan_card(&core, channel), Some((_, MessageBody::Plan { .. }))), "its reply is the plan");
+
+    // It edits a file: the turn stops, and there's no plan to approve.
+    let (_, channel) = {
+        let linus = create(&mut core, AgentSpec { plan_first: true, ..spec("Linus", dir.path(), "") });
+        (linus, dm(&core, linus))
+    };
+    send(&mut core, channel, "edit the notes");
+    settle(&mut core);
+    let stopped = core.messages(channel).iter().any(
+        |m| matches!(&m.body, MessageBody::Notice { text } if text.contains("started changing files while planning")),
+    );
+    assert!(stopped, "{:?}", core.messages(channel));
+    assert!(plan_card(&core, channel).is_none());
+}
+
+#[test]
+fn a_waiting_plan_still_holds_after_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rtveli.db");
+    let (ada, channel) = {
+        let mut core = open(&path);
+        core.enable_team_tools(rtveli_mcp(), vec![]).unwrap();
+        let (ada, channel) = planner(&mut core, dir.path());
+        send(&mut core, channel, &format!("fix it\n{PROPOSE}"));
+        settle(&mut core);
+        assert!(plan_card(&core, channel).is_some());
+        (ada, channel)
+    };
+    let mut core = open(&path);
+    core.enable_team_tools(rtveli_mcp(), vec![]).unwrap();
+    send(&mut core, channel, "something else");
+    settle(&mut core);
+    assert_eq!(core.queued(ada, channel), 1, "held behind the plan still waiting");
+}
+
+#[test]
+fn messages_can_ask_for_a_plan_first_and_everyone_else_acts_as_before() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = with_team_tools();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let channel = dm(&core, ada);
+    send(&mut core, channel, "just do it");
+    settle(&mut core);
+    assert!(plan_card(&core, channel).is_none());
+    core.execute(Command::Send {
+        channel,
+        text: format!("plan this one\n{PROPOSE}"),
+        attachments: Vec::new(),
+        reply_to: None,
+        model: None,
+        plan: true,
+    })
+    .unwrap();
+    settle(&mut core);
+    assert!(plan_card(&core, channel).is_some(), "a plan for that message alone");
 }

@@ -19,6 +19,7 @@ fn spec(name: &str) -> AgentSpec {
         isolated: false,
         mcp_servers: Vec::new(),
         needs_review: false,
+        plan_first: false,
     }
 }
 

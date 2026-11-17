@@ -119,6 +119,21 @@ impl Core {
                 self.ask_person(key, text("question")?, options)
             }
             tools::SEARCH_MESSAGES => self.search_by_agent(key, text("query")?),
+            tools::PROPOSE_PLAN => {
+                let steps: Vec<String> = args
+                    .get("steps")
+                    .and_then(Value::as_array)
+                    .map(|s| {
+                        s.iter()
+                            .filter_map(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(String::from)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                self.propose_plan(key, text("summary")?, steps)
+            }
             tools::GET_TASK => {
                 let id = args.get("id").and_then(Value::as_i64).ok_or("Give `id`, the task's number.")?;
                 self.task_details(rtveli_model::TaskId(id))
@@ -255,7 +270,7 @@ impl Core {
             .ok_or(crate::CoreError::NoSuchQuestion)?;
         let text = format!("{by} answered your question (\"{question}\"): {answer}");
         let key = SessionKey { agent: asker, channel };
-        self.queue.push_back(key, Work::Message { id: message, text, from, model: None });
+        self.queue.push_back(key, Work::Message { id: message, text, from, model: None, plan: false });
         self.start_next(key);
         Ok(())
     }

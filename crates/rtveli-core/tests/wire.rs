@@ -493,6 +493,27 @@ fn messages() -> Vec<Message> {
         message(115, Author::System, 13, MessageBody::Notice { text: "Stopped.".into() }),
         message(116, rusa(), 14, MessageBody::Error { text: "Claude Code stopped (exit code 1)".into() }),
         message(117, dato(), 17, MessageBody::Agent { text: "Reading the diff".into() }),
+        message(
+            118,
+            dato(),
+            18,
+            MessageBody::Plan {
+                text: "Open group bookings for the autumn".into(),
+                steps: vec![
+                    rtveli_model::PlanStep {
+                        text: "Add a group size to the booking form".into(),
+                        status: rtveli_model::StepStatus::Done,
+                    },
+                    rtveli_model::PlanStep {
+                        text: "Check the cellar's capacity".into(),
+                        status: rtveli_model::StepStatus::Running,
+                    },
+                    rtveli_model::PlanStep::new("Write the tests"),
+                ],
+                state: rtveli_model::PlanState::Approved,
+                by: Some("Lela".into()),
+            },
+        ),
     ]
 }
 
@@ -509,12 +530,13 @@ fn kind(body: &MessageBody) -> &'static str {
         MessageBody::WorkflowStep { .. } => "workflow_step",
         MessageBody::Approval { .. } => "approval",
         MessageBody::Question { .. } => "question",
+        MessageBody::Plan { .. } => "plan",
         MessageBody::Notice { .. } => "notice",
         MessageBody::Error { .. } => "error",
     }
 }
 
-const KINDS: [&str; 11] = [
+const KINDS: [&str; 12] = [
     "user",
     "agent",
     "thought",
@@ -524,6 +546,7 @@ const KINDS: [&str; 11] = [
     "workflow_step",
     "approval",
     "question",
+    "plan",
     "notice",
     "error",
 ];
@@ -567,6 +590,7 @@ fn commands() -> Vec<Command> {
             attachments: vec![AttachmentId(9), AttachmentId(10)],
             reply_to: Some(MessageId(107)),
             model: None,
+            plan: false,
         },
         Command::EditMessage { channel: LAUNCH, message: MessageId(102), text: "@Rusa fix it".into() },
         Command::MarkRead { channel: LAUNCH, message: MessageId(117) },
@@ -578,6 +602,13 @@ fn commands() -> Vec<Command> {
         Command::Cancel { channel: LAUNCH },
         Command::CancelQueued { channel: LAUNCH, item: rtveli_core::WorkId(7) },
         Command::PauseAgent { agent: EKA, paused: true },
+        Command::AnswerPlan { channel: LAUNCH, message: MessageId(118), answer: rtveli_core::PlanAnswer::Approve },
+        Command::AnswerPlan {
+            channel: LAUNCH,
+            message: MessageId(118),
+            answer: rtveli_core::PlanAnswer::Edit { note: "Ask about deposits first".into() },
+        },
+        Command::AnswerPlan { channel: LAUNCH, message: MessageId(118), answer: rtveli_core::PlanAnswer::Discard },
         Command::RestartAgent { agent: EKA, channel: ChannelId(4) },
         Command::ContinueOnce { agent: EKA },
         Command::StopAll,

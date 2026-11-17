@@ -34,6 +34,8 @@ pub struct AgentEditor {
     pub isolated: bool,
     /// Its branch merges only once reviewed.
     pub needs_review: bool,
+    /// It proposes a plan and waits for approval before acting.
+    pub plan_first: bool,
     /// Its own MCP servers, and the one being added: a name, and a command or an address.
     pub mcp: Vec<McpServerSpec>,
     pub mcp_name: TextEdit,
@@ -95,6 +97,7 @@ impl AgentEditor {
             folder_base,
             isolated: spec.isolated,
             needs_review: spec.needs_review,
+            plan_first: spec.plan_first,
             mcp: spec.mcp_servers.clone(),
             // Servers to look after show the folder's part of the form.
             more: !spec.mcp_servers.is_empty(),
@@ -125,6 +128,7 @@ impl AgentEditor {
             isolated: self.isolated,
             mcp_servers: self.mcp.clone(),
             needs_review: self.needs_review && self.isolated,
+            plan_first: self.plan_first,
         }
     }
 
@@ -245,6 +249,10 @@ impl App {
 
     pub fn toggle_needs_review(&mut self) {
         self.agent_editor.needs_review = !self.agent_editor.needs_review;
+    }
+
+    pub fn toggle_plan_first(&mut self) {
+        self.agent_editor.plan_first = !self.agent_editor.plan_first;
     }
 
     pub fn toggle_more(&mut self) {

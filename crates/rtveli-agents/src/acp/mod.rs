@@ -116,6 +116,7 @@ fn drive(conn: &Arc<Conn>, emit: &Emit, setup: &Setup, commands: &Receiver<Sessi
         }
     };
     let mut model = choose_model(conn, emit, &session_id, &reply, setup.model.as_deref());
+    let mut mode = Mode::of(&reply);
     if let Some(effort) = setup.effort {
         choose_effort(conn, emit, &session_id, &reply, effort);
     }
@@ -164,6 +165,40 @@ fn drive(conn: &Arc<Conn>, emit: &Emit, setup: &Setup, commands: &Receiver<Sessi
                 }
             }
             SessionCommand::UseModel(wanted) => model.switch(conn, emit, &session_id, wanted),
+            SessionCommand::ReadOnly(on) => mode.read_only(conn, emit, &session_id, on),
+        }
+    }
+}
+
+/// The session's modes, where the agent has a `plan` one to look without changing anything.
+struct Mode {
+    /// The mode it opened in, to go back to.
+    own: Option<String>,
+    plan: Option<String>,
+    current: Option<String>,
+}
+
+impl Mode {
+    fn of(reply: &Value) -> Mode {
+        let modes = reply.get("modes");
+        let own = modes.and_then(|m| m.get("currentModeId")).and_then(Value::as_str).map(String::from);
+        let plan = modes
+            .and_then(|m| m.get("availableModes"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|m| m.get("id").and_then(Value::as_str))
+            .find(|id| id.eq_ignore_ascii_case("plan"))
+            .map(String::from);
+        Mode { current: own.clone(), own, plan }
+    }
+
+    fn read_only(&mut self, conn: &Conn, emit: &Emit, session_id: &str, on: bool) {
+        let wanted = if on { self.plan.clone() } else { self.own.clone() };
+        let Some(wanted) = wanted.filter(|w| self.current.as_deref() != Some(w.as_str())) else { return };
+        match wait(conn.request("session/set_mode", json!({ "sessionId": session_id, "modeId": wanted }))) {
+            Ok(_) => self.current = Some(wanted),
+            Err(e) => emit.send(SessionEvent::Error(format!("Could not switch the agent's mode to {wanted}: {e}"))),
         }
     }
 }

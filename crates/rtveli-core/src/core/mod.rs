@@ -14,6 +14,7 @@ mod hooks;
 mod memory;
 mod models;
 mod people;
+mod plans;
 mod providers;
 mod pulls;
 mod queue;
@@ -384,6 +385,7 @@ impl Core {
         let about_to_run = |key: &SessionKey| {
             !self.held.contains_key(&key.agent)
                 && !self.paused.contains(&key.agent)
+                && !self.plan_waiting(*key)
                 && self.live.get(key).is_none_or(|l| l.status() != Status::Stopped)
         };
         self.live.values().any(|l| l.status().is_busy()) || self.queue.keys().any(about_to_run)
@@ -421,8 +423,13 @@ impl Core {
             Command::CreateChannel { spec } => self.create_channel(&spec).map(Outcome::ChannelCreated),
             Command::UpdateChannel { channel, spec } => self.update_channel(channel, &spec).map(done),
             Command::DeleteChannel { channel } => self.delete_channel(channel).map(done),
-            Command::Send { channel, text, attachments, reply_to, model } => {
-                self.send(channel, &text, &attachments, reply_to, model)
+            Command::Send { channel, text, attachments, reply_to, model, plan } => {
+                self.send(channel, &text, &attachments, reply_to, model, plan)
+            }
+            Command::AnswerPlan { channel, message, answer } => {
+                self.answer_plan(channel, message, answer)?;
+                self.flush();
+                Ok(Outcome::Done)
             }
             Command::EditMessage { channel, message, text } => self.edit_message(channel, message, &text).map(done),
             Command::AnswerPermission { channel, agent, option_id } => {
@@ -676,6 +683,7 @@ fn normalized_agent(spec: &AgentSpec) -> AgentSpec {
             })
             .collect(),
         needs_review: spec.needs_review,
+        plan_first: spec.plan_first,
     }
 }
 

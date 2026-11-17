@@ -21,6 +21,8 @@ public enum Command: Encodable, Equatable, Sendable {
     case cancelQueued(channel: ChannelID, item: WorkID)
     /// Pause an agent, or let it carry on (owners).
     case pauseAgent(agent: AgentID, paused: Bool)
+    /// Answer an agent's plan: carry it out, change it (with what to change), or drop it.
+    case answerPlan(channel: ChannelID, message: MessageID, answer: PlanAnswer)
     /// Start an agent that stopped again, with the work it kept.
     case restartAgent(agent: AgentID, channel: ChannelID)
     /// Let an agent held by a budget start one more turn (owners).
@@ -32,7 +34,7 @@ public enum Command: Encodable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case command, channel, text, attachments, message, agent, pattern, allow, run, approve, answer, workflow
-        case item, paused
+        case item, paused, kind, note
         case replyTo = "reply_to"
         case optionID = "option_id"
     }
@@ -86,6 +88,18 @@ public enum Command: Encodable, Equatable, Sendable {
             try c.encode("pause_agent", forKey: .command)
             try c.encode(agent, forKey: .agent)
             try c.encode(paused, forKey: .paused)
+        case .answerPlan(let channel, let message, let answer):
+            try c.encode("answer_plan", forKey: .command)
+            try c.encode(channel, forKey: .channel)
+            try c.encode(message, forKey: .message)
+            var nested = c.nestedContainer(keyedBy: CodingKeys.self, forKey: .answer)
+            switch answer {
+            case .approve: try nested.encode("approve", forKey: .kind)
+            case .discard: try nested.encode("discard", forKey: .kind)
+            case .edit(let note):
+                try nested.encode("edit", forKey: .kind)
+                try nested.encode(note, forKey: .note)
+            }
         case .restartAgent(let agent, let channel):
             try c.encode("restart_agent", forKey: .command)
             try c.encode(agent, forKey: .agent)
@@ -100,6 +114,13 @@ public enum Command: Encodable, Equatable, Sendable {
             try c.encode(workflow, forKey: .workflow)
         }
     }
+}
+
+/// An answer to an agent's plan.
+public enum PlanAnswer: Equatable, Sendable {
+    case approve
+    case edit(note: String)
+    case discard
 }
 
 /// What a command produced, beyond the state change: `"Done"`, or `{"Sent": {"to": […]}}`.

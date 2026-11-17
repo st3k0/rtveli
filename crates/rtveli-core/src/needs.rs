@@ -31,6 +31,17 @@ pub enum Need {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         options: Vec<String>,
     },
+    /// An agent proposed a plan and waits for it to be approved, changed or discarded
+    /// ([`Command::AnswerPlan`](crate::Command::AnswerPlan)).
+    Plan {
+        channel: ChannelId,
+        agent: AgentId,
+        message: MessageId,
+        /// What the plan does, in a line.
+        text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        steps: Vec<String>,
+    },
     /// A workflow's run waits at an approval step
     /// ([`Command::AnswerApproval`](crate::Command::AnswerApproval)).
     Approval {
@@ -57,9 +68,10 @@ impl Need {
     /// The channel it is answered in, for those that have one.
     pub fn channel(&self) -> Option<ChannelId> {
         match self {
-            Need::Permission { channel, .. } | Need::Question { channel, .. } | Need::Approval { channel, .. } => {
-                Some(*channel)
-            }
+            Need::Permission { channel, .. }
+            | Need::Question { channel, .. }
+            | Need::Plan { channel, .. }
+            | Need::Approval { channel, .. } => Some(*channel),
             Need::Held { .. } | Need::Paused { .. } | Need::Checks { .. } | Need::Review { .. } => None,
         }
     }
@@ -70,6 +82,7 @@ impl Need {
             Need::Permission { agent, .. }
             | Need::Held { agent, .. }
             | Need::Paused { agent, .. }
+            | Need::Plan { agent, .. }
             | Need::Checks { agent, .. } => Some(*agent),
             Need::Question { agent, .. } | Need::Review { agent, .. } => *agent,
             Need::Approval { .. } => None,
@@ -106,6 +119,17 @@ impl Core {
                         message: message.id,
                         text: text.clone(),
                         options: options.clone(),
+                    });
+                }
+                if let (MessageBody::Plan { text, steps, state: rtveli_model::PlanState::Proposed, .. }, Some(agent)) =
+                    (&message.body, message.author.agent())
+                {
+                    needs.push(Need::Plan {
+                        channel: channel.id,
+                        agent,
+                        message: message.id,
+                        text: text.clone(),
+                        steps: steps.iter().map(|s| s.text.clone()).collect(),
                     });
                 }
             }

@@ -1653,6 +1653,7 @@ function openChannel(id) {
   if (id !== state.channel) {
     state.highlight = null;
     state.model = null;
+    state.plan = false;
   }
   state.channel = id;
   swapDraft(id);
@@ -1866,8 +1867,13 @@ function modelsOf(agent) {
   return (state.data?.models || []).find((p) => p.kind === kind)?.models || [];
 }
 
-// The chip in the message box: which model answers this message.
+// The chip in the message box: which model answers this message; and whether it asks for a plan
+// first.
 function drawChip() {
+  const planChip = $("plan-chip");
+  planChip.classList.toggle("picked", Boolean(state.plan));
+  planChip.setAttribute("aria-pressed", String(Boolean(state.plan)));
+  planChip.replaceChildren(icon("list-todo", 13), el("span", {}, tr("Plan first")));
   const chip = $("model-chip");
   const agent = agentOf(chipAgent(channelOf(state.channel)));
   chip.hidden = !agent;
@@ -1878,6 +1884,11 @@ function drawChip() {
   chip.replaceChildren(icon("sparkles", 13), el("span", {}, label));
 }
 
+$("plan-chip").addEventListener("click", () => {
+  state.plan = !state.plan;
+  drawChip();
+  $("text").focus();
+});
 $("model-chip").addEventListener("click", (event) => {
   event.stopPropagation();
   const agent = agentOf(chipAgent(channelOf(state.channel)));
@@ -2055,6 +2066,7 @@ function entry(m, channel) {
     case "error": return el("div", { class: "oops" }, body.text);
     case "checkpoint": return checkpoint(m);
     case "question": return question(m, channel);
+    case "plan": return planCard(m, channel);
     default: return el("div", { class: "note" }, body.text || "");
   }
 }
@@ -2192,6 +2204,44 @@ function question(m, channel) {
     (q.options || []).map((option, i) => el("button", { id: `question-${m.id}-option-${i}`, onclick: () => send(option) }, option)),
     el("button", { class: (q.options || []).length ? "ghost" : "primary", id: `question-${m.id}-write`, onclick: write }, (q.options || []).length ? tr("Write another answer…") : tr("Answer…"))));
   return card;
+}
+
+// An agent's plan: what it does and its steps, each with how far it got. While it waits, approve
+// it, say what to change (it plans again), or discard it.
+function planCard(m, channel) {
+  const p = m.body;
+  const waiting = p.state === "proposed";
+  const by = p.by || "";
+  const words = {
+    proposed: [tr("Waiting for your approval"), "warn"], approved: [trf("Approved by {name}", { name: by }), "info"],
+    revised: [trf("{name} asked for changes", { name: by }), ""], discarded: [trf("Discarded by {name}", { name: by }), ""],
+    done: [tr("Carried out"), "ok"], stopped: [tr("Stopped before it was done"), "bad"],
+  };
+  const [word, tone] = words[p.state] || ["", ""];
+  const steps = p.steps || [];
+  const done = steps.filter((s) => s.status === "done").length;
+  const answer = (value) => run({ command: "answer_plan", channel: channel.id, message: m.id, answer: value });
+  const change = () => {
+    const note = el("textarea", { id: "plan-note", rows: 3, placeholder: tr("What to change") });
+    dialog(tr("Change the plan"), [el("p", { class: "help" }, p.text), ...field(tr("What to change"), note)], tr("Send changes"), async () => {
+      if (!note.value.trim()) throw new Error(tr("Say what to change."));
+      await api("/api/command", { method: "POST", body: JSON.stringify({ command: "answer_plan", channel: channel.id, message: m.id, answer: { kind: "edit", note: note.value } }) });
+      refresh();
+      return true;
+    });
+    note.focus();
+  };
+  return el("div", { class: `card plan ${waiting ? "waiting" : ""}`, id: `plan-${m.id}` },
+    el("div", { class: "label" }, icon("list-todo", 14), el("strong", {}, tr("Plan")), el("span", { class: `state ${tone}`, id: `plan-${m.id}-state` }, word),
+      steps.length && !waiting ? el("span", { class: "count" }, trf("{done} of {total} done", { done, total: steps.length })) : null),
+    markdown(p.text),
+    steps.length ? el("ol", { class: "plan-steps" }, steps.map((s, i) => el("li", { class: s.status, id: `plan-${m.id}-step-${i}` },
+      el("span", { class: "mark" }, s.status === "done" ? icon("check", 13) : s.status === "running" ? el("span", { class: "dot info" }) : `${i + 1}.`),
+      el("span", { class: "step" }, markdown(s.text))))) : null,
+    waiting ? el("div", { class: "actions" },
+      el("button", { class: "primary", id: `plan-${m.id}-approve`, onclick: () => answer({ kind: "approve" }) }, tr("Approve")),
+      el("button", { id: `plan-${m.id}-change`, onclick: change }, tr("Change…")),
+      el("button", { class: "ghost", id: `plan-${m.id}-discard`, onclick: () => answer({ kind: "discard" }) }, tr("Discard"))) : null);
 }
 
 // Agents that are busy but quiet: their avatar and a "working" bubble.
@@ -2412,9 +2462,11 @@ $("composer").addEventListener("submit", async (event) => {
   stopReplying();
   // A model picked for this message, while it goes to one agent.
   const model = chipAgent(channelOf(channel)) != null ? state.model : null;
+  const plan = Boolean(state.plan);
   state.model = null;
+  state.plan = false;
   drawChip();
-  const outcome = await run({ command: "send", channel, text, attachments: attached.map((a) => a.id), reply_to: replying?.message ?? null, model });
+  const outcome = await run({ command: "send", channel, text, attachments: attached.map((a) => a.id), reply_to: replying?.message ?? null, model, plan });
   if (!outcome) {
     if (composing !== channel) {
       // They've gone to another chat since: it waits in the one it was for, as its draft.
@@ -3095,6 +3147,8 @@ function agentDialog(agent) {
   review.checked = Boolean(agent?.needs_review);
   const reviewPart = el("div", {}, el("label", { class: "check" }, review, " ", tr("Merging needs an approved review")),
     el("p", { class: "help" }, tr("Its branch merges only once a person or another agent approves it as it is.")));
+  const planFirst = el("input", { id: "agent-plan-first", type: "checkbox" });
+  planFirst.checked = Boolean(agent?.plan_first);
   const showReview = () => { reviewPart.hidden = !isolated.checked; };
   isolated.addEventListener("change", showReview);
   showReview();
@@ -3118,6 +3172,8 @@ function agentDialog(agent) {
     el("label", { class: "check" }, isolated, " ", tr("Work on a branch of its own")),
     el("p", { class: "help" }, tr("When the folder is in a git repository, the agent works on its own branch, in a copy of its own, so agents never touch each other's files. You merge its work when it's ready.")),
     reviewPart,
+    el("label", { class: "check" }, planFirst, " ", tr("Plan before acting")),
+    el("p", { class: "help" }, tr("What people ask, it first answers with a plan, and changes nothing until someone approves it.")),
     ...servers.elements,
     agent ? deleteButton("agent-delete", tr("Delete agent"), trf("Delete {name} and its chat? Press again", { name: agent.name }), async () => {
       await api("/api/command", { method: "POST", body: JSON.stringify({ command: "delete_agent", agent: agent.id }) });
@@ -3130,7 +3186,7 @@ function agentDialog(agent) {
     const spec = {
       name: name.value, instructions: instructions.value, provider: provider.read(), folder: folder.value,
       fallback: fallback.read(), effort: chosen, look: { ...look }, isolated: isolated.checked,
-      mcp_servers: servers.read(), needs_review: isolated.checked && review.checked,
+      mcp_servers: servers.read(), needs_review: isolated.checked && review.checked, plan_first: planFirst.checked,
     };
     const command = agent ? { command: "update_agent", agent: agent.id, spec } : { command: "create_agent", spec };
     const answer = await api("/api/command", { method: "POST", body: JSON.stringify(command) });

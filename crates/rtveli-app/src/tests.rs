@@ -2145,7 +2145,9 @@ fn attach_and_send(app: &mut App) -> (Attachment, Attachment) {
     let picture = app.core.attach("login.png", &png()).unwrap();
     let notes = app.core.attach("notes.txt", b"ship it").unwrap();
     let attachments = vec![picture.id, notes.id];
-    app.core.execute(Command::Send { channel, text: "here".into(), attachments, reply_to: None, model: None }).unwrap();
+    app.core
+        .execute(Command::Send { channel, text: "here".into(), attachments, reply_to: None, model: None, plan: false })
+        .unwrap();
     (picture, notes)
 }
 
@@ -2888,4 +2890,44 @@ fn the_model_chip_picks_a_model_for_one_message() {
         rt.elements().iter().any(|e| e.key.as_deref().is_some_and(|k| k.starts_with("answered-by-"))),
         "the turn says which model answered"
     );
+}
+
+/// A plan waiting in the chat: Change… opens a field for what to change, and sending it asks the
+/// agent for a new plan; the Plan first chip asks for one with the next message.
+#[test]
+fn a_plan_card_is_changed_from_the_chat_and_messages_can_ask_for_one() {
+    use rtveli_core::model::PlanState;
+    let mut rt = preview(scenes::plan_first);
+    let channel = rt.state.selected.unwrap_or_else(|| panic!("no chat"));
+    let card = |rt: &Runtime<App>| {
+        rt.state.core.messages(channel).iter().rev().find_map(|m| match &m.body {
+            MessageBody::Plan { state, .. } => Some((m.id, *state)),
+            _ => None,
+        })
+    };
+    let (id, state) = card(&rt).unwrap_or_else(|| panic!("no plan"));
+    assert_eq!(state, PlanState::Proposed);
+    assert_on_screen(
+        &rt,
+        &[&format!("plan-{}-approve", id.0), &format!("plan-{}-change", id.0), &format!("plan-{}-step-3", id.0)],
+    );
+    assert!(
+        rt.state.core.needs().iter().any(|n| matches!(n, rtveli_core::Need::Plan { message, .. } if *message == id))
+    );
+
+    press(&mut rt, &format!("plan-{}-change", id.0));
+    assert_on_screen(&rt, &[&format!("plan-{}-note", id.0)]);
+    set(&mut rt, |app| {
+        app.answers.insert(id, TextEdit::new("Ask about refunds first"));
+    });
+    press(&mut rt, &format!("plan-{}-send", id.0));
+    let revised = rt.state.core.messages(channel).iter().find(|m| m.id == id).map(|m| m.body.clone());
+    assert!(matches!(revised, Some(MessageBody::Plan { state: PlanState::Revised, .. })), "{revised:?}");
+    assert!(rt.find(&format!("plan-{}-approve", id.0)).is_none(), "answered");
+
+    press(&mut rt, "plan-chip");
+    assert!(rt.state.composer_plan);
+    set(&mut rt, |app| app.composer = TextEdit::new("@Dato plan the release"));
+    press(&mut rt, "send");
+    assert!(!rt.state.composer_plan, "for that message alone");
 }

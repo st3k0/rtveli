@@ -6,7 +6,7 @@ use rusqlite::{OptionalExtension, Row, params};
 use crate::{Result, Store, StoreError, unique_or};
 
 const COLUMNS: &str =
-    "id, name, instructions, provider, folder, fallback, look, effort, isolated, mcp_servers, needs_review";
+    "id, name, instructions, provider, folder, fallback, look, effort, isolated, mcp_servers, needs_review, plan_first";
 
 impl Store {
     /// Every agent, in the order they were created.
@@ -32,8 +32,8 @@ impl Store {
         tx.prepare_cached(
             "INSERT INTO agents
              (name, instructions, provider, folder, fallback, look, effort, isolated, mcp_servers, needs_review,
-              created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11)",
+              plan_first, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12)",
         )?
         .execute(params![
             spec.name,
@@ -46,6 +46,7 @@ impl Store {
             spec.isolated,
             mcp_json(&spec.mcp_servers)?,
             spec.needs_review,
+            spec.plan_first,
             now
         ])
         .map_err(|e| unique_or(e, || StoreError::NameTaken(spec.name.clone())))?;
@@ -68,7 +69,8 @@ impl Store {
         let changed = tx
             .prepare_cached(
                 "UPDATE agents SET name = ?2, instructions = ?3, provider = ?4, folder = ?5, fallback = ?6,
-                 look = ?7, effort = ?8, isolated = ?9, mcp_servers = ?10, needs_review = ?11, updated_at = ?12
+                 look = ?7, effort = ?8, isolated = ?9, mcp_servers = ?10, needs_review = ?11, plan_first = ?12,
+                 updated_at = ?13
                  WHERE id = ?1",
             )?
             .execute(params![
@@ -83,6 +85,7 @@ impl Store {
                 spec.isolated,
                 mcp_json(&spec.mcp_servers)?,
                 spec.needs_review,
+                spec.plan_first,
                 now
             ])
             .map_err(|e| unique_or(e, || StoreError::NameTaken(spec.name.clone())))?;
@@ -137,6 +140,7 @@ struct AgentRow {
     isolated: bool,
     mcp_servers: Option<String>,
     needs_review: bool,
+    plan_first: bool,
 }
 
 /// An agent's MCP servers as stored: `None` for none.
@@ -158,6 +162,7 @@ impl AgentRow {
             isolated: row.get(8)?,
             mcp_servers: row.get(9)?,
             needs_review: row.get(10)?,
+            plan_first: row.get(11)?,
         })
     }
 
@@ -175,6 +180,7 @@ impl AgentRow {
                 isolated: self.isolated,
                 mcp_servers: self.mcp_servers.map(|m| serde_json::from_str(&m)).transpose()?.unwrap_or_default(),
                 needs_review: self.needs_review,
+                plan_first: self.plan_first,
             },
         })
     }

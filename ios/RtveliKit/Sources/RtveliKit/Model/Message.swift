@@ -115,6 +115,8 @@ public enum MessageBody: Decodable, Hashable, Sendable {
     case approval(workflow: String, run: RunID, text: String, approved: Bool?)
     /// An agent asks the people here something.
     case question(text: String, options: [String], answer: Answer?)
+    /// An agent proposes how it will do what it was asked, and waits for an answer.
+    case plan(text: String, steps: [PlanStep], state: PlanState, by: String?)
     /// A note from Rtveli.
     case notice(text: String)
     case error(text: String)
@@ -123,7 +125,7 @@ public enum MessageBody: Decodable, Hashable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case type, text, attachments, edited, to, task, branch, commit, files, insertions, deletions, workflow, run
-        case approved, options, answer
+        case approved, options, answer, steps, state, by
         case replyTo = "reply_to"
     }
 
@@ -169,6 +171,12 @@ public enum MessageBody: Decodable, Hashable, Sendable {
                 text: try text(),
                 options: try c.decodeIfPresent([String].self, forKey: .options) ?? [],
                 answer: try? c.decodeIfPresent(Answer.self, forKey: .answer))
+        case "plan":
+            self = .plan(
+                text: try text(),
+                steps: try c.decodeIfPresent([PlanStep].self, forKey: .steps) ?? [],
+                state: (try? c.decode(PlanState.self, forKey: .state)) ?? .done,
+                by: try c.decodeIfPresent(String.self, forKey: .by))
         case "notice": self = .notice(text: try text())
         case "error": self = .error(text: try text())
         default: self = .unknown(type: type, text: try? c.decodeIfPresent(String.self, forKey: .text))
@@ -187,6 +195,7 @@ public enum MessageBody: Decodable, Hashable, Sendable {
         case .workflowStep: "workflow_step"
         case .approval: "approval"
         case .question: "question"
+        case .plan: "plan"
         case .notice: "notice"
         case .error: "error"
         case .unknown(let type, _): type
@@ -198,7 +207,7 @@ public enum MessageBody: Decodable, Hashable, Sendable {
         switch self {
         case .user(let text, _, _, _), .agent(let text), .thought(let text), .notice(let text), .error(let text),
             .handoff(_, let text, _), .workflowStep(_, _, _, let text), .approval(_, _, let text, _),
-            .question(let text, _, _):
+            .question(let text, _, _), .plan(let text, _, _, _):
             text
         case .unknown(_, let text): text
         case .tool, .checkpoint: nil
@@ -208,6 +217,31 @@ public enum MessageBody: Decodable, Hashable, Sendable {
     public var toolCall: ToolCall? {
         if case .tool(let call) = self { call } else { nil }
     }
+}
+
+/// One step of an agent's plan, and how far it got.
+public struct PlanStep: Decodable, Hashable, Sendable {
+    public var text: String
+    /// `pending`, `running` or `done`.
+    public var status: String
+
+    enum CodingKeys: String, CodingKey { case text, status }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        text = try c.decode(String.self, forKey: .text)
+        status = try c.decodeIfPresent(String.self, forKey: .status) ?? "pending"
+    }
+
+    public init(text: String, status: String = "pending") {
+        self.text = text
+        self.status = status
+    }
+}
+
+/// Where a plan stands.
+public enum PlanState: String, Decodable, Hashable, Sendable {
+    case proposed, approved, revised, discarded, done, stopped
 }
 
 /// What a reply answers, kept with the reply.

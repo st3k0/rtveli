@@ -306,7 +306,7 @@ private func until(_ done: @MainActor () -> Bool) async {
     let (store, server, _) = try await signedIn()
     store.open(1)
     await until { store.views[1] != nil }
-    #expect(store.views[1]?.messages.count == 18)
+    #expect(store.views[1]?.messages.count == 19)
     #expect(store.channel?.name == "harvest")
 
     // The streamed reply grows and another entry arrives: only what changed is asked for.
@@ -340,7 +340,7 @@ private func until(_ done: @MainActor () -> Bool) async {
     #expect(server.commands.isEmpty, "not while the app is in the background")
     store.isLooking = true
     await until { !server.commands.isEmpty }
-    #expect(server.commands == [.markRead(channel: 1, message: 117)])
+    #expect(server.commands == [.markRead(channel: 1, message: 118)])
     server.signal()
     await until { server.asked.filter { $0 == "state" }.count > 3 }
     #expect(server.commands.count == 1, "once per message")

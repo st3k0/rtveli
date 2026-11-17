@@ -41,7 +41,15 @@ pub fn run(input: impl BufRead, output: impl Write, options: &Options) -> io::Re
     let mut agent = Agent { out: output, delay: options.delay };
     let mut lines = input.lines();
     let cwd = std::env::current_dir()?;
-    let mut state = State { mcp_servers: Vec::new(), calls: 0, model: None, name: None, others: Vec::new(), turns: 0 };
+    let mut state = State {
+        mcp_servers: Vec::new(),
+        calls: 0,
+        model: None,
+        mode: "default".into(),
+        name: None,
+        others: Vec::new(),
+        turns: 0,
+    };
 
     while let Some(line) = lines.next() {
         let Ok(msg) = serde_json::from_str::<Value>(&line?) else { continue };
@@ -63,7 +71,13 @@ pub fn run(input: impl BufRead, output: impl Write, options: &Options) -> io::Re
                     msg.pointer("/params/mcpServers").and_then(Value::as_array).cloned().unwrap_or_default();
                 agent.reply(&id, json!({ "sessionId": SESSION, "configOptions": [{
                     "id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "fake-1",
-                    "options": [{ "value": "fake-1", "name": "Fake One" }, { "value": "fake-2", "name": "Fake Two" }] }] }))?;
+                    "options": [{ "value": "fake-1", "name": "Fake One" }, { "value": "fake-2", "name": "Fake Two" }] }],
+                    "modes": { "currentModeId": "default", "availableModes": [
+                        { "id": "default", "name": "Default" }, { "id": "plan", "name": "Plan" }] } }))?;
+            }
+            Some("session/set_mode") => {
+                state.mode = msg.pointer("/params/modeId").and_then(Value::as_str).unwrap_or("default").to_string();
+                agent.reply(&id, json!({}))?;
             }
             Some("session/set_config_option") => {
                 state.model = msg.pointer("/params/value").and_then(Value::as_str).map(String::from);
@@ -181,6 +195,8 @@ struct State {
     mcp_servers: Vec<Value>,
     calls: usize,
     model: Option<String>,
+    /// The session's mode (`default`, or `plan` to only look).
+    mode: String,
     /// Its own name and its channel mates, learned from the first prompt of the session.
     name: Option<String>,
     others: Vec<String>,
@@ -256,6 +272,9 @@ fn echo_turn<W: Write>(
     if let Some(model) = &state.model {
         agent.say(&format!(" [{model}]"))?;
     }
+    if state.mode == "plan" {
+        agent.say(" (plan mode)")?;
+    }
     if text.contains("[slow]") {
         std::thread::sleep(Duration::from_millis(300));
     }
@@ -304,6 +323,41 @@ fn demo_turn<W: Write>(
     let has = |words: &[&str]| words.iter().any(|w| ask.contains(w));
     let resumed = prompt.contains("Rtveli moved you") && !prompt.contains("handed you a task:");
 
+    // Asked to plan first: propose the steps, and wait.
+    if prompt.contains("Plan first.") && prompt.contains("propose_plan") {
+        let request = request.split("\n\nPlan first.").next().unwrap_or(request).trim();
+        let (summary, steps) = demo_plan(request);
+        agent.tool(&id("p1"), "Read the booking code", "read", "completed", json!([]))?;
+        let answer = call_tool(agent, lines, state, "propose_plan", json!({ "summary": summary, "steps": steps }))?;
+        agent.type_out(if answer.starts_with("Your plan") {
+            "Here's how I'd do it. I've put the plan up for approval, and I'll wait for a yes before changing anything."
+        } else {
+            "I couldn't post the plan, so here it is in words. Say the word and I'll start."
+        })?;
+        return Ok("end_turn");
+    }
+    // An approved plan: carry it out, step by step, with the steps moving as it goes.
+    if let Some(list) = prompt.split("Carry it out now:\n").nth(1) {
+        let steps: Vec<String> =
+            list.lines().map_while(|l| l.split_once(". ").map(|(_, step)| step.trim().to_string())).collect();
+        let entries = |done: usize| -> Value {
+            json!(
+                steps
+                    .iter()
+                    .enumerate()
+                    .map(|(i, s)| json!({ "content": s, "priority": "medium",
+                "status": if i < done { "completed" } else if i == done { "in_progress" } else { "pending" } }))
+                    .collect::<Vec<_>>()
+            )
+        };
+        for (i, step) in steps.iter().enumerate() {
+            agent.update(json!({ "sessionUpdate": "plan", "entries": entries(i) }))?;
+            agent.tool(&id(&format!("s{i}")), step, "other", "completed", json!([]))?;
+        }
+        agent.update(json!({ "sessionUpdate": "plan", "entries": entries(steps.len()) }))?;
+        agent.type_out(&format!("Done: all {} steps of the plan, and the tests pass.", steps.len()))?;
+        return Ok("end_turn");
+    }
     if resumed {
         agent.tool(&id("r1"), "Read the conversation so far", "read", "completed", json!([]))?;
         agent.type_out("Picking up where the conversation stopped: the work above is done up to the last step, so I'll carry on from there.")?;
@@ -401,6 +455,28 @@ fn demo_turn<W: Write>(
         "Sure. Here's how I'd go about it:\n\n1. Look at what's there now.\n2. Make the smallest change that does it.\n3. Check it, and tell you what changed.\n\n_I'm {me}, a scripted demo agent, so I only pretend. Try asking me to fix a bug, review a change, write the harvest notes, or deploy. To do it for real, switch me to Claude Code, Codex or another provider in my settings._"
     ))?;
     Ok("end_turn")
+}
+
+/// A plan for what was asked, as the demo's designer would lay it out.
+fn demo_plan(request: &str) -> (String, Vec<&'static str>) {
+    let ask = request.to_lowercase();
+    if ask.contains("group") || ask.contains("deposit") {
+        return (
+            "Take deposits for group tastings of eight or more".into(),
+            vec![
+                "Add a deposit field to group bookings in `src/booking.rs`",
+                "Charge it when a group of eight or more books",
+                "Refund it when the cellar cancels",
+                "Test all three, then hand the review to Dato",
+            ],
+        );
+    }
+    let first = request.lines().next().unwrap_or(request).trim_start_matches('@');
+    let what = first.split_once(' ').map_or(first, |(_, rest)| rest).trim();
+    (
+        format!("A plan for: {what}"),
+        vec!["Read the code it touches", "Make the smallest change that does it", "Run the tests", "Say what changed"],
+    )
 }
 
 // Shared
@@ -524,7 +600,15 @@ mod tests {
 
     #[test]
     fn the_name_and_channel_mates_come_from_the_first_prompt() {
-        let mut state = State { mcp_servers: vec![], calls: 0, model: None, name: None, others: vec![], turns: 0 };
+        let mut state = State {
+            mcp_servers: vec![],
+            calls: 0,
+            model: None,
+            mode: "default".into(),
+            name: None,
+            others: vec![],
+            turns: 0,
+        };
         learn(
             &mut state,
             "You are Rusa, an AI agent working with the user and other agents in the Rtveli app.\n\nYou are in the channel #harvest.\nOther agents here:\n- Dato: You review changes. (Custom command)\n- Eka (Codex)\nYou have Rtveli tools…",

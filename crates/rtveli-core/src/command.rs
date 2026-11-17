@@ -169,6 +169,15 @@ pub enum Command {
         /// A model for this message alone, instead of the agent's own. It must go to one agent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         model: Option<String>,
+        /// The agents it goes to propose a plan and wait for approval before they act.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        plan: bool,
+    },
+    /// Answer an agent's proposed plan: carry it out, change it, or drop it.
+    AnswerPlan {
+        channel: ChannelId,
+        message: MessageId,
+        answer: PlanAnswer,
     },
     /// Change the words of a message you wrote. Work it asked for that hasn't started takes them;
     /// agents that already had it are told at their next turn.
@@ -266,8 +275,20 @@ pub enum Command {
 impl Command {
     /// A message with nothing attached.
     pub fn send(channel: ChannelId, text: impl Into<String>) -> Command {
-        Command::Send { channel, text: text.into(), attachments: Vec::new(), reply_to: None, model: None }
+        Command::Send { channel, text: text.into(), attachments: Vec::new(), reply_to: None, model: None, plan: false }
     }
+}
+
+/// An answer to a proposed plan.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PlanAnswer {
+    /// Carry it out.
+    Approve,
+    /// Plan again, with these changes.
+    Edit { note: String },
+    /// Don't do it.
+    Discard,
 }
 
 /// What a command produced, beyond the state change.
@@ -362,6 +383,8 @@ pub enum CoreError {
     ChangesWithoutNote,
     #[error("That's no longer waiting.")]
     NotWaiting,
+    #[error("That plan isn't waiting for an answer any more.")]
+    NoSuchPlan,
     #[error("Pick a model for a message to one agent: mention just one.")]
     ModelForOne,
     #[error("{name}'s provider has no model called {model}.")]
