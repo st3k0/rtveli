@@ -578,7 +578,8 @@ repository never touch each other's files or the user's checkout.
   homepage and the environment variables it reads), ready-made agents (name, instructions, look)
   and skills (a `SkillSpec`). It's curated and changed by pull request; a test checks that every
   listing is one Rtveli can use. `rtveli_core::catalog()` reads it once; the server serves it as it
-  is at `/catalog.json` for the web client. The agent page's suggestions are its agents.
+  is at `/catalog.json` for the web client and the iPhone app (`Catalog` in RtveliKit, whose test
+  reads the shipped file). The agent page's suggestions are its agents.
 - **Adding uses the commands there are.** An app is appended to each chosen agent's
   `mcp_servers` with `UpdateAgent` (skipped where an agent has one by that name); a skill is
   `CreateSkill`; an agent opens the agent page filled in. So nothing about the wire changed, and

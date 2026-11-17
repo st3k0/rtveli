@@ -28,6 +28,20 @@ struct WorkflowsView: View {
                     }
                 }
                 .accessibilityIdentifier("workflow-\(workflow.name)")
+                // As the desktop's right-click menu: starting it is for owners; editing isn't on the phone yet.
+                .contextMenu {
+                    if store.snapshot?.isOwner == true, workflow.run == nil {
+                        Button { Task { await store.run(.runWorkflow(workflow: workflow.id)) } } label: {
+                            Label(tr("Run now"), systemImage: "play")
+                        }
+                    }
+                    Button {
+                        store.open(workflow.channel)
+                        dismiss()
+                    } label: {
+                        Label(tr("Open"), systemImage: "bubble.left")
+                    }
+                }
             }
             .overlay {
                 if workflows.isEmpty {

@@ -18,8 +18,12 @@ step it's on while it works, with Pause and **Export chat…** in its … menu; 
 and how each is. A drawer over the chats opens the workflows (when each runs,
 and a button to start it), usage (the last thirty days, budgets, who spent it) and the people
 here; the rings at the top of the list show how much of each provider's plan is left, and open
-every window of it. Not yet: the task board, branch review, and editing agents, channels,
-workflows, budgets and people.
+every window of it. The drawer also opens the **Marketplace** (apps to add to agents, ready-made
+agents to start from, skills), and Settings has **Help**: the documentation, reporting a problem,
+and what's new. Holding a chat, an agent or a workflow opens its menu, as a right-click does on the
+desktop; owners can edit an agent (its look, name, instructions, provider, model, folder, branch
+and planning; the rest stays as it was) or a channel from that menu or the details' … menu. Not yet: the task board, branch
+review, and editing workflows, budgets and people.
 
 ## Layout
 

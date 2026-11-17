@@ -91,6 +91,10 @@ public final class WorkspaceStore {
     public private(set) var files: [ChannelID: [String]] = [:]
     /// What was spent lately, once asked for (`loadUsage`).
     public private(set) var usage: UsageReport?
+    /// The Marketplace's catalog, once asked for (`loadCatalog`).
+    public private(set) var catalog: Catalog?
+    /// What's new, as Markdown, once asked for (`loadWhatsNew`).
+    public private(set) var whatsNew: String?
     public private(set) var languages: [Language] = [.english]
     /// The language in use. Views that read it are drawn again when it changes.
     public private(set) var languageID = "en"
@@ -526,6 +530,65 @@ public final class WorkspaceStore {
         case .success(let report): usage = report
         case .failure(let error): fail(error)
         }
+    }
+
+    // The Marketplace and Help
+
+    /// The Marketplace's catalog: fetched once, the first time it's shown, and again if that failed.
+    public func loadCatalog() async {
+        guard catalog == nil, let api else { return }
+        let session = session
+        let result = await attempt { () async throws(APIError) in try await api.catalog() }
+        guard session == self.session else { return }
+        switch result {
+        case .success(let fetched): catalog = fetched
+        case .failure(let error): fail(error)
+        }
+    }
+
+    /// What's new in this version, from the server: fetched each time it's shown.
+    public func loadWhatsNew() async {
+        guard let api else { return }
+        let session = session
+        let result = await attempt { () async throws(APIError) in try await api.whatsNew() }
+        guard session == self.session else { return }
+        switch result {
+        case .success(let text): whatsNew = text
+        case .failure(let error): fail(error)
+        }
+    }
+
+    /// Add an app to the agents picked, skipping those that already call it. False when the
+    /// server refused one (its reason on the banner): those after it aren't sent.
+    public func addApp(_ app: CatalogApp, to agents: [AgentID]) async -> Bool {
+        guard let snapshot else { return false }
+        for command in Market.adding(app, to: agents, in: snapshot) {
+            guard await run(command) != nil else { return false }
+        }
+        return true
+    }
+
+    /// A chat in the list is read up to its last message, as its menu asks. Its messages are
+    /// fetched first when they aren't held.
+    public func markChatRead(_ channel: ChannelID) async {
+        guard let api else { return }
+        var last = views[channel]?.messages.last?.id
+        if last == nil {
+            let session = session
+            let result = await attempt { () async throws(APIError) in try await api.messages(channel: channel, seen: nil) }
+            guard session == self.session else { return }
+            switch result {
+            case .success(let answer):
+                merge(answer)
+                last = answer.messages.last?.id
+            case .failure(let error):
+                fail(error)
+                return
+            }
+        }
+        guard let last else { return }
+        marked[channel] = max(marked[channel] ?? -1, last)
+        await run(.markRead(channel: channel, message: last))
     }
 
     // Languages

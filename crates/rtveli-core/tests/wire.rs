@@ -13,11 +13,11 @@ use std::path::{Path, PathBuf};
 use rtveli_core::git::DiffStat;
 use rtveli_core::model::{
     Agent, AgentId, AgentRef, AgentSpec, Answer, Attachment, AttachmentId, Author, Budget, BudgetState, Channel,
-    ChannelId, ChannelKind, ChannelSpec, DaySpend, FileEdit, HookId, Limit, Look, Message, MessageBody, MessageId,
-    ModelOption, ModelPrice, ModelShare, PermissionKind, PermissionOption, PermissionRequest, Person, PersonId,
-    Provider, ProviderKind, Reply, RequestId, Role, Run, RunId, RunStatus, RunTrigger, Schedule, Shape, Share, Skill,
-    SkillId, SkillSpec, Spend, Step, Swatch, TaskId, Timestamp, Tokens, ToolCall, ToolStatus, UsageReport, UsageWindow,
-    Weekday, Workflow, WorkflowId, WorkflowSpec,
+    ChannelId, ChannelKind, ChannelSpec, DaySpend, Effort, FileEdit, HookId, Limit, Look, McpServerSpec, Message,
+    MessageBody, MessageId, ModelOption, ModelPrice, ModelShare, PermissionKind, PermissionOption, PermissionRequest,
+    Person, PersonId, Provider, ProviderKind, Reply, RequestId, Role, Run, RunId, RunStatus, RunTrigger, Schedule,
+    Shape, Share, Skill, SkillId, SkillSpec, Spend, Step, Swatch, TaskId, Timestamp, Tokens, ToolCall, ToolStatus,
+    UsageReport, UsageWindow, Weekday, Workflow, WorkflowId, WorkflowSpec,
 };
 use rtveli_core::{
     AgentState, Asking, BranchState, ChannelMessages, ChannelState, Command, EarlierMessages, Need, Outcome, Preview,
@@ -665,6 +665,57 @@ fn commands() -> Vec<Command> {
         Command::ContinueOnce { agent: EKA },
         Command::StopAll,
         Command::RunWorkflow { workflow: WorkflowId(2) },
+        // The Marketplace's: an agent made from a ready-made one, an app added to an agent, a skill.
+        Command::CreateAgent {
+            spec: AgentSpec {
+                name: "Fixer".into(),
+                instructions: "You fix bugs and keep the tests green.".into(),
+                provider: Provider::ClaudeCode { model: None },
+                folder: PathBuf::from("/srv/rtveli/agents/Fixer"),
+                look: Some(Look { shape: Shape::Triangle, color: Swatch::Sky }),
+                isolated: true,
+                ..AgentSpec::default()
+            },
+        },
+        Command::UpdateAgent {
+            agent: RUSA,
+            spec: AgentSpec {
+                name: "Rusa".into(),
+                instructions: "You fix failing tests.".into(),
+                provider: Provider::OpenAi {
+                    base_url: "https://api.example.com/v1".into(),
+                    model: "gpt-5".into(),
+                    api_key_env: Some("EXAMPLE_KEY".into()),
+                },
+                folder: PathBuf::from("/srv/rtveli/agents/Rusa"),
+                fallback: Some(Provider::Codex { model: Some("gpt-5-codex".into()) }),
+                effort: Some(Effort::High),
+                mcp_servers: vec![
+                    McpServerSpec { name: "git".into(), source: "uvx mcp-server-git".into() },
+                    McpServerSpec { name: "fetch".into(), source: "uvx mcp-server-fetch".into() },
+                ],
+                needs_review: true,
+                plan_first: true,
+                isolated: true,
+                ..AgentSpec::default()
+            },
+        },
+        Command::UpdateChannel {
+            channel: LAUNCH,
+            spec: ChannelSpec {
+                name: "launch".into(),
+                topic: "Ship v2 by Friday".into(),
+                members: vec![RUSA, DATO],
+                lead: Some(DATO),
+            },
+        },
+        Command::CreateSkill {
+            spec: SkillSpec {
+                name: "review".into(),
+                description: "Review changes for bugs and risks".into(),
+                text: "Review the changes named below.".into(),
+            },
+        },
     ]
 }
 
