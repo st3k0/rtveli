@@ -34,6 +34,10 @@ NAMES = [
     "brain", "sparkles", "shield-check", "webhook", "server", "user-plus", "plug", "bell", "info", "circle-alert", "chart-column",
     # Appearance
     "palette", "sun", "moon", "monitor", "type",
+    # Help and the marketplace
+    "circle-help", "store", "book-open", "bug", "gift",
+    # Activity, replies and phones
+    "history", "reply", "smartphone",
 ]
 
 ROOT = Path(__file__).resolve().parent.parent

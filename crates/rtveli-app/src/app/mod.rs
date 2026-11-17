@@ -24,6 +24,7 @@ mod changes;
 mod chat;
 mod files;
 mod first_run;
+pub mod help;
 mod keys;
 mod memory;
 mod needs;
@@ -46,7 +47,7 @@ pub use attention::Notifier;
 use attention::Watch;
 pub use backup::BackupView;
 pub use changes::{BranchAction, ChangesView};
-pub use chat::{AGENT_LINK, MessageMenu, Opener, Said, THUMBNAIL_WIDTH};
+pub use chat::{AGENT_LINK, ContextMenu, MenuTarget, Opener, Said, THUMBNAIL_WIDTH};
 pub use keys::{ChatRef, SHORTCUTS};
 pub use memory::MemoryForm;
 pub use palette::{Item, Palette, Target};
@@ -246,6 +247,10 @@ pub struct App {
     pub workspace_menu: bool,
     /// The details' "more" menu (Export chat…) is open.
     pub details_menu: bool,
+    /// The rail's help menu is open.
+    pub help_menu: bool,
+    /// The What's new sheet is open.
+    pub whats_new: bool,
     /// A model picked for the message being written, instead of its agent's own.
     pub composer_model: Option<String>,
     /// The message box's model menu is open.
@@ -270,7 +275,7 @@ pub struct App {
     /// The message (or turn) under the pointer, which shows its actions.
     pub hovered: Option<MessageId>,
     /// A message's menu, while a right-click has it open.
-    pub menu: Option<MessageMenu>,
+    pub menu: Option<ContextMenu>,
     /// What was copied last, so its button says so.
     pub copied: Option<String>,
     /// Steps whose input and output show, against the default (open when failed).
@@ -409,6 +414,8 @@ impl App {
             create_menu: false,
             workspace_menu: false,
             details_menu: false,
+            help_menu: false,
+            whats_new: false,
             composer_model: None,
             model_menu: false,
             activity_folded: false,

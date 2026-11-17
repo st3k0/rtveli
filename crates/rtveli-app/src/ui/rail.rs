@@ -34,14 +34,24 @@ pub fn view(app: &App, k: &Kit) -> El {
         rail = rail.child(provider(app, kind, k));
     }
     let settings = app.pane == Pane::Settings;
-    rail.child(el().w(24.0).h(1.0).my(4.0).fill(k.c.border_weak)).child(button(
-        "rail-settings",
-        &tr("Settings"),
-        icon(&icons::SETTINGS, 20.0).color(if settings { k.c.text_base } else { k.c.text_muted }),
-        settings,
-        App::open_settings,
-        k,
-    ))
+    rail.child(el().w(24.0).h(1.0).my(4.0).fill(k.c.border_weak))
+        .child(button(
+            "rail-settings",
+            &tr("Settings"),
+            icon(&icons::SETTINGS, 20.0).color(if settings { k.c.text_base } else { k.c.text_muted }),
+            settings,
+            App::open_settings,
+            k,
+        ))
+        .child(button(
+            "rail-help",
+            &tr("Help"),
+            icon(&icons::CIRCLE_HELP, 20.0).color(if app.help_menu { k.c.text_base } else { k.c.text_muted }),
+            app.help_menu,
+            App::toggle_help_menu,
+            k,
+        ))
+        .child(row().w(WIDTH).justify_center().child(super::topbar::workspace_tile(app, k)))
 }
 
 /// + : a menu of what can be made.
@@ -254,6 +264,7 @@ fn provider(app: &App, kind: ProviderKind, k: &Kit) -> El {
         .radius(10.0)
         .center()
         .child(face)
-        .on_press(|s: &mut App| s.open_settings_tab(crate::app::SettingsTab::Providers));
+        .on_press(|s: &mut App| s.open_settings_tab(crate::app::SettingsTab::Providers))
+        .on_secondary_press(move |s: &mut App, at, _| s.open_context(crate::app::MenuTarget::Provider(kind), at));
     k.interactive(tile)
 }

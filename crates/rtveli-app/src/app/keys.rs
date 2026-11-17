@@ -90,14 +90,16 @@ impl App {
     /// Esc, when nothing else took it: back from an editor, Settings, the board or Changes to the
     /// chat. The first agent's page has nowhere to go back to.
     pub fn escape(&mut self) -> bool {
-        if self.shortcuts {
+        if self.shortcuts || self.whats_new {
             self.shortcuts = false;
+            self.whats_new = false;
             return true;
         }
-        if self.create_menu || self.workspace_menu || self.details_menu {
+        if self.create_menu || self.workspace_menu || self.details_menu || self.help_menu {
             self.create_menu = false;
             self.workspace_menu = false;
             self.details_menu = false;
+            self.help_menu = false;
             return true;
         }
         if self.close_floating_details() {

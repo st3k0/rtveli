@@ -536,6 +536,14 @@ button.attach { padding: 4px 8px; font-size: 15px; }
 .said:hover > .actions-bar, .said:focus-within > .actions-bar { display: flex; }
 .message-menu { position: fixed; z-index: 20; min-width: 190px; padding: 4px; border-radius: 10px; background: var(--bg); border: 1px solid var(--border); box-shadow: 0 8px 24px rgb(0 0 0 / 0.2); display: flex; flex-direction: column; }
 .message-menu button { display: flex; gap: 10px; align-items: center; border: none; background: none; padding: 6px 10px; border-radius: 6px; text-align: left; }
+.menu-line { height: 1px; background: var(--border); margin: 4px 6px; }
+.menu-gap { width: 15px; flex: none; }
+.workspace-tile { position: relative; }
+.workspace-tile .logo { width: 24px; height: 24px; }
+.workspace-tile .corner { position: absolute; right: 7px; bottom: 7px; box-shadow: 0 0 0 2px var(--window); }
+.text h2, .text h3 { font: 600 var(--text) var(--sans); margin: 12px 0 4px; }
+.text h2 { font: 600 var(--title) var(--sans); }
+.text h2:first-child, .text h3:first-child { margin-top: 0; }
 .message-menu button:hover { background: var(--hover); filter: none; }
 /* Steps that open, thoughts that fold, code that copies */
 button.step { width: 100%; text-align: left; color: inherit; }

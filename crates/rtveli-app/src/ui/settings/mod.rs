@@ -100,8 +100,7 @@ pub fn nav(app: &App, k: &Kit) -> El {
                 .px(12.0)
                 .gap(6.0)
                 .child(k.interactive(back))
-                .child(text(tr("Settings")).font(k.ty.ui_medium).color(k.c.text_base).grow(1.0))
-                .child(super::panes::left_toggle(app, k)),
+                .child(text(tr("Settings")).font(k.ty.ui_medium).color(k.c.text_base).grow(1.0)),
         )
         .child(super::scrolling("settings-nav-scroll", list))
 }

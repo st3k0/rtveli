@@ -1,0 +1,20 @@
+## A calmer window
+
+- One look across the desktop app, the web client and the iPhone: the same spacing, corners,
+  buttons and cards on every screen.
+- The top bar finds anything (⌘K). The button that folds the list sits at its start, and your
+  workspace is the grape at the foot of the rail.
+- Steps, changes, hand-offs and questions in a chat share one shape, and say how they went with a
+  mark as well as a colour.
+
+## Colours
+
+- Grape, the logo's violet, is the accent, over greys with a trace of the same hue.
+- Settings → General → Accent picks another: wine, vine, amber, sky or graphite.
+- On a Mac, Transparency shows your desktop, blurred, behind the rail and the list.
+
+## Help and menus
+
+- The ? on the rail has the keyboard shortcuts, the documentation, a way to report a problem, and
+  this page.
+- Right-click a chat, an agent, a workflow, a task, a provider or a file for what you can do with it.

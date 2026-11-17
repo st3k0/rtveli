@@ -325,6 +325,7 @@ fn member(app: &App, agent: AgentId, channel: &Channel, k: &Kit) -> El {
         .child(face)
         .child(style::two_lines(name, Some(line)))
         .on_press(move |s: &mut App| s.open_agent(agent))
+        .on_secondary_press(move |s: &mut App, at, _| s.open_context(crate::app::MenuTarget::Agent(agent), at))
 }
 
 fn task_list(app: &App, tasks: &[&Task], k: &Kit) -> El {
@@ -350,7 +351,8 @@ fn task_list(app: &App, tasks: &[&Task], k: &Kit) -> El {
                 k,
             )
             .child(text(super::plan::status_word(task.status)).font(k.ty.small).color(color))
-            .help(format!("{} · {who}", super::plan::status_word(task.status))),
+            .help(format!("{} · {who}", super::plan::status_word(task.status)))
+            .on_secondary_press(move |s: &mut App, at, _| s.open_context(crate::app::MenuTarget::Task(id), at)),
         );
     }
     list
