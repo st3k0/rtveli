@@ -159,8 +159,10 @@ cargo run -p rtveli-app
   agent reads pages but doesn't click or type.
 - **Or your own Chrome, through Browse.** Under the switch, **Use my Chrome through Browse** gives
   the agent your own browser instead, with your sign-ins, through
-  [Browse](https://opencode.ai/product/browse) and its browser extension, which you install
-  yourself (Settings → Providers says whether Rtveli finds it). Each step asks first until you
+  [Browse](https://opencode.ai/product/browse) and its browser extension. **Set up Browse** (in
+  Settings → Providers, or right under the switch) does the rest: Rtveli downloads Browse itself,
+  checks it against its release's checksum, opens your browser at the extension, and says when
+  it's connected; nothing else on your computer is changed. Each step asks first until you
   choose **Always allow**. For a sign-in, a code or a payment the agent hands you the tab: the
   chat, Waiting on you and a notification say **Rusa is waiting for you in the browser**, and the
   agent carries on once you press Continue on the page. Agents run where Rtveli does, so on a server

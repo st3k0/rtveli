@@ -588,7 +588,7 @@ fn owners_edit_and_delete_agents_and_channels_as_the_web_sends_them() {
     assert_eq!(server.command(&server.lela, json!({ "command": "check_browser" })).0, 403, "owners look for Browse");
     let (status, answer) = server.command(&server.owner, json!({ "command": "check_browser" }));
     assert_eq!(status, 200, "{answer}");
-    assert!(server.get(&server.owner, "/api/state").1["browser_installed"].is_boolean());
+    assert_eq!(server.command(&server.lela, json!({ "command": "set_up_browse" })).0, 403, "owners set Browse up");
 
     let harvest = ids(&state, "channels", "harvest");
     let delete = json!({ "command": "delete_channel", "channel": harvest });

@@ -210,6 +210,50 @@ impl UsageWindow {
     }
 }
 
+/// Where setting up Browse (the person's own browser, for agents) stands, on the computer agents
+/// run on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum BrowseState {
+    /// The program isn't installed.
+    Missing,
+    /// Setting it up, now at this step.
+    Busy { step: BrowseStep },
+    /// Installed: its version, whether its browser extension is connected, and else what to do.
+    Ready {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<String>,
+        connected: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        step: Option<String>,
+    },
+    /// Setting it up failed, and why.
+    Failed { why: String },
+}
+
+/// A step of setting Browse up, for clients to say in their own words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BrowseStep {
+    /// Downloading and checking the program.
+    Downloading,
+    /// Starting it and opening the person's browser at the extension.
+    Opening,
+    /// Waiting for the extension to connect.
+    Waiting,
+}
+
+impl BrowseState {
+    pub fn is_busy(&self) -> bool {
+        matches!(self, BrowseState::Busy { .. })
+    }
+
+    /// Agents can use it now.
+    pub fn is_connected(&self) -> bool {
+        matches!(self, BrowseState::Ready { connected: true, .. })
+    }
+}
+
 /// What checking a provider's program found: whether it's installed, and signed in.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProviderCheck {

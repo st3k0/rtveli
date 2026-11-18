@@ -155,9 +155,12 @@ pub enum Command {
     CheckProvider {
         provider: ProviderKind,
     },
-    /// Look for Browse, the program agents use the browser through (owners). The answer shows in
-    /// `browser_installed`.
+    /// Look at where Browse stands, the program agents use the person's browser through (owners).
+    /// The answer shows in `browse_state`.
     CheckBrowser,
+    /// Set Browse up where agents run (owners): download it if it's missing, open the person's
+    /// browser at its extension, and wait for it to connect. Each step shows in `browse_state`.
+    SetUpBrowse,
     /// Answer an agent's ask to open pages on `site` in the browser panel: allow it or not, this
     /// once or always (a permission rule; owners). The agent hears the answer.
     AllowSite {

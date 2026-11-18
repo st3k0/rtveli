@@ -331,31 +331,6 @@ fn providers(app: &App, k: &Kit) -> El {
 fn browser(app: &App, k: &Kit) -> El {
     let browsing: Vec<&str> = app.core.agents().iter().filter(|a| a.spec.uses_browse()).map(|a| a.name()).collect();
     let used = if browsing.is_empty() { tr("No agents") } else { browsing.join(", ") };
-    let found =
-        app.core.browser_installed().map(|installed| {
-            let (word, color, detail) = if installed {
-                (tr("Ready"), k.c.success.fg, tr("Agents that may use the browser get it."))
-            } else {
-                (
-                    tr("Not installed"),
-                    k.c.danger.fg,
-                    trf(
-                        "Install Browse and its browser extension from {page}.",
-                        &[("page", rtveli_core::BROWSE_INSTALL_PAGE)],
-                    ),
-                )
-            };
-            row().key("browser-checked").w_full().gap(6.0).child(style::dot(color, 7.0).mt(6.0)).child(
-                text(format!("{word}. {detail}")).font(k.ty.small).color(k.c.text_base).wrap().grow(1.0).shrink(),
-            )
-        });
-    let check = app.core.place().can_manage().then(|| {
-        Button::new(if found.is_some() { tr("Check again") } else { tr("Check") })
-            .variant(ButtonVariant::GhostMuted)
-            .on_press(|s: &mut App| s.check_browser())
-            .build(k)
-            .key("browser-check")
-    });
     let line = style::card_row()
         .key("browser-row")
         .child(
@@ -379,17 +354,41 @@ fn browser(app: &App, k: &Kit) -> El {
                         .child(text(used).font(k.ty.small).color(k.c.text_faint).truncate().shrink()),
                 )
                 .child(
-                    text(tr("Lets agents use your own browser, with your sign-ins. Turn it on for an agent in its \
-                             settings."))
+                    text(tr("Lets agents use your own Chrome, Edge, Brave or Arc, with your sign-ins: choose it \
+                             for an agent under Can use the browser."))
                     .font(k.ty.small)
                     .color(k.c.text_muted)
                     .wrap()
                     .w_full(),
                 )
-                .children(found),
+                .children(super::browse::state_line(app, "browser", k))
+                .children(server_note(app, k)),
         )
-        .child(row().gap(4.0).center_y().children(check));
+        .child(
+            row()
+                .gap(4.0)
+                .center_y()
+                .child(
+                    Button::new(tr("What's Browse?"))
+                        .variant(ButtonVariant::GhostMuted)
+                        .on_press_tx(|s: &mut App, tx| s.open_outside(rtveli_core::BROWSE_INSTALL_PAGE, tx))
+                        .build(k)
+                        .key("browser-about"),
+                )
+                .children(super::browse::next_button(app, "browser", k)),
+        );
     section(mark("Browser"), style::card_list(vec![line], k), k)
+}
+
+/// On a server, Browse is set up on the server's computer, not from here.
+fn server_note(app: &App, k: &Kit) -> Option<El> {
+    matches!(app.core.place(), Place::Server { .. }).then(|| {
+        text(tr("Agents run on the server, so Browse is set up on the server's computer."))
+            .font(k.ty.small)
+            .color(k.c.text_faint)
+            .wrap()
+            .w_full()
+    })
 }
 
 /// What checking the provider's program found: a dot for how it stands, its version, and what it

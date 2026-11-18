@@ -5,6 +5,7 @@ mod activity;
 mod attachments;
 mod attempts;
 mod branches;
+mod browse;
 mod budgets;
 mod checks;
 mod edits;
@@ -43,6 +44,7 @@ use rtveli_model::{
 };
 use rtveli_store::{Store, StoreError};
 
+pub use self::browse::BrowseWork;
 pub use self::pages::{PageCall, site_of, site_rule};
 pub use self::queue::{Waiting, WaitingKind, WorkId};
 use self::team::Team;
@@ -109,6 +111,8 @@ pub struct Core {
     probes: HashMap<ProviderKind, rtveli_agents::Session>,
     /// Providers' programs checked for being installed and signed in.
     checks: checks::Checks,
+    /// Browse, the person's own browser for agents: where it stands, and setting it up.
+    browse: browse::Browse,
     /// The browser panel's tool calls, held for the app, and sites agents asked to open.
     pages: pages::Pages,
     /// Pull requests opened for agents' branches, followed for their checks.
@@ -192,6 +196,7 @@ impl Core {
             probes: HashMap::new(),
             checks: checks::Checks::default(),
             pages: pages::Pages::default(),
+            browse: browse::Browse::default(),
             pulls: pulls::Pulls::default(),
             workflows: Vec::new(),
             runs: Vec::new(),
@@ -517,7 +522,8 @@ impl Core {
             }
             Command::LoadModels { provider } => self.load_models(provider),
             Command::CheckProvider { provider } => self.check_provider(provider),
-            Command::CheckBrowser => Ok(self.check_browser()),
+            Command::CheckBrowser => self.check_browser(),
+            Command::SetUpBrowse => self.set_up_browse(),
             Command::AllowSite { channel, agent, site, allow, always } => {
                 self.allow_site(channel, agent, &site, allow, always)?;
                 self.flush();
