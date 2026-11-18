@@ -112,6 +112,7 @@ pub const SCENES: &[Scene] = &[
     ("mention", mention),
     ("board", board),
     ("needs", needs),
+    ("browser-panel", browser_panel),
     ("browser", browser),
     ("queue", queue),
     ("plan-first", plan_first),
@@ -202,6 +203,26 @@ pub fn browser(app: &mut App) {
     });
     event(app, rusa, own, handed);
     app.open_agent(rusa);
+}
+
+/// The browser panel beside #harvest: the app the team is building, and a page in another
+/// tab. Headless renders have no page; the panel's own controls are what's shown.
+pub fn browser_panel(app: &mut App) {
+    use crate::app::PageEvent;
+    team(app);
+    app.open_in_panel("http://localhost:5173");
+    let Some(tab) = app.browser.tab().map(|t| t.id) else { return };
+    // As the page would say it: where it went, what it's called, and the window it opened.
+    app.browser.apply(vec![
+        PageEvent::Went { tab, url: "http://localhost:5173/tastings".into() },
+        PageEvent::Title { tab, title: "Harvest tastings".into() },
+        PageEvent::Loading { tab, loading: false },
+        PageEvent::NewTab { url: "https://example.com".into() },
+    ]);
+    if let Some(tab) = app.browser.tab().map(|t| t.id) {
+        app.browser.apply(vec![PageEvent::Title { tab, title: "Example Domain".into() }]);
+    }
+    app.browser.available = true;
 }
 
 /// The team's board: a task in each column, one being written.

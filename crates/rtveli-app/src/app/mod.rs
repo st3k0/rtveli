@@ -20,6 +20,7 @@ mod activity;
 mod agent;
 mod attention;
 mod backup;
+mod browser;
 mod changes;
 mod chat;
 mod files;
@@ -47,6 +48,7 @@ pub use agent::{AgentEditor, Picker, ProviderFields, Which, hint, short_label};
 pub use attention::Notifier;
 use attention::Watch;
 pub use backup::BackupView;
+pub use browser::{Browser, PageCommand, PageEvent, Pages};
 pub use changes::{BranchAction, ChangesView};
 pub use chat::{AGENT_LINK, ContextMenu, MenuTarget, Opener, Said, THUMBNAIL_WIDTH};
 pub use keys::{ChatRef, SHORTCUTS};
@@ -274,6 +276,10 @@ pub struct App {
     pub width: f32,
     /// The details floating over the chat in a narrow window.
     pub right_floating: bool,
+    /// Web pages beside the chat, in tabs.
+    pub browser: Browser,
+    /// What puts the panel's pages on screen; `None` where nothing can (headless, Linux).
+    pub pages: Option<Box<dyn Pages>>,
     /// The parts of the details folded away, by title.
     pub details_closed: HashSet<&'static str>,
     /// The part of Settings shown.
@@ -431,6 +437,8 @@ impl App {
             right: PaneState::new(300.0).range(260.0, 420.0),
             width: 1240.0,
             right_floating: false,
+            browser: Browser::default(),
+            pages: None,
             details_closed: HashSet::new(),
             settings_tab: SettingsTab::default(),
             prefs: Prefs::default(),
@@ -517,6 +525,7 @@ impl App {
         }
         // Cheap when nothing moved: it compares the latest run with the list's first.
         changed |= self.follow_workflow_runs();
+        changed |= self.sync_pages();
         // Last, so what the window itself just did (marking a chat read) is told too.
         self.tell_phones(changed);
         changed
@@ -645,6 +654,13 @@ impl App {
 
     /// Show or hide the details beside the chat; in a narrow window they float over it.
     pub fn toggle_right(&mut self) {
+        // The browser has the details' place: asking for them puts them back.
+        if self.browser_fits() {
+            self.browser.open = false;
+            if self.right_shown() {
+                return;
+            }
+        }
         if self.is_narrow() {
             self.right_floating = !self.right_floating;
         } else {

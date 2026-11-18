@@ -881,6 +881,102 @@ fn links_open_and_names_go_to_their_agents() {
     assert_eq!(rt.state.selected, rt.state.core.direct_channel(AgentId(2)));
 }
 
+/// What the panel told the pages once: each tab's address, whether something covers them, and
+/// what they were asked to do.
+type Synced = (Vec<String>, bool, Vec<crate::app::PageCommand>);
+
+/// Stands in for the system's web views: what the panel asked of them, and what pages say back.
+#[derive(Default)]
+struct FakePages {
+    log: std::rc::Rc<std::cell::RefCell<Vec<Synced>>>,
+    say: std::rc::Rc<std::cell::RefCell<Vec<crate::app::PageEvent>>>,
+}
+
+impl crate::app::Pages for FakePages {
+    fn sync(&mut self, browser: &mut crate::app::Browser, covered: bool) -> Vec<crate::app::PageEvent> {
+        let commands = browser.commands.drain(..).map(|(_, c)| c).collect();
+        let urls = browser.tabs.iter().map(|t| t.url.clone()).collect();
+        self.log.borrow_mut().push((urls, covered, commands));
+        std::mem::take(&mut *self.say.borrow_mut())
+    }
+}
+
+#[test]
+fn the_browser_panel_opens_pages_in_tabs() {
+    use crate::app::{PageCommand, PageEvent};
+    let mut rt = preview(scenes::chat);
+    let pages = FakePages::default();
+    let (log, say) = (pages.log.clone(), pages.say.clone());
+    set(&mut rt, |app| {
+        app.pages = Some(Box::new(pages));
+        app.browser.available = true;
+    });
+    press(&mut rt, "topbar-browser");
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.browser.open);
+    assert_on_screen(&rt, &["browser-tabs", "browser-address", "browser-page", "browser-back", "browser-new-tab"]);
+    assert!(rt.state.browser.page.is_some(), "the page area was laid out, for the page to go over it");
+
+    set(&mut rt, |app| app.browser.address = TextEdit::new("localhost:5173"));
+    press(&mut rt, "browser-reload");
+    set(&mut rt, |app| app.go_to_address());
+    assert_eq!(rt.state.browser.tab().map(|t| t.url.as_str()), Some("http://localhost:5173"));
+    press(&mut rt, "browser-reload");
+    rt.frame(1.0 / 60.0);
+    let last = log.borrow().last().cloned().unwrap();
+    assert_eq!(last.0, ["http://localhost:5173"]);
+    assert!(log.borrow().iter().any(|(_, _, c)| c.contains(&PageCommand::Reload)));
+
+    // The page names itself and goes on; a link that opens a window opens a tab.
+    let tab = rt.state.browser.tabs[0].id;
+    say.borrow_mut().push(PageEvent::Title { tab, title: "Harvest".into() });
+    say.borrow_mut().push(PageEvent::NewTab { url: "http://localhost:5173/help".into() });
+    set(&mut rt, |_| {});
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.browser.tabs[0].label(), "Harvest");
+    assert_eq!((rt.state.browser.tabs.len(), rt.state.browser.active), (2, 1));
+    press(&mut rt, "browser-tab-0");
+    assert_eq!(rt.state.browser.active, 0);
+    press(&mut rt, "browser-tab-1-close");
+    assert_eq!(rt.state.browser.tabs.len(), 1);
+
+    // A menu over the window: the page steps aside, which the system would draw over it.
+    set(&mut rt, |app| app.help_menu = true);
+    rt.frame(1.0 / 60.0);
+    assert!(log.borrow().last().is_some_and(|(_, covered, _)| *covered));
+    set(&mut rt, |app| app.help_menu = false);
+    rt.frame(1.0 / 60.0);
+    assert!(log.borrow().last().is_some_and(|(_, covered, _)| !*covered));
+
+    // Links in a chat open here, in a new tab.
+    set(&mut rt, |app| {
+        let mut tx = rune::Tx::default();
+        app.open_link("https://example.com/docs", &mut tx);
+    });
+    assert_eq!(rt.state.browser.tab().map(|t| t.url.as_str()), Some("https://example.com/docs"));
+
+    press(&mut rt, "browser-hide");
+    assert!(!rt.state.browser.open && rt.state.browser.tabs.len() == 2, "hiding keeps the tabs");
+}
+
+#[test]
+fn without_pages_links_open_in_the_persons_browser() {
+    let mut rt = preview(scenes::chat);
+    set(&mut rt, |app| {
+        let mut tx = rune::Tx::default();
+        app.open_link("https://example.com/docs", &mut tx);
+    });
+    assert!(rt.state.browser.tabs.is_empty() && !rt.state.browser.open);
+    press(&mut rt, "topbar-browser");
+    set(&mut rt, |app| app.browser.address = TextEdit::new("not an address"));
+    set(&mut rt, |app| app.go_to_address());
+    assert!(rt.state.error.as_deref().is_some_and(|e| e.contains("isn't a web address")));
+    set(&mut rt, |app| app.browser.address = TextEdit::new("example.com"));
+    set(&mut rt, |app| app.go_to_address());
+    assert_on_screen(&rt, &["browser-page-outside"]);
+}
+
 #[test]
 fn a_diff_folds_and_its_file_opens() {
     let mut rt = preview(scenes::chat);

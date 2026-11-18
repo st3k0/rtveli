@@ -44,7 +44,24 @@ pub fn view(app: &App, k: &Kit) -> El {
         .window_drag()
         .child(row().w(START).center_y().child(super::panes::left_toggle(app, k)))
         .child(row().grow(1.0).shrink().min_w(0.0).justify_center().child(find_button(k)))
-        .child(end)
+        .child(end.child(browser_button(app, k)))
+}
+
+/// Shows or hides the browser panel: web pages beside the chat.
+fn browser_button(app: &App, k: &Kit) -> El {
+    let label = if app.browser.open { tr("Hide the browser") } else { tr("Show the browser") };
+    rune_kit::IconButton::new(&icons::GLOBE)
+        .variant(if app.browser.open {
+            rune_kit::IconButtonVariant::Ghost
+        } else {
+            rune_kit::IconButtonVariant::GhostMuted
+        })
+        .label(label.clone())
+        .help(label)
+        .shortcut(if cfg!(target_os = "macos") { "⌥⌘B" } else { "Ctrl+Alt+B" })
+        .on_press(App::toggle_panel)
+        .build(k)
+        .key("topbar-browser")
 }
 
 /// The ends of the bar are as wide as each other, so the find button sits in the window's middle.
