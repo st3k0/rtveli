@@ -73,8 +73,14 @@ struct AgentForm: View {
                     Section {
                         Toggle(tr("Can use the browser"), isOn: $draft.browser)
                             .accessibilityIdentifier("agent-browser")
+                        if draft.browser {
+                            Toggle(tr("Use my Chrome through Browse"), isOn: $draft.browse)
+                                .accessibilityIdentifier("agent-browse")
+                        }
                     } footer: {
-                        Text(tr("It can open pages, click and type in your own browser, through Browse and its browser extension. Sign-ins, codes and payments are handed to you, and each step asks first until you allow it."))
+                        Text(draft.browse
+                            ? tr("Instead of the browser beside the chat: your own Chrome, Edge, Brave or Arc, with your sign-ins, through Browse and its browser extension. Each step asks first until you allow it.")
+                            : tr("It opens pages in the browser beside the chat, reads them, clicks and types, to check what it builds: you see it there. Pages on this computer open at once; another site asks you first."))
                     }
                 }
             }

@@ -341,6 +341,12 @@ const MIGRATIONS: &[&str] = &[
     r#"
     ALTER TABLE agents ADD COLUMN browser INTEGER NOT NULL DEFAULT 0;
     "#,
+    // 26: "the browser" became the desktop app's browser panel; Browse is a choice under it.
+    // Agents that had the browser had Browse, and keep it.
+    r#"
+    ALTER TABLE agents ADD COLUMN browse INTEGER NOT NULL DEFAULT 0;
+    UPDATE agents SET browse = browser;
+    "#,
 ];
 
 /// The schema version this build writes.

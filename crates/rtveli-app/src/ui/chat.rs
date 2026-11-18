@@ -28,6 +28,11 @@ pub fn view(app: &App, channel: &Channel, k: &Kit) -> El {
             pane = pane.child(column(permission(app, agent, request, k)));
         }
     }
+    for (agent, site) in app.core.page_sites(channel.id) {
+        if let Some(agent) = app.core.agent(agent) {
+            pane = pane.child(column(page_site(app, agent, channel.id, &site, k)));
+        }
+    }
     for (agent, said) in super::activity::in_browser(app, channel) {
         if let Some(agent) = app.core.agent(agent) {
             pane = pane.child(column(in_browser(app, agent, &said, k)));
@@ -392,6 +397,51 @@ fn in_browser(app: &App, agent: &Agent, said: &str, k: &Kit) -> El {
         .border(1.0, k.c.warning.border)
         .child(head)
         .child(body)
+}
+
+/// An agent asks to open pages on a site in the browser panel: a yes once, always, or no.
+fn page_site(app: &App, agent: &Agent, channel: rtveli_core::model::ChannelId, site: &str, k: &Kit) -> El {
+    let id = agent.id;
+    let head = row()
+        .w_full()
+        .px(style::M)
+        .py(style::S)
+        .gap(style::S)
+        .center_y()
+        .fill(k.c.warning.bg)
+        .child(rune::icon(&super::icons::GLOBE, 14.0).color(k.c.warning.fg))
+        .child(avatar::agent(app, id, style::FACE_INLINE))
+        .child(
+            text(trf("{name} asks to open pages on {site}", &[("name", agent.name()), ("site", site)]))
+                .font(k.ty.small_medium)
+                .color(k.c.text_base)
+                .truncate()
+                .shrink(),
+        );
+    let key = format!("site-{}", id.0);
+    col()
+        .key(key.clone())
+        .w_full()
+        .mb(style::S)
+        .radius(style::R_CARD)
+        .clip_rounded(style::R_CARD)
+        .fill(style::subtle(k))
+        .border(1.0, k.c.warning.border)
+        .child(head)
+        .child(
+            col()
+                .w_full()
+                .padding(style::M)
+                .gap(style::S)
+                .child(
+                    text(tr("In the browser panel, beside the chat. You can see what it does there."))
+                        .font(k.ty.small)
+                        .color(k.c.text_muted)
+                        .wrap()
+                        .w_full(),
+                )
+                .child(super::needs::site_buttons(app, &key, channel, id, site, k)),
+        )
 }
 
 /// Who a message here goes to, in a word.

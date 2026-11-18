@@ -228,6 +228,12 @@ pub trait Workspace {
         Vec::new()
     }
 
+    /// Sites agents in `channel` asked to open in the browser panel, waiting for a person:
+    /// (agent, site) ([`Command::AllowSite`]).
+    fn page_sites(&self, _channel: ChannelId) -> Vec<(AgentId, String)> {
+        Vec::new()
+    }
+
     /// The people on a server, as of its latest state. This computer has nobody else.
     fn team(&self) -> &[Person] {
         &[]
@@ -371,6 +377,9 @@ impl Workspace for Core {
     }
     fn needs(&self) -> Vec<crate::Need> {
         Core::needs(self)
+    }
+    fn page_sites(&self, channel: ChannelId) -> Vec<(AgentId, String)> {
+        Core::page_sites(self, channel)
     }
     fn load_earlier(&mut self, channel: ChannelId) -> Result<usize, CoreError> {
         Core::load_earlier(self, channel)
@@ -600,8 +609,8 @@ pub struct ChannelState {
     pub permissions: Vec<Asking>,
     /// Messages still receiving streamed text.
     pub streaming: Vec<MessageId>,
-    /// Whether someone must answer something here: a permission question or an approval, or an
-    /// agent waits for them in their browser.
+    /// Whether someone must answer something here: a permission question or an approval, an
+    /// agent waiting for them in their browser, or one asking to open a site.
     pub asking: bool,
     /// The latest entry, as one line.
     pub preview: Option<Preview>,
@@ -827,7 +836,11 @@ impl Core {
             .iter()
             .any(|m| matches!(m.body, MessageBody::Plan { state: rtveli_model::PlanState::Proposed, .. }));
         ChannelState {
-            asking: !permissions.is_empty() || approval_waits || plan_waits || !self.browser_waits(id).is_empty(),
+            asking: !permissions.is_empty()
+                || approval_waits
+                || plan_waits
+                || !self.browser_waits(id).is_empty()
+                || !self.page_sites(id).is_empty(),
             preview: Preview::of(Core::messages(self, id)),
             unread: self.unread_for(reader, id),
             channel: channel.clone(),

@@ -293,7 +293,13 @@ fn serve_team_tools() -> ExitCode {
         eprintln!("rtveli --mcp is started by Rtveli's agents, not by hand.");
         return ExitCode::FAILURE;
     };
-    match rtveli_hub::shim::run(BufReader::new(io::stdin().lock()), io::stdout().lock(), &addr, &token) {
+    match rtveli_hub::shim::run(
+        BufReader::new(io::stdin().lock()),
+        io::stdout().lock(),
+        &addr,
+        &token,
+        rtveli_hub::pages_from_env(),
+    ) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("rtveli --mcp: {e}");

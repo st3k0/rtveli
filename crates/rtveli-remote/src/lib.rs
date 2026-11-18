@@ -404,6 +404,14 @@ impl Workspace for Remote {
         self.state.snapshot.needs.clone()
     }
 
+    fn page_sites(&self, channel: ChannelId) -> Vec<(AgentId, String)> {
+        let asked = |n: &rtveli_core::Need| match n {
+            rtveli_core::Need::PageSite { channel: c, agent, site } if *c == channel => Some((*agent, site.clone())),
+            _ => None,
+        };
+        self.state.snapshot.needs.iter().filter_map(asked).collect()
+    }
+
     fn team(&self) -> &[Person] {
         &self.state.snapshot.people
     }

@@ -881,6 +881,7 @@ fn add_agent(app: &mut App, name: &str, provider: Provider, instructions: &str) 
         needs_review: false,
         plan_first: false,
         browser: false,
+        browse: false,
     };
     match app.core.execute(Command::CreateAgent { spec }) {
         Ok(Outcome::AgentCreated(id)) => id,

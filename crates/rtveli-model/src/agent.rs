@@ -363,10 +363,14 @@ pub struct AgentSpec {
     /// It proposes a plan and waits for approval before carrying out what people ask.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub plan_first: bool,
-    /// It may use the person's web browser, through Browse's MCP server, named
-    /// [`McpServerSpec::BROWSE`].
+    /// It may use a web browser: the desktop app's browser panel, where the app runs it, or
+    /// with [`browse`](Self::browse) the person's own browser.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub browser: bool,
+    /// With [`browser`](Self::browser): the person's own browser, through Browse's MCP server
+    /// (named [`McpServerSpec::BROWSE`]), rather than the browser panel.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub browse: bool,
 }
 
 /// A verdict on an isolated agent's branch, as it was at one commit: someone (a person, or
@@ -444,6 +448,11 @@ pub struct Branch {
 }
 
 impl AgentSpec {
+    /// Whether it uses the person's own browser through Browse.
+    pub fn uses_browse(&self) -> bool {
+        self.browser && self.browse
+    }
+
     /// Check the fields a user typed. Uniqueness is the store's job.
     pub fn validate(&self) -> Result<(), SpecError> {
         let name = self.name.as_str();
@@ -475,7 +484,7 @@ impl AgentSpec {
             if self.mcp_servers[..i].iter().any(|s| s.name.trim().eq_ignore_ascii_case(server.name.trim())) {
                 return Err(SpecError::McpNameTaken);
             }
-            if self.browser && server.name.trim().eq_ignore_ascii_case(McpServerSpec::BROWSE) {
+            if self.uses_browse() && server.name.trim().eq_ignore_ascii_case(McpServerSpec::BROWSE) {
                 return Err(SpecError::McpNameBrowse);
             }
         }
@@ -591,7 +600,9 @@ mod tests {
         let browse = McpServerSpec { name: "Browse".into(), source: "browse mcp".into() };
         let by_hand = AgentSpec { mcp_servers: vec![browse], ..spec("Ada") };
         assert_eq!(by_hand.validate(), Ok(()), "without the browser, the name is free");
-        let both = AgentSpec { browser: true, ..by_hand };
+        let panel = AgentSpec { browser: true, ..by_hand.clone() };
+        assert_eq!(panel.validate(), Ok(()), "the browser panel doesn't take the name");
+        let both = AgentSpec { browser: true, browse: true, ..by_hand };
         assert_eq!(both.validate(), Err(SpecError::McpNameBrowse));
         // Off, it is left out of the JSON, so clients that don't know it read the same agent.
         let json = serde_json::to_value(spec("Ada")).unwrap();

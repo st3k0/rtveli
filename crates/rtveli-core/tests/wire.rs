@@ -236,6 +236,7 @@ fn snapshot() -> Snapshot {
             options: vec!["Squash".into(), "Keep them".into()],
         },
         Need::Browser { channel: LAUNCH, agent: RUSA, text: "Sign in to GitHub, then press Continue.".into() },
+        Need::PageSite { channel: LAUNCH, agent: DATO, site: "example.com".into() },
         Need::Approval {
             channel: LAUNCH,
             workflow: WorkflowId(1),
@@ -650,6 +651,7 @@ fn commands() -> Vec<Command> {
         Command::AnswerPermission { channel: LAUNCH, agent: RUSA, option_id: Some("allow".into()) },
         Command::AnswerPermission { channel: LAUNCH, agent: RUSA, option_id: None },
         Command::AddPermissionRule { agent: Some(RUSA), pattern: "Run `cargo test`".into(), allow: true },
+        Command::AllowSite { channel: LAUNCH, agent: RUSA, site: "example.com".into(), allow: true, always: false },
         Command::AnswerApproval { run: RunId(5), approve: true },
         Command::AnswerQuestion { channel: LAUNCH, message: MessageId(112), answer: "Squash".into() },
         Command::Cancel { channel: LAUNCH },
@@ -700,6 +702,7 @@ fn commands() -> Vec<Command> {
                 needs_review: true,
                 plan_first: true,
                 browser: true,
+                browse: true,
                 isolated: true,
                 ..AgentSpec::default()
             },

@@ -181,6 +181,8 @@ fn members_may(command: &Command) -> bool {
         Command::Send { .. }
             | Command::EditMessage { .. }
             | Command::AnswerPermission { .. }
+            // A rule (always) stays the owners'.
+            | Command::AllowSite { always: false, .. }
             | Command::AnswerApproval { .. }
             | Command::Cancel { .. }
             | Command::CancelQueued { .. }

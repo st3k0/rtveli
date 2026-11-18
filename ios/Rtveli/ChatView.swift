@@ -258,7 +258,9 @@ private struct WorkingRows: View {
     var body: some View {
         let snapshot = store.snapshot
         let name = { (agent: AgentID) in snapshot?.agentName(agent) ?? "" }
-        let asking = Set(channel.permissions.map(\.agent) + (snapshot?.browserWaits(in: channel.id).map(\.agent) ?? []))
+        let asking = Set(
+            channel.permissions.map(\.agent) + (snapshot?.browserWaits(in: channel.id).map(\.agent) ?? [])
+                + (snapshot?.pageSites(in: channel.id).map(\.agent) ?? []))
         ForEach(channel.busySessions.filter { !$0.streaming && !asking.contains($0.agent) }, id: \.agent) { session in
             row(session.agent, snapshot) {
                 ProgressView().controlSize(.small)
@@ -450,6 +452,32 @@ private struct Asks: View {
             .padding(.horizontal, 12).padding(.top, 8)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("ask")
+        }
+        // An agent asking to open pages on a site, in the desktop app's browser panel.
+        ForEach(snapshot?.pageSites(in: channel.id) ?? [], id: \.self) { ask in
+            let name = snapshot?.agentName(ask.agent) ?? ""
+            let answer = { (allow: Bool, always: Bool) in
+                Task { await store.run(.allowSite(channel: channel.id, agent: ask.agent, site: ask.site, allow: allow, always: always)) }
+            }
+            HeadedCard(strip: Theme.warnBg, edge: Theme.waiting) {
+                Image(systemName: "globe").foregroundStyle(Theme.warn)
+                agentFace(ask.agent, in: snapshot, size: 16)
+                Text(trf("{name} asks to open pages on {site}", ["name": name, "site": ask.site]))
+            } content: {
+                Text(tr("In the browser panel, beside the chat. You can see what it does there.")).font(.footnote).foregroundStyle(.secondary)
+                FlowButtons {
+                    Button(tr("Allow this once")) { _ = answer(true, false) }.buttonStyle(.borderedProminent)
+                        .accessibilityIdentifier("site-once")
+                    if snapshot?.isOwner == true {
+                        Button(trf("Always allow for {name}", ["name": name])) { _ = answer(true, true) }.buttonStyle(.bordered)
+                    }
+                    Button(tr("Don't allow")) { _ = answer(false, false) }.buttonStyle(.borderless)
+                }
+                .controlSize(.small)
+            }
+            .padding(.horizontal, 12).padding(.top, 8)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("site-\(ask.agent)")
         }
         // An agent waiting in the person's browser: Continue is pressed on the page, not here.
         ForEach(snapshot?.browserWaits(in: channel.id) ?? [], id: \.agent) { wait in

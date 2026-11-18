@@ -18,8 +18,10 @@ public struct AgentDraft: Equatable, Sendable {
     public var look: Look
     public var isolated: Bool
     public var planFirst: Bool
-    /// It may use the person's web browser, through Browse.
+    /// It may use a web browser: the browser panel, or with `browse` the person's own.
     public var browser: Bool
+    /// The person's own browser, through Browse, rather than the panel.
+    public var browse: Bool
     /// The agent being changed, as it was; nil for a new one.
     public let agent: AgentID?
     private let base: AgentSpec?
@@ -37,6 +39,7 @@ public struct AgentDraft: Equatable, Sendable {
         isolated = true
         planFirst = false
         browser = false
+        browse = false
         agent = nil
         base = nil
         self.agentsFolder = agentsFolder
@@ -56,6 +59,7 @@ public struct AgentDraft: Equatable, Sendable {
         isolated = spec.isolated
         planFirst = spec.planFirst
         browser = spec.browser
+        browse = spec.browse
         self.agent = agent
         base = spec
         agentsFolder = nil
@@ -105,6 +109,7 @@ public struct AgentDraft: Equatable, Sendable {
         spec.planFirst = planFirst
         // Chat-only providers take no tools, so no browser.
         spec.browser = browser && Self.programs.contains(kind)
+        spec.browse = browse && spec.browser
         // Reviews are for branches: without one there's nothing to review.
         spec.needsReview = isolated && spec.needsReview
         if picksModel {

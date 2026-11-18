@@ -18,6 +18,7 @@ use crate::ui::diff::DiffLines;
 
 mod activity;
 mod agent;
+mod agent_pages;
 mod attention;
 mod backup;
 pub mod browser;
@@ -509,6 +510,9 @@ impl App {
     pub fn poll(&mut self) -> bool {
         let mut changed = self.serve_phones();
         changed |= self.core.poll();
+        // Agents' page tools wait for the browser panel, which is this window's.
+        changed |= self.take_page_calls();
+        changed |= self.expire_page_calls();
         for (ticket, answer) in self.core.answers() {
             if let Some(followup) = self.pending.remove(&ticket) {
                 self.answered(followup, answer);

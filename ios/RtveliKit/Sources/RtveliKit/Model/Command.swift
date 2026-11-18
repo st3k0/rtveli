@@ -22,6 +22,8 @@ public enum Command: Encodable, Equatable, Sendable {
     case answerPermission(channel: ChannelID, agent: AgentID, optionID: String?)
     /// Answer questions titled like `pattern` without asking, from now on (owners).
     case addPermissionRule(agent: AgentID?, pattern: String, allow: Bool)
+    /// Let an agent open pages on `site` in the desktop app's browser panel, once or always, or not.
+    case allowSite(channel: ChannelID, agent: AgentID, site: String, allow: Bool, always: Bool)
     case answerApproval(run: RunID, approve: Bool)
     case answerQuestion(channel: ChannelID, message: MessageID, answer: String)
     /// Stop every turn and workflow run in the channel.
@@ -55,7 +57,7 @@ public enum Command: Encodable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case command, channel, text, attachments, message, agent, pattern, allow, run, approve, answer, workflow
-        case item, paused, kind, note, model, plan, agents, merge, up, spec
+        case item, paused, kind, note, model, plan, agents, merge, up, spec, site, always
         case replyTo = "reply_to"
         case optionID = "option_id"
     }
@@ -107,6 +109,13 @@ public enum Command: Encodable, Equatable, Sendable {
             try c.encode(agent, forKey: .agent)
             try c.encode(pattern, forKey: .pattern)
             try c.encode(allow, forKey: .allow)
+        case .allowSite(let channel, let agent, let site, let allow, let always):
+            try c.encode("allow_site", forKey: .command)
+            try c.encode(channel, forKey: .channel)
+            try c.encode(agent, forKey: .agent)
+            try c.encode(site, forKey: .site)
+            try c.encode(allow, forKey: .allow)
+            try c.encode(always, forKey: .always)
         case .answerApproval(let run, let approve):
             try c.encode("answer_approval", forKey: .command)
             try c.encode(run, forKey: .run)

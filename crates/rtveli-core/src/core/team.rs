@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use rtveli_agents::{McpServer, Wake};
-use rtveli_hub::{ENV_ADDR, ENV_TOKEN, Hub, SERVER_NAME, tools};
+use rtveli_hub::{ENV_ADDR, ENV_PAGES, ENV_TOKEN, Hub, SERVER_NAME, tools};
 use rtveli_model::{AgentRef, Author, ChannelKind, MessageBody};
 use serde_json::Value;
 
@@ -42,14 +42,14 @@ impl Team {
         Ok(Team { hub: Hub::start(wake)?, program, args, tokens: HashMap::new(), handoffs: HashMap::new() })
     }
 
-    /// The MCP server entry for a session holding `token`.
-    pub(super) fn server(&self, token: &str) -> McpServer {
-        McpServer::Stdio {
-            name: SERVER_NAME.into(),
-            command: self.program.clone(),
-            args: self.args.clone(),
-            env: vec![(ENV_ADDR.into(), self.hub.addr().to_string()), (ENV_TOKEN.into(), token.into())],
+    /// The MCP server entry for a session holding `token`; with `pages`, it lists the browser
+    /// panel's tools too.
+    pub(super) fn server(&self, token: &str, pages: bool) -> McpServer {
+        let mut env = vec![(ENV_ADDR.into(), self.hub.addr().to_string()), (ENV_TOKEN.into(), token.into())];
+        if pages {
+            env.push((ENV_PAGES.into(), "1".into()));
         }
+        McpServer::Stdio { name: SERVER_NAME.into(), command: self.program.clone(), args: self.args.clone(), env }
     }
 }
 
@@ -60,6 +60,14 @@ impl Core {
         let calls: Vec<_> = std::iter::from_fn(|| team.hub.try_call()).collect();
         let any = !calls.is_empty();
         for call in calls {
+            // The browser panel's tools wait for the app, which owns the pages.
+            if tools::PAGE_TOOLS.contains(&call.tool.as_str()) {
+                match self.team.as_ref().and_then(|t| t.tokens.get(&call.token)).copied() {
+                    Some(key) => self.page_call(key, call),
+                    None => call.answer(Err("This session has ended.".into())),
+                }
+                continue;
+            }
             let result = self.run_tool(&call.token, &call.tool, &call.arguments);
             if let Err(why) = &result {
                 tracing::info!(tool = call.tool, "team tool refused: {why}");

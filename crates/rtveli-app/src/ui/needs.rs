@@ -66,6 +66,7 @@ fn card(app: &App, need: &Need, k: &Kit) -> El {
         Need::Approval { channel, run, name, text, .. } => approval(app, *channel, *run, name, text, k),
         Need::Plan { channel, agent, message, text, steps } => plan(app, *channel, *agent, *message, text, steps, k),
         Need::Browser { channel, agent, text } => in_browser(app, *channel, *agent, text, k),
+        Need::PageSite { channel, agent, site } => page_site(app, *channel, *agent, site, k),
         Need::Held { agent, reason } => held(app, *agent, reason, k),
         Need::Paused { agent, waiting } => paused(app, *agent, *waiting, k),
         Need::Checks { agent, number, failing, .. } => checks(app, *agent, *number, failing, k),
@@ -182,6 +183,42 @@ fn in_browser(app: &App, channel: ChannelId, agent: AgentId, said: &str, k: &Kit
         text(said.to_string()).font(k.ty.ui).color(k.c.text_base).wrap().w_full()
     });
     outer.child(body.child(row().gap(8.0).child(open_chat(&key, Some(channel), Some(agent), k))))
+}
+
+/// An agent asks to open pages on a site in the browser panel.
+fn page_site(app: &App, channel: ChannelId, agent: AgentId, site: &str, k: &Kit) -> El {
+    let key = format!("need-site-{}-{}", channel.0, agent.0);
+    let name = name_of(app, Some(agent));
+    let heading = trf("{name} asks to open pages on {site}", &[("name", &name), ("site", site)]);
+    let (outer, body) = frame(app, &key, Some(agent), heading, place_of(app, channel), k);
+    let buttons =
+        site_buttons(app, &key, channel, agent, site, k).child(open_chat(&key, Some(channel), Some(agent), k));
+    outer.child(body.child(buttons))
+}
+
+/// Allow once, always (owners) or deny an agent's ask to open pages on `site`.
+pub fn site_buttons(app: &App, key: &str, channel: ChannelId, agent: AgentId, site: &str, k: &Kit) -> El {
+    let name = name_of(app, Some(agent));
+    let answer = |label: String, variant, suffix: &str, allow: bool, always: bool| {
+        let site = site.to_string();
+        Button::new(label)
+            .variant(variant)
+            .on_press(move |s: &mut App| s.allow_site(channel, agent, site.clone(), allow, always))
+            .build(k)
+            .key(format!("{key}-{suffix}"))
+    };
+    let mut buttons =
+        row().gap(8.0).flex_wrap().child(answer(tr("Allow this once"), ButtonVariant::Submit, "once", true, false));
+    if app.core.place().can_manage() {
+        buttons = buttons.child(answer(
+            trf("Always allow for {name}", &[("name", &name)]),
+            ButtonVariant::Neutral,
+            "always",
+            true,
+            true,
+        ));
+    }
+    buttons.child(answer(tr("Don't allow"), ButtonVariant::GhostMuted, "deny", false, false))
 }
 
 /// A plan waiting for approval: what it does, its steps, and the answers. Changing it is done

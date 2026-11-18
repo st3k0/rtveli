@@ -148,14 +148,23 @@ cargo run -p rtveli-app
   hears it as a new message). Rtveli approves these itself and limits handoff chains (4 deep, 20 an
   hour per channel). Everything else an agent asks to do still comes to you. Give an agent MCP
   servers of its own on its page (More options): a command it starts or an address it reaches.
-- **The browser.** Turn on **Can use the browser** on an agent's page (More options) and it opens
-  pages, clicks and types in your own browser, with your sign-ins, through
+- **Agents use the browser.** Turn on **Can use the browser** on an agent's page (More options)
+  and, in the desktop app on a Mac or a Windows PC, it gets tools for the browser beside the chat:
+  `open_page`, `read_page` (the page as text, with its links, buttons and fields numbered),
+  `click`, `type_text` and `page_logs` (console errors and failed requests). It works in a tab of
+  its own, with its face on it, and the panel opens so you see what it does: an agent building a
+  web app checks its work at `localhost:5173`. Pages on this computer open at once; for another
+  site the chat, Waiting on you and a notification say **Rusa asks to open pages on
+  example.com**, with **Allow once**, **Always allow for Rusa** and **Deny**. While it plans, an
+  agent reads pages but doesn't click or type.
+- **Or your own Chrome, through Browse.** Under the switch, **Use my Chrome through Browse** gives
+  the agent your own browser instead, with your sign-ins, through
   [Browse](https://opencode.ai/product/browse) and its browser extension, which you install
   yourself (Settings → Providers says whether Rtveli finds it). Each step asks first until you
   choose **Always allow**. For a sign-in, a code or a payment the agent hands you the tab: the
   chat, Waiting on you and a notification say **Rusa is waiting for you in the browser**, and the
   agent carries on once you press Continue on the page. Agents run where Rtveli does, so on a server
-  it's the server's browser.
+  it's the server's browser (and the browser beside the chat isn't theirs to use).
 - **Providers:** Claude Code, Codex (your installed `codex`, through its own app-server protocol), Gemini
   (the Gemini CLI), OpenCode, Cursor, Grok Build, Cline and Nous Research's Hermes Agent (each in its
   own ACP mode), any ACP agent

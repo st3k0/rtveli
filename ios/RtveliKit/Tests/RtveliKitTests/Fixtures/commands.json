@@ -81,6 +81,14 @@
     "allow": true
   },
   {
+    "command": "allow_site",
+    "channel": 1,
+    "agent": 1,
+    "site": "example.com",
+    "allow": true,
+    "always": false
+  },
+  {
     "command": "answer_approval",
     "run": 5,
     "approve": true
@@ -204,7 +212,8 @@
       ],
       "needs_review": true,
       "plan_first": true,
-      "browser": true
+      "browser": true,
+      "browse": true
     }
   },
   {

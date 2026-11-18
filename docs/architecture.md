@@ -392,6 +392,21 @@ is open (`App::page_covered`). Pages report titles, addresses, loading and new w
 `PageEvent`s, waking the window. Linux has no host (WebKitGTK would be a new system dependency),
 and neither do the web client or the iPhone app yet: there, links open in the person's browser.
 
+Agents with **Can use the browser** (and not Browse, `AgentSpec.browse`) drive the panel through
+five more tools on the `rtveli` server: `open_page`, `read_page`, `click`, `type_text` and
+`page_logs`. They're listed only for sessions where the window can show pages: `Team::server`
+sets `RTVELI_HUB_PAGES`, and the shim adds `tools::page_definitions()`; the app tells the core
+with `set_pages_host` each poll. The core can't answer them, since the app owns the pages, so
+`serve_team_calls` hands them to `core::pages`, which decides what it can first (a planning turn
+doesn't click or type; another site than this computer's needs a permission rule,
+`Use the browser panel on example.com`, or the person's yes through `Need::PageSite` and
+`Command::AllowSite`, which answers the agent with a message) and holds the rest as `PageCall`s.
+The app takes them (`App::take_page_calls`), gives the agent a tab of its own, and turns each
+into scripts the host runs in that page (`Job`s; `evaluate_script_with_callback`), waiting for a
+load or a click to settle; the script (`pages/agent.js`, put in every page before its own) numbers
+the page's controls and records what it logs. What comes back is written up as the tool's answer
+(`agent_pages::page_text`), within 50 seconds, before the hub stops waiting at a minute.
+
 ## The desktop app, serving phones
 
 Settings → Workspace → Phones has a switch, off by default: "Let phones connect". While it's on,

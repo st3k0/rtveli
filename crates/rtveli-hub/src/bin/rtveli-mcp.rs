@@ -11,7 +11,13 @@ fn main() -> ExitCode {
         eprintln!("rtveli-mcp is started by Rtveli's agents; {ENV_ADDR} and {ENV_TOKEN} are not set.");
         return ExitCode::FAILURE;
     };
-    match shim::run(BufReader::new(io::stdin().lock()), io::stdout().lock(), &addr, &token) {
+    match shim::run(
+        BufReader::new(io::stdin().lock()),
+        io::stdout().lock(),
+        &addr,
+        &token,
+        rtveli_hub::pages_from_env(),
+    ) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("rtveli-mcp: {e}");

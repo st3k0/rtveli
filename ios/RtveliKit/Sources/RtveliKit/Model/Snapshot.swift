@@ -50,6 +50,9 @@ public struct Snapshot: Decodable, Equatable, Sendable {
     /// Agents waiting for the person in their browser: the needs of kind `browser`. The rest of
     /// what waits is read from the channels.
     public var browserWaits: [BrowserWait]
+    /// Agents asking to open pages on a site in the desktop app's browser panel: the needs of
+    /// kind `page_site`.
+    public var pageSites: [PageSite]
 
     enum CodingKeys: String, CodingKey {
         case me, people, agents, channels, workflows, skills, busy, desktop, models, needs
@@ -71,12 +74,14 @@ public struct Snapshot: Decodable, Equatable, Sendable {
         desktop = try c.decodeIfPresent(Bool.self, forKey: .desktop) ?? false
         agentsFolder = try c.decodeIfPresent(String.self, forKey: .agentsFolder)
         browserWaits = try c.decodeIfPresent(Lossy<BrowserWait>.self, forKey: .needs)?.items ?? []
+        pageSites = try c.decodeIfPresent(Lossy<PageSite>.self, forKey: .needs)?.items ?? []
     }
 
     init(
         me: Person?, people: [Person] = [], agents: [AgentState] = [], channels: [ChannelState] = [],
         workflows: [WorkflowState] = [], skills: [Skill] = [], models: [ProviderModels] = [], planUsage: [ProviderUsage] = [], busy: Bool = false,
-        desktop: Bool = false, agentsFolder: String? = nil, browserWaits: [BrowserWait] = []
+        desktop: Bool = false, agentsFolder: String? = nil, browserWaits: [BrowserWait] = [],
+        pageSites: [PageSite] = []
     ) {
         self.me = me
         self.people = people
@@ -90,6 +95,7 @@ public struct Snapshot: Decodable, Equatable, Sendable {
         self.desktop = desktop
         self.agentsFolder = agentsFolder
         self.browserWaits = browserWaits
+        self.pageSites = pageSites
     }
 
     public var isOwner: Bool { me?.role == .owner }
@@ -106,6 +112,11 @@ public struct Snapshot: Decodable, Equatable, Sendable {
     /// The agents in a channel waiting for the person in their browser.
     public func browserWaits(in channel: ChannelID) -> [BrowserWait] {
         browserWaits.filter { $0.channel == channel }
+    }
+
+    /// The agents in a channel asking to open pages on a site.
+    public func pageSites(in channel: ChannelID) -> [PageSite] {
+        pageSites.filter { $0.channel == channel }
     }
 
     /// Whether a workflow run still waits for its approval.
@@ -410,6 +421,32 @@ public struct BrowserWait: Decodable, Hashable, Sendable {
         channel = try c.decode(ChannelID.self, forKey: .channel)
         agent = try c.decode(AgentID.self, forKey: .agent)
         text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
+    }
+}
+
+/// An agent asking to open pages on a site that isn't the desktop's own, in its browser panel.
+/// Other kinds of need don't decode as one.
+public struct PageSite: Decodable, Hashable, Sendable {
+    public var channel: ChannelID
+    public var agent: AgentID
+    public var site: String
+
+    enum CodingKeys: String, CodingKey { case kind, channel, agent, site }
+
+    public init(channel: ChannelID, agent: AgentID, site: String) {
+        self.channel = channel
+        self.agent = agent
+        self.site = site
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        guard try c.decode(String.self, forKey: .kind) == "page_site" else {
+            throw DecodingError.dataCorruptedError(forKey: .kind, in: c, debugDescription: "Not a site ask")
+        }
+        channel = try c.decode(ChannelID.self, forKey: .channel)
+        agent = try c.decode(AgentID.self, forKey: .agent)
+        site = try c.decode(String.self, forKey: .site)
     }
 }
 

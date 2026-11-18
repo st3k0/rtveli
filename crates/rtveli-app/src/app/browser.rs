@@ -4,6 +4,9 @@
 //! (`crate::pages`). Without one (headless runs, tests, Linux) the panel still works as state,
 //! and links open in the person's own browser.
 
+use std::time::Instant;
+
+use rtveli_core::model::AgentId;
 use rtveli_i18n::{tr, trf};
 use rune::{TextEdit, Tx};
 use rune_kit::shell::PaneState;
@@ -21,6 +24,8 @@ pub struct Tab {
     pub loading: bool,
     /// Bumped each time the person asks for a page (`url`), so the host loads it once.
     pub asked: u64,
+    /// The agent whose tab it is: its page tools work here, and only here.
+    pub agent: Option<AgentId>,
 }
 
 impl Tab {
@@ -63,6 +68,23 @@ pub enum PageEvent {
     NewTab {
         url: String,
     },
+    /// A job's script ran: what it returned, as JSON, or why it couldn't run.
+    Answer {
+        job: u64,
+        result: Result<String, String>,
+    },
+}
+
+/// A script to run in a tab's page for an agent's tool, and when.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Job {
+    pub id: u64,
+    pub tab: u64,
+    pub script: String,
+    /// Not before then: a click's effects settle first.
+    pub not_before: Option<Instant>,
+    /// Only once the tab has loaded the page it was last asked for, or this time has passed.
+    pub load_by: Option<Instant>,
 }
 
 /// Puts the panel's pages on screen: the system's web views, one per tab, over the panel's page
@@ -88,6 +110,10 @@ pub struct Browser {
     pub available: bool,
     /// What the person asked pages to do, for the host to carry out.
     pub commands: Vec<(u64, PageCommand)>,
+    /// Scripts agents' tools need run, for the host to carry out.
+    pub jobs: Vec<Job>,
+    /// Agents' page tool calls under way.
+    pub(crate) calls: Vec<super::agent_pages::AgentCall>,
     next: u64,
 }
 
@@ -102,6 +128,8 @@ impl Default for Browser {
             pane: PaneState::new(560.0).range(360.0, 1100.0),
             available: false,
             commands: Vec::new(),
+            jobs: Vec::new(),
+            calls: Vec::new(),
             next: 1,
         }
     }
@@ -118,12 +146,28 @@ impl Browser {
 
     /// A new tab at `url`, shown.
     pub fn add(&mut self, url: &str) {
-        let id = self.next;
-        self.next += 1;
-        self.tabs.push(Tab { id, url: url.to_string(), title: String::new(), loading: !url.is_empty(), asked: 1 });
+        let id = self.next_id();
+        let tab =
+            Tab { id, url: url.to_string(), title: String::new(), loading: !url.is_empty(), asked: 1, agent: None };
+        self.tabs.push(tab);
         self.active = self.tabs.len() - 1;
         self.address = TextEdit::new(url);
         self.address.focused = url.is_empty();
+    }
+
+    /// A number no tab or job has had.
+    pub fn next_id(&mut self) -> u64 {
+        let id = self.next;
+        self.next += 1;
+        id
+    }
+
+    /// Show the tab with this id.
+    pub fn show(&mut self, tab: u64) {
+        if let Some(i) = self.tabs.iter().position(|t| t.id == tab) {
+            self.active = i;
+            self.address = TextEdit::new(&self.tabs[i].url);
+        }
     }
 
     /// Take in what pages reported.
@@ -150,6 +194,8 @@ impl Browser {
                     }
                 }
                 PageEvent::NewTab { url } => self.add(&url),
+                // Answers go to the agents' calls, before this.
+                PageEvent::Answer { .. } => {}
             }
         }
     }
@@ -309,12 +355,31 @@ impl App {
     /// Bring the pages in line with the panel, and take in what they did. `true` when that
     /// changed what the panel shows.
     pub(crate) fn sync_pages(&mut self) -> bool {
-        let Some(mut pages) = self.pages.take() else { return false };
         let covered = self.page_covered() || self.pane_hides_browser();
-        let events = pages.sync(&mut self.browser, covered);
-        self.pages = Some(pages);
+        let events = match self.pages.take() {
+            Some(mut pages) => {
+                let events = pages.sync(&mut self.browser, covered);
+                self.pages = Some(pages);
+                events
+            }
+            // Nothing can run a page's script here (the window went, or never could).
+            None => std::mem::take(&mut self.browser.jobs)
+                .into_iter()
+                .map(|job| PageEvent::Answer {
+                    job: job.id,
+                    result: Err("The browser panel can't show pages here.".into()),
+                })
+                .collect(),
+        };
         let changed = !events.is_empty();
+        let (answers, events): (Vec<_>, Vec<_>) =
+            events.into_iter().partition(|e| matches!(e, PageEvent::Answer { .. }));
         self.browser.apply(events);
+        for answer in answers {
+            if let PageEvent::Answer { job, result } = answer {
+                self.page_answered(job, result);
+            }
+        }
         changed
     }
 
@@ -347,8 +412,14 @@ mod tests {
 
     #[test]
     fn a_tab_is_called_by_its_title_else_its_address() {
-        let tab =
-            |url: &str, title: &str| Tab { id: 1, url: url.into(), title: title.into(), loading: false, asked: 1 };
+        let tab = |url: &str, title: &str| Tab {
+            id: 1,
+            url: url.into(),
+            title: title.into(),
+            loading: false,
+            asked: 1,
+            agent: None,
+        };
         assert_eq!(tab("http://localhost:5173/", "").label(), "localhost:5173");
         assert_eq!(tab("http://localhost:5173/", "Harvest").label(), "Harvest");
         assert_eq!(tab("", "").label(), "New tab");

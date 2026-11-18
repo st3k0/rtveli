@@ -329,7 +329,7 @@ fn providers(app: &App, k: &Kit) -> El {
 
 /// Browse, which agents use the person's browser through: whether it's installed where they run.
 fn browser(app: &App, k: &Kit) -> El {
-    let browsing: Vec<&str> = app.core.agents().iter().filter(|a| a.spec.browser).map(|a| a.name()).collect();
+    let browsing: Vec<&str> = app.core.agents().iter().filter(|a| a.spec.uses_browse()).map(|a| a.name()).collect();
     let used = if browsing.is_empty() { tr("No agents") } else { browsing.join(", ") };
     let found =
         app.core.browser_installed().map(|installed| {

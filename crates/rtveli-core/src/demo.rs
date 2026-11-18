@@ -39,6 +39,7 @@ pub fn seed(core: &mut Core, program: &Path, folder: &Path) -> Result<(), CoreEr
             needs_review: false,
             plan_first: false,
             browser: false,
+            browse: false,
         };
         match core.execute(Command::CreateAgent { spec })? {
             Outcome::AgentCreated(id) => Ok(id),
@@ -180,6 +181,7 @@ mod tests {
             needs_review: false,
             plan_first: false,
             browser: false,
+            browse: false,
         }
     }
 

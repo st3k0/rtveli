@@ -21,3 +21,10 @@ pub const SERVER_NAME: &str = "rtveli";
 /// Environment variables that tell `rtveli-mcp` where the hub is and who it speaks for.
 pub const ENV_ADDR: &str = "RTVELI_HUB_ADDR";
 pub const ENV_TOKEN: &str = "RTVELI_HUB_TOKEN";
+/// Set to `1` for a session that may use the browser panel: its tools are listed too.
+pub const ENV_PAGES: &str = "RTVELI_HUB_PAGES";
+
+/// Whether this `rtveli-mcp` lists the browser panel's tools ([`ENV_PAGES`]).
+pub fn pages_from_env() -> bool {
+    std::env::var(ENV_PAGES).is_ok_and(|v| v == "1")
+}

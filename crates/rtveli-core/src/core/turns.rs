@@ -173,6 +173,8 @@ pub(crate) struct Live {
     token: Option<String>,
     /// The session was given Browse, the person's web browser.
     browser: bool,
+    /// The session was given the browser panel's tools.
+    pages: bool,
     /// The provider's limit message, when this turn hit the plan's limit.
     limit: Option<String>,
     /// The workflow run whose step this turn is.
@@ -224,6 +226,7 @@ impl Live {
             depth: 0,
             token: None,
             browser: false,
+            pages: false,
             limit: None,
             run: None,
             last_stop: None,
@@ -565,6 +568,7 @@ impl Core {
             memory: &memory,
             team_tools: live.token.is_some(),
             browser: live.browser,
+            pages: live.pages,
             branch: self.branches.get(&agent.id).map(|(branch, _)| branch),
             fresh: live.fresh,
             history: &history,
@@ -593,16 +597,17 @@ impl Core {
             Vec::new()
         };
         let mut token = None;
+        let pages = self.has_pages(&agent, provider.has_tools()) && self.team.is_some();
         if let Some(team) = &mut self.team
             && provider.has_tools()
         {
             let new = rtveli_hub::new_token().map_err(|e| CoreError::Io(e.to_string()))?;
-            launch = launch.with_mcp_server(team.server(&new));
+            launch = launch.with_mcp_server(team.server(&new, pages));
             team.tokens.insert(new.clone(), key);
             token = Some(new);
         }
         let mut browser = false;
-        if agent.spec.browser && provider.has_tools() {
+        if agent.spec.uses_browse() && provider.has_tools() {
             match self.browse_program() {
                 Some(program) => {
                     launch = launch.with_mcp_server(rtveli_agents::browse::server(program));
@@ -639,7 +644,7 @@ impl Core {
         }
         let resuming = saved.is_some() && provider.has_tools();
         let seen = saved.and_then(|s| s.seen).filter(|_| resuming);
-        self.live.insert(key, Live { session: Some(session), token, browser, resuming, seen, ..Live::new() });
+        self.live.insert(key, Live { session: Some(session), token, browser, pages, resuming, seen, ..Live::new() });
         Ok(())
     }
 

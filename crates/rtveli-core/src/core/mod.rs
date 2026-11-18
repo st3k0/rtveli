@@ -14,6 +14,7 @@ mod forks;
 mod hooks;
 mod memory;
 mod models;
+mod pages;
 mod people;
 mod plans;
 mod providers;
@@ -42,6 +43,7 @@ use rtveli_model::{
 };
 use rtveli_store::{Store, StoreError};
 
+pub use self::pages::{PageCall, site_of, site_rule};
 pub use self::queue::{Waiting, WaitingKind, WorkId};
 use self::team::Team;
 pub use self::team::{MAX_HANDOFF_DEPTH, MAX_HANDOFFS_PER_HOUR};
@@ -107,6 +109,8 @@ pub struct Core {
     probes: HashMap<ProviderKind, rtveli_agents::Session>,
     /// Providers' programs checked for being installed and signed in.
     checks: checks::Checks,
+    /// The browser panel's tool calls, held for the app, and sites agents asked to open.
+    pages: pages::Pages,
     /// Pull requests opened for agents' branches, followed for their checks.
     pulls: pulls::Pulls,
     workflows: Vec<Workflow>,
@@ -187,6 +191,7 @@ impl Core {
             crashes: HashMap::new(),
             probes: HashMap::new(),
             checks: checks::Checks::default(),
+            pages: pages::Pages::default(),
             pulls: pulls::Pulls::default(),
             workflows: Vec::new(),
             runs: Vec::new(),
@@ -513,6 +518,11 @@ impl Core {
             Command::LoadModels { provider } => self.load_models(provider),
             Command::CheckProvider { provider } => self.check_provider(provider),
             Command::CheckBrowser => Ok(self.check_browser()),
+            Command::AllowSite { channel, agent, site, allow, always } => {
+                self.allow_site(channel, agent, &site, allow, always)?;
+                self.flush();
+                Ok(Outcome::Done)
+            }
             Command::MergeBranch { agent } => self.merge_branch(agent).map(done),
             Command::ReviewBranch { agent, approve, note } => {
                 let by = match &self.actor {
@@ -695,6 +705,7 @@ fn normalized_agent(spec: &AgentSpec) -> AgentSpec {
         needs_review: spec.needs_review,
         plan_first: spec.plan_first,
         browser: spec.browser,
+        browse: spec.browse,
     }
 }
 
