@@ -1,0 +1,30 @@
+name: iOS
+
+# Only when the iOS app changes: it needs a macOS runner, and those are scarce. A wire type change
+# rewrites the fixtures under ios/, so it runs then too.
+on:
+  push:
+    branches: [main]
+    paths: ["ios/**", ".github/workflows/ios.yml"]
+  pull_request:
+    paths: ["ios/**", ".github/workflows/ios.yml"]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  ios:
+    name: iOS app
+    runs-on: macos-latest
+    # The wait for a runner doesn't count; this caps a hung build.
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      # The package's tests run on the Mac itself; the app is only built (its walkthrough needs
+      # a running server).
+      - run: swift test
+        working-directory: ios/RtveliKit
+      - run: >
+          xcodebuild -project ios/Rtveli.xcodeproj -scheme Rtveli
+          -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
