@@ -883,7 +883,7 @@ fn links_open_and_names_go_to_their_agents() {
 
 /// What the panel told the pages once: each tab's address, whether something covers them, and
 /// what they were asked to do.
-type Synced = (Vec<String>, bool, Vec<crate::app::PageCommand>);
+type Synced = (Vec<String>, bool, Vec<crate::app::browser::PageCommand>);
 
 /// Stands in for the system's web views: what the panel asked of them, and what pages say back.
 #[derive(Default)]
@@ -903,7 +903,8 @@ impl crate::app::Pages for FakePages {
 
 #[test]
 fn the_browser_panel_opens_pages_in_tabs() {
-    use crate::app::{PageCommand, PageEvent};
+    use crate::app::PageEvent;
+    use crate::app::browser::PageCommand;
     let mut rt = preview(scenes::chat);
     let pages = FakePages::default();
     let (log, say) = (pages.log.clone(), pages.say.clone());

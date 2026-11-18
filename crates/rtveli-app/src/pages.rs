@@ -12,7 +12,8 @@ use rune::{Waker, WindowHandle};
 use wry::dpi::{LogicalPosition, LogicalSize};
 use wry::{NewWindowResponse, PageLoadEvent, Rect, WebView, WebViewBuilder};
 
-use crate::app::{Browser, PageCommand, PageEvent, Pages};
+use crate::app::browser::PageCommand;
+use crate::app::{Browser, PageEvent, Pages};
 
 pub struct WebPages {
     window: WindowHandle,
