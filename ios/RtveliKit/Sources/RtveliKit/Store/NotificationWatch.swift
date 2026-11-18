@@ -34,6 +34,17 @@ public struct NotificationWatch: Sendable {
                 }
                 asking.insert(key)
             }
+            for ask in snapshot.pageSites(in: channel.id) {
+                let key = "\(channel.id):\(ask.agent):site: \(ask.site)"
+                if !asked.contains(key) {
+                    alerts.append(
+                        Alert(
+                            channel: channel.id,
+                            title: trf("{name} asks to open pages on {site}", ["name": snapshot.agentName(ask.agent), "site": ask.site]),
+                            body: tr("In the browser panel, beside the chat. You can see what it does there.")))
+                }
+                asking.insert(key)
+            }
             for wait in snapshot.browserWaits(in: channel.id) {
                 let key = "\(channel.id):\(wait.agent):browser: \(wait.text)"
                 if !asked.contains(key) {

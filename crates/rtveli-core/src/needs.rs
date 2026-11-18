@@ -50,6 +50,9 @@ pub enum Need {
         /// What the agent asked them to do there; empty when it didn't say.
         text: String,
     },
+    /// An agent asks to open pages on a site that isn't this computer's, in the browser panel
+    /// ([`Command::AllowSite`](crate::Command::AllowSite)).
+    PageSite { channel: ChannelId, agent: AgentId, site: String },
     /// A workflow's run waits at an approval step
     /// ([`Command::AnswerApproval`](crate::Command::AnswerApproval)).
     Approval {
@@ -80,6 +83,7 @@ impl Need {
             | Need::Question { channel, .. }
             | Need::Plan { channel, .. }
             | Need::Browser { channel, .. }
+            | Need::PageSite { channel, .. }
             | Need::Approval { channel, .. } => Some(*channel),
             Need::Held { .. } | Need::Paused { .. } | Need::Checks { .. } | Need::Review { .. } => None,
         }
@@ -93,6 +97,7 @@ impl Need {
             | Need::Paused { agent, .. }
             | Need::Plan { agent, .. }
             | Need::Browser { agent, .. }
+            | Need::PageSite { agent, .. }
             | Need::Checks { agent, .. } => Some(*agent),
             Need::Question { agent, .. } | Need::Review { agent, .. } => *agent,
             Need::Approval { .. } => None,
@@ -163,6 +168,9 @@ impl Core {
             }
             for (agent, text) in self.browser_waits(channel.id) {
                 needs.push(Need::Browser { channel: channel.id, agent, text });
+            }
+            for (agent, site) in self.page_sites(channel.id) {
+                needs.push(Need::PageSite { channel: channel.id, agent, site });
             }
         }
         for workflow in Core::workflows(self) {

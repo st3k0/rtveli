@@ -2,24 +2,32 @@
 //! on Windows, through `wry`), a child of the window, put over the panel's page area. The system
 //! draws it over everything Rtveli draws, so it hides while something sits over the panel.
 //! Pages tell what they do (title, address, loading, new windows) through `events`, and wake the
-//! window so `poll` takes it in.
+//! window so `poll` takes it in. Agents' tools run scripts in their tab's page (`agent.js`, put in
+//! every page before its own), whose results come back on `answers`.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::mpsc;
+use std::time::Instant;
 
 use rune::{Waker, WindowHandle};
 use wry::dpi::{LogicalPosition, LogicalSize};
 use wry::{NewWindowResponse, PageLoadEvent, Rect, WebView, WebViewBuilder};
 
-use crate::app::browser::PageCommand;
+use crate::app::browser::{Job, PageCommand};
 use crate::app::{Browser, PageEvent, Pages};
+
+/// What lets agents read and use a page: see the file.
+const AGENT_SCRIPT: &str = include_str!("pages/agent.js");
 
 pub struct WebPages {
     window: WindowHandle,
     wake: Waker,
     views: HashMap<u64, Shown>,
     events: Rc<RefCell<Vec<PageEvent>>>,
+    /// Scripts' results, which the web view hands over from any thread.
+    answers: (mpsc::Sender<PageEvent>, mpsc::Receiver<PageEvent>),
 }
 
 /// A tab's web view, and what it was last told.
@@ -27,13 +35,15 @@ struct Shown {
     view: WebView,
     /// The tab's `asked` it loaded.
     asked: u64,
+    /// Between a page starting to load and finishing.
+    loading: bool,
     visible: bool,
     bounds: Option<[f32; 4]>,
 }
 
 impl WebPages {
     pub fn new(window: WindowHandle, wake: Waker) -> WebPages {
-        WebPages { window, wake, views: HashMap::new(), events: Rc::default() }
+        WebPages { window, wake, views: HashMap::new(), events: Rc::default(), answers: mpsc::channel() }
     }
 
     fn open(&self, tab: u64, url: &str) -> Result<WebView, String> {
@@ -52,6 +62,7 @@ impl WebPages {
             .with_visible(false)
             .with_devtools(true)
             .with_accept_first_mouse(true)
+            .with_initialization_script(AGENT_SCRIPT)
             .with_document_title_changed_handler(move |title| on_title(PageEvent::Title { tab, title }))
             .with_on_page_load_handler(move |event, url| {
                 let loading = matches!(event, PageLoadEvent::Started);
@@ -67,10 +78,45 @@ impl WebPages {
             .with_raw_handle(|handle| builder.build_as_child(&handle).map_err(|e| e.to_string()))
             .and_then(|built| built)
     }
+
+    /// Run a job's script in its tab's page, if it may run now. `false` when it waits.
+    fn run(&self, job: &Job, now: Instant) -> bool {
+        if job.not_before.is_some_and(|at| now < at) {
+            return false;
+        }
+        let answer = |result| {
+            let _ = self.answers.0.send(PageEvent::Answer { job: job.id, result });
+            (self.wake)();
+        };
+        let Some(shown) = self.views.get(&job.tab) else {
+            answer(Err("Its tab has no page open.".into()));
+            return true;
+        };
+        if shown.loading && job.load_by.is_some_and(|by| now < by) {
+            return false;
+        }
+        let (send, wake, id) = (self.answers.0.clone(), self.wake.clone(), job.id);
+        let ran = shown.view.evaluate_script_with_callback(&job.script, move |result| {
+            let _ = send.send(PageEvent::Answer { job: id, result: Ok(result) });
+            wake();
+        });
+        if let Err(error) = ran {
+            answer(Err(format!("The page couldn't run it: {error}")));
+        }
+        true
+    }
 }
 
 impl Pages for WebPages {
     fn sync(&mut self, browser: &mut Browser, covered: bool) -> Vec<PageEvent> {
+        let mut events = std::mem::take(&mut *self.events.borrow_mut());
+        for event in &events {
+            if let PageEvent::Loading { tab, loading } = event
+                && let Some(shown) = self.views.get_mut(tab)
+            {
+                shown.loading = *loading;
+            }
+        }
         // Closed tabs take their pages along.
         self.views.retain(|id, _| browser.tabs.iter().any(|t| t.id == *id));
         for tab in &browser.tabs {
@@ -83,11 +129,13 @@ impl Pages for WebPages {
                         tracing::warn!(%error, "a page didn't load");
                     }
                     shown.asked = tab.asked;
+                    shown.loading = true;
                 }
                 Some(_) => {}
                 None => match self.open(tab.id, &tab.url) {
                     Ok(view) => {
-                        self.views.insert(tab.id, Shown { view, asked: tab.asked, visible: false, bounds: None });
+                        let shown = Shown { view, asked: tab.asked, loading: true, visible: false, bounds: None };
+                        self.views.insert(tab.id, shown);
                     }
                     Err(error) => tracing::warn!(%error, "the browser panel couldn't open a page"),
                 },
@@ -104,6 +152,9 @@ impl Pages for WebPages {
                 tracing::warn!(%error, ?command, "a page didn't do what was asked");
             }
         }
+        let now = Instant::now();
+        let jobs = std::mem::take(&mut browser.jobs);
+        browser.jobs = jobs.into_iter().filter(|job| !self.run(job, now)).collect();
         let active = browser.tab().map(|t| t.id);
         let place = browser.page.filter(|_| browser.open && !covered);
         for (id, shown) in &mut self.views {
@@ -128,6 +179,7 @@ impl Pages for WebPages {
                 shown.visible = rect.is_some();
             }
         }
-        std::mem::take(&mut *self.events.borrow_mut())
+        events.extend(self.answers.1.try_iter());
+        events
     }
 }

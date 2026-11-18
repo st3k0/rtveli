@@ -7,7 +7,7 @@ use rune::{El, col, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit, TextInput};
 
 use super::style::{self, M, S};
-use super::{icons, separator};
+use super::{avatar, icons, separator};
 use crate::app::App;
 
 pub fn view(app: &App, k: &Kit) -> El {
@@ -26,6 +26,12 @@ fn tabs(app: &App, k: &Kit) -> El {
     let mut strip = style::header_bar("browser-tabs").px(S).gap(4.0);
     for (i, tab) in app.browser.tabs.iter().enumerate() {
         let shown = i == app.browser.active;
+        // An agent's tab says whose it is: what it does there is its own.
+        let owner = tab.agent.and_then(|a| app.core.agent(a));
+        let label = match owner {
+            Some(agent) => format!("{} \u{b7} {}", agent.name(), tab.label()),
+            None => tab.label(),
+        };
         let close = IconButton::new(&icons::X)
             .variant(IconButtonVariant::GhostMuted)
             .label(tr("Close tab"))
@@ -37,7 +43,7 @@ fn tabs(app: &App, k: &Kit) -> El {
             row()
                 .key(format!("browser-tab-{i}"))
                 .role("tab")
-                .label(tab.label())
+                .label(label.clone())
                 .focusable(true)
                 .h(28.0)
                 .min_w(0.0)
@@ -50,8 +56,9 @@ fn tabs(app: &App, k: &Kit) -> El {
                 .radius(k.radius.md)
                 .fill(if shown { style::selected(k) } else { k.c.bg_base.alpha(0.0) })
                 .on_press(move |s: &mut App| s.select_tab(i))
+                .children(owner.map(|agent| avatar::agent(app, agent.id, 16.0)))
                 .child(
-                    text(tab.label())
+                    text(label)
                         .font(k.ty.small)
                         .color(if shown { k.c.text_base } else { k.c.text_muted })
                         .truncate()

@@ -158,6 +158,15 @@ pub enum Command {
     /// Look for Browse, the program agents use the browser through (owners). The answer shows in
     /// `browser_installed`.
     CheckBrowser,
+    /// Answer an agent's ask to open pages on `site` in the browser panel: allow it or not, this
+    /// once or always (a permission rule; owners). The agent hears the answer.
+    AllowSite {
+        channel: ChannelId,
+        agent: AgentId,
+        site: String,
+        allow: bool,
+        always: bool,
+    },
     /// Post the user's message. In a direct channel it goes to the agent; in a group channel to
     /// the agents it mentions (`@Ada`, `@all`), or to the only agent there is.
     Send {

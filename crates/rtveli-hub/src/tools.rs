@@ -19,6 +19,16 @@ pub const FORGET: &str = "forget";
 pub const READ_BRANCH: &str = "read_branch";
 pub const REVIEW_BRANCH: &str = "review_branch";
 
+// The browser panel's tools, for agents that may use it where the desktop app shows pages. The
+// app carries them out, so the core holds the call until it answers.
+pub const OPEN_PAGE: &str = "open_page";
+pub const READ_PAGE: &str = "read_page";
+pub const CLICK: &str = "click";
+pub const TYPE_TEXT: &str = "type_text";
+pub const PAGE_LOGS: &str = "page_logs";
+/// Every page tool: calls to these wait for the browser panel.
+pub const PAGE_TOOLS: [&str; 5] = [OPEN_PAGE, READ_PAGE, CLICK, TYPE_TEXT, PAGE_LOGS];
+
 /// The tools, as an MCP `tools/list` result's `tools`.
 pub fn definitions() -> Value {
     json!([
@@ -202,6 +212,60 @@ pub fn definitions() -> Value {
                 },
                 "required": ["agent", "approve"]
             }
+        }
+    ])
+}
+
+/// The browser panel's tools, as `tools/list` lists them for sessions that have them.
+pub fn page_definitions() -> Value {
+    json!([
+        {
+            "name": OPEN_PAGE,
+            "description": "Open a web page in your tab of the browser panel, beside the chat, where the user \
+                sees it, and wait for it to load. Answers with the page as text and its controls, numbered for \
+                click and type_text. Pages on this computer (localhost) open at once; another site needs the \
+                user's yes, which this asks for.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "url": { "type": "string", "description": "The address, such as http://localhost:5173." } },
+                "required": ["url"]
+            }
+        },
+        {
+            "name": READ_PAGE,
+            "description": "Read your tab's page again, as it is now: its title, address, text, and controls \
+                numbered for click and type_text.",
+            "inputSchema": { "type": "object", "properties": {} }
+        },
+        {
+            "name": CLICK,
+            "description": "Click a link or button on your tab's page, by its number from open_page or read_page \
+                (such as e4). Answers with the page as it is after.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "ref": { "type": "string", "description": "The control's number, such as e4." } },
+                "required": ["ref"]
+            }
+        },
+        {
+            "name": TYPE_TEXT,
+            "description": "Type into a field on your tab's page, by its number, replacing what's there. Never \
+                type a password or a card number: ask the user to. Answers with the page as it is after.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "ref": { "type": "string", "description": "The field's number, such as e7." },
+                    "text": { "type": "string", "description": "What to type." },
+                    "submit": { "type": "boolean", "description": "Press Enter after, to send the form." }
+                },
+                "required": ["ref", "text"]
+            }
+        },
+        {
+            "name": PAGE_LOGS,
+            "description": "What your tab's page logged since it loaded: console errors and warnings, uncaught \
+                errors, and requests that failed. Use it to find why a page doesn't work.",
+            "inputSchema": { "type": "object", "properties": {} }
         }
     ])
 }

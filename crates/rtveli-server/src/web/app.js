@@ -1346,7 +1346,7 @@ const BROWSE_PAGE = "https://opencode.ai/product/browse";
 
 // Browse: which agents may use it, and whether it's installed on the server.
 function browserRow(data) {
-  const browsing = data.agents.filter((a) => a.browser).map((a) => a.name);
+  const browsing = data.agents.filter((a) => a.browser && a.browse).map((a) => a.name);
   const found = data.browser_installed;
   const line = found == null ? null : el("div", { class: `check-line ${found ? "ok" : "bad"}`, id: "browser-checked" }, el("i"),
     el("span", {}, found ? `${tr("Ready")}. ${tr("Agents that may use the browser get it.")}`
@@ -1483,6 +1483,14 @@ function watch(data) {
     for (const p of c.permissions) {
       const key = `${c.id}:${p.agent}:${p.request.title}`;
       if (!w.asked.has(key)) alerts.push({ channel: c.id, title: trf("{name} asks to", { name: agentName(p.agent) }), body: p.request.title });
+      asked.add(key);
+    }
+    for (const n of (data.needs || []).filter((n) => n.kind === "page_site" && n.channel === c.id)) {
+      const key = `${c.id}:${n.agent}:site: ${n.site}`;
+      if (!w.asked.has(key)) {
+        alerts.push({ channel: c.id, title: trf("{name} asks to open pages on {site}", { name: agentName(n.agent), site: n.site }),
+          body: tr("In the browser panel, beside the chat. You can see what it does there.") });
+      }
       asked.add(key);
     }
     for (const n of (data.needs || []).filter((n) => n.kind === "browser" && n.channel === c.id)) {
@@ -1893,7 +1901,16 @@ function renderChannel(data, view) {
   ...inBrowser(channel).map((n) => el("div", { class: "ask", id: `in-browser-${n.agent}` },
     el("div", { class: "ask-head" }, icon("circle-alert", 14), agentFace(n.agent, 16), el("span", {}, trf("{name} is waiting for you in the browser", { name: agentName(n.agent) }))),
     el("div", { class: "ask-body" },
-      n.text ? el("div", { class: "said" }, n.text) : el("p", { class: "help" }, tr("Finish there, then press Continue on the page."))))));
+      n.text ? el("div", { class: "said" }, n.text) : el("p", { class: "help" }, tr("Finish there, then press Continue on the page."))))),
+  // An agent asking to open pages on a site in the desktop app's browser panel.
+  ...pageSites(channel).map((n) => el("div", { class: "ask", id: `site-${n.agent}` },
+    el("div", { class: "ask-head" }, icon("globe", 14), agentFace(n.agent, 16), el("span", {}, trf("{name} asks to open pages on {site}", { name: agentName(n.agent), site: n.site }))),
+    el("div", { class: "ask-body" },
+      el("p", { class: "help" }, tr("In the browser panel, beside the chat. You can see what it does there.")),
+      el("div", { class: "actions" },
+        el("button", { class: "primary", id: `site-${n.agent}-once`, onclick: () => run({ command: "allow_site", channel: channel.id, agent: n.agent, site: n.site, allow: true, always: false }) }, tr("Allow this once")),
+        isOwner() ? el("button", { id: `site-${n.agent}-always`, onclick: () => run({ command: "allow_site", channel: channel.id, agent: n.agent, site: n.site, allow: true, always: true }) }, trf("Always allow for {name}", { name: agentName(n.agent) })) : null,
+        el("button", { class: "ghost", id: `site-${n.agent}-deny`, onclick: () => run({ command: "allow_site", channel: channel.id, agent: n.agent, site: n.site, allow: false, always: false }) }, tr("Don't allow")))))));
   $("stop").hidden = busyIn(channel).length === 0;
 }
 
@@ -2499,6 +2516,11 @@ function planCard(m, channel) {
       el("button", { class: "primary", id: `plan-${m.id}-approve`, onclick: () => answer({ kind: "approve" }) }, tr("Approve")),
       el("button", { id: `plan-${m.id}-change`, onclick: change }, tr("Change…")),
       el("button", { class: "ghost", id: `plan-${m.id}-discard`, onclick: () => answer({ kind: "discard" }) }, tr("Discard"))) : null);
+}
+
+// The agents here asking to open pages on a site in the desktop app's browser panel.
+function pageSites(channel) {
+  return (state.data?.needs || []).filter((n) => n.kind === "page_site" && n.channel === channel.id);
 }
 
 // The agents here waiting for the person in their browser, and what each asked: the core's needs.
@@ -3440,15 +3462,20 @@ function agentDialog(agent, preset) {
   planFirst.checked = Boolean(agent?.plan_first);
   const browser = el("input", { id: "agent-browser", type: "checkbox" });
   browser.checked = Boolean(agent?.browser);
-  const browserHelp = el("p", { class: "help", id: "agent-browser-help" });
+  const browse = el("input", { id: "agent-browse", type: "checkbox" });
+  browse.checked = Boolean(agent?.browse);
+  const browseHelp = el("p", { class: "help", id: "agent-browse-help" });
+  const browsePart = el("div", {}, el("label", { class: "check" }, browse, " ", tr("Use my Chrome through Browse")), browseHelp);
   const showBrowser = () => {
-    browserHelp.textContent = browser.checked && state.data.browser_installed === false
+    browsePart.hidden = !browser.checked;
+    browseHelp.textContent = browse.checked && state.data.browser_installed === false
       ? trf("Browse isn't installed where this agent runs. Install it and its browser extension from {page}, then save.", { page: BROWSE_PAGE })
-      : tr("It can open pages, click and type in your own browser, through Browse and its browser extension. Sign-ins, codes and payments are handed to you, and each step asks first until you allow it.");
+      : tr("Instead of the browser beside the chat: your own Chrome, Edge, Brave or Arc, with your sign-ins, through Browse and its browser extension. Each step asks first until you allow it.");
   };
+  browser.addEventListener("change", showBrowser);
   // Turned on, the server looks for Browse, so the form can say if it's missing.
-  browser.addEventListener("change", async () => {
-    if (browser.checked && isOwner()) {
+  browse.addEventListener("change", async () => {
+    if (browse.checked && isOwner()) {
       await api("/api/command", { method: "POST", body: JSON.stringify({ command: "check_browser" }) });
       state.data.browser_installed = (await api("/api/state")).browser_installed;
     }
@@ -3480,7 +3507,9 @@ function agentDialog(agent, preset) {
     reviewPart,
     el("label", { class: "check" }, planFirst, " ", tr("Plan before acting")),
     el("p", { class: "help" }, tr("What people ask, it first answers with a plan, and changes nothing until someone approves it.")),
-    el("label", { class: "check" }, browser, " ", tr("Can use the browser")), browserHelp,
+    el("label", { class: "check" }, browser, " ", tr("Can use the browser")),
+    el("p", { class: "help" }, tr("It opens pages in the browser beside the chat, reads them, clicks and types, to check what it builds: you see it there. Pages on this computer open at once; another site asks you first.")),
+    browsePart,
     ...servers.elements,
     agent ? deleteButton("agent-delete", tr("Delete agent"), trf("Delete {name} and its chat? Press again", { name: agent.name }), async () => {
       await api("/api/command", { method: "POST", body: JSON.stringify({ command: "delete_agent", agent: agent.id }) });
@@ -3496,6 +3525,7 @@ function agentDialog(agent, preset) {
       mcp_servers: servers.read(), needs_review: isolated.checked && review.checked, plan_first: planFirst.checked,
       // Chat-only providers take no tools, so no browser.
       browser: browser.checked && !["ollama", "open_ai"].includes(k),
+      browse: browser.checked && browse.checked,
     };
     const command = agent ? { command: "update_agent", agent: agent.id, spec } : { command: "create_agent", spec };
     const answer = await api("/api/command", { method: "POST", body: JSON.stringify(command) });

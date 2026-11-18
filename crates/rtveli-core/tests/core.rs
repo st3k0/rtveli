@@ -539,6 +539,130 @@ fn agents_learn_the_channel_and_what_others_said_since_their_last_turn() {
     assert!(second.ends_with("The user wrote, mentioning you:\n@Linus and you?"));
 }
 
+/// Poll, as the window would, until the core holds page calls for the app; take them.
+fn page_calls(core: &mut Core) -> Vec<rtveli_core::PageCall> {
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(20) {
+        core.poll();
+        let calls = core.take_page_calls();
+        if !calls.is_empty() {
+            return calls;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("no page call came");
+}
+
+fn browsing(core: &mut Core, dir: &Path, name: &str) -> AgentId {
+    core.set_pages_host(true);
+    create(core, AgentSpec { browser: true, ..spec(name, dir, "") })
+}
+
+#[test]
+fn page_tools_wait_for_the_app_to_answer_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = with_team_tools();
+    let ada = browsing(&mut core, dir.path(), "Ada");
+    let own = dm(&core, ada);
+    let call = json!({ "url": "http://localhost:5173" });
+    send(&mut core, own, &format!("Check the app\nmcp open_page {call}"));
+    let calls = page_calls(&mut core);
+    assert_eq!(calls.len(), 1);
+    let call = calls.into_iter().next().unwrap();
+    assert_eq!((call.agent, call.channel, call.tool.as_str()), (ada, own, "open_page"));
+    assert_eq!(call.args["url"], "http://localhost:5173", "this computer's pages need no yes");
+    call.answer(Ok("Harvest tastings (http://localhost:5173/)".into()));
+    settle(&mut core);
+    let said = replies(&core, own, ada).join("");
+    assert!(said.contains("You have a web browser beside the chat"), "told about the panel: {said}");
+    assert!(said.contains("Tool said: Harvest tastings"), "{said}");
+    assert!(core.permissions(own).is_empty(), "Rtveli approves its own tools");
+}
+
+#[test]
+fn page_tools_are_only_for_agents_that_may_browse_where_pages_show() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = with_team_tools();
+    let call = json!({ "url": "http://localhost:5173" });
+    // No window that shows pages (a server, Linux).
+    let ada = create(&mut core, AgentSpec { browser: true, ..spec("Ada", dir.path(), "") });
+    let own = dm(&core, ada);
+    send(&mut core, own, &format!("mcp open_page {call}"));
+    settle(&mut core);
+    assert!(replies(&core, own, ada).join("").contains("The browser panel isn't available to you here."));
+    // Pages show, but the agent may not browse, or browses in Chrome through Browse.
+    core.set_pages_host(true);
+    for (name, browser, browse) in [("Linus", false, false), ("Grace", true, true)] {
+        let agent = create(&mut core, AgentSpec { browser, browse, ..spec(name, dir.path(), "") });
+        let own = dm(&core, agent);
+        send(&mut core, own, "mcp read_page {}");
+        settle(&mut core);
+        let said = replies(&core, own, agent).join("");
+        assert!(
+            said.contains("isn't available to you here") && !said.contains("You have a web browser"),
+            "{name}: {said}"
+        );
+    }
+}
+
+#[test]
+fn another_site_asks_the_person_first() {
+    use rtveli_core::Need;
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = with_team_tools();
+    let ada = browsing(&mut core, dir.path(), "Ada");
+    let own = dm(&core, ada);
+    let call = json!({ "url": "https://example.com/docs" });
+    send(&mut core, own, &format!("mcp open_page {call}"));
+    settle(&mut core);
+    assert!(replies(&core, own, ada).join("").contains("Asked the user to let you open pages on example.com"));
+    assert!(core.take_page_calls().is_empty(), "nothing opens before the yes");
+    let asked = Need::PageSite { channel: own, agent: ada, site: "example.com".into() };
+    assert!(core.needs().contains(&asked));
+    assert!(core.snapshot().channels.iter().any(|c| c.channel.id == own && c.asking));
+
+    // Always: a rule, a line in the chat, and the agent hears it and tries again.
+    let allow = Command::AllowSite { channel: own, agent: ada, site: "example.com".into(), allow: true, always: true };
+    core.execute(allow.clone()).unwrap();
+    assert!(
+        core.rules()
+            .iter()
+            .any(|r| r.agent == Some(ada) && r.allow && r.pattern == rtveli_core::site_rule("example.com"))
+    );
+    assert!(!core.needs().contains(&asked));
+    assert!(core.execute(allow).is_err(), "answered already");
+    settle(&mut core);
+    assert!(replies(&core, own, ada).join("").contains("The user let you open pages on example.com"));
+    send(&mut core, own, &format!("mcp open_page {call}"));
+    assert_eq!(page_calls(&mut core)[0].args["url"], "https://example.com/docs", "the rule lets it through");
+
+    // A refusal by rule says so at once.
+    core.execute(Command::AddPermissionRule {
+        agent: Some(ada),
+        pattern: rtveli_core::site_rule("evil.test"),
+        allow: false,
+    })
+    .unwrap();
+    let evil = json!({ "url": "https://evil.test" });
+    send(&mut core, own, &format!("mcp open_page {evil}"));
+    settle(&mut core);
+    assert!(replies(&core, own, ada).join("").contains("The user doesn't let you open pages on evil.test."));
+}
+
+#[test]
+fn a_planning_turn_reads_pages_but_changes_nothing_on_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = with_team_tools();
+    core.set_pages_host(true);
+    let ada = create(&mut core, AgentSpec { browser: true, plan_first: true, ..spec("Ada", dir.path(), "") });
+    let own = dm(&core, ada);
+    let click = json!({ "ref": "e4" });
+    send(&mut core, own, &format!("mcp click {click}"));
+    settle(&mut core);
+    assert!(replies(&core, own, ada).join("").contains("You're planning: don't change anything yet."));
+    assert!(core.take_page_calls().is_empty());
+}
+
 #[test]
 fn an_agent_hands_work_to_another_through_the_team_tools() {
     let dir = tempfile::tempdir().unwrap();
@@ -1435,7 +1559,7 @@ fn an_agent_that_may_browse_gets_browse_after_rtveli() {
     assert_eq!(core.browser_installed(), None, "nobody looked yet");
     core.set_browse_locator(std::sync::Arc::new(|| Some(std::path::PathBuf::from("/home/nino/.local/bin/browse"))));
     let github = McpServerSpec { name: "github".into(), source: "npx -y @modelcontextprotocol/server-github".into() };
-    let browsing = AgentSpec { browser: true, mcp_servers: vec![github], ..spec("Ada", dir.path(), "") };
+    let browsing = AgentSpec { browser: true, browse: true, mcp_servers: vec![github], ..spec("Ada", dir.path(), "") };
     let ada = create(&mut core, browsing);
     let ada_dm = dm(&core, ada);
     send(&mut core, ada_dm, "[servers]");
@@ -1456,7 +1580,7 @@ fn a_missing_browse_posts_a_notice_and_the_turn_goes_on() {
     let dir = tempfile::tempdir().unwrap();
     let mut core = with_team_tools();
     core.set_browse_locator(std::sync::Arc::new(|| None));
-    let ada = create(&mut core, AgentSpec { browser: true, ..spec("Ada", dir.path(), "") });
+    let ada = create(&mut core, AgentSpec { browser: true, browse: true, ..spec("Ada", dir.path(), "") });
     let ada_dm = dm(&core, ada);
     send(&mut core, ada_dm, "[servers]");
     settle(&mut core);

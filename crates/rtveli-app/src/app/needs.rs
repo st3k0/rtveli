@@ -23,6 +23,11 @@ impl App {
         self.post(Command::AnswerPermission { channel, agent, option_id }, Followup::Chat);
     }
 
+    /// Answer an agent's ask to open pages on `site` in the browser panel.
+    pub fn allow_site(&mut self, channel: ChannelId, agent: AgentId, site: String, allow: bool, always: bool) {
+        self.post(Command::AllowSite { channel, agent, site, allow, always }, Followup::Chat);
+    }
+
     /// Go where something that waits is talked about: its channel, or its agent's direct one.
     pub fn open_need_chat(&mut self, channel: Option<ChannelId>, agent: Option<AgentId>) {
         let channel = channel.or_else(|| agent.and_then(|a| self.core.direct_channel(a)));

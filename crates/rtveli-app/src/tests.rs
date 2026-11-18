@@ -886,10 +886,14 @@ fn links_open_and_names_go_to_their_agents() {
 type Synced = (Vec<String>, bool, Vec<crate::app::browser::PageCommand>);
 
 /// Stands in for the system's web views: what the panel asked of them, and what pages say back.
+/// Agents' scripts get `scripts`' answers in turn, as a web view hands them over (JSON-encoded
+/// JSON text); with none left, they wait.
 #[derive(Default)]
 struct FakePages {
     log: std::rc::Rc<std::cell::RefCell<Vec<Synced>>>,
     say: std::rc::Rc<std::cell::RefCell<Vec<crate::app::PageEvent>>>,
+    scripts: std::rc::Rc<std::cell::RefCell<std::collections::VecDeque<serde_json::Value>>>,
+    ran: std::rc::Rc<std::cell::RefCell<Vec<String>>>,
 }
 
 impl crate::app::Pages for FakePages {
@@ -897,8 +901,86 @@ impl crate::app::Pages for FakePages {
         let commands = browser.commands.drain(..).map(|(_, c)| c).collect();
         let urls = browser.tabs.iter().map(|t| t.url.clone()).collect();
         self.log.borrow_mut().push((urls, covered, commands));
-        std::mem::take(&mut *self.say.borrow_mut())
+        let mut events = std::mem::take(&mut *self.say.borrow_mut());
+        let now = Instant::now();
+        let mut waiting = Vec::new();
+        for job in std::mem::take(&mut browser.jobs) {
+            let ready = job.not_before.is_none_or(|at| now >= at);
+            let answer = if ready { self.scripts.borrow_mut().pop_front() } else { None };
+            match answer {
+                Some(answer) => {
+                    self.ran.borrow_mut().push(job.script.clone());
+                    let wrapped = serde_json::Value::String(answer.to_string()).to_string();
+                    events.push(crate::app::PageEvent::Answer { job: job.id, result: Ok(wrapped) });
+                }
+                None => waiting.push(job),
+            }
+        }
+        browser.jobs = waiting;
+        events
     }
+}
+
+#[test]
+fn an_agent_opens_reads_and_clicks_through_a_page_in_its_own_tab() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    core.enable_team_tools(rtveli_mcp(), vec![]).unwrap();
+    let mut app = App::new(core);
+    let rusa = add_agent(&mut app, "Rusa", fake(), dir.path());
+    let mut spec = app.core.agent(rusa).unwrap().spec.clone();
+    spec.browser = true;
+    app.core.execute(Command::UpdateAgent { agent: rusa, spec }).unwrap();
+    let pages = FakePages::default();
+    let (scripts, ran) = (pages.scripts.clone(), pages.ran.clone());
+    app.pages = Some(Box::new(pages));
+    app.browser.available = true;
+    let own = app.core.direct_channel(rusa).unwrap();
+    app.open_channel(own);
+    let mut rt = runtime(app);
+    rt.frame(1.0 / 60.0);
+
+    let page = json!({
+        "title": "Harvest tastings", "url": "http://localhost:5173/", "text": "Book a tasting", "cut": false,
+        "controls": [{ "ref": "e1", "role": "button", "name": "Book" }]
+    });
+    let booked = json!({ "title": "Booked", "url": "http://localhost:5173/booked", "text": "See you Friday", "cut": false, "controls": [] });
+    scripts.borrow_mut().extend([page, json!({ "ok": true }), booked]);
+    let text = format!(
+        "Check the app\nmcp open_page {}\nmcp click {}",
+        json!({ "url": "http://localhost:5173" }),
+        json!({ "ref": "e1" })
+    );
+    set(&mut rt, |app| app.composer = TextEdit::new(&text));
+    press(&mut rt, "send");
+    pump(&mut rt, Duration::from_secs(20), |app| !app.core.any_busy() && app.core.messages(own).len() > 2);
+
+    let said: String = rt
+        .state
+        .core
+        .messages(own)
+        .iter()
+        .filter_map(|m| if let MessageBody::Agent { text } = &m.body { Some(text.clone()) } else { None })
+        .collect();
+    assert!(said.contains("Tool said: Harvest tastings \u{2014} http://localhost:5173/"), "{said}");
+    assert!(said.contains("[e1] button \"Book\""), "the controls, numbered: {said}");
+    assert!(
+        said.contains("Tool said: Booked \u{2014} http://localhost:5173/booked"),
+        "read again after the click: {said}"
+    );
+    let ran = ran.borrow();
+    assert!(
+        ran[0].contains("snapshot()") && ran[1].contains("click(\"e1\")") && ran[2].contains("snapshot()"),
+        "{ran:?}"
+    );
+
+    // Its own tab, shown, with the panel open for the person to watch.
+    let browser = &rt.state.browser;
+    assert!(browser.open);
+    let tab = browser.tab().unwrap();
+    assert_eq!((tab.agent, tab.url.as_str()), (Some(rusa), "http://localhost:5173"));
+    assert_on_screen(&rt, &["browser-tab-0"]);
 }
 
 #[test]
@@ -2766,15 +2848,25 @@ fn an_agent_may_use_the_browser_from_its_page() {
     set(&mut rt, |app| app.edit_agent(rusa));
     press(&mut rt, "agent-more");
     press(&mut rt, "agent-browser");
+    press(&mut rt, "agent-save");
+    let spec = rt.state.core.agent(rusa).unwrap().spec.clone();
+    assert!(spec.browser && !spec.browse, "the browser beside the chat");
+
+    // Chrome through Browse instead: choosing it looks for Browse.
+    set(&mut rt, |app| app.edit_agent(rusa));
+    press(&mut rt, "agent-more");
+    press(&mut rt, "agent-browse");
     assert!(rt.state.core.browser_installed().is_some(), "turning it on looks for Browse");
     press(&mut rt, "agent-save");
-    assert!(rt.state.core.agent(rusa).unwrap().spec.browser);
+    assert!(rt.state.core.agent(rusa).unwrap().spec.uses_browse());
 
+    // Off, Browse goes with it.
     set(&mut rt, |app| app.edit_agent(rusa));
     press(&mut rt, "agent-more");
     press(&mut rt, "agent-browser");
     press(&mut rt, "agent-save");
-    assert!(!rt.state.core.agent(rusa).unwrap().spec.browser);
+    let spec = rt.state.core.agent(rusa).unwrap().spec.clone();
+    assert!(!spec.browser && !spec.browse);
 }
 
 /// Choosing a channel's lead, and the lead's plan under the message it answered: its tasks,

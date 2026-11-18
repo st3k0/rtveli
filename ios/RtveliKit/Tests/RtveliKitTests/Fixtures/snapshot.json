@@ -404,6 +404,12 @@
       "text": "Sign in to GitHub, then press Continue."
     },
     {
+      "kind": "page_site",
+      "channel": 1,
+      "agent": 2,
+      "site": "example.com"
+    },
+    {
       "kind": "approval",
       "channel": 1,
       "workflow": 1,

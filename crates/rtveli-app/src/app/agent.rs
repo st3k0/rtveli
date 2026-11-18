@@ -36,8 +36,10 @@ pub struct AgentEditor {
     pub needs_review: bool,
     /// It proposes a plan and waits for approval before acting.
     pub plan_first: bool,
-    /// It may use the person's web browser, through Browse.
+    /// It may use a web browser: the browser panel, or with `browse` the person's own.
     pub browser: bool,
+    /// The person's own browser, through Browse, rather than the panel.
+    pub browse: bool,
     /// Its own MCP servers, and the one being added: a name, and a command or an address.
     pub mcp: Vec<McpServerSpec>,
     pub mcp_name: TextEdit,
@@ -101,6 +103,7 @@ impl AgentEditor {
             needs_review: spec.needs_review,
             plan_first: spec.plan_first,
             browser: spec.browser,
+            browse: spec.browse,
             mcp: spec.mcp_servers.clone(),
             // Servers to look after show the folder's part of the form.
             more: !spec.mcp_servers.is_empty(),
@@ -132,8 +135,9 @@ impl AgentEditor {
             mcp_servers: self.mcp.clone(),
             needs_review: self.needs_review && self.isolated,
             plan_first: self.plan_first,
-            // Only providers with tools take Browse.
+            // Only providers with tools use a browser.
             browser: self.browser && self.provider.provider().has_tools(),
+            browse: self.browse && self.browser,
         }
     }
 
@@ -260,10 +264,14 @@ impl App {
         self.agent_editor.plan_first = !self.agent_editor.plan_first;
     }
 
-    /// Turned on, Rtveli looks for Browse, so the form can say if it's missing.
     pub fn toggle_browser(&mut self) {
         self.agent_editor.browser = !self.agent_editor.browser;
-        if self.agent_editor.browser {
+    }
+
+    /// Turned on, Rtveli looks for Browse, so the form can say if it's missing.
+    pub fn toggle_browse(&mut self) {
+        self.agent_editor.browse = !self.agent_editor.browse;
+        if self.agent_editor.browse {
             self.check_browser();
         }
     }

@@ -49,6 +49,12 @@ pub const BROWSER: &str = "\nYou can use the user's web browser through the MCP 
      sign-in, a code or a payment, hand the tab to the user with Browse's handoff and wait; never type passwords \
      or card numbers yourself.\n";
 
+/// What an agent with the browser panel's tools is told.
+pub const PAGES: &str = "\nYou have a web browser beside the chat, where the user sees it: open_page, read_page, click, \
+     type_text and page_logs work in a tab of your own. Use it to check the web pages you build, and page_logs for \
+     why one fails. Pages on this computer (localhost) open at once; another site needs the user's yes, which \
+     open_page asks for. Never type passwords or card numbers: ask the user to.\n";
+
 /// Everything a turn's prompt is built from.
 pub struct Prompt<'a> {
     pub agent: &'a Agent,
@@ -59,6 +65,8 @@ pub struct Prompt<'a> {
     pub team_tools: bool,
     /// Whether the agent has Browse, the person's web browser, in this session.
     pub browser: bool,
+    /// Whether the agent has the browser panel's tools in this session.
+    pub pages: bool,
     /// The branch of its own the agent works on, when it's isolated in a repository.
     pub branch: Option<&'a rtveli_model::Branch>,
     /// The folder its session works in, for agents with tools: said outright, since not every agent
@@ -86,6 +94,7 @@ impl Prompt<'_> {
         }
         if direct
             && !self.browser
+            && !self.pages
             && instructions.is_empty()
             && lines.is_empty()
             && self.memory.is_empty()
@@ -132,6 +141,9 @@ impl Prompt<'_> {
             }
             if self.browser {
                 prompt.push_str(BROWSER);
+            }
+            if self.pages {
+                prompt.push_str(PAGES);
             }
         }
         if !lines.is_empty() {
@@ -371,6 +383,7 @@ mod tests {
             others: &[],
             team_tools: true,
             browser: false,
+            pages: false,
             branch: None,
             memory: &[],
             fresh: true,
@@ -406,6 +419,7 @@ mod tests {
             others: &[],
             team_tools: false,
             browser: false,
+            pages: false,
             branch: None,
             memory: &[],
             fresh: true,
@@ -434,6 +448,7 @@ mod tests {
             others: &[],
             team_tools: false,
             browser: false,
+            pages: false,
             branch: None,
             folder: Some(folder),
             memory: &[],
@@ -471,6 +486,7 @@ mod tests {
             others: &[],
             team_tools: false,
             browser: false,
+            pages: false,
             branch: None,
             memory: &[&mine, &team],
             fresh: true,
@@ -503,6 +519,7 @@ mod tests {
             others: &[&linus],
             team_tools: true,
             browser: false,
+            pages: false,
             branch: None,
             memory: &[],
             fresh: true,
@@ -532,6 +549,7 @@ mod tests {
             others: &[],
             team_tools: false,
             browser: true,
+            pages: false,
             branch: None,
             memory: &[],
             fresh: true,
@@ -547,6 +565,35 @@ mod tests {
         assert_eq!(prompt.render(), expected, "said even when there's nothing else to say first");
         assert_eq!(Prompt { fresh: false, ..prompt }.render(), "Check the dashboard", "said once, at the start");
         assert_eq!(Prompt { browser: false, ..prompt }.render(), "Check the dashboard");
+    }
+
+    #[test]
+    fn an_agent_with_the_browser_panel_is_told_its_tools_and_the_sign_in_rule() {
+        let ada = agent(1, "Ada", "");
+        let dm = channel(ChannelKind::Direct, "Ada", "");
+        let prompt = Prompt {
+            agent: &ada,
+            channel: &dm,
+            others: &[],
+            team_tools: true,
+            browser: false,
+            pages: true,
+            branch: None,
+            memory: &[],
+            fresh: true,
+            history: &[],
+            trigger: Trigger::Message { text: "Check the booking page", from: None },
+            folder: None,
+        };
+        let text = prompt.render();
+        assert!(text.contains(
+            "You have a web browser beside the chat, where the user sees it: open_page, read_page, click, type_text \
+             and page_logs work in a tab of your own. Use it to check the web pages you build, and page_logs for why \
+             one fails. Pages on this computer (localhost) open at once; another site needs the user's yes, which \
+             open_page asks for. Never type passwords or card numbers: ask the user to.\n"
+        ), "{text}");
+        assert!(text.ends_with("Check the booking page"));
+        assert!(!Prompt { pages: false, team_tools: false, ..prompt }.render().contains("open_page"));
     }
 
     #[test]
@@ -571,6 +618,7 @@ mod tests {
             others: &[&ada],
             team_tools: true,
             browser: false,
+            pages: false,
             branch: None,
             memory: &[],
             fresh: false,
@@ -604,6 +652,7 @@ mod tests {
             others: &[],
             team_tools: false,
             browser: false,
+            pages: false,
             branch: None,
             memory: &[],
             fresh: true,

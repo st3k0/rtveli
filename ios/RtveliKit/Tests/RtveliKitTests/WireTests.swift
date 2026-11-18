@@ -59,6 +59,7 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
     // Of what waits, only an agent waiting in the person's browser is read from the list.
     #expect(snapshot.browserWaits == [BrowserWait(channel: 1, agent: 1, text: "Sign in to GitHub, then press Continue.")])
     #expect(snapshot.browserWaits(in: 1).count == 1 && snapshot.browserWaits(in: 2).isEmpty)
+    #expect(snapshot.pageSites == [PageSite(channel: 1, agent: 2, site: "example.com")])
 
     // Workflows and the run that waits.
     #expect(snapshot.workflows.map(\.name) == ["Release", "Harvest notes"])
@@ -201,6 +202,7 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
         .answerPermission(channel: 1, agent: 1, optionID: "allow"),
         .answerPermission(channel: 1, agent: 1, optionID: nil),
         .addPermissionRule(agent: 1, pattern: "Run `cargo test`", allow: true),
+        .allowSite(channel: 1, agent: 1, site: "example.com", allow: true, always: false),
         .answerApproval(run: 5, approve: true),
         .answerQuestion(channel: 1, message: 112, answer: "Squash"),
         .cancel(channel: 1),
@@ -229,7 +231,7 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
                 folder: "/srv/rtveli/agents/Rusa", fallback: .object(["kind": "codex", "model": "gpt-5-codex"]), effort: "high",
                 isolated: true,
                 mcpServers: [McpServer(name: "git", source: "uvx mcp-server-git"), McpServer(name: "fetch", source: "uvx mcp-server-fetch")],
-                needsReview: true, planFirst: true, browser: true)),
+                needsReview: true, planFirst: true, browser: true, browse: true)),
         .updateChannel(channel: 1, spec: ChannelSpec(name: "launch", topic: "Ship v2 by Friday", members: [1, 2], lead: 2)),
         .createSkill(
             spec: SkillSpec(name: "review", description: "Review changes for bugs and risks", text: "Review the changes named below.")),

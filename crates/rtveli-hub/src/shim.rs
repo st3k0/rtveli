@@ -14,8 +14,8 @@ const PROTOCOL_VERSION: &str = "2025-06-18";
 const KNOWN_VERSIONS: &[&str] = &["2024-11-05", "2025-03-26", "2025-06-18"];
 
 /// Serve MCP on `input`/`output` until `input` closes, relaying tool calls to the hub at `addr`
-/// with `token`.
-pub fn run(input: impl BufRead, mut output: impl Write, addr: &str, token: &str) -> io::Result<()> {
+/// with `token`. With `pages`, the browser panel's tools are listed too.
+pub fn run(input: impl BufRead, mut output: impl Write, addr: &str, token: &str, pages: bool) -> io::Result<()> {
     for line in input.lines() {
         let line = line?;
         let Ok(msg) = serde_json::from_str::<Value>(&line) else { continue };
@@ -24,7 +24,7 @@ pub fn run(input: impl BufRead, mut output: impl Write, addr: &str, token: &str)
         let reply = match msg.get("method").and_then(Value::as_str).unwrap_or_default() {
             "initialize" => Ok(initialize(&params)),
             "ping" => Ok(json!({})),
-            "tools/list" => Ok(json!({ "tools": tools::definitions() })),
+            "tools/list" => Ok(json!({ "tools": listed(pages) })),
             "tools/call" => Ok(call(addr, token, &params)),
             other => Err(json!({ "code": -32601, "message": format!("unknown method `{other}`") })),
         };
@@ -36,6 +36,15 @@ pub fn run(input: impl BufRead, mut output: impl Write, addr: &str, token: &str)
         output.flush()?;
     }
     Ok(())
+}
+
+/// The team's tools, and the browser panel's for a session that may use it.
+fn listed(pages: bool) -> Value {
+    let mut all = tools::definitions();
+    if pages && let (Some(all), Value::Array(more)) = (all.as_array_mut(), tools::page_definitions()) {
+        all.extend(more);
+    }
+    all
 }
 
 fn initialize(params: &Value) -> Value {
@@ -85,7 +94,7 @@ mod tests {
     fn exchange(requests: &[Value], addr: &str) -> Vec<Value> {
         let input: String = requests.iter().map(|r| format!("{r}\n")).collect();
         let mut output = Vec::new();
-        run(input.as_bytes(), &mut output, addr, "secret").unwrap();
+        run(input.as_bytes(), &mut output, addr, "secret", false).unwrap();
         String::from_utf8(output).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect()
     }
 
@@ -127,6 +136,25 @@ mod tests {
             ]
         );
         assert_eq!(replies[2]["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn the_browser_panels_tools_are_listed_only_for_sessions_that_may_use_it() {
+        let list = |pages: bool| {
+            let mut output = Vec::new();
+            let request = format!("{}\n", json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }));
+            run(request.as_bytes(), &mut output, "127.0.0.1:9", "secret", pages).unwrap();
+            let reply: Value = serde_json::from_slice(&output).unwrap();
+            reply["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|t| t["name"].as_str().unwrap().to_string())
+                .collect::<Vec<_>>()
+        };
+        let (without, with) = (list(false), list(true));
+        assert!(tools::PAGE_TOOLS.iter().all(|t| !without.iter().any(|n| n == t)));
+        assert_eq!(with[without.len()..], tools::PAGE_TOOLS.map(String::from));
     }
 
     #[test]

@@ -360,22 +360,39 @@ fn more(app: &App, k: &Kit) -> El {
 
 /// Whether it may use the person's browser, and what that takes: Browse and its extension.
 fn browser(app: &App, k: &Kit) -> El {
-    let on = app.agent_editor.browser;
-    let note = if on && app.core.browser_installed() == Some(false) {
+    let editor = &app.agent_editor;
+    let panel = form::described(
+        Checkbox::new(editor.browser)
+            .label(tr("Can use the browser"))
+            .on_toggle(App::toggle_browser)
+            .build(k)
+            .key("agent-browser"),
+        &tr("It opens pages in the browser beside the chat, reads them, clicks and types, to check what it \
+             builds: you see it there. Pages on this computer open at once; another site asks you first."),
+        k,
+    );
+    if !editor.browser {
+        return panel;
+    }
+    let note = if editor.browse && app.core.browser_installed() == Some(false) {
         trf(
             "Browse isn't installed where this agent runs. Install it and its browser extension from {page}, \
              then save.",
             &[("page", rtveli_core::BROWSE_INSTALL_PAGE)],
         )
     } else {
-        tr("It can open pages, click and type in your own browser, through Browse and its browser extension. \
-            Sign-ins, codes and payments are handed to you, and each step asks first until you allow it.")
+        tr("Instead of the browser beside the chat: your own Chrome, Edge, Brave or Arc, with your sign-ins, \
+            through Browse and its browser extension. Each step asks first until you allow it.")
     };
-    form::described(
-        Checkbox::new(on).label(tr("Can use the browser")).on_toggle(App::toggle_browser).build(k).key("agent-browser"),
+    col().w_full().gap(style::S).child(panel).child(form::described(
+        Checkbox::new(editor.browse)
+            .label(tr("Use my Chrome through Browse"))
+            .on_toggle(App::toggle_browse)
+            .build(k)
+            .key("agent-browse"),
         &note,
         k,
-    )
+    ))
 }
 
 /// The agent's own MCP servers, and a line to add one: a name, and a command or an address.

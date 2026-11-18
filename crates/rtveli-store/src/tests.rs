@@ -21,6 +21,7 @@ fn spec(name: &str) -> AgentSpec {
         needs_review: false,
         plan_first: false,
         browser: false,
+        browse: false,
     }
 }
 

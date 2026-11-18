@@ -146,6 +146,18 @@ impl App {
                             },
                         },
                     ),
+                    Need::PageSite { channel, agent, site } => (
+                        *channel,
+                        *agent,
+                        format!("site: {site}"),
+                        Alert {
+                            title: trf(
+                                "{name} asks to open pages on {site}",
+                                &[("name", &self.agent_name(*agent)), ("site", site)],
+                            ),
+                            body: tr("In the browser panel, beside the chat. You can see what it does there."),
+                        },
+                    ),
                     _ => continue,
                 };
                 if here != id {
