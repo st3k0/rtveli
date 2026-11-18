@@ -1345,17 +1345,44 @@ function checkLine(check) {
 const BROWSE_PAGE = "https://opencode.ai/product/browse";
 
 // Browse: which agents may use it, and whether it's installed on the server.
+// Where Browse stands where agents run, in a line, as the desktop app says it; null until someone looked.
+function browseLine(browse, id) {
+  if (!browse) return null;
+  const steps = {
+    downloading: tr("Downloading Browse and checking it…"),
+    opening: tr("Opening your browser at the Browse extension…"),
+    waiting: tr("Waiting for the extension to connect. Add it in your browser, then come back here."),
+  };
+  const [tone, said] = browse.state === "missing" ? ["bad", tr("Not installed.")]
+    : browse.state === "busy" ? ["", steps[browse.step] || ""]
+    : browse.state === "failed" ? ["bad", browse.why]
+    : browse.connected ? ["ok", browse.version ? trf("Connected to your browser (Browse {version}).", { version: browse.version }) : tr("Connected to your browser.")]
+    : ["warn", `${browse.version ? trf("Browse {version} is installed.", { version: browse.version }) : tr("Browse is installed.")} ${browse.step || tr("Connect your browser to finish.")}`];
+  return el("div", { class: `check-line ${tone}`, id }, el("i"), el("span", {}, said));
+}
+
+// The button for Browse's next step. Setting it up opens a browser where agents run, so only the
+// desktop app's own workspace offers it; elsewhere it's looked at again.
+function browseButton(data, id) {
+  if (!isOwner() || data.browse?.state === "busy") return null;
+  const here = data.desktop;
+  const state = data.browse?.state;
+  const setUp = here && (state === "missing" || state === "failed" || (state === "ready" && !data.browse.connected));
+  const label = !setUp ? (data.browse ? tr("Check again") : tr("Check"))
+    : state === "missing" ? tr("Set up Browse") : state === "failed" ? tr("Try again") : tr("Connect my browser");
+  return el("button", { class: setUp ? "primary" : "ghost", id, onclick: () => run({ command: setUp ? "set_up_browse" : "check_browser" }) }, label);
+}
+
+// Browse: which agents use it, where it stands, and its next step.
 function browserRow(data) {
   const browsing = data.agents.filter((a) => a.browser && a.browse).map((a) => a.name);
-  const found = data.browser_installed;
-  const line = found == null ? null : el("div", { class: `check-line ${found ? "ok" : "bad"}`, id: "browser-checked" }, el("i"),
-    el("span", {}, found ? `${tr("Ready")}. ${tr("Agents that may use the browser get it.")}`
-      : `${tr("Not installed")}. ${trf("Install Browse and its browser extension from {page}.", { page: BROWSE_PAGE })}`));
-  const check = isOwner() ? el("button", { class: "ghost", id: "browser-check", onclick: () => run({ command: "check_browser" }) },
-    found == null ? tr("Check") : tr("Check again")) : null;
   return el("div", { class: "settings-row", id: "browser-row" }, el("span", { class: "tile" }, icon("external-link", 16)),
     el("div", { class: "grow" }, el("strong", {}, "Browse"), el("div", { class: "note" }, browsing.length ? browsing.join(", ") : tr("No agents")),
-      el("div", { class: "note" }, tr("Lets agents use your own browser, with your sign-ins. Turn it on for an agent in its settings.")), line), check);
+      el("div", { class: "note" }, tr("Lets agents use your own Chrome, Edge, Brave or Arc, with your sign-ins: choose it for an agent under Can use the browser."), " ",
+        el("a", { href: BROWSE_PAGE, target: "_blank", rel: "noopener" }, tr("What's Browse?"))),
+      browseLine(data.browse, "browser-state"),
+      data.desktop ? null : el("div", { class: "note" }, tr("Agents run on the server, so Browse is set up on the server's computer."))),
+    browseButton(data, "browser-setup"));
 }
 
 function renderSettings(data) {
@@ -3464,20 +3491,22 @@ function agentDialog(agent, preset) {
   browser.checked = Boolean(agent?.browser);
   const browse = el("input", { id: "agent-browse", type: "checkbox" });
   browse.checked = Boolean(agent?.browse);
-  const browseHelp = el("p", { class: "help", id: "agent-browse-help" });
-  const browsePart = el("div", {}, el("label", { class: "check" }, browse, " ", tr("Use my Chrome through Browse")), browseHelp);
+  const browseHelp = el("p", { class: "help" }, tr("Instead of the browser beside the chat: your own Chrome, Edge, Brave or Arc, with your sign-ins, through Browse and its browser extension. Each step asks first until you allow it."));
+  // Until Browse is connected: where it stands, and the button that gets it there.
+  const browseSetup = el("div", { class: "browse-setup", id: "agent-browse-setup" });
+  const browsePart = el("div", {}, el("label", { class: "check" }, browse, " ", tr("Use my Chrome through Browse")), browseHelp, browseSetup);
   const showBrowser = () => {
     browsePart.hidden = !browser.checked;
-    browseHelp.textContent = browse.checked && state.data.browser_installed === false
-      ? trf("Browse isn't installed where this agent runs. Install it and its browser extension from {page}, then save.", { page: BROWSE_PAGE })
-      : tr("Instead of the browser beside the chat: your own Chrome, Edge, Brave or Arc, with your sign-ins, through Browse and its browser extension. Each step asks first until you allow it.");
+    const connected = state.data.browse?.state === "ready" && state.data.browse.connected;
+    browseSetup.replaceChildren(...(browse.checked && !connected
+      ? [browseLine(state.data.browse, "agent-browse-state"), browseButton(state.data, "agent-browse-button")].filter(Boolean) : []));
   };
   browser.addEventListener("change", showBrowser);
-  // Turned on, the server looks for Browse, so the form can say if it's missing.
+  // Turned on, Rtveli looks at where Browse stands, so the form can say what's left to do.
   browse.addEventListener("change", async () => {
     if (browse.checked && isOwner()) {
       await api("/api/command", { method: "POST", body: JSON.stringify({ command: "check_browser" }) });
-      state.data.browser_installed = (await api("/api/state")).browser_installed;
+      state.data.browse = (await api("/api/state")).browse;
     }
     showBrowser();
   });

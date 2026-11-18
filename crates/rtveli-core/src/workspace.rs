@@ -132,9 +132,9 @@ pub trait Workspace {
         false
     }
 
-    /// Whether Browse, the program agents use the browser through, is installed where they run;
-    /// `None` until someone looked ([`Command::CheckBrowser`]).
-    fn browser_installed(&self) -> Option<bool> {
+    /// Where Browse, the program agents use the person's browser through, stands where they run;
+    /// `None` until someone looked ([`Command::CheckBrowser`], [`Command::SetUpBrowse`]).
+    fn browse_state(&self) -> Option<&rtveli_model::BrowseState> {
         None
     }
 
@@ -429,8 +429,8 @@ impl Workspace for Core {
     fn checking_provider(&self, kind: ProviderKind) -> bool {
         Core::checking_provider(self, kind)
     }
-    fn browser_installed(&self) -> Option<bool> {
-        Core::browser_installed(self)
+    fn browse_state(&self) -> Option<&rtveli_model::BrowseState> {
+        Core::browse_state(self)
     }
     fn plan_usage(&self, kind: ProviderKind) -> &[rtveli_model::UsageWindow] {
         Core::plan_usage(self, kind)
@@ -528,9 +528,9 @@ pub struct Snapshot {
     pub checks: Vec<rtveli_model::ProviderCheck>,
     #[serde(default)]
     pub checking: Vec<ProviderKind>,
-    /// Whether Browse is installed on the server, once someone looked.
+    /// Where Browse stands where agents run, once someone looked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub browser_installed: Option<bool>,
+    pub browse: Option<rtveli_model::BrowseState>,
     /// Standing answers to permission questions.
     #[serde(default)]
     pub rules: Vec<rtveli_model::PermissionRule>,
@@ -794,7 +794,7 @@ impl Core {
             loading_models: ProviderKind::ALL.into_iter().filter(|&k| Core::loading_models(self, k)).collect(),
             checks: ProviderKind::ALL.into_iter().filter_map(|k| Core::provider_check(self, k).cloned()).collect(),
             checking: ProviderKind::ALL.into_iter().filter(|&k| Core::checking_provider(self, k)).collect(),
-            browser_installed: Core::browser_installed(self),
+            browse: Core::browse_state(self).cloned(),
             rules: Core::rules(self).to_vec(),
             memories: Core::memories(self).to_vec(),
             skills: Core::skills(self).to_vec(),

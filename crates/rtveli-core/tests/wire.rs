@@ -309,7 +309,11 @@ fn snapshot() -> Snapshot {
         loading_models: vec![ProviderKind::Gemini],
         checks: Vec::new(),
         checking: Vec::new(),
-        browser_installed: Some(true),
+        browse: Some(rtveli_core::model::BrowseState::Ready {
+            version: Some("0.1.5".into()),
+            connected: true,
+            step: None,
+        }),
         rules: Vec::new(),
         memories: Vec::new(),
         skills: vec![Skill {

@@ -2841,6 +2841,51 @@ fn an_agent_gets_mcp_servers_of_its_own_from_its_page() {
     assert_eq!(kept, ["docs"]);
 }
 
+/// Browse on a pretend computer: missing until set up, then connected.
+#[derive(Default)]
+struct PretendBrowse {
+    installed: std::sync::Mutex<bool>,
+}
+
+impl rtveli_core::BrowseWork for PretendBrowse {
+    fn locate(&self) -> Option<std::path::PathBuf> {
+        self.installed.lock().unwrap().then(|| "/home/nino/.local/bin/browse".into())
+    }
+    fn install(&self) -> Result<std::path::PathBuf, String> {
+        *self.installed.lock().unwrap() = true;
+        Ok("/home/nino/.local/bin/browse".into())
+    }
+    fn finish(&self, _program: &std::path::Path) -> Result<(), String> {
+        Ok(())
+    }
+    fn status(&self, _program: &std::path::Path) -> rtveli_agents::browse::BrowseStatus {
+        rtveli_agents::browse::BrowseStatus { version: Some("0.1.5".into()), connected: true, step: None }
+    }
+    fn pause(&self) {}
+}
+
+#[test]
+fn browse_is_set_up_with_one_button() {
+    let mut rt = preview(scenes::chat);
+    set(&mut rt, |app| app.core.local().unwrap().set_browse_work(Arc::new(PretendBrowse::default())));
+    set(&mut rt, |app| app.open_settings_tab(crate::app::SettingsTab::Providers));
+    pump(&mut rt, Duration::from_secs(5), |app| app.core.browse_state().is_some());
+    rt.frame(1.0 / 60.0);
+    let said = |rt: &Runtime<App>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("browser-state"))
+            .and_then(|e| e.text)
+            .unwrap_or_default()
+    };
+    assert_eq!(said(&rt), "Not installed.", "Providers looked at Browse when it opened");
+    assert_on_screen(&rt, &["browser-setup"]);
+    press(&mut rt, "browser-setup");
+    pump(&mut rt, Duration::from_secs(5), |app| app.core.browse_state().is_some_and(|s| s.is_connected()));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(said(&rt), "Connected to your browser (Browse 0.1.5).");
+}
+
 #[test]
 fn an_agent_may_use_the_browser_from_its_page() {
     let mut rt = preview(scenes::chat);
@@ -2855,8 +2900,12 @@ fn an_agent_may_use_the_browser_from_its_page() {
     // Chrome through Browse instead: choosing it looks for Browse.
     set(&mut rt, |app| app.edit_agent(rusa));
     press(&mut rt, "agent-more");
+    set(&mut rt, |app| app.core.local().unwrap().set_browse_work(Arc::new(PretendBrowse::default())));
     press(&mut rt, "agent-browse");
-    assert!(rt.state.core.browser_installed().is_some(), "turning it on looks for Browse");
+    assert!(rt.state.core.local().unwrap().browse_running(), "turning it on looks at Browse");
+    pump(&mut rt, Duration::from_secs(5), |app| app.core.browse_state().is_some());
+    rt.frame(1.0 / 60.0);
+    assert_on_screen(&rt, &["agent-browse-state", "agent-browse-setup"]);
     press(&mut rt, "agent-save");
     assert!(rt.state.core.agent(rusa).unwrap().spec.uses_browse());
 

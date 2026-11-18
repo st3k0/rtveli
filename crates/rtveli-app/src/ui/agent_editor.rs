@@ -374,25 +374,29 @@ fn browser(app: &App, k: &Kit) -> El {
     if !editor.browser {
         return panel;
     }
-    let note = if editor.browse && app.core.browser_installed() == Some(false) {
-        trf(
-            "Browse isn't installed where this agent runs. Install it and its browser extension from {page}, \
-             then save.",
-            &[("page", rtveli_core::BROWSE_INSTALL_PAGE)],
-        )
-    } else {
-        tr("Instead of the browser beside the chat: your own Chrome, Edge, Brave or Arc, with your sign-ins, \
-            through Browse and its browser extension. Each step asks first until you allow it.")
-    };
-    col().w_full().gap(style::S).child(panel).child(form::described(
+    let browse = form::described(
         Checkbox::new(editor.browse)
             .label(tr("Use my Chrome through Browse"))
             .on_toggle(App::toggle_browse)
             .build(k)
             .key("agent-browse"),
-        &note,
+        &tr("Instead of the browser beside the chat: your own Chrome, Edge, Brave or Arc, with your sign-ins, \
+             through Browse and its browser extension. Each step asks first until you allow it."),
         k,
-    ))
+    );
+    let mut out = col().w_full().gap(style::S).child(panel).child(browse);
+    // Until Browse is connected, where it stands and the button that gets it there.
+    if editor.browse && !app.core.browse_state().is_some_and(|s| s.is_connected()) {
+        out = out.child(
+            row()
+                .w_full()
+                .gap(style::S)
+                .center_y()
+                .child(row().grow(1.0).shrink().children(super::browse::state_line(app, "agent-browse", k)))
+                .children(super::browse::next_button(app, "agent-browse", k)),
+        );
+    }
+    out
 }
 
 /// The agent's own MCP servers, and a line to add one: a name, and a command or an address.

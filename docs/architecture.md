@@ -177,10 +177,19 @@ inherits Rtveli's environment, where keys belong.
 
 An agent with `AgentSpec.browser` also gets [Browse](https://opencode.ai/product/browse), the
 person's own browser through an extension, as a server named `browse` (`rtveli_agents::browse`),
-between `rtveli` and its own. Rtveli doesn't install it: each session start looks for the program
-on the PATH, then in `$XDG_BIN_HOME` and `~/.local/bin` (an app opened from the Dock has no shell
-PATH), and when it isn't there posts a notice and starts without it. `Command::CheckBrowser` looks
-on demand, and the snapshot carries what it found (`browser_installed`). The prompt tells such an
+between `rtveli` and its own. Each session start looks for the program on the PATH, then in
+`$XDG_BIN_HOME` and `~/.local/bin` (an app opened from the Dock has no shell PATH), and when it
+isn't there posts a notice and starts without it. Where Browse stands is a `BrowseState`
+(`core::browse`; the snapshot's `browse`): missing, being set up (a `BrowseStep`), ready (its
+version, and whether its extension is connected, else the next step `browse status --json`
+points to), or failed. `Command::CheckBrowser` looks; `Command::SetUpBrowse` sets it up on a thread
+of its own: if it's missing, Rtveli downloads Browse's release for this computer itself
+(`browse::install`: the manifest at `anoma.ly/release/browse/cli/stable.json`, the archive checked
+against its size and SHA-256, `package/bin/browse` put in `~/.local/bin` beside then over the old
+one, where Browse updates itself), runs `browse install --agent none --no-modify-path --no-wait`
+(which starts its relay and opens the person's browser at the extension, changing no other
+program's settings), then reads the status every 2 seconds for up to 3 minutes until the
+extension connects. No downloaded script runs. Tests swap the work through `BrowseWork`. The prompt tells such an
 agent to leave sign-ins, codes and payments to the person through Browse's handoff, and Codex gets
 an 11-minute tool limit for it, since a hand-back waits up to ten. Browse gives OpenCode its tools
 one by one and every other program a single `execute` that runs scripts, so a hand-back is found

@@ -615,10 +615,9 @@ impl Core {
                 }
                 None => {
                     let text = format!(
-                        "{} can't use the browser: Browse isn't installed on this computer. Install it and its \
-                         browser extension from {}.",
-                        agent.name(),
-                        rtveli_agents::browse::INSTALL_PAGE
+                        "{} can't use your Chrome: Browse isn't installed on this computer. Set it up in \
+                         Settings \u{2192} Providers.",
+                        agent.name()
                     );
                     if let Some(conversation) = self.conversations.get_mut(&key.channel) {
                         conversation.push(&self.store, Author::System, MessageBody::Notice { text })?;
@@ -714,6 +713,7 @@ impl Core {
         let mut changed = self.serve_team_calls();
         changed |= self.poll_probes();
         changed |= self.poll_checks();
+        changed |= self.poll_browse();
         changed |= self.follow_pulls();
         changed |= self.run_due_workflows(rtveli_model::Timestamp::now());
         changed |= self.recheck_budgets();

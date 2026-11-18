@@ -754,11 +754,20 @@ impl App {
     pub fn open_settings_tab(&mut self, tab: SettingsTab) {
         self.settings_tab = tab;
         self.open_settings();
+        self.look_at_browse(tab);
+    }
+
+    /// Providers shows where Browse stands: the first time it opens, Rtveli looks.
+    fn look_at_browse(&mut self, tab: SettingsTab) {
+        if tab == SettingsTab::Providers && self.core.browse_state().is_none() {
+            self.check_browser();
+        }
     }
 
     /// Show a part of Settings. Addresses shown once go with the part they were made in.
     pub fn choose_settings_tab(&mut self, tab: SettingsTab) {
         self.settings_tab = tab;
+        self.look_at_browse(tab);
         self.confirming = None;
         self.reset_secrets();
         if tab == SettingsTab::Workspace {

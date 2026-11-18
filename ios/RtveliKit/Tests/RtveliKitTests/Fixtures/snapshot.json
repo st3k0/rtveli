@@ -346,7 +346,11 @@
   ],
   "checks": [],
   "checking": [],
-  "browser_installed": true,
+  "browse": {
+    "state": "ready",
+    "version": "0.1.5",
+    "connected": true
+  },
   "rules": [],
   "memories": [],
   "skills": [

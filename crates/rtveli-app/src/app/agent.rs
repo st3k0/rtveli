@@ -360,10 +360,18 @@ impl App {
         }
     }
 
-    /// Look for Browse where agents run.
+    /// Look at where Browse stands where agents run.
     pub fn check_browser(&mut self) {
         if self.core.place().can_manage() {
             self.post(Command::CheckBrowser, Followup::Chat);
+        }
+    }
+
+    /// Set Browse up: download it if it's missing, open the browser at its extension, and wait
+    /// for it to connect.
+    pub fn set_up_browse(&mut self) {
+        if self.core.place().can_manage() {
+            self.post(Command::SetUpBrowse, Followup::Chat);
         }
     }
 

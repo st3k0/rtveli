@@ -5,6 +5,7 @@ mod activity;
 mod agent_editor;
 pub mod avatar;
 mod board;
+mod browse;
 mod browser;
 mod changes;
 mod channel_editor;

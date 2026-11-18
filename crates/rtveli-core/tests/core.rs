@@ -1551,13 +1551,64 @@ fn an_agents_own_mcp_servers_reach_its_sessions() {
     }
 }
 
+/// Browse on a pretend computer: installed or not, what installing and setup do, and what its
+/// status says each time it's asked.
+#[derive(Default)]
+struct FakeBrowse {
+    program: std::sync::Mutex<Option<std::path::PathBuf>>,
+    install: Option<Result<std::path::PathBuf, String>>,
+    finish: Option<String>,
+    /// Whether the extension is connected, look by look; the last holds after.
+    connected: std::sync::Mutex<std::collections::VecDeque<bool>>,
+    /// The steps taken, in order.
+    did: std::sync::Mutex<Vec<&'static str>>,
+}
+
+impl FakeBrowse {
+    fn installed(path: &str) -> FakeBrowse {
+        FakeBrowse { program: std::sync::Mutex::new(Some(path.into())), ..FakeBrowse::default() }
+    }
+}
+
+impl rtveli_core::BrowseWork for FakeBrowse {
+    fn locate(&self) -> Option<std::path::PathBuf> {
+        self.program.lock().unwrap().clone()
+    }
+    fn install(&self) -> Result<std::path::PathBuf, String> {
+        self.did.lock().unwrap().push("install");
+        let done = self.install.clone().unwrap_or(Ok("/home/nino/.local/bin/browse".into()));
+        if let Ok(program) = &done {
+            *self.program.lock().unwrap() = Some(program.clone());
+        }
+        done
+    }
+    fn finish(&self, _program: &std::path::Path) -> Result<(), String> {
+        self.did.lock().unwrap().push("finish");
+        self.finish.clone().map_or(Ok(()), Err)
+    }
+    fn status(&self, _program: &std::path::Path) -> rtveli_agents::browse::BrowseStatus {
+        self.did.lock().unwrap().push("status");
+        let mut looks = self.connected.lock().unwrap();
+        let connected =
+            if looks.len() > 1 { looks.pop_front().unwrap_or(false) } else { looks.front().copied().unwrap_or(false) };
+        let step = (!connected).then(|| "Add the Browse extension to your browser, then come back.".to_string());
+        rtveli_agents::browse::BrowseStatus { version: Some("0.1.5".into()), connected, step }
+    }
+    fn pause(&self) {}
+}
+
+fn browse_settled(core: &mut Core) -> rtveli_core::model::BrowseState {
+    wait_until(core, |c| !c.browse_running());
+    core.browse_state().cloned().unwrap()
+}
+
 #[test]
 fn an_agent_that_may_browse_gets_browse_after_rtveli() {
     use rtveli_core::model::McpServerSpec;
     let dir = tempfile::tempdir().unwrap();
     let mut core = with_team_tools();
-    assert_eq!(core.browser_installed(), None, "nobody looked yet");
-    core.set_browse_locator(std::sync::Arc::new(|| Some(std::path::PathBuf::from("/home/nino/.local/bin/browse"))));
+    assert_eq!(core.browse_state(), None, "nobody looked yet");
+    core.set_browse_work(Arc::new(FakeBrowse::installed("/home/nino/.local/bin/browse")));
     let github = McpServerSpec { name: "github".into(), source: "npx -y @modelcontextprotocol/server-github".into() };
     let browsing = AgentSpec { browser: true, browse: true, mcp_servers: vec![github], ..spec("Ada", dir.path(), "") };
     let ada = create(&mut core, browsing);
@@ -1566,7 +1617,6 @@ fn an_agent_that_may_browse_gets_browse_after_rtveli() {
     settle(&mut core);
     let heard = replies(&core, dm(&core, ada), ada).join("\n");
     assert!(heard.contains("Servers: rtveli, browse, github."), "{heard}");
-    assert_eq!(core.browser_installed(), Some(true));
 
     // A server of its own can't take Browse's name while it browses.
     let mut spec = core.agent(ada).unwrap().spec.clone();
@@ -1577,9 +1627,10 @@ fn an_agent_that_may_browse_gets_browse_after_rtveli() {
 
 #[test]
 fn a_missing_browse_posts_a_notice_and_the_turn_goes_on() {
+    use rtveli_core::model::BrowseState;
     let dir = tempfile::tempdir().unwrap();
     let mut core = with_team_tools();
-    core.set_browse_locator(std::sync::Arc::new(|| None));
+    core.set_browse_work(Arc::new(FakeBrowse::default()));
     let ada = create(&mut core, AgentSpec { browser: true, browse: true, ..spec("Ada", dir.path(), "") });
     let ada_dm = dm(&core, ada);
     send(&mut core, ada_dm, "[servers]");
@@ -1592,15 +1643,62 @@ fn a_missing_browse_posts_a_notice_and_the_turn_goes_on() {
         .filter_map(|m| if let MessageBody::Notice { text } = &m.body { Some(text.clone()) } else { None })
         .collect();
     assert!(
-        notices.iter().any(|n| n.starts_with("Ada can't use the browser: Browse isn't installed on this computer.")),
+        notices.iter().any(|n| n
+            .starts_with("Ada can't use your Chrome: Browse isn't installed on this computer. Set it up in Settings")),
         "{notices:?}"
     );
-    assert_eq!(core.browser_installed(), Some(false));
+    assert_eq!(core.browse_state(), Some(&BrowseState::Missing));
 
-    // Installed since: looking again finds it, with no restart.
-    core.set_browse_locator(std::sync::Arc::new(|| Some(std::path::PathBuf::from("/usr/local/bin/browse"))));
+    // Installed since: looking again finds it, with no restart, and says what's left to do.
+    core.set_browse_work(Arc::new(FakeBrowse::installed("/usr/local/bin/browse")));
     core.execute(Command::CheckBrowser).unwrap();
-    assert_eq!(core.browser_installed(), Some(true));
+    let state = browse_settled(&mut core);
+    assert!(matches!(state, BrowseState::Ready { connected: false, step: Some(_), .. }), "{state:?}");
+}
+
+#[test]
+fn setting_up_browse_downloads_it_opens_the_browser_and_waits_for_the_extension() {
+    use rtveli_core::model::{BrowseState, BrowseStep};
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let fake =
+        Arc::new(FakeBrowse { connected: std::sync::Mutex::new([false, false, true].into()), ..FakeBrowse::default() });
+    core.set_browse_work(fake.clone());
+    core.execute(Command::SetUpBrowse).unwrap();
+    assert_eq!(core.browse_state(), Some(&BrowseState::Busy { step: BrowseStep::Downloading }), "at once");
+    core.execute(Command::SetUpBrowse).unwrap();
+    // Each step shows as it comes.
+    let mut seen = Vec::new();
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(20) {
+        core.poll();
+        if let Some(BrowseState::Busy { step }) = core.browse_state()
+            && seen.last() != Some(step)
+        {
+            seen.push(*step);
+        }
+        if !core.browse_running() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(
+        core.browse_state(),
+        Some(&BrowseState::Ready { version: Some("0.1.5".into()), connected: true, step: None })
+    );
+    assert!(seen.iter().all(|s| [BrowseStep::Downloading, BrowseStep::Opening, BrowseStep::Waiting].contains(s)));
+    assert_eq!(
+        *fake.did.lock().unwrap(),
+        ["install", "finish", "status", "status", "status"],
+        "pressed twice, set up once"
+    );
+
+    // Installed already: no download; and a failure says why.
+    let fake =
+        Arc::new(FakeBrowse { finish: Some("the relay didn't start".into()), ..FakeBrowse::installed("/b/browse") });
+    core.set_browse_work(fake.clone());
+    core.execute(Command::SetUpBrowse).unwrap();
+    assert_eq!(browse_settled(&mut core), BrowseState::Failed { why: "the relay didn't start".into() });
+    assert_eq!(*fake.did.lock().unwrap(), ["finish"]);
 }
 
 /// A channel's lead gets the messages that mention nobody, is told it leads, and the tasks it

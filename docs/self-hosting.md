@@ -42,8 +42,9 @@ keeps agents to `/var/lib/rtveli` (`ProtectSystem`, `ProtectHome`), so put their
 An agent with **Can use the browser** on uses [Browse](https://opencode.ai/product/browse) where it
 runs: on a server, that's a browser on the server, signed in as that machine's user, not the one on
 your laptop. A headless box has none, so leave it off there, or install Browse and a Chromium
-browser with its extension for the server's user. Settings → Providers says whether the server has
-Browse.
+browser with its extension for the server's user. Settings → Providers says where Browse stands on
+the server; its **Set up Browse** button is only in the desktop app's own workspace, since setting
+it up opens a browser on the computer agents run on.
 
 ## HTTPS
 
