@@ -274,9 +274,16 @@ impl App {
 
     /// The shown page, in the person's own browser.
     pub fn open_page_outside(&mut self, tx: &mut Tx) {
-        let Some(url) = self.browser.tab().map(|t| t.url.clone()).filter(|u| !u.is_empty()) else { return };
-        if let Err(e) = tx.open_url(&url) {
-            self.error = Some(trf("Could not open {name}: {error}", &[("name", &url), ("error", &e.to_string())]));
+        if let Some(url) = self.browser.tab().map(|t| t.url.clone()).filter(|u| !u.is_empty()) {
+            self.open_outside(&url, tx);
+        }
+    }
+
+    /// A page in the person's own browser, never the panel: one they're signed in to there,
+    /// such as a pull request on GitHub.
+    pub fn open_outside(&mut self, url: &str, tx: &mut Tx) {
+        if let Err(e) = tx.open_url(url) {
+            self.error = Some(trf("Could not open {name}: {error}", &[("name", url), ("error", &e.to_string())]));
         }
     }
 

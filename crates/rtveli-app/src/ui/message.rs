@@ -1160,7 +1160,7 @@ fn agent_text(app: &App, channel: &Channel, id: MessageId, said: &str, k: &Kit) 
     let copied = app.copied.clone();
     // The same kit, for building the code blocks' buttons later.
     let kit = super::kit(k.dark, app.prefs.text_size, app.prefs.accent);
-    Markdown::new(link_mentions(said, &agents))
+    Markdown::new(link_addresses(&link_mentions(said, &agents)))
         .style(super::markdown_style(k))
         .streaming(app.core.is_streaming(channel.id, id))
         .selectable(true)
@@ -1169,20 +1169,110 @@ fn agent_text(app: &App, channel: &Channel, id: MessageId, said: &str, k: &Kit) 
             let key = format!("code-{}-{}", id.0, code.index);
             let done = copied.as_deref() == Some(key.as_str());
             let source = code.source.to_string();
+            // A dev server's address in what it printed opens beside the chat.
+            let open = local_address_in(&source).map(|url| {
+                let shown =
+                    url.split_once("://").map_or(url.as_str(), |(_, rest)| rest).trim_end_matches('/').to_string();
+                Button::new(trf("Open {address}", &[("address", &shown)]))
+                    .variant(ButtonVariant::GhostMuted)
+                    .icon(&icons::GLOBE)
+                    .on_press_tx(move |s: &mut App, tx| s.open_link(&url, tx))
+                    .build(kit)
+                    .key(format!("{key}-open"))
+            });
             let copy_key = key.clone();
             let copy = IconButton::new(if done { &icons::CHECK } else { &icons::COPY })
                 .variant(IconButtonVariant::GhostMuted)
                 .label(if done { tr("Copied") } else { tr("Copy code") })
                 .help(if done { tr("Copied") } else { tr("Copy code") })
                 .on_press_tx(move |s: &mut App, tx| s.copy(copy_key.clone(), &source, tx));
-            el().w_full().child(frame).child(copy.build(kit).key(format!("{key}-copy")).pin(
+            let block = el().w_full().child(frame).child(copy.build(kit).key(format!("{key}-copy")).pin(
                 None,
                 Some(4.0),
                 Some(4.0),
                 None,
-            ))
+            ));
+            // Under the block, where it covers nothing it printed.
+            col().w_full().gap(2.0).child(block).children(open.map(|open| row().w_full().child(open)))
         })
         .build(k)
+}
+
+/// In-line code that is only a web address (`` `http://localhost:5173` ``, `` `localhost:3000` ``)
+/// as a link to it, still drawn as code. Code blocks stay as written.
+pub fn link_addresses(text: &str) -> String {
+    if !text.contains('`') {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut fenced = false;
+    for line in text.split_inclusive('\n') {
+        if line.trim_start().starts_with("```") {
+            fenced = !fenced;
+            out.push_str(line);
+            continue;
+        }
+        if fenced {
+            out.push_str(line);
+            continue;
+        }
+        let parts: Vec<&str> = line.split('`').collect();
+        for (i, part) in parts.iter().enumerate() {
+            if i % 2 == 0 {
+                out.push_str(part);
+            } else if i + 1 == parts.len() {
+                // A backtick with no partner is just a backtick.
+                out.push('`');
+                out.push_str(part);
+            } else if let Some(url) = code_address(part) {
+                out.push_str(&format!("[`{part}`]({url})"));
+            } else {
+                out.push('`');
+                out.push_str(part);
+                out.push('`');
+            }
+        }
+    }
+    out
+}
+
+/// What a piece of code means as a web address: one with its scheme, or this computer's with a
+/// port or a path (`localhost:5173`, `127.0.0.1:8000/api`, `0.0.0.0:3000`). A file name
+/// (`Cargo.toml`) or a bare `localhost` isn't.
+pub fn code_address(code: &str) -> Option<String> {
+    let code = code.trim();
+    if code.is_empty() || code.contains(char::is_whitespace) || code.contains(['<', '>', '"', '\'', '(', ')']) {
+        return None;
+    }
+    if let Some(rest) = code.strip_prefix("http://").or_else(|| code.strip_prefix("https://")) {
+        return (!rest.is_empty()).then(|| code.replace("://0.0.0.0", "://localhost"));
+    }
+    let host = code.split(['/', '?', '#']).next().unwrap_or(code);
+    let name = host.rsplit_once(':').map_or(host, |(name, port)| {
+        if !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()) { name } else { host }
+    });
+    let here = match name {
+        "localhost" | "127.0.0.1" | "[::1]" => name,
+        "0.0.0.0" => "localhost",
+        _ => return None,
+    };
+    // Without a scheme, a port or a path says it's an address: a bare `localhost` is a word.
+    let rest = &code[name.len()..];
+    (!rest.is_empty()).then(|| format!("http://{here}{rest}"))
+}
+
+/// The first address of this computer in a block of code, such as a dev server's
+/// `Local: http://localhost:5173/`.
+pub fn local_address_in(code: &str) -> Option<String> {
+    code.split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '(' | ')' | '<' | '>' | '`' | ','))
+        .map(|word| word.trim_end_matches(['.', ';']))
+        .filter_map(code_address)
+        .find(|url| {
+            let host = url.split_once("://").map_or("", |(_, rest)| rest);
+            ["localhost", "127.0.0.1", "[::1]"]
+                .iter()
+                .any(|h| host.strip_prefix(h).is_some_and(|after| after.is_empty() || after.starts_with([':', '/'])))
+        })
 }
 
 /// `@Name` outside code as a link to that agent's chat.

@@ -88,8 +88,11 @@ cargo run -p rtveli-app
   to resize it. In a narrow window the details float over the chat, under its header.
 - **A browser beside the chat.** The globe at the top right (⌥⌘B) opens web pages in a panel on
   the right, in tabs, with back, forward, reload and an address bar: watch the app an agent is
-  building at `localhost:5173` while you talk to it. A link in a chat opens there, and a page's
-  own new windows open as tabs. Pages are the system's (WebKit on a Mac, WebView2 on Windows), so
+  building at `localhost:5173` while you talk to it. A link in a chat opens there, and so does an
+  address an agent writes as code (`` `localhost:5173` ``); a code block with this computer's
+  address (a dev server's `Local: http://localhost:5173/`) gets **Open** under it. A page's own new
+  windows open as tabs. Pull requests still open on GitHub in your own browser, where you're
+  signed in. Pages are the system's (WebKit on a Mac, WebView2 on Windows), so
   they work as in a browser, sign-ins and all; the panel steps aside while a menu or the palette
   is open over it. On Linux, and in the web client and the iPhone app for now, links open in your
   own browser.

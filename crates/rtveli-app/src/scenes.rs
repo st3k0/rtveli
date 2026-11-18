@@ -210,6 +210,12 @@ pub fn browser(app: &mut App) {
 pub fn browser_panel(app: &mut App) {
     use crate::app::PageEvent;
     team(app);
+    // Rusa started the app: its address, in a line and as the dev server printed it.
+    if let (Some(rusa), Some(harvest)) = (app.core.agents().first().map(|a| a.id), app.selected) {
+        let said = "The app runs at `localhost:5173` now:\n\n```\n  VITE v6.2  ready in 412 ms\n\n  \u{279c}  Local:   http://localhost:5173/\n```";
+        event(app, rusa, harvest, SessionEvent::MessageChunk(said.into()));
+        event(app, rusa, harvest, SessionEvent::TurnEnded { stop_reason: "end_turn".into() });
+    }
     app.open_in_panel("http://localhost:5173");
     let Some(tab) = app.browser.tab().map(|t| t.id) else { return };
     // As the page would say it: where it went, what it's called, and the window it opened.

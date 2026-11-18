@@ -961,6 +961,34 @@ fn the_browser_panel_opens_pages_in_tabs() {
 }
 
 #[test]
+fn addresses_in_code_open_in_the_panel() {
+    use crate::ui::message::{code_address, link_addresses, local_address_in};
+    assert_eq!(code_address("localhost:5173").as_deref(), Some("http://localhost:5173"));
+    assert_eq!(code_address("0.0.0.0:3000/api").as_deref(), Some("http://localhost:3000/api"));
+    assert_eq!(code_address("http://0.0.0.0:8000").as_deref(), Some("http://localhost:8000"));
+    assert_eq!(code_address("https://example.com/docs").as_deref(), Some("https://example.com/docs"));
+    for not in ["Cargo.toml", "src/booking.rs", "localhost", "cargo test", "fits(&self)", "https://", "<="] {
+        assert_eq!(code_address(not), None, "{not}");
+    }
+    assert_eq!(
+        link_addresses("Runs at `localhost:5173`, see `src/main.rs` and `x"),
+        "Runs at [`localhost:5173`](http://localhost:5173), see `src/main.rs` and `x"
+    );
+    assert_eq!(link_addresses("```\n`localhost:1`\n```\n"), "```\n`localhost:1`\n```\n", "code blocks stay");
+    let printed = "  VITE v6  ready\n  \u{279c}  Local:   http://localhost:5173/\n  Network: http://192.168.1.4:5173/";
+    assert_eq!(local_address_in(printed).as_deref(), Some("http://localhost:5173/"));
+    assert_eq!(local_address_in("fetch(\"https://api.example.com\")"), None, "only this computer's");
+
+    // The block the dev server printed has its own Open, which opens beside the chat.
+    let mut rt = preview(scenes::browser_panel);
+    set(&mut rt, |app| app.close_tab(0));
+    let open = rt.elements().into_iter().filter_map(|e| e.key).find(|k| k.starts_with("code-") && k.ends_with("-open"));
+    let Some(open) = open else { panic!("no Open on the dev server's block") };
+    press(&mut rt, &open);
+    assert_eq!(rt.state.browser.tab().map(|t| t.url.as_str()), Some("http://localhost:5173/"));
+}
+
+#[test]
 fn without_pages_links_open_in_the_persons_browser() {
     let mut rt = preview(scenes::chat);
     set(&mut rt, |app| {

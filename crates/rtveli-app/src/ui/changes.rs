@@ -124,7 +124,8 @@ pub fn pull_request(pull: &rtveli_core::model::PullRequest, k: &Kit) -> El {
         .child(
             Button::new(tr("Open on GitHub"))
                 .variant(ButtonVariant::GhostMuted)
-                .on_press_tx(move |s: &mut App, tx| s.open_link(&url, tx))
+                // In the person's own browser, where they're signed in to GitHub.
+                .on_press_tx(move |s: &mut App, tx| s.open_outside(&url, tx))
                 .build(k)
                 .key("pull-request-open"),
         )
