@@ -1558,8 +1558,8 @@ struct FakeBrowse {
     program: std::sync::Mutex<Option<std::path::PathBuf>>,
     install: Option<Result<std::path::PathBuf, String>>,
     finish: Option<String>,
-    /// Whether the extension is connected, look by look; the last holds after.
-    connected: std::sync::Mutex<std::collections::VecDeque<bool>>,
+    /// The extension, look by look (connected, unpaired, or None: not seen); the last holds after.
+    connected: std::sync::Mutex<std::collections::VecDeque<Option<bool>>>,
     /// The steps taken, in order.
     did: std::sync::Mutex<Vec<&'static str>>,
 }
@@ -1589,10 +1589,14 @@ impl rtveli_core::BrowseWork for FakeBrowse {
     fn status(&self, _program: &std::path::Path) -> rtveli_agents::browse::BrowseStatus {
         self.did.lock().unwrap().push("status");
         let mut looks = self.connected.lock().unwrap();
-        let connected =
-            if looks.len() > 1 { looks.pop_front().unwrap_or(false) } else { looks.front().copied().unwrap_or(false) };
+        let look = if looks.len() > 1 { looks.pop_front() } else { looks.front().copied() };
+        // Each look: Some(true) connected, Some(false) unpaired, None not seen yet.
+        let (connected, unpaired) = match look.flatten() {
+            Some(connected) => (connected, !connected),
+            None => (false, false),
+        };
         let step = (!connected).then(|| "Add the Browse extension to your browser, then come back.".to_string());
-        rtveli_agents::browse::BrowseStatus { version: Some("0.1.5".into()), connected, step }
+        rtveli_agents::browse::BrowseStatus { version: Some("0.1.5".into()), connected, unpaired, step }
     }
     fn pause(&self) {}
 }
@@ -1661,7 +1665,11 @@ fn setting_up_browse_downloads_it_opens_the_browser_and_waits_for_the_extension(
     use rtveli_core::model::{BrowseState, BrowseStep};
     let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
     let fake =
-        Arc::new(FakeBrowse { connected: std::sync::Mutex::new([false, false, true].into()), ..FakeBrowse::default() });
+        // Not seen, then added but unpaired (setup pairs it), then connected.
+        Arc::new(FakeBrowse {
+            connected: std::sync::Mutex::new([None, Some(false), Some(true)].into()),
+            ..FakeBrowse::default()
+        });
     core.set_browse_work(fake.clone());
     core.execute(Command::SetUpBrowse).unwrap();
     assert_eq!(core.browse_state(), Some(&BrowseState::Busy { step: BrowseStep::Downloading }), "at once");
@@ -1688,9 +1696,21 @@ fn setting_up_browse_downloads_it_opens_the_browser_and_waits_for_the_extension(
     assert!(seen.iter().all(|s| [BrowseStep::Downloading, BrowseStep::Opening, BrowseStep::Waiting].contains(s)));
     assert_eq!(
         *fake.did.lock().unwrap(),
-        ["install", "finish", "status", "status", "status"],
-        "pressed twice, set up once"
+        ["install", "finish", "status", "status", "finish", "status"],
+        "pressed twice, set up once; paired as soon as the extension came"
     );
+
+    // Pressed while a look at Browse runs: it starts once the look ends.
+    let fake = Arc::new(FakeBrowse {
+        connected: std::sync::Mutex::new([Some(true)].into()),
+        ..FakeBrowse::installed("/b/browse")
+    });
+    core.set_browse_work(fake.clone());
+    core.execute(Command::CheckBrowser).unwrap();
+    core.execute(Command::SetUpBrowse).unwrap();
+    browse_settled(&mut core);
+    wait_until(&mut core, |c| !c.browse_running());
+    assert_eq!(*fake.did.lock().unwrap(), ["status", "finish", "status"], "the look, then the setup");
 
     // Installed already: no download; and a failure says why.
     let fake =

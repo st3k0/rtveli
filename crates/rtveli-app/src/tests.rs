@@ -2859,7 +2859,12 @@ impl rtveli_core::BrowseWork for PretendBrowse {
         Ok(())
     }
     fn status(&self, _program: &std::path::Path) -> rtveli_agents::browse::BrowseStatus {
-        rtveli_agents::browse::BrowseStatus { version: Some("0.1.5".into()), connected: true, step: None }
+        rtveli_agents::browse::BrowseStatus {
+            version: Some("0.1.5".into()),
+            connected: true,
+            unpaired: false,
+            step: None,
+        }
     }
     fn pause(&self) {}
 }

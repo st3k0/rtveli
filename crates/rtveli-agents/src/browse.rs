@@ -56,6 +56,9 @@ pub struct BrowseStatus {
     pub version: Option<String>,
     /// Its browser extension is connected: agents can use it.
     pub connected: bool,
+    /// The extension is in a browser but not paired: `browse install` opens its setup page with
+    /// the code.
+    pub unpaired: bool,
     /// What to do next, when it isn't.
     pub step: Option<String>,
 }
@@ -200,10 +203,18 @@ pub fn finish_setup(system: &dyn System, program: &Path) -> Result<(), BrowseErr
 pub fn status(system: &dyn System, program: &Path) -> BrowseStatus {
     match system.run(&program.to_string_lossy(), &["status", "--json"]) {
         Ran::Done { out, .. } => status_from(&out),
-        Ran::TimedOut => {
-            BrowseStatus { version: None, connected: false, step: Some("Browse didn't answer in time.".into()) }
-        }
-        Ran::Missing => BrowseStatus { version: None, connected: false, step: Some("Browse isn't installed.".into()) },
+        Ran::TimedOut => BrowseStatus {
+            version: None,
+            connected: false,
+            unpaired: false,
+            step: Some("Browse didn't answer in time.".into()),
+        },
+        Ran::Missing => BrowseStatus {
+            version: None,
+            connected: false,
+            unpaired: false,
+            step: Some("Browse isn't installed.".into()),
+        },
     }
 }
 
@@ -214,23 +225,26 @@ pub fn status_from(out: &str) -> BrowseStatus {
         return BrowseStatus {
             version: None,
             connected: false,
+            unpaired: false,
             step: Some(format!("Browse said: {}", last_line(out))),
         };
     };
     let version = status.pointer("/setup/version").and_then(Value::as_str).map(String::from);
     let connected = status.get("connected").and_then(Value::as_bool).unwrap_or(false);
     if connected {
-        return BrowseStatus { version, connected, step: None };
+        return BrowseStatus { version, connected, unpaired: false, step: None };
     }
     let relay = status.pointer("/relay/running").and_then(Value::as_bool) != Some(false);
-    let step = match status.get("pairingState").and_then(Value::as_str) {
+    let pairing = status.get("pairingState").and_then(Value::as_str);
+    let unpaired = relay && pairing == Some("unpaired");
+    let step = match pairing {
         _ if !relay => "Browse isn't running. Connect your browser to start it.",
         Some("unpaired" | "refused") => "Pair the Browse extension: connect your browser, and its page takes the code.",
         Some("paired-offline") => "Open your browser: the Browse extension connects when it's running.",
         Some("incompatible") => "Update the Browse extension in your browser, then check again.",
         _ => "Add the Browse extension to your browser, then come back.",
     };
-    BrowseStatus { version, connected, step: Some(step.to_string()) }
+    BrowseStatus { version, connected, unpaired, step: Some(step.to_string()) }
 }
 
 fn last_line(out: &str) -> String {
@@ -391,10 +405,12 @@ mod tests {
     #[test]
     fn browse_says_where_it_stands_and_what_to_do_next() {
         let connected = r#"{"connected":true,"pairingState":"connected","setup":{"version":"0.1.5"}}"#;
-        assert_eq!(status_from(connected), BrowseStatus { version: Some("0.1.5".into()), connected: true, step: None });
+        let ready = BrowseStatus { version: Some("0.1.5".into()), connected: true, unpaired: false, step: None };
+        assert_eq!(status_from(connected), ready);
         let unpaired =
             r#"{"connected":false,"pairingState":"unpaired","relay":{"running":true},"setup":{"version":"0.1.5"}}"#;
-        assert!(status_from(unpaired).step.unwrap().starts_with("Pair the Browse extension"));
+        let unpaired = status_from(unpaired);
+        assert!(unpaired.unpaired && unpaired.step.unwrap().starts_with("Pair the Browse extension"));
         let not_seen = r#"{"connected":false,"pairingState":"not-seen","setup":{"version":"0.1.5"}}"#;
         assert!(status_from(not_seen).step.unwrap().starts_with("Add the Browse extension"));
         let stopped = r#"{"relay":{"running":false,"endpoint":"x"},"setup":{"installed":true,"version":"0.1.5"}}"#;

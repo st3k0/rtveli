@@ -68,6 +68,8 @@ pub(super) struct Browse {
     pub(super) state: Option<BrowseState>,
     /// A check or setup is under way.
     running: bool,
+    /// Setup was asked for while a check ran: it starts when the check ends.
+    set_up_next: bool,
     work: Arc<dyn BrowseWork>,
     /// States as they come, and whether the work is over.
     tx: mpsc::Sender<(BrowseState, bool)>,
@@ -77,7 +79,7 @@ pub(super) struct Browse {
 impl Default for Browse {
     fn default() -> Browse {
         let (tx, rx) = mpsc::channel();
-        Browse { state: None, running: false, work: Arc::new(OnThisComputer), tx, rx }
+        Browse { state: None, running: false, set_up_next: false, work: Arc::new(OnThisComputer), tx, rx }
     }
 }
 
@@ -125,6 +127,10 @@ impl Core {
     /// and wait for the extension to connect. Nothing new starts while it runs.
     pub(super) fn set_up_browse(&mut self) -> Result<Outcome, CoreError> {
         if self.browse.running {
+            // A check that's under way ends soon; a setup that is needs nothing more.
+            if !self.browse.state.as_ref().is_some_and(BrowseState::is_busy) {
+                self.browse.set_up_next = true;
+            }
             return Ok(Outcome::Done);
         }
         // Its first step shows at once, for the press to answer.
@@ -147,9 +153,17 @@ impl Core {
             }
             say(BrowseState::Busy { step: BrowseStep::Waiting }, false);
             let mut status = work.status(&program);
+            let mut paired = false;
             for _ in 1..LOOKS {
                 if status.connected {
                     break;
+                }
+                // The extension was just added: Browse opens its setup page with the code.
+                if status.unpaired && !paired {
+                    paired = true;
+                    if let Err(why) = work.finish(&program) {
+                        return say(BrowseState::Failed { why }, true);
+                    }
                 }
                 work.pause();
                 status = work.status(&program);
@@ -191,6 +205,12 @@ impl Core {
                 self.browse.running = false;
             }
             changed = true;
+        }
+        if !self.browse.running
+            && std::mem::take(&mut self.browse.set_up_next)
+            && let Err(error) = self.set_up_browse()
+        {
+            tracing::warn!(%error, "Browse's setup didn't start");
         }
         changed
     }
