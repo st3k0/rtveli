@@ -12,6 +12,8 @@
 //!   binary so the app is one program to ship.
 
 mod app;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+mod pages;
 mod scenes;
 mod ui;
 
@@ -132,11 +134,47 @@ fn preview_core() -> Core {
 
 /// Agents wake the window from their own threads; `poll` then applies what they reported.
 fn setup(app: &mut App, wake: rune::Waker) {
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    NATIVE.with(|native| native.borrow_mut().wake = Some(wake.clone()));
     app.set_wake(wake);
 }
 
 fn poll(app: &mut App, _time: f64, _tx: &mut Tx) -> bool {
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    start_pages(app);
     app.poll()
+}
+
+/// The window and what wakes it, as Rune hands them over: the browser panel's pages are made
+/// with them. Only the UI thread touches either.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[derive(Default)]
+struct Native {
+    window: Option<rune::WindowHandle>,
+    wake: Option<rune::Waker>,
+    /// A window came (or came again) since the pages were made.
+    fresh: bool,
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+thread_local! {
+    static NATIVE: std::cell::RefCell<Native> = std::cell::RefCell::default();
+}
+
+/// Once there's a window, the browser panel can show pages: in it, over the panel.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn start_pages(app: &mut App) {
+    NATIVE.with(|native| {
+        let mut native = native.borrow_mut();
+        if !native.fresh {
+            return;
+        }
+        if let (Some(window), Some(wake)) = (native.window.clone(), native.wake.clone()) {
+            native.fresh = false;
+            app.pages = Some(Box::new(pages::WebPages::new(window, wake)));
+            app.browser.available = true;
+        }
+    });
 }
 
 /// Keys no control took: Cmd+K opens the palette (and closes it), ⇧⌘B folds the list away and
@@ -177,6 +215,10 @@ pub(crate) fn on_key(app: &mut App, key: &KeyEvent, _tx: &mut Tx) -> bool {
         app.toggle_right();
         return true;
     }
+    if key.is_command('b') && key.mods.alt && !key.mods.shift {
+        app.toggle_panel();
+        return true;
+    }
     false
 }
 
@@ -207,6 +249,16 @@ fn main() -> ExitCode {
         ..AppSpec::new(if demo_mode() { "Rtveli Demo" } else { "Rtveli" }, (1240.0, 760.0), init, ui::view)
     })
     .on_focus(on_focus)
+    .on_window(|window| {
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        NATIVE.with(|native| {
+            let mut native = native.borrow_mut();
+            native.window = Some(window.clone());
+            native.fresh = true;
+        });
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        let _ = window;
+    })
     // A Mac window is made able to show what's behind it, so Transparency turns on and off at
     // once; with it off, the window's colour is drawn opaque over everything.
     .window_options(rune::WindowOptions { transparent: cfg!(target_os = "macos"), ..rune::WindowOptions::default() })

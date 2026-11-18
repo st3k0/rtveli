@@ -33,7 +33,7 @@ NAMES = [
     "file", "folder-open", "image", "terminal", "git-branch", "git-merge", "git-pull-request", "list-todo",
     "brain", "sparkles", "shield-check", "webhook", "server", "user-plus", "plug", "bell", "info", "circle-alert", "chart-column",
     # Appearance
-    "palette", "sun", "moon", "monitor", "type",
+    "palette", "sun", "moon", "monitor", "type", "globe",
     # Help and the marketplace
     "circle-help", "store", "book-open", "bug", "gift",
     # Activity, replies and phones

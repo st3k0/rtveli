@@ -5,6 +5,7 @@ mod activity;
 mod agent_editor;
 pub mod avatar;
 mod board;
+mod browser;
 mod changes;
 mod channel_editor;
 pub mod chat;
@@ -246,28 +247,41 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
         _ => None,
     };
     let main = main_pane(app, k);
-    let inside = match details {
-        Some(details) if app.is_narrow() => {
-            // Floating over the chat from the right edge, under its header, so the header's
-            // button that hides it stays in reach.
-            let float = style::float(el())
-                .key("right")
-                .pin(None, Some(style::HEADER), Some(0.0), Some(0.0))
-                .w(app.right.width())
-                .fill(k.c.bg_base)
-                .border(1.0, k.c.border_weak)
-                .child(details);
-            row().w_full().grow(1.0).min_h(0.0).child(col().grow(1.0).min_w(0.0).h_full().child(main).child(float))
-        }
-        Some(details) => row().w_full().grow(1.0).min_h(0.0).child(main).child(panes::docked(
-            "right",
-            &app.right,
-            |s: &mut App| &mut s.right,
+    // The browser takes the details' place beside whatever's open, and stays as chats change.
+    let inside = if app.browser_fits() {
+        let panel = browser::view(app, k);
+        row().w_full().grow(1.0).min_h(0.0).child(main).child(panes::docked(
+            "browser-pane",
+            &app.browser.pane,
+            |s: &mut App| &mut s.browser.pane,
             false,
-            details,
+            panel,
             k,
-        )),
-        None => row().w_full().grow(1.0).min_h(0.0).child(main),
+        ))
+    } else {
+        match details {
+            Some(details) if app.is_narrow() => {
+                // Floating over the chat from the right edge, under its header, so the header's
+                // button that hides it stays in reach.
+                let float = style::float(el())
+                    .key("right")
+                    .pin(None, Some(style::HEADER), Some(0.0), Some(0.0))
+                    .w(app.right.width())
+                    .fill(k.c.bg_base)
+                    .border(1.0, k.c.border_weak)
+                    .child(details);
+                row().w_full().grow(1.0).min_h(0.0).child(col().grow(1.0).min_w(0.0).h_full().child(main).child(float))
+            }
+            Some(details) => row().w_full().grow(1.0).min_h(0.0).child(main).child(panes::docked(
+                "right",
+                &app.right,
+                |s: &mut App| &mut s.right,
+                false,
+                details,
+                k,
+            )),
+            None => row().w_full().grow(1.0).min_h(0.0).child(main),
+        }
     };
     let card = col()
         .key("card")

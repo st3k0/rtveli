@@ -378,6 +378,20 @@ client of it like the window.
 - **Its tests** run against `demo_server()`: a member works with the team, the owner manages, bad
   links and revoked tokens are refused; the app's tests connect the window, work, and disconnect.
 
+## The browser panel
+
+The desktop app shows web pages beside the chat (`app::browser`, `ui::browser`): tabs, the
+address bar and the commands are plain state in `App.browser`, so the headless tests press them
+like any other control. The pages are the system's web views (`wry`: WebKit on macOS, WebView2 on
+Windows), made in `pages::WebPages` as children of the window from the handle Rune passes to
+`on_window`, one per tab. After each `poll` the host is told the panel's state (`Pages::sync`): it
+loads what a tab was asked for (`Tab.asked`), carries out back, forward and reload, and puts the
+shown tab's view over the page area, whose rect the view reports through `on_layout`. The system
+draws those views over everything Rune draws, so they hide while a menu, the palette or a dialog
+is open (`App::page_covered`). Pages report titles, addresses, loading and new windows as
+`PageEvent`s, waking the window. Linux has no host (WebKitGTK would be a new system dependency),
+and neither do the web client or the iPhone app yet: there, links open in the person's browser.
+
 ## The desktop app, serving phones
 
 Settings → Workspace → Phones has a switch, off by default: "Let phones connect". While it's on,

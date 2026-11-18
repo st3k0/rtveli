@@ -18,6 +18,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     (mark("Esc"), mark("Close a menu or the open page. In an empty message box, stop the agents")),
     (mark("⇧⌘B"), mark("Show or hide the list")),
     (mark("⌥⌘I"), mark("Show or hide the details")),
+    (mark("⌥⌘B"), mark("Show or hide the browser")),
     (mark("⌘/"), mark("These shortcuts")),
 ];
 

@@ -414,10 +414,13 @@ impl App {
         self.menu = None;
     }
 
-    /// A link in a message: an agent's chat, or a web page.
+    /// A link in a message: an agent's chat, or a web page, in the browser panel where it can
+    /// show pages (else in the person's own browser).
     pub fn open_link(&mut self, url: &str, tx: &mut Tx) {
         if let Some(id) = url.strip_prefix(AGENT_LINK).and_then(|id| id.parse().ok()) {
             self.open_agent(AgentId(id));
+        } else if self.browser.available && (url.starts_with("http://") || url.starts_with("https://")) {
+            self.open_in_panel(url);
         } else if (url.starts_with("http://") || url.starts_with("https://") || url.starts_with("mailto:"))
             && let Err(e) = tx.open_url(url)
         {
