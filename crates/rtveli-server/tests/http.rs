@@ -191,6 +191,31 @@ fn the_web_client_is_served() {
     }
 }
 
+#[test]
+fn other_sites_cannot_frame_the_web_client_or_add_scripts_to_it() {
+    let server = server();
+    // The page, an API answer, and a refusal all say the same.
+    for (path, status) in [("/", 200), ("/app.js", 200), ("/api/state", 401)] {
+        let answer = http().get(format!("{}{path}", server.url)).call().unwrap();
+        assert_eq!(answer.status().as_u16(), status, "{path}");
+        let header = |name: &str| answer.headers().get(name).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+        let policy = header("content-security-policy");
+        for part in ["script-src 'self'", "frame-ancestors 'none'", "object-src 'none'", "connect-src 'self'"] {
+            assert!(policy.contains(part), "{path} has {part}: {policy}");
+        }
+        assert_eq!(header("x-frame-options"), "DENY", "{path}");
+        assert_eq!(header("x-content-type-options"), "nosniff", "{path}");
+        assert_eq!(header("referrer-policy"), "no-referrer", "{path}");
+    }
+    // `script-src 'self'` blocks scripts written into the page, so the page must have none.
+    let page = http().get(format!("{}/", server.url)).call().unwrap().body_mut().read_to_string().unwrap();
+    let scripts: Vec<&str> = page.split("<script").skip(1).collect();
+    assert!(!scripts.is_empty());
+    for script in scripts {
+        assert!(script.trim_start().starts_with("src=") && script.contains("></script>"), "inline script: {script}");
+    }
+}
+
 /// The next version, if one comes soon.
 async fn next(versions: &mut tokio::sync::broadcast::Receiver<u64>) -> Option<u64> {
     tokio::time::timeout(Duration::from_millis(300), versions.recv()).await.ok().and_then(Result::ok)
