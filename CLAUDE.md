@@ -59,6 +59,24 @@ cd site && bun run build                    # the website, built and type-checke
   same piece of work. The website in `site/` says what the app does too: when a feature it
   describes changes, change its words (`site/src/content.ts` and the components).
 
+## Agents
+
+Project agents live in `.claude/agents/`. Do a small change in a known place yourself; delegate
+bigger work, giving each agent one focused task:
+
+- `ux-designer`: renders screens and writes a ranked change list; edits nothing.
+- `rune-scout`: answers "can Rune do X, and how?" from the pinned source; edits nothing.
+- `rune-ui-engineer`: the desktop UI (`crates/rtveli-app`), built with Rune.
+- `rust-engineer`: core, store, agents, hub, model and the server's Rust.
+- `clients-parity`: ports a change to the web client and the iOS app.
+- `docs-writer`: README, `docs/`, `ios/README.md` and `site/` words.
+- `reviewer`: read-only review of the branch before its PR.
+
+UI work usually runs ux-designer (plus rune-scout when it needs something new from Rune) →
+rune-ui-engineer → clients-parity → docs-writer → reviewer; core work rust-engineer →
+(clients-parity if a wire type changed) → docs-writer → reviewer. Agents don't commit or open PRs;
+the main session does, grouped as below.
+
 ## Writing
 
 - Words in the app, in errors and in docs are for the person using it: plain, specific, no jargon
@@ -68,3 +86,6 @@ cd site && bun run build                    # the website, built and type-checke
   was wrong or missing and what happens now, in prose.
 - Every change reaches `main` the same way: a topic branch, a pull request opened for it, then the
   pull request merged. Never commit on `main`, and never merge a branch into it locally.
+  Group work into PRs by task: one PR for a coherent task, small related fixes together, and a
+  separate PR per platform only when a part is big or independent (iOS needing its own build).
+  Not one PR per change.
