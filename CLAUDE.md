@@ -65,15 +65,17 @@ Project agents live in `.claude/agents/`. Do a small change in a known place you
 bigger work, giving each agent one focused task:
 
 - `ux-designer`: renders screens and writes a ranked change list; edits nothing.
+- `rune-scout`: answers "can Rune do X, and how?" from the pinned source; edits nothing.
 - `rune-ui-engineer`: the desktop UI (`crates/rtveli-app`), built with Rune.
 - `rust-engineer`: core, store, agents, hub, model and the server's Rust.
 - `clients-parity`: ports a change to the web client and the iOS app.
 - `docs-writer`: README, `docs/`, `ios/README.md` and `site/` words.
 - `reviewer`: read-only review of the branch before its PR.
 
-UI work usually runs ux-designer → rune-ui-engineer → clients-parity → docs-writer → reviewer; core
-work rust-engineer → (clients-parity if a wire type changed) → docs-writer → reviewer. Agents don't
-commit or open PRs; the main session does, grouped as below.
+UI work usually runs ux-designer (plus rune-scout when it needs something new from Rune) →
+rune-ui-engineer → clients-parity → docs-writer → reviewer; core work rust-engineer →
+(clients-parity if a wire type changed) → docs-writer → reviewer. Agents don't commit or open PRs;
+the main session does, grouped as below.
 
 ## Writing
 
