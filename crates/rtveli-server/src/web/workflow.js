@@ -546,6 +546,7 @@ const flowCanvas = (() => {
     f.root.classList.toggle("readonly", !owner);
     f.overlay = R().overlayKey(f);
     const shown = R().runShown(f);
+    f.path = R().pathMarks(f, shown);
     const parts = [linesLayer(f, ord)];
     if (!d.steps.length) {
       const at = after(d, START);
@@ -599,15 +600,16 @@ const flowCanvas = (() => {
     const arrive = (to, cls, rank) => { const a = arrows.get(to); if (!a || rank > a[1]) arrows.set(to, [cls, rank]); };
     for (const [from, to] of lines(d)) {
       const a = outPort(d, from), b = inPort(d, to), base = [b[0], b[1] - ARROW_GAP];
-      const [cls, rank] = sel?.line === from ? ["picked", 4] : g?.kind === "new" && g.into === from ? ["lit", 3] : hov?.line === from ? ["hover", 2] : ["", 1];
+      const [cls, rank] = sel?.line === from ? ["picked", 4] : g?.kind === "new" && g.into === from ? ["lit", 3] : f.path.trod.has(`m${from}>${to}`) ? ["trod", 2.5] : hov?.line === from ? ["hover", 2] : ["", 1];
       const [c1, c2] = curveControls(a, base);
       layer.append(SVG("path", { class: `main ${cls}`, d: `M${xy(a)}C${xy(c1)} ${xy(c2)} ${xy(base)}` }));
       arrive(to, `main ${cls}`, rank);
     }
     for (const [from, to, pts] of branchRoutes(d)) {
+      const trod = f.path.trod.has(`b${from}>${to}`) ? " trod" : "";
       const cls = sel?.branch === from ? "picked" : hov?.branch === from ? "hover" : "";
-      layer.append(SVG("path", { class: `branch ${cls}`, d: polyPath(pts) }));
-      arrive(to, `branch ${cls === "picked" ? cls : ""}`, cls === "picked" ? 4 : 0);
+      layer.append(SVG("path", { class: `branch ${cls}${trod}`, d: polyPath(pts) }));
+      arrive(to, `branch ${cls === "picked" ? cls : ""}${trod}`, cls === "picked" ? 4 : trod ? 2.5 : 0);
     }
     for (const [to, [cls]] of arrows) {
       const b = inPort(d, to), tip = [b[0], b[1] - PORT / 2], y = tip[1] - ARROW[0], half = ARROW[1] / 2;
@@ -661,6 +663,7 @@ const flowCanvas = (() => {
       card.id = `workflow-step-${s.serial}`;
       if (!number) card.classList.add("loose");
       if (shown) card.classList.add(`run-${shown.kind}`);
+      R().markVisit(f, n, card, shown);
       if (open) card.classList.add("noting");
       const target = linking ? (linking.kind === "line" ? canConnect(d, linking.from, n) : linking.from !== n) : false;
       if (owner) card.append(port("in", w / 2, 0, `${reached(d, n) ? " on" : ""}${target ? " target" : ""}`));
@@ -773,7 +776,7 @@ const flowCanvas = (() => {
   const C = { START, DAYS, STEP_W, STEP_H, NEAR, MIN_ZOOM, MAX_ZOOM, mac, order, nextOf, branchOf, setNext, setBranch, canConnect, removeStep, stepName, describe, scheduleWords, parseTime, print,
     dirty, saved, load, select, changed, forget, renumber, guard, draw, drawSoon, raiseSerial, place, setPlace, outPort, branchPort, snap, stepAt, linkNear, lineNear,
     world, setCam, zoomAbout, catchUp, add, addStep, newStep, last, cardsOf, pick, removeSelected,
-    stepOf: (f, r) => R().stepOf(f, r), pickRun: (f, r) => R().pickRun(f, r), drawRuns: (f) => P().drawRuns(f), closePanel: (f) => P().closePanel(f),
+    stepOf: (f, r) => R().stepOf(f, r), pickRun: (f, r) => R().pickRun(f, r), pathList: (f, r) => R().pathList(f, r), drawRuns: (f) => P().drawRuns(f), closePanel: (f) => P().closePanel(f),
     S: () => S() };
   let panel = null, runs = null, pointer = null, history = null, choice = null;
   const P = () => (panel ??= flowPanel(C));

@@ -1,0 +1,189 @@
+//! A run's path, every step it went through in order: how often the canvas's cards ran, the
+//! lines it took between them, and the panel's step-by-step list.
+
+use rtveli_core::model::{AgentId, Run, RunStep, StepKind, StepOutcome};
+use rtveli_i18n::{tr, trf};
+use rune::{El, col, row, spacer, text};
+use rune_kit::Kit;
+
+use super::style;
+use crate::app::{App, Node, StepType};
+
+/// The run the canvas shows, read against the draft's cards. Empty for a run from before paths
+/// were kept, so the canvas marks only where it ended, as it always did.
+#[derive(Default)]
+pub(crate) struct Path {
+    /// How many times each card ran, by card.
+    visits: Vec<usize>,
+    /// Each line the run took, from card to card, and whether it was the branch.
+    taken: Vec<(usize, usize, bool)>,
+    /// The card it began at: every run starts there from Start.
+    first: Option<usize>,
+}
+
+impl Path {
+    pub(crate) fn of(app: &App) -> Path {
+        let Some((run, _)) = app.shown_run() else { return Path::default() };
+        let cards: Vec<Option<usize>> = run.path.iter().map(|s| card(app, s)).collect();
+        let mut visits = vec![0; app.workflow_editor.steps.len()];
+        for &i in cards.iter().flatten() {
+            visits[i] += 1;
+        }
+        let taken = run
+            .path
+            .windows(2)
+            .zip(cards.windows(2))
+            .filter_map(|(steps, cards)| {
+                // A step that was rejected or failed went on by its branch.
+                let branch = matches!(steps[0].outcome, StepOutcome::Rejected { .. } | StepOutcome::Failed { .. });
+                Some((cards[0]?, cards[1]?, branch))
+            })
+            .collect();
+        Path { visits, taken, first: cards.first().copied().flatten() }
+    }
+
+    /// How many times the run was at card `i`.
+    pub(crate) fn visits(&self, i: usize) -> usize {
+        self.visits.get(i).copied().unwrap_or(0)
+    }
+
+    /// Whether the run went along the line from `from` to card `to`, Start's included.
+    pub(crate) fn took_line(&self, from: Node, to: usize) -> bool {
+        match from {
+            Node::Start => self.first == Some(to),
+            Node::Step(a) => self.took(a, to, false),
+        }
+    }
+
+    /// Whether the run went from card `from` to card `to`, by the branch or by the line.
+    pub(crate) fn took(&self, from: usize, to: usize, branch: bool) -> bool {
+        self.taken.contains(&(from, to, branch))
+    }
+}
+
+/// The draft's card for a step the run went through; `None` once it's been removed.
+fn card(app: &App, step: &RunStep) -> Option<usize> {
+    app.workflow_editor.steps.iter().position(|s| s.id == step.step)
+}
+
+/// A card's head lead with "2×" at its left when the card ran more than once: after the run's
+/// status chip when `after` (the chip says where the run is, so it leads), before the card's kind
+/// otherwise.
+pub(super) fn counted(lead: El, visits: usize, key: String, after: bool, k: &Kit) -> El {
+    if visits < 2 {
+        return lead;
+    }
+    let count = count_chip(visits, key, k);
+    let (first, second) = if after { (lead, count) } else { (count, lead) };
+    row().gap(6.0).center_y().child(first).child(second)
+}
+
+/// "2×", at the head of a card that ran more than once.
+fn count_chip(count: usize, key: String, k: &Kit) -> El {
+    let word = trf("{count}×", &[("count", &count.to_string())]);
+    row()
+        .h(18.0)
+        .px(6.0)
+        .radius(9.0)
+        .fill(style::bubble(k))
+        .center_y()
+        .child(text(word).key(key).font(k.ty.small_medium).color(k.c.text_muted))
+}
+
+/// Who did a step of the run: its agent, or you for an approval. A step taken out of the draft
+/// but still in the saved workflow is named from there; one in neither has nothing to name it by.
+fn who(app: &App, at: Option<usize>, step: &RunStep) -> String {
+    let name = |agent: Option<AgentId>| {
+        agent.and_then(|a| app.core.agent(a)).map_or_else(|| tr("No agent"), |a| a.name().to_string())
+    };
+    if let Some(s) = at.and_then(|i| app.workflow_editor.steps.get(i)) {
+        return match s.kind {
+            StepType::Approve => tr("Your approval"),
+            StepType::Ask => name(s.agent),
+        };
+    }
+    let saved = app.workflow_editor.workflow.and_then(|id| app.core.workflow(id));
+    match saved.and_then(|w| w.spec.steps.iter().find(|s| s.id == step.step)).map(|s| &s.kind) {
+        Some(StepKind::Approve { .. }) => tr("Your approval"),
+        Some(StepKind::Ask { agent, .. }) => name(Some(*agent)),
+        None => tr("No longer in this workflow"),
+    }
+}
+
+/// The colour of what became of the run at a step: the ones that are going on or went wrong
+/// stand out, the rest stay quiet.
+fn outcome_ink(outcome: &StepOutcome, k: &Kit) -> rune::Color {
+    match outcome {
+        StepOutcome::Running => k.c.info.fg,
+        StepOutcome::Waiting => k.c.warning.fg,
+        StepOutcome::Failed { .. } => k.c.danger.fg,
+        _ => k.c.text_muted,
+    }
+}
+
+/// What became of the run at a step.
+fn outcome_word(outcome: &StepOutcome) -> String {
+    match outcome {
+        StepOutcome::Running => tr("Working"),
+        StepOutcome::Waiting => tr("Waiting for you"),
+        StepOutcome::Done => tr("Done"),
+        StepOutcome::Approved => tr("Approved"),
+        StepOutcome::Rejected { note: Some(note) } if !note.trim().is_empty() => {
+            trf("Rejected: “{note}”", &[("note", note.trim())])
+        }
+        StepOutcome::Rejected { .. } => tr("Rejected"),
+        StepOutcome::Failed { why } => trf("Failed: {why}", &[("why", why)]),
+        StepOutcome::Stopped => tr("Stopped"),
+        StepOutcome::Unknown => "—".to_string(),
+    }
+}
+
+/// The run's steps, one row each: "Step 2 · Dato" and when it started, then what became of it.
+/// Pressing one selects its card. Nothing for a run from before paths were kept.
+pub(super) fn list(app: &App, run: &Run, k: &Kit) -> Option<El> {
+    if run.path.is_empty() {
+        return None;
+    }
+    let mut list = col().key(format!("workflow-path-{}", run.id.0)).w_full().gap(0.0);
+    for (n, step) in run.path.iter().enumerate() {
+        let at = card(app, step);
+        let who = who(app, at, step);
+        let outcome = outcome_word(&step.outcome);
+        let time = super::time::clock(step.started_at);
+        let number = step.number.to_string();
+        let key = format!("workflow-path-{}-{n}", run.id.0);
+        let title = trf("Step {number} · {who}", &[("number", &number), ("who", &who)]);
+        let line = row()
+            .w_full()
+            .gap(8.0)
+            .center_y()
+            .child(
+                text(title).key(format!("{key}-who")).font(k.ty.small_medium).color(k.c.text_base).truncate().shrink(),
+            )
+            .child(spacer())
+            .child(text(time.clone()).font(k.ty.small).color(k.c.text_faint));
+        let mut item = col()
+            .key(key)
+            .w_full()
+            .gap(2.0)
+            .px(8.0)
+            .py(6.0)
+            .radius(style::R_ROW)
+            .child(line)
+            .child(text(outcome.clone()).font(k.ty.small).color(outcome_ink(&step.outcome, k)).wrap().w_full());
+        if let Some(i) = at {
+            let label = trf(
+                "Step {number}, {who}: {outcome}, {time}",
+                &[("number", &number), ("who", &who), ("outcome", &outcome), ("time", &time)],
+            );
+            item = item
+                .role("button")
+                .label(label)
+                .focusable(true)
+                .hover(style::hovered(k))
+                .on_press(move |s: &mut App| s.show_path_step(i));
+        }
+        list = list.child(item);
+    }
+    Some(list)
+}

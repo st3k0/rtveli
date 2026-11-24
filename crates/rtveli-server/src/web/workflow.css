@@ -61,10 +61,13 @@
 .wf-lines .main.lit, .wf-lines .drawing { stroke: var(--accent-ink); }
 .wf-lines .branch { stroke: var(--warn); stroke-dasharray: 6 4; stroke-linecap: butt; }
 .wf-lines .branch.hover { stroke-width: 2.25; }
+/* The lines a run went along, its path shown. */
+.wf-lines .trod { stroke: var(--accent-ink); stroke-width: 2; }
 .wf-lines .picked { stroke: var(--accent-ink); stroke-width: 2.5; }
 .wf-lines .arrow { fill: var(--faint); stroke: none; }
 .wf-lines .arrow.hover { fill: var(--muted); }
 .wf-lines .arrow.branch { fill: var(--warn); }
+.wf-lines .arrow.trod { fill: var(--accent-ink); }
 .wf-lines .arrow.lit, .wf-lines .arrow.picked { fill: var(--accent-ink); }
 .wf-card {
   position: absolute; display: flex; flex-direction: column; padding: var(--m); border-radius: var(--r-card);
@@ -142,6 +145,9 @@
 .wf-card.run-working { outline-color: var(--info); }
 .wf-card.run-waiting { outline-color: var(--warn); }
 .wf-card.run-failed { outline-color: var(--bad); }
+/* The other cards on the run's path: a thin ring, and how many times when more than once. */
+.wf-card.run-visited { outline: 1px solid var(--muted); outline-offset: 3px; }
+.wf-count { flex: none; height: 16px; padding: 0 5px; border-radius: 8px; display: inline-flex; align-items: center; background: var(--bubble); color: var(--muted); font: 500 var(--small) var(--sans); }
 .wf-chip {
   height: 20px; margin: -2px 0; padding: 0 6px; border-radius: 10px; display: inline-flex; align-items: center; gap: 4px;
   font: 500 var(--small) var(--sans); white-space: nowrap; min-width: 0;
@@ -187,6 +193,21 @@
 button.wf-run-row:hover { background: var(--hover); filter: none; }
 .wf-run-row[aria-pressed="true"] { background: var(--selected); }
 .wf-run-ended { padding-left: 15px; margin-top: 2px; color: var(--muted); }
+/* The run going on now, at the top of the panel: how it stands, then its path. */
+.wf-live .check-line { margin-top: 0; }
+/* A run's path, step by step, under its row: who and when, then how it went. */
+.wf-path { list-style: none; margin: 2px 0 var(--s); padding: 0 0 0 15px; display: flex; flex-direction: column; }
+.wf-path-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--s); width: 100%; padding: 4px var(--s); border: none; box-shadow: none;
+  background: none; border-radius: var(--r-row); color: var(--ink); text-align: left; font: var(--small) var(--sans);
+}
+button.wf-path-row:hover { background: var(--hover); filter: none; }
+.wf-path-step { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wf-path-time { color: var(--faint); white-space: nowrap; }
+.wf-path-how { grid-column: 1 / -1; color: var(--muted); overflow-wrap: anywhere; }
+.wf-path-how.info { color: var(--info); }
+.wf-path-how.warn { color: var(--warn); }
+.wf-path-how.bad { color: var(--bad); }
 /* On a phone the header leads with Back, and Open channel is its icon alone. */
 @media (max-width: 720px) {
   .wf-head button.wf-back { display: inline-flex; }

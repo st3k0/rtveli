@@ -17,6 +17,7 @@ use crate::app::{App, Pane, Places};
 use crate::{poll, scenes, ui};
 
 mod canvas_multi;
+mod run_path;
 
 const SIZE: (f32, f32) = (1240.0, 760.0);
 

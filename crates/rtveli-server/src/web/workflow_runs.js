@@ -1,6 +1,6 @@
 // Runs on the workflow canvas (workflow.js draws the canvas itself): which card a run is on, the
-// chip and buttons drawn over that card, the past run picked in the panel, and the pill naming it,
-// as the desktop app shows them (crates/rtveli-app/src/app/workflow.rs, ui/workflow_canvas.rs).
+// chip and buttons drawn over that card, the path it took, the past run picked in the panel, and
+// the pill naming it, as the desktop app shows them (crates/rtveli-app/src/app/workflow.rs, ui/workflow_canvas.rs).
 // All of it is drawn over the draft and never part of it. workflow.js makes this once, with the
 // canvas's own helpers as C, the first time it needs it.
 "use strict";
@@ -38,6 +38,94 @@ function flowRuns(C) {
       default: return tr("Stopped here");
     }
   }
+  // The run's path on the canvas, as the desktop draws it: how many times each card ran, and the
+  // lines it went along, `m{from}>{to}` for a main line and `b{from}>{to}` for a branch. As the
+  // desktop's Path::of, how a step ended says which: rejected or failed went on by its branch,
+  // anything else by its main line. Only lines the draft still has are drawn, so one is lit only
+  // when it's the line the run went by and still leads to the next step on the path; another line
+  // that leads there now stays unlit. Runs from before paths were kept mark nothing beyond their
+  // end step.
+  const cardOfStep = (f, id) => { const i = f.draft.steps.findIndex((s) => s.id === id); return i < 0 ? null : i; };
+  function pathMarks(f, shown) {
+    const counts = new Map(), trod = new Set(), path = shown?.run.path ?? [];
+    // Every run starts at Start, so its line to the first step on the path is lit too.
+    let before = path.length ? [C.START, "done"] : null;
+    for (const e of path) {
+      const n = cardOfStep(f, e.step);
+      if (n != null) counts.set(n, (counts.get(n) ?? 0) + 1);
+      if (before && before[0] != null && n != null) {
+        const byBranch = before[1] === "rejected" || before[1] === "failed";
+        trod.add(`${byBranch ? "b" : "m"}${before[0]}>${n}`);
+      }
+      before = [n, e.outcome.type];
+    }
+    return { counts, trod };
+  }
+  // A visited card: "2×" when it ran more than once, at the left of its head after any status
+  // chip, and a faint ring unless it's the card the run is on or ended at.
+  function markVisit(f, n, card, shown) {
+    const count = f.path?.counts.get(n);
+    if (!count) return;
+    if (count > 1) {
+      const chip = el("span", { class: "wf-count" }, trf("{count}×", { count }));
+      const head = card.querySelector(".wf-card-head"), status = head.querySelector(".wf-chip");
+      if (status) status.after(chip);
+      else head.prepend(chip);
+    }
+    if (!shown) card.classList.add("run-visited");
+  }
+  // What a step's time on the path came to, in words.
+  function outcomeWord(o) {
+    switch (o.type) {
+      case "running": return tr("Working");
+      case "waiting": return tr("Waiting for you");
+      case "done": return tr("Done");
+      case "approved": return tr("Approved");
+      case "rejected": return o.note ? trf("Rejected: “{note}”", { note: o.note }) : tr("Rejected");
+      case "failed": return trf("Failed: {why}", { why: o.why });
+      case "stopped": return tr("Stopped");
+      // An outcome this client doesn't know, from a newer server.
+      default: return "—";
+    }
+  }
+  const hhmm = (at) => new Date(at).toLocaleTimeString(dateLocale(), { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  const OUTCOME_TONES = { running: "info", waiting: "warn", failed: "bad" };
+  // The run's path, step by step, under its row in the panel, as the desktop's: each step's number,
+  // who did it and when it started (HH:MM), with how it went under them. Pressing a row selects its
+  // card. Null for an old run. Its ids name the run, as the desktop's keys do, so the live run's
+  // list and a picked past run's never share one.
+  function pathList(f, r) {
+    if (!r?.path?.length) return null;
+    const saved = C.saved(f);
+    return el("ol", { class: "wf-path", id: `workflow-path-${r.id}` }, r.path.map((e, i) => {
+      const n = cardOfStep(f, e.step);
+      const s = n != null ? f.draft.steps[n] : saved?.steps.find((x) => x.id === e.step);
+      const who = !s ? tr("No longer in this workflow") : s.type === "approve" ? tr("Your approval") : s.agent != null ? agentName(s.agent) : tr("No agent");
+      const time = hhmm(e.started_at), how = outcomeWord(e.outcome);
+      const label = trf("Step {number}, {who}: {outcome}, {time}", { number: e.number, who, outcome: how, time });
+      const parts = [el("span", { class: "wf-path-step", "aria-hidden": "true" }, trf("Step {number} · {name}", { number: e.number, name: who })),
+        el("span", { class: "wf-path-time", "aria-hidden": "true" }, time),
+        el("span", { class: `wf-path-how ${OUTCOME_TONES[e.outcome.type] ?? ""}`, "aria-hidden": "true" }, how)];
+      return el("li", {}, n == null ? el("div", { class: "wf-path-row", id: `workflow-path-${r.id}-${i}`, role: "group", "aria-label": label }, ...parts)
+        : el("button", { type: "button", class: "wf-path-row", id: `workflow-path-${r.id}-${i}`, "aria-label": label, onclick: () => goTo(f, n) }, ...parts));
+    }));
+  }
+  // Show, or a path row pressed: the camera centres the card at the same zoom when any of it is out
+  // of view, and the card is selected and focused.
+  function goTo(f, n) {
+    if (outOfView(f, n)) {
+      const p = f.draft.steps[n].at, z = f.cam.z;
+      C.setCam(f, f.size[0] / 2 - (p.x + C.STEP_W / 2) * z, f.size[1] / 2 - (p.y + C.STEP_H / 2) * z, z);
+      f.cam.moved = true;
+    }
+    C.select(f, { card: n }, false);
+    f.world.querySelector(`[data-card="${n}"]`)?.focus({ preventScroll: true });
+  }
+  function outOfView(f, n) {
+    if (!f.size[0]) return false;
+    const p = f.draft.steps[n].at, { x, y, z } = f.cam, left = p.x * z + x, top = p.y * z + y;
+    return left < 0 || top < 0 || left + C.STEP_W * z > f.size[0] || top + C.STEP_H * z > f.size[1];
+  }
   const waiting = (shown) => Boolean(shown?.live && shown.kind === "waiting");
   // Whether a reject note is open on the live run's card: the same draft the chat's card shows.
   const noting = (shown) => waiting(shown) && notingOn(shown.run.id, shown.run.step_id);
@@ -45,7 +133,7 @@ function flowRuns(C) {
   // chat, an answer goes), the cards are drawn again.
   function overlayKey(f) {
     const s = runShown(f);
-    return s ? JSON.stringify([s.run.id, s.run.status, s.run.step_id, s.card, s.kind, noting(s) && state.rejecting.text, waiting(s) && answering(s.run.id, s.run.step_id)]) : "";
+    return s ? JSON.stringify([s.run.id, s.run.status, s.run.step_id, s.card, s.kind, (s.run.path ?? []).map((e) => `${e.step}:${e.outcome.type}`).join(), noting(s) && state.rejecting.text, waiting(s) && answering(s.run.id, s.run.step_id)]) : "";
   }
   // Picking a past run in the panel, or letting it go (null).
   function pickRun(f, r) {
@@ -63,17 +151,7 @@ function flowRuns(C) {
   // view, or there's no live run on a card.
   function away(f) {
     const s = runShown(f);
-    if (!s?.live || s.card == null || !f.size[0]) return null;
-    const p = f.draft.steps[s.card].at, { x, y, z } = f.cam, left = p.x * z + x, top = p.y * z + y;
-    return left < 0 || top < 0 || left + C.STEP_W * z > f.size[0] || top + C.STEP_H * z > f.size[1] ? s : null;
-  }
-  // Show: the camera centres the card, at the same zoom, and the card is selected and focused.
-  function goTo(f, n) {
-    const p = f.draft.steps[n].at, z = f.cam.z;
-    C.setCam(f, f.size[0] / 2 - (p.x + C.STEP_W / 2) * z, f.size[1] / 2 - (p.y + C.STEP_H / 2) * z, z);
-    f.cam.moved = true;
-    C.select(f, { card: n }, false);
-    f.world.querySelector(`[data-card="${n}"]`)?.focus({ preventScroll: true });
+    return s?.live && s.card != null && outOfView(f, s.card) ? s : null;
   }
   // The pill at the canvas's top right says which past run it shows, so a closed panel still does;
   // with none picked, that the live run's card is out of view, with Show to go to it. The camera
@@ -130,5 +208,5 @@ function flowRuns(C) {
     return true;
   }
 
-  return { stepOf, runShown, chipWord, waiting, noting, overlayKey, pickRun, drawPill, runChip, waitingBody, escape };
+  return { stepOf, runShown, chipWord, waiting, noting, overlayKey, pickRun, drawPill, runChip, waitingBody, escape, pathMarks, markVisit, pathList };
 }

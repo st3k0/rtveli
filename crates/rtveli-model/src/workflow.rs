@@ -483,6 +483,54 @@ pub struct Run {
     pub step_id: StepId,
     pub started_at: Timestamp,
     pub finished_at: Option<Timestamp>,
+    /// Every step the run has gone through, in order, a step once each time it ran. Empty for
+    /// runs from before paths were kept.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub path: Vec<RunStep>,
+}
+
+/// One time a run went through a step.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunStep {
+    pub step: StepId,
+    /// The step's place in the list when it ran, from 1, so "step 3" stays true after edits.
+    pub number: usize,
+    pub started_at: Timestamp,
+    pub finished_at: Option<Timestamp>,
+    pub outcome: StepOutcome,
+}
+
+/// How a run's time on one step went.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum StepOutcome {
+    /// An agent is working on the step.
+    Running,
+    /// An approval is waiting for the user.
+    Waiting,
+    /// The agent finished the step.
+    Done,
+    Approved,
+    Rejected {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+    },
+    Failed {
+        why: String,
+    },
+    /// The run was stopped, or the step was removed or changed, while it was on the step.
+    Stopped,
+    /// An outcome this build doesn't know, from a newer one, so a path from a newer build still
+    /// loads rather than stopping the workspace opening.
+    #[serde(other)]
+    Unknown,
+}
+
+impl StepOutcome {
+    /// Whether the step is still going: an agent working on it, or an approval waiting.
+    pub fn is_open(&self) -> bool {
+        matches!(self, StepOutcome::Running | StepOutcome::Waiting)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -539,6 +587,19 @@ mod tests {
 
     fn weekly(days: &[Weekday], hour: u8, minute: u8) -> Schedule {
         Schedule { days: days.to_vec(), hour, minute }
+    }
+
+    #[test]
+    fn an_outcome_from_a_newer_build_reads_as_unknown() {
+        let newer: StepOutcome = serde_json::from_str(r#"{"type":"skipped","by":"Ada"}"#).unwrap();
+        assert_eq!(newer, StepOutcome::Unknown);
+        let json = serde_json::to_string(&StepOutcome::Unknown).unwrap();
+        assert_eq!(json, r#"{"type":"unknown"}"#);
+        assert_eq!(serde_json::from_str::<StepOutcome>(&json).unwrap(), StepOutcome::Unknown);
+        let failed = StepOutcome::Failed { why: "no reply".into() };
+        let json = serde_json::to_string(&failed).unwrap();
+        assert_eq!(serde_json::from_str::<StepOutcome>(&json).unwrap(), failed, "known outcomes still decode");
+        assert!(!StepOutcome::Unknown.is_open());
     }
 
     #[test]
@@ -653,6 +714,7 @@ mod tests {
             step_id: StepId(3),
             started_at: Timestamp(0),
             finished_at: None,
+            path: Vec::new(),
         };
         assert_eq!(spec.step_of(&run), Some(2), "by id, whatever the index says");
         assert_eq!(spec.step_of(&Run { step_id: StepId(9), ..run.clone() }), None, "removed");

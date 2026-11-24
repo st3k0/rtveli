@@ -268,10 +268,12 @@ function flowPanel(C) {
       el("p", { class: "help", id: "selection-help" }, tr("Drag one to move them all. Shift-click a step to add it or take it away.")))].filter(Boolean);
   }
 
-  // The workflow's own fields: its name, channel, when it runs, Paused, and its past runs.
+  // The workflow's own fields: the run going on now, step by step, then its name, channel, when it
+  // runs, Paused, and its past runs.
   function fields(f, close) {
     const d = f.draft, w = C.saved(f), owner = editing();
     const top = close ? el("div", { class: "wf-panel-top" }, el("span", { class: "grow" }), close) : null;
+    f.live = el("div", { class: "wf-field wf-live", id: "workflow-live", hidden: true });
     f.runs = el("div", { class: "wf-runs" });
     const runs = f.id != null ? group(tr("Past runs"), f.runs) : null;
     const paused = el("input", { id: "workflow-paused", type: "checkbox", disabled: !owner });
@@ -281,7 +283,7 @@ function flowPanel(C) {
       el("p", { class: "help" }, tr("A paused workflow keeps its schedule but doesn't run on it.")));
     if (!owner) {
       const channel = channelOf(d.channel);
-      return [top, fact(tr("Channel"), channel ? `#${channel.name}` : "", "workflow-channel"),
+      return [top, f.live, fact(tr("Channel"), channel ? `#${channel.name}` : "", "workflow-channel"),
         fact(tr("When"), C.scheduleWords(w?.schedule) || tr("By hand"), "workflow-when-text"), pausedField, runs].filter(Boolean);
     }
     const name = el("input", { id: "workflow-name", placeholder: tr("Weekly report"), autocomplete: "off" });
@@ -308,17 +310,31 @@ function flowPanel(C) {
     const when = el("div", { class: "wf-when" }, el("label", {}, tr("Days")), dayRow, group(tr("Time"), time, tr("In the server's time zone."), "workflow-time"));
     when.hidden = !d.scheduled;
     scheduled.addEventListener("change", () => { d.scheduled = scheduled.checked; when.hidden = !d.scheduled; C.changed(f); });
-    return [top,
+    return [top, f.live,
       group(tr("Name"), name, tr("What it does, in a few words."), "workflow-name"),
       group(tr("Channel"), channels, tr("Its steps are posted, and its agents work, here.")),
       el("div", { class: "wf-field" }, el("label", { class: "check" }, scheduled, " ", tr("Run on a schedule")), el("p", { class: "help" }, tr("Otherwise it runs when someone presses Run now.")), when),
       pausedField, runs].filter(Boolean);
   }
 
+  // The run going on now, at the top of the panel as the desktop's is under its status line: how
+  // it stands and the steps it went through so far. It comes with the workflow, so it doesn't wait
+  // for the past runs to be read.
+  function drawLive(f) {
+    if (!f.live?.isConnected) return;
+    const r = C.saved(f)?.run, list = r ? C.pathList(f, r) : null;
+    const focus = document.activeElement, keep = f.live.contains(focus) ? focus.id : null;
+    const [word, tone] = RUN_WORDS[r?.status] || [r?.status, ""];
+    f.live.hidden = !list;
+    f.live.replaceChildren(...(list ? [el("span", { class: `check-line ${tone}` }, el("i"), el("span", {}, tr(word))), list] : []));
+    if (keep) document.getElementById(keep)?.focus({ preventScroll: true });
+  }
+
   // Its latest 20 runs: when each started, how, how it ended, and how long it took. Pressing one
   // shows on the canvas where it ended, and pressing it again lets it go; the run under way isn't
-  // picked, as the canvas shows it already.
+  // picked, as the canvas shows it already. Under the picked run, the steps it went through.
   function drawRuns(f) {
+    drawLive(f);
     if (!f.runs || f.id == null || !f.runs.isConnected) return;
     const runs = state.runs?.workflow === f.id ? state.runs : { list: null, error: null };
     const live = C.saved(f)?.run?.id;
@@ -343,7 +359,8 @@ function flowPanel(C) {
         const second = !picked ? null : r.status === "done" ? trf("Finished {time}", { time: ended })
           : C.stepOf(f, r) == null ? tr("Its step is no longer in this workflow.") : trf("Ended {time}", { time: ended });
         return el("li", {}, el("button", { type: "button", class: "wf-run-row", id: `workflow-run-${r.id}`, "aria-pressed": String(picked),
-          onclick: () => C.pickRun(f, picked ? null : r) }, line, second ? el("span", { class: "wf-run-ended", id: "workflow-run-ended" }, second) : null));
+          onclick: () => C.pickRun(f, picked ? null : r) }, line, second ? el("span", { class: "wf-run-ended", id: "workflow-run-ended" }, second) : null),
+          picked ? C.pathList(f, r) : null);
       })));
     if (keep) document.getElementById(keep)?.focus({ preventScroll: true });
   }

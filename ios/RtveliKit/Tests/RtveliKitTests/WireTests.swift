@@ -70,6 +70,13 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
     #expect(snapshot.workflows[1].schedule == Schedule(days: ["monday"], hour: 9, minute: 0))
     #expect(snapshot.workflows[1].nextRunText == "Mon 17 Nov 09:00")
     #expect(snapshot.workflows[1].lastRun?.status == "done")
+    // The live run's path, step by step; a run from before paths has none.
+    let path = snapshot.workflows[0].run?.path ?? []
+    #expect(path.map(\.step) == [1, 2, 1, 3, 2] && path.map(\.number) == [1, 2, 1, 3, 2])
+    #expect(path.map(\.outcome.type) == ["done", "rejected", "failed", "done", "waiting"])
+    #expect(path[1].outcome.note == "Bump the version." && path[2].outcome.why == "the tests failed")
+    #expect(path[0].startedAt == 1762855740000 && path[0].finishedAt == 1762855800000 && path[4].finishedAt == nil)
+    #expect(snapshot.workflows[1].lastRun?.path == nil)
     #expect(snapshot.skills.map(\.name) == ["review"])
 
     // How much of each provider's plan is used.

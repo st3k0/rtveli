@@ -116,6 +116,8 @@ pub const SCENES: &[Scene] = &[
     ("workflow-running", workflow_running),
     ("workflow-waiting", workflow_waiting),
     ("workflow-past-run", workflow_past_run),
+    ("workflow-path", workflow_path),
+    ("workflow-path-live", workflow_path_live),
     ("approval", approval),
     ("approval-rejected", approval_rejected),
     ("palette", palette),
@@ -915,6 +917,52 @@ pub fn workflow_past_run(app: &mut App) {
     if let Some(run) = app.workflow_editor.runs.first().map(|r| r.id) {
         app.select_workflow_run(run);
     }
+}
+
+/// Release round its loop once: Rusa fixed, Dato reviewed, you rejected it with a note, and
+/// back at Rusa's fix it goes again. Stops at the step after `turns` of its agents' turns.
+fn release_loop(app: &mut App, turns: usize) -> rtveli_core::model::WorkflowId {
+    workflow_running(app);
+    let (Some(workflow), Some(harvest)) = (app.workflow_editor.workflow, app.workflow_editor.channel) else {
+        panic!("preview Release")
+    };
+    let replies = [
+        ("Rusa", "Nothing was failing; the suite is green."),
+        ("Dato", "The changes look right."),
+        ("Rusa", "Bumped the version in `Cargo.toml` too."),
+        ("Dato", "Looks right now."),
+        ("Rusa", "v3.1.0 is live."),
+    ];
+    for (n, (name, reply)) in replies.into_iter().take(turns).enumerate() {
+        let Some(agent) = agent_named(app, name) else { panic!("preview team has {name}") };
+        turn(app, agent, harvest, reply);
+        // After each review, the approval: rejected the first time, approved the second.
+        if n == 1 || n == 3 {
+            let Some(run) = app.core.active_run(workflow).map(|r| r.id) else { panic!("preview run waits") };
+            let approve = n == 3;
+            let note = (!approve).then(|| "Bump the version first.".to_string());
+            if let Err(e) = app.core.execute(Command::AnswerApproval { run, step: None, approve, note }) {
+                panic!("preview answer: {e}");
+            }
+        }
+    }
+    app.poll();
+    workflow
+}
+
+/// A past Release run that went round its loop once, picked: the canvas shows the way it went.
+pub fn workflow_path(app: &mut App) {
+    let workflow = release_loop(app, 5);
+    app.edit_workflow(workflow);
+    if let Some(run) = app.workflow_editor.runs.first().map(|r| r.id) {
+        app.select_workflow_run(run);
+    }
+}
+
+/// Release on its second time round: rejected once, Dato is reviewing again.
+pub fn workflow_path_live(app: &mut App) {
+    let workflow = release_loop(app, 3);
+    app.edit_workflow(workflow);
 }
 
 /// Release, the demo's workflow in #harvest: Rusa fixes, Dato reviews, you approve (or it goes

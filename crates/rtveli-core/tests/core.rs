@@ -1042,7 +1042,7 @@ fn sessions_report_the_models_their_provider_offers() {
 
 // Workflows
 
-use rtveli_core::model::{RunStatus, Schedule, Step, Weekday, WorkflowId, WorkflowSpec};
+use rtveli_core::model::{RunStatus, Schedule, Step, StepOutcome, Weekday, WorkflowId, WorkflowSpec};
 
 fn report_workflow(channel: ChannelId, ada: AgentId, schedule: Option<Schedule>) -> WorkflowSpec {
     WorkflowSpec {
@@ -1368,6 +1368,216 @@ fn a_step_that_keeps_coming_round_stops_the_run() {
     );
 }
 
+/// The steps a run went through: each one's id, number and outcome. Checks that every step has
+/// ended, in order, but the one still going.
+fn path_of(run: Option<&rtveli_core::model::Run>) -> Vec<(u32, usize, StepOutcome)> {
+    let path = run.map(|r| r.path.clone()).unwrap_or_default();
+    for (i, step) in path.iter().enumerate() {
+        let last = i + 1 == path.len();
+        assert_eq!(step.finished_at.is_none(), step.outcome.is_open(), "{step:?}");
+        assert!(!step.outcome.is_open() || last, "only the last step can still be going: {path:?}");
+        assert!(step.finished_at.is_none_or(|end| end >= step.started_at), "{step:?}");
+        if let Some(next) = path.get(i + 1) {
+            assert!(next.started_at >= step.started_at, "{path:?}");
+        }
+    }
+    path.into_iter().map(|s| (s.step.0, s.number, s.outcome)).collect()
+}
+
+#[test]
+fn a_runs_path_records_each_step_and_how_it_went() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let launch = group(&mut core, "launch", &[ada]);
+    let report = create_workflow(&mut core, report_workflow(launch, ada, None));
+    let Ok(Outcome::RunStarted(run)) = core.execute(Command::RunWorkflow { workflow: report }) else { panic!("run") };
+    settle(&mut core);
+    assert_eq!(path_of(core.active_run(report)), [(1, 1, StepOutcome::Done), (2, 2, StepOutcome::Waiting)]);
+
+    core.execute(Command::AnswerApproval { run, step: None, approve: true, note: None }).unwrap();
+    settle(&mut core);
+    let done = [(1, 1, StepOutcome::Done), (2, 2, StepOutcome::Approved), (3, 3, StepOutcome::Done)];
+    assert_eq!(path_of(core.last_run(report)), done);
+    let listed = core.workflow_runs(report).unwrap();
+    assert_eq!(path_of(listed.first()), done, "the runs list has the path the store kept");
+}
+
+#[test]
+fn a_rejection_loop_is_kept_in_the_path_with_its_note() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let launch = group(&mut core, "launch", &[ada]);
+    let report = create_workflow(&mut core, report_with_rework(launch, ada));
+    let Ok(Outcome::RunStarted(run)) = core.execute(Command::RunWorkflow { workflow: report }) else { panic!("run") };
+    settle(&mut core);
+    let note = Some("  Add the numbers.  ".to_string());
+    core.execute(Command::AnswerApproval { run, step: None, approve: false, note }).unwrap();
+    settle(&mut core);
+    core.execute(Command::AnswerApproval { run, step: None, approve: true, note: None }).unwrap();
+    settle(&mut core);
+
+    let rejected = StepOutcome::Rejected { note: Some("Add the numbers.".into()) };
+    assert_eq!(
+        path_of(core.last_run(report)),
+        [
+            (1, 1, StepOutcome::Done),
+            (2, 2, rejected),
+            (1, 1, StepOutcome::Done),
+            (2, 2, StepOutcome::Approved),
+            (3, 3, StepOutcome::Done),
+        ]
+    );
+}
+
+#[test]
+fn a_failed_step_and_the_branch_it_took_are_both_in_the_path() {
+    use rtveli_core::model::{Next, StepId, StepKind};
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let stuck = create(&mut core, AgentSpec { provider: fake(&["--limited"]), ..spec("Ada", dir.path(), "") });
+    let grace = create(&mut core, spec("Grace", dir.path(), ""));
+    let launch = group(&mut core, "launch", &[stuck, grace]);
+    let steps = vec![
+        Step {
+            id: StepId(1),
+            kind: StepKind::Ask { agent: stuck, text: "Write it.".into(), on_fail: Some(StepId(3)) },
+            ..Step::ask(stuck, "")
+        },
+        Step { id: StepId(2), next: Next::End, ..Step::approve("Ship it?") },
+        Step { id: StepId(3), next: Next::Step(StepId(2)), ..Step::ask(grace, "Write it instead.") },
+    ];
+    let flow = create_workflow(&mut core, WorkflowSpec { steps, ..report_workflow(launch, stuck, None) });
+    core.execute(Command::RunWorkflow { workflow: flow }).unwrap();
+    settle(&mut core);
+
+    let path = path_of(core.active_run(flow));
+    assert!(
+        matches!(&path[..], [(1, 1, StepOutcome::Failed { why }), (3, 3, StepOutcome::Done), (2, 2, StepOutcome::Waiting)]
+            if !why.is_empty() && !why.ends_with('.')),
+        "{path:?}"
+    );
+}
+
+#[test]
+fn a_cancelled_run_ends_its_step_stopped() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let launch = group(&mut core, "launch", &[ada]);
+    let report = create_workflow(&mut core, report_workflow(launch, ada, None));
+    core.execute(Command::RunWorkflow { workflow: report }).unwrap();
+    core.execute(Command::Cancel { channel: launch }).unwrap();
+    settle(&mut core);
+    assert_eq!(path_of(core.last_run(report)), [(1, 1, StepOutcome::Stopped)]);
+}
+
+#[test]
+fn a_restart_keeps_the_path_and_fails_a_step_it_cut_short() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("rtveli.db");
+    let (waiting, cut_short) = {
+        let mut core = open(&db);
+        let ada = create(&mut core, spec("Ada", dir.path(), ""));
+        let launch = group(&mut core, "launch", &[ada]);
+        let waiting = create_workflow(&mut core, report_workflow(launch, ada, None));
+        core.execute(Command::RunWorkflow { workflow: waiting }).unwrap();
+        settle(&mut core);
+        assert_eq!(status_of(&core, waiting), Some(RunStatus::AwaitingApproval));
+        // Started as Rtveli closes: its first step is under way.
+        let cut_short =
+            create_workflow(&mut core, WorkflowSpec { name: "Notes".into(), ..report_workflow(launch, ada, None) });
+        core.execute(Command::RunWorkflow { workflow: cut_short }).unwrap();
+        (waiting, cut_short)
+    };
+
+    let mut core = open(&db);
+    assert_eq!(path_of(core.active_run(waiting)), [(1, 1, StepOutcome::Done), (2, 2, StepOutcome::Waiting)]);
+    let why = "Rtveli closed in the middle of a step".to_string();
+    assert_eq!(path_of(core.last_run(cut_short)), [(1, 1, StepOutcome::Failed { why })]);
+
+    let run = core.active_run(waiting).map(|r| r.id).unwrap_or_else(|| panic!("the approval was lost"));
+    core.execute(Command::AnswerApproval { run, step: None, approve: true, note: None }).unwrap();
+    settle(&mut core);
+    assert_eq!(
+        path_of(core.last_run(waiting)),
+        [(1, 1, StepOutcome::Done), (2, 2, StepOutcome::Approved), (3, 3, StepOutcome::Done)]
+    );
+}
+
+#[test]
+fn a_restart_between_one_step_ending_and_the_next_starting_fails_the_run_on_its_path() {
+    use rtveli_core::model::{RunStep, RunTrigger, Timestamp};
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("rtveli.db");
+    let (report, first) = {
+        let mut core = open(&db);
+        let ada = create(&mut core, spec("Ada", dir.path(), ""));
+        let launch = group(&mut core, "launch", &[ada]);
+        let report = create_workflow(&mut core, report_workflow(launch, ada, None));
+        let first = core.workflow(report).map(|w| w.spec.steps[0].id).unwrap_or_else(|| panic!("no workflow"));
+        (report, first)
+    };
+    // What an older build left when it stopped between storing step 1 as done and storing step 2
+    // as started: the run still on step 1, its path's last step closed.
+    {
+        let mut store = rtveli_store::Store::open(&db).unwrap();
+        let mut run = store.create_run(report, RunTrigger::Manual).unwrap();
+        run.step_id = first;
+        run.path.push(RunStep {
+            step: first,
+            number: 1,
+            started_at: Timestamp(run.started_at.0 - 10),
+            finished_at: Some(run.started_at),
+            outcome: StepOutcome::Done,
+        });
+        store.update_run(&run).unwrap();
+    }
+
+    let core = open(&db);
+    let run = core.last_run(report).unwrap_or_else(|| panic!("the run was lost"));
+    assert_eq!(run.status, RunStatus::Failed);
+    let why = "Rtveli closed in the middle of a step".to_string();
+    assert_eq!(path_of(Some(run)), [(first.0, 1, StepOutcome::Done), (first.0, 1, StepOutcome::Failed { why })]);
+    assert_eq!(run.path[1].started_at, run.path[0].finished_at.unwrap_or_default(), "it starts when step 1 ended");
+}
+
+#[test]
+fn a_restart_keeps_count_of_how_often_each_step_ran() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("rtveli.db");
+    let reject = |core: &mut Core, report| {
+        let run = core.active_run(report).map(|r| r.id).unwrap_or_else(|| panic!("the run ended"));
+        core.execute(Command::AnswerApproval { run, step: None, approve: false, note: None }).unwrap();
+        settle(core);
+    };
+    let (launch, report) = {
+        let mut core = open(&db);
+        let ada = create(&mut core, spec("Ada", dir.path(), ""));
+        let launch = group(&mut core, "launch", &[ada]);
+        let report = create_workflow(&mut core, report_with_rework(launch, ada));
+        core.execute(Command::RunWorkflow { workflow: report }).unwrap();
+        settle(&mut core);
+        for _ in 0..3 {
+            reject(&mut core, report);
+        }
+        let ran = path_of(core.active_run(report)).iter().filter(|(step, ..)| *step == 1).count();
+        assert_eq!(ran, 4, "step 1 ran four times before the restart");
+        (launch, report)
+    };
+
+    let mut core = open(&db);
+    reject(&mut core, report);
+    assert_eq!(status_of(&core, report), Some(RunStatus::AwaitingApproval), "the fifth time is allowed");
+    reject(&mut core, report);
+    assert_eq!(status_of(&core, report), Some(RunStatus::Failed));
+    assert_eq!(
+        notices(&core, launch).last().map(String::as_str),
+        Some("Workflow “Weekly report” stopped: step 1 ran 5 times in this run.")
+    );
+}
+
 #[test]
 fn a_run_follows_its_step_through_an_edit() {
     let dir = tempfile::tempdir().unwrap();
@@ -1543,7 +1753,7 @@ fn a_step_id_a_past_run_ended_at_is_never_handed_out_again() {
     };
     // A run that ended on step 5, from before the workflow kept its highest id.
     {
-        let store = rtveli_store::Store::open(&db).unwrap();
+        let mut store = rtveli_store::Store::open(&db).unwrap();
         let mut run = store.create_run(report, RunTrigger::Manual).unwrap();
         run.status = RunStatus::Done;
         run.step_id = StepId(5);

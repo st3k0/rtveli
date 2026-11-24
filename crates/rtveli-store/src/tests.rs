@@ -446,6 +446,38 @@ fn the_highest_step_id_covers_removed_steps_and_where_runs_ended() {
 }
 
 #[test]
+fn the_highest_step_id_covers_steps_a_run_passed_through() {
+    use rtveli_model::{RunStatus, RunStep, RunTrigger, StepId, StepOutcome, Timestamp};
+    let mut store = Store::open_in_memory().unwrap();
+    let ada = store.create_agent(&spec("Ada")).unwrap().id;
+    let launch = store.create_channel(&group("launch", &[ada])).unwrap().id;
+    let mut report = weekly_report(launch, ada);
+    for (i, step) in report.steps.iter_mut().enumerate() {
+        step.id = StepId(i as u32 + 1);
+    }
+    let workflow = store.create_workflow(&report).unwrap().id;
+    // A definition saved before the mark was kept, so only the runs know of step 8.
+    let old = r#"{"schedule":null,"steps":[{"id":1,"type":"approve","text":"Ship?"}],"enabled":true}"#;
+    store
+        .conn
+        .execute("UPDATE workflows SET definition = ?1 WHERE id = ?2", rusqlite::params![old, workflow.0])
+        .unwrap();
+    let passed = |id| RunStep {
+        step: StepId(id),
+        number: 1,
+        started_at: Timestamp(1),
+        finished_at: Some(Timestamp(2)),
+        outcome: StepOutcome::Done,
+    };
+    let mut run = store.create_run(workflow, RunTrigger::Manual).unwrap();
+    run.status = RunStatus::Done;
+    run.step_id = StepId(1);
+    run.path = vec![passed(8), passed(1)];
+    store.update_run(&run).unwrap();
+    assert_eq!(store.last_step_id(workflow).unwrap(), 8, "step 8 is on the run's path, not where it ended");
+}
+
+#[test]
 fn runs_are_saved_and_active_ones_found_again() {
     use rtveli_model::{RunStatus, RunTrigger, Timestamp};
     let mut store = Store::open_in_memory().unwrap();
@@ -494,6 +526,99 @@ fn runs_saved_before_step_ids_keep_their_step() {
     let runs = store.active_runs().unwrap();
     assert_eq!(runs.len(), 1);
     assert_eq!((runs[0].status, runs[0].step, runs[0].step_id), (RunStatus::AwaitingApproval, 1, StepId(0)));
+}
+
+#[test]
+fn a_runs_path_is_saved_with_it_and_kept_up_to_date() {
+    use rtveli_model::{RunStatus, RunStep, RunTrigger, StepId, StepOutcome, Timestamp};
+    let mut store = Store::open_in_memory().unwrap();
+    let ada = store.create_agent(&spec("Ada")).unwrap().id;
+    let launch = store.create_channel(&group("launch", &[ada])).unwrap().id;
+    let workflow = store.create_workflow(&weekly_report(launch, ada)).unwrap().id;
+    let step = |id, number, outcome| RunStep {
+        step: StepId(id),
+        number,
+        started_at: Timestamp(10),
+        finished_at: None,
+        outcome,
+    };
+
+    let mut run = store.create_run(workflow, RunTrigger::Manual).unwrap();
+    run.path.push(step(1, 1, StepOutcome::Running));
+    store.update_run(&run).unwrap();
+    assert_eq!(store.latest_run(workflow).unwrap().unwrap().path, run.path);
+
+    run.path[0].outcome = StepOutcome::Failed { why: "the agent stopped".into() };
+    run.path[0].finished_at = Some(Timestamp(20));
+    run.path.push(step(2, 2, StepOutcome::Waiting));
+    run.status = RunStatus::AwaitingApproval;
+    store.update_run(&run).unwrap();
+    assert_eq!(store.active_runs().unwrap(), std::slice::from_ref(&run), "the last step changed, one was added");
+
+    run.path[1].outcome = StepOutcome::Rejected { note: Some("Shorter, please.".into()) };
+    run.path.push(step(1, 1, StepOutcome::Stopped));
+    run.status = RunStatus::Cancelled;
+    store.update_run(&run).unwrap();
+    assert_eq!(store.runs(workflow, 10).unwrap(), [run]);
+}
+
+#[test]
+fn a_step_outcome_that_does_not_decode_loads_as_unknown() {
+    use rtveli_model::{RunStatus, RunStep, RunTrigger, StepId, StepOutcome, Timestamp};
+    let mut store = Store::open_in_memory().unwrap();
+    let ada = store.create_agent(&spec("Ada")).unwrap().id;
+    let launch = store.create_channel(&group("launch", &[ada])).unwrap().id;
+    let workflow = store.create_workflow(&weekly_report(launch, ada)).unwrap().id;
+    let mut run = store.create_run(workflow, RunTrigger::Manual).unwrap();
+    let step = |id, outcome| RunStep {
+        step: StepId(id),
+        number: id as usize,
+        started_at: Timestamp(10),
+        finished_at: Some(Timestamp(20)),
+        outcome,
+    };
+    run.path = vec![step(1, StepOutcome::Done), step(2, StepOutcome::Done), step(3, StepOutcome::Running)];
+    run.path[2].finished_at = None;
+    store.update_run(&run).unwrap();
+    let damage = |seq: i64, outcome: &str| {
+        store
+            .conn
+            .execute(
+                "UPDATE workflow_run_steps SET outcome = ?1 WHERE run_id = ?2 AND seq = ?3",
+                rusqlite::params![outcome, run.id.0, seq],
+            )
+            .unwrap()
+    };
+    assert_eq!(damage(0, "not json {"), 1);
+    assert_eq!(damage(1, r#"{"type":"skipped"}"#), 1);
+
+    let active = store.active_runs().unwrap();
+    assert_eq!(active.len(), 1, "the run still loads");
+    let outcomes: Vec<_> = active[0].path.iter().map(|s| s.outcome.clone()).collect();
+    assert_eq!(outcomes, [StepOutcome::Unknown, StepOutcome::Unknown, StepOutcome::Running]);
+    assert_eq!(store.latest_run(workflow).unwrap().unwrap().status, RunStatus::Running);
+}
+
+#[test]
+fn runs_from_before_paths_load_with_an_empty_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rtveli.db");
+    {
+        let mut conn = Connection::open(&path).unwrap();
+        migrations::migrate_to(&mut conn, 27).unwrap();
+        conn.execute_batch(
+            r#"INSERT INTO channels (id, kind, name, created_at, updated_at) VALUES (3, 'group', 'launch', 1, 1);
+               INSERT INTO workflows (id, name, channel_id, definition, created_at, updated_at)
+                   VALUES (5, 'Release', 3, '{"schedule":null,"steps":[{"id":1,"type":"approve","text":"Ship?"}],"enabled":true}', 1, 1);
+               INSERT INTO workflow_runs (workflow_id, trigger, status, step, started_at, finished_at, step_id)
+                   VALUES (5, 'manual', 'done', 0, 2, 3, 1);"#,
+        )
+        .unwrap();
+    }
+    let store = Store::open(&path).unwrap();
+    let runs = store.runs(rtveli_model::WorkflowId(5), 10).unwrap();
+    assert_eq!(runs.len(), 1);
+    assert!(runs[0].path.is_empty(), "{:?}", runs[0].path);
 }
 
 #[test]

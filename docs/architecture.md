@@ -313,8 +313,8 @@ in the computer's time zone, computed with `jiff` so daylight-saving changes com
   every step can be reached from the first by `next` and branches, and that `next` links alone
   never go round in a circle (the error names the steps in it). A loop through a branch is allowed,
   since a person rejecting or a step failing is what sends the run round; to keep one from running
-  forever, the core counts how often each step has run in each run (`step_counts`, in memory only,
-  cleared when the run ends) and stops the run as failed when a step would run a sixth time
+  forever, the core counts how often each step has run in each run (`step_counts`, in memory,
+  cleared when the run ends, and counted again from the run's path after a restart) and stops the run as failed when a step would run a sixth time
   (`MAX_STEP_RUNS`, "step 1 ran 5 times in this run"). When a branch is taken the channel gets a
   line saying where the run went and why, and the agent's prompt for the step it lands on starts
   with why it's there (`prompt::Branched`): which approval was rejected and the note, or which step
@@ -348,15 +348,20 @@ in the computer's time zone, computed with `jiff` so daylight-saving changes com
   canvas from the workflow's active run, or the past run picked in **Past runs** instead: a ring and
   a status on the card the run is on, or ended at. They find that card by the run's `step_id` (by
   its place in the saved workflow when it's 0, for runs from before steps had ids), as
-  `WorkflowSpec::step_of` does, and mark none when the draft no longer has it. Only the run's
-  current or last step is known, not its path. The overlay sits beside the draft and never changes
+  `WorkflowSpec::step_of` does, and mark none when the draft no longer has it. From the run's
+  `path` they also outline every card it passed through (with a count, "2×", on a step that ran
+  more than once), draw the lines between consecutive path steps, from Start on, in the accent, and
+  list the path in the panel under the run (`ui/workflow_path.rs`, `web/workflow_runs.js`), each row
+  selecting its card; a run with an empty path, from before paths were kept, gets only its end
+  step marked. The overlay sits beside the draft and never changes
   it, so it never makes the draft unsaved. The web client sends each step's id and position back,
   as the desktop does. Whoever saves,
   the core stores the steps in one order (`WorkflowSpec::put_in_order`: the chain from the first
   step, then the steps only branches reach), and also on load, giving ids to steps saved without
   them, so every client, error and "at step N" numbers the steps the same way. New ids never reuse
   one the workflow had before: the stored definition keeps the highest id ever used
-  (`last_step_id`, raised on load to cover the steps and where its runs ended), and a save that sends
+  (`last_step_id`, raised on load to cover the steps, where its runs ended and the steps in their
+  paths), and a save that sends
   a removed step's id for a new step gets a fresh one, with its links rewritten.
 - **Undo.** Both editors keep a history of whole drafts (at most 100) for the workflow being edited:
   each change to the draft is one step, typing in one field is one step per visit, and arrow moves of
@@ -370,7 +375,11 @@ in the computer's time zone, computed with `jiff` so daylight-saving changes com
   added in migration 27), so editing the workflow mid-run keeps it on the same step wherever that
   step now sits; `Run.step`, the step's place in the list, is kept for showing "at step 2" and is
   updated when an edit moves the step. Runs saved before steps had ids have `step_id` 0 and go by
-  `step`. An edit that removes the step a run is on, or turns it into another kind, stops the run
+  `step`. A run also keeps its path (`Run.path`): a `RunStep` for every step it starts, in order,
+  with the step's id and number, when it started and finished, and its `StepOutcome` (running,
+  waiting, done, approved, rejected with the note, failed with why, stopped). They're stored in
+  `workflow_run_steps` (migration 28), written with the run in one transaction, so a branch or a
+  loop is just the next entry; runs from before have an empty path. An edit that removes the step a run is on, or turns it into another kind, stops the run
   (Cancelled) and says so; so does taking the run's step out of its agent's queue, which isn't a
   failure and doesn't follow `on_fail`. On start, a run waiting for approval keeps
   waiting (unless its step is gone or is no longer an approval, when it fails); a run that was

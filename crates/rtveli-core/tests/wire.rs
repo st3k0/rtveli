@@ -16,8 +16,9 @@ use rtveli_core::model::{
     ChannelId, ChannelKind, ChannelSpec, DaySpend, Effort, FileEdit, HookId, Limit, Look, McpServerSpec, Message,
     MessageBody, MessageId, ModelOption, ModelPrice, ModelShare, Next, PermissionKind, PermissionOption,
     PermissionRequest, Person, PersonId, Point, Provider, ProviderKind, Reply, RequestId, Role, Run, RunId, RunStatus,
-    RunTrigger, Schedule, Shape, Share, Skill, SkillId, SkillSpec, Spend, Step, StepId, StepKind, Swatch, TaskId,
-    Timestamp, Tokens, ToolCall, ToolStatus, UsageReport, UsageWindow, Weekday, Workflow, WorkflowId, WorkflowSpec,
+    RunStep, RunTrigger, Schedule, Shape, Share, Skill, SkillId, SkillSpec, Spend, Step, StepId, StepKind, StepOutcome,
+    Swatch, TaskId, Timestamp, Tokens, ToolCall, ToolStatus, UsageReport, UsageWindow, Weekday, Workflow, WorkflowId,
+    WorkflowSpec,
 };
 use rtveli_core::{
     AgentState, Asking, BranchState, ChannelMessages, ChannelState, Command, EarlierMessages, Need, Outcome, Preview,
@@ -39,6 +40,10 @@ const LAUNCH: ChannelId = ChannelId(1);
 
 fn at(minutes: i64) -> Timestamp {
     Timestamp(T0 + minutes * 60_000)
+}
+
+fn run_step(id: u32, number: usize, start: i64, end: Option<i64>, outcome: StepOutcome) -> RunStep {
+    RunStep { step: StepId(id), number, started_at: at(start), finished_at: end.map(at), outcome }
 }
 
 fn rusa() -> Author {
@@ -298,6 +303,14 @@ fn snapshot() -> Snapshot {
                     step_id: StepId(2),
                     started_at: at(9),
                     finished_at: None,
+                    // Rejected once, then the checks failed and Dato fixed them.
+                    path: vec![
+                        run_step(1, 1, 9, Some(10), StepOutcome::Done),
+                        run_step(2, 2, 10, Some(11), StepOutcome::Rejected { note: Some("Bump the version.".into()) }),
+                        run_step(1, 1, 11, Some(12), StepOutcome::Failed { why: "the tests failed".into() }),
+                        run_step(3, 3, 12, Some(13), StepOutcome::Done),
+                        run_step(2, 2, 13, None, StepOutcome::Waiting),
+                    ],
                 }),
                 last_run: None,
                 next_run_at: None,
@@ -316,6 +329,8 @@ fn snapshot() -> Snapshot {
                     step_id: StepId(1),
                     started_at: at(-60),
                     finished_at: Some(at(-55)),
+                    // A run from before paths were kept.
+                    path: Vec::new(),
                 }),
                 next_run_at: Some(at(7 * 24 * 60)),
                 schedule_text: Some("Mondays at 09:00".into()),

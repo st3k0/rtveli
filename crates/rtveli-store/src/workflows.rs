@@ -1,6 +1,6 @@
 use rtveli_model::{
-    ChannelId, Point, Run, RunId, RunStatus, RunTrigger, Schedule, Step, StepId, Timestamp, Workflow, WorkflowId,
-    WorkflowSpec,
+    ChannelId, Point, Run, RunId, RunStatus, RunStep, RunTrigger, Schedule, Step, StepId, StepOutcome, Timestamp,
+    Workflow, WorkflowId, WorkflowSpec,
 };
 use rusqlite::{OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
@@ -86,8 +86,8 @@ impl Store {
         Ok(Workflow { id, spec: spec.clone() })
     }
 
-    /// The highest step id the workflow has ever used: in its steps, in its stored mark, or as
-    /// the step one of its runs is on or ended at. Stored as its mark when that is higher, so
+    /// The highest step id the workflow has ever used: in its steps, in its stored mark, as the
+    /// step one of its runs is on or ended at, or anywhere in a run's path. Stored as its mark when that is higher, so
     /// the mark covers ids from before it was kept.
     pub fn last_step_id(&self, id: WorkflowId) -> Result<u32> {
         let (mut definition, runs) = self.stored_definition(id)?;
@@ -101,12 +101,16 @@ impl Store {
         Ok(mark)
     }
 
-    /// The workflow's stored definition, and the highest step id its runs name (0 if none).
+    /// The workflow's stored definition, and the highest step id its runs name, where they are or
+    /// anywhere on their paths (0 if none).
     fn stored_definition(&self, id: WorkflowId) -> Result<(Definition, u32)> {
         let (definition, runs): (String, u32) = self
             .conn
             .prepare_cached(
-                "SELECT definition, (SELECT COALESCE(MAX(step_id), 0) FROM workflow_runs WHERE workflow_id = ?1) \
+                "SELECT definition, MAX( \
+                     (SELECT COALESCE(MAX(step_id), 0) FROM workflow_runs WHERE workflow_id = ?1), \
+                     (SELECT COALESCE(MAX(s.step_id), 0) FROM workflow_run_steps s \
+                      JOIN workflow_runs r ON r.id = s.run_id WHERE r.workflow_id = ?1)) \
                  FROM workflows WHERE id = ?1",
             )?
             .query_row([id.0], |r| Ok((r.get(0)?, r.get(1)?)))
@@ -162,22 +166,46 @@ impl Store {
             step_id: StepId::default(),
             started_at: at,
             finished_at: None,
+            path: Vec::new(),
         })
     }
 
-    /// Save a run's status, step and end.
-    pub fn update_run(&self, run: &Run) -> Result<()> {
-        self.conn
-            .prepare_cached(
-                "UPDATE workflow_runs SET status = ?2, step = ?3, step_id = ?4, finished_at = ?5 WHERE id = ?1",
-            )?
-            .execute(params![
-                run.id.0,
-                run.status.as_str(),
-                run.step as i64,
-                run.step_id.0,
-                run.finished_at.map(|t| t.0)
-            ])?;
+    /// Save a run's status, step, end and path, together, so the path never disagrees with the
+    /// run. A path only grows, and only its last steps change, but every step is written so one
+    /// missed save is caught up by the next.
+    pub fn update_run(&mut self, run: &Run) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.prepare_cached(
+            "UPDATE workflow_runs SET status = ?2, step = ?3, step_id = ?4, finished_at = ?5 WHERE id = ?1",
+        )?
+        .execute(params![
+            run.id.0,
+            run.status.as_str(),
+            run.step as i64,
+            run.step_id.0,
+            run.finished_at.map(|t| t.0)
+        ])?;
+        {
+            let mut stmt = tx.prepare_cached(
+                "INSERT INTO workflow_run_steps (run_id, seq, step_id, number, started_at, finished_at, outcome)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                 ON CONFLICT (run_id, seq) DO UPDATE SET
+                     step_id = excluded.step_id, number = excluded.number, started_at = excluded.started_at,
+                     finished_at = excluded.finished_at, outcome = excluded.outcome",
+            )?;
+            for (seq, step) in run.path.iter().enumerate() {
+                stmt.execute(params![
+                    run.id.0,
+                    seq as i64,
+                    step.step.0,
+                    step.number as i64,
+                    step.started_at.0,
+                    step.finished_at.map(|t| t.0),
+                    serde_json::to_string(&step.outcome)?
+                ])?;
+            }
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -187,7 +215,7 @@ impl Store {
             "SELECT {RUN_COLUMNS} FROM workflow_runs WHERE status IN ('running', 'awaiting_approval') ORDER BY id"
         ))?;
         let rows = stmt.query_map([], RunRow::read)?;
-        rows.map(|row| row?.into_run()).collect()
+        rows.map(|row| self.with_path(row?.into_run()?)).collect()
     }
 
     /// The workflow's latest `limit` runs, newest first.
@@ -196,7 +224,7 @@ impl Store {
             "SELECT {RUN_COLUMNS} FROM workflow_runs WHERE workflow_id = ?1 ORDER BY id DESC LIMIT ?2"
         ))?;
         let rows = stmt.query_map(params![workflow.0, limit as i64], RunRow::read)?;
-        rows.map(|row| row?.into_run()).collect()
+        rows.map(|row| self.with_path(row?.into_run()?)).collect()
     }
 
     /// The workflow's latest run, if it has run.
@@ -207,8 +235,40 @@ impl Store {
             ))?
             .query_row([workflow.0], RunRow::read)
             .optional()?
-            .map(RunRow::into_run)
+            .map(|row| self.with_path(row.into_run()?))
             .transpose()
+    }
+
+    /// `run` with the steps it went through, in order.
+    fn with_path(&self, mut run: Run) -> Result<Run> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT step_id, number, started_at, finished_at, outcome FROM workflow_run_steps
+             WHERE run_id = ?1 ORDER BY seq",
+        )?;
+        let rows = stmt.query_map([run.id.0], |r| {
+            Ok((
+                r.get::<_, u32>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, Option<i64>>(3)?,
+                r.get::<_, String>(4)?,
+            ))
+        })?;
+        run.path = rows
+            .map(|row| {
+                let (step, number, started_at, finished_at, outcome) = row?;
+                Ok(RunStep {
+                    step: StepId(step),
+                    number: usize::try_from(number).unwrap_or(0),
+                    started_at: Timestamp(started_at),
+                    finished_at: finished_at.map(Timestamp),
+                    // An outcome that doesn't decode, from a newer build or a damaged row, is
+                    // shown as unknown rather than stopping the workspace opening.
+                    outcome: serde_json::from_str::<StepOutcome>(&outcome).unwrap_or(StepOutcome::Unknown),
+                })
+            })
+            .collect::<Result<_>>()?;
+        Ok(run)
     }
 }
 
@@ -270,6 +330,7 @@ impl RunRow {
             step_id: StepId(self.step_id),
             started_at: Timestamp(self.started_at),
             finished_at: self.finished_at.map(Timestamp),
+            path: Vec::new(),
         })
     }
 }
