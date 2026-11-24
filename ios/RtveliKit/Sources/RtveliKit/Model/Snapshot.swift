@@ -483,15 +483,15 @@ public struct WorkflowState: Decodable, Hashable, Sendable, Identifiable {
     public var run: Run?
     /// The run before, once it ended.
     public var lastRun: Run?
-    /// "Every Monday at 09:00"; nil for a workflow started only by hand.
-    public var scheduleText: String?
+    /// When it runs by itself; nil for a workflow started only by hand. Its words are
+    /// `schedule.words`, in the phone's language, not the server's English `schedule_text`.
+    public var schedule: Schedule?
     /// The next run in the server's time zone: "Mon 9 Nov 09:00".
     public var nextRunText: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, name, channel, enabled, run
+        case id, name, channel, enabled, run, schedule
         case lastRun = "last_run"
-        case scheduleText = "schedule_text"
         case nextRunText = "next_run_text"
     }
 
@@ -503,13 +503,13 @@ public struct WorkflowState: Decodable, Hashable, Sendable, Identifiable {
         enabled = (try? c.decodeIfPresent(Bool.self, forKey: .enabled)) ?? true
         run = try c.decodeIfPresent(Run.self, forKey: .run)
         lastRun = try? c.decodeIfPresent(Run.self, forKey: .lastRun)
-        scheduleText = try? c.decodeIfPresent(String.self, forKey: .scheduleText)
+        schedule = try? c.decodeIfPresent(Schedule.self, forKey: .schedule)
         nextRunText = try? c.decodeIfPresent(String.self, forKey: .nextRunText)
     }
 
     init(
         id: WorkflowID, name: String, channel: ChannelID, enabled: Bool = true, run: Run? = nil, lastRun: Run? = nil,
-        scheduleText: String? = nil, nextRunText: String? = nil
+        schedule: Schedule? = nil, nextRunText: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -517,8 +517,22 @@ public struct WorkflowState: Decodable, Hashable, Sendable, Identifiable {
         self.enabled = enabled
         self.run = run
         self.lastRun = lastRun
-        self.scheduleText = scheduleText
+        self.schedule = schedule
         self.nextRunText = nextRunText
+    }
+}
+
+/// When a workflow runs by itself: on these days, or every day when there are none, at this time.
+public struct Schedule: Decodable, Hashable, Sendable {
+    /// "monday" … "sunday".
+    public var days: [String]
+    public var hour: Int
+    public var minute: Int
+
+    public init(days: [String], hour: Int, minute: Int) {
+        self.days = days
+        self.hour = hour
+        self.minute = minute
     }
 }
 

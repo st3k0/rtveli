@@ -231,18 +231,20 @@ const flowCanvas = (() => {
     const short = { monday: tr("Mon"), tuesday: tr("Tue"), wednesday: tr("Wed"), thursday: tr("Thu"), friday: tr("Fri"), saturday: tr("Sat"), sunday: tr("Sun") };
     return trf("{days} at {time}", { days: sorted.map((x) => short[x]).join(", "), time });
   }
-  // What Start says: the server's words while the draft keeps the saved schedule, else the draft's.
+  // What Start says: the draft's schedule, in the reader's words.
   function trigger(f) {
-    const d = f.draft, w = saved(f), time = parseTime(d.time), sch = w?.schedule;
+    const d = f.draft, time = parseTime(d.time);
     if (!d.scheduled || !time || !d.days.length) return tr("When you press Run now");
-    const same = sch && w.schedule_text && sch.hour === time[0] && sch.minute === time[1] && DAYS.filter((x) => d.days.includes(x)).join() === DAYS.filter((x) => sch.days.includes(x)).join();
-    return same ? w.schedule_text : describe(d.days, `${pad(time[0])}:${pad(time[1])}`);
+    return describe(d.days, `${pad(time[0])}:${pad(time[1])}`);
   }
   const parseTime = (text) => {
     const m = /^\s*(\d{1,2}):(\d{2})\s*$/.exec(text);
     return m && +m[1] < 24 && +m[2] < 60 ? [+m[1], +m[2]] : null;
   };
   const pad = (n) => String(n).padStart(2, "0");
+  // A saved workflow's schedule in the reader's words, built here rather than taken from the
+  // server's English `schedule_text`; null when it runs only by hand.
+  const scheduleWords = (sch) => (sch ? describe(sch.days, `${pad(sch.hour)}:${pad(sch.minute)}`) : null);
 
   // The draft, from a saved workflow or for a new one.
   function draftOf(w) {
@@ -305,6 +307,7 @@ const flowCanvas = (() => {
     f.canvas.style.setProperty("--dot-r", `${0.75 * z}px`);
     f.canvas.style.backgroundPosition = `${x - step / 2}px ${y - step / 2}px`;
     f.zoomAmount.textContent = `${Math.round(z * 100)}%`;
+    R().drawPill(f);
   }
 
   // Loading, and keeping each workflow's editor while other pages show.
@@ -312,7 +315,7 @@ const flowCanvas = (() => {
     const f = { id, draft: null, base: "", source: null, stale: false, saving: false, pending: false, error: null, confirmDelete: false,
       cam: { x: 0, y: 0, z: 1, moved: false }, size: [0, 0], selected: null, hover: null, drag: null, pointers: new Map(), pinch: null,
       lastId: 0, loaded: new Set(), mine: false, nextSerial: 0, narrow: false, sheet: false, panelHidden: false, panelOpen: false, frame: 0, panelFor: undefined, quiet: false, back: null,
-      pastRun: null, overlay: "" };
+      pastRun: null, overlay: "", pillKey: null };
     build(f);
     return f;
   }
@@ -578,6 +581,7 @@ const flowCanvas = (() => {
       f.quiet = false;
     }
     f.canvas.classList.toggle("linking", Boolean(g && (g.kind === "line" || g.kind === "branch")));
+    R().drawPill(f);
   }
 
   const SVG = (tag, attrs) => {
@@ -766,7 +770,7 @@ const flowCanvas = (() => {
   // What the page around the canvas (workflow_panel.js), the runs on it (workflow_runs.js), its
   // pointers (workflow_pointer.js), the undo history (workflow_undo.js) and the selection
   // (workflow_select.js) use, each made the first time it's needed.
-  const C = { START, DAYS, STEP_W, STEP_H, NEAR, MIN_ZOOM, MAX_ZOOM, mac, order, nextOf, branchOf, setNext, setBranch, canConnect, removeStep, stepName, describe, parseTime, print,
+  const C = { START, DAYS, STEP_W, STEP_H, NEAR, MIN_ZOOM, MAX_ZOOM, mac, order, nextOf, branchOf, setNext, setBranch, canConnect, removeStep, stepName, describe, scheduleWords, parseTime, print,
     dirty, saved, load, select, changed, forget, renumber, guard, draw, drawSoon, raiseSerial, place, setPlace, outPort, branchPort, snap, stepAt, linkNear, lineNear,
     world, setCam, zoomAbout, catchUp, add, addStep, newStep, last, cardsOf, pick, removeSelected,
     stepOf: (f, r) => R().stepOf(f, r), pickRun: (f, r) => R().pickRun(f, r), drawRuns: (f) => P().drawRuns(f), closePanel: (f) => P().closePanel(f),
@@ -778,5 +782,5 @@ const flowCanvas = (() => {
   const H = () => (history ??= flowUndo(C));
   const S = () => (choice ??= flowSelect(C));
 
-  return { show, dirty, leave };
+  return { show, dirty, leave, scheduleWords };
 })();

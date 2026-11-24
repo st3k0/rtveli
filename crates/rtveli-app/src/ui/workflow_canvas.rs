@@ -4,7 +4,7 @@
 use rtveli_core::model::{RunStatus, Schedule};
 use rtveli_i18n::{tr, trf};
 use rune::{Color, Cx, El, LineCap, Shape, canvas, col, el, icon, row, spacer, text};
-use rune_kit::{IconButton, IconButtonVariant, Kit};
+use rune_kit::Kit;
 
 use super::{avatar, icons, style};
 use crate::app::workflow_canvas::{ARROW_GAP, CHIP_GAP, Camera, GRID, STEP_H, STEP_W, Undoable, branch_word, curve};
@@ -137,8 +137,21 @@ pub fn view(app: &App, k: &Kit, cx: &Cx<App>) -> El {
         );
     }
     canvas = canvas.child(controls(app, shown.zoom, k).pin(Some(style::M), None, None, Some(style::M)).raise());
-    if let Some((run, true)) = app.shown_run() {
-        canvas = canvas.child(run_pill(app, run, k).pin(None, Some(style::M), Some(style::M), None).raise());
+    // The run's pill in the corner: the past run picked, or where the live one is when its card is
+    // out of view.
+    let corner = match (app.shown_run(), marked) {
+        (Some((run, true)), _) => Some(super::workflow_run::past(app, run, k)),
+        (Some((_, false)), Some((i, mark)))
+            if !editor.in_view_at(Node::Step(i), shown.offset, shown.zoom, shown.size) =>
+        {
+            Some(super::workflow_run::show(matches!(mark, RunMark::Waiting(_)), k))
+        }
+        _ => None,
+    };
+    if let Some(pill) = corner {
+        // Under the palette when the canvas hasn't room for both on one line.
+        let top = if shown.size[0] < 480.0 { style::M + 32.0 + style::S } else { style::M };
+        canvas = canvas.child(pill.pin(None, Some(top), Some(style::M), None).raise());
     }
     canvas
         .on_drawn_layout_tx(App::canvas_drawn)
@@ -354,7 +367,7 @@ fn start_card(app: &App, k: &Kit) -> El {
     let editor = &app.workflow_editor;
     let when = parse_time(&editor.time.text).filter(|_| editor.scheduled && !editor.days.is_empty()).map_or_else(
         || tr("When you press Run now"),
-        |(hour, minute)| Schedule { days: editor.days.clone(), hour, minute }.describe(),
+        |(hour, minute)| super::time::schedule(&Schedule { days: editor.days.clone(), hour, minute }),
     );
     node_card(editor, Node::Start, "workflow-start".into(), false, k.c.border_weak, k)
         .label(tr("Start"))
@@ -551,27 +564,6 @@ fn step_card(app: &App, i: usize, number: Option<usize>, mark: Option<RunMark>, 
     card.on_drag(move |s: &mut App, d, tx| s.drag_card(Node::Step(i), d, tx))
 }
 
-/// A past run picked in the panel, over the canvas's corner, so it's clear what the canvas marks
-/// even with the panel closed: its dot, when it started, and X to stop showing it.
-fn run_pill(app: &App, run: &rtveli_core::model::Run, k: &Kit) -> El {
-    pill(k)
-        .key("workflow-run-pill")
-        .pl(style::M)
-        .pr(2.0)
-        .gap(8.0)
-        .child(el().size(7.0, 7.0).radius(3.5).fill(super::workflow_editor::run_color(run.status, k)))
-        .child(text(super::workflow_editor::run_when(app, run)).font(k.ty.small).color(k.c.text_base))
-        .child(
-            IconButton::new(&icons::X)
-                .variant(IconButtonVariant::GhostMuted)
-                .label(tr("Stop showing this run"))
-                .help(tr("Stop showing this run"))
-                .on_press(App::clear_workflow_run)
-                .build(k)
-                .key("workflow-run-clear"),
-        )
-}
-
 /// A step from the palette under the pointer, before it's dropped.
 fn ghost(kind: StepType, k: &Kit) -> El {
     let face = match kind {
@@ -709,7 +701,7 @@ fn serial(editor: &WorkflowEditor, step: usize) -> u32 {
 }
 
 /// The palette's look: a small pill floating over the canvas.
-fn pill(k: &Kit) -> El {
+pub(super) fn pill(k: &Kit) -> El {
     style::lift(row().h(32.0).radius(style::R_ROW).fill(k.c.bg_base).border(1.0, k.c.border_weak).center_y())
 }
 

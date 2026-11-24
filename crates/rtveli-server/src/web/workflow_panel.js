@@ -47,7 +47,7 @@ function flowPanel(C) {
     const w = C.saved(f), d = f.draft;
     const channel = channelOf(d.channel);
     const timing = !w ? (d.scheduled ? C.describe(d.days, d.time) : tr("By hand")) : !w.enabled ? tr("Paused")
-      : w.schedule_text ? (w.next_run_text ? trf("{schedule} · next {when}", { schedule: w.schedule_text, when: w.next_run_text }) : w.schedule_text) : tr("By hand");
+      : w.schedule ? (w.next_run_text ? trf("{schedule} · next {when}", { schedule: C.scheduleWords(w.schedule), when: w.next_run_text }) : C.scheduleWords(w.schedule)) : tr("By hand");
     const name = d.name.trim() || (editing() ? "" : w?.name);
     f.head.replaceChildren(...[
       el("button", { type: "button", class: "ghost icon wf-back", id: "workflow-list", title: tr("Back to the list"), "aria-label": tr("Back to the list"), onclick: () => { state.page = null; render(); } }, icon("chevron-left", 18)),
@@ -282,7 +282,7 @@ function flowPanel(C) {
     if (!owner) {
       const channel = channelOf(d.channel);
       return [top, fact(tr("Channel"), channel ? `#${channel.name}` : "", "workflow-channel"),
-        fact(tr("When"), w?.schedule_text || tr("By hand"), "workflow-when-text"), pausedField, runs].filter(Boolean);
+        fact(tr("When"), C.scheduleWords(w?.schedule) || tr("By hand"), "workflow-when-text"), pausedField, runs].filter(Boolean);
     }
     const name = el("input", { id: "workflow-name", placeholder: tr("Weekly report"), autocomplete: "off" });
     name.value = d.name;
@@ -330,9 +330,10 @@ function flowPanel(C) {
         const [word, tone] = RUN_WORDS[r.status] || [r.status, ""];
         const how = r.status === "done" || r.status === "running" ? tr(word) : trf("{status} at step {step}", { status: tr(word), step: r.step + 1 });
         const time = startedAt(r.started_at);
-        const line = el("span", { class: `check-line ${tone}` }, el("i"),
-          el("span", { class: "grow" }, r.trigger === "schedule" ? trf("{time} on schedule", { time }) : trf("{time} by hand", { time })),
-          el("span", { class: "note" }, `${how}${r.finished_at ? ` · ${took(r.finished_at - r.started_at)}` : ""}`));
+        // The start time is never cut: the status beside it is, or goes under it when both don't fit.
+        const line = el("span", { class: `check-line ${tone}` }, el("i"), el("span", { class: "wf-run-what" },
+          el("span", { class: "wf-run-time" }, r.trigger === "schedule" ? trf("{time} on schedule", { time }) : trf("{time} by hand", { time })),
+          el("span", { class: "note wf-run-status" }, `${how}${r.finished_at ? ` · ${took(r.finished_at - r.started_at)}` : ""}`)));
         if (r.id === live || r.status === "running" || r.status === "awaiting_approval") {
           return el("li", {}, el("div", { class: "wf-run-row", id: `workflow-run-${r.id}` }, line));
         }

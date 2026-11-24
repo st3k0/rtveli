@@ -333,6 +333,15 @@ impl App {
         self.core.active_run(editor.workflow?).map(|run| (run, false))
     }
 
+    /// The pill's Show: bring the card the run going on now is at into the middle, selected.
+    pub fn show_run_card(&mut self) {
+        let Some(step) = self.shown_run().filter(|(_, past)| !past).and_then(|(run, _)| self.run_card(run)) else {
+            return;
+        };
+        self.workflow_editor.centre_on(Node::Step(step));
+        self.select_card(Node::Step(step));
+    }
+
     /// The card `run` is (or ended) at: the draft's step with its step's id, or for a run saved
     /// before steps had ids, the step at its place in the saved workflow. `None` when the draft
     /// has no such step, because it was removed.

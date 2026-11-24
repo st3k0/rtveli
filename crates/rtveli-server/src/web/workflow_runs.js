@@ -59,10 +59,36 @@ function flowRuns(C) {
     render();
     $(`canvas-reject-${id}`)?.focus({ preventScroll: true });
   }
-  // The pill at the canvas's top right says which past run it shows, so a closed panel still does.
+  // The live run's card when any of it is outside the canvas, as the desktop's: null when it's in
+  // view, or there's no live run on a card.
+  function away(f) {
+    const s = runShown(f);
+    if (!s?.live || s.card == null || !f.size[0]) return null;
+    const p = f.draft.steps[s.card].at, { x, y, z } = f.cam, left = p.x * z + x, top = p.y * z + y;
+    return left < 0 || top < 0 || left + C.STEP_W * z > f.size[0] || top + C.STEP_H * z > f.size[1] ? s : null;
+  }
+  // Show: the camera centres the card, at the same zoom, and the card is selected and focused.
+  function goTo(f, n) {
+    const p = f.draft.steps[n].at, z = f.cam.z;
+    C.setCam(f, f.size[0] / 2 - (p.x + C.STEP_W / 2) * z, f.size[1] / 2 - (p.y + C.STEP_H / 2) * z, z);
+    f.cam.moved = true;
+    C.select(f, { card: n }, false);
+    f.world.querySelector(`[data-card="${n}"]`)?.focus({ preventScroll: true });
+  }
+  // The pill at the canvas's top right says which past run it shows, so a closed panel still does;
+  // with none picked, that the live run's card is out of view, with Show to go to it. The camera
+  // and every drawing ask again, so the live pill is built only when what it says changes.
   function drawPill(f) {
-    const r = f.pastRun;
-    f.runPill.hidden = !r;
+    const r = f.pastRun, out = r ? null : away(f);
+    const key = out ? `${out.kind}:${out.card}` : "";
+    if (!r && key === f.pillKey) return;
+    f.pillKey = r ? null : key;
+    f.runPill.hidden = !r && !out;
+    if (out) {
+      f.runPill.replaceChildren(el("i", { class: out.kind === "waiting" ? "warn" : "info" }), el("span", {}, chipWord(out.kind)),
+        el("button", { type: "button", class: "ghost wf-run-go", id: "workflow-run-show", onclick: () => goTo(f, out.card) }, tr("Show")));
+      return;
+    }
     if (!r) { f.runPill.replaceChildren(); return; }
     const time = startedAt(r.started_at), clear = tr("Stop showing this run");
     f.runPill.replaceChildren(el("i", { class: RUN_WORDS[r.status]?.[1] ?? "" }),

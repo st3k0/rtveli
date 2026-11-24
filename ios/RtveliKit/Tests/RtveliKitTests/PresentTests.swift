@@ -368,6 +368,31 @@ private func snapshotFixture() throws -> Snapshot { try decode(Snapshot.self, "s
     #expect(I18n.Words(marked: true).say("Send") == "⟦Send⟧")
 }
 
+@Test func scheduleWordsAreTheWebsKeysTranslated() {
+    let english = I18n.Words()
+    let say = { (s: Schedule) in s.words(english.say) }
+    #expect(say(Schedule(days: ["monday"], hour: 9, minute: 0)) == "Mondays at 09:00")
+    #expect(say(Schedule(days: [], hour: 18, minute: 30)) == "Every day at 18:30")
+    #expect(say(Schedule(days: ["sunday", "saturday", "friday", "thursday", "wednesday", "tuesday", "monday"], hour: 7, minute: 5)) == "Every day at 07:05")
+    #expect(say(Schedule(days: ["friday", "monday", "tuesday", "thursday", "wednesday"], hour: 9, minute: 0)) == "Weekdays at 09:00")
+    #expect(say(Schedule(days: ["friday", "monday", "wednesday"], hour: 8, minute: 15)) == "Mon, Wed, Fri at 08:15")
+
+    let test = I18n.Words(
+        id: "xx",
+        json: Data(
+            #"""
+            {"Mondays at {time}": "MO-{time}", "Sundays at {time}": "SU-{time}", "Weekdays at {time}": "WD-{time}",
+             "Every day at {time}": "DAILY {time}", "{days} at {time}": "{days} @ {time}", "Mon": "Mo", "Wed": "We", "Sat": "Sa"}
+            """#.utf8))
+    let translated = { (s: Schedule) in s.words(test.say) }
+    #expect(translated(Schedule(days: ["monday"], hour: 9, minute: 0)) == "MO-09:00")
+    #expect(translated(Schedule(days: ["sunday"], hour: 21, minute: 0)) == "SU-21:00")
+    #expect(translated(Schedule(days: ["tuesday"], hour: 9, minute: 0)) == "Tuesdays at 09:00", "a missing word stays English")
+    #expect(translated(Schedule(days: ["monday", "tuesday", "wednesday", "thursday", "friday"], hour: 9, minute: 0)) == "WD-09:00")
+    #expect(translated(Schedule(days: [], hour: 9, minute: 0)) == "DAILY 09:00")
+    #expect(translated(Schedule(days: ["saturday", "wednesday", "monday"], hour: 8, minute: 15)) == "Mo, We, Sa @ 08:15")
+}
+
 @Test func pluralRulesFollowTheDesktopApps() {
     let cases: [(String, Int, String)] = [
         ("en", 1, "one"), ("en", 0, "other"), ("ka", 1, "one"), ("fr", 0, "one"), ("ja", 1, "other"), ("pl", 22, "few"),
