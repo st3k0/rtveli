@@ -59,7 +59,15 @@ function flowUndo(C) {
     f.draft = JSON.parse(h.at);
     C.raiseSerial(f);
     f.selected = null;
-    if (sel) {
+    if (sel?.cards) {
+      // Several cards: those still there stay selected.
+      const back = (n) => {
+        if (n === C.START) return [C.START];
+        const id = was.steps[n]?.id, i = f.draft.steps.findIndex((s) => s.id === id);
+        return id !== undefined && i >= 0 ? [i] : [];
+      };
+      f.selected = C.pick(sel.cards.flatMap(back));
+    } else if (sel) {
       const [kind, n] = Object.entries(sel)[0];
       const id = n === C.START ? C.START : was.steps[n]?.id;
       const i = id === C.START ? C.START : f.draft.steps.findIndex((s) => s.id === id);

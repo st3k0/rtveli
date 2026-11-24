@@ -2,7 +2,7 @@
 //! channel and schedule, and the footer to save, run now, or delete.
 
 use rtveli_core::model::{ChannelKind, Run, RunStatus, RunTrigger, Weekday};
-use rtveli_i18n::{mark, tr, trf};
+use rtveli_i18n::{mark, tr, trf, trn};
 use rune::{Cx, El, col, el, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, Checkbox, Field, IconButton, IconButtonVariant, Kit, TextArea, TextInput};
 
@@ -54,6 +54,7 @@ pub fn view(app: &App, k: &Kit, cx: &Cx<App>) -> El {
     }
     col()
         .key("workflow-editor")
+        .on_key(|s: &mut App, key, _| s.workflow_duplicate_key(key))
         .w_full()
         .grow(1.0)
         .min_h(0.0)
@@ -74,6 +75,13 @@ fn panel(app: &App, k: &Kit) -> El {
             .h_full()
             .fill(k.c.bg_base)
             .child(super::scrolling("workflow-panel-scroll", inspector(app, step, k)));
+    }
+    if editor.group.len() > 1 {
+        return col()
+            .key("workflow-panel")
+            .h_full()
+            .fill(k.c.bg_base)
+            .child(super::scrolling("workflow-panel-scroll", group(app, k)));
     }
     let name = TextInput::new(&editor.name)
         .placeholder(tr("Weekly report"))
@@ -239,8 +247,21 @@ fn inspector(app: &App, i: usize, k: &Kit) -> El {
         ),
     };
     fields = fields.child(form::group(label, help, branch, k));
+    let mut actions = row().gap(style::S).flex_wrap();
+    if app.core.place().can_manage() {
+        actions = actions.child(
+            Button::new(tr("Duplicate step"))
+                .variant(ButtonVariant::GhostMuted)
+                .icon(&icons::COPY)
+                .on_press(|s: &mut App| {
+                    s.duplicate_steps();
+                })
+                .build(k)
+                .key("step-duplicate"),
+        );
+    }
     fields.child(
-        row().child(
+        actions.child(
             Button::new(tr("Remove step"))
                 .variant(ButtonVariant::GhostMuted)
                 .icon(&icons::TRASH_2)
@@ -249,6 +270,64 @@ fn inspector(app: &App, i: usize, k: &Kit) -> El {
                 .key("step-remove"),
         ),
     )
+}
+
+/// Several cards selected: how many, and what can be done to them all.
+fn group(app: &App, k: &Kit) -> El {
+    // Start can be among them, but it isn't a step.
+    let count = app.workflow_editor.picked_steps().len();
+    let back = Button::new(tr("Workflow"))
+        .variant(ButtonVariant::GhostMuted)
+        .icon(&icons::CHEVRON_LEFT)
+        .on_press(App::deselect_canvas)
+        .build(k)
+        .key("workflow-back");
+    let duplicate = Button::new(tr("Duplicate"))
+        .variant(ButtonVariant::Neutral)
+        .icon(&icons::COPY)
+        .on_press(|s: &mut App| {
+            s.duplicate_steps();
+        })
+        .build(k)
+        .key("workflow-duplicate");
+    let remove = Button::new(tr("Remove steps"))
+        .variant(ButtonVariant::GhostMuted)
+        .icon(&icons::TRASH_2)
+        .on_press(App::remove_selected_steps)
+        .build(k)
+        .key("workflow-remove-selected");
+    col()
+        .key("workflow-group")
+        .w_full()
+        .padding(style::L)
+        .gap(style::XL)
+        .child(row().child(back))
+        .child(
+            col()
+                .w_full()
+                .gap(style::S)
+                .child(
+                    text(trn(
+                        count as u64,
+                        "{count} step selected",
+                        "{count} steps selected",
+                        &[("count", &count.to_string())],
+                    ))
+                    .key("workflow-group-title")
+                    .font(k.ty.ui_medium)
+                    .color(k.c.text_base)
+                    .wrap()
+                    .w_full(),
+                )
+                .child(
+                    text(tr("Drag one to move them all. Shift-click a step to add it or take it away."))
+                        .font(k.ty.small)
+                        .color(k.c.text_muted)
+                        .wrap()
+                        .w_full(),
+                ),
+        )
+        .child(row().gap(style::S).flex_wrap().child(duplicate).child(remove))
 }
 
 /// Delete at the left; the save error, Run now, Cancel and Save at the right.

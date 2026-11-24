@@ -111,6 +111,8 @@ pub const SCENES: &[Scene] = &[
     ("workflow-undo", workflow_undo),
     ("workflow-many", workflow_many),
     ("workflow-branch", workflow_branch),
+    ("workflow-multi", workflow_multi),
+    ("workflow-box", workflow_box),
     ("workflow-running", workflow_running),
     ("workflow-waiting", workflow_waiting),
     ("workflow-past-run", workflow_past_run),
@@ -850,6 +852,19 @@ pub fn workflow_many(app: &mut App) {
 pub fn workflow_branch(app: &mut App) {
     let (workflow, ..) = release(app);
     app.edit_workflow(workflow);
+}
+
+/// Release with its second and third steps selected together, the panel offering what can be
+/// done to both.
+pub fn workflow_multi(app: &mut App) {
+    workflow_branch(app);
+    app.workflow_editor.set_cards(vec![crate::app::Node::Step(1), crate::app::Node::Step(2)]);
+}
+
+/// Release with a box being drawn with Shift over its second and third steps.
+pub fn workflow_box(app: &mut App) {
+    workflow_branch(app);
+    app.workflow_editor.drag = Some(crate::app::CanvasDrag::Select { from: [200.0, 230.0], to: [560.0, 470.0] });
 }
 
 /// Release running: Rusa is at work on its first step.

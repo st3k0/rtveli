@@ -1,13 +1,15 @@
 // Pointers on the workflow canvas (workflow.js draws the canvas itself): one central handler on
 // the canvas, which holds the capture, since a card's own element is drawn again while it moves.
-// A press picks, drags a card, a line, a branch or a new step from the palette, or pans; two
-// fingers pinch; the wheel pans, or zooms with ⌘ or Ctrl. Members only pan, zoom and pick.
+// A press picks, drags a card (with the rest of the selection), a line, a branch or a new step from
+// the palette, or pans; Shift- or ⌘-click adds a card to the selection or takes it away, and a
+// Shift-drag on the background draws a selection box (workflow_select.js); two fingers pinch; the
+// wheel pans, or zooms with ⌘ or Ctrl. Members only pan, zoom and pick one card.
 // workflow.js makes this once, with the canvas's own helpers as C, the first time it needs it.
 "use strict";
 
 function flowPointer(C) {
   const { STEP_W, STEP_H, NEAR, MIN_ZOOM, MAX_ZOOM, place, setPlace, nextOf, branchOf, setNext, setBranch, outPort, branchPort, snap, stepAt, canConnect,
-    linkNear, lineNear, world, setCam, zoomAbout, select, changed, draw, drawSoon, catchUp, add, addStep, newStep, last } = C;
+    linkNear, lineNear, world, setCam, zoomAbout, select, changed, draw, drawSoon, catchUp, add, addStep, newStep, last, cardsOf } = C;
   // How near (on screen) a line is hovered, or picked with a finger.
   const LINE_HIT = 8, TOUCH_HIT = 12;
   // How far a pointer moves before a press becomes a drag; a finger that moves this far before
@@ -34,6 +36,8 @@ function flowPointer(C) {
     const mine = (sel) => (owner ? e.target.closest(sel) : null);
     const chip = mine("[data-add]"), label = mine(".wf-label.on"), port = mine("[data-port]"), card = e.target.closest("[data-card]");
     const n = card ? Number(card.dataset.card) : null;
+    // Shift, or ⌘ (Ctrl off a Mac), with a mouse: the press adds to the selection.
+    const adding = owner && !touch && (e.shiftKey || (C.mac ? e.metaKey : e.ctrlKey));
     if (chip) f.drag = { kind: "new", type: chip.dataset.add, chip, at: q };
     else if (label) { select(f, { branch: n }); return; }
     else if (port?.dataset.port === "out") f.drag = { kind: "line", from: n, was: nextOf(d, n), to: outPort(d, n) };
@@ -44,9 +48,16 @@ function flowPointer(C) {
       const g = f.drag = { kind: "press", node: n, from: { ...place(d, n) }, cam: [f.cam.x, f.cam.y] };
       if (owner && !card.classList.contains("run-waiting")) g.timer = setTimeout(() => lift(f, g), LIFT);
     } else if (card) {
-      f.drag = { kind: "card", node: n, from: { ...place(d, n) } };
-      select(f, { card: n });
-    } else f.drag = { kind: "pan", from: [f.cam.x, f.cam.y] };
+      // Pressing a selected card keeps the selection, to drag them all; a click without a move
+      // then selects only it. A card taken out of the selection isn't dragged.
+      const was = cardsOf(f.selected);
+      if (adding) C.S().toggle(f, n);
+      else if (!was.includes(n)) select(f, { card: n });
+      const group = cardsOf(f.selected);
+      if (!group.includes(n)) { f.canvas.focus({ preventScroll: true }); e.preventDefault(); return; }
+      f.drag = { kind: "card", node: n, from: { ...place(d, n) }, group: group.map((m) => [m, { ...place(d, m) }]), only: !adding && group.length > 1 };
+    } else if (adding && e.shiftKey) f.drag = { kind: "box", was: f.selected, base: cardsOf(f.selected) };
+    else f.drag = { kind: "pan", from: [f.cam.x, f.cam.y] };
     Object.assign(f.drag, { q0: q, moved: false, pointer: e.pointerId, touch });
     f.canvas.setPointerCapture(e.pointerId);
     f.canvas.focus({ preventScroll: true });
@@ -93,12 +104,15 @@ function flowPointer(C) {
       f.cam.moved = true;
       return;
     }
-    if (g.kind === "card") setPlace(d, g.node, { x: g.from.x + dx / z, y: g.from.y + dy / z });
+    if (g.kind === "box") { C.S().drawBox(f, g, q); return; }
+    if (g.kind === "card") for (const [m, from] of group(g)) setPlace(d, m, { x: from.x + dx / z, y: from.y + dy / z });
     else if (g.kind === "line") { setNext(d, g.from, null); g.to = world(f, q); }
     else if (g.kind === "branch") { setBranch(d, g.from, null); g.to = world(f, q); }
     else if (g.kind === "new") { g.at = q; g.into = lineNear(d, world(f, q), NEAR / z); }
     drawSoon(f);
   }
+  // The cards a card drag moves, each with where it was: the selection, or the one card a finger lifted.
+  const group = (g) => g.group ?? [[g.node, g.from]];
   const inside = (node, e) => { const r = node.getBoundingClientRect(); return e.clientX >= r.left && e.clientX < r.right && e.clientY >= r.top && e.clientY < r.bottom; };
   function up(f, e) {
     f.pointers.delete(e.pointerId);
@@ -111,9 +125,12 @@ function flowPointer(C) {
     const d = f.draft, q = viewPoint(f, e), p = world(f, q);
     if (g.kind === "press") select(f, { card: g.node });
     else if (g.kind === "card" && g.moved) {
-      const at = place(d, g.node);
-      setPlace(d, g.node, e.altKey ? { x: Math.round(at.x), y: Math.round(at.y) } : { x: snap(at.x), y: snap(at.y) });
-    } else if (g.kind === "line") {
+      // The dragged card snaps (or with ⌥ doesn't), and the others move as far as it did.
+      const at = place(d, g.node), to = e.altKey ? { x: Math.round(at.x), y: Math.round(at.y) } : { x: snap(at.x), y: snap(at.y) };
+      for (const [m, from] of group(g)) setPlace(d, m, { x: from.x + to.x - g.from.x, y: from.y + to.y - g.from.y });
+    } else if (g.kind === "card" && g.only) select(f, { card: g.node });
+    else if (g.kind === "box") C.S().endBox(f, g);
+    else if (g.kind === "line") {
       const target = stepAt(d, p);
       setNext(d, g.from, g.moved && target != null && canConnect(d, g.from, target) ? target : g.was);
       if (!g.moved) select(f, { card: g.from });
@@ -147,7 +164,8 @@ function flowPointer(C) {
     f.drag = null;
     clearTimeout(g.timer);
     const d = f.draft;
-    if (g.kind === "card") setPlace(d, g.node, g.from);
+    if (g.kind === "card") for (const [m, from] of group(g)) setPlace(d, m, from);
+    else if (g.kind === "box") { f.box.hidden = true; f.selected = g.was; }
     else if (g.kind === "line") setNext(d, g.from, g.was);
     else if (g.kind === "branch") setBranch(d, g.from, g.was);
     else if (g.kind === "pan") setCam(f, g.from[0], g.from[1], f.cam.z);

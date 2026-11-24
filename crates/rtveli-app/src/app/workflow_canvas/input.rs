@@ -34,7 +34,7 @@ impl App {
 
     /// Back from a step to the workflow's own fields.
     pub fn deselect_canvas(&mut self) {
-        self.workflow_editor.selected = None;
+        self.workflow_editor.select(None);
     }
 
     /// The selected step goes on to `to`, or ends the workflow.
@@ -73,8 +73,8 @@ impl App {
         }
         let editor = &mut self.workflow_editor;
         let floating = editor.narrow() && editor.panel_floating;
-        if editor.selected.is_some() || floating {
-            editor.selected = None;
+        if editor.selected.is_some() || !editor.group.is_empty() || floating {
+            editor.select(None);
             if floating {
                 editor.panel_floating = false;
             }
@@ -99,26 +99,28 @@ impl App {
     /// is on the canvas itself, a card or a branch's label: on any other control in it (a card's
     /// Approve, the zoom buttons, the palette, the run's pill) they stay that control's, so
     /// Backspace there doesn't take the selected step away. Delete takes the selection away,
-    /// arrows move the selected card, ⌘= ⌘- ⌘0 zoom, Escape goes back.
+    /// arrows move the selected cards (four times as far with Shift), ⌘A selects every step, ⌘= ⌘-
+    /// ⌘0 zoom, Escape goes back. ⌘D is the editor's (`workflow_duplicate_key`).
     pub fn canvas_key(&mut self, key: &KeyEvent, focused: Option<&str>) -> bool {
         if !focused.is_none_or(canvas_owns_keys) {
             return false;
         }
-        let editor = &mut self.workflow_editor;
         let nudge = match key.key {
-            Key::Left => Some((-1, 0)),
-            Key::Right => Some((1, 0)),
-            Key::Up => Some((0, -1)),
-            Key::Down => Some((0, 1)),
+            Key::Left => Some([-1, 0]),
+            Key::Right => Some([1, 0]),
+            Key::Up => Some([0, -1]),
+            Key::Down => Some([0, 1]),
             _ => None,
         };
-        if let (Some((dx, dy)), Some(Selected::Card(node))) = (nudge, editor.selected) {
-            let [x, y] = editor.place(node);
-            let at = Point { x: snap(x) + dx * GRID as i32, y: snap(y) + dy * GRID as i32 };
-            editor.move_to(node, at);
-            editor.history.nudged = Some(node);
-            return true;
+        if let Some([dx, dy]) = nudge {
+            let by = if key.mods.shift { 4 * GRID as i32 } else { GRID as i32 };
+            return self.workflow_editor.nudge_picked([dx * by, dy * by]);
         }
+        let plain = !key.mods.shift && !key.mods.alt;
+        if plain && key.is_command('a') {
+            return self.select_every_step();
+        }
+        let editor = &mut self.workflow_editor;
         match key.key {
             Key::Backspace | Key::Delete => editor.remove_selected(),
             Key::Escape => self.workflow_escape(),
@@ -165,25 +167,37 @@ impl App {
         }
     }
 
-    /// A card follows the pointer and lands on the grid, or where it was dropped with ⌥ held.
+    /// A card follows the pointer and lands on the grid, or where it was dropped with ⌥ held; the
+    /// other selected cards move with it. Shift or ⌘ adds the card to the selection or takes it
+    /// away, and one taken away doesn't move.
     pub fn drag_card(&mut self, node: Node, d: &mut Drag, tx: &mut Tx) {
+        let adding = (tx.mods().shift || tx.mods().cmd) && self.may_edit_workflow();
         let editor = &mut self.workflow_editor;
         match d.phase {
             Phase::Down => {
-                let [x, y] = editor.place(node);
-                editor.drag = Some(CanvasDrag::Card { node, from: Point { x: x as i32, y: y as i32 } });
-                editor.select(Some(Selected::Card(node)));
+                editor.pressed = None;
+                let picked = editor.cards().contains(&node);
+                if adding {
+                    editor.toggle_card(node);
+                } else if !picked {
+                    editor.select(Some(Selected::Card(node)));
+                }
+                if editor.cards().contains(&node) {
+                    let [x, y] = editor.place(node);
+                    let from = Point { x: x as i32, y: y as i32 };
+                    editor.drag = Some(CanvasDrag::Card { node, from, alone: picked && !adding });
+                }
             }
             Phase::Move => {
                 tx.instant();
                 if let Some(CanvasDrag::Card { from, .. }) = editor.drag {
                     let z = editor.camera.zoom;
                     let at = Point { x: from.x + (d.dx / z) as i32, y: from.y + (d.dy / z) as i32 };
-                    editor.move_to(node, at);
+                    editor.move_picked(node, at);
                 }
             }
             Phase::Up => {
-                if let Some(CanvasDrag::Card { from, .. }) = editor.drag.take() {
+                if let Some(CanvasDrag::Card { from, alone, .. }) = editor.drag.take() {
                     let [x, y] = editor.place(node);
                     let at = if d.cancelled() {
                         from
@@ -192,8 +206,14 @@ impl App {
                     } else {
                         Point { x: snap(x), y: snap(y) }
                     };
-                    editor.move_to(node, at);
+                    editor.move_picked(node, at);
+                    if alone && !d.cancelled() && d.dx.abs() < 4.0 && d.dy.abs() < 4.0 {
+                        editor.select(Some(Selected::Card(node)));
+                    }
                 }
+                // Let go over the card, the release presses it too: this drag has answered it.
+                let over = d.x >= 0.0 && d.y >= 0.0 && d.x < d.w && d.y < d.h;
+                editor.pressed = (over && !d.cancelled()).then_some(node);
             }
         }
     }
@@ -304,8 +324,14 @@ impl App {
         }
     }
 
-    /// Dragging the background pans; a click on it selects the line there, or nothing.
+    /// Dragging the background pans, or with Shift draws a box that selects steps; a click on
+    /// it selects the line there, or nothing.
     pub fn drag_canvas(&mut self, d: &mut Drag, tx: &mut Tx) {
+        let boxing = matches!(self.workflow_editor.drag, Some(CanvasDrag::Select { .. }));
+        if boxing || d.phase == Phase::Down && tx.mods().shift && self.may_edit_workflow() {
+            self.drag_box(d, tx);
+            return;
+        }
         let editor = &mut self.workflow_editor;
         match d.phase {
             Phase::Down => editor.drag = Some(CanvasDrag::Pan { from: editor.camera.offset }),
@@ -318,8 +344,8 @@ impl App {
                 if d.phase == Phase::Up {
                     editor.drag = None;
                     if !d.cancelled() && d.dx.abs() < 4.0 && d.dy.abs() < 4.0 {
-                        editor.selected =
-                            editor.link_near(editor.camera.world([d.x, d.y]), LINE_HIT / editor.camera.zoom);
+                        let link = editor.link_near(editor.camera.world([d.x, d.y]), LINE_HIT / editor.camera.zoom);
+                        editor.select(link);
                     }
                 }
             }
@@ -401,7 +427,7 @@ impl App {
     /// The floating panel's X.
     pub fn close_workflow_panel(&mut self) {
         self.workflow_editor.panel_floating = false;
-        self.workflow_editor.selected = None;
+        self.workflow_editor.select(None);
     }
 }
 

@@ -11,7 +11,7 @@
 .wf-titles h2.faint { color: var(--faint); }
 .wf-titles .note { overflow: hidden; text-overflow: ellipsis; }
 .wf-head button.wf-back { display: none; }
-.wf-delete, .wf-remove, .wf-open, #workflow-back { display: inline-flex; align-items: center; gap: 6px; }
+.wf-delete, .wf-open, #workflow-back { display: inline-flex; align-items: center; gap: 6px; }
 .wf.narrow .wf-delete span { display: none; }
 .wf-ask { font: var(--small) var(--sans); color: var(--muted); }
 .wf-error { color: var(--bad); font: var(--small) var(--sans); min-width: 0; text-align: right; }
@@ -30,8 +30,10 @@
 .wf-field label.check { display: flex; gap: 8px; align-items: center; margin: 0; font-weight: 400; }
 .wf-field label.check input { width: auto; }
 .wf-field .help { color: var(--muted); font: var(--small) var(--sans); margin: 4px 0 0; }
+.wf-actions + .help { margin-top: var(--s); }
 .wf-when { margin-top: var(--m); display: flex; flex-direction: column; gap: var(--s); }
-.wf-remove { align-self: flex-start; }
+.wf-actions { display: flex; flex-wrap: wrap; gap: var(--s); }
+.wf-actions button { display: inline-flex; align-items: center; gap: 6px; }
 .wf-panel .chips .chip { max-width: 100%; }
 .wf-panel .chip .avatar, .wf-panel .chip img { flex: none; }
 .wf-warn { color: var(--warn); margin: 0; }
@@ -73,6 +75,9 @@
 .wf-card.selected, .wf-card:focus-visible { border-color: var(--accent-ink); box-shadow: inset 0 0 0 1px var(--accent-ink); }
 .wf-card.loose { border-color: var(--warn-border); }
 .wf-card.moving { box-shadow: var(--float); z-index: 2; }
+/* The selection box, in the canvas's own pixels, over the cards. */
+.wf-box { position: absolute; z-index: 3; pointer-events: none; border: 1px dashed var(--accent-ink); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.wf-box[hidden] { display: none; }
 .wf-card.ghost { opacity: 0.6; border-color: var(--accent-ink); pointer-events: none; z-index: 2; }
 .wf-card.start { justify-content: center; }
 .wf-start-row { display: flex; gap: 10px; align-items: center; min-width: 0; }

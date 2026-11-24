@@ -9,6 +9,7 @@ use super::workflow::{StepFields, StepType, WorkflowEditor};
 
 mod history;
 mod input;
+mod select;
 
 pub use history::{History, Undoable};
 
@@ -121,8 +122,10 @@ pub enum Selected {
 /// A drag on the canvas, while it lasts.
 #[derive(Clone, Copy, Debug)]
 pub enum CanvasDrag {
-    /// A card being moved, from where it was.
-    Card { node: Node, from: Point },
+    /// A card being moved, from where it was, with the other cards selected. `alone`: the card
+    /// was one of several selected, pressed without Shift, so a press that doesn't move selects
+    /// just it.
+    Card { node: Node, from: Point, alone: bool },
     /// A line being drawn from `from`'s out-port to the pointer, at `to`; `was` is the step the
     /// line went to before it was picked up.
     Line { from: Node, to: [f32; 2], was: Option<usize> },
@@ -133,6 +136,8 @@ pub enum CanvasDrag {
     New { kind: StepType, at: [f32; 2], into: Option<Node> },
     /// The background, from the camera's offset at the press.
     Pan { from: [f32; 2] },
+    /// A box drawn with Shift from viewport point `from` to `to`, selecting the steps it touches.
+    Select { from: [f32; 2], to: [f32; 2] },
 }
 
 fn snap(v: f32) -> i32 {
@@ -432,7 +437,7 @@ impl WorkflowEditor {
             step.next = step.next.filter(|&n| n != index).map(shift);
             step.branch = step.branch.filter(|&n| n != index).map(shift);
         }
-        self.selected = None;
+        self.select(None);
         self.hover_card = None;
         self.hover_line = None;
     }
@@ -518,8 +523,10 @@ impl WorkflowEditor {
         self.camera.moved = false;
     }
 
-    /// Select a card or a line, or nothing. The panel opens on a step, docked or floating.
+    /// Select a card or a line, or nothing, and no other card. The panel opens on a step, docked
+    /// or floating.
     pub fn select(&mut self, selected: Option<Selected>) {
+        self.group.clear();
         if matches!(selected, Some(Selected::Card(Node::Step(_)))) {
             self.panel_floating = true;
             self.panel_hidden = false;
@@ -648,7 +655,7 @@ impl WorkflowEditor {
     }
 
     /// Take away what's selected: a line, a branch (the step then stops the workflow there), or
-    /// a step (Start stays).
+    /// the steps (Start stays).
     fn remove_selected(&mut self) -> bool {
         match self.selected {
             Some(Selected::Line(from)) => {
@@ -661,11 +668,7 @@ impl WorkflowEditor {
                 self.selected = None;
                 true
             }
-            Some(Selected::Card(Node::Step(i))) => {
-                self.remove_step(i);
-                true
-            }
-            _ => false,
+            _ => self.remove_picked(),
         }
     }
 
@@ -677,9 +680,14 @@ impl WorkflowEditor {
         inside(&palette) || inside(&self.zoom_rect)
     }
 
-    /// The step whose in-port (or card) is under canvas point `p`.
+    /// The step whose in-port (or card) is under canvas point `p`, looking from the card drawn
+    /// on top down (the view draws numbered steps in order, loose ones last), since a copy lies
+    /// over its original.
     fn step_at(&self, p: [f32; 2]) -> Option<usize> {
-        (0..self.steps.len()).find(|&i| {
+        let order = self.order();
+        let loose = (0..self.steps.len()).filter(|i| !order.contains(i));
+        let drawn: Vec<usize> = order.iter().copied().chain(loose).collect();
+        drawn.into_iter().rev().find(|&i| {
             let [x, y] = self.place(Node::Step(i));
             near_point(self.in_port(i), p, NEAR) || (p[0] >= x && p[0] <= x + STEP_W && p[1] >= y && p[1] <= y + STEP_H)
         })

@@ -16,6 +16,8 @@ use serde_json::json;
 use crate::app::{App, Pane, Places};
 use crate::{poll, scenes, ui};
 
+mod canvas_multi;
+
 const SIZE: (f32, f32) = (1240.0, 760.0);
 
 fn runtime(app: App) -> Runtime<App> {
@@ -121,6 +123,10 @@ fn the_workflow_scenes_lay_out_their_parts() {
     );
     assert_on_screen(&preview(scenes::workflow_new), &["workflow-start", "workflow-slot", "palette-ask"]);
     assert_on_screen(&preview(scenes::workflow_many), &["workflow-step-39", "workflow-zoom"]);
+    assert_on_screen(
+        &preview(scenes::workflow_multi),
+        &["workflow-group-title", "workflow-duplicate", "workflow-remove-selected"],
+    );
     assert_on_screen(&preview(scenes::workflow_running), &["workflow-step-0-run"]);
     assert_on_screen(
         &preview(scenes::workflow_waiting),

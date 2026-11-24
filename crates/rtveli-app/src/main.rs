@@ -179,7 +179,7 @@ fn start_pages(app: &mut App) {
 
 /// Keys no control took: Cmd+K opens the palette (and closes it), ⇧⌘B folds the list away and
 /// ⌥⌘I the details; the rest are on the shortcut sheet (⌘/, `app::SHORTCUTS`).
-pub(crate) fn on_key(app: &mut App, key: &KeyEvent, _tx: &mut Tx) -> bool {
+pub(crate) fn on_key(app: &mut App, key: &KeyEvent, tx: &mut Tx) -> bool {
     let plain = !key.mods.shift && !key.mods.alt;
     if key.is_command('k') && plain {
         app.toggle_palette();
@@ -205,6 +205,10 @@ pub(crate) fn on_key(app: &mut App, key: &KeyEvent, _tx: &mut Tx) -> bool {
         return app.open_nth_chat(digit as usize - '0' as usize);
     }
     if app.workflow_history_key(key) {
+        return true;
+    }
+    // With a control focused, the editor heard ⌘D first; a text field keeps it.
+    if tx.focused().is_none() && app.workflow_duplicate_key(key) {
         return true;
     }
     if key.key == rune::Key::Escape && !key.mods.cmd && plain {

@@ -67,6 +67,7 @@ pub struct History {
     /// The field with focus, and the selection, as last seen: a run ends when either changes.
     field: Option<Field>,
     selected: Option<Selected>,
+    group: Vec<Node>,
     /// The card an arrow key just moved, for the next look to join it to the moves before.
     pub(super) nudged: Option<Node>,
     #[cfg(test)]
@@ -155,8 +156,9 @@ impl WorkflowEditor {
                 self.history.run = None;
             }
         }
-        if self.selected != self.history.selected {
+        if self.selected != self.history.selected || self.group != self.history.group {
             self.history.selected = self.selected;
+            self.history.group.clone_from(&self.group);
             if matches!(self.history.run, Some(Run::Nudge(_))) {
                 self.history.run = None;
             }
@@ -281,6 +283,14 @@ impl WorkflowEditor {
     /// camera stays where it is. Fields keep their focus.
     fn restore(&mut self, draft: Draft) {
         let serial = |i: usize, steps: &[StepFields]| steps.get(i).map(|s| s.serial);
+        let group: Vec<Option<u32>> = self
+            .group
+            .iter()
+            .filter_map(|&node| match node {
+                Node::Start => Some(None),
+                Node::Step(i) => serial(i, &self.steps).map(Some),
+            })
+            .collect();
         let kept = self.selected.and_then(|selected| {
             Some(match selected {
                 Selected::Card(Node::Start) => Kept::Card(None),
@@ -342,7 +352,16 @@ impl WorkflowEditor {
             Some(Kept::Branch(from)) => index(from).filter(|&i| self.branch_of(i).is_some()).map(Selected::Branch),
             None => None,
         };
+        // Steps the draft doesn't have go from the selection; one left is selected alone.
+        let cards: Vec<Node> = group.into_iter().filter_map(node).collect();
+        self.group.clear();
+        match cards[..] {
+            [] => {}
+            [one] => self.selected = Some(Selected::Card(one)),
+            _ => self.group = cards,
+        }
         self.history.selected = self.selected;
+        self.history.group.clone_from(&self.group);
         self.hover_card = None;
         self.hover_line = None;
     }
@@ -378,7 +397,7 @@ fn typed(old: &Draft, new: &Draft) -> Option<Field> {
 
 impl App {
     /// Whether the workflow can be changed from here: members only look.
-    fn may_edit_workflow(&self) -> bool {
+    pub(super) fn may_edit_workflow(&self) -> bool {
         self.core.place().can_manage()
     }
 

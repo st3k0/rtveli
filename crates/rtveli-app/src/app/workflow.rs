@@ -39,6 +39,11 @@ pub struct WorkflowEditor {
     /// The docked panel hidden; the narrow pane's floating panel shown.
     pub panel_hidden: bool,
     pub selected: Option<Selected>,
+    /// The cards selected together, when there are two or more; `selected` is then `None`.
+    pub group: Vec<Node>,
+    /// The card whose press a drag just answered, so the press that follows the drag's release
+    /// in the same frame doesn't select it again. `App::poll` clears it at the next frame.
+    pub pressed: Option<Node>,
     /// The serial the next new step gets.
     pub next_serial: u32,
     /// The largest step id seen since the editor opened; a new step's goes above it, and it
