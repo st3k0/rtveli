@@ -5,7 +5,8 @@
 use std::path::Path;
 
 use rtveli_model::{
-    AgentId, AgentSpec, ChannelKind, ChannelSpec, Look, Provider, Schedule, Shape, Step, Swatch, Weekday, WorkflowSpec,
+    AgentId, AgentSpec, ChannelKind, ChannelSpec, Look, Provider, Schedule, Shape, Step, StepId, StepKind, Swatch,
+    Weekday, WorkflowSpec,
 };
 
 use crate::{Command, Core, CoreError, Outcome};
@@ -107,10 +108,15 @@ pub fn seed(core: &mut Core, program: &Path, folder: &Path) -> Result<(), CoreEr
             channel: harvest,
             schedule: None,
             steps: vec![
-                Step::ask(rusa, "Fix anything failing before the release."),
-                Step::ask(dato, "Review today's changes."),
-                Step::approve("Ship v3.1.0 to production?"),
-                Step::ask(rusa, "Deploy v3.1.0."),
+                Step { id: StepId(1), ..Step::ask(rusa, "Fix anything failing before the release.") },
+                Step { id: StepId(2), ..Step::ask(dato, "Review today's changes.") },
+                // Rejected, it goes back to Rusa's fix, with the note saying what to change.
+                Step {
+                    id: StepId(3),
+                    kind: StepKind::Approve { text: "Ship v3.1.0 to production?".into(), on_reject: Some(StepId(1)) },
+                    ..Step::approve("")
+                },
+                Step { id: StepId(4), ..Step::ask(rusa, "Deploy v3.1.0.") },
             ],
             enabled: true,
             start_at: None,
@@ -264,7 +270,7 @@ mod tests {
         core.execute(Command::RunWorkflow { workflow: release }).unwrap();
         settle(&mut core, |c| c.active_run(release).is_some_and(|r| r.status == RunStatus::AwaitingApproval));
         let run = core.active_run(release).map(|r| r.id).unwrap();
-        core.execute(Command::AnswerApproval { run, approve: true }).unwrap();
+        core.execute(Command::AnswerApproval { run, approve: true, note: None }).unwrap();
         // The deploy asks first; allow it, as the user would.
         settle(&mut core, |c| !c.permissions(harvest).is_empty());
         let (agent, request) = core.permissions(harvest)[0];

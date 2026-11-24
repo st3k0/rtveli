@@ -159,8 +159,16 @@ pub enum MessageBody {
     Checkpoint { commit: String, files: u32, insertions: u32, deletions: u32 },
     /// A workflow's step for an agent.
     WorkflowStep { workflow: String, run: RunId, to: AgentRef, text: String },
-    /// A workflow waits for the user's approval; `approved` is filled in when they answer.
-    Approval { workflow: String, run: RunId, text: String, approved: Option<bool> },
+    /// A workflow waits for the user's approval; `approved` is filled in when they answer, with
+    /// `note` if they said why.
+    Approval {
+        workflow: String,
+        run: RunId,
+        text: String,
+        approved: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+    },
     /// The author (an agent) asks the people here something; `answer` is filled in when someone
     /// answers, and the agent hears it as a new message.
     Question {

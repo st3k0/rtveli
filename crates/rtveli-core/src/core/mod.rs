@@ -122,6 +122,9 @@ pub struct Core {
     runs: Vec<Run>,
     /// Each workflow's latest finished run.
     last_runs: HashMap<WorkflowId, Run>,
+    /// How many times each step of an active run has run, to stop a run going round for ever.
+    /// Kept in memory only: it starts again after a restart.
+    step_counts: HashMap<(rtveli_model::RunId, rtveli_model::StepId), u32>,
     /// Schedules are in the computer's time zone.
     tz: jiff::tz::TimeZone,
     /// Set on drop, to stop the clock thread.
@@ -201,6 +204,7 @@ impl Core {
             workflows: Vec::new(),
             runs: Vec::new(),
             last_runs: HashMap::new(),
+            step_counts: HashMap::new(),
             tz: jiff::tz::TimeZone::system(),
             clock_stop: Arc::new(AtomicBool::new(false)),
             epoch: new_epoch(),
@@ -211,7 +215,7 @@ impl Core {
         core.reload_channels()?;
         core.load_branches();
         core.load_pulls();
-        core.workflows = core.store.workflows()?;
+        core.load_workflows()?;
         core.restore_runs()?;
         core.flush();
         core.start_clock();
@@ -514,7 +518,7 @@ impl Core {
                 self.flush();
                 run.map(Outcome::RunStarted)
             }
-            Command::AnswerApproval { run, approve } => self.answer_approval(run, approve).map(done),
+            Command::AnswerApproval { run, approve, note } => self.answer_approval(run, approve, note).map(done),
             Command::AnswerQuestion { channel, message, answer } => {
                 self.answer_question(channel, message, &answer)?;
                 self.flush();

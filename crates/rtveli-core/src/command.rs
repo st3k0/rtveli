@@ -240,10 +240,14 @@ pub enum Command {
     RunWorkflow {
         workflow: WorkflowId,
     },
-    /// Approve (go on to the next step) or reject (stop the run) a waiting approval step.
+    /// Approve (go on to the next step) or reject (to the step's `on_reject`, or stop the run) a
+    /// waiting approval step. `note` says why; it shows on the approval, and the step a rejection
+    /// leads to hears it.
     AnswerApproval {
         run: RunId,
         approve: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
     },
     /// Answer an agent's question (`ask_person`); the agent hears the answer as a new message.
     AnswerQuestion {

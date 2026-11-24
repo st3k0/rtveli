@@ -1407,8 +1407,8 @@ fn event(app: &App, message: &Message, k: &Kit) -> El {
             Markdown::new(step.clone()).style(super::markdown_style(k)).selectable(true).build(k),
             k,
         ),
-        MessageBody::Approval { workflow, run, text: question, approved } => {
-            approval(app, &key, workflow, *run, question, *approved, k)
+        MessageBody::Approval { workflow, run, text: question, approved, note } => {
+            approval(app, &key, workflow, *run, question, (*approved, note.as_deref()), k)
         }
         MessageBody::Error { text: error } => {
             centered_line(text(error.clone()).key(key).font(k.ty.small).color(k.c.danger.fg).wrap().selectable(true))
@@ -1443,7 +1443,66 @@ fn centered_line(content: El) -> El {
 }
 
 /// A workflow's approval step: buttons while it waits, the answer once given.
-fn approval(app: &App, key: &str, workflow: &str, run: RunId, question: &str, approved: Option<bool>, k: &Kit) -> El {
+/// What a rejection asks to change: a field that grows to four lines, Reject and Cancel, in place
+/// of Approve and Reject. Return rejects, Shift+Return starts a new line, Escape goes back.
+/// `keys` are the field's, Reject's, Cancel's, and the first Reject button's, which takes focus
+/// back when the row goes.
+pub(super) fn reject_row(app: &App, run: RunId, keys: [String; 4], k: &Kit) -> El {
+    let [note_key, send_key, cancel_key, back_to] = keys;
+    let note = app.rejecting.as_ref().filter(|(r, _)| *r == run).map(|(_, note)| note.clone()).unwrap_or_default();
+    let field = rune_kit::TextArea::new(&note)
+        .placeholder(tr("What should change? (optional)"))
+        .label(tr("What should change? (optional)"))
+        .width(None)
+        .auto_grow(1, 4)
+        .on_edit(move |s: &mut App| s.rejecting_note(run))
+        .on_submit(move |s: &mut App, _| s.send_rejection(run))
+        .on_key(|s: &mut App, key, _| {
+            if key.key != rune::Key::Escape {
+                return false;
+            }
+            s.cancel_rejecting();
+            true
+        })
+        .build(k)
+        .key(note_key.clone());
+    let buttons = row()
+        .gap(8.0)
+        .child(
+            Button::new(tr("Reject"))
+                .variant(ButtonVariant::Submit)
+                .on_press(move |s: &mut App| s.send_rejection(run))
+                .build(k)
+                .key(send_key),
+        )
+        .child(
+            Button::new(tr("Cancel"))
+                .variant(ButtonVariant::GhostMuted)
+                .on_press(App::cancel_rejecting)
+                .build(k)
+                .key(cancel_key),
+        );
+    // Keyed apart from the buttons it replaces, so it's seen to go and focus goes back.
+    let key = format!("{note_key}-row");
+    row()
+        .key(key)
+        .w_full()
+        .gap(8.0)
+        .flex_wrap()
+        .focus_return(back_to)
+        .child(row().grow(1.0).shrink().min_w(200.0).child(field))
+        .child(buttons)
+}
+
+fn approval(
+    app: &App,
+    key: &str,
+    workflow: &str,
+    run: RunId,
+    question: &str,
+    (approved, note): (Option<bool>, Option<&str>),
+    k: &Kit,
+) -> El {
     let waiting = approved.is_none()
         && app.core.workflows().iter().any(|w| app.core.active_run(w.id).is_some_and(|r| r.id == run));
     let mut card = col()
@@ -1468,21 +1527,56 @@ fn approval(app: &App, key: &str, workflow: &str, run: RunId, question: &str, ap
         .child(Markdown::new(question.to_string()).style(super::markdown_style(k)).selectable(true).build(k));
     card = match approved {
         Some(true) => card.child(text(tr("Approved")).font(k.ty.small_medium).color(k.c.success.fg)),
-        Some(false) => card.child(text(tr("Rejected")).font(k.ty.small_medium).color(k.c.danger.fg)),
+        Some(false) => {
+            let mut rejected = col()
+                .w_full()
+                .gap(super::style::S)
+                .child(text(tr("Rejected")).font(k.ty.small_medium).color(k.c.danger.fg));
+            if let Some(note) = note.filter(|n| !n.trim().is_empty()) {
+                rejected = rejected.child(
+                    row()
+                        .key(format!("{key}-note"))
+                        .w_full()
+                        .child(el().w(2.0).self_stretch().fill(k.c.border_weak))
+                        .child(
+                            text(note.to_string())
+                                .font(k.ty.ui)
+                                .color(k.c.text_base)
+                                .wrap()
+                                .selectable(true)
+                                .pl(10.0)
+                                .grow(1.0)
+                                .shrink(),
+                        ),
+                );
+            }
+            card.child(rejected)
+        }
+        None if waiting && app.rejecting.as_ref().is_some_and(|(r, _)| *r == run) => card.child(reject_row(
+            app,
+            run,
+            [
+                format!("reject-note-{}", run.0),
+                format!("reject-send-{}", run.0),
+                format!("reject-cancel-{}", run.0),
+                format!("reject-{}", run.0),
+            ],
+            k,
+        )),
         None if waiting => card.child(
             row()
                 .gap(8.0)
                 .child(
                     Button::new(tr("Approve"))
                         .variant(ButtonVariant::Submit)
-                        .on_press(move |s: &mut App| s.answer_approval(run, true))
+                        .on_press(move |s: &mut App| s.answer_approval(run, true, None))
                         .build(k)
                         .key(format!("approve-{}", run.0)),
                 )
                 .child(
                     Button::new(tr("Reject"))
                         .variant(ButtonVariant::Neutral)
-                        .on_press(move |s: &mut App| s.answer_approval(run, false))
+                        .on_press(move |s: &mut App| s.start_rejecting(run))
                         .build(k)
                         .key(format!("reject-{}", run.0)),
                 ),

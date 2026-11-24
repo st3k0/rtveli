@@ -24,7 +24,8 @@ public enum Command: Encodable, Equatable, Sendable {
     case addPermissionRule(agent: AgentID?, pattern: String, allow: Bool)
     /// Let an agent open pages on `site` in the desktop app's browser panel, once or always, or not.
     case allowSite(channel: ChannelID, agent: AgentID, site: String, allow: Bool, always: Bool)
-    case answerApproval(run: RunID, approve: Bool)
+    /// Approve a waiting approval step, or reject it, with `note` saying what should change.
+    case answerApproval(run: RunID, approve: Bool, note: String? = nil)
     case answerQuestion(channel: ChannelID, message: MessageID, answer: String)
     /// Stop every turn and workflow run in the channel.
     case cancel(channel: ChannelID)
@@ -116,10 +117,11 @@ public enum Command: Encodable, Equatable, Sendable {
             try c.encode(site, forKey: .site)
             try c.encode(allow, forKey: .allow)
             try c.encode(always, forKey: .always)
-        case .answerApproval(let run, let approve):
+        case .answerApproval(let run, let approve, let note):
             try c.encode("answer_approval", forKey: .command)
             try c.encode(run, forKey: .run)
             try c.encode(approve, forKey: .approve)
+            try c.encodeIfPresent(note, forKey: .note)
         case .answerQuestion(let channel, let message, let answer):
             try c.encode("answer_question", forKey: .command)
             try c.encode(channel, forKey: .channel)

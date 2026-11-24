@@ -3,8 +3,8 @@
 
 use rtveli_core::model::{
     AgentId, AgentRef, AgentSpec, ChannelId, ChannelSpec, FileEdit, Look, MessageBody, ModelPrice, PermissionKind,
-    PermissionOption, PermissionRequest, Provider, RequestId, Schedule, Shape, Step, Swatch, Tokens, ToolCall,
-    ToolStatus, Weekday, WorkflowSpec,
+    PermissionOption, PermissionRequest, Provider, RequestId, RunId, Schedule, Shape, Step, StepId, StepKind, Swatch,
+    Tokens, ToolCall, ToolStatus, Weekday, WorkflowSpec,
 };
 use rtveli_core::{Command, Outcome, SessionEvent};
 
@@ -109,7 +109,9 @@ pub const SCENES: &[Scene] = &[
     ("workflow-new", workflow_new),
     ("workflow-selected", workflow_selected),
     ("workflow-many", workflow_many),
+    ("workflow-branch", workflow_branch),
     ("approval", approval),
+    ("approval-rejected", approval_rejected),
     ("palette", palette),
     ("shortcuts", shortcuts),
     ("mention", mention),
@@ -830,6 +832,43 @@ pub fn workflow_many(app: &mut App) {
         panic!("preview workflow")
     };
     app.edit_workflow(id);
+}
+
+/// The demo's Release on its canvas: rejected, its approval goes back to Rusa's fix.
+pub fn workflow_branch(app: &mut App) {
+    let (harvest, rusa) = harvest_with_notes(app);
+    let Some(dato) = agent_named(app, "Dato") else { return };
+    let spec = WorkflowSpec {
+        name: "Release".into(),
+        channel: harvest,
+        schedule: None,
+        steps: vec![
+            Step { id: StepId(1), ..Step::ask(rusa, "Fix anything failing before the release.") },
+            Step { id: StepId(2), ..Step::ask(dato, "Review today's changes.") },
+            Step {
+                id: StepId(3),
+                kind: StepKind::Approve { text: "Ship v3.1.0 to production?".into(), on_reject: Some(StepId(1)) },
+                ..Step::approve("")
+            },
+            Step { id: StepId(4), ..Step::ask(rusa, "Deploy v3.1.0.") },
+        ],
+        enabled: true,
+        start_at: None,
+    };
+    let Ok(Outcome::WorkflowCreated(id)) = app.core.execute(Command::CreateWorkflow { spec }) else {
+        panic!("preview workflow")
+    };
+    app.edit_workflow(id);
+}
+
+/// The harvest notes waited for approval, and were rejected with a note saying what to change.
+pub fn approval_rejected(app: &mut App) {
+    approval(app);
+    let note = "Add the two open reviews, and say which one blocks the release.".to_string();
+    if let Err(e) = app.core.execute(Command::AnswerApproval { run: RunId(1), approve: false, note: Some(note) }) {
+        panic!("preview rejection: {e}");
+    }
+    app.poll();
 }
 
 /// The harvest notes ran on schedule: Rusa wrote them, and it waits for the user's approval.

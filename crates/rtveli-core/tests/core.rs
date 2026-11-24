@@ -1086,7 +1086,7 @@ fn a_workflow_runs_its_steps_and_waits_for_approval() {
     let again = core.execute(Command::RunWorkflow { workflow: report });
     assert!(matches!(again, Err(CoreError::WorkflowBusy { .. })), "one run at a time");
 
-    core.execute(Command::AnswerApproval { run, approve: true }).unwrap();
+    core.execute(Command::AnswerApproval { run, approve: true, note: None }).unwrap();
     settle(&mut core);
     assert_eq!(status_of(&core, report), Some(RunStatus::Done));
     let last = replies(&core, launch, ada).pop().unwrap_or_default();
@@ -1105,7 +1105,7 @@ fn a_rejected_approval_ends_the_run() {
     let report = create_workflow(&mut core, report_workflow(launch, ada, None));
     let Ok(Outcome::RunStarted(run)) = core.execute(Command::RunWorkflow { workflow: report }) else { panic!("run") };
     settle(&mut core);
-    core.execute(Command::AnswerApproval { run, approve: false }).unwrap();
+    core.execute(Command::AnswerApproval { run, approve: false, note: None }).unwrap();
     settle(&mut core);
     assert_eq!(status_of(&core, report), Some(RunStatus::Rejected));
     assert_eq!(replies(&core, launch, ada).len(), 1, "the step after the approval never ran");
@@ -1114,7 +1114,10 @@ fn a_rejected_approval_ends_the_run() {
         (logged[0].who.as_str(), logged[0].kind, logged[0].text.as_str()),
         ("You", rtveli_core::model::ActivityKind::Approval, "Rejected step 2 of \u{201c}Weekly report\u{201d}")
     );
-    assert!(matches!(core.execute(Command::AnswerApproval { run, approve: true }), Err(CoreError::NoSuchRun)));
+    assert!(matches!(
+        core.execute(Command::AnswerApproval { run, approve: true, note: None }),
+        Err(CoreError::NoSuchRun)
+    ));
 }
 
 #[test]
@@ -1139,7 +1142,7 @@ fn a_schedule_starts_the_run_once_and_an_approval_waits_across_a_restart() {
 
     let mut core = open(&db);
     let run = core.active_run(report).map(|r| r.id).unwrap_or_else(|| panic!("the approval was lost"));
-    core.execute(Command::AnswerApproval { run, approve: true }).unwrap();
+    core.execute(Command::AnswerApproval { run, approve: true, note: None }).unwrap();
     settle(&mut core);
     assert_eq!(status_of(&core, report), Some(RunStatus::Done));
     assert!(replies(&core, launch, ada).last().is_some_and(|r| r.contains("Publish it.")));
@@ -1246,6 +1249,368 @@ fn duplicate_step_ids_are_given_fresh_ones() {
     }
     let report = create_workflow(&mut core, twins);
     assert_eq!(step_ids(&core, report), [5, 6, 7], "the first keeps its id");
+}
+
+fn notices(core: &Core, channel: ChannelId) -> Vec<String> {
+    core.messages(channel)
+        .iter()
+        .filter_map(|m| if let MessageBody::Notice { text } = &m.body { Some(text.clone()) } else { None })
+        .collect()
+}
+
+/// The report workflow with ids, whose approval sends a rejection back to the first step.
+fn report_with_rework(channel: ChannelId, ada: AgentId) -> WorkflowSpec {
+    use rtveli_core::model::{StepId, StepKind};
+    let mut spec = report_workflow(channel, ada, None);
+    for (i, step) in spec.steps.iter_mut().enumerate() {
+        step.id = StepId(i as u32 + 1);
+    }
+    spec.steps[1].kind = StepKind::Approve { text: "Publish the report?".into(), on_reject: Some(StepId(1)) };
+    spec
+}
+
+#[test]
+fn a_rejection_with_a_note_goes_back_and_the_step_hears_why() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let launch = group(&mut core, "launch", &[ada]);
+    let report = create_workflow(&mut core, report_with_rework(launch, ada));
+    let Ok(Outcome::RunStarted(run)) = core.execute(Command::RunWorkflow { workflow: report }) else { panic!("run") };
+    settle(&mut core);
+
+    let note = Some("  Add the numbers.  ".to_string());
+    core.execute(Command::AnswerApproval { run, approve: false, note }).unwrap();
+    settle(&mut core);
+    assert_eq!(core.active_run(report).map(|r| (r.status, r.step)), Some((RunStatus::AwaitingApproval, 1)));
+    assert!(
+        notices(&core, launch).contains(&"Workflow “Weekly report” goes back to step 1: you rejected step 2.".into())
+    );
+    let again = replies(&core, launch, ada).pop().unwrap_or_default();
+    assert!(again.contains("Write this week's report."), "{again}");
+    assert!(
+        again.contains(
+            "You're here because the approval “Publish the report?” was rejected. The note: Add the numbers."
+        ),
+        "{again}"
+    );
+    let answered: Vec<_> = core
+        .messages(launch)
+        .iter()
+        .filter_map(|m| match &m.body {
+            MessageBody::Approval { approved: Some(false), note, .. } => Some(note.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(answered, [Some("Add the numbers.".to_string())]);
+
+    let run = core.active_run(report).map(|r| r.id).unwrap_or_else(|| panic!("the run ended"));
+    core.execute(Command::AnswerApproval { run, approve: true, note: Some("  ".into()) }).unwrap();
+    settle(&mut core);
+    assert_eq!(status_of(&core, report), Some(RunStatus::Done));
+}
+
+#[test]
+fn a_failed_step_goes_on_to_its_branch() {
+    use rtveli_core::model::{Next, StepId, StepKind};
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let stuck = create(&mut core, AgentSpec { provider: fake(&["--limited"]), ..spec("Ada", dir.path(), "") });
+    let grace = create(&mut core, spec("Grace", dir.path(), ""));
+    let launch = group(&mut core, "launch", &[stuck, grace]);
+    let steps = vec![
+        Step {
+            id: StepId(1),
+            kind: StepKind::Ask { agent: stuck, text: "Write it.".into(), on_fail: Some(StepId(3)) },
+            ..Step::ask(stuck, "")
+        },
+        Step { id: StepId(2), next: Next::End, ..Step::approve("Ship it?") },
+        Step { id: StepId(3), next: Next::Step(StepId(2)), ..Step::ask(grace, "Write it instead.") },
+    ];
+    let flow = create_workflow(&mut core, WorkflowSpec { steps, ..report_workflow(launch, stuck, None) });
+    core.execute(Command::RunWorkflow { workflow: flow }).unwrap();
+    settle(&mut core);
+
+    assert_eq!(core.active_run(flow).map(|r| (r.status, r.step)), Some((RunStatus::AwaitingApproval, 1)));
+    let said = notices(&core, launch);
+    assert!(
+        said.iter().any(|n| n.starts_with("Workflow “Weekly report” goes on to step 3: step 1 didn't finish (")),
+        "{said:?}"
+    );
+    let rescue = replies(&core, launch, grace).pop().unwrap_or_default();
+    assert!(rescue.contains("Write it instead.\n\nYou're here because step 1 didn't finish: "), "{rescue}");
+}
+
+#[test]
+fn a_step_that_keeps_coming_round_stops_the_run() {
+    use rtveli_core::model::{StepId, StepKind};
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let stuck = create(&mut core, AgentSpec { provider: fake(&["--limited"]), ..spec("Ada", dir.path(), "") });
+    let launch = group(&mut core, "launch", &[stuck]);
+    // Failing, the step tries again, and fails again.
+    let retry = Step {
+        id: StepId(1),
+        kind: StepKind::Ask { agent: stuck, text: "Write it.".into(), on_fail: Some(StepId(1)) },
+        ..Step::ask(stuck, "")
+    };
+    let flow = create_workflow(&mut core, WorkflowSpec { steps: vec![retry], ..report_workflow(launch, stuck, None) });
+    core.execute(Command::RunWorkflow { workflow: flow }).unwrap();
+    settle(&mut core);
+    assert_eq!(status_of(&core, flow), Some(RunStatus::Failed));
+    let said = notices(&core, launch);
+    // Four times back; the fifth failure stops the run without announcing a sixth go.
+    assert_eq!(said.iter().filter(|n| n.contains("goes back to step 1")).count(), 4, "{said:?}");
+    assert!(!said[said.len() - 2].contains("goes back"), "{said:?}");
+    assert_eq!(
+        said.last().map(String::as_str),
+        Some("Workflow “Weekly report” stopped: step 1 ran 5 times in this run.")
+    );
+}
+
+#[test]
+fn a_run_follows_its_step_through_an_edit() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let launch = group(&mut core, "launch", &[ada]);
+    let report = create_workflow(&mut core, report_workflow(launch, ada, None));
+    let Ok(Outcome::RunStarted(run)) = core.execute(Command::RunWorkflow { workflow: report }) else { panic!("run") };
+    settle(&mut core);
+
+    // A step goes in before the approval the run waits on.
+    let mut edited = core.workflow(report).unwrap().spec.clone();
+    edited.steps.insert(0, Step::ask(ada, "Read last week's report."));
+    core.execute(Command::UpdateWorkflow { workflow: report, spec: edited }).unwrap();
+    assert_eq!(core.active_run(report).map(|r| r.step), Some(2), "still on the approval, now third");
+    let waiting: Vec<_> = core
+        .needs()
+        .into_iter()
+        .filter_map(|n| if let rtveli_core::Need::Approval { text, .. } = n { Some(text) } else { None })
+        .collect();
+    assert_eq!(waiting, ["Publish the report?"]);
+
+    core.execute(Command::AnswerApproval { run, approve: true, note: None }).unwrap();
+    settle(&mut core);
+    assert_eq!(status_of(&core, report), Some(RunStatus::Done));
+    let asked = replies(&core, launch, ada);
+    assert_eq!(asked.len(), 2, "the step put in before it didn't run");
+    assert!(asked[1].contains("Publish it."), "{}", asked[1]);
+
+    // Removing the step a run waits on ends the run.
+    let Ok(Outcome::RunStarted(run)) = core.execute(Command::RunWorkflow { workflow: report }) else { panic!("run") };
+    settle(&mut core);
+    let mut edited = core.workflow(report).unwrap().spec.clone();
+    edited.steps.remove(2);
+    core.execute(Command::UpdateWorkflow { workflow: report, spec: edited }).unwrap();
+    let answered = core.execute(Command::AnswerApproval { run, approve: true, note: None });
+    assert!(matches!(answered, Err(CoreError::NoSuchRun)), "{answered:?}");
+    assert_eq!(status_of(&core, report), Some(RunStatus::Cancelled));
+    assert_eq!(
+        notices(&core, launch).last().map(String::as_str),
+        Some("Workflow “Weekly report” stopped: the step it was on was removed.")
+    );
+}
+
+#[test]
+fn workflows_refuse_branches_to_steps_that_are_gone() {
+    use rtveli_core::model::{Next, StepId, StepKind, WorkflowError};
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let launch = group(&mut core, "launch", &[ada]);
+    let report = create_workflow(&mut core, report_with_rework(launch, ada));
+
+    // Removing the step the approval sends a rejection to.
+    let mut edited = core.workflow(report).unwrap().spec.clone();
+    edited.steps.remove(0);
+    let refused = core.execute(Command::UpdateWorkflow { workflow: report, spec: edited });
+    assert!(matches!(refused, Err(CoreError::Workflow(WorkflowError::RejectGone(1)))), "{refused:?}");
+    assert_eq!(
+        refused.err().map(|e| e.to_string()).as_deref(),
+        Some("If step 1 is rejected, it goes to a step that was removed.")
+    );
+
+    // A link to the step that follows anyway is saved as no link.
+    let mut edited = core.workflow(report).unwrap().spec.clone();
+    edited.steps[0].next = Next::Step(StepId(2));
+    edited.steps[2].next = Next::End;
+    core.execute(Command::UpdateWorkflow { workflow: report, spec: edited }).unwrap();
+    let saved = &core.workflow(report).unwrap().spec.steps;
+    assert!(saved.iter().all(|s| s.next == Next::Following), "{saved:?}");
+    assert!(matches!(saved[1].kind, StepKind::Approve { on_reject: Some(StepId(1)), .. }));
+}
+
+#[test]
+fn a_run_stops_when_the_step_it_waits_on_becomes_another_kind() {
+    use rtveli_core::model::StepId;
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let launch = group(&mut core, "launch", &[ada]);
+    let report = create_workflow(&mut core, report_workflow(launch, ada, None));
+    core.execute(Command::RunWorkflow { workflow: report }).unwrap();
+    settle(&mut core);
+    assert_eq!(core.active_run(report).map(|r| (r.status, r.step_id)), Some((RunStatus::AwaitingApproval, StepId(2))));
+
+    // The approval goes, and a new step that a client gave the same id takes its place.
+    let mut edited = core.workflow(report).unwrap().spec.clone();
+    edited.steps[1] = Step { id: StepId(2), ..Step::ask(ada, "Check the numbers.") };
+    core.execute(Command::UpdateWorkflow { workflow: report, spec: edited }).unwrap();
+    settle(&mut core);
+    assert_eq!(status_of(&core, report), Some(RunStatus::Cancelled));
+    assert_eq!(
+        notices(&core, launch).last().map(String::as_str),
+        Some("Workflow “Weekly report” stopped: the step it was on was changed.")
+    );
+    assert_eq!(replies(&core, launch, ada).len(), 1, "the new step never ran");
+}
+
+#[test]
+fn a_new_step_never_takes_the_id_of_a_step_just_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let launch = group(&mut core, "launch", &[ada]);
+    let report = create_workflow(&mut core, report_workflow(launch, ada, None));
+    let mut edited = core.workflow(report).unwrap().spec.clone();
+    edited.steps.pop();
+    edited.steps.push(Step::ask(ada, "Send it round."));
+    core.execute(Command::UpdateWorkflow { workflow: report, spec: edited }).unwrap();
+    assert_eq!(step_ids(&core, report), [1, 2, 4]);
+}
+
+#[test]
+fn taking_a_workflow_step_out_of_the_queue_stops_the_run_without_its_branch() {
+    use rtveli_core::model::{StepId, StepKind};
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let launch = group(&mut core, "launch", &[ada]);
+    let steps = vec![
+        Step {
+            id: StepId(1),
+            kind: StepKind::Ask { agent: ada, text: "Write it.".into(), on_fail: Some(StepId(2)) },
+            ..Step::ask(ada, "")
+        },
+        Step { id: StepId(2), ..Step::ask(ada, "Rescue it.") },
+    ];
+    let flow = create_workflow(&mut core, WorkflowSpec { steps, ..report_workflow(launch, ada, None) });
+    send(&mut core, launch, "@Ada one [slow]");
+    core.execute(Command::RunWorkflow { workflow: flow }).unwrap();
+    let step = core.waiting(ada, launch).last().map(|w| w.id).unwrap_or_else(|| panic!("the step isn't waiting"));
+    core.execute(Command::CancelQueued { channel: launch, item: step }).unwrap();
+    assert_eq!(status_of(&core, flow), Some(RunStatus::Cancelled));
+    assert!(core.waiting(ada, launch).is_empty(), "the branch wasn't queued");
+    assert!(
+        notices(&core, launch)
+            .contains(&"Workflow “Weekly report” stopped: its step was taken out of the queue.".into())
+    );
+    settle(&mut core);
+    assert!(!replies(&core, launch, ada).iter().any(|r| r.contains("Rescue it.")));
+}
+
+#[test]
+fn a_note_with_an_approval_is_dropped() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let launch = group(&mut core, "launch", &[ada]);
+    let report = create_workflow(&mut core, report_workflow(launch, ada, None));
+    let Ok(Outcome::RunStarted(run)) = core.execute(Command::RunWorkflow { workflow: report }) else { panic!("run") };
+    settle(&mut core);
+    core.execute(Command::AnswerApproval { run, approve: true, note: Some("Lovely charts.".into()) }).unwrap();
+    settle(&mut core);
+    assert_eq!(status_of(&core, report), Some(RunStatus::Done));
+    let approved: Vec<_> = core
+        .messages(launch)
+        .iter()
+        .filter_map(|m| match &m.body {
+            MessageBody::Approval { approved: Some(true), note, .. } => Some(note.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(approved, [None]);
+    let asked = replies(&core, launch, ada);
+    assert!(!asked.iter().any(|r| r.contains("Lovely charts.")), "{asked:?}");
+}
+
+/// Steps as the web form lists them: A fails to D; B (an approval) ends the run, and sends a
+/// rejection to C; C goes on to D.
+fn web_listed(channel: ChannelId, stuck: AgentId, grace: AgentId) -> WorkflowSpec {
+    use rtveli_core::model::{Next, StepId, StepKind};
+    let steps = vec![
+        Step {
+            id: StepId(1),
+            kind: StepKind::Ask { agent: stuck, text: "A".into(), on_fail: Some(StepId(4)) },
+            ..Step::ask(stuck, "")
+        },
+        Step {
+            id: StepId(2),
+            next: Next::End,
+            kind: StepKind::Approve { text: "B".into(), on_reject: Some(StepId(3)) },
+            ..Step::approve("")
+        },
+        Step { id: StepId(3), ..Step::ask(grace, "C") },
+        Step { id: StepId(4), ..Step::ask(grace, "D") },
+    ];
+    WorkflowSpec { steps, ..report_workflow(channel, grace, None) }
+}
+
+#[test]
+fn workflows_are_saved_and_numbered_by_the_chain_then_the_branches() {
+    use rtveli_core::model::{Next, StepId};
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let stuck = create(&mut core, AgentSpec { provider: fake(&["--limited"]), ..spec("Ada", dir.path(), "") });
+    let grace = create(&mut core, spec("Grace", dir.path(), ""));
+    let launch = group(&mut core, "launch", &[stuck, grace]);
+
+    let mut blank = web_listed(launch, stuck, grace);
+    blank.steps[2] = Step { id: StepId(3), ..Step::ask(grace, " ") };
+    let refused = core.execute(Command::CreateWorkflow { spec: blank });
+    assert_eq!(refused.err().map(|e| e.to_string()).as_deref(), Some("Step 4 needs some text."), "C is fourth");
+
+    let flow = create_workflow(&mut core, web_listed(launch, stuck, grace));
+    let saved: Vec<_> =
+        core.workflow(flow).unwrap().spec.steps.iter().map(|s| (s.text().to_string(), s.next)).collect();
+    let saved: Vec<_> = saved.iter().map(|(t, n)| (t.as_str(), *n)).collect();
+    assert_eq!(saved, [("A", Next::Following), ("B", Next::End), ("D", Next::End), ("C", Next::Step(StepId(4)))]);
+
+    core.execute(Command::RunWorkflow { workflow: flow }).unwrap();
+    settle(&mut core);
+    let said = notices(&core, launch);
+    assert!(said.iter().any(|n| n.contains("goes on to step 3: step 1 didn't finish")), "{said:?}");
+    assert_eq!(core.last_run(flow).map(|r| (r.status, r.step)), Some((RunStatus::Done, 2)), "D, third");
+}
+
+#[test]
+fn workflows_saved_before_step_ids_get_them_when_loaded() {
+    use rtveli_core::model::{StepId, StepKind};
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("rtveli.db");
+    let (ada, launch) = {
+        let mut core = open(&db);
+        let ada = create(&mut core, spec("Ada", dir.path(), ""));
+        (ada, group(&mut core, "launch", &[ada]))
+    };
+    let old = report_workflow(launch, ada, None);
+    assert!(old.steps.iter().all(|s| s.id == StepId(0)));
+    let report = rtveli_store::Store::open(&db).unwrap().create_workflow(&old).unwrap().id;
+
+    drop(open(&db));
+    let stored = rtveli_store::Store::open(&db).unwrap().workflows().unwrap();
+    let ids: Vec<u32> = stored[0].spec.steps.iter().map(|s| s.id.0).collect();
+    assert_eq!(ids, [1, 2, 3], "stored as they loaded");
+
+    // A branch to one of them, as the desktop saves it, holds.
+    let mut core = open(&db);
+    let mut edited = core.workflow(report).unwrap().spec.clone();
+    edited.steps[1].kind =
+        StepKind::Approve { text: "Publish the report?".into(), on_reject: Some(edited.steps[0].id) };
+    core.execute(Command::UpdateWorkflow { workflow: report, spec: edited }).unwrap();
+    let saved = &core.workflow(report).unwrap().spec.steps;
+    assert!(matches!(saved[1].kind, StepKind::Approve { on_reject: Some(StepId(1)), .. }), "{saved:?}");
 }
 
 // People (shared workspaces)

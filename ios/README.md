@@ -8,8 +8,9 @@ code it shows.
 
 What it does today: sign in (paste a link, scan its QR code, or open a `rtveli://` link), the list of
 chats, a chat with replies streaming in, steps, diffs, handoffs and checkpoints, permission
-questions, workflow approvals, agents' questions and plans, attachments, `@` mentions, Stop, and
-notifications while the app is open or just left. Under the message box, **Plan first**, **Ask
+questions, workflow approvals (with a note when you reject one), agents' questions and plans,
+attachments, `@` mentions, Stop, and notifications while the app is open or just left. Under the
+message box, **Plan first**, **Ask
 several** (in a channel, then **Keep this one** or **Keep and merge** on the attempts card) and,
 for a message to one agent, the model that answers it. What waits for a busy agent can go sooner
 or later, run now or be taken out, and owners can pause the agent; holding a message offers

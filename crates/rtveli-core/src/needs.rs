@@ -178,8 +178,8 @@ impl Core {
             else {
                 continue;
             };
-            let text = match workflow.spec.steps.get(run.step) {
-                Some(Step { kind: StepKind::Approve { text }, .. }) => text.clone(),
+            let text = match workflow.spec.step_of(run).and_then(|i| workflow.spec.steps.get(i)) {
+                Some(Step { kind: StepKind::Approve { text, .. }, .. }) => text.clone(),
                 _ => String::new(),
             };
             needs.push(Need::Approval {

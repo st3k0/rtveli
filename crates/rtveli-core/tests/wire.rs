@@ -14,10 +14,10 @@ use rtveli_core::git::DiffStat;
 use rtveli_core::model::{
     Agent, AgentId, AgentRef, AgentSpec, Answer, Attachment, AttachmentId, Author, Budget, BudgetState, Channel,
     ChannelId, ChannelKind, ChannelSpec, DaySpend, Effort, FileEdit, HookId, Limit, Look, McpServerSpec, Message,
-    MessageBody, MessageId, ModelOption, ModelPrice, ModelShare, PermissionKind, PermissionOption, PermissionRequest,
-    Person, PersonId, Point, Provider, ProviderKind, Reply, RequestId, Role, Run, RunId, RunStatus, RunTrigger,
-    Schedule, Shape, Share, Skill, SkillId, SkillSpec, Spend, Step, StepId, Swatch, TaskId, Timestamp, Tokens,
-    ToolCall, ToolStatus, UsageReport, UsageWindow, Weekday, Workflow, WorkflowId, WorkflowSpec,
+    MessageBody, MessageId, ModelOption, ModelPrice, ModelShare, Next, PermissionKind, PermissionOption,
+    PermissionRequest, Person, PersonId, Point, Provider, ProviderKind, Reply, RequestId, Role, Run, RunId, RunStatus,
+    RunTrigger, Schedule, Shape, Share, Skill, SkillId, SkillSpec, Spend, Step, StepId, StepKind, Swatch, TaskId,
+    Timestamp, Tokens, ToolCall, ToolStatus, UsageReport, UsageWindow, Weekday, Workflow, WorkflowId, WorkflowSpec,
 };
 use rtveli_core::{
     AgentState, Asking, BranchState, ChannelMessages, ChannelState, Command, EarlierMessages, Need, Outcome, Preview,
@@ -208,8 +208,28 @@ fn snapshot() -> Snapshot {
             channel: LAUNCH,
             schedule: None,
             steps: vec![
-                Step { id: StepId(1), at: Some(Point { x: 0, y: 0 }), ..Step::ask(RUSA, "Run the release checks.") },
-                Step { id: StepId(2), at: Some(Point { x: 280, y: 0 }), ..Step::approve("Ship it?") },
+                Step {
+                    id: StepId(1),
+                    at: Some(Point { x: 0, y: 0 }),
+                    kind: StepKind::Ask {
+                        agent: RUSA,
+                        text: "Run the release checks.".into(),
+                        on_fail: Some(StepId(3)),
+                    },
+                    next: Next::Following,
+                },
+                Step {
+                    id: StepId(2),
+                    at: Some(Point { x: 280, y: 0 }),
+                    kind: StepKind::Approve { text: "Ship it?".into(), on_reject: Some(StepId(1)) },
+                    next: Next::End,
+                },
+                Step {
+                    id: StepId(3),
+                    at: Some(Point { x: 280, y: 160 }),
+                    next: Next::Step(StepId(2)),
+                    ..Step::ask(DATO, "Fix what failed.")
+                },
             ],
             enabled: true,
             start_at: Some(Point { x: -280, y: 0 }),
@@ -275,6 +295,7 @@ fn snapshot() -> Snapshot {
                     trigger: RunTrigger::Manual,
                     status: RunStatus::AwaitingApproval,
                     step: 1,
+                    step_id: StepId(2),
                     started_at: at(9),
                     finished_at: None,
                 }),
@@ -292,6 +313,7 @@ fn snapshot() -> Snapshot {
                     trigger: RunTrigger::Schedule,
                     status: RunStatus::Done,
                     step: 0,
+                    step_id: StepId(1),
                     started_at: at(-60),
                     finished_at: Some(at(-55)),
                 }),
@@ -467,6 +489,7 @@ fn messages() -> Vec<Message> {
                 run: RunId(5),
                 text: "Ship it?".into(),
                 approved: None,
+                note: None,
             },
         ),
         message(
@@ -487,7 +510,8 @@ fn messages() -> Vec<Message> {
                 workflow: "Release".into(),
                 run: RunId(4),
                 text: "Ship last week's?".into(),
-                approved: Some(true),
+                approved: Some(false),
+                note: Some("Add the changelog first.".into()),
             },
         ),
         message(
@@ -658,7 +682,7 @@ fn commands() -> Vec<Command> {
         Command::AnswerPermission { channel: LAUNCH, agent: RUSA, option_id: None },
         Command::AddPermissionRule { agent: Some(RUSA), pattern: "Run `cargo test`".into(), allow: true },
         Command::AllowSite { channel: LAUNCH, agent: RUSA, site: "example.com".into(), allow: true, always: false },
-        Command::AnswerApproval { run: RunId(5), approve: true },
+        Command::AnswerApproval { run: RunId(5), approve: false, note: Some("Add the changelog first.".into()) },
         Command::AnswerQuestion { channel: LAUNCH, message: MessageId(112), answer: "Squash".into() },
         Command::Cancel { channel: LAUNCH },
         Command::CancelQueued { channel: LAUNCH, item: rtveli_core::WorkId(7) },

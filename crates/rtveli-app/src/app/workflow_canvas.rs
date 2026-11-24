@@ -1,7 +1,8 @@
 //! The workflow canvas: where its cards sit, how they chain from Start, the camera over them,
 //! and the drag in progress. Positions are canvas points at 100% zoom.
 
-use rtveli_core::model::Point;
+use rtveli_core::model::{ChannelId, Next, Point, Step, StepId, StepKind, WorkflowSpec};
+use rtveli_i18n::tr;
 use rune::Live;
 
 use super::workflow::{StepFields, StepType, WorkflowEditor};
@@ -31,6 +32,19 @@ const FIT_TOP: f32 = 80.0;
 const NEAR: f32 = 16.0;
 /// How near a line, in window points, the pointer hovers or presses it.
 const LINE_HIT: f32 = 8.0;
+/// Where a line stops above the in-port it reaches: the port's radius and the arrow's length.
+pub const ARROW_GAP: f32 = 13.0;
+/// Where a branch leaves a step's right edge, down from its top.
+const BRANCH_Y: f32 = 48.0;
+/// The branch's label chip: its gap from the port, and the lane's from the chip or the cards.
+pub const CHIP_GAP: f32 = 14.0;
+const LANE_GAP: f32 = 40.0;
+/// Branches sharing a lane sit this far apart; a corner's curve starts this far before it.
+const LANE_STEP: f32 = 12.0;
+const CORNER: f32 = 16.0;
+/// A card reached only by a branch goes this far right of the card it branches from: a card
+/// and a lane.
+const BRANCH_COLUMN: i32 = 352;
 
 /// A card: Start, or the step at this index of `WorkflowEditor::steps`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,11 +107,12 @@ impl Camera {
     }
 }
 
-/// What's selected on the canvas: a card, or the line leaving a card.
+/// What's selected on the canvas: a card, the line leaving a card, or the branch leaving a step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Selected {
     Card(Node),
     Line(Node),
+    Branch(usize),
 }
 
 /// A drag on the canvas, while it lasts.
@@ -108,6 +123,8 @@ pub enum CanvasDrag {
     /// A line being drawn from `from`'s out-port to the pointer, at `to`; `was` is the step the
     /// line went to before it was picked up.
     Line { from: Node, to: [f32; 2], was: Option<usize> },
+    /// A branch being drawn from step `from`'s branch port, as `Line`.
+    Branch { from: usize, to: [f32; 2], was: Option<usize> },
     /// A step from the palette, its ghost under the pointer at viewport point `at`; `into` is
     /// the card whose line it would go into.
     New { kind: StepType, at: [f32; 2], into: Option<Node> },
@@ -139,6 +156,62 @@ pub fn curve(a: [f32; 2], b: [f32; 2]) -> Vec<[f32; 2]> {
             ]
         })
         .collect()
+}
+
+/// A step's branch label: "If rejected" for an approval, "If it fails" for an agent's step.
+pub fn branch_word(kind: StepType) -> String {
+    match kind {
+        StepType::Approve => tr("If rejected"),
+        StepType::Ask => tr("If it fails"),
+    }
+}
+
+/// About how wide the branch's label chip is drawn: 11pt type and 6pt each side.
+pub fn chip_width(kind: StepType) -> f32 {
+    branch_word(kind).chars().count() as f32 * 6.0 + 12.0
+}
+
+/// The polyline through `corners`, each corner but the ends rounded by a quadratic curve whose
+/// control point is the corner itself.
+fn rounded(corners: &[[f32; 2]]) -> Vec<[f32; 2]> {
+    let mut out = corners.first().copied().into_iter().collect::<Vec<_>>();
+    for w in corners.windows(3) {
+        let (a, c, b) = (w[0], w[1], w[2]);
+        let (da, db) = ((a[0] - c[0]).hypot(a[1] - c[1]), (b[0] - c[0]).hypot(b[1] - c[1]));
+        let r = CORNER.min(da / 2.0).min(db / 2.0);
+        if r <= 0.5 {
+            out.push(c);
+            continue;
+        }
+        let p0 = [c[0] + (a[0] - c[0]) * r / da, c[1] + (a[1] - c[1]) * r / da];
+        let p2 = [c[0] + (b[0] - c[0]) * r / db, c[1] + (b[1] - c[1]) * r / db];
+        for i in 0..=8 {
+            let t = i as f32 / 8.0;
+            let u = 1.0 - t;
+            out.push([
+                u * u * p0[0] + 2.0 * u * t * c[0] + t * t * p2[0],
+                u * u * p0[1] + 2.0 * u * t * c[1] + t * t * p2[1],
+            ]);
+        }
+    }
+    out.extend(corners.last().copied().filter(|_| corners.len() > 1));
+    out.dedup();
+    out
+}
+
+/// The point half way along a polyline.
+fn halfway(points: &[[f32; 2]]) -> Option<[f32; 2]> {
+    let len = |w: &[[f32; 2]]| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+    let mut left = points.windows(2).map(len).sum::<f32>() / 2.0;
+    for w in points.windows(2) {
+        let l = len(w);
+        if l >= left && l > 0.0 {
+            let t = left / l;
+            return Some([w[0][0] + (w[1][0] - w[0][0]) * t, w[0][1] + (w[1][1] - w[0][1]) * t]);
+        }
+        left -= l;
+    }
+    points.first().copied()
 }
 
 fn near_curve(points: &[[f32; 2]], p: [f32; 2], within: f32) -> bool {
@@ -215,6 +288,19 @@ impl WorkflowEditor {
         }
     }
 
+    /// Where step `i` branches to, if it does.
+    pub fn branch_of(&self, i: usize) -> Option<usize> {
+        self.steps.get(i).and_then(|s| s.branch).filter(|&b| b < self.steps.len())
+    }
+
+    /// Step `from` branches to `to`, or stops the workflow; never to itself.
+    pub fn set_branch(&mut self, from: usize, to: Option<usize>) {
+        let to = to.filter(|&t| t != from && t < self.steps.len());
+        if let Some(step) = self.steps.get_mut(from) {
+            step.branch = to;
+        }
+    }
+
     /// The steps reached from Start, in the order they run.
     pub fn chain(&self) -> Vec<usize> {
         let mut out = Vec::new();
@@ -229,6 +315,47 @@ impl WorkflowEditor {
         out
     }
 
+    /// Every step something reaches from Start, in the order they're numbered and saved, which
+    /// the model decides (`WorkflowSpec::numbered`) so every client numbers steps alike.
+    pub fn order(&self) -> Vec<usize> {
+        let (graph, cards) = self.graph(|i| StepId(i as u32 + 1));
+        graph.numbered().into_iter().map(|k| cards[k]).collect()
+    }
+
+    /// The cards as a workflow's steps, linked as they are here: Start's first step first, then
+    /// the rest, every `next` written out and each card named by `id`. With the card each step
+    /// came from. Only the links matter, so every card is an approval branching where it does.
+    pub(super) fn graph(&self, id: impl Fn(usize) -> StepId) -> (WorkflowSpec, Vec<usize>) {
+        let len = self.steps.len();
+        let cards: Vec<usize> = match self.first.filter(|&f| f < len) {
+            Some(first) => std::iter::once(first).chain((0..len).filter(|&i| i != first)).collect(),
+            None => Vec::new(),
+        };
+        let steps = cards
+            .iter()
+            .map(|&i| Step {
+                id: id(i),
+                at: None,
+                kind: StepKind::Approve { text: String::new(), on_reject: self.branch_of(i).map(&id) },
+                next: self.steps[i].next.filter(|&n| n < len).map_or(Next::End, |n| Next::Step(id(n))),
+            })
+            .collect();
+        let spec = WorkflowSpec {
+            name: String::new(),
+            channel: ChannelId(0),
+            schedule: None,
+            steps,
+            enabled: true,
+            start_at: None,
+        };
+        (spec, cards)
+    }
+
+    /// A step's number, as the canvas shows it; `None` for one nothing reaches.
+    pub fn number(&self, step: usize) -> Option<usize> {
+        self.order().iter().position(|&i| i == step).map(|n| n + 1)
+    }
+
     /// Every line, from the card it leaves to the step it reaches.
     pub fn lines(&self) -> Vec<(Node, usize)> {
         let mut out: Vec<_> = self.first.map(|i| (Node::Start, i)).into_iter().collect();
@@ -237,16 +364,18 @@ impl WorkflowEditor {
         out
     }
 
-    /// The card whose line reaches `step`.
-    pub fn incoming(&self, step: usize) -> Option<Node> {
-        self.lines().into_iter().find(|&(_, to)| to == step).map(|(from, _)| from)
+    /// Every branch, from the step it leaves to the step it reaches.
+    pub fn branches(&self) -> Vec<(usize, usize)> {
+        (0..self.steps.len()).filter_map(|i| self.branch_of(i).map(|to| (i, to))).collect()
     }
 
-    fn has_incoming(&self, step: usize) -> bool {
-        self.incoming(step).is_some()
+    /// Whether a line or a branch reaches `step`.
+    pub fn reached(&self, step: usize) -> bool {
+        self.lines().iter().any(|&(_, to)| to == step) || self.branches().iter().any(|&(_, to)| to == step)
     }
 
-    /// Whether `from` follows from `to`, so a line from `from` to `to` would make a loop.
+    /// Whether `from` follows from `to`, so a line from `from` to `to` would make a loop of
+    /// `next` links, which would never end.
     pub fn would_loop(&self, from: Node, to: usize) -> bool {
         // `seen` stops a walk round an old loop.
         let mut seen = Vec::new();
@@ -261,38 +390,44 @@ impl WorkflowEditor {
         false
     }
 
-    /// Whether a line from `from` may go to `to`: one line in, not to itself, and no loop.
+    /// Whether a line from `from` may go to `to`: not to itself, and no loop. A step may have
+    /// any number of lines coming in.
     pub fn can_connect(&self, from: Node, to: usize) -> bool {
-        from != Node::Step(to) && to < self.steps.len() && !self.has_incoming(to) && !self.would_loop(from, to)
+        from != Node::Step(to) && to < self.steps.len() && !self.would_loop(from, to)
     }
 
-    /// `from` goes on to `to` (or ends): the line that reached `to` before is taken away.
+    /// `from` goes on to `to`, or ends.
     pub fn reconnect(&mut self, from: Node, to: Option<usize>) {
-        if let Some(to) = to {
-            if from == Node::Step(to) || to >= self.steps.len() || self.would_loop(from, to) {
-                return;
-            }
-            if let Some(before) = self.incoming(to).filter(|&n| n != from) {
-                self.set_next(before, None);
-            }
+        if to.is_some_and(|to| !self.can_connect(from, to)) {
+            return;
         }
         self.set_next(from, to);
     }
 
-    /// Take a step away; the card before it goes on to the one after.
+    /// Take a step away: the cards before it go on to the one after, and branches to it stop the
+    /// workflow instead.
     pub fn remove_step(&mut self, index: usize) {
         if index >= self.steps.len() {
             return;
         }
         let next = self.steps[index].next.filter(|&n| n != index);
-        if let Some(before) = self.incoming(index) {
-            self.set_next(before, next);
+        if self.first == Some(index) {
+            self.first = next;
+        }
+        for step in &mut self.steps {
+            if step.next == Some(index) {
+                step.next = next;
+            }
+            if step.branch == Some(index) {
+                step.branch = None;
+            }
         }
         self.steps.remove(index);
         let shift = |n: usize| if n > index { n - 1 } else { n };
         self.first = self.first.filter(|&n| n != index).map(shift);
         for step in &mut self.steps {
             step.next = step.next.filter(|&n| n != index).map(shift);
+            step.branch = step.branch.filter(|&n| n != index).map(shift);
         }
         self.selected = None;
         self.hover_card = None;
@@ -314,33 +449,62 @@ impl WorkflowEditor {
         }
     }
 
+    /// Add a step after `into`. It gets its id now, above any id seen since the editor opened,
+    /// so a branch can lead to it before it's saved, and it never takes the id of a removed step
+    /// a run may still be on; the core keeps the ids it's given.
     fn add(&mut self, step: StepFields, into: Node) {
         let i = self.steps.len();
         let next = self.next_of(into);
-        self.steps.push(StepFields { next, serial: self.next_serial, ..step });
+        self.last_id = self.steps.iter().map(|s| s.id.0).fold(self.last_id, u32::max).saturating_add(1);
+        let id = StepId(self.last_id);
+        self.steps.push(StepFields { id, next, serial: self.next_serial, ..step });
         self.next_serial += 1;
         self.set_next(into, Some(i));
         self.select(Some(Selected::Card(Node::Step(i))));
     }
 
     /// Cards with no position (saved before the canvas, or added by a client without one) go
-    /// below the card before them in the chain; the first, in one column under Start. Start goes
-    /// above the first step, centred: a workflow saved with a place for it moves it there after.
+    /// below the card before them in the chain; the first, in one column under Start. A card only
+    /// a branch reaches goes in a second column, level with the step that branches to it, lower
+    /// down if that spot is taken. Start goes above the first step, centred: a workflow saved
+    /// with a place for it moves it there after.
     pub(super) fn lay_out(&mut self, placed: &[bool]) {
         let column = |k: usize| Point { x: 0, y: FIRST_Y + PITCH * k as i32 };
+        let numbered = self.order();
+        let loose = (0..self.steps.len()).filter(|i| !numbered.contains(i));
+        let order: Vec<usize> = numbered.iter().copied().chain(loose).collect();
         let chain = self.chain();
-        let loose = (0..self.steps.len()).filter(|i| !chain.contains(i));
-        let order: Vec<usize> = chain.iter().copied().chain(loose).collect();
         let mut done: Vec<bool> = (0..self.steps.len()).map(|i| placed.get(i).copied().unwrap_or(false)).collect();
         for (k, &i) in order.iter().enumerate() {
             if done[i] {
                 continue;
             }
+            let earlier = &order[..k];
+            let by_branch = earlier.iter().copied().find(|&p| done[p] && self.steps[p].branch == Some(i));
+            let by_next = earlier.iter().copied().find(|&p| done[p] && self.steps[p].next == Some(i));
             let before = k.checked_sub(1).map(|p| order[p]).filter(|&p| done[p]);
-            self.steps[i].at = match before {
-                Some(p) => self.after(Node::Step(p)),
-                None => column(k),
+            let mut at = match (chain.contains(&i), by_next, by_branch) {
+                (false, Some(p), _) => self.after(Node::Step(p)),
+                (false, None, Some(p)) => {
+                    let from = self.steps[p].at;
+                    Point { x: from.x + BRANCH_COLUMN, y: from.y }
+                }
+                _ => match before {
+                    Some(p) => self.after(Node::Step(p)),
+                    None => column(k),
+                },
             };
+            if !chain.contains(&i) {
+                let taken = |at: Point, steps: &[super::workflow::StepFields]| {
+                    steps.iter().enumerate().any(|(j, s)| {
+                        done[j] && (s.at.x - at.x).abs() < STEP_W as i32 && (s.at.y - at.y).abs() < STEP_H as i32
+                    })
+                };
+                while taken(at, &self.steps) {
+                    at.y += PITCH;
+                }
+            }
+            self.steps[i].at = at;
             done[i] = true;
         }
         let centred = ((STEP_W - START_W) / 2.0) as i32;
@@ -413,17 +577,84 @@ impl WorkflowEditor {
             .map(|(from, _)| from)
     }
 
+    /// The line or branch within `within` of canvas point `p`.
+    fn link_near(&self, p: [f32; 2], within: f32) -> Option<Selected> {
+        self.line_near(p, within).map(Selected::Line).or_else(|| {
+            self.branch_routes()
+                .into_iter()
+                .find(|(_, _, points)| near_curve(points, p, within))
+                .map(|(from, _, _)| Selected::Branch(from))
+        })
+    }
+
     /// Where a line is drawn from: its middle, where its remove button sits.
     pub fn line_middle(&self, from: Node) -> Option<[f32; 2]> {
         let to = self.next_of(from)?;
         curve(self.out_port(from), self.in_port(to)).get(16).copied()
     }
 
-    /// Take away what's selected: a line, or a step (Start stays).
+    /// The middle of the branch leaving `from`, where its remove button sits.
+    pub fn branch_middle(&self, from: usize) -> Option<[f32; 2]> {
+        let (_, _, points) = self.branch_routes().into_iter().find(|&(f, _, _)| f == from)?;
+        halfway(&points)
+    }
+
+    /// The middle of a step's right edge, where its branch leaves.
+    pub fn branch_port(&self, step: usize) -> [f32; 2] {
+        let [x, y] = self.place(Node::Step(step));
+        [x + STEP_W, y + BRANCH_Y]
+    }
+
+    /// Each branch's path, from the step it leaves to just above the in-port it reaches. Every
+    /// branch, down or up, goes right to a lane clear of the cards beside it, along it, then in
+    /// over the step it reaches, so a loop never cuts through a card. Branches that would share
+    /// a lane sit side by side, later ones (by their source's number) further right.
+    pub fn branch_routes(&self) -> Vec<(usize, usize, Vec<[f32; 2]>)> {
+        let order = self.order();
+        let rank = |i: usize| order.iter().position(|&o| o == i).unwrap_or(order.len() + i);
+        let mut branches = self.branches();
+        branches.sort_by_key(|&(from, _)| rank(from));
+        let mut nodes = vec![Node::Start];
+        nodes.extend((0..self.steps.len()).map(Node::Step));
+        let mut lanes: Vec<(f32, f32, f32)> = Vec::new();
+        let mut out = Vec::new();
+        for (from, to) in branches {
+            let [x1, y1] = self.branch_port(from);
+            let [x2, y2] = self.in_port(to);
+            let (top, bottom) = (y1.min(y2 - LANE_GAP), y1.max(y2));
+            let right = nodes
+                .iter()
+                .filter(|&&n| {
+                    let ([_, y], [_, h]) = (self.place(n), Self::size(n));
+                    y <= bottom && y + h >= top
+                })
+                .map(|&n| self.place(n)[0] + Self::size(n)[0])
+                .fold(x1, f32::max);
+            let kind = self.steps[from].kind;
+            let mut lane = (x1 + chip_width(kind) + LANE_GAP).max(right + LANE_GAP);
+            while let Some(&(l, _, _)) =
+                lanes.iter().find(|&&(l, t, b)| (l - lane).abs() < LANE_STEP && t <= bottom && b >= top)
+            {
+                lane = l + LANE_STEP;
+            }
+            lanes.push((lane, top, bottom));
+            let corners = [[x1, y1], [lane, y1], [lane, y2 - LANE_GAP], [x2, y2 - LANE_GAP], [x2, y2 - ARROW_GAP]];
+            out.push((from, to, rounded(&corners)));
+        }
+        out
+    }
+
+    /// Take away what's selected: a line, a branch (the step then stops the workflow there), or
+    /// a step (Start stays).
     fn remove_selected(&mut self) -> bool {
         match self.selected {
             Some(Selected::Line(from)) => {
                 self.set_next(from, None);
+                self.selected = None;
+                true
+            }
+            Some(Selected::Branch(from)) => {
+                self.set_branch(from, None);
                 self.selected = None;
                 true
             }
@@ -501,23 +732,78 @@ mod tests {
     }
 
     #[test]
-    fn going_on_to_a_step_takes_its_old_line_away() {
+    fn several_lines_may_come_into_a_step_but_never_a_loop() {
         let mut e = editor(3);
         e.reconnect(Node::Step(0), Some(2));
         assert_eq!(e.chain(), [0, 2]);
-        assert_eq!(e.next_of(Node::Step(1)), None, "1 no longer goes on to 2");
-        e.reconnect(Node::Step(2), Some(0));
-        assert_eq!(e.chain(), [0, 2], "a loop is refused");
+        assert_eq!(e.next_of(Node::Step(1)), Some(2), "1 still goes on to 2");
+        e.reconnect(Node::Step(2), Some(1));
+        assert_eq!(e.next_of(Node::Step(2)), None, "2 → 1 → 2 would go round for ever");
+        assert!(e.can_connect(Node::Step(1), 0), "0 may have a second way in");
+        e.first = None;
+        assert!(!e.can_connect(Node::Step(2), 0), "0 → 2 → 0 loops");
+        assert!(e.can_connect(Node::Start, 0));
+        assert!(!e.can_connect(Node::Step(1), 1));
     }
 
     #[test]
-    fn a_line_never_makes_a_loop_or_a_second_way_in() {
+    fn steps_only_a_branch_reaches_are_numbered_after_the_chain() {
+        let mut e = editor(4);
+        // 0 → 1, with 1 branching to 3 and 0 to 2; 2 goes on to 3.
+        e.steps[1].next = None;
+        e.steps[2].next = Some(3);
+        e.steps[1].branch = Some(3);
+        e.steps[0].branch = Some(2);
+        assert_eq!(e.chain(), [0, 1]);
+        assert_eq!(e.order(), [0, 1, 2, 3], "2 by step 0's branch, then 3, which it goes on to");
+        e.steps[2].next = None;
+        e.steps[0].branch = None;
+        assert_eq!(e.order(), [0, 1, 3]);
+        assert_eq!(e.number(2), None, "nothing reaches 2");
+    }
+
+    #[test]
+    fn a_card_only_a_branch_reaches_goes_beside_the_one_it_branches_from() {
         let mut e = editor(3);
-        assert!(!e.can_connect(Node::Step(2), 0), "0 already has a way in");
-        e.first = None;
-        assert!(!e.can_connect(Node::Step(2), 0), "0 → 1 → 2 → 0 loops");
-        assert!(e.can_connect(Node::Start, 0));
-        assert!(!e.can_connect(Node::Step(1), 1));
+        e.steps[1].next = None;
+        e.steps[1].branch = Some(2);
+        e.lay_out(&[false; 3]);
+        assert_eq!(e.steps[2].at, Point { x: e.steps[1].at.x + BRANCH_COLUMN, y: e.steps[1].at.y });
+    }
+
+    #[test]
+    fn a_branch_up_goes_round_the_cards_to_the_right() {
+        let mut e = editor(3);
+        e.steps[2].branch = Some(0);
+        let (from, to, points) = e.branch_routes().remove(0);
+        assert_eq!((from, to), (2, 0));
+        let right = e.steps.iter().map(|s| s.at.x as f32 + STEP_W).fold(0.0, f32::max);
+        let lane = points.iter().map(|p| p[0]).fold(0.0, f32::max);
+        assert!(lane >= right + LANE_GAP, "the lane {lane} is clear of the cards {right}");
+        let end = points.last().copied().unwrap_or_default();
+        assert_eq!(end, [e.in_port(0)[0], e.in_port(0)[1] - ARROW_GAP], "it ends on the in-port's stem");
+    }
+
+    #[test]
+    fn removing_a_step_stops_the_branches_to_it() {
+        let mut e = editor(3);
+        e.steps[1].branch = Some(2);
+        e.steps[2].branch = Some(0);
+        e.remove_step(2);
+        assert_eq!(e.steps[1].branch, None);
+        assert_eq!(e.chain(), [0, 1]);
+    }
+
+    #[test]
+    fn a_new_step_never_takes_the_id_of_one_removed() {
+        let mut e = editor(3);
+        for (i, step) in e.steps.iter_mut().enumerate() {
+            step.id = StepId(i as u32 + 1);
+        }
+        e.last_id = 3;
+        e.remove_step(2);
+        e.add(StepFields::new(StepType::Approve, None), Node::Step(1));
+        assert_eq!(e.steps[2].id, StepId(4));
     }
 
     #[test]

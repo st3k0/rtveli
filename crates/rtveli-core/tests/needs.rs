@@ -156,7 +156,7 @@ fn a_workflow_waits_at_its_approval_step() {
         }]
     );
 
-    core.execute(Command::AnswerApproval { run, approve: true }).unwrap();
+    core.execute(Command::AnswerApproval { run, approve: true, note: None }).unwrap();
     assert_eq!(core.needs(), [], "approved: the run goes on");
     settle(&mut core);
     assert_eq!(core.needs(), []);

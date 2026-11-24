@@ -822,6 +822,13 @@ function workflowDialog(workflow) {
 
   const stepList = el("div", { class: "step-editor", id: "workflow-steps" });
   const membersOf = () => channelOf(Number(channel.value))?.members ?? [];
+  // A new row gets an id here, so a branch can lead to it before the first save. Ids only go up,
+  // so a new row never takes the id of one just removed (a run there would follow it).
+  let lastId = Math.max(0, ...(workflow?.steps ?? []).map((s) => s.id || 0));
+  // Each row's "Goes on to" and branch selects list the other rows by number: drawn again whenever
+  // rows or their kinds or agents change. A link to a removed row goes back to its default: on to
+  // the next step, or stopping the workflow for a branch.
+  const fillLinks = () => { for (const row of stepList.children) row.fillLinks(); };
   const stepRow = (step) => {
     const kind = el("select", { class: "step-kind" }, el("option", { value: "ask" }, tr("Ask an agent")), el("option", { value: "approve" }, tr("Wait for approval")));
     kind.value = step.type;
@@ -834,20 +841,49 @@ function workflowDialog(workflow) {
     fillAgents();
     const text = el("textarea", { class: "step-text", rows: 2, placeholder: tr("What to do, or what to approve") });
     text.value = step.text || "";
+    const next = el("select", { class: "step-next", "aria-label": tr("Goes on to") });
+    const branchLabel = el("label", { class: "step-branch-label" });
+    const branch = el("select", { class: "step-branch" });
     const line = el("div", { class: "step-row" },
-      el("div", { class: "inline" }, kind, agent, el("button", { type: "button", class: "ghost", onclick: () => line.remove() }, tr("Remove"))), text);
-    const showAgent = () => { agent.hidden = kind.value !== "ask"; };
-    kind.addEventListener("change", showAgent);
-    showAgent();
+      el("div", { class: "inline" }, kind, agent, el("button", { type: "button", class: "ghost", onclick: () => { line.remove(); fillLinks(); } }, tr("Remove"))), text,
+      el("div", { class: "inline step-branch-row" }, el("label", { class: "step-branch-label" }, tr("Goes on to")), next),
+      el("div", { class: "inline step-branch-row" }, branchLabel, branch));
+    const showKind = () => {
+      agent.hidden = kind.value !== "ask";
+      branchLabel.textContent = kind.value === "approve" ? tr("If rejected, go to") : tr("If it fails, go to");
+      branch.setAttribute("aria-label", branchLabel.textContent);
+    };
+    kind.addEventListener("change", () => { showKind(); fillLinks(); });
+    agent.addEventListener("change", fillLinks);
+    next.addEventListener("change", () => { line.stepNext = next.value === "" ? null : next.value === "end" ? "end" : Number(next.value); });
+    branch.addEventListener("change", () => { line.branchTo = branch.value ? Number(branch.value) : null; });
+    showKind();
     line.fillAgents = fillAgents;
+    line.describe = (number) => (kind.value === "approve" ? trf("Step {number} · Your approval", { number })
+      : trf("Step {number} · {agent}", { number, agent: agentName(Number(agent.value)) }));
+    line.fillLinks = () => {
+      const rows = [...stepList.children];
+      const others = () => rows.map((row, i) => (row === line ? null : el("option", { value: row.stepId }, row.describe(i + 1)))).filter(Boolean);
+      const present = (id) => rows.some((row) => row !== line && row.stepId === id);
+      next.replaceChildren(el("option", { value: "" }, tr("The next step")), el("option", { value: "end" }, tr("End the workflow")), ...others());
+      if (line.stepNext != null && line.stepNext !== "end" && !present(line.stepNext)) line.stepNext = null;
+      next.value = line.stepNext == null ? "" : String(line.stepNext);
+      branch.replaceChildren(el("option", { value: "" }, tr("Stop the workflow")), ...others());
+      if (!present(line.branchTo)) line.branchTo = null;
+      branch.value = line.branchTo == null ? "" : String(line.branchTo);
+    };
     // The id and canvas position aren't edited here, but sending them back keeps the step the same
-    // step, wherever the desktop's canvas drew it. A new row has neither; the core numbers it.
-    line.stepId = step.id;
+    // step, wherever the desktop's canvas drew it.
+    line.stepId = step.id || ++lastId;
     line.stepAt = step.at;
+    line.stepNext = step.next ?? null;
+    line.branchTo = (step.type === "approve" ? step.on_reject : step.on_fail) ?? null;
     return line;
   };
+  const addRow = (step) => { stepList.append(stepRow(step)); fillLinks(); };
   stepList.append(...(workflow?.steps ?? [{ type: "ask", agent: membersOf()[0], text: "" }]).map(stepRow));
-  channel.addEventListener("change", () => { for (const row of stepList.children) row.fillAgents(); });
+  fillLinks();
+  channel.addEventListener("change", () => { for (const row of stepList.children) row.fillAgents(); fillLinks(); });
   const paused = el("input", { id: "workflow-paused", type: "checkbox" });
   paused.checked = workflow ? !workflow.enabled : false;
 
@@ -859,9 +895,9 @@ function workflowDialog(workflow) {
     schedulePart,
     el("label", {}, tr("Steps")), stepList,
     el("div", { class: "inline" },
-      el("button", { type: "button", id: "workflow-add-ask", onclick: () => stepList.append(stepRow({ type: "ask", agent: membersOf()[0], text: "" })) }, tr("Add a step")),
-      el("button", { type: "button", id: "workflow-add-approval", onclick: () => stepList.append(stepRow({ type: "approve", text: "" })) }, tr("Add an approval"))),
-    el("p", { class: "help" }, tr("Each step waits for the one before. An approval waits for a person, as long as it takes.")),
+      el("button", { type: "button", id: "workflow-add-ask", onclick: () => addRow({ type: "ask", agent: membersOf()[0], text: "" }) }, tr("Add a step")),
+      el("button", { type: "button", id: "workflow-add-approval", onclick: () => addRow({ type: "approve", text: "" }) }, tr("Add an approval"))),
+    el("p", { class: "help" }, tr("Steps run in order, unless one goes on to another step, or a rejection or a failure sends it elsewhere. An approval waits for a person, as long as it takes.")),
     el("label", { class: "check" }, paused, " ", tr("Paused")),
     el("p", { class: "help" }, tr("A paused workflow keeps its schedule but doesn't run on it.")),
     workflow ? deleteButton("workflow-delete", tr("Delete workflow"), trf("Delete {name} and its runs? Press again", { name: workflow.name }), async () => {
@@ -880,11 +916,12 @@ function workflowDialog(workflow) {
     const steps = [...stepList.children].map((row) => {
       const type = row.querySelector(".step-kind").value;
       const text = row.querySelector(".step-text").value;
-      const kept = { ...(row.stepId ? { id: row.stepId } : {}), ...(row.stepAt ? { at: row.stepAt } : {}) };
-      if (type === "approve") return { ...kept, type, text };
+      const kept = { id: row.stepId, ...(row.stepAt ? { at: row.stepAt } : {}), ...(row.stepNext != null ? { next: row.stepNext } : {}) };
+      const to = row.branchTo;
+      if (type === "approve") return { ...kept, type, text, ...(to != null ? { on_reject: to } : {}) };
       const agent = Number(row.querySelector(".step-agent").value);
       if (!agent) throw new Error(tr("Each step for an agent needs one from the channel."));
-      return { ...kept, type, agent, text };
+      return { ...kept, type, agent, text, ...(to != null ? { on_fail: to } : {}) };
     });
     // Where the desktop canvas put Start; a save here mustn't move it.
     const spec = { name: name.value, channel: Number(channel.value), schedule, steps, enabled: !paused.checked, ...(workflow?.start_at ? { start_at: workflow.start_at } : {}) };
@@ -2432,7 +2469,7 @@ function event(m) {
       return handed([el("span", {}, "✦"), el("span", {}, trf("{workflow} asked {name}", { workflow: body.workflow, name: body.to.name })), agentFace(body.to.id, 16)],
         markdown(body.text));
     case "approval":
-      return el("div", { class: "event" }, approval(body, body.approved == null && waitingRun(body.run)));
+      return el("div", { class: "event" }, approval(m, body.approved == null && waitingRun(body.run)));
     case "error":
       return el("div", { class: "event" }, el("div", { class: "oops" }, body.text));
     case "attempts":
@@ -2475,15 +2512,66 @@ function attemptsCard(m) {
     })));
 }
 
-function approval(body, waiting) {
+// A looping run posts one approval card per pass, so the card's elements are keyed by its message;
+// the run goes in the command.
+function approval(m, waiting) {
+  const body = m.body;
   const card = el("div", { class: `card ${waiting ? "waiting" : ""}` }, el("div", { class: "label" }, `✦ ${trf("{workflow} asks you", { workflow: body.workflow })}`), markdown(body.text));
   if (body.approved === true) card.append(el("div", { class: "answer yes" }, tr("Approved")));
-  else if (body.approved === false) card.append(el("div", { class: "answer no" }, tr("Rejected")));
+  else if (body.approved === false) {
+    card.append(el("div", { class: "answer no" }, tr("Rejected")));
+    if (body.note) card.append(el("div", { class: "approval-note", id: `approval-note-${m.id}` }, body.note));
+  }
+  else if (waiting && state.rejecting?.message === m.id) card.append(rejectRow(m.id, body.run));
   else if (waiting) card.append(el("div", { class: "actions" },
-    el("button", { class: "primary", onclick: () => run({ command: "answer_approval", run: body.run, approve: true }) }, tr("Approve")),
-    el("button", { onclick: () => run({ command: "answer_approval", run: body.run, approve: false }) }, tr("Reject"))));
+    el("button", { class: "primary", id: `approve-${m.id}`, onclick: () => run({ command: "answer_approval", run: body.run, approve: true }) }, tr("Approve")),
+    el("button", { id: `reject-${m.id}`, onclick: () => { state.rejecting = { message: m.id, text: "" }; render(); $(`reject-note-${m.id}`)?.focus(); } }, tr("Reject"))));
   else card.append(el("div", { class: "answer" }, tr("No longer waiting")));
   return card;
+}
+
+// Rejecting with a note: the field takes the buttons' place. Its draft lives in `state.rejecting`,
+// and the focus is put back, so a refresh while typing loses neither.
+function rejectRow(messageId, runId) {
+  const id = `reject-note-${messageId}`;
+  const old = $(id);
+  const typing = old && document.activeElement === old ? [old.selectionStart, old.selectionEnd] : null;
+  const note = el("textarea", { id, class: "grow", rows: 1, placeholder: tr("What should change? (optional)"), "aria-label": tr("What should change? (optional)") });
+  note.value = state.rejecting.text;
+  // From one line to four as it fills.
+  const grow = () => { note.rows = Math.min(4, Math.max(1, note.value.split("\n").length)); };
+  grow();
+  const cancel = () => {
+    state.rejecting = null;
+    render();
+    $(`reject-${messageId}`)?.focus();
+  };
+  const send = () => {
+    const text = note.value.trim();
+    state.rejecting = null;
+    run({ command: "answer_approval", run: runId, approve: false, ...(text ? { note: text } : {}) });
+  };
+  note.addEventListener("input", () => { state.rejecting.text = note.value; grow(); });
+  note.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      send();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      cancel();
+    }
+  });
+  if (typing) {
+    queueMicrotask(() => {
+      if (!note.isConnected) return;
+      note.focus();
+      note.setSelectionRange(...typing);
+    });
+  }
+  return el("div", { class: "actions reject-row" }, note,
+    el("button", { class: "primary", id: `reject-send-${messageId}`, onclick: send }, tr("Reject")),
+    el("button", { class: "ghost", id: `reject-cancel-${messageId}`, onclick: cancel }, tr("Cancel")));
 }
 
 // An agent's question for the people here: its answers to pick, or one to write (in a dialog, so

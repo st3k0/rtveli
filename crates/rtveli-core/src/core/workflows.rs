@@ -1,9 +1,13 @@
 //! Workflows: saved steps that run in a channel, by hand or on a schedule, with approval gates.
 //!
-//! A run works through its steps in order. An `Ask` step posts the step in the channel and queues
-//! it for the agent; the step is done when that turn ends well (a failed or stopped turn fails the
-//! run). An `Approve` step posts an approval card and waits, as long as it takes and across
-//! restarts, for the user's answer. Runs are stored as they go.
+//! A run starts at the first step and goes on by each step's `next`. An `Ask` step posts the step
+//! in the channel and queues it for the agent; the step is done when that turn ends well (a failed
+//! or stopped turn goes to the step's `on_fail`, or fails the run). An `Approve` step posts an
+//! approval card and waits, as long as it takes and across restarts, for the user's answer (a
+//! rejection goes to `on_reject`, or ends the run). A run follows its step by id, so editing the
+//! workflow mid-run keeps it on the same step; removing that step, or changing its kind, stops the
+//! run. Branches can loop, so a step runs at most
+//! [`MAX_STEP_RUNS`] times in one run. Runs are stored as they go.
 
 use rtveli_model::{
     ActivityKind, AgentRef, Author, ChannelId, MessageBody, Run, RunId, RunStatus, RunTrigger, Step, StepId, StepKind,
@@ -14,10 +18,14 @@ use rtveli_store::StoreError;
 use super::Core;
 use super::turns::{SessionKey, Work};
 use crate::command::CoreError;
+use crate::prompt::Branched;
 use crate::schedule::{self, Due};
 
 /// How many of a workflow's runs its page lists.
 pub const RUN_HISTORY: usize = 20;
+
+/// The most times one step runs in one run; a loop through a branch stops there.
+pub const MAX_STEP_RUNS: u32 = 5;
 
 impl Core {
     // Reading
@@ -61,7 +69,7 @@ impl Core {
     // Changing
 
     pub(super) fn create_workflow(&mut self, spec: &WorkflowSpec) -> Result<WorkflowId, CoreError> {
-        let spec = self.checked_workflow(spec)?;
+        let spec = self.checked_workflow(spec, 0)?;
         let workflow = self.store.create_workflow(&spec)?;
         // Nothing is due from before it existed.
         self.store.set_last_fired(workflow.id, Timestamp::now())?;
@@ -72,15 +80,30 @@ impl Core {
     }
 
     pub(super) fn update_workflow(&mut self, id: WorkflowId, spec: &WorkflowSpec) -> Result<(), CoreError> {
-        let spec = self.checked_workflow(spec)?;
         let before = self.workflow(id).ok_or(StoreError::NoSuchWorkflow(id))?.spec.clone();
+        // A new step never takes the id of one just removed, which a run may still be on.
+        let spec = self.checked_workflow(spec, before.steps.iter().map(|s| s.id.0).max().unwrap_or(0))?;
         let updated = self.store.update_workflow(id, &spec)?;
         if before.schedule != spec.schedule || (!before.enabled && spec.enabled) {
             // A new or resumed schedule starts from now, not from times already past.
             self.store.set_last_fired(id, Timestamp::now())?;
         }
+        let after = updated.spec.clone();
         if let Some(workflow) = self.workflows.iter_mut().find(|w| w.id == id) {
             *workflow = updated;
+        }
+        // An active run keeps its step, which may now sit elsewhere in the list. If the step is
+        // gone, or no longer the kind the run is doing (an approval it waits on is now an ask),
+        // the run can't go on.
+        let Some(run) = self.runs.iter().find(|r| r.workflow == id).cloned() else { return Ok(()) };
+        let kind = |spec: &WorkflowSpec| spec.step_of(&run).map(|i| std::mem::discriminant(&spec.steps[i].kind));
+        match after.step_of(&run) {
+            None => self.finish(run.id, RunStatus::Cancelled, "the step it was on was removed"),
+            Some(_) if kind(&before) != kind(&after) => {
+                self.finish(run.id, RunStatus::Cancelled, "the step it was on was changed")
+            }
+            Some(index) if index != run.step => self.update_run(run.id, |run| run.step = index),
+            Some(_) => {}
         }
         Ok(())
     }
@@ -95,16 +118,18 @@ impl Core {
         Ok(())
     }
 
-    /// Validate and tidy a workflow: its channel exists and every agent it asks is in it.
-    fn checked_workflow(&self, spec: &WorkflowSpec) -> Result<WorkflowSpec, CoreError> {
+    /// Validate and tidy a workflow: its channel exists and every agent it asks is in it. New
+    /// steps get ids above `last_id`; the steps are put in the order every client numbers them.
+    fn checked_workflow(&self, spec: &WorkflowSpec, last_id: u32) -> Result<WorkflowSpec, CoreError> {
         let mut spec = spec.clone();
         spec.name = spec.name.trim().to_string();
         for step in &mut spec.steps {
             match &mut step.kind {
-                StepKind::Ask { text, .. } | StepKind::Approve { text } => *text = text.trim().to_string(),
+                StepKind::Ask { text, .. } | StepKind::Approve { text, .. } => *text = text.trim().to_string(),
             }
         }
-        give_step_ids(&mut spec.steps);
+        give_step_ids(&mut spec.steps, last_id);
+        spec.put_in_order();
         if let Some(schedule) = &mut spec.schedule {
             schedule.days.sort();
             schedule.days.dedup();
@@ -137,23 +162,39 @@ impl Core {
         self.note(flow.spec.channel, format!("Workflow \u{201c}{}\u{201d} started {how}.", flow.name()));
         let id = run.id;
         self.runs.push(run);
-        self.advance(id);
+        self.advance(id, 0, None);
         Ok(id)
     }
 
-    /// Run the step the run is on, or finish when there are none left.
-    fn advance(&mut self, run_id: RunId) {
+    /// Move the run to the step at `index` and run it; `branched` says why when a branch led here.
+    fn advance(&mut self, run_id: RunId, index: usize, branched: Option<Branched>) {
         let Some(run) = self.runs.iter().find(|r| r.id == run_id).cloned() else { return };
         let Some(flow) = self.workflow(run.workflow).cloned() else {
             return self.finish(run_id, RunStatus::Failed, "the workflow is gone");
         };
         let channel = flow.spec.channel;
-        let Some(step) = flow.spec.steps.get(run.step).cloned() else {
-            return self.finish(run_id, RunStatus::Done, "");
+        let Some(step) = flow.spec.steps.get(index).cloned() else {
+            return self.finish(run_id, RunStatus::Failed, "the step it was going on to was removed");
         };
-        let number = run.step + 1;
+        let number = index + 1;
+        self.update_run(run_id, |run| {
+            run.step = index;
+            run.step_id = step.id;
+        });
+        // Steps without ids were saved before branches, so they can't go round.
+        if step.id != StepId::default() {
+            let count = self.step_counts.entry((run_id, step.id)).or_insert(0);
+            *count += 1;
+            if *count > MAX_STEP_RUNS {
+                return self.finish(
+                    run_id,
+                    RunStatus::Failed,
+                    &format!("step {number} ran {MAX_STEP_RUNS} times in this run"),
+                );
+            }
+        }
         let status = match step.kind {
-            StepKind::Ask { agent, text } => {
+            StepKind::Ask { agent, text, .. } => {
                 let Some(name) = self.agent(agent).map(|a| a.name().to_string()) else {
                     return self.finish(run_id, RunStatus::Failed, &format!("step {number}'s agent was deleted"));
                 };
@@ -170,14 +211,19 @@ impl Core {
                     return self.finish(run_id, RunStatus::Failed, "its step could not be saved");
                 };
                 let key = SessionKey { agent, channel };
-                let work = Work::Workflow { id, run: run_id, workflow: flow.name().to_string(), text };
+                let work = Work::Workflow { id, run: run_id, workflow: flow.name().to_string(), text, branched };
                 self.queue.push_back(key, work);
                 self.start_next(key);
                 RunStatus::Running
             }
-            StepKind::Approve { text } => {
-                let body =
-                    MessageBody::Approval { workflow: flow.name().to_string(), run: run_id, text, approved: None };
+            StepKind::Approve { text, .. } => {
+                let body = MessageBody::Approval {
+                    workflow: flow.name().to_string(),
+                    run: run_id,
+                    text,
+                    approved: None,
+                    note: None,
+                };
                 if self.post(channel, Author::System, body).is_none() {
                     return self.finish(run_id, RunStatus::Failed, "its approval could not be saved");
                 }
@@ -187,26 +233,79 @@ impl Core {
         self.update_run(run_id, |run| run.status = status);
     }
 
-    /// The agent's turn for the run's current step ended: on to the next step, or fail the run.
+    /// The run's step went well: on to its next step, or done.
+    fn go_on(&mut self, run_id: RunId, flow: &WorkflowSpec, index: usize) {
+        match flow.next_of(index) {
+            Some(next) => self.advance(run_id, next, None),
+            None => self.finish(run_id, RunStatus::Done, ""),
+        }
+    }
+
+    /// Whether the step at `index` has run as many times as one run allows, so going to it stops
+    /// the run instead: its branch note would announce a step that never comes.
+    fn used_up(&self, run_id: RunId, flow: &WorkflowSpec, index: usize) -> bool {
+        flow.steps
+            .get(index)
+            .is_some_and(|step| self.step_counts.get(&(run_id, step.id)).is_some_and(|&count| count >= MAX_STEP_RUNS))
+    }
+
+    /// The workflow and the step the run is on now; `None` (the run failed, saying why) if either
+    /// was removed.
+    fn current_step(&mut self, run: &Run) -> Option<(Workflow, usize)> {
+        let Some(flow) = self.workflow(run.workflow).cloned() else {
+            self.finish(run.id, RunStatus::Failed, "the workflow is gone");
+            return None;
+        };
+        let Some(index) = flow.spec.step_of(run) else {
+            self.finish(run.id, RunStatus::Failed, "the step it was on was removed");
+            return None;
+        };
+        Some((flow, index))
+    }
+
+    /// The agent's turn for the run's current step ended: on to the next step, to the step's
+    /// `on_fail` if the turn failed, or fail the run.
     pub(super) fn step_done(&mut self, run_id: RunId, ok: bool, why: &str) {
-        let Some(run) = self.runs.iter().find(|r| r.id == run_id) else { return };
+        let Some(run) = self.runs.iter().find(|r| r.id == run_id).cloned() else { return };
         if run.status != RunStatus::Running {
             return;
         }
-        if !ok {
-            let number = run.step + 1;
-            return self.finish(run_id, RunStatus::Failed, &format!("step {number} didn't finish: {why}"));
+        let Some((flow, index)) = self.current_step(&run) else { return };
+        let number = index + 1;
+        if ok {
+            return self.go_on(run_id, &flow.spec, index);
         }
-        self.update_run(run_id, |run| run.step += 1);
-        self.advance(run_id);
+        let Some(target) = flow.spec.steps[index].branch().and_then(|id| flow.spec.step_index(id)) else {
+            return self.finish(run_id, RunStatus::Failed, &format!("step {number} didn't finish: {why}"));
+        };
+        let why = why.trim().trim_end_matches('.');
+        if !self.used_up(run_id, &flow.spec, target) {
+            self.note(
+                flow.spec.channel,
+                format!(
+                    "Workflow \u{201c}{}\u{201d} {} step {}: step {number} didn't finish ({why}).",
+                    flow.name(),
+                    direction(index, target),
+                    target + 1
+                ),
+            );
+        }
+        self.advance(run_id, target, Some(Branched::Failed { step: number, why: why.to_string() }));
     }
 
-    /// The user approved or rejected the step the run waits on.
-    pub(super) fn answer_approval(&mut self, run_id: RunId, approve: bool) -> Result<(), CoreError> {
+    /// The user approved or rejected the step the run waits on, saying why if `note` isn't blank.
+    pub(super) fn answer_approval(
+        &mut self,
+        run_id: RunId,
+        approve: bool,
+        note: Option<String>,
+    ) -> Result<(), CoreError> {
         let run = self.runs.iter().find(|r| r.id == run_id).cloned().ok_or(CoreError::NoSuchRun)?;
         if run.status != RunStatus::AwaitingApproval {
             return Err(CoreError::NoSuchRun);
         }
+        // A note says why a step is rejected; one with an approval would go unseen.
+        let note = note.map(|n| n.trim().to_string()).filter(|n| !approve && !n.is_empty());
         let channel = self.workflow(run.workflow).map(|w| w.spec.channel);
         let name = self.workflow(run.workflow).map_or_else(String::new, |w| w.name().to_string());
         let verb = if approve { "Approved" } else { "Rejected" };
@@ -215,23 +314,46 @@ impl Core {
             conversation.edit_last(
                 |body| matches!(body, MessageBody::Approval { run, approved: None, .. } if *run == run_id),
                 |body| {
-                    if let MessageBody::Approval { approved, .. } = body {
+                    if let MessageBody::Approval { approved, note: said, .. } = body {
                         *approved = Some(approve);
+                        *said = note.clone();
                     }
                 },
             );
         }
-        if approve {
-            self.update_run(run_id, |run| {
-                run.step += 1;
-                run.status = RunStatus::Running;
-            });
-            self.advance(run_id);
-        } else {
-            self.finish(run_id, RunStatus::Rejected, "");
+        self.update_run(run_id, |run| run.status = RunStatus::Running);
+        if let Some((flow, index)) = self.current_step(&run) {
+            let step = &flow.spec.steps[index];
+            let target = step.branch().and_then(|id| flow.spec.step_index(id));
+            match (approve, target) {
+                (true, _) => self.go_on(run_id, &flow.spec, index),
+                (false, None) => self.finish(run_id, RunStatus::Rejected, ""),
+                (false, Some(target)) => {
+                    if !self.used_up(run_id, &flow.spec, target) {
+                        self.note(
+                            flow.spec.channel,
+                            format!(
+                                "Workflow \u{201c}{}\u{201d} {} step {}: you rejected step {}.",
+                                flow.name(),
+                                direction(index, target),
+                                target + 1,
+                                index + 1
+                            ),
+                        );
+                    }
+                    let branched = Branched::Rejected { approval: step.text().to_string(), note };
+                    self.advance(run_id, target, Some(branched));
+                }
+            }
         }
         self.flush();
         Ok(())
+    }
+
+    /// Someone took the run's step out of the queue: the run stops, rather than going where a
+    /// failed step goes.
+    pub(super) fn cancel_run(&mut self, run_id: RunId, why: &str) {
+        self.finish(run_id, RunStatus::Cancelled, why);
     }
 
     /// Stop the active runs in `channel` (all channels: `None`).
@@ -271,6 +393,7 @@ impl Core {
             self.note(flow.spec.channel, text);
         }
         tracing::info!(run = %run.id, status = status.as_str(), "workflow run ended");
+        self.step_counts.retain(|(run, _), _| *run != run_id);
         self.last_runs.insert(run.workflow, run);
     }
 
@@ -324,6 +447,25 @@ impl Core {
         started
     }
 
+    /// Workflows as the store has them, with ids for steps saved before steps had them and in the
+    /// order every client numbers them, so every client can link to their steps. A workflow that
+    /// changed is stored again.
+    pub(super) fn load_workflows(&mut self) -> Result<(), StoreError> {
+        self.workflows = self.store.workflows()?;
+        for workflow in &mut self.workflows {
+            let mut spec = workflow.spec.clone();
+            give_step_ids(&mut spec.steps, 0);
+            spec.put_in_order();
+            if spec != workflow.spec {
+                if let Err(e) = self.store.update_workflow(workflow.id, &spec) {
+                    tracing::error!(workflow = %workflow.id, "could not store a workflow's step ids: {e}");
+                }
+                workflow.spec = spec;
+            }
+        }
+        Ok(())
+    }
+
     /// Runs found in the store at start: those waiting for approval keep waiting; those that were
     /// mid-step lost their agent's session and stop, saying so.
     pub(super) fn restore_runs(&mut self) -> Result<(), StoreError> {
@@ -332,11 +474,21 @@ impl Core {
                 self.last_runs.insert(workflow.id, run);
             }
         }
-        for run in self.store.active_runs()? {
-            let waiting = run.status == RunStatus::AwaitingApproval;
+        for mut run in self.store.active_runs()? {
             let id = run.id;
+            let step = self.workflow(run.workflow).and_then(|w| Some((w, w.spec.step_of(&run)?)));
+            let waiting = match step {
+                Some((flow, index)) if run.status == RunStatus::AwaitingApproval => {
+                    run.step = index;
+                    matches!(flow.spec.steps[index].kind, StepKind::Approve { .. })
+                }
+                _ => false,
+            };
+            let lost = run.status == RunStatus::AwaitingApproval && !waiting;
             self.runs.push(run);
-            if !waiting {
+            if lost {
+                self.finish(id, RunStatus::Failed, "the step it was waiting on was removed");
+            } else if !waiting {
                 self.finish(id, RunStatus::Failed, "Rtveli closed in the middle of a step");
             }
         }
@@ -356,12 +508,18 @@ impl Core {
     }
 }
 
-/// Give every step without an id, or with an id an earlier step already has, a fresh one, so ids
-/// are unique within the workflow and steps that had one keep it across edits.
-fn give_step_ids(steps: &mut [Step]) {
+/// "goes back to" a step at or before `from` in the list, "goes on to" one after it.
+fn direction(from: usize, to: usize) -> &'static str {
+    if to <= from { "goes back to" } else { "goes on to" }
+}
+
+/// Give every step without an id, or with an id an earlier step already has, a fresh one above
+/// `last_id` and every id here, so ids are unique within the workflow and steps that had one keep
+/// it across edits.
+fn give_step_ids(steps: &mut [Step], last_id: u32) {
     let mut taken: std::collections::HashSet<StepId> = steps.iter().map(|s| s.id).collect();
     let mut seen = std::collections::HashSet::new();
-    let mut last = steps.iter().map(|s| s.id.0).max().unwrap_or(0);
+    let mut last = steps.iter().map(|s| s.id.0).max().unwrap_or(0).max(last_id);
     for step in steps {
         if step.id == StepId::default() || !seen.insert(step.id) {
             // Past the largest id, or, if a client sent the largest there is, the lowest free one.

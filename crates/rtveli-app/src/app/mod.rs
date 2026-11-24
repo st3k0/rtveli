@@ -205,6 +205,9 @@ pub struct App {
     pub answers: HashMap<MessageId, TextEdit>,
     /// The plan whose "what to change" field is open (what's typed is in `answers`).
     pub changing_plan: Option<MessageId>,
+    /// The approval being rejected and the note being written for it, shared by its card in the
+    /// chat and in Waiting on you.
+    pub rejecting: Option<(rtveli_core::model::RunId, TextEdit)>,
     /// The message being written asks for a plan first.
     pub composer_plan: bool,
     /// The message being written goes to these agents at once, each on its own (Ask several).
@@ -400,6 +403,7 @@ impl App {
             backup: BackupView::default(),
             answers: HashMap::new(),
             changing_plan: None,
+            rejecting: None,
             composer_plan: false,
             asking_several: None,
             memory_form: MemoryForm::default(),
@@ -865,8 +869,39 @@ impl App {
         self.activity_folded = !self.activity_folded;
     }
 
-    pub fn answer_approval(&mut self, run: rtveli_core::model::RunId, approve: bool) {
-        self.post(Command::AnswerApproval { run, approve }, Followup::Chat);
+    /// Approve or reject a workflow's step; a rejection may say what should change, which goes
+    /// to the step that runs next.
+    pub fn answer_approval(&mut self, run: rtveli_core::model::RunId, approve: bool, note: Option<String>) {
+        if self.rejecting.as_ref().is_some_and(|(r, _)| *r == run) {
+            self.rejecting = None;
+        }
+        let note = note.map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
+        self.post(Command::AnswerApproval { run, approve, note }, Followup::Chat);
+    }
+
+    /// Reject pressed: the field for what should change opens in place of the buttons.
+    pub fn start_rejecting(&mut self, run: rtveli_core::model::RunId) {
+        self.rejecting = Some((run, focused("")));
+    }
+
+    /// Cancel or Escape: back to Approve and Reject.
+    pub fn cancel_rejecting(&mut self) {
+        self.rejecting = None;
+    }
+
+    /// Reject, with what's written, if anything.
+    pub fn send_rejection(&mut self, run: rtveli_core::model::RunId) {
+        let note = self.rejecting.as_ref().filter(|(r, _)| *r == run).map(|(_, note)| note.text.clone());
+        self.answer_approval(run, false, note);
+    }
+
+    /// The note being written for the approval of `run`; a field drawn for it opens one.
+    pub(crate) fn rejecting_note(&mut self, run: rtveli_core::model::RunId) -> &mut TextEdit {
+        if self.rejecting.as_ref().is_none_or(|(r, _)| *r != run) {
+            self.rejecting = Some((run, TextEdit::new("")));
+        }
+        let (_, note) = self.rejecting.get_or_insert_with(|| (run, TextEdit::new("")));
+        note
     }
 
     /// Whether `what` may go: the first press asks, the second (of the same thing) says yes.

@@ -449,8 +449,10 @@ private struct EventView: View {
             } content: {
                 quote(text)
             }
-        case .approval(let workflow, let run, let text, let approved):
-            ApprovalCard(workflow: workflow, run: run, text: text, approved: approved, waiting: approved == nil && snapshot?.isWaiting(run: run) == true)
+        case .approval(let workflow, let run, let text, let approved, let note):
+            ApprovalCard(
+                workflow: workflow, run: run, text: text, approved: approved, note: note,
+                waiting: approved == nil && snapshot?.isWaiting(run: run) == true)
         case .error(let text):
             ErrorBox(text: text)
         case .attempts(let text, let attempts, let kept, let by):
@@ -483,7 +485,10 @@ private struct ApprovalCard: View {
     let run: RunID
     let text: String
     let approved: Bool?
+    let note: String?
     let waiting: Bool
+    @State private var rejecting = false
+    @State private var why = ""
 
     var body: some View {
         Card(waiting: waiting) {
@@ -491,13 +496,18 @@ private struct ApprovalCard: View {
             MarkdownView(text: text, streaming: false).font(Theme.text)
             switch approved {
             case true?: Text(tr("Approved")).font(Theme.smallStrong).foregroundStyle(Theme.ok)
-            case false?: Text(tr("Rejected")).font(Theme.smallStrong).foregroundStyle(Theme.bad)
+            case false?:
+                Text(tr("Rejected")).font(Theme.smallStrong).foregroundStyle(Theme.bad)
+                if let note, !note.isEmpty {
+                    Text(note).font(Theme.text).foregroundStyle(Theme.muted).textSelection(.enabled)
+                        .accessibilityIdentifier("approval-note")
+                }
             case nil:
                 if waiting {
                     HStack(spacing: 8) {
                         Button(tr("Approve")) { Task { await store.run(.answerApproval(run: run, approve: true)) } }
                             .buttonStyle(.borderedProminent).accessibilityIdentifier("approve")
-                        Button(tr("Reject")) { Task { await store.run(.answerApproval(run: run, approve: false)) } }
+                        Button(tr("Reject")) { rejecting = true }
                             .buttonStyle(.bordered).accessibilityIdentifier("reject")
                     }
                 } else {
@@ -507,6 +517,16 @@ private struct ApprovalCard: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("approval-\(run)")
+        .alert(tr("Reject this step?"), isPresented: $rejecting) {
+            TextField(tr("What should change? (optional)"), text: $why)
+                .accessibilityIdentifier("reject-note")
+            Button(tr("Reject")) {
+                let said = why.trimmingCharacters(in: .whitespacesAndNewlines)
+                why = ""
+                Task { await store.run(.answerApproval(run: run, approve: false, note: said.isEmpty ? nil : said)) }
+            }
+            Button(tr("Cancel"), role: .cancel) {}
+        }
     }
 }
 

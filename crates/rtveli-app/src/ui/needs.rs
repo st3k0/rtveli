@@ -322,20 +322,29 @@ fn approval(app: &App, channel: ChannelId, run: RunId, workflow: &str, asks: &st
     if !asks.is_empty() {
         body = body.child(Markdown::new(asks.to_string()).style(super::markdown_style(k)).selectable(true).build(k));
     }
+    if app.rejecting.as_ref().is_some_and(|(r, _)| *r == run) {
+        let keys = [
+            format!("{key}-reject-note"),
+            format!("{key}-reject-send"),
+            format!("{key}-reject-cancel"),
+            format!("{key}-reject"),
+        ];
+        return outer.child(body.child(super::message::reject_row(app, run, keys, k)));
+    }
     let buttons = row()
         .gap(8.0)
         .flex_wrap()
         .child(
             Button::new(tr("Approve"))
                 .variant(ButtonVariant::Submit)
-                .on_press(move |s: &mut App| s.answer_approval(run, true))
+                .on_press(move |s: &mut App| s.answer_approval(run, true, None))
                 .build(k)
                 .key(format!("{key}-approve")),
         )
         .child(
             Button::new(tr("Reject"))
                 .variant(ButtonVariant::Neutral)
-                .on_press(move |s: &mut App| s.answer_approval(run, false))
+                .on_press(move |s: &mut App| s.start_rejecting(run))
                 .build(k)
                 .key(format!("{key}-reject")),
         )

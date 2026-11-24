@@ -415,6 +415,11 @@ fn goes_on_to_reconnects_the_steps() {
     press(&mut rt, "workflow-step-0");
     press(&mut rt, "step-next-2");
     assert_eq!(rt.state.workflow_editor.chain(), [0, 2], "the approval is left loose");
+    // The approval still goes on to the last step, so the last can't go back to it.
+    press(&mut rt, "workflow-step-2");
+    assert!(rt.find("step-next-1").is_none(), "2 → 1 → 2 would never end");
+    press(&mut rt, "workflow-step-1");
+    press(&mut rt, "step-next-none");
     press(&mut rt, "workflow-step-2");
     press(&mut rt, "step-next-1");
     assert_eq!(rt.state.workflow_editor.chain(), [0, 2, 1]);
@@ -437,6 +442,202 @@ fn a_line_can_be_selected_and_taken_away() {
     assert_eq!(rt.state.workflow_editor.selected, Some(Selected::Line(Node::Start)));
     key(&mut rt, rune::Key::Delete, false);
     assert_eq!(rt.state.workflow_editor.first, None);
+}
+
+/// The workflow's steps as saved: each one's id, where it goes next, and where it branches to.
+fn saved_links(rt: &Runtime<App>) -> Vec<(u32, rtveli_core::model::Next, Option<u32>)> {
+    let workflow = &rt.state.core.workflows()[0];
+    workflow.spec.steps.iter().map(|s| (s.id.0, s.next, s.branch().map(|b| b.0))).collect()
+}
+
+#[test]
+fn dragging_from_a_branch_port_to_a_card_sends_a_rejection_there() {
+    use rtveli_core::model::StepKind;
+    let mut rt = canvas(scenes::workflow);
+    let first = rt.state.workflow_editor.steps[0].id;
+    let (from, to) = (at(&rt, "workflow-step-1-branch"), at(&rt, "workflow-step-0"));
+    drag(&mut rt, from, to);
+    assert_eq!(rt.state.workflow_editor.branch_of(1), Some(0));
+    assert_eq!(rt.state.workflow_editor.chain(), [0, 1, 2], "the main chain stays");
+    let spec = rt.state.workflow_editor.spec(|_| None).map(|s| s.steps[1].kind.clone());
+    assert!(matches!(spec, Ok(StepKind::Approve { on_reject: Some(id), .. }) if id == first), "{spec:?}");
+    assert_on_screen(&rt, &["workflow-step-1-branch-label"]);
+    press(&mut rt, "workflow-save");
+    assert_eq!(rt.state.workflow_editor.error, None);
+    assert_eq!(rt.state.core.workflows()[0].spec.steps[1].branch(), Some(first));
+}
+
+#[test]
+fn the_inspector_sets_and_clears_a_branch() {
+    let mut rt = canvas(scenes::workflow);
+    press(&mut rt, "workflow-step-0");
+    assert_on_screen(&rt, &["step-branch-none", "step-branch-1", "step-branch-2"]);
+    assert!(rt.find("step-branch-0").is_none(), "a step can't branch to itself");
+    press(&mut rt, "step-branch-2");
+    assert_eq!(rt.state.workflow_editor.branch_of(0), Some(2));
+    press(&mut rt, "workflow-save");
+    assert_eq!(rt.state.workflow_editor.error, None);
+    let last = rt.state.core.workflows()[0].spec.steps[2].id;
+    assert_eq!(rt.state.core.workflows()[0].spec.steps[0].branch(), Some(last), "if it fails, the last step");
+    press(&mut rt, "step-branch-none");
+    assert_eq!(rt.state.workflow_editor.branch_of(0), None);
+    press(&mut rt, "workflow-save");
+    assert_eq!(rt.state.core.workflows()[0].spec.steps[0].branch(), None);
+}
+
+#[test]
+fn a_step_only_a_branch_reaches_saves_after_the_chain() {
+    use rtveli_core::model::Next;
+    let mut rt = canvas(scenes::workflow);
+    press(&mut rt, "palette-ask");
+    set(&mut rt, |app| app.workflow_editor.steps[3].text = TextEdit::new("Say what went wrong."));
+    // The last step ends the workflow, so the new one is reached only if the first fails.
+    press(&mut rt, "workflow-step-2");
+    press(&mut rt, "step-next-none");
+    press(&mut rt, "workflow-save");
+    assert!(rt.state.workflow_editor.error.is_some(), "nothing reaches the new step yet");
+    press(&mut rt, "workflow-step-0");
+    press(&mut rt, "step-branch-3");
+    assert_eq!(rt.state.workflow_editor.number(3), Some(4), "numbered after the chain");
+    press(&mut rt, "workflow-save");
+    assert_eq!(rt.state.workflow_editor.error, None);
+    let links = saved_links(&rt);
+    let new = links[3].0;
+    assert_eq!(links[0].2, Some(new), "step 1 goes to it if it fails");
+    assert_eq!(links[2].1, Next::End, "step 3 ends the workflow rather than going on to it");
+    assert_eq!(links[3].1, Next::Following, "it's last, so it ends the workflow too");
+}
+
+#[test]
+fn removing_a_branchs_step_sets_the_branch_back_to_stop() {
+    let mut rt = canvas(scenes::workflow);
+    press(&mut rt, "workflow-step-1");
+    press(&mut rt, "step-branch-2");
+    press(&mut rt, "workflow-step-2");
+    press(&mut rt, "step-remove");
+    assert_eq!(rt.state.workflow_editor.branch_of(1), None);
+    press(&mut rt, "workflow-save");
+    assert_eq!(rt.state.workflow_editor.error, None, "no step that was removed is left behind");
+    assert_eq!(saved_links(&rt).iter().map(|l| l.2).collect::<Vec<_>>(), [None, None]);
+}
+
+#[test]
+fn a_selected_branch_can_be_set_back_to_stop() {
+    use crate::app::Selected;
+    let mut rt = canvas(scenes::workflow);
+    press(&mut rt, "workflow-step-1");
+    press(&mut rt, "step-branch-0");
+    press(&mut rt, "workflow-step-1-branch-label");
+    assert_eq!(rt.state.workflow_editor.selected, Some(Selected::Branch(1)));
+    press(&mut rt, "workflow-line-remove");
+    assert_eq!(rt.state.workflow_editor.branch_of(1), None);
+    assert_eq!(rt.state.workflow_editor.chain(), [0, 1, 2], "the chain stays");
+}
+
+#[test]
+fn a_main_line_never_closes_a_circle() {
+    let mut rt = canvas(scenes::workflow);
+    let (from, to) = (at(&rt, "workflow-step-2-out"), at(&rt, "workflow-step-0-in"));
+    drag(&mut rt, from, to);
+    assert_eq!(rt.state.workflow_editor.next_of(crate::app::Node::Step(2)), None, "0 → 1 → 2 → 0 never ends");
+    assert!(!rt.state.workflow_editor.can_connect(crate::app::Node::Step(2), 0), "its in-port doesn't light");
+    // A branch may go back: someone rejecting is what sends the run round.
+    let (from, to) = (at(&rt, "workflow-step-2-branch"), at(&rt, "workflow-step-0-in"));
+    drag(&mut rt, from, to);
+    assert_eq!(rt.state.workflow_editor.branch_of(2), Some(0));
+}
+
+#[test]
+fn a_new_step_can_be_a_branch_target_before_it_is_saved() {
+    let mut rt = canvas(scenes::workflow);
+    press(&mut rt, "palette-approval");
+    set(&mut rt, |app| app.workflow_editor.steps[3].text = TextEdit::new("Look again?"));
+    let id = rt.state.workflow_editor.steps[3].id;
+    assert!(id.0 > 3, "it has its own id already: {id:?}");
+    let (from, to) = (at(&rt, "workflow-step-0-branch"), at(&rt, "workflow-step-3"));
+    drag(&mut rt, from, to);
+    assert_eq!(rt.state.workflow_editor.branch_of(0), Some(3));
+    press(&mut rt, "workflow-save");
+    assert_eq!(rt.state.workflow_editor.error, None);
+    let links = saved_links(&rt);
+    assert_eq!((links[3].0, links[0].2), (id.0, Some(id.0)), "the core kept the id it was given");
+}
+
+/// The approval in the harvest notes' chat, as it was answered.
+fn approval_answer(rt: &Runtime<App>) -> Option<(Option<bool>, Option<String>)> {
+    let channel = rt.state.selected?;
+    rt.state.core.messages(channel).iter().find_map(|m| match &m.body {
+        MessageBody::Approval { approved, note, .. } => Some((*approved, note.clone())),
+        _ => None,
+    })
+}
+
+#[test]
+fn rejecting_with_a_note_sends_it() {
+    let mut rt = preview(scenes::approval);
+    press(&mut rt, "reject-1");
+    assert_on_screen(&rt, &["reject-note-1", "reject-send-1", "reject-cancel-1"]);
+    assert!(rt.find("approve-1").is_none(), "the field takes the buttons' place");
+    assert_eq!(rt.state.rejecting.as_ref().map(|(_, note)| note.focused), Some(true), "the field has focus");
+    rt.key(rune::KeyEvent { key: rune::Key::Text("Add the open reviews.".into()), mods: rune::Mods::default() });
+    rt.frame(1.0 / 60.0);
+    rt.key(rune::KeyEvent { key: rune::Key::Enter, mods: rune::Mods { shift: true, ..rune::Mods::default() } });
+    rt.key(rune::KeyEvent { key: rune::Key::Text("Then ship.".into()), mods: rune::Mods::default() });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(approval_answer(&rt), Some((None, None)), "Shift+Return starts a new line");
+    key(&mut rt, rune::Key::Enter, false);
+    assert_eq!(approval_answer(&rt), Some((Some(false), Some("Add the open reviews.\nThen ship.".into()))));
+    assert!(rt.state.rejecting.is_none());
+}
+
+#[test]
+fn escape_or_cancel_puts_approve_and_reject_back() {
+    let mut rt = preview(scenes::approval);
+    press(&mut rt, "reject-1");
+    key(&mut rt, rune::Key::Escape, false);
+    assert!(rt.state.rejecting.is_none());
+    assert_on_screen(&rt, &["approve-1", "reject-1"]);
+    assert_eq!(focused(&rt).as_deref(), Some("reject-1"), "focus goes back to Reject");
+    assert_eq!(approval_answer(&rt), Some((None, None)), "nothing was sent");
+    press(&mut rt, "reject-1");
+    press(&mut rt, "reject-cancel-1");
+    assert_on_screen(&rt, &["approve-1", "reject-1"]);
+    // Rejected with nothing written, it sends no note.
+    press(&mut rt, "reject-1");
+    press(&mut rt, "reject-send-1");
+    assert_eq!(approval_answer(&rt), Some((Some(false), None)));
+}
+
+#[test]
+fn rejecting_from_waiting_on_you_sends_the_note() {
+    use rtveli_core::Need;
+    let mut rt = preview(scenes::needs);
+    let Some((channel, run)) = rt.state.core.needs().into_iter().find_map(|n| match n {
+        Need::Approval { channel, run, .. } => Some((channel, run)),
+        _ => None,
+    }) else {
+        panic!("the scene waits on an approval")
+    };
+    let need = format!("need-approval-{}", run.0);
+    press(&mut rt, &format!("{need}-reject"));
+    assert_on_screen(
+        &rt,
+        &[&format!("{need}-reject-note"), &format!("{need}-reject-send"), &format!("{need}-reject-cancel")],
+    );
+    rt.key(rune::KeyEvent { key: rune::Key::Text("  Not yet.  ".into()), mods: rune::Mods::default() });
+    key(&mut rt, rune::Key::Enter, false);
+    let answer = rt.state.core.messages(channel).iter().find_map(|m| match &m.body {
+        MessageBody::Approval { run: r, approved, note, .. } if *r == run => Some((*approved, note.clone())),
+        _ => None,
+    });
+    assert_eq!(answer, Some((Some(false), Some("Not yet.".into()))), "the note is sent trimmed");
+}
+
+#[test]
+fn a_rejected_approval_shows_its_note() {
+    let rt = preview(scenes::approval_rejected);
+    let note = rt.elements().into_iter().any(|e| e.key.as_deref().is_some_and(|k| k.ends_with("-note")));
+    assert!(note, "the note shows under Rejected");
 }
 
 #[test]
@@ -512,7 +713,7 @@ fn a_workflows_past_runs_show_and_follow_the_latest() {
     assert_eq!(rt.state.workflow_editor.runs[0].status, RunStatus::AwaitingApproval);
 
     set(&mut rt, |app| {
-        let _ = app.core.execute(Command::AnswerApproval { run: RunId(1), approve: false });
+        let _ = app.core.execute(Command::AnswerApproval { run: RunId(1), approve: false, note: None });
         app.poll();
     });
     assert_eq!(rt.state.workflow_editor.runs[0].status, RunStatus::Rejected, "the list followed");

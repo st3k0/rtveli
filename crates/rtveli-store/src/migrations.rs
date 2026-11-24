@@ -347,6 +347,11 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE agents ADD COLUMN browse INTEGER NOT NULL DEFAULT 0;
     UPDATE agents SET browse = browser;
     "#,
+    // 27: runs follow their step by id, so a workflow can branch and be edited mid-run. 0: a run
+    // saved before, which goes by its step's place in the list.
+    r#"
+    ALTER TABLE workflow_runs ADD COLUMN step_id INTEGER NOT NULL DEFAULT 0;
+    "#,
 ];
 
 /// The schema version this build writes.

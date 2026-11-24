@@ -370,6 +370,8 @@ button.send { display: inline-flex; align-items: center; justify-content: center
 .answer { font: 600 var(--text) var(--sans); margin-top: 6px; }
 .answer.yes { color: var(--ok); }
 .answer.no { color: var(--bad); }
+.approval-note { margin-top: 6px; padding-left: 10px; border-left: 2px solid var(--border); white-space: pre-wrap; overflow-wrap: anywhere; }
+.reject-row textarea { flex: 1 1 220px; min-width: 0; resize: none; }
 
 .working { display: flex; gap: 12px; align-items: center; }
 .working .bubble { display: flex; gap: 8px; align-items: center; color: var(--muted); font: var(--small) var(--sans); background: var(--weak); padding: 8px 12px; }
@@ -638,6 +640,7 @@ dialog .inline input { flex: 1; min-width: 0; }
 .step-editor { display: flex; flex-direction: column; gap: 10px; margin-bottom: 8px; }
 .step-row { border: 1px solid var(--border); border-radius: var(--radius); padding: 8px; display: flex; flex-direction: column; gap: 6px; }
 .step-row select { flex: 1; min-width: 0; }
+dialog .step-branch-row label { margin: 0; white-space: nowrap; color: var(--muted); font: var(--small) var(--sans); }
 .day-row { display: flex; gap: 4px; flex-wrap: wrap; }
 .weekday { height: 26px; padding: 0 10px; border-radius: 13px; box-shadow: none; background: none; color: var(--muted); font: 500 var(--small) var(--sans); }
 .weekday[aria-pressed="true"] { background: color-mix(in oklab, var(--bg), var(--accent) 16%); border-color: color-mix(in srgb, var(--accent) 45%, transparent); color: var(--ink); }

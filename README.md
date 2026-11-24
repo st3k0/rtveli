@@ -302,16 +302,28 @@ cargo run -p rtveli-app
   there), or press one to add it after the last step. Drag a card, or **Start**, to move it: it snaps
   to a grid, or lands just where you drop it with Option held. Drag from the dot
   on its bottom edge to the top of another card to connect them: steps run in the order of that
-  chain. A step left unconnected keeps the workflow from saving, and the editor names it. Press a
+  chain. A step that nothing leads to keeps the workflow from saving, and the editor names it. Press a
   card to choose its agent, what to do and what it **Goes on to** in the panel beside the canvas, or
-  to remove it; press a line to remove it. Drag the background or scroll to look around, and zoom
+  to remove it; press a line to remove it. A workflow can also branch: an approval's card has an
+  **If rejected** dot on its right edge and an agent's card an **If it fails** dot. Drag from it to
+  another step, or choose one under **If rejected, go to** or **If it fails, go to** in the panel
+  (otherwise **Stop the workflow**), and the run goes there instead of stopping. Branches are drawn
+  dashed. The step a branch leads to can sit off the chain, with its own line leading back into it:
+  if you reject the draft, back to Rusa to change it. A step runs at most 5 times in one run, so a
+  loop can't go on forever; the run stops there and says so. Press **Reject** on a workflow's
+  approval (in the chat, in Waiting on you, on the web or on the phone) and Rtveli asks **What
+  should change? (optional)**: your note shows on the card, and the step the run goes to next
+  hears it. Editing a workflow while it runs is fine, but removing or changing the step a run is on
+  stops that run, as does taking its step out of the agent's queue. Drag the background or scroll to
+  look around, and zoom
   with Cmd-scroll, a pinch, **−**, **+** and **Fit**, or Cmd+=, Cmd+- and Cmd+0. From the keyboard,
   Tab goes through the cards, the arrows move one, Delete removes it and Return opens it. Schedules use
   the computer's time; a run missed by less than a day (asleep, or Rtveli closed) happens when Rtveli is
   next open, and older ones are skipped. A workflow's page lists its last 20 runs: when each started,
   by hand or on schedule, and how it ended. On a server, owners make, edit, pause and delete workflows
-  in the web client too, with a form that keeps the canvas's layout when it saves, and anyone runs
-  them.
+  in the web client too, with a form that keeps the canvas's layout when it saves and has **Goes on
+  to**, **If rejected, go to** and **If it fails, go to** pickers on its rows (it doesn't draw branches),
+  and anyone runs them.
 
 Data lives in `~/Library/Application Support/run.rtveli.Rtveli` on macOS (`~/.local/share/rtveli` on Linux).
 `RTVELI_DATA_DIR=/some/folder` uses another place. New agents work in `~/Rtveli/<name>` unless you choose

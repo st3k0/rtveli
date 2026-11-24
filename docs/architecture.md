@@ -299,18 +299,47 @@ A workflow belongs to a channel: a name, steps, and an optional schedule (days o
 in the computer's time zone, computed with `jiff` so daylight-saving changes come out right).
 
 - **Steps.** `Ask` posts the step in the channel and queues it for the agent as a turn; the step is done
-  when that turn ends well, and a failed or stopped turn fails the run. The run id travels with the work,
-  so a step that falls back to another provider stays part of its run. `Approve` posts an approval card
-  and waits, as long as it takes. Approving moves on; rejecting ends the run. Each step also carries an
-  id, unique within its workflow and kept across edits (the core gives one to any step sent without
-  it, or with an id an earlier step already has), and an optional position on a canvas, for editors.
-  Neither changes how a run goes: steps run in the order they're listed. The desktop app's editor
-  (`app/workflow_canvas.rs`, `ui/workflow_canvas.rs`) shows the steps as cards on a canvas, chained
-  from Start by each card's next. It saves them in the order of that chain, so the chain is the order
-  they run in, and it won't save while a card is off the chain. The web client's form edits the list
-  as it is and sends each step's id and position back unchanged, so the layout survives its edits.
-- **Runs** are stored as they go (`workflow_runs`). On start, a run waiting for approval keeps waiting; a
-  run that was mid-step lost its agent's session, so it ends as failed and says why.
+  when that turn ends well. The run id travels with the work, so a step that falls back to another
+  provider stays part of its run. `Approve` posts an approval card and waits, as long as it takes.
+  Each step carries an id, unique within its workflow and kept across edits (the core gives one to
+  any step sent without it, or with an id an earlier step already has), and an optional position on
+  a canvas, for editors.
+- **Paths.** A run starts at the first step and goes on by each step's `next`: absent for the
+  following step in the list (or the end, after the last), `"end"`, or a step id; saving drops a
+  `next` that only says what the list already does. A step that goes wrong can branch: an `Approve`
+  step's `on_reject` and an `Ask` step's `on_fail` name the step to go to when it's rejected, or
+  when its turn fails or is stopped; without one, rejecting ends the run as rejected and a failed
+  turn fails it. `WorkflowSpec::validate` checks that every link leads to a step that exists, that
+  every step can be reached from the first by `next` and branches, and that `next` links alone
+  never go round in a circle (the error names the steps in it). A loop through a branch is allowed,
+  since a person rejecting or a step failing is what sends the run round; to keep one from running
+  forever, the core counts how often each step has run in each run (`step_counts`, in memory only,
+  cleared when the run ends) and stops the run as failed when a step would run a sixth time
+  (`MAX_STEP_RUNS`, "step 1 ran 5 times in this run"). When a branch is taken the channel gets a
+  line saying where the run went and why, and the agent's prompt for the step it lands on starts
+  with why it's there (`prompt::Branched`): which approval was rejected and the note, or which step
+  didn't finish and why.
+- **Rejecting with a note.** `Command::AnswerApproval` carries an optional `note`, kept only with a
+  rejection (a note sent with an approval is dropped). The core trims it, keeps it on the approval card (`MessageBody::Approval`'s `note`, which every client shows on the
+  answered card), and passes it to the step a rejection leads to.
+- **Editors.** The desktop app's editor (`app/workflow_canvas.rs`, `ui/workflow_canvas.rs`) shows the
+  steps as cards on a canvas, chained from Start by each card's next, with branches as dashed lines
+  from a dot on a card's right edge, and won't save while a card is reached by neither. The web
+  client's form edits the list, with pickers for each step's next and branch, and sends each step's
+  id and position back, so the layout survives its edits; it doesn't draw branches. Whoever saves,
+  the core stores the steps in one order (`WorkflowSpec::put_in_order`: the chain from the first
+  step, then the steps only branches reach), and also on load, giving ids to steps saved without
+  them, so every client, error and "at step N" numbers the steps the same way. New ids never reuse
+  one the workflow had before.
+- **Runs** are stored as they go (`workflow_runs`). A run follows its step by id (`Run.step_id`,
+  added in migration 27), so editing the workflow mid-run keeps it on the same step wherever that
+  step now sits; `Run.step`, the step's place in the list, is kept for showing "at step 2" and is
+  updated when an edit moves the step. Runs saved before steps had ids have `step_id` 0 and go by
+  `step`. An edit that removes the step a run is on, or turns it into another kind, stops the run
+  (Cancelled) and says so; so does taking the run's step out of its agent's queue, which isn't a
+  failure and doesn't follow `on_fail`. On start, a run waiting for approval keeps
+  waiting (unless its step is gone or is no longer an approval, when it fails); a run that was
+  mid-step lost its agent's session, so it ends as failed and says why.
 - **History.** `Workspace::workflow_runs` gives a workflow's latest 20 runs, newest first (on a server
   `GET /api/workflows/{id}/runs`, for anyone signed in). The snapshot carries only each workflow's
   latest run, so a client reads the list when it opens a workflow and again when that latest run
