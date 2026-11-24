@@ -108,6 +108,7 @@ pub const SCENES: &[Scene] = &[
     ("workflow", workflow),
     ("workflow-new", workflow_new),
     ("workflow-selected", workflow_selected),
+    ("workflow-undo", workflow_undo),
     ("workflow-many", workflow_many),
     ("workflow-branch", workflow_branch),
     ("workflow-running", workflow_running),
@@ -806,6 +807,14 @@ pub fn workflow(app: &mut App) {
 pub fn workflow_selected(app: &mut App) {
     workflow(app);
     app.select_card(crate::app::Node::Step(0));
+}
+
+/// The harvest notes with an approval just added, which Undo would take back.
+pub fn workflow_undo(app: &mut App) {
+    workflow(app);
+    app.workflow_editor.record();
+    app.add_canvas_step(crate::app::StepType::Approve);
+    app.workflow_editor.record();
 }
 
 /// A new workflow in #harvest: Start and an empty slot for the first step.

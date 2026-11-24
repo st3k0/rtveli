@@ -317,7 +317,10 @@ cargo run -p rtveli-app
   stops that run, as does taking its step out of the agent's queue. Drag the background or scroll to
   look around, and zoom
   with Cmd-scroll, a pinch, **−**, **+** and **Fit**, or Cmd+=, Cmd+- and Cmd+0. From the keyboard,
-  Tab goes through the cards, the arrows move one, Delete removes it and Return opens it. Schedules use
+  Tab goes through the cards, the arrows move one, Delete removes it and Return opens it. **Undo** and
+  **Redo** beside the zoom buttons, or Cmd+Z and Shift+Cmd+Z (Ctrl+Z and Ctrl+Y elsewhere), step back
+  and forth through every change to the workflow you're editing, even after you save; in a text field
+  they undo its typing. Schedules use
   the computer's time; a run missed by less than a day (asleep, or Rtveli closed) happens when Rtveli is
   next open, and older ones are skipped. While a workflow runs, the step it's on stands out on the
   canvas: **Working** with the agent's face, or **Waiting for you** with **Approve** and **Reject** on

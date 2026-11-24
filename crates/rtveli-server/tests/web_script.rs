@@ -8,7 +8,9 @@ use std::process::Command;
 
 #[test]
 fn the_web_client_parses() {
-    for file in ["app.js", "workflow.js", "workflow_panel.js", "workflow_runs.js"] {
+    for file in
+        ["app.js", "workflow.js", "workflow_panel.js", "workflow_runs.js", "workflow_pointer.js", "workflow_undo.js"]
+    {
         let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/web").join(file);
         let Ok(out) = Command::new("node").arg("--check").arg(&script).output() else {
             eprintln!("node isn't installed: not checked");

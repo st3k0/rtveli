@@ -120,9 +120,15 @@
 .wf-add { padding: 0 var(--m); gap: 6px; font: 500 var(--small) var(--sans); color: var(--ink); cursor: grab; }
 .wf-add svg { color: var(--muted); }
 .wf-add:hover { background: var(--hover); filter: none; }
-.wf-zoom { position: absolute; left: var(--m); bottom: var(--m); z-index: 4; overflow: hidden; }
-.wf-zoom button { height: 100%; padding: 0 10px; border: none; border-radius: 0; background: none; box-shadow: none; font: 500 var(--small) var(--sans); }
-.wf-zoom button:hover { background: var(--hover); filter: none; }
+/* The zoom's pill at the bottom left, and Undo and Redo in one just right of it. */
+.wf-corner { position: absolute; left: var(--m); bottom: var(--m); z-index: 4; display: flex; gap: var(--s); pointer-events: none; }
+.wf-corner > * { pointer-events: auto; }
+.wf-zoom, .wf-undo { overflow: hidden; }
+.wf-undo[hidden] { display: none; }
+.wf-zoom button, .wf-undo button { height: 100%; padding: 0 10px; border: none; border-radius: 0; background: none; box-shadow: none; font: 500 var(--small) var(--sans); }
+.wf-zoom button:hover, .wf-undo button:hover:not(:disabled) { background: var(--hover); filter: none; }
+.wf-undo button { display: flex; align-items: center; padding: 0 8px; color: var(--ink); }
+.wf-undo .redo svg { transform: scaleX(-1); }
 .wf-zoom-amount { font: var(--small) var(--sans); color: var(--muted); padding: 0 4px; min-width: 40px; text-align: center; }
 /* Runs on the canvas: a ring outside the card, so the selection's inner ring still shows, and a
    chip in its head row in the kind's place. The live run's step works or waits for you; a past run

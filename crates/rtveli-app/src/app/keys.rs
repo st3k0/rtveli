@@ -71,6 +71,21 @@ impl App {
         self.shortcuts = false;
     }
 
+    /// Whether a sheet, the palette or a menu is open over the page. Rune still hands the window
+    /// the keys no control took while one is, so shortcuts that change the page check this.
+    pub fn covered(&self) -> bool {
+        self.shortcuts
+            || self.whats_new
+            || self.palette.is_some()
+            || self.create_menu
+            || self.workspace_menu
+            || self.details_menu
+            || self.help_menu
+            || self.model_menu
+            || self.menu.is_some()
+            || self.agent_editor.picker.is_some()
+    }
+
     /// Put away the details floating over the chat in a narrow window. Whether they were there.
     pub fn close_floating_details(&mut self) -> bool {
         let floating = self.pane == Pane::Chat && self.is_narrow() && self.right_floating;

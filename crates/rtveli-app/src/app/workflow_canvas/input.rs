@@ -116,6 +116,7 @@ impl App {
             let [x, y] = editor.place(node);
             let at = Point { x: snap(x) + dx * GRID as i32, y: snap(y) + dy * GRID as i32 };
             editor.move_to(node, at);
+            editor.history.nudged = Some(node);
             return true;
         }
         match key.key {
