@@ -1,0 +1,140 @@
+/* The workflow canvas (workflow.js): a header, the canvas beside its panel, and a footer. Cards
+   and lines are drawn in canvas points inside .wf-world, which the camera moves and scales. */
+#page.canvas-page { max-width: none; margin: 0; padding: 0; display: flex; flex-direction: column; overflow: hidden; }
+.wf { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.wf-head, .wf-foot { height: var(--header); flex: none; display: flex; align-items: center; gap: var(--s); padding: 0 var(--l); }
+.wf-head { gap: var(--m); border-bottom: 1px solid var(--border); }
+.wf-foot { border-top: 1px solid var(--border); }
+.wf-foot .grow { flex: 1; }
+.wf-titles { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: var(--s); overflow: hidden; white-space: nowrap; }
+.wf-titles h2 { margin: 0; overflow: hidden; text-overflow: ellipsis; flex: none; max-width: 60%; }
+.wf-titles h2.faint { color: var(--faint); }
+.wf-titles .note { overflow: hidden; text-overflow: ellipsis; }
+.wf-head button.wf-back { display: none; }
+.wf-delete, .wf-remove, .wf-open, #workflow-back { display: inline-flex; align-items: center; gap: 6px; }
+.wf.narrow .wf-delete span { display: none; }
+.wf-ask { font: var(--small) var(--sans); color: var(--muted); }
+.wf-error { color: var(--bad); font: var(--small) var(--sans); min-width: 0; text-align: right; }
+.wf-stale { color: var(--warn); }
+.wf-body { flex: 1; min-height: 0; display: flex; position: relative; }
+.wf-panel { width: 320px; flex: none; background: var(--bg); border-left: 1px solid var(--border); padding: var(--l); overflow-y: auto; display: flex; flex-direction: column; gap: var(--xl); }
+.wf.narrow .wf-panel { position: absolute; top: 0; right: 0; bottom: 0; width: min(320px, calc(100% - 48px)); box-shadow: var(--float); z-index: 5; }
+.wf.sheet .wf-panel {
+  top: auto; left: 0; width: auto; max-height: 60%; border-left: none; border-top: 1px solid var(--border);
+  border-radius: var(--r-card) var(--r-card) 0 0;
+}
+.wf-panel[hidden] { display: none; }
+.wf-panel-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: calc(var(--s) - var(--xl)); }
+.wf-panel h3 { font: 600 var(--text) var(--sans); color: var(--ink); margin: 0; }
+.wf-field label { display: block; font: 600 var(--text) var(--sans); margin: 0 0 4px; }
+.wf-field label.check { display: flex; gap: 8px; align-items: center; margin: 0; font-weight: 400; }
+.wf-field label.check input { width: auto; }
+.wf-field .help { color: var(--muted); font: var(--small) var(--sans); margin: 4px 0 0; }
+.wf-when { margin-top: var(--m); display: flex; flex-direction: column; gap: var(--s); }
+.wf-remove { align-self: flex-start; }
+.wf-panel .chips .chip { max-width: 100%; }
+.wf-panel .chip .avatar, .wf-panel .chip img { flex: none; }
+.wf-warn { color: var(--warn); margin: 0; }
+.wf-fact { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.wf-who { display: flex; align-items: center; gap: var(--s); }
+.wf-choices { display: flex; flex-direction: column; gap: 2px; }
+.wf-choice {
+  display: flex; align-items: center; width: 100%; min-height: 32px; padding: 0 var(--s); border: none; box-shadow: none;
+  border-radius: var(--r-row); background: none; color: var(--ink); text-align: left; font: var(--text) var(--sans);
+}
+.wf-choice span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wf-choice:hover { background: var(--hover); filter: none; }
+.wf-choice[aria-pressed="true"] { background: var(--selected); font-weight: 500; }
+.wf-canvas {
+  flex: 1; min-width: 0; position: relative; overflow: hidden; outline: none; touch-action: none; user-select: none; -webkit-user-select: none;
+  background-color: var(--bg); --dot-step: 32px; --dot-r: 0.75px;
+  background-image: radial-gradient(circle at center, var(--dots) var(--dot-r), transparent calc(var(--dot-r) + 0.5px));
+  background-size: var(--dot-step) var(--dot-step);
+}
+.wf-world { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
+.wf-lines { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+.wf-lines path { fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.wf-lines .main { stroke: var(--faint); }
+.wf-lines .main.hover { stroke: var(--muted); }
+.wf-lines .main.lit, .wf-lines .drawing { stroke: var(--accent-ink); }
+.wf-lines .branch { stroke: var(--warn); stroke-dasharray: 6 4; stroke-linecap: butt; }
+.wf-lines .branch.hover { stroke-width: 2.25; }
+.wf-lines .picked { stroke: var(--accent-ink); stroke-width: 2.5; }
+.wf-lines .arrow { fill: var(--faint); stroke: none; }
+.wf-lines .arrow.hover { fill: var(--muted); }
+.wf-lines .arrow.branch { fill: var(--warn); }
+.wf-lines .arrow.lit, .wf-lines .arrow.picked { fill: var(--accent-ink); }
+.wf-card {
+  position: absolute; display: flex; flex-direction: column; padding: var(--m); border-radius: var(--r-card);
+  background: var(--tone); border: 1px solid var(--border); cursor: default;
+}
+.wf-card:hover { background: var(--hover); }
+.wf-card { outline: none; }
+.wf-card.selected, .wf-card:focus-visible { border-color: var(--accent-ink); box-shadow: inset 0 0 0 1px var(--accent-ink); }
+.wf-card.loose { border-color: var(--warn-border); }
+.wf-card.moving { box-shadow: var(--float); z-index: 2; }
+.wf-card.ghost { opacity: 0.6; border-color: var(--accent-ink); pointer-events: none; z-index: 2; }
+.wf-card.start { justify-content: center; }
+.wf-start-row { display: flex; gap: 10px; align-items: center; min-width: 0; }
+.wf-start-words { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.wf-card-head { height: 16px; display: flex; align-items: center; gap: 6px; color: var(--muted); font: 500 var(--small) var(--sans); }
+.wf-num { margin-left: auto; color: var(--faint); font-weight: 400; display: flex; }
+.wf-num.warn { color: var(--warn); }
+.wf-card-who { margin-top: var(--s); display: flex; align-items: center; gap: var(--s); min-width: 0; }
+.wf-card-who > span:last-child, .wf-card-name { font: 500 var(--text) var(--sans); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wf-face { width: 20px; height: 20px; border-radius: 6px; }
+.wf-card-what { margin-top: 6px; font: var(--small) var(--sans); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wf-start-words .wf-card-what { margin-top: 0; }
+.wf-card-what.empty { color: var(--faint); }
+.wf-port { position: absolute; width: 24px; height: 24px; display: flex; align-items: center; justify-content: center; z-index: 1; }
+.wf-port.out, .wf-port.branch { cursor: crosshair; }
+.wf-port i { width: 10px; height: 10px; border-radius: 50%; background: var(--bg); border: 1.5px solid var(--border-strong); }
+.wf-card:hover .wf-port i { border-color: var(--border-bold); }
+.wf-port.on i { background: var(--faint); }
+.wf-port.branch i { border-color: var(--warn-border); }
+.wf-card:hover .wf-port.branch i { border-color: var(--warn); }
+.wf-port.branch.on i { background: var(--warn); }
+.wf-canvas.linking .wf-port i { border-color: var(--faint); }
+.wf-canvas.linking .wf-port.target i { width: 14px; height: 14px; background: var(--bg); border-color: var(--accent-ink); }
+.wf-label {
+  position: absolute; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--bg); border: 1px solid var(--warn-border);
+  color: var(--warn); font: var(--small) var(--sans); display: none; align-items: center; white-space: nowrap; z-index: 1;
+}
+.wf-label.on, .wf-card:hover .wf-label, .wf-card.selected .wf-label, .wf-canvas.linking .wf-label { display: flex; }
+.wf-label.on { cursor: pointer; }
+.wf-label.picked { border-color: var(--accent-ink); }
+.wf-slot {
+  position: absolute; display: flex; align-items: center; justify-content: center; text-align: center; padding: var(--m);
+  border: 1px solid var(--border); border-radius: var(--r-card); color: var(--faint); font: var(--small) var(--sans);
+}
+.wf-line-x {
+  position: absolute; width: 20px; height: 20px; padding: 0; border: none; background: none; box-shadow: none;
+  display: flex; align-items: center; justify-content: center; z-index: 3;
+}
+.wf-line-x span {
+  width: 20px; height: 20px; flex: none; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+  background: var(--bg); border: 1px solid var(--border); box-shadow: var(--lift); color: var(--muted);
+}
+.wf-pill { height: 32px; display: flex; align-items: center; border-radius: var(--r-row); background: var(--bg); border: 1px solid var(--border); box-shadow: var(--lift); }
+.wf-palette { position: absolute; left: var(--m); top: var(--m); display: flex; gap: var(--s); z-index: 4; }
+.wf-add { padding: 0 var(--m); gap: 6px; font: 500 var(--small) var(--sans); color: var(--ink); cursor: grab; }
+.wf-add svg { color: var(--muted); }
+.wf-add:hover { background: var(--hover); filter: none; }
+.wf-zoom { position: absolute; left: var(--m); bottom: var(--m); z-index: 4; overflow: hidden; }
+.wf-zoom button { height: 100%; padding: 0 10px; border: none; border-radius: 0; background: none; box-shadow: none; font: 500 var(--small) var(--sans); }
+.wf-zoom button:hover { background: var(--hover); filter: none; }
+.wf-zoom-amount { font: var(--small) var(--sans); color: var(--muted); padding: 0 4px; min-width: 40px; text-align: center; }
+/* On a phone the header leads with Back, and Open channel is its icon alone. */
+@media (max-width: 720px) {
+  .wf-head button.wf-back { display: inline-flex; }
+  .wf-head, .wf-foot { padding: 0 var(--m); }
+  .wf-open span { display: none; }
+  .wf-open { padding: 0 6px; }
+}
+/* Fingers: the same ports with bigger hit areas, a bigger line X, and taller palette chips. */
+@media (pointer: coarse) {
+  .wf-port { width: 32px; height: 32px; margin: -4px; }
+  .wf-line-x { width: 32px; height: 32px; margin: -6px; }
+  .wf-line-x span { width: 24px; height: 24px; }
+  .wf-palette .wf-add { height: 40px; }
+}

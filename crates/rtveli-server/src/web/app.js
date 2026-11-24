@@ -472,6 +472,7 @@ function render() {
   // A page (Settings, an agent's Changes) takes the conversation's place.
   for (const id of ["chat-head", "scroller", "chat-foot"]) $(id).hidden = Boolean(state.page);
   $("page").hidden = !state.page;
+  $("page").classList.toggle("canvas-page", state.page === "workflow");
   if (state.page === "settings") renderSettings(data);
   else if (state.page === "changes") renderChanges(data);
   else if (state.page === "workflow") renderWorkflow(data);
@@ -723,7 +724,7 @@ function workflowRow(w) {
   return w.run ? [item] : [item, el("li", {}, el("button", { class: "run-now", onclick: () => run({ command: "run_workflow", workflow: w.id }) }, tr("Run now")))];
 }
 
-// A workflow's page: what it does and when, Run now, and its past runs; owners edit and pause it.
+// A workflow's page: its canvas, what it does and when, Run now, and its past runs.
 function openWorkflow(id) {
   state.workflow = id;
   state.page = "workflow";
@@ -754,189 +755,7 @@ function took(ms) {
     : trf("{h} h {m} min", { h: Math.floor(s / 3600), m: Math.floor((s % 3600) / 60) });
 }
 
-function renderWorkflow(data) {
-  const w = data.workflows.find((x) => x.id === state.workflow);
-  if (!w) {
-    state.page = null;
-    render();
-    return;
-  }
-  if (state.runs?.workflow !== w.id) state.runs = { workflow: w.id, list: null, seen: null, error: null };
-  if (state.runs.seen !== runKey(w)) loadRuns(w);
-  const channel = channelOf(w.channel);
-  const timing = !w.enabled ? tr("Paused") : w.schedule_text ? (w.next_run_text ? trf("{schedule} · next {when}", { schedule: w.schedule_text, when: w.next_run_text }) : w.schedule_text) : tr("By hand");
-  const spec = { name: w.name, channel: w.channel, schedule: w.schedule, steps: w.steps, enabled: w.enabled, ...(w.start_at ? { start_at: w.start_at } : {}) };
-  const steps = w.steps.map((s, i) => el("li", { id: `workflow-step-${i}` },
-    el("strong", {}, s.type === "approve" ? tr("Approval") : agentName(s.agent)), " ", el("span", {}, s.text)));
-  const runs = state.runs;
-  const runList = runs.error ? el("p", { class: "note" }, runs.error)
-    : runs.list === null ? el("p", { class: "note" }, tr("Reading its runs…"))
-    : !runs.list.length ? el("p", { class: "note" }, tr("No runs yet."))
-    : el("ul", { class: "run-list", id: "workflow-runs" }, runs.list.map((r) => {
-      const [word, tone] = RUN_WORDS[r.status] || [r.status, ""];
-      const how = r.status === "done" || r.status === "running" ? tr(word) : trf("{status} at step {step}", { status: tr(word), step: r.step + 1 });
-      const time = startedAt(r.started_at);
-      return el("li", { id: `workflow-run-${r.id}`, class: `check-line ${tone}` }, el("i"),
-        el("span", { class: "grow" }, r.trigger === "schedule" ? trf("{time} on schedule", { time }) : trf("{time} by hand", { time })),
-        el("span", { class: "note" }, `${how}${r.finished_at ? ` · ${took(r.finished_at - r.started_at)}` : ""}`));
-    }));
-  $("page").replaceChildren(
-    el("div", { class: "changes-head" }, el("span", { class: "tile big" }, icon("workflow", 20)),
-      el("div", { class: "grow" }, el("h2", {}, w.name), el("div", { class: "note", id: "workflow-when" }, `#${channel?.name ?? "?"} · ${timing}`)),
-      el("button", { class: "ghost", onclick: () => openChannel(w.channel) }, tr("Open channel"))),
-    el("div", { class: "changes-actions" },
-      el("button", { class: "primary", id: "workflow-run", disabled: Boolean(w.run), title: w.run ? tr("It's running") : null, onclick: () => run({ command: "run_workflow", workflow: w.id }) }, !w.run ? tr("Run now") : w.run.status === "awaiting_approval" ? tr("Waiting for approval") : tr("Running…")),
-      isOwner() ? el("button", { id: "workflow-edit", onclick: () => workflowDialog(w) }, icon("pencil", 14), tr("Edit")) : null,
-      isOwner() ? el("button", { id: "workflow-pause", onclick: () => run({ command: "update_workflow", workflow: w.id, spec: { ...spec, enabled: !w.enabled } }) }, w.enabled ? tr("Pause") : tr("Resume")) : null),
-    el("section", {}, el("h3", {}, tr("Steps")), el("ol", { class: "step-list" }, steps)),
-    el("section", {}, el("h3", {}, tr("Past runs")), runList));
-}
-
-// A new workflow, or one to change (owners): its channel, when it runs, and its steps.
-function workflowDialog(workflow) {
-  const groups = state.data.channels.filter((c) => c.kind === "group");
-  if (!groups.length) {
-    showError(tr("Make a channel first: a workflow runs in one."));
-    return;
-  }
-  const name = el("input", { id: "workflow-name", placeholder: tr("Weekly report"), autocomplete: "off", value: workflow?.name || "" });
-  const channel = el("select", { id: "workflow-channel" }, groups.map((c) => el("option", { value: c.id }, `#${c.name}`)));
-  channel.value = String(workflow?.channel ?? (channelOf(state.channel)?.kind === "group" ? state.channel : groups[0].id));
-  const scheduled = el("input", { id: "workflow-scheduled", type: "checkbox" });
-  scheduled.checked = Boolean(workflow?.schedule);
-  const DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
-  const days = new Set(workflow?.schedule?.days ?? ["monday"]);
-  const DAY_NAMES = { monday: tr("Mon"), tuesday: tr("Tue"), wednesday: tr("Wed"), thursday: tr("Thu"), friday: tr("Fri"), saturday: tr("Sat"), sunday: tr("Sun") };
-  const dayRow = el("div", { class: "day-row" });
-  const drawDays = () => dayRow.replaceChildren(...DAYS.map((d) => el("button", {
-    type: "button", class: "weekday", id: `workflow-day-${d.slice(0, 3)}`, "aria-pressed": String(days.has(d)),
-    onclick: () => { if (days.has(d)) days.delete(d); else days.add(d); drawDays(); },
-  }, DAY_NAMES[d])));
-  drawDays();
-  const pad = (n) => String(n).padStart(2, "0");
-  const time = el("input", { id: "workflow-time", type: "time", value: workflow?.schedule ? `${pad(workflow.schedule.hour)}:${pad(workflow.schedule.minute)}` : "09:00" });
-  const schedulePart = el("div", {}, el("label", {}, tr("Days")), dayRow, ...field(tr("Time"), time, tr("In the server's time zone.")));
-  const showSchedule = () => { schedulePart.hidden = !scheduled.checked; };
-  scheduled.addEventListener("change", showSchedule);
-  showSchedule();
-
-  const stepList = el("div", { class: "step-editor", id: "workflow-steps" });
-  const membersOf = () => channelOf(Number(channel.value))?.members ?? [];
-  // A new row gets an id here, so a branch can lead to it before the first save. Ids only go up,
-  // so a new row never takes the id of one just removed (a run there would follow it).
-  let lastId = Math.max(0, ...(workflow?.steps ?? []).map((s) => s.id || 0));
-  // Each row's "Goes on to" and branch selects list the other rows by number: drawn again whenever
-  // rows or their kinds or agents change. A link to a removed row goes back to its default: on to
-  // the next step, or stopping the workflow for a branch.
-  const fillLinks = () => { for (const row of stepList.children) row.fillLinks(); };
-  const stepRow = (step) => {
-    const kind = el("select", { class: "step-kind" }, el("option", { value: "ask" }, tr("Ask an agent")), el("option", { value: "approve" }, tr("Wait for approval")));
-    kind.value = step.type;
-    const agent = el("select", { class: "step-agent" });
-    const fillAgents = () => {
-      const keep = agent.value || String(step.agent ?? "");
-      agent.replaceChildren(...membersOf().map((id) => el("option", { value: id }, agentName(id))));
-      if ([...agent.options].some((o) => o.value === keep)) agent.value = keep;
-    };
-    fillAgents();
-    const text = el("textarea", { class: "step-text", rows: 2, placeholder: tr("What to do, or what to approve") });
-    text.value = step.text || "";
-    const next = el("select", { class: "step-next", "aria-label": tr("Goes on to") });
-    const branchLabel = el("label", { class: "step-branch-label" });
-    const branch = el("select", { class: "step-branch" });
-    const line = el("div", { class: "step-row" },
-      el("div", { class: "inline" }, kind, agent, el("button", { type: "button", class: "ghost", onclick: () => { line.remove(); fillLinks(); } }, tr("Remove"))), text,
-      el("div", { class: "inline step-branch-row" }, el("label", { class: "step-branch-label" }, tr("Goes on to")), next),
-      el("div", { class: "inline step-branch-row" }, branchLabel, branch));
-    const showKind = () => {
-      agent.hidden = kind.value !== "ask";
-      branchLabel.textContent = kind.value === "approve" ? tr("If rejected, go to") : tr("If it fails, go to");
-      branch.setAttribute("aria-label", branchLabel.textContent);
-    };
-    kind.addEventListener("change", () => { showKind(); fillLinks(); });
-    agent.addEventListener("change", fillLinks);
-    next.addEventListener("change", () => { line.stepNext = next.value === "" ? null : next.value === "end" ? "end" : Number(next.value); });
-    branch.addEventListener("change", () => { line.branchTo = branch.value ? Number(branch.value) : null; });
-    showKind();
-    line.fillAgents = fillAgents;
-    line.describe = (number) => (kind.value === "approve" ? trf("Step {number} · Your approval", { number })
-      : trf("Step {number} · {agent}", { number, agent: agentName(Number(agent.value)) }));
-    line.fillLinks = () => {
-      const rows = [...stepList.children];
-      const others = () => rows.map((row, i) => (row === line ? null : el("option", { value: row.stepId }, row.describe(i + 1)))).filter(Boolean);
-      const present = (id) => rows.some((row) => row !== line && row.stepId === id);
-      next.replaceChildren(el("option", { value: "" }, tr("The next step")), el("option", { value: "end" }, tr("End the workflow")), ...others());
-      if (line.stepNext != null && line.stepNext !== "end" && !present(line.stepNext)) line.stepNext = null;
-      next.value = line.stepNext == null ? "" : String(line.stepNext);
-      branch.replaceChildren(el("option", { value: "" }, tr("Stop the workflow")), ...others());
-      if (!present(line.branchTo)) line.branchTo = null;
-      branch.value = line.branchTo == null ? "" : String(line.branchTo);
-    };
-    // The id and canvas position aren't edited here, but sending them back keeps the step the same
-    // step, wherever the desktop's canvas drew it.
-    line.stepId = step.id || ++lastId;
-    line.stepAt = step.at;
-    line.stepNext = step.next ?? null;
-    line.branchTo = (step.type === "approve" ? step.on_reject : step.on_fail) ?? null;
-    return line;
-  };
-  const addRow = (step) => { stepList.append(stepRow(step)); fillLinks(); };
-  stepList.append(...(workflow?.steps ?? [{ type: "ask", agent: membersOf()[0], text: "" }]).map(stepRow));
-  fillLinks();
-  channel.addEventListener("change", () => { for (const row of stepList.children) row.fillAgents(); fillLinks(); });
-  const paused = el("input", { id: "workflow-paused", type: "checkbox" });
-  paused.checked = workflow ? !workflow.enabled : false;
-
-  dialog(workflow ? trf("Edit {name}", { name: workflow.name }) : tr("New workflow"), [
-    ...field(tr("Name"), name, tr("What it does, in a few words.")),
-    ...field(tr("Channel"), channel, tr("Its steps are posted, and its agents work, here.")),
-    el("label", { class: "check" }, scheduled, " ", tr("Run on a schedule")),
-    el("p", { class: "help" }, tr("Otherwise it runs when someone presses Run now.")),
-    schedulePart,
-    el("label", {}, tr("Steps")), stepList,
-    el("div", { class: "inline" },
-      el("button", { type: "button", id: "workflow-add-ask", onclick: () => addRow({ type: "ask", agent: membersOf()[0], text: "" }) }, tr("Add a step")),
-      el("button", { type: "button", id: "workflow-add-approval", onclick: () => addRow({ type: "approve", text: "" }) }, tr("Add an approval"))),
-    el("p", { class: "help" }, tr("Steps run in order, unless one goes on to another step, or a rejection or a failure sends it elsewhere. An approval waits for a person, as long as it takes.")),
-    el("label", { class: "check" }, paused, " ", tr("Paused")),
-    el("p", { class: "help" }, tr("A paused workflow keeps its schedule but doesn't run on it.")),
-    workflow ? deleteButton("workflow-delete", tr("Delete workflow"), trf("Delete {name} and its runs? Press again", { name: workflow.name }), async () => {
-      await api("/api/command", { method: "POST", body: JSON.stringify({ command: "delete_workflow", workflow: workflow.id }) });
-      state.page = null;
-      refresh();
-    }) : null,
-  ], workflow ? tr("Save") : tr("Create"), async () => {
-    let schedule = null;
-    if (scheduled.checked) {
-      const [hour, minute] = time.value.split(":").map(Number);
-      if (!time.value || !Number.isInteger(hour) || !Number.isInteger(minute)) throw new Error(tr("Choose a time."));
-      if (!days.size) throw new Error(tr("Choose at least one day."));
-      schedule = { days: DAYS.filter((d) => days.has(d)), hour, minute };
-    }
-    const steps = [...stepList.children].map((row) => {
-      const type = row.querySelector(".step-kind").value;
-      const text = row.querySelector(".step-text").value;
-      const kept = { id: row.stepId, ...(row.stepAt ? { at: row.stepAt } : {}), ...(row.stepNext != null ? { next: row.stepNext } : {}) };
-      const to = row.branchTo;
-      if (type === "approve") return { ...kept, type, text, ...(to != null ? { on_reject: to } : {}) };
-      const agent = Number(row.querySelector(".step-agent").value);
-      if (!agent) throw new Error(tr("Each step for an agent needs one from the channel."));
-      return { ...kept, type, agent, text, ...(to != null ? { on_fail: to } : {}) };
-    });
-    // Where the desktop canvas put Start; a save here mustn't move it.
-    const spec = { name: name.value, channel: Number(channel.value), schedule, steps, enabled: !paused.checked, ...(workflow?.start_at ? { start_at: workflow.start_at } : {}) };
-    const command = workflow ? { command: "update_workflow", workflow: workflow.id, spec } : { command: "create_workflow", spec };
-    const answer = await api("/api/command", { method: "POST", body: JSON.stringify(command) });
-    if (answer.outcome?.WorkflowCreated != null) {
-      state.workflow = answer.outcome.WorkflowCreated;
-      state.page = "workflow";
-      state.runs = null;
-    }
-    refresh();
-    return true;
-  });
-  name.focus();
-}
+// The workflow's page is the canvas: workflow.js and workflow_panel.js (renderWorkflow).
 
 // An isolated agent's Changes: its branch's files, and Merge / Open a PR / Discard for owners.
 async function openChanges(agent) {
@@ -1765,7 +1584,9 @@ function renderPanes(data) {
   // The board takes the list's place; it has room for every column then.
   // The board and the Marketplace take the list's place, and the whole width of the page.
   const wide = ["board", "market"].includes(state.page);
-  $("sidebar").hidden = !panes.left || wide;
+  // On a phone the workflow canvas takes the whole screen; its Back shows the list again.
+  const phoneCanvas = state.page === "workflow" && window.innerWidth <= 720;
+  $("sidebar").hidden = !panes.left || wide || phoneCanvas;
   $("page").classList.toggle("wide", wide);
   const open = panes.left && state.page !== "board";
   $("toggle-left").title = open ? tr("Hide the list (⇧⌘B)") : tr("Show the list (⇧⌘B)");
@@ -3691,7 +3512,7 @@ function channelDialog(channel) {
 
 $("new-agent").addEventListener("click", () => agentDialog(null));
 $("new-channel").addEventListener("click", () => channelDialog(null));
-$("new-workflow").addEventListener("click", () => workflowDialog(null));
+$("new-workflow").addEventListener("click", () => newWorkflow());
 
 // The language first, so the page's first words are in it.
 loadLanguage().finally(start);

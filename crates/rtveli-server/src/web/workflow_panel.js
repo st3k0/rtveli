@@ -1,0 +1,335 @@
+// The page around the workflow canvas (workflow.js draws the canvas itself): its header, the
+// footer with Save and Run now, and the panel beside the canvas, which shows the workflow's fields
+// or the selected step's, as the desktop's editor does (crates/rtveli-app/src/ui/workflow_editor.rs).
+// Owners edit them; members read the same fields as text. workflow.js makes this once, with the
+// canvas's own helpers as C, the first time it needs it.
+"use strict";
+
+function flowPanel(C) {
+  const groupChannels = () => state.data.channels.filter((c) => c.kind === "group");
+  const editing = () => isOwner();
+  const group = (label, control, help, id) => el("div", { class: "wf-field" },
+    el("label", id ? { for: id } : {}, label), control, help ? el("p", { class: "help" }, help) : null);
+  const fact = (label, value, id) => el("div", { class: "wf-field" }, el("label", {}, label), el("p", { class: "wf-fact", id }, value));
+
+  // Docked beside the canvas while the page is 720px wide, floating over its right edge below
+  // that, and a sheet along its bottom under 520px. Measured on the page, not the window.
+  function layout(f) {
+    const width = f.root.clientWidth;
+    if (!width) return;
+    const narrow = width < 720, sheet = width < 520;
+    if (narrow === f.narrow && sheet === f.sheet) return;
+    f.narrow = narrow;
+    f.sheet = sheet;
+    f.root.classList.toggle("narrow", narrow);
+    f.root.classList.toggle("sheet", sheet);
+    f.panelFor = undefined;
+    drawPanel(f);
+    showPanel(f);
+    drawFoot(f);
+  }
+  function showPanel(f) {
+    f.panel.hidden = f.narrow ? !f.panelOpen : f.panelHidden;
+  }
+  function togglePanel(f) {
+    if (f.narrow) f.panelOpen = !f.panelOpen;
+    else f.panelHidden = !f.panelHidden;
+    showPanel(f);
+  }
+  function closePanel(f) {
+    const inside = f.panel.contains(document.activeElement);
+    f.panelOpen = false;
+    showPanel(f);
+    if (inside) f.canvas.focus({ preventScroll: true });
+  }
+
+  function drawHead(f) {
+    const w = C.saved(f), d = f.draft;
+    const channel = channelOf(d.channel);
+    const timing = !w ? (d.scheduled ? C.describe(d.days, d.time) : tr("By hand")) : !w.enabled ? tr("Paused")
+      : w.schedule_text ? (w.next_run_text ? trf("{schedule} · next {when}", { schedule: w.schedule_text, when: w.next_run_text }) : w.schedule_text) : tr("By hand");
+    const name = d.name.trim() || (editing() ? "" : w?.name);
+    f.head.replaceChildren(...[
+      el("button", { type: "button", class: "ghost icon wf-back", id: "workflow-list", title: tr("Back to the list"), "aria-label": tr("Back to the list"), onclick: () => { state.page = null; render(); } }, icon("chevron-left", 18)),
+      el("span", { class: "tile" }, icon("workflow", 16)),
+      el("div", { class: "wf-titles" },
+        el("h2", { class: name ? null : "faint" }, name || w?.name || tr("New workflow")),
+        el("span", { class: "note", id: "workflow-when" }, channel ? `#${channel.name} · ${timing}` : timing)),
+      // On a phone it's the icon alone, so the name keeps its room.
+      w ? el("button", { type: "button", class: "ghost wf-open", id: "workflow-open-channel", title: tr("Open channel"), "aria-label": tr("Open channel"), onclick: () => openChannel(w.channel) },
+        icon("message-square", 16), el("span", {}, tr("Open channel"))) : null,
+      el("button", { type: "button", class: "ghost icon", id: "workflow-panel-toggle", title: tr("Show or hide the panel"), "aria-label": tr("Show or hide the panel"), onclick: () => togglePanel(f) }, icon("panel-right", 18))].filter(Boolean));
+  }
+
+  // Delete at the left; the save error, Run now, Cancel and Save at the right. Members get Run now.
+  function drawFoot(f) {
+    const w = C.saved(f), changed = C.dirty(f), owner = editing();
+    const parts = [];
+    if (w && owner) {
+      if (f.confirmDelete) {
+        parts.push(el("span", { class: "wf-ask" }, trf("Delete “{name}” and its runs?", { name: w.name })),
+          el("button", { type: "button", class: "danger", id: "workflow-confirm-delete", onclick: () => removeWorkflow(f, w) }, tr("Delete")),
+          el("button", { type: "button", class: "ghost", onclick: () => { f.confirmDelete = false; drawFoot(f); } }, tr("Cancel")));
+      } else {
+        parts.push(el("button", { type: "button", class: "ghost wf-delete", id: "workflow-delete", title: tr("Delete workflow"), "aria-label": tr("Delete workflow"), onclick: () => { f.confirmDelete = true; drawFoot(f); } },
+          icon("trash-2", 14), el("span", {}, tr("Delete workflow"))));
+      }
+    }
+    parts.push(el("span", { class: "grow" }));
+    if (f.stale) {
+      parts.push(el("span", { class: "note wf-stale", id: "workflow-stale" }, tr("Changed elsewhere")),
+        el("button", { type: "button", class: "ghost", id: "workflow-reload", onclick: () => C.load(f, C.saved(f), true) }, tr("Reload")));
+    }
+    if (f.error) parts.push(el("span", { class: "wf-error", id: "workflow-error", role: "alert" }, f.error));
+    if (w) {
+      parts.push(el("button", { type: "button", class: owner ? null : "primary", id: "workflow-run", disabled: Boolean(w.run) || changed,
+        title: w.run ? tr("It's running") : changed ? tr("Save your changes first") : null,
+        onclick: () => run({ command: "run_workflow", workflow: w.id }) }, !w.run ? tr("Run now") : w.run.status === "awaiting_approval" ? tr("Waiting for approval") : tr("Running…")));
+    }
+    if (owner && (changed || !w)) parts.push(el("button", { type: "button", class: "ghost", id: "workflow-cancel", onclick: () => cancel(f) }, tr("Cancel")));
+    if (owner) {
+      parts.push(el("button", { type: "button", class: "primary", id: "workflow-save", disabled: f.saving || (w && !changed) || (!w && !groupChannels().length),
+        onclick: () => save(f) }, w ? tr("Save") : tr("Create workflow")));
+    }
+    f.foot.replaceChildren(...parts);
+  }
+
+  // The workflow the draft describes, as the core takes it, or what to fix first. Start's step
+  // goes first and every `next` is written out; the core puts the steps in order.
+  function specOf(d) {
+    if (d.channel == null) throw new Error(tr("Choose the channel it runs in."));
+    let schedule = null;
+    if (d.scheduled) {
+      const time = C.parseTime(d.time);
+      if (!time) throw new Error(tr("Enter the time like 09:00."));
+      if (!d.days.length) throw new Error(tr("Choose at least one day."));
+      schedule = { days: C.DAYS.filter((x) => d.days.includes(x)), hour: time[0], minute: time[1] };
+    }
+    const ord = C.order(d);
+    const loose = d.steps.find((_, i) => !ord.includes(i));
+    if (loose) throw new Error(trf("“{name}” isn't connected to the other steps. Connect it or remove it.", { name: C.stepName(loose) }));
+    const cards = d.first == null ? [] : [d.first, ...d.steps.map((_, i) => i).filter((i) => i !== d.first)];
+    const steps = cards.map((i) => {
+      const s = d.steps[i];
+      const step = { id: s.id, at: { x: Math.round(s.at.x), y: Math.round(s.at.y) }, next: s.next == null ? "end" : d.steps[s.next].id };
+      const to = C.branchOf(d, i) != null ? d.steps[C.branchOf(d, i)].id : null;
+      if (s.type === "approve") return { ...step, type: "approve", text: s.text, ...(to != null ? { on_reject: to } : {}) };
+      if (s.agent == null) throw new Error(trf("Choose the agent for step {number}.", { number: ord.indexOf(i) + 1 }));
+      return { ...step, type: "ask", agent: s.agent, text: s.text, ...(to != null ? { on_fail: to } : {}) };
+    });
+    return { name: d.name, channel: d.channel, schedule, steps, enabled: !d.paused, start_at: { x: Math.round(d.startAt.x), y: Math.round(d.startAt.y) } };
+  }
+
+  // Cancel drops the changes and keeps the page; on a new workflow it goes back where you were.
+  function cancel(f) {
+    const w = C.saved(f);
+    if (w) {
+      C.load(f, w, true);
+      return;
+    }
+    C.forget(f);
+    const back = f.back ?? { page: null, workflow: null };
+    state.page = back.page;
+    state.workflow = back.workflow;
+    render();
+  }
+  async function save(f) {
+    let spec;
+    try {
+      C.renumber(f);
+      spec = specOf(f.draft);
+    } catch (e) {
+      f.error = e.message;
+      drawFoot(f);
+      return;
+    }
+    // What's sent counts as saved, not what's typed while it goes.
+    const sent = C.print(f.draft);
+    f.saving = true;
+    f.error = null;
+    drawFoot(f);
+    try {
+      const command = f.id != null ? { command: "update_workflow", workflow: f.id, spec } : { command: "create_workflow", spec };
+      const answer = await api("/api/command", { method: "POST", body: JSON.stringify(command) });
+      const created = answer.outcome?.WorkflowCreated;
+      if (created != null) {
+        C.forget(f);
+        f.id = created;
+        state.flows[created] = f;
+        if (state.page === "workflow" && state.workflow == null) state.workflow = created;
+        state.runs = null;
+      }
+      f.base = sent;
+      f.mine = true;
+      f.stale = false;
+    } catch (e) {
+      f.error = e.message;
+    }
+    f.saving = false;
+    f.pending = false;
+    drawFoot(f);
+    C.guard();
+    refresh();
+  }
+  async function removeWorkflow(f, w) {
+    try {
+      await api("/api/command", { method: "POST", body: JSON.stringify({ command: "delete_workflow", workflow: w.id }) });
+      C.forget(f);
+      state.page = null;
+      refresh();
+    } catch (e) {
+      f.error = e.message;
+      f.confirmDelete = false;
+      drawFoot(f);
+    }
+  }
+
+  // The panel: the selected step's inspector, or the workflow's fields. Drawn again after every
+  // change, except while one of its own text fields is being typed in, which would lose the caret.
+  function drawPanel(f) {
+    const step = f.selected?.card >= 0 && f.draft.steps[f.selected.card] ? f.selected.card : null;
+    const focus = document.activeElement, inside = f.panel.contains(focus);
+    if (inside && typing(focus) && f.panelFor === step) return;
+    const keep = inside ? focus.id : null, same = f.panelFor === step, top = f.panel.scrollTop;
+    f.panelFor = step;
+    const close = f.narrow ? el("button", { type: "button", class: "ghost icon wf-panel-close", id: "workflow-panel-close", title: tr("Close"), "aria-label": tr("Close"),
+      onclick: () => { C.select(f, null, false); closePanel(f); } }, icon("x", 16)) : null;
+    f.panel.replaceChildren(...(step != null ? inspector(f, step, close) : fields(f, close)));
+    if (same) f.panel.scrollTop = top;
+    if (keep) document.getElementById(keep)?.focus({ preventScroll: true });
+    drawRuns(f);
+  }
+
+  // "Step 3 · Dato", or "Not connected · Dato" for a card nothing reaches.
+  function stepLabel(d, j) {
+    const number = C.order(d).indexOf(j) + 1, name = C.stepName(d.steps[j]);
+    return number ? trf("Step {number} · {name}", { number, name }) : trf("Not connected · {name}", { name });
+  }
+  const choices = (id, options) => el("div", { class: "wf-choices", id },
+    options.map(([key, label, on, pick]) => el("button", { type: "button", class: "wf-choice", id: key, "aria-pressed": String(on), onclick: pick }, el("span", {}, label))));
+
+  // The selected step: who does it, what, where it goes on to, where a rejection or a failure goes.
+  function inspector(f, i, close) {
+    const d = f.draft, s = d.steps[i], owner = editing(), ask = s.type === "ask";
+    const number = C.order(d).indexOf(i) + 1;
+    const title = !number ? trf("Not connected · {name}", { name: C.stepName(s) })
+      : ask ? trf("Step {number} · Ask an agent", { number }) : trf("Step {number} · Wait for approval", { number });
+    const back = el("button", { type: "button", class: "ghost", id: "workflow-back", onclick: () => C.select(f, null, false) }, icon("chevron-left", 14), tr("Workflow"));
+    const parts = [el("div", { class: "wf-panel-top" }, back, close), el("h3", { id: "inspector-title" }, title)];
+    const pick = (fn) => () => { fn(); C.changed(f); };
+    const [branchLabel, branchHelp] = ask
+      ? [tr("If it fails, go to"), tr("Where the workflow goes when this step doesn't finish. You can also drag from the dot on its right edge.")]
+      : [tr("If rejected, go to"), tr("Where the workflow goes when you reject this step. You can also drag from the dot on its right edge.")];
+    const next = C.nextOf(d, i), branch = C.branchOf(d, i);
+    const textLabel = ask ? tr("What to do") : tr("What to check");
+    if (!owner) {
+      if (ask) parts.push(group(tr("Agent"), el("div", { class: "wf-who" }, s.agent != null ? agentFace(s.agent, 20) : null, el("span", {}, s.agent != null ? agentName(s.agent) : "")), null));
+      parts.push(fact(textLabel, s.text || tr("No instructions yet"), "step-text"),
+        fact(tr("Goes on to"), next == null ? tr("Nothing, the workflow ends here") : stepLabel(d, next), "step-next"),
+        fact(branchLabel, branch == null ? tr("Stop the workflow") : stepLabel(d, branch), "step-branch"));
+      return parts;
+    }
+    if (ask) {
+      const members = channelOf(d.channel)?.members ?? [];
+      parts.push(group(tr("Agent"), !members.length ? el("p", { class: "wf-warn" }, tr("This channel has no agents yet."))
+        : el("div", { class: "chips", id: "step-agents" }, members.map((id) => el("button", { type: "button", class: "chip", id: `step-agent-${id}`, "aria-pressed": String(s.agent === id),
+          onclick: pick(() => { s.agent = id; }) }, agentFace(id, 16), el("span", {}, agentName(id)))))));
+    }
+    const text = el("textarea", { id: "step-text", rows: 4, placeholder: ask ? tr("What to do. For example: Write this week's report in report.md, from the git log.")
+      : tr("What to check before going on. For example: Read report.md. Publish it?") });
+    text.value = s.text;
+    text.addEventListener("input", () => { s.text = text.value; C.changed(f); });
+    const others = d.steps.map((_, j) => j).filter((j) => j !== i);
+    parts.push(group(textLabel, text, null, "step-text"),
+      group(tr("Goes on to"), choices("step-next", [["step-next-none", tr("Nothing, the workflow ends here"), next == null, pick(() => C.setNext(d, i, null))],
+        ...others.filter((j) => C.canConnect(d, i, j)).map((j) => [`step-next-${d.steps[j].serial}`, stepLabel(d, j), next === j, pick(() => C.setNext(d, i, j))])]),
+      tr("The step after this one. You can also drag from the dot on its bottom edge.")),
+      group(branchLabel, choices("step-branch", [["step-branch-none", tr("Stop the workflow"), branch == null, pick(() => C.setBranch(d, i, null))],
+        ...others.map((j) => [`step-branch-${d.steps[j].serial}`, stepLabel(d, j), branch === j, pick(() => C.setBranch(d, i, j))])]), branchHelp),
+      el("button", { type: "button", class: "ghost wf-remove", id: "step-remove", onclick: () => { C.removeStep(d, i); C.select(f, null, false); C.changed(f); } }, icon("trash-2", 14), tr("Remove step")));
+    return parts;
+  }
+
+  // The workflow's own fields: its name, channel, when it runs, Paused, and its past runs.
+  function fields(f, close) {
+    const d = f.draft, w = C.saved(f), owner = editing();
+    const top = close ? el("div", { class: "wf-panel-top" }, el("span", { class: "grow" }), close) : null;
+    f.runs = el("div", { class: "wf-runs" });
+    const runs = f.id != null ? group(tr("Past runs"), f.runs) : null;
+    const paused = el("input", { id: "workflow-paused", type: "checkbox", disabled: !owner });
+    paused.checked = d.paused;
+    paused.addEventListener("change", () => { d.paused = paused.checked; C.changed(f); });
+    const pausedField = el("div", { class: "wf-field" }, el("label", { class: "check" }, paused, " ", tr("Paused")),
+      el("p", { class: "help" }, tr("A paused workflow keeps its schedule but doesn't run on it.")));
+    if (!owner) {
+      const channel = channelOf(d.channel);
+      return [top, fact(tr("Channel"), channel ? `#${channel.name}` : "", "workflow-channel"),
+        fact(tr("When"), w?.schedule_text || tr("By hand"), "workflow-when-text"), pausedField, runs].filter(Boolean);
+    }
+    const name = el("input", { id: "workflow-name", placeholder: tr("Weekly report"), autocomplete: "off" });
+    name.value = d.name;
+    name.addEventListener("input", () => { d.name = name.value; C.changed(f); });
+    const groups = groupChannels();
+    const pickChannel = (id) => {
+      d.channel = id;
+      // Agents from another channel can't do steps here.
+      const members = channelOf(id)?.members ?? [];
+      for (const s of d.steps) if (s.agent != null && !members.includes(s.agent)) s.agent = members[0] ?? null;
+      C.changed(f);
+    };
+    const channels = !groups.length ? el("p", { class: "wf-warn", id: "workflow-channel" }, tr("Create a channel first: workflows run in one, with its agents."))
+      : el("div", { class: "chips", id: "workflow-channel" }, groups.map((c) => el("button", { type: "button", class: "chip", id: `workflow-channel-${c.id}`,
+        "aria-pressed": String(d.channel === c.id), onclick: () => pickChannel(c.id) }, el("span", {}, `#${c.name}`))));
+    const scheduled = el("input", { id: "workflow-scheduled", type: "checkbox" });
+    scheduled.checked = d.scheduled;
+    const DAY_NAMES = { monday: tr("Mon"), tuesday: tr("Tue"), wednesday: tr("Wed"), thursday: tr("Thu"), friday: tr("Fri"), saturday: tr("Sat"), sunday: tr("Sun") };
+    const dayRow = el("div", { class: "day-row" }, C.DAYS.map((x) => el("button", { type: "button", class: "weekday", id: `workflow-day-${x.slice(0, 3)}`, "aria-pressed": String(d.days.includes(x)),
+      onclick: () => { d.days = d.days.includes(x) ? d.days.filter((y) => y !== x) : C.DAYS.filter((y) => y === x || d.days.includes(y)); C.changed(f); } }, DAY_NAMES[x])));
+    const time = el("input", { id: "workflow-time", type: "time", value: d.time });
+    time.addEventListener("input", () => { d.time = time.value; C.changed(f); });
+    const when = el("div", { class: "wf-when" }, el("label", {}, tr("Days")), dayRow, group(tr("Time"), time, tr("In the server's time zone."), "workflow-time"));
+    when.hidden = !d.scheduled;
+    scheduled.addEventListener("change", () => { d.scheduled = scheduled.checked; when.hidden = !d.scheduled; C.changed(f); });
+    return [top,
+      group(tr("Name"), name, tr("What it does, in a few words."), "workflow-name"),
+      group(tr("Channel"), channels, tr("Its steps are posted, and its agents work, here.")),
+      el("div", { class: "wf-field" }, el("label", { class: "check" }, scheduled, " ", tr("Run on a schedule")), el("p", { class: "help" }, tr("Otherwise it runs when someone presses Run now.")), when),
+      pausedField, runs].filter(Boolean);
+  }
+
+  // Its latest 20 runs: when each started, how, how it ended, and how long it took.
+  function drawRuns(f) {
+    if (!f.runs || f.id == null || !f.runs.isConnected) return;
+    const runs = state.runs?.workflow === f.id ? state.runs : { list: null, error: null };
+    f.runs.replaceChildren(runs.error ? el("p", { class: "note" }, runs.error)
+      : runs.list === null ? el("p", { class: "note" }, tr("Reading its runs…"))
+      : !runs.list.length ? el("p", { class: "note" }, tr("No runs yet."))
+      : el("ul", { class: "run-list", id: "workflow-runs" }, runs.list.slice(0, 20).map((r) => {
+        const [word, tone] = RUN_WORDS[r.status] || [r.status, ""];
+        const how = r.status === "done" || r.status === "running" ? tr(word) : trf("{status} at step {step}", { status: tr(word), step: r.step + 1 });
+        const time = startedAt(r.started_at);
+        return el("li", { id: `workflow-run-${r.id}`, class: `check-line ${tone}` }, el("i"),
+          el("span", { class: "grow" }, r.trigger === "schedule" ? trf("{time} on schedule", { time }) : trf("{time} by hand", { time })),
+          el("span", { class: "note" }, `${how}${r.finished_at ? ` · ${took(r.finished_at - r.started_at)}` : ""}`));
+      })));
+  }
+
+  return { layout, showPanel, togglePanel, closePanel, drawHead, drawFoot, drawPanel, drawRuns };
+}
+
+function renderWorkflow(data) {
+  flowCanvas.show(data);
+}
+
+// "New workflow": an empty canvas, Start and the slot for the first step. A draft already begun
+// is kept; one nobody touched starts again, in the channel open now. Cancel comes back here.
+function newWorkflow() {
+  const drafts = state.flows ?? {};
+  if (drafts.new && !flowCanvas.dirty(drafts.new)) delete drafts.new;
+  const back = { page: state.page, workflow: state.workflow };
+  state.workflow = null;
+  state.page = "workflow";
+  render();
+  const f = state.flows?.new;
+  if (f && !(back.page === "workflow" && back.workflow == null)) f.back = back;
+}
