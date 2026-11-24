@@ -90,13 +90,14 @@ fn body(message: &Message, who: &str) -> String {
         MessageBody::WorkflowStep { workflow, to, text, .. } => {
             format!("**Workflow “{workflow}”, for {}:** {}", to.name, text.trim())
         }
-        MessageBody::Approval { workflow, text, approved, .. } => {
+        MessageBody::Approval { workflow, text, approved, note, .. } => {
             let state = match approved {
                 Some(true) => "approved",
                 Some(false) => "rejected",
                 None => "waiting",
             };
-            format!("**Approval for “{workflow}” ({state}):** {}", text.trim())
+            let note = note.as_ref().map(|n| format!(" \u{2014} {}", n.trim())).unwrap_or_default();
+            format!("**Approval for “{workflow}” ({state}):** {}{note}", text.trim())
         }
         MessageBody::Plan { text, steps, state, by } => {
             let mut out = format!("**{who}'s plan ({}):** {}", plan_state_word(*state), text.trim());

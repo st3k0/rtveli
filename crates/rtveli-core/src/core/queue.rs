@@ -172,7 +172,7 @@ impl Core {
             return Err(CoreError::NotWaiting);
         };
         if let Some(run) = gone.work.run() {
-            self.step_done(run, false, "its step was taken out of the queue");
+            self.cancel_run(run, "its step was taken out of the queue");
         }
         let name = self.agent_ref(key.agent).name;
         let text = format!("Took \u{201c}{}\u{201d} out of {name}'s queue.", Waiting::of(&gone).preview);

@@ -7,7 +7,7 @@ use rune::{Color, Cx, El, LineCap, Shape, canvas, col, el, icon, row, spacer, te
 use rune_kit::Kit;
 
 use super::{avatar, icons, style};
-use crate::app::workflow_canvas::{Camera, GRID, STEP_H, STEP_W, curve};
+use crate::app::workflow_canvas::{ARROW_GAP, CHIP_GAP, Camera, GRID, STEP_H, STEP_W, branch_word, curve};
 use crate::app::{App, CanvasDrag, Node, Selected, StepType, WorkflowEditor, parse_time};
 
 /// Dots this far apart at 100%, every second one below 60%.
@@ -16,6 +16,9 @@ const PORT: f32 = 10.0;
 const PORT_HIT: f32 = 24.0;
 /// The arrow at a line's end: its length and width.
 const ARROW: [f32; 2] = [8.0, 7.0];
+/// A branch's dashes: drawn, then left out.
+const DASH: [f32; 2] = [6.0, 4.0];
+const CHIP_H: f32 = 20.0;
 
 /// What the camera shows this frame.
 struct Shown {
@@ -42,7 +45,7 @@ pub fn view(app: &App, k: &Kit, cx: &Cx<App>) -> El {
     let editor = &app.workflow_editor;
     let camera = &editor.camera;
     let shown = shown(editor, cx);
-    let chain = editor.chain();
+    let order = editor.order();
     let world = el().key("workflow-world").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
     let mut world = if shown.fixed {
         let [x, y] = Camera::pan(shown.size, shown.offset, shown.zoom);
@@ -54,10 +57,10 @@ pub fn view(app: &App, k: &Kit, cx: &Cx<App>) -> El {
     if editor.steps.is_empty() {
         world = world.child(slot(editor, k));
     }
-    // Tab goes through the cards in the order they run, loose ones last.
+    // Tab goes through the cards in the order they're numbered, loose ones last.
     let mut nodes = vec![Node::Start];
-    nodes.extend(chain.iter().map(|&i| Node::Step(i)));
-    nodes.extend((0..editor.steps.len()).filter(|i| !chain.contains(i)).map(Node::Step));
+    nodes.extend(order.iter().map(|&i| Node::Step(i)));
+    nodes.extend((0..editor.steps.len()).filter(|i| !order.contains(i)).map(Node::Step));
     let moving = match editor.drag {
         Some(CanvasDrag::Card { node, .. }) => Some(node),
         _ => None,
@@ -65,7 +68,7 @@ pub fn view(app: &App, k: &Kit, cx: &Cx<App>) -> El {
     for &node in &nodes {
         let card = match node {
             Node::Start => start_card(app, k),
-            Node::Step(i) => step_card(app, i, chain.iter().position(|&c| c == i).map(|n| n + 1), k),
+            Node::Step(i) => step_card(app, i, order.iter().position(|&c| c == i).map(|n| n + 1), k),
         };
         // The card being moved draws over the others.
         world = world.child(if Some(node) == moving { style::float(card).raise() } else { card });
@@ -73,12 +76,18 @@ pub fn view(app: &App, k: &Kit, cx: &Cx<App>) -> El {
     for node in nodes {
         world = world.child(out_port(editor, node, k));
         if let Node::Step(i) = node {
-            world = world.child(in_port(editor, i, k));
+            world = world.child(in_port(editor, i, k)).child(branch_port(editor, i, k));
+            if let Some(chip) = branch_chip(editor, i, k) {
+                world = world.child(chip);
+            }
         }
     }
-    if let Some(Selected::Line(from)) = editor.selected
-        && let Some([x, y]) = editor.line_middle(from)
-    {
+    let middle = match editor.selected {
+        Some(Selected::Line(from)) => editor.line_middle(from),
+        Some(Selected::Branch(from)) => editor.branch_middle(from),
+        _ => None,
+    };
+    if let Some([x, y]) = middle {
         world = world.child(line_remove(k).absolute(x - 10.0, y - 10.0));
     }
     if let Some(CanvasDrag::New { kind, at, .. }) = editor.drag {
@@ -135,38 +144,119 @@ fn dots(camera: &Shown, k: &Kit) -> El {
     canvas(shape).key("workflow-dots").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
 }
 
-/// Every line, with its arrow, and the one being drawn.
+/// What the lines' canvas draws.
+enum Mark {
+    Line(Vec<[f32; 2]>, Color, f32),
+    Dashed(Vec<[f32; 2]>, Color, f32),
+    Fill(Vec<[f32; 2]>, Color),
+}
+
+impl Mark {
+    fn points(&self) -> &[[f32; 2]] {
+        match self {
+            Mark::Line(p, ..) | Mark::Dashed(p, ..) | Mark::Fill(p, _) => p,
+        }
+    }
+}
+
+/// The polyline through `points` as dashes, each its own stroke: Rune strokes are solid.
+fn dashes(points: &[[f32; 2]]) -> Vec<Vec<[f32; 2]>> {
+    let mut out = Vec::new();
+    let mut dash: Vec<[f32; 2]> = Vec::new();
+    // How far into the current dash or gap, and whether it's a dash.
+    let (mut into, mut on) = (0.0, true);
+    for w in points.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let len = (b[0] - a[0]).hypot(b[1] - a[1]);
+        let mut t = 0.0;
+        while t < len {
+            let span = if on { DASH[0] } else { DASH[1] };
+            let step = (span - into).min(len - t);
+            let at = |d: f32| [a[0] + (b[0] - a[0]) * d / len, a[1] + (b[1] - a[1]) * d / len];
+            if on {
+                if dash.is_empty() {
+                    dash.push(at(t));
+                }
+                dash.push(at(t + step));
+            }
+            t += step;
+            into += step;
+            if into >= span - 0.01 {
+                if on {
+                    out.push(std::mem::take(&mut dash));
+                }
+                on = !on;
+                into = 0.0;
+            }
+        }
+    }
+    if dash.len() > 1 {
+        out.push(dash);
+    }
+    out
+}
+
+/// Every line and branch, the arrows where they arrive, and the one being drawn.
 fn lines(editor: &WorkflowEditor, k: &Kit) -> El {
     let lit = match editor.drag {
         Some(CanvasDrag::New { into, .. }) => into,
         _ => None,
     };
-    // Points, colour, and a stroke width or none for a filled arrow.
-    let mut strokes: Vec<(Vec<[f32; 2]>, Color, Option<f32>)> = Vec::new();
+    let mut marks = Vec::new();
+    // Each in-port's arrow, by step: its colour, and how much it stands out.
+    let mut arrows: Vec<(usize, Color, u8)> = Vec::new();
+    let mut arrive = |to: usize, color: Color, rank: u8| match arrows.iter_mut().find(|a| a.0 == to) {
+        Some(a) if rank > a.2 => *a = (to, color, rank),
+        Some(_) => {}
+        None => arrows.push((to, color, rank)),
+    };
     for (from, to) in editor.lines() {
         let a = editor.out_port(from);
         let b = editor.in_port(to);
-        // The line stops at the arrow's base; the arrow's tip touches the port from above.
-        let tip = [b[0], b[1] - PORT / 2.0];
-        let base = [tip[0], tip[1] - ARROW[0]];
-        let (color, width) = if editor.selected == Some(Selected::Line(from)) {
-            (k.c.border_focus, 2.5)
+        let base = [b[0], b[1] - ARROW_GAP];
+        let (color, width, rank) = if editor.selected == Some(Selected::Line(from)) {
+            (k.c.border_focus, 2.5, 4)
         } else if lit == Some(from) {
-            (k.c.border_focus, 1.5)
-        } else if editor.hover_line == Some(from) {
-            (k.c.text_muted, 1.5)
+            (k.c.border_focus, 1.5, 3)
+        } else if editor.hover_line == Some(Selected::Line(from)) {
+            (k.c.text_muted, 1.5, 2)
         } else {
             // `border_strong` is lost among the dots in dark; this reads in both themes.
-            (k.c.text_faint, 1.5)
+            (k.c.text_faint, 1.5, 1)
         };
-        strokes.push((curve(a, base), color, Some(width)));
-        let arrow = vec![tip, [base[0] - ARROW[1] / 2.0, base[1]], [base[0] + ARROW[1] / 2.0, base[1]]];
-        strokes.push((arrow, color, None));
+        marks.push(Mark::Line(curve(a, base), color, width));
+        arrive(to, color, rank);
     }
-    if let Some(CanvasDrag::Line { from, to, .. }) = editor.drag {
-        strokes.push((vec![editor.out_port(from), to], k.c.border_focus, Some(1.5)));
+    for (from, to, points) in editor.branch_routes() {
+        let (color, width, rank) = if editor.selected == Some(Selected::Branch(from)) {
+            (k.c.border_focus, 2.5, 4)
+        } else if editor.hover_line == Some(Selected::Branch(from)) {
+            (k.c.warning.fg, 2.25, 0)
+        } else {
+            (k.c.warning.fg, 1.5, 0)
+        };
+        marks.push(Mark::Dashed(points, color, width));
+        arrive(to, color, rank);
     }
-    let points = || strokes.iter().flat_map(|(p, _, _)| p.iter());
+    for (to, color, _) in arrows {
+        let b = editor.in_port(to);
+        let tip = [b[0], b[1] - PORT / 2.0];
+        let base = [tip[0], tip[1] - ARROW[0]];
+        marks.push(Mark::Fill(
+            vec![tip, [base[0] - ARROW[1] / 2.0, base[1]], [base[0] + ARROW[1] / 2.0, base[1]]],
+            color,
+        ));
+    }
+    match editor.drag {
+        Some(CanvasDrag::Line { from, to, .. }) => {
+            marks.push(Mark::Line(vec![editor.out_port(from), to], k.c.border_focus, 1.5));
+        }
+        Some(CanvasDrag::Branch { from, to, .. }) => {
+            marks.push(Mark::Dashed(vec![editor.branch_port(from), to], k.c.warning.fg, 1.5));
+        }
+        _ => {}
+    }
+    let points = || marks.iter().flat_map(|m| m.points().iter());
     let (Some(x0), Some(y0)) = (points().map(|p| p[0]).reduce(f32::min), points().map(|p| p[1]).reduce(f32::min))
     else {
         return el().key("workflow-lines");
@@ -175,12 +265,12 @@ fn lines(editor: &WorkflowEditor, k: &Kit) -> El {
     let y1 = points().map(|p| p[1]).fold(y0, f32::max);
     let pad = 4.0;
     let shift = |p: &[f32; 2]| [p[0] - x0 + pad, p[1] - y0 + pad];
-    let shape = strokes.iter().fold(Shape::new(), |shape, (points, color, width)| {
-        let points: Vec<_> = points.iter().map(shift).collect();
-        match width {
-            Some(w) => shape.stroke(points, *w, *color),
-            None => shape.fill(points, *color),
-        }
+    let shape = marks.iter().fold(Shape::new(), |shape, mark| match mark {
+        Mark::Line(points, color, w) => shape.stroke(points.iter().map(shift).collect::<Vec<_>>(), *w, *color),
+        Mark::Dashed(points, color, w) => dashes(points).into_iter().fold(shape, |shape, dash| {
+            shape.stroke_with(dash.iter().map(shift).collect::<Vec<_>>(), false, *w, LineCap::Butt, *color)
+        }),
+        Mark::Fill(points, color) => shape.fill(points.iter().map(shift).collect::<Vec<_>>(), *color),
     });
     canvas(shape).key("workflow-lines").absolute(x0 - pad, y0 - pad).size(x1 - x0 + 2.0 * pad, y1 - y0 + 2.0 * pad)
 }
@@ -364,7 +454,7 @@ fn out_port(editor: &WorkflowEditor, node: Node, k: &Kit) -> El {
         Node::Step(i) => format!("workflow-step-{}-out", serial(editor, i)),
     };
     let connected = editor.next_of(node).is_some();
-    let edge = if matches!(editor.drag, Some(CanvasDrag::Line { .. })) {
+    let edge = if matches!(editor.drag, Some(CanvasDrag::Line { .. } | CanvasDrag::Branch { .. })) {
         k.c.text_faint
     } else if editor.hover_card == Some(node) {
         k.c.border_strong
@@ -379,19 +469,66 @@ fn out_port(editor: &WorkflowEditor, node: Node, k: &Kit) -> El {
 }
 
 fn in_port(editor: &WorkflowEditor, step: usize, k: &Kit) -> El {
-    let connected = editor.lines().iter().any(|&(_, to)| to == step);
-    let fill = if connected { k.c.text_faint } else { k.c.bg_base };
+    let fill = if editor.reached(step) { k.c.text_faint } else { k.c.bg_base };
     let key = format!("workflow-step-{}-in", serial(editor, step));
-    match editor.drag {
-        Some(CanvasDrag::Line { from, .. }) if editor.can_connect(from, step) => {
-            port(key, editor.in_port(step), 14.0, k.c.bg_base, k.c.border_focus)
-        }
-        Some(CanvasDrag::Line { .. }) => port(key, editor.in_port(step), PORT, fill, k.c.text_faint),
-        _ if editor.hover_card == Some(Node::Step(step)) => {
+    let target = match editor.drag {
+        Some(CanvasDrag::Line { from, .. }) => Some(editor.can_connect(from, step)),
+        Some(CanvasDrag::Branch { from, .. }) => Some(from != step),
+        _ => None,
+    };
+    match target {
+        Some(true) => port(key, editor.in_port(step), 14.0, k.c.bg_base, k.c.border_focus),
+        Some(false) => port(key, editor.in_port(step), PORT, fill, k.c.text_faint),
+        None if editor.hover_card == Some(Node::Step(step)) => {
             port(key, editor.in_port(step), PORT, fill, k.c.border_strong)
         }
-        _ => port(key, editor.in_port(step), PORT, fill, k.c.border_base),
+        None => port(key, editor.in_port(step), PORT, fill, k.c.border_base),
     }
+}
+
+/// Where a step's branch leaves, on its right edge: drag from it to the step the run goes to
+/// if this one is rejected or fails.
+fn branch_port(editor: &WorkflowEditor, step: usize, k: &Kit) -> El {
+    let Some(fields) = editor.steps.get(step) else { return el() };
+    let connected = editor.branch_of(step).is_some();
+    let edge = if editor.hover_card == Some(Node::Step(step)) { k.c.warning.fg } else { k.c.warning.border };
+    let fill = if connected { k.c.warning.fg } else { k.c.bg_base };
+    let label = match fields.kind {
+        StepType::Approve => tr("If rejected, go to another step"),
+        StepType::Ask => tr("If it fails, go to another step"),
+    };
+    port(format!("workflow-step-{}-branch", fields.serial), editor.branch_port(step), PORT, fill, edge)
+        .role("button")
+        .label(label)
+        .on_drag(move |s: &mut App, d, tx| s.drag_branch(step, d, tx))
+}
+
+/// The branch's label, beside its port: always once the branch goes somewhere, since it sits on
+/// the line; before that, only while the card is pointed at or selected, or a line is drawn.
+fn branch_chip(editor: &WorkflowEditor, step: usize, k: &Kit) -> Option<El> {
+    let fields = editor.steps.get(step)?;
+    let connected = editor.branch_of(step).is_some();
+    let node = Node::Step(step);
+    let shown = connected
+        || editor.hover_card == Some(node)
+        || editor.selected == Some(Selected::Card(node))
+        || matches!(editor.drag, Some(CanvasDrag::Line { .. } | CanvasDrag::Branch { .. }));
+    if !shown {
+        return None;
+    }
+    let edge = if editor.selected == Some(Selected::Branch(step)) { k.c.border_focus } else { k.c.warning.border };
+    let [x, y] = editor.branch_port(step);
+    let chip = row()
+        .key(format!("workflow-step-{}-branch-label", fields.serial))
+        .absolute(x + CHIP_GAP, y - CHIP_H / 2.0)
+        .h(CHIP_H)
+        .px(6.0)
+        .radius(CHIP_H / 2.0)
+        .fill(k.c.bg_base)
+        .border(1.0, edge)
+        .center_y()
+        .child(text(branch_word(fields.kind)).font(k.ty.small).color(k.c.warning.fg));
+    Some(if connected { chip.on_press(move |s: &mut App| s.select_branch(step)) } else { chip })
 }
 
 /// The step's serial, which its keys use: an index would pass to another card when one goes.

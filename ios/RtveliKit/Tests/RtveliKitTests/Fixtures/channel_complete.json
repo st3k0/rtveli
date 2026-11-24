@@ -266,7 +266,8 @@
         "workflow": "Release",
         "run": 4,
         "text": "Ship last week's?",
-        "approved": true
+        "approved": false,
+        "note": "Add the changelog first."
       }
     },
     {

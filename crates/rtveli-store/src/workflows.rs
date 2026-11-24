@@ -1,5 +1,6 @@
 use rtveli_model::{
-    ChannelId, Point, Run, RunId, RunStatus, RunTrigger, Schedule, Step, Timestamp, Workflow, WorkflowId, WorkflowSpec,
+    ChannelId, Point, Run, RunId, RunStatus, RunTrigger, Schedule, Step, StepId, Timestamp, Workflow, WorkflowId,
+    WorkflowSpec,
 };
 use rusqlite::{OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
@@ -17,7 +18,7 @@ struct Definition {
     start_at: Option<Point>,
 }
 
-const RUN_COLUMNS: &str = "id, workflow_id, trigger, status, step, started_at, finished_at";
+const RUN_COLUMNS: &str = "id, workflow_id, trigger, status, step, started_at, finished_at, step_id";
 
 impl Store {
     /// Every workflow, in the order they were created.
@@ -116,6 +117,7 @@ impl Store {
             trigger,
             status,
             step: 0,
+            step_id: StepId::default(),
             started_at: at,
             finished_at: None,
         })
@@ -124,8 +126,16 @@ impl Store {
     /// Save a run's status, step and end.
     pub fn update_run(&self, run: &Run) -> Result<()> {
         self.conn
-            .prepare_cached("UPDATE workflow_runs SET status = ?2, step = ?3, finished_at = ?4 WHERE id = ?1")?
-            .execute(params![run.id.0, run.status.as_str(), run.step as i64, run.finished_at.map(|t| t.0)])?;
+            .prepare_cached(
+                "UPDATE workflow_runs SET status = ?2, step = ?3, step_id = ?4, finished_at = ?5 WHERE id = ?1",
+            )?
+            .execute(params![
+                run.id.0,
+                run.status.as_str(),
+                run.step as i64,
+                run.step_id.0,
+                run.finished_at.map(|t| t.0)
+            ])?;
         Ok(())
     }
 
@@ -185,6 +195,7 @@ struct RunRow {
     step: i64,
     started_at: i64,
     finished_at: Option<i64>,
+    step_id: u32,
 }
 
 impl RunRow {
@@ -197,6 +208,7 @@ impl RunRow {
             step: row.get(4)?,
             started_at: row.get(5)?,
             finished_at: row.get(6)?,
+            step_id: row.get(7)?,
         })
     }
 
@@ -210,6 +222,7 @@ impl RunRow {
             trigger: if self.trigger == "schedule" { RunTrigger::Schedule } else { RunTrigger::Manual },
             status,
             step: usize::try_from(self.step).unwrap_or(0),
+            step_id: StepId(self.step_id),
             started_at: Timestamp(self.started_at),
             finished_at: self.finished_at.map(Timestamp),
         })

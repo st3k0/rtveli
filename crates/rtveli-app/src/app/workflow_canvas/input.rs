@@ -42,6 +42,11 @@ impl App {
         self.workflow_editor.reconnect(Node::Step(step), to);
     }
 
+    /// The step goes to `to` if it's rejected or fails, or stops the workflow.
+    pub fn set_step_branch(&mut self, step: usize, to: Option<usize>) {
+        self.workflow_editor.set_branch(step, to);
+    }
+
     pub fn remove_canvas_step(&mut self, step: usize) {
         self.workflow_editor.remove_step(step);
     }
@@ -53,7 +58,7 @@ impl App {
     }
 
     pub fn remove_selected_line(&mut self) {
-        if matches!(self.workflow_editor.selected, Some(Selected::Line(_))) {
+        if matches!(self.workflow_editor.selected, Some(Selected::Line(_) | Selected::Branch(_))) {
             self.workflow_editor.remove_selected();
         }
     }
@@ -109,10 +114,17 @@ impl App {
         }
     }
 
+    /// Press a branch's label to select its line.
+    pub fn select_branch(&mut self, step: usize) {
+        if self.workflow_editor.branch_of(step).is_some() {
+            self.workflow_editor.select(Some(Selected::Branch(step)));
+        }
+    }
+
     /// The pointer over the canvas: the line near it lights.
     pub fn hover_canvas(&mut self, at: Option<[f32; 2]>, tx: &mut Tx) {
         let editor = &mut self.workflow_editor;
-        let line = at.and_then(|q| editor.line_near(editor.camera.world(q), LINE_HIT / editor.camera.zoom));
+        let line = at.and_then(|q| editor.link_near(editor.camera.world(q), LINE_HIT / editor.camera.zoom));
         if line == editor.hover_line {
             tx.live_only();
         } else {
@@ -199,6 +211,41 @@ impl App {
         }
     }
 
+    /// A branch drawn from step `from`'s right edge, as `drag_line` draws a line: to any other
+    /// step, since a loop through a branch is how a rejected step goes back.
+    pub fn drag_branch(&mut self, from: usize, d: &mut Drag, tx: &mut Tx) {
+        let editor = &mut self.workflow_editor;
+        let start = editor.branch_port(from);
+        let z = editor.camera.zoom;
+        let to = [start[0] + d.dx / z, start[1] + d.dy / z];
+        let moved = d.dx.abs() >= 4.0 || d.dy.abs() >= 4.0;
+        match d.phase {
+            Phase::Down => {
+                let was = editor.branch_of(from);
+                editor.drag = Some(CanvasDrag::Branch { from, to: start, was });
+            }
+            Phase::Move => {
+                tx.instant();
+                if moved {
+                    editor.set_branch(from, None);
+                }
+                if let Some(CanvasDrag::Branch { to: end, .. }) = &mut editor.drag {
+                    *end = to;
+                }
+            }
+            Phase::Up => {
+                let Some(CanvasDrag::Branch { was, .. }) = editor.drag.take() else { return };
+                match editor.step_at(to).filter(|&s| s != from) {
+                    Some(step) if moved && !d.cancelled() => editor.set_branch(from, Some(step)),
+                    _ => editor.set_branch(from, was),
+                }
+                if !moved && !d.cancelled() {
+                    editor.select(Some(Selected::Card(Node::Step(from))));
+                }
+            }
+        }
+    }
+
     /// A step dragged from the palette. `chip` is the chip's drawn rect in the window.
     pub fn drag_new_step(&mut self, kind: StepType, chip: usize, d: &mut Drag, tx: &mut Tx) {
         let editor = &self.workflow_editor;
@@ -247,8 +294,8 @@ impl App {
                 if d.phase == Phase::Up {
                     editor.drag = None;
                     if !d.cancelled() && d.dx.abs() < 4.0 && d.dy.abs() < 4.0 {
-                        let line = editor.line_near(editor.camera.world([d.x, d.y]), LINE_HIT / editor.camera.zoom);
-                        editor.selected = line.map(Selected::Line);
+                        editor.selected =
+                            editor.link_near(editor.camera.world([d.x, d.y]), LINE_HIT / editor.camera.zoom);
                     }
                 }
             }

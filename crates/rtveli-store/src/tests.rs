@@ -428,6 +428,7 @@ fn runs_are_saved_and_active_ones_found_again() {
     let mut second = store.create_run(workflow, RunTrigger::Manual).unwrap();
     second.status = RunStatus::AwaitingApproval;
     second.step = 1;
+    second.step_id = rtveli_model::StepId(2);
     store.update_run(&second).unwrap();
 
     assert_eq!(store.active_runs().unwrap(), std::slice::from_ref(&second));
@@ -438,6 +439,29 @@ fn runs_are_saved_and_active_ones_found_again() {
     // Deleting the channel takes its workflows and their runs with it.
     store.delete_channel(launch).unwrap();
     assert!(store.workflows().unwrap().is_empty() && store.active_runs().unwrap().is_empty());
+}
+
+#[test]
+fn runs_saved_before_step_ids_keep_their_step() {
+    use rtveli_model::{RunStatus, StepId};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rtveli.db");
+    {
+        let mut conn = Connection::open(&path).unwrap();
+        migrations::migrate_to(&mut conn, 26).unwrap();
+        conn.execute_batch(
+            r#"INSERT INTO channels (id, kind, name, created_at, updated_at) VALUES (3, 'group', 'launch', 1, 1);
+               INSERT INTO workflows (id, name, channel_id, definition, created_at, updated_at)
+                   VALUES (5, 'Release', 3, '{"schedule":null,"steps":[{"type":"approve","text":"Ship?"}],"enabled":true}', 1, 1);
+               INSERT INTO workflow_runs (workflow_id, trigger, status, step, started_at)
+                   VALUES (5, 'manual', 'awaiting_approval', 1, 2);"#,
+        )
+        .unwrap();
+    }
+    let store = Store::open(&path).unwrap();
+    let runs = store.active_runs().unwrap();
+    assert_eq!(runs.len(), 1);
+    assert_eq!((runs[0].status, runs[0].step, runs[0].step_id), (RunStatus::AwaitingApproval, 1, StepId(0)));
 }
 
 #[test]

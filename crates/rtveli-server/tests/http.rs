@@ -679,6 +679,138 @@ fn editing_a_workflow_on_the_web_keeps_its_steps_ids_and_positions() {
     assert_eq!(ids_of(flow), [3, 2, 4]);
 }
 
+/// The web's form gives new steps their ids itself, so a branch can lead to one before it's saved,
+/// and sends each step's `next` back as it came. A step going on to one that was removed gets the
+/// core's plain error. Rejecting with a note sends the run down the branch, and the note shows on
+/// the approval.
+#[test]
+fn branches_made_on_the_web_lead_where_they_say_and_a_rejection_carries_its_note() {
+    let server = server();
+    let (_, state) = server.get(&server.owner, "/api/state");
+    let cellar = ids(&state, "channels", "cellar");
+    let eka = ids(&state, "agents", "Eka");
+    let spec = |steps: Value| json!({ "name": "Bottling", "channel": cellar, "schedule": null, "steps": steps, "enabled": true });
+    let (status, answer) = server.command(
+        &server.owner,
+        json!({ "command": "create_workflow", "spec": spec(json!([
+            { "id": 1, "type": "ask", "agent": eka, "text": "Write the bottling plan.", "on_fail": 3 },
+            { "id": 2, "type": "approve", "text": "Bottle it?", "on_reject": 1 },
+            { "id": 3, "type": "ask", "agent": eka, "text": "Bottle it." },
+        ])) }),
+    );
+    assert_eq!(status, 200, "{answer}");
+    let flow_id = answer["outcome"]["WorkflowCreated"].as_i64().unwrap();
+    let flow =
+        |state: &Value| state["workflows"].as_array().unwrap().iter().find(|w| w["id"] == flow_id).unwrap().clone();
+    let (_, state) = server.get(&server.owner, "/api/state");
+    let steps = flow(&state)["steps"].clone();
+    assert_eq!((&steps[0]["on_fail"], &steps[1]["on_reject"]), (&json!(3), &json!(1)));
+
+    // A row added in the form, numbered there and already a branch's target; step 3 now ends the
+    // run before it (as the desktop's canvas sets it).
+    let mut rows = steps.as_array().unwrap().clone();
+    rows[1]["on_reject"] = json!(4);
+    rows[2]["next"] = json!("end");
+    rows.push(json!({ "id": 4, "type": "ask", "agent": eka, "text": "Fix what was rejected." }));
+    let update =
+        |rows: &[Value]| json!({ "command": "update_workflow", "workflow": flow_id, "spec": spec(json!(rows)) });
+    let (status, answer) = server.command(&server.owner, update(&rows));
+    assert_eq!(status, 200, "{answer}");
+    let (_, state) = server.get(&server.owner, "/api/state");
+    let steps = flow(&state)["steps"].clone();
+    let ids_of: Vec<_> = steps.as_array().unwrap().iter().map(|s| s["id"].as_u64().unwrap()).collect();
+    assert_eq!(ids_of, [1, 2, 3, 4]);
+    assert_eq!((&steps[1]["on_reject"], &steps[2]["next"]), (&json!(4), &json!("end")));
+    assert!(steps[3].get("next").is_none() && steps[3].get("on_fail").is_none());
+
+    // Saved again as received, as the form does when nothing in it changed.
+    let rows = steps.as_array().unwrap().clone();
+    let (status, answer) = server.command(&server.owner, update(&rows));
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(flow(&server.get(&server.owner, "/api/state").1)["steps"], json!(rows));
+
+    let mut gone = rows.clone();
+    gone[2]["next"] = json!(9);
+    let (status, answer) = server.command(&server.owner, update(&gone));
+    assert_eq!((status, answer["error"].as_str()), (400, Some("Step 3 goes on to a step that was removed.")));
+
+    assert_eq!(server.command(&server.owner, json!({ "command": "run_workflow", "workflow": flow_id })).0, 200);
+    server.wait(cellar, |state, _| flow(state)["run"]["status"] == "awaiting_approval");
+    let run = flow(&server.get(&server.owner, "/api/state").1)["run"]["id"].clone();
+    let reject =
+        json!({ "command": "answer_approval", "run": run, "approve": false, "note": "Use the green bottles." });
+    let (status, answer) = server.command(&server.lela, reject);
+    assert_eq!(status, 200, "{answer}");
+    let view = server.wait(cellar, |_, v| {
+        v["messages"].as_array().unwrap().iter().any(|m| {
+            m["body"]["type"] == "workflow_step"
+                && m["body"]["text"].as_str().is_some_and(|t| t.contains("Fix what was rejected."))
+        })
+    });
+    let approval = view["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["body"]["type"] == "approval" && m["body"]["run"] == run)
+        .unwrap();
+    assert_eq!(
+        (&approval["body"]["approved"], &approval["body"]["note"]),
+        (&json!(false), &json!("Use the green bottles."))
+    );
+}
+
+/// The web's form sets where each step goes on to, here past the step after it. Removing a row
+/// there sends every link to it back to its default, so the workflow still saves: a `next` is left
+/// out (on to the following step), a branch stops the workflow.
+#[test]
+fn a_workflow_whose_links_the_web_reset_after_a_removal_saves() {
+    let server = server();
+    let (_, state) = server.get(&server.owner, "/api/state");
+    let cellar = ids(&state, "channels", "cellar");
+    let eka = ids(&state, "agents", "Eka");
+    let spec = |steps: Value| json!({ "name": "Labels", "channel": cellar, "schedule": null, "steps": steps, "enabled": true });
+    let (status, answer) = server.command(
+        &server.owner,
+        json!({ "command": "create_workflow", "spec": spec(json!([
+            { "id": 1, "type": "ask", "agent": eka, "text": "Draft the labels.", "next": 3 },
+            { "id": 2, "type": "ask", "agent": eka, "text": "Fix the labels." },
+            { "id": 3, "type": "approve", "text": "Print them?", "on_reject": 2 },
+            { "id": 4, "type": "ask", "agent": eka, "text": "Print the labels.", "on_fail": 3 },
+        ])) }),
+    );
+    assert_eq!(status, 200, "{answer}");
+    let flow_id = answer["outcome"]["WorkflowCreated"].as_i64().unwrap();
+    let step = |state: &Value, id: u64| -> Value {
+        let flow = state["workflows"].as_array().unwrap().iter().find(|w| w["id"] == flow_id).unwrap();
+        flow["steps"].as_array().unwrap().iter().find(|s| s["id"] == id).unwrap().clone()
+    };
+    let (_, state) = server.get(&server.owner, "/api/state");
+    // The core stores the chain first (1, 3, 4), then the step only a rejection reaches (2), so
+    // step 1 needs no `next` any more and step 2 says where it goes on to.
+    let flow = state["workflows"].as_array().unwrap().iter().find(|w| w["id"] == flow_id).unwrap();
+    let order: Vec<&Value> = flow["steps"].as_array().unwrap().iter().map(|s| &s["id"]).collect();
+    assert_eq!(order, [&json!(1), &json!(3), &json!(4), &json!(2)]);
+    assert_eq!(step(&state, 1)["next"], Value::Null);
+    assert_eq!(step(&state, 2)["next"], json!(3));
+
+    // Step 3 removed: step 1's `next` and step 4's branch to it reset, and a new approval is added
+    // with the next id the form hands out.
+    let (status, answer) = server.command(
+        &server.owner,
+        json!({ "command": "update_workflow", "workflow": flow_id, "spec": spec(json!([
+            { "id": 1, "type": "ask", "agent": eka, "text": "Draft the labels." },
+            { "id": 2, "type": "ask", "agent": eka, "text": "Fix the labels." },
+            { "id": 4, "type": "ask", "agent": eka, "text": "Print the labels." },
+            { "id": 5, "type": "approve", "text": "Did they print well?" },
+        ])) }),
+    );
+    assert_eq!(status, 200, "{answer}");
+    let (_, state) = server.get(&server.owner, "/api/state");
+    assert!(step(&state, 1).get("next").is_none());
+    assert!(step(&state, 4).get("on_fail").is_none());
+    assert_eq!(step(&state, 5)["type"], "approve");
+}
+
 /// A flood of webhook posts from one address gets 429s once its burst is spent; the tasks it did
 /// make are in the activity log, which only owners read.
 #[test]

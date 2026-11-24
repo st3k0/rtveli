@@ -267,7 +267,8 @@
           },
           "type": "ask",
           "agent": 1,
-          "text": "Run the release checks."
+          "text": "Run the release checks.",
+          "on_fail": 3
         },
         {
           "id": 2,
@@ -276,7 +277,20 @@
             "y": 0
           },
           "type": "approve",
-          "text": "Ship it?"
+          "text": "Ship it?",
+          "on_reject": 1,
+          "next": "end"
+        },
+        {
+          "id": 3,
+          "at": {
+            "x": 280,
+            "y": 160
+          },
+          "type": "ask",
+          "agent": 2,
+          "text": "Fix what failed.",
+          "next": 2
         }
       ],
       "enabled": true,
@@ -290,6 +304,7 @@
         "trigger": "manual",
         "status": "awaiting_approval",
         "step": 1,
+        "step_id": 2,
         "started_at": 1762855740000,
         "finished_at": null
       },
@@ -325,6 +340,7 @@
         "trigger": "schedule",
         "status": "done",
         "step": 0,
+        "step_id": 1,
         "started_at": 1762851600000,
         "finished_at": 1762851900000
       },

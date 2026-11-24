@@ -283,7 +283,7 @@ fn m4_the_weekly_report_runs_on_schedule_and_waits_for_approval() {
     // Rtveli restarts; the approval still waits. Approve it.
     let mut core = Core::open(&db, Arc::new(|| {})).unwrap();
     assert_eq!(core.active_run(report).map(|r| r.status), Some(RunStatus::AwaitingApproval));
-    core.execute(Command::AnswerApproval { run: waiting_run, approve: true }).unwrap();
+    core.execute(Command::AnswerApproval { run: waiting_run, approve: true, note: None }).unwrap();
     let team = core.workflow(report).map(|w| w.spec.channel).unwrap();
     run(&mut core, team);
     assert_eq!(core.last_run(report).map(|r| r.status), Some(RunStatus::Done));

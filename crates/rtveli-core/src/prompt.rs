@@ -24,10 +24,34 @@ pub enum Trigger<'a> {
     Handoff { from: &'a str, task: &'a str },
     /// Interrupted work starts again (on another provider); the text says why.
     Resume(&'a str),
-    /// A workflow's step for the agent.
-    Workflow { workflow: &'a str, text: &'a str },
+    /// A workflow's step for the agent; `branched` when a branch led to it.
+    Workflow { workflow: &'a str, text: &'a str, branched: Option<&'a Branched> },
     /// Someone answered the agent's plan: carry it out, or change it. The text says which.
     Plan(&'a str),
+}
+
+/// Why a workflow's run came to a step by a branch rather than going on as usual.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Branched {
+    /// The approval asking `approval` was rejected, with the person's note if they wrote one.
+    Rejected { approval: String, note: Option<String> },
+    /// Step `step` (counting from 1) didn't finish, for this reason.
+    Failed { step: usize, why: String },
+}
+
+impl Branched {
+    /// The line the agent reads before its step's text.
+    pub fn line(&self) -> String {
+        match self {
+            Branched::Rejected { approval, note: Some(note) } => {
+                format!("You're here because the approval \u{201c}{approval}\u{201d} was rejected. The note: {note}")
+            }
+            Branched::Rejected { approval, note: None } => {
+                format!("You're here because the approval \u{201c}{approval}\u{201d} was rejected, with no note.")
+            }
+            Branched::Failed { step, why } => format!("You're here because step {step} didn't finish: {why}"),
+        }
+    }
 }
 
 /// What a turn that plans first is told, after what it was asked. With the team tools it proposes
@@ -255,10 +279,13 @@ impl Prompt<'_> {
                     "{from} handed you a task:\n{task}\n\nWhen you are done, reply in the channel with what you did."
                 )
             }
-            Trigger::Workflow { workflow, text } => format!(
-                "The workflow \u{201c}{workflow}\u{201d} asks you to do this:\n{text}\n\nWhen you are done, reply in the \
-                 channel with what you did."
-            ),
+            Trigger::Workflow { workflow, text, branched } => {
+                let because = branched.map(|b| format!("{}\n\n", b.line())).unwrap_or_default();
+                format!(
+                    "The workflow \u{201c}{workflow}\u{201d} asks you to do this:\n{text}\n\n{because}When you are done, \
+                     reply in the channel with what you did."
+                )
+            }
             Trigger::Plan(text) => text.to_string(),
             Trigger::Resume(reason) => format!(
                 "{reason}\nCarry on with the task from where the conversation above stops. Check what is already \
@@ -291,11 +318,13 @@ pub(crate) fn history_line(message: &Message, reader: &Agent) -> Option<String> 
         MessageBody::WorkflowStep { workflow, to, text, .. } => {
             format!("[The workflow \u{201c}{workflow}\u{201d} asked {}: {}]", to.name, clip(text))
         }
-        MessageBody::Approval { workflow, text, approved, .. } => {
-            let answer = match approved {
-                Some(true) => "approved",
-                Some(false) => "rejected",
-                None => "waiting",
+        MessageBody::Approval { workflow, text, approved, note, .. } => {
+            let answer = match (approved, note) {
+                (Some(true), None) => "approved".to_string(),
+                (Some(false), None) => "rejected".to_string(),
+                (Some(true), Some(note)) => format!("approved: {}", clip(note)),
+                (Some(false), Some(note)) => format!("rejected: {}", clip(note)),
+                (None, _) => "waiting".to_string(),
             };
             format!("[The workflow \u{201c}{workflow}\u{201d} asked the user: {} ({answer})]", clip(text))
         }
@@ -393,6 +422,44 @@ mod tests {
         };
         assert_eq!(prompt.render(), "Fix the test");
         assert_eq!(Prompt { fresh: false, ..prompt }.render(), "Fix the test");
+    }
+
+    #[test]
+    fn a_step_a_branch_led_to_says_why() {
+        let rejected = |note: Option<&str>| {
+            Branched::Rejected { approval: "Ship it?".into(), note: note.map(String::from) }.line()
+        };
+        assert_eq!(
+            rejected(Some("Add the changelog.")),
+            "You're here because the approval \u{201c}Ship it?\u{201d} was rejected. The note: Add the changelog."
+        );
+        assert_eq!(
+            rejected(None),
+            "You're here because the approval \u{201c}Ship it?\u{201d} was rejected, with no note."
+        );
+        let failed = Branched::Failed { step: 2, why: "the agent stopped".into() };
+        assert_eq!(failed.line(), "You're here because step 2 didn't finish: the agent stopped");
+
+        let ada = agent(1, "Ada", "");
+        let launch = channel(ChannelKind::Group, "launch", "");
+        let prompt = Prompt {
+            agent: &ada,
+            channel: &launch,
+            others: &[],
+            team_tools: true,
+            browser: false,
+            pages: false,
+            branch: None,
+            memory: &[],
+            fresh: false,
+            history: &[],
+            trigger: Trigger::Workflow { workflow: "Release", text: "Fix it.", branched: Some(&failed) },
+            folder: None,
+        };
+        assert!(prompt.render().ends_with(
+            "asks you to do this:\nFix it.\n\nYou're here because step 2 didn't finish: the agent stopped\n\nWhen you \
+             are done, reply in the channel with what you did."
+        ));
     }
 
     #[test]

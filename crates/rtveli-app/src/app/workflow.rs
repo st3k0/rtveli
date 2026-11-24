@@ -23,7 +23,7 @@ pub struct WorkflowEditor {
     /// "09:00".
     pub time: TextEdit,
     /// Every card on the canvas, in the order they were added; `first` and each step's `next`
-    /// chain them from Start, which is the order they run in.
+    /// chain them from Start, which is the order they run in, and branches lead off the chain.
     pub steps: Vec<StepFields>,
     pub first: Option<usize>,
     /// Where Start sits; a workflow saved without a place for it opens with it above its first
@@ -41,8 +41,12 @@ pub struct WorkflowEditor {
     pub selected: Option<Selected>,
     /// The serial the next new step gets.
     pub next_serial: u32,
+    /// The largest step id seen since the editor opened; a new step's goes above it, and it
+    /// never comes down, so a removed step's id isn't given out again.
+    pub last_id: u32,
     pub hover_card: Option<Node>,
-    pub hover_line: Option<Node>,
+    /// The line under the pointer: `Selected::Line` or `Selected::Branch`.
+    pub hover_line: Option<Selected>,
     /// Where the zoom controls were drawn, in window points.
     pub zoom_rect: [f32; 4],
     pub panel_floating: bool,
@@ -56,12 +60,15 @@ pub struct WorkflowEditor {
 
 /// One step's fields.
 pub struct StepFields {
-    /// The step's id, kept so it stays the same step when saved; 0 for a new one.
+    /// The step's id, kept so it stays the same step when saved. A step added in the editor gets
+    /// one at once, so a branch can lead to it before it's saved.
     pub id: StepId,
     /// Where it sits on the canvas.
     pub at: Point,
-    /// The step that runs after it.
+    /// The step that runs after it; `None` ends the workflow.
     pub next: Option<usize>,
+    /// Where the run goes if an approval is rejected or an agent's step fails; `None` stops it.
+    pub branch: Option<usize>,
     /// Which card it is while the editor is open, for its keys: unlike its index it stays the
     /// same when another step is removed, and unlike `id` a new step has one.
     pub serial: u32,
@@ -82,6 +89,7 @@ impl StepFields {
             id: StepId::default(),
             at: Point::default(),
             next: None,
+            branch: None,
             serial: 0,
             kind,
             agent,
@@ -99,6 +107,7 @@ impl StepFields {
             id: step.id,
             at,
             next: None,
+            branch: None,
             serial: 0,
             kind,
             agent: step.agent(),
@@ -129,7 +138,8 @@ impl WorkflowEditor {
         let mut steps: Vec<_> = spec.steps.iter().map(StepFields::of).collect();
         let count = steps.len();
         for (i, step) in steps.iter_mut().enumerate() {
-            step.next = (i + 1 < count).then_some(i + 1);
+            step.next = spec.next_of(i);
+            step.branch = spec.steps[i].branch().and_then(|id| spec.step_index(id));
             step.serial = i as u32;
         }
         let mut editor = WorkflowEditor {
@@ -142,6 +152,7 @@ impl WorkflowEditor {
             steps,
             first: (count > 0).then_some(0),
             next_serial: count as u32,
+            last_id: spec.steps.iter().map(|s| s.id.0).max().unwrap_or(0),
             paused: !spec.enabled,
             ..WorkflowEditor::default()
         };
@@ -155,13 +166,15 @@ impl WorkflowEditor {
 
     /// Every field in one line, valid or not, to tell whether the form changed since it opened.
     pub(super) fn print(&self) -> String {
-        let steps: Vec<_> = self.steps.iter().map(|s| (s.kind, s.agent, s.text.text.as_str(), s.at, s.next)).collect();
+        let steps: Vec<_> =
+            self.steps.iter().map(|s| (s.kind, s.agent, s.text.text.as_str(), s.at, s.next, s.branch)).collect();
         let fields = (&self.name.text, self.channel, self.scheduled, &self.days, &self.time.text, self.paused);
         format!("{:?}", (fields, steps, self.first, self.start_at))
     }
 
-    /// The workflow the form describes, or what to fix first. Steps run in the order they chain
-    /// from Start; `name_of` names an agent for a step that isn't on the chain.
+    /// The workflow the form describes, or what to fix first. Steps are saved in the order they're
+    /// numbered (see `order`), which the model puts them in; `name_of` names an agent for a step
+    /// nothing reaches.
     pub fn spec(&self, name_of: impl Fn(AgentId) -> Option<String>) -> Result<WorkflowSpec, String> {
         let channel = self.channel.ok_or_else(|| tr("Choose the channel it runs in."))?;
         let schedule = if self.scheduled {
@@ -173,8 +186,8 @@ impl WorkflowEditor {
         } else {
             None
         };
-        let chain = self.chain();
-        if let Some(loose) = self.steps.iter().enumerate().find(|(i, _)| !chain.contains(i)).map(|(_, s)| s) {
+        let order = self.order();
+        if let Some(loose) = self.steps.iter().enumerate().find(|(i, _)| !order.contains(i)).map(|(_, s)| s) {
             let name = match loose.kind {
                 StepType::Ask => loose.agent.and_then(&name_of).unwrap_or_else(|| tr("Ask an agent")),
                 StepType::Approve => tr("Your approval"),
@@ -184,34 +197,36 @@ impl WorkflowEditor {
                 &[("name", &name)],
             ));
         }
-        let steps = chain
-            .iter()
-            .map(|&i| &self.steps[i])
-            .enumerate()
-            .map(|(i, step)| {
-                let kind = match step.kind {
-                    StepType::Ask => match step.agent {
-                        Some(agent) => StepKind::Ask { agent, text: step.text.text.clone() },
-                        None => {
-                            return Err(trf(
-                                "Choose the agent for step {number}.",
-                                &[("number", &(i + 1).to_string())],
-                            ));
-                        }
-                    },
-                    StepType::Approve => StepKind::Approve { text: step.text.text.clone() },
+        let (graph, cards) = self.graph(|i| self.steps[i].id);
+        let steps = graph
+            .steps
+            .into_iter()
+            .zip(cards)
+            .map(|(linked, i)| {
+                let step = &self.steps[i];
+                let branch = linked.branch();
+                let text = step.text.text.clone();
+                let kind = match (step.kind, step.agent) {
+                    (StepType::Ask, Some(agent)) => StepKind::Ask { agent, text, on_fail: branch },
+                    (StepType::Ask, None) => {
+                        let number = order.iter().position(|&o| o == i).map_or(0, |p| p + 1);
+                        return Err(trf("Choose the agent for step {number}.", &[("number", &number.to_string())]));
+                    }
+                    (StepType::Approve, _) => StepKind::Approve { text, on_reject: branch },
                 };
-                Ok(Step { id: step.id, at: Some(step.at), kind })
+                Ok(Step { at: Some(step.at), kind, ..linked })
             })
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(WorkflowSpec {
+        let mut spec = WorkflowSpec {
             name: self.name.text.clone(),
             channel,
             schedule,
             steps,
             enabled: !self.paused,
             start_at: Some(self.start_at),
-        })
+        };
+        spec.put_in_order();
+        Ok(spec)
     }
 }
 
@@ -330,15 +345,16 @@ impl App {
         }
     }
 
-    /// The core gives new steps their ids as it saves them: take them back, so each step keeps
-    /// its own on the next save rather than ids following the order. The saved steps are in
-    /// chain order.
+    /// The core gives a step without an id one as it saves it: take them back, so each step keeps
+    /// its own on the next save rather than ids following the order. The saved steps are in the
+    /// editor's `order`.
     fn keep_step_ids(&mut self) {
         let Some(saved) = self.workflow_editor.workflow.and_then(|id| self.core.workflow(id)) else { return };
         let ids: Vec<_> = saved.spec.steps.iter().map(|s| s.id).collect();
         let editor = &mut self.workflow_editor;
-        for (i, id) in editor.chain().into_iter().zip(ids) {
+        for (i, id) in editor.order().into_iter().zip(ids) {
             editor.steps[i].id = id;
+            editor.last_id = editor.last_id.max(id.0);
         }
     }
 
@@ -377,6 +393,40 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn steps_are_numbered_by_their_place_in_a_saved_workflow() {
+        use rtveli_core::model::Next;
+        let ask = |id, text: &str, on_fail| Step {
+            id: StepId(id),
+            kind: StepKind::Ask { agent: AgentId(1), text: text.into(), on_fail },
+            ..Step::approve("")
+        };
+        // As the web form lists them: A fails to D; B ends, a rejection goes to C; C goes on to D.
+        let reject = StepKind::Approve { text: "B".into(), on_reject: Some(StepId(3)) };
+        let steps = vec![
+            ask(1, "A", Some(StepId(4))),
+            Step { id: StepId(2), next: Next::End, kind: reject, ..Step::approve("") },
+            ask(3, "C", None),
+            ask(4, "D", None),
+        ];
+        let mut spec = WorkflowSpec {
+            name: "Ship".into(),
+            channel: ChannelId(1),
+            schedule: None,
+            steps,
+            enabled: true,
+            start_at: None,
+        };
+        spec.put_in_order();
+        let workflow = Workflow { id: WorkflowId(1), spec: spec.clone() };
+        let editor = WorkflowEditor::for_workflow(&workflow);
+        let numbers: Vec<_> = (0..4).map(|i| editor.number(i)).collect();
+        assert_eq!(numbers, [Some(1), Some(2), Some(3), Some(4)]);
+        let saved = editor.spec(|_| None).unwrap_or_else(|e| panic!("{e}"));
+        let links = |spec: &WorkflowSpec| spec.steps.iter().map(|s| (s.id, s.next, s.branch())).collect::<Vec<_>>();
+        assert_eq!(links(&saved), links(&spec), "saved again as it was");
+    }
 
     #[test]
     fn times_are_read_as_people_type_them() {

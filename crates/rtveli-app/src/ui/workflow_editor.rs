@@ -107,11 +107,9 @@ fn panel(app: &App, k: &Kit) -> El {
 fn step_title(app: &App, step: usize) -> String {
     let editor = &app.workflow_editor;
     let Some(fields) = editor.steps.get(step) else { return String::new() };
-    match (editor.chain().iter().position(|&c| c == step), fields.kind) {
-        (Some(n), StepType::Ask) => trf("Step {number} \u{b7} Ask an agent", &[("number", &(n + 1).to_string())]),
-        (Some(n), StepType::Approve) => {
-            trf("Step {number} \u{b7} Wait for approval", &[("number", &(n + 1).to_string())])
-        }
+    match (editor.number(step), fields.kind) {
+        (Some(n), StepType::Ask) => trf("Step {number} \u{b7} Ask an agent", &[("number", &n.to_string())]),
+        (Some(n), StepType::Approve) => trf("Step {number} \u{b7} Wait for approval", &[("number", &n.to_string())]),
         (None, _) => trf("Not connected \u{b7} {name}", &[("name", &step_name(app, step))]),
     }
 }
@@ -128,8 +126,8 @@ fn step_name(app: &App, step: usize) -> String {
 /// A choice of the step that runs next: "Step 3 · Rusa", or "Not connected · Rusa".
 fn next_label(app: &App, step: usize) -> String {
     let name = step_name(app, step);
-    match app.workflow_editor.chain().iter().position(|&c| c == step) {
-        Some(n) => trf("Step {number} \u{b7} {name}", &[("number", &(n + 1).to_string()), ("name", &name)]),
+    match app.workflow_editor.number(step) {
+        Some(n) => trf("Step {number} \u{b7} {name}", &[("number", &n.to_string()), ("name", &name)]),
         None => trf("Not connected \u{b7} {name}", &[("name", &name)]),
     }
 }
@@ -210,6 +208,37 @@ fn inspector(app: &App, i: usize, k: &Kit) -> El {
         next,
         k,
     ));
+    let mut branch = col().key("step-branch").w_full().gap(2.0).child(
+        choice("step-branch-none".into(), tr("Stop the workflow"), editor.branch_of(i).is_none())
+            .on_press(move |s: &mut App| s.set_step_branch(i, None)),
+    );
+    for j in (0..editor.steps.len()).filter(|&j| j != i) {
+        branch = branch.child(
+            choice(
+                format!("step-branch-{}", editor.steps[j].serial),
+                next_label(app, j),
+                editor.branch_of(i) == Some(j),
+            )
+            .on_press(move |s: &mut App| s.set_step_branch(i, Some(j))),
+        );
+    }
+    let (label, help) = match step.kind {
+        StepType::Approve => (
+            mark("If rejected, go to"),
+            mark(
+                "Where the workflow goes when you reject this step. You can also drag from the dot on its right \
+                 edge.",
+            ),
+        ),
+        StepType::Ask => (
+            mark("If it fails, go to"),
+            mark(
+                "Where the workflow goes when this step doesn't finish. You can also drag from the dot on its right \
+                 edge.",
+            ),
+        ),
+    };
+    fields = fields.child(form::group(label, help, branch, k));
     fields.child(
         row().child(
             Button::new(tr("Remove step"))

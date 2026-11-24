@@ -175,7 +175,9 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
     #expect(byID[110]?.author == .system)
     #expect(byID[111]?.body == .approval(workflow: "Release", run: 5, text: "Ship it?", approved: nil))
     #expect(byID[112]?.body == .question(text: "Squash the commits?", options: ["Squash", "Keep them"], answer: nil))
-    #expect(byID[113]?.body == .approval(workflow: "Release", run: 4, text: "Ship last week's?", approved: true))
+    #expect(
+        byID[113]?.body
+            == .approval(workflow: "Release", run: 4, text: "Ship last week's?", approved: false, note: "Add the changelog first."))
     #expect(byID[114]?.body == .question(text: "Which branch?", options: [], answer: Answer(text: "main", by: "Mirian")))
     #expect(byID[115]?.body == .notice(text: "Stopped."))
     #expect(byID[116]?.body == .error(text: "Claude Code stopped (exit code 1)"))
@@ -203,7 +205,7 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
         .answerPermission(channel: 1, agent: 1, optionID: nil),
         .addPermissionRule(agent: 1, pattern: "Run `cargo test`", allow: true),
         .allowSite(channel: 1, agent: 1, site: "example.com", allow: true, always: false),
-        .answerApproval(run: 5, approve: true),
+        .answerApproval(run: 5, approve: false, note: "Add the changelog first."),
         .answerQuestion(channel: 1, message: 112, answer: "Squash"),
         .cancel(channel: 1),
         .cancelQueued(channel: 1, item: 7),

@@ -111,8 +111,9 @@ public enum MessageBody: Decodable, Hashable, Sendable {
     case checkpoint(commit: String, files: Int, insertions: Int, deletions: Int)
     /// A workflow's step for an agent.
     case workflowStep(workflow: String, run: RunID, to: AgentRef, text: String)
-    /// A workflow waits for approval; `approved` is filled in once answered.
-    case approval(workflow: String, run: RunID, text: String, approved: Bool?)
+    /// A workflow waits for approval; `approved` is filled in once answered, with `note` if the
+    /// one who answered said why.
+    case approval(workflow: String, run: RunID, text: String, approved: Bool?, note: String? = nil)
     /// An agent asks the people here something.
     case question(text: String, options: [String], answer: Answer?)
     /// An agent proposes how it will do what it was asked, and waits for an answer.
@@ -127,7 +128,7 @@ public enum MessageBody: Decodable, Hashable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case type, text, attachments, edited, to, task, branch, commit, files, insertions, deletions, workflow, run
-        case approved, options, answer, steps, state, by, attempts, kept
+        case approved, note, options, answer, steps, state, by, attempts, kept
         case replyTo = "reply_to"
     }
 
@@ -167,7 +168,8 @@ public enum MessageBody: Decodable, Hashable, Sendable {
                 workflow: try c.decode(String.self, forKey: .workflow),
                 run: try c.decode(RunID.self, forKey: .run),
                 text: try text(),
-                approved: try c.decodeIfPresent(Bool.self, forKey: .approved))
+                approved: try c.decodeIfPresent(Bool.self, forKey: .approved),
+                note: try c.decodeIfPresent(String.self, forKey: .note))
         case "question":
             self = .question(
                 text: try text(),
@@ -215,7 +217,7 @@ public enum MessageBody: Decodable, Hashable, Sendable {
     public var text: String? {
         switch self {
         case .user(let text, _, _, _), .agent(let text), .thought(let text), .notice(let text), .error(let text),
-            .handoff(_, let text, _), .workflowStep(_, _, _, let text), .approval(_, _, let text, _),
+            .handoff(_, let text, _), .workflowStep(_, _, _, let text), .approval(_, _, let text, _, _),
             .question(let text, _, _), .plan(let text, _, _, _), .attempts(let text, _, _, _):
             text
         case .unknown(_, let text): text

@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use super::{Core, ensure_folder};
 use crate::command::{CoreError, Outcome};
 use crate::conversation::{Conversation, Stream};
-use crate::prompt::{Prompt, Trigger};
+use crate::prompt::{Branched, Prompt, Trigger};
 
 /// Where an agent's session in a channel stands, as shown to the user. Ordered from least to
 /// most busy.
@@ -66,7 +66,8 @@ pub(crate) enum Work {
     /// Another agent handed over a task, in message `id`. `depth` counts handoffs in the chain.
     Handoff { id: MessageId, from: String, task: String, depth: u8 },
     /// A workflow's step for the agent, posted as message `id`; its turn ending moves `run` on.
-    Workflow { id: MessageId, run: RunId, workflow: String, text: String },
+    /// `branched` says why, when a branch led to the step.
+    Workflow { id: MessageId, run: RunId, workflow: String, text: String, branched: Option<Branched> },
     /// Interrupted work starts again on another provider; `reason` tells the agent why. `origin`
     /// is the message the interrupted work answered.
     Resume { reason: String, depth: u8, run: Option<RunId>, origin: Option<MessageId> },
@@ -554,7 +555,9 @@ impl Core {
             Work::Message { text, from, .. } => Trigger::Message { text, from: from.as_deref() },
             Work::Handoff { from, task, .. } => Trigger::Handoff { from, task },
             Work::Resume { reason, .. } => Trigger::Resume(reason),
-            Work::Workflow { workflow, text, .. } => Trigger::Workflow { workflow, text },
+            Work::Workflow { workflow, text, branched, .. } => {
+                Trigger::Workflow { workflow, text, branched: branched.as_ref() }
+            }
             Work::Plan { text, .. } => Trigger::Plan(text),
             Work::Attempt { text, from, .. } => Trigger::Message { text, from: from.as_deref() },
         };
