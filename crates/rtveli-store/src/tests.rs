@@ -345,10 +345,7 @@ fn weekly_report(channel: rtveli_model::ChannelId, agent: AgentId) -> rtveli_mod
         name: "Weekly report".into(),
         channel,
         schedule: Some(Schedule { days: vec![Weekday::Monday], hour: 9, minute: 0 }),
-        steps: vec![
-            Step::Ask { agent, text: "Write this week's report.".into() },
-            Step::Approve { text: "Publish it?".into() },
-        ],
+        steps: vec![Step::ask(agent, "Write this week's report."), Step::approve("Publish it?")],
         enabled: true,
     }
 }
@@ -368,6 +365,28 @@ fn workflows_keep_their_schedule_steps_and_last_firing() {
     let paused = rtveli_model::WorkflowSpec { enabled: false, ..workflow.spec.clone() };
     store.update_workflow(workflow.id, &paused).unwrap();
     assert!(!store.workflows().unwrap()[0].spec.enabled);
+}
+
+#[test]
+fn workflow_steps_keep_their_ids_and_positions_and_old_ones_load_without() {
+    use rtveli_model::{Point, Step, StepId};
+    let mut store = Store::open_in_memory().unwrap();
+    let ada = store.create_agent(&spec("Ada")).unwrap().id;
+    let launch = store.create_channel(&group("launch", &[ada])).unwrap().id;
+    let mut placed = weekly_report(launch, ada);
+    placed.steps[0].id = StepId(1);
+    placed.steps[1] = Step { id: StepId(2), at: Some(Point { x: 240, y: -16 }), ..placed.steps[1].clone() };
+    let workflow = store.create_workflow(&placed).unwrap();
+    assert_eq!(store.workflows().unwrap()[0].spec.steps, placed.steps);
+
+    // A definition saved before steps had ids or positions reads as steps with neither.
+    let old = r#"{"schedule":null,"steps":[{"type":"ask","agent":ADA,"text":"Write it."},{"type":"approve","text":"Ship?"}],"enabled":true}"#
+        .replace("ADA", &ada.0.to_string());
+    store
+        .conn
+        .execute("UPDATE workflows SET definition = ?1 WHERE id = ?2", rusqlite::params![old, workflow.id.0])
+        .unwrap();
+    assert_eq!(store.workflows().unwrap()[0].spec.steps, vec![Step::ask(ada, "Write it."), Step::approve("Ship?")]);
 }
 
 #[test]

@@ -38,6 +38,7 @@ mod skills;
 pub mod style;
 pub mod time;
 mod topbar;
+mod workflow_canvas;
 mod workflow_editor;
 
 use std::sync::OnceLock;

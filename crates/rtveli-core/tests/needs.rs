@@ -132,9 +132,9 @@ fn a_workflow_waits_at_its_approval_step() {
         channel: launch,
         schedule: None,
         steps: vec![
-            Step::Ask { agent: ada, text: "Write this week's report.".into() },
-            Step::Approve { text: "Publish the report?".into() },
-            Step::Ask { agent: ada, text: "Publish it.".into() },
+            Step::ask(ada, "Write this week's report."),
+            Step::approve("Publish the report?"),
+            Step::ask(ada, "Publish it."),
         ],
         enabled: true,
     };

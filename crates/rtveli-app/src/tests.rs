@@ -109,15 +109,348 @@ fn the_workflow_scenes_lay_out_their_parts() {
             "workflow-when",
             "workflow-day-mon",
             "workflow-time",
-            "step-0-agent",
-            "step-1-kind",
+            "workflow-start",
+            "workflow-step-0",
+            "workflow-step-1-out",
+            "workflow-step-2-in",
+            "palette-ask",
+            "palette-approval",
+            "workflow-fit",
             "workflow-run",
         ],
     );
+    assert_on_screen(&preview(scenes::workflow_new), &["workflow-start", "workflow-slot", "palette-ask"]);
+    assert_on_screen(&preview(scenes::workflow_many), &["workflow-step-39", "workflow-zoom"]);
     let mut approval = preview(scenes::approval);
     assert_on_screen(&approval, &["approve-1", "reject-1"]);
     press(&mut approval, "rail-workflows");
     assert_on_screen(&approval, &["workflow-1"]);
+}
+
+/// A workflow open on its canvas, framed.
+fn canvas(scene: fn(&mut App)) -> Runtime<App> {
+    let mut rt = preview(scene);
+    for _ in 0..10 {
+        rt.frame(1.0 / 60.0);
+    }
+    rt
+}
+
+/// Press at `from`, move to `to` in a few steps as a hand does, and let go.
+fn drag(rt: &mut Runtime<App>, from: (f32, f32), to: (f32, f32)) {
+    rt.pointer_move(from.0, from.1);
+    rt.pointer_down(from.0, from.1);
+    for i in 1..=8 {
+        let t = i as f32 / 8.0;
+        rt.pointer_move(from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t);
+        rt.frame(1.0 / 60.0);
+    }
+    rt.pointer_up(to.0, to.1);
+    for _ in 0..3 {
+        rt.frame(1.0 / 60.0);
+    }
+}
+
+fn at(rt: &Runtime<App>, key: &str) -> (f32, f32) {
+    rt.find(key).unwrap_or_else(|| panic!("no `{key}` on screen"))
+}
+
+/// The workflow's steps as saved, by their first words.
+fn saved_steps(rt: &Runtime<App>) -> Vec<String> {
+    let workflow = &rt.state.core.workflows()[0];
+    workflow.spec.steps.iter().map(|s| s.text().split_whitespace().take(2).collect::<Vec<_>>().join(" ")).collect()
+}
+
+#[test]
+fn moving_a_card_moves_where_its_step_is_saved() {
+    use rtveli_core::model::Point;
+    let mut rt = canvas(scenes::workflow);
+    let zoom = rt.state.workflow_editor.camera.zoom;
+    let was = rt.state.workflow_editor.steps[1].at;
+    let (x, y) = at(&rt, "workflow-step-1");
+    drag(&mut rt, (x, y), (x + 40.0, y + 60.0));
+    let snap = |v: f32| ((v / 16.0).round() * 16.0) as i32;
+    let moved = Point { x: snap(was.x as f32 + 40.0 / zoom), y: snap(was.y as f32 + 60.0 / zoom) };
+    assert_eq!(rt.state.workflow_editor.steps[1].at, moved, "it lands on the grid where it was dropped");
+    press(&mut rt, "workflow-save");
+    assert_eq!(rt.state.workflow_editor.error, None);
+    assert_eq!(rt.state.core.workflows()[0].spec.steps[1].at, Some(moved));
+}
+
+#[test]
+fn escape_puts_a_dragged_card_back() {
+    let mut rt = canvas(scenes::workflow);
+    let was = rt.state.workflow_editor.steps[1].at;
+    let (x, y) = at(&rt, "workflow-step-1");
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_move(x + 30.0, y + 30.0);
+    rt.pointer_move(x + 60.0, y + 60.0);
+    rt.frame(1.0 / 60.0);
+    assert_ne!(rt.state.workflow_editor.steps[1].at, was, "it follows the pointer");
+    rt.key(rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() });
+    rt.pointer_up(x + 60.0, y + 60.0);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.workflow_editor.steps[1].at, was);
+    assert_eq!(rt.state.pane, Pane::WorkflowEditor, "Escape ended the drag, not the editor");
+}
+
+#[test]
+fn dragging_from_the_palette_adds_a_step_where_it_drops() {
+    let mut rt = canvas(scenes::workflow);
+    let (x, y) = at(&rt, "workflow-step-1");
+    // Onto empty canvas beside the chain: it goes after the last step.
+    let chip = at(&rt, "palette-approval");
+    drag(&mut rt, chip, (x + 200.0, y));
+    assert_eq!(rt.state.workflow_editor.steps.len(), 4);
+    assert_eq!(rt.state.workflow_editor.chain(), [0, 1, 2, 3]);
+    // Onto the line between the first two steps: it goes into it.
+    let (a, b) = (at(&rt, "workflow-step-0-out"), at(&rt, "workflow-step-1-in"));
+    let chip = at(&rt, "palette-ask");
+    drag(&mut rt, chip, ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0));
+    assert_eq!(rt.state.workflow_editor.chain(), [0, 4, 1, 2, 3]);
+    // A press adds one after the last.
+    press(&mut rt, "palette-ask");
+    assert_eq!(rt.state.workflow_editor.chain(), [0, 4, 1, 2, 3, 5]);
+}
+
+#[test]
+fn connecting_cards_changes_the_order_steps_run_in() {
+    let mut rt = canvas(scenes::workflow);
+    assert_eq!(saved_steps(&rt), ["Write this", "Read `notes.md`.", "Commit `notes.md`"]);
+    let (x, y) = at(&rt, "workflow-step-1");
+    // A line picked up and dropped on nothing goes back.
+    let port = at(&rt, "workflow-step-1-out");
+    drag(&mut rt, port, (x + 200.0, y));
+    assert_eq!(rt.state.workflow_editor.chain(), [0, 1, 2]);
+    // Take the approval's line away: the last step is loose, and can't be saved.
+    let middle = between(&rt, "workflow-step-1-out", "workflow-step-2-in");
+    click(&mut rt, middle);
+    press(&mut rt, "workflow-line-remove");
+    press(&mut rt, "workflow-save");
+    assert_eq!(
+        rt.state.workflow_editor.error.as_deref(),
+        Some("\u{201c}Rusa\u{201d} isn't connected to the other steps. Connect it or remove it.")
+    );
+    // The first step goes on to the last, then the last to the approval.
+    let (from, to) = (at(&rt, "workflow-step-0-out"), at(&rt, "workflow-step-2-in"));
+    drag(&mut rt, from, to);
+    let (from, to) = (at(&rt, "workflow-step-2-out"), at(&rt, "workflow-step-1-in"));
+    drag(&mut rt, from, to);
+    assert_eq!(rt.state.workflow_editor.chain(), [0, 2, 1]);
+    press(&mut rt, "workflow-save");
+    assert_eq!(rt.state.workflow_editor.error, None);
+    assert_eq!(saved_steps(&rt), ["Write this", "Commit `notes.md`", "Read `notes.md`."]);
+}
+
+#[test]
+fn pressing_an_out_port_selects_its_card_and_keeps_the_line() {
+    use crate::app::{Node, Selected};
+    let mut rt = canvas(scenes::workflow);
+    let before = rt.state.workflow_editor.spec(|_| None);
+    let port = at(&rt, "workflow-step-1-out");
+    click(&mut rt, port);
+    assert_eq!(rt.state.workflow_editor.chain(), [0, 1, 2]);
+    assert_eq!(rt.state.workflow_editor.spec(|_| None), before);
+    assert_eq!(rt.state.workflow_editor.selected, Some(Selected::Card(Node::Step(1))));
+}
+
+#[test]
+fn steps_keep_their_ids_when_reordered_after_creating() {
+    let mut rt = canvas(scenes::workflow_new);
+    set(&mut rt, |app| app.workflow_editor.name = TextEdit::new("Notes"));
+    press(&mut rt, "palette-ask");
+    press(&mut rt, "palette-approval");
+    for i in 0..2 {
+        set(&mut rt, |app| app.workflow_editor.steps[i].text = TextEdit::new(format!("Step {i}")));
+    }
+    press(&mut rt, "workflow-save");
+    assert_eq!(rt.state.workflow_editor.error, None);
+    let (a, b) = (rt.state.workflow_editor.steps[0].id, rt.state.workflow_editor.steps[1].id);
+    assert!(a.0 != 0 && b.0 != 0 && a != b, "the core's ids came back: {a:?} {b:?}");
+    // B goes first, then A.
+    press(&mut rt, "workflow-step-0");
+    press(&mut rt, "step-next-none");
+    let (from, to) = (at(&rt, "workflow-start-out"), at(&rt, "workflow-step-1-in"));
+    drag(&mut rt, from, to);
+    press(&mut rt, "workflow-step-1");
+    press(&mut rt, "step-next-0");
+    assert_eq!(rt.state.workflow_editor.chain(), [1, 0]);
+    press(&mut rt, "workflow-save");
+    assert_eq!(rt.state.workflow_editor.error, None);
+    let saved: Vec<_> = rt.state.core.workflows()[0].spec.steps.iter().map(|s| (s.id, s.text().to_string())).collect();
+    assert_eq!(saved, [(b, "Step 1".to_string()), (a, "Step 0".to_string())]);
+}
+
+#[test]
+fn selecting_a_step_shows_the_panel_it_was_hidden() {
+    let mut rt = canvas(scenes::workflow);
+    press(&mut rt, "workflow-panel-toggle");
+    assert!(!visible(&rt, "workflow-panel"));
+    press(&mut rt, "workflow-step-0");
+    assert!(visible(&rt, "workflow-inspector"));
+}
+
+#[test]
+fn a_palette_drop_catches_a_line_as_near_on_screen_at_any_zoom() {
+    let mut rt = canvas(scenes::workflow);
+    for _ in 0..3 {
+        press(&mut rt, "workflow-zoom-in");
+    }
+    let zoom = rt.state.workflow_editor.camera.zoom;
+    assert!(zoom > 1.5, "zoomed in: {zoom}");
+    let (x, y) = between(&rt, "workflow-step-0-out", "workflow-step-1-in");
+    // 24 points to the side is too far, whatever the zoom: it goes after the last step.
+    let chip = at(&rt, "palette-ask");
+    drag(&mut rt, chip, (x + 24.0, y));
+    assert_eq!(rt.state.workflow_editor.chain(), [0, 1, 2, 3]);
+    // 10 points to the side goes into the line.
+    let (x, y) = between(&rt, "workflow-step-0-out", "workflow-step-1-in");
+    let chip = at(&rt, "palette-approval");
+    drag(&mut rt, chip, (x + 10.0, y));
+    assert_eq!(rt.state.workflow_editor.chain(), [0, 4, 1, 2, 3]);
+}
+
+/// The key of the element with keyboard focus.
+fn focused(rt: &Runtime<App>) -> Option<String> {
+    rt.elements().into_iter().find(|e| e.focused && !e.exiting).and_then(|e| e.key)
+}
+
+#[test]
+fn focus_stays_on_its_step_when_another_goes() {
+    let mut rt = canvas(scenes::workflow);
+    for _ in 0..80 {
+        if focused(&rt).as_deref() == Some("workflow-step-2") {
+            break;
+        }
+        key(&mut rt, rune::Key::Tab, false);
+    }
+    assert_eq!(focused(&rt).as_deref(), Some("workflow-step-2"), "Tab reaches the third step");
+    set(&mut rt, |app| app.remove_canvas_step(1));
+    assert_eq!(focused(&rt).as_deref(), Some("workflow-step-2"), "the same card keeps focus");
+    assert_eq!(rt.state.workflow_editor.steps[1].text.text, "Commit `notes.md` and post a one-line summary.");
+}
+
+/// A press at a point, as a hand does.
+fn click(rt: &mut Runtime<App>, (x, y): (f32, f32)) {
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(1.0 / 60.0);
+}
+
+fn between(rt: &Runtime<App>, a: &str, b: &str) -> (f32, f32) {
+    let (a, b) = (at(rt, a), at(rt, b));
+    ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0)
+}
+
+#[test]
+fn a_selected_step_shows_in_the_panel_and_its_edits_save() {
+    use rtveli_core::model::AgentId;
+    let mut rt = canvas(scenes::workflow);
+    press(&mut rt, "workflow-step-0");
+    assert!(visible(&rt, "workflow-inspector") && !visible(&rt, "workflow-name"), "the inspector replaces the form");
+    assert_eq!(rt.find("inspector-title").map(|_| ()), Some(()));
+    press(&mut rt, "step-agent-2");
+    set(&mut rt, |app| app.workflow_editor.steps[0].text = TextEdit::new("Write the notes."));
+    press(&mut rt, "workflow-save");
+    assert_eq!(rt.state.workflow_editor.error, None);
+    let step = &rt.state.core.workflows()[0].spec.steps[0];
+    assert_eq!((step.agent(), step.text()), (Some(AgentId(2)), "Write the notes."));
+    press(&mut rt, "workflow-back");
+    assert!(visible(&rt, "workflow-name"), "back to the workflow's own fields");
+}
+
+#[test]
+fn removing_a_step_joins_the_ones_around_it() {
+    let mut rt = canvas(scenes::workflow);
+    press(&mut rt, "workflow-step-1");
+    press(&mut rt, "step-remove");
+    assert_eq!(rt.state.workflow_editor.chain(), [0, 1]);
+    assert!(!visible(&rt, "workflow-inspector"));
+    press(&mut rt, "workflow-save");
+    assert_eq!(saved_steps(&rt), ["Write this", "Commit `notes.md`"]);
+}
+
+#[test]
+fn goes_on_to_reconnects_the_steps() {
+    let mut rt = canvas(scenes::workflow);
+    press(&mut rt, "workflow-step-0");
+    press(&mut rt, "step-next-2");
+    assert_eq!(rt.state.workflow_editor.chain(), [0, 2], "the approval is left loose");
+    press(&mut rt, "workflow-step-2");
+    press(&mut rt, "step-next-1");
+    assert_eq!(rt.state.workflow_editor.chain(), [0, 2, 1]);
+    press(&mut rt, "workflow-save");
+    assert_eq!(saved_steps(&rt), ["Write this", "Commit `notes.md`", "Read `notes.md`."]);
+}
+
+#[test]
+fn a_line_can_be_selected_and_taken_away() {
+    use crate::app::{Node, Selected};
+    let mut rt = canvas(scenes::workflow);
+    let middle = between(&rt, "workflow-step-0-out", "workflow-step-1-in");
+    click(&mut rt, middle);
+    assert_eq!(rt.state.workflow_editor.selected, Some(Selected::Line(Node::Step(0))));
+    press(&mut rt, "workflow-line-remove");
+    assert_eq!(rt.state.workflow_editor.chain(), [0]);
+    // Delete takes a selected line away too.
+    let middle = between(&rt, "workflow-start-out", "workflow-step-0-in");
+    click(&mut rt, middle);
+    assert_eq!(rt.state.workflow_editor.selected, Some(Selected::Line(Node::Start)));
+    key(&mut rt, rune::Key::Delete, false);
+    assert_eq!(rt.state.workflow_editor.first, None);
+}
+
+#[test]
+fn delete_takes_a_selected_step_away_but_not_from_a_text_field() {
+    let mut rt = canvas(scenes::workflow);
+    press(&mut rt, "workflow-step-0");
+    press(&mut rt, "step-text");
+    key(&mut rt, rune::Key::Backspace, false);
+    key(&mut rt, rune::Key::Delete, false);
+    assert_eq!(rt.state.workflow_editor.steps.len(), 3, "the keys edited the text");
+    press(&mut rt, "workflow-step-1");
+    key(&mut rt, rune::Key::Delete, false);
+    assert_eq!(rt.state.workflow_editor.steps.len(), 2);
+}
+
+#[test]
+fn fit_keeps_the_cards_readable() {
+    let rt = canvas(scenes::workflow_many);
+    let zoom = rt.state.workflow_editor.camera.zoom;
+    assert!(zoom >= 0.75, "40 steps scroll down rather than shrink: {zoom}");
+    assert!(visible(&rt, "workflow-step-0"), "the first step shows at the top");
+}
+
+/// The workflow scene in a window too narrow for the panel beside the canvas.
+fn narrow_canvas() -> Runtime<App> {
+    let mut app = App::new(Core::in_memory(Arc::new(|| {})).unwrap());
+    scenes::workflow(&mut app);
+    let mut rt = Runtime::new(app, ui::view, (760.0, 560.0), Env::new(true, 2.0));
+    rt.poll = Some(poll);
+    rt.on_key = Some(crate::on_key);
+    for _ in 0..10 {
+        rt.frame(1.0 / 60.0);
+    }
+    rt
+}
+
+#[test]
+fn the_narrow_panel_floats_open_on_a_selection_and_closes() {
+    let mut rt = narrow_canvas();
+    assert!(rt.state.workflow_editor.narrow());
+    assert!(!visible(&rt, "workflow-panel"), "closed until wanted");
+    assert!(rt.state.workflow_editor.camera.zoom >= 0.75);
+    press(&mut rt, "workflow-step-0");
+    assert!(visible(&rt, "workflow-inspector"));
+    key(&mut rt, rune::Key::Escape, false);
+    assert!(!visible(&rt, "workflow-panel"), "Escape closes it");
+    assert_eq!(rt.state.pane, Pane::WorkflowEditor, "and leaves the editor open");
+    press(&mut rt, "workflow-panel-toggle");
+    assert!(visible(&rt, "workflow-name"));
+    press(&mut rt, "workflow-panel-close");
+    assert!(!visible(&rt, "workflow-panel"));
 }
 
 #[test]

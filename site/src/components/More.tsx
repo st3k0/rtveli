@@ -8,7 +8,7 @@ import { Kicker, Section } from "./ui";
 // than its frame the picture is drawn, and how much of its width and height is cut off at the
 // left and the top.
 const CROPS: Record<ShotName, { zoom: number; x: number; y: number }> = {
-  workflow: { zoom: 1.75, x: 0.265, y: 0.06 },
+  workflow: { zoom: 2.1, x: 0.268, y: 0.13 },
   plan: { zoom: 2, x: 0.265, y: 0.07 },
   steps: { zoom: 1.75, x: 0.265, y: 0.08 },
   usage: { zoom: 2.1, x: 0.265, y: 0.085 },

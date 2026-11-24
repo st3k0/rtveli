@@ -1050,9 +1050,9 @@ fn report_workflow(channel: ChannelId, ada: AgentId, schedule: Option<Schedule>)
         channel,
         schedule,
         steps: vec![
-            Step::Ask { agent: ada, text: "Write this week's report.".into() },
-            Step::Approve { text: "Publish the report?".into() },
-            Step::Ask { agent: ada, text: "Publish it.".into() },
+            Step::ask(ada, "Write this week's report."),
+            Step::approve("Publish the report?"),
+            Step::ask(ada, "Publish it."),
         ],
         enabled: true,
     }
@@ -1154,10 +1154,8 @@ fn a_step_that_fails_stops_the_run_unless_a_fallback_carries_on() {
         AgentSpec { provider: fake(&["--limited"]), fallback: Some(fake(&[])), ..spec("Grace", dir.path(), "") },
     );
     let launch = group(&mut core, "launch", &[stuck, rescued]);
-    let one_step = |agent| WorkflowSpec {
-        steps: vec![Step::Ask { agent, text: "Write it.".into() }],
-        ..report_workflow(launch, agent, None)
-    };
+    let one_step =
+        |agent| WorkflowSpec { steps: vec![Step::ask(agent, "Write it.")], ..report_workflow(launch, agent, None) };
     let failing = create_workflow(&mut core, WorkflowSpec { name: "Stuck".into(), ..one_step(stuck) });
     let carried = create_workflow(&mut core, WorkflowSpec { name: "Rescued".into(), ..one_step(rescued) });
     core.execute(Command::RunWorkflow { workflow: failing }).unwrap();
@@ -1185,6 +1183,52 @@ fn workflows_only_ask_agents_in_their_channel_and_stop_with_it() {
     core.execute(Command::Cancel { channel: launch }).unwrap();
     settle(&mut core);
     assert_eq!(status_of(&core, report), Some(RunStatus::Cancelled));
+}
+
+fn step_ids(core: &Core, workflow: WorkflowId) -> Vec<u32> {
+    core.workflow(workflow).map(|w| w.spec.steps.iter().map(|s| s.id.0).collect()).unwrap_or_default()
+}
+
+#[test]
+fn creating_a_workflow_gives_its_steps_unique_ids() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let launch = group(&mut core, "launch", &[ada]);
+    let report = create_workflow(&mut core, report_workflow(launch, ada, None));
+    assert_eq!(step_ids(&core, report), [1, 2, 3]);
+}
+
+#[test]
+fn updating_a_workflow_keeps_its_step_ids_and_gives_new_steps_fresh_ones() {
+    use rtveli_core::model::Point;
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let launch = group(&mut core, "launch", &[ada]);
+    let report = create_workflow(&mut core, report_workflow(launch, ada, None));
+    let mut edited = core.workflow(report).unwrap().spec.clone();
+    edited.steps.remove(0);
+    edited.steps[1].at = Some(Point { x: 80, y: 200 });
+    edited.steps.insert(0, Step::ask(ada, "Read last week's report."));
+    core.execute(Command::UpdateWorkflow { workflow: report, spec: edited }).unwrap();
+    assert_eq!(step_ids(&core, report), [4, 2, 3], "the new step comes after the largest id");
+    assert_eq!(core.workflow(report).unwrap().spec.steps[2].at, Some(Point { x: 80, y: 200 }));
+}
+
+#[test]
+fn duplicate_step_ids_are_given_fresh_ones() {
+    use rtveli_core::model::StepId;
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let launch = group(&mut core, "launch", &[ada]);
+    let mut twins = report_workflow(launch, ada, None);
+    for step in &mut twins.steps {
+        step.id = StepId(5);
+    }
+    let report = create_workflow(&mut core, twins);
+    assert_eq!(step_ids(&core, report), [5, 6, 7], "the first keeps its id");
 }
 
 // People (shared workspaces)

@@ -6,8 +6,8 @@
 //! restarts, for the user's answer. Runs are stored as they go.
 
 use rtveli_model::{
-    ActivityKind, AgentRef, Author, ChannelId, MessageBody, Run, RunId, RunStatus, RunTrigger, Step, Timestamp,
-    Workflow, WorkflowId, WorkflowSpec,
+    ActivityKind, AgentRef, Author, ChannelId, MessageBody, Run, RunId, RunStatus, RunTrigger, Step, StepId, StepKind,
+    Timestamp, Workflow, WorkflowId, WorkflowSpec,
 };
 use rtveli_store::StoreError;
 
@@ -100,10 +100,11 @@ impl Core {
         let mut spec = spec.clone();
         spec.name = spec.name.trim().to_string();
         for step in &mut spec.steps {
-            match step {
-                Step::Ask { text, .. } | Step::Approve { text } => *text = text.trim().to_string(),
+            match &mut step.kind {
+                StepKind::Ask { text, .. } | StepKind::Approve { text } => *text = text.trim().to_string(),
             }
         }
+        give_step_ids(&mut spec.steps);
         if let Some(schedule) = &mut spec.schedule {
             schedule.days.sort();
             schedule.days.dedup();
@@ -111,10 +112,10 @@ impl Core {
         spec.validate()?;
         let channel = self.channel(spec.channel).ok_or(StoreError::NoSuchChannel(spec.channel))?;
         for step in &spec.steps {
-            if let Step::Ask { agent, .. } = step
-                && !channel.is_member(*agent)
+            if let Some(agent) = step.agent()
+                && !channel.is_member(agent)
             {
-                let name = self.agent(*agent).map_or_else(|| "That agent".to_string(), |a| a.name().to_string());
+                let name = self.agent(agent).map_or_else(|| "That agent".to_string(), |a| a.name().to_string());
                 return Err(CoreError::NotInChannel { agent: name, channel: channel.name().to_string() });
             }
         }
@@ -151,8 +152,8 @@ impl Core {
             return self.finish(run_id, RunStatus::Done, "");
         };
         let number = run.step + 1;
-        let status = match step {
-            Step::Ask { agent, text } => {
+        let status = match step.kind {
+            StepKind::Ask { agent, text } => {
                 let Some(name) = self.agent(agent).map(|a| a.name().to_string()) else {
                     return self.finish(run_id, RunStatus::Failed, &format!("step {number}'s agent was deleted"));
                 };
@@ -174,7 +175,7 @@ impl Core {
                 self.start_next(key);
                 RunStatus::Running
             }
-            Step::Approve { text } => {
+            StepKind::Approve { text } => {
                 let body =
                     MessageBody::Approval { workflow: flow.name().to_string(), run: run_id, text, approved: None };
                 if self.post(channel, Author::System, body).is_none() {
@@ -351,6 +352,25 @@ impl Core {
                 tracing::error!(%channel, "could not store a message: {e}");
                 None
             }
+        }
+    }
+}
+
+/// Give every step without an id, or with an id an earlier step already has, a fresh one, so ids
+/// are unique within the workflow and steps that had one keep it across edits.
+fn give_step_ids(steps: &mut [Step]) {
+    let mut taken: std::collections::HashSet<StepId> = steps.iter().map(|s| s.id).collect();
+    let mut seen = std::collections::HashSet::new();
+    let mut last = steps.iter().map(|s| s.id.0).max().unwrap_or(0);
+    for step in steps {
+        if step.id == StepId::default() || !seen.insert(step.id) {
+            // Past the largest id, or, if a client sent the largest there is, the lowest free one.
+            let fresh =
+                last.checked_add(1).unwrap_or_else(|| (1..).find(|n| !taken.contains(&StepId(*n))).unwrap_or(0));
+            last = last.max(fresh);
+            step.id = StepId(fresh);
+            taken.insert(step.id);
+            seen.insert(step.id);
         }
     }
 }

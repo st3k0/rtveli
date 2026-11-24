@@ -260,11 +260,21 @@
       "schedule": null,
       "steps": [
         {
+          "id": 1,
+          "at": {
+            "x": 0,
+            "y": 0
+          },
           "type": "ask",
           "agent": 1,
           "text": "Run the release checks."
         },
         {
+          "id": 2,
+          "at": {
+            "x": 280,
+            "y": 0
+          },
           "type": "approve",
           "text": "Ship it?"
         }
@@ -297,6 +307,7 @@
       },
       "steps": [
         {
+          "id": 1,
           "type": "ask",
           "agent": 3,
           "text": "Write the harvest notes."

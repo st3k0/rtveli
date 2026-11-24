@@ -1,19 +1,80 @@
-//! The workflow form: name, channel, schedule and steps; save, run now, or delete.
+//! The workflow editor: its steps on a canvas, the panel beside it with the workflow's name,
+//! channel and schedule, and the footer to save, run now, or delete.
 
 use rtveli_core::model::{ChannelKind, RunStatus, Weekday};
 use rtveli_i18n::{mark, tr, trf};
-use rune::{El, col, row, spacer, text};
-use rune_kit::{Button, ButtonVariant, Checkbox, Kit, TextArea, TextInput};
+use rune::{El, col, el, row, spacer, text};
+use rune_kit::{Button, ButtonVariant, Checkbox, Field, IconButton, IconButtonVariant, Kit, TextArea, TextInput};
 
-use super::form::{self, Delete};
-use super::style;
-use crate::app::{App, StepKind};
+use super::{form, header_bar, icons, separator, style};
+use crate::app::{App, Node, StepType};
+
+/// The docked panel's width.
+const PANEL: f32 = 320.0;
 
 pub fn view(app: &App, k: &Kit) -> El {
     let editor = &app.workflow_editor;
     let editing = editor.workflow.and_then(|id| app.core.workflow(id));
     let title = editing.map_or_else(|| mark("New workflow").to_string(), |w| trf("Edit {name}", &[("name", w.name())]));
+    let header = header_bar("workflow-editor-header").child(style::header_title(tr(&title), k)).child(spacer()).child(
+        IconButton::new(&icons::PANEL_RIGHT)
+            .variant(IconButtonVariant::GhostMuted)
+            .label(tr("Show or hide the panel"))
+            .help(tr("Show or hide the panel"))
+            .on_press(App::toggle_workflow_panel)
+            .build(k)
+            .key("workflow-panel-toggle"),
+    );
+    let narrow = editor.narrow();
+    let mut body = row()
+        .key("workflow-body")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .on_drawn_layout(App::workflow_body_drawn)
+        .child(super::workflow_canvas::view(app, k));
+    if narrow && editor.panel_floating {
+        let width = 320.0_f32.min(editor.body_width - 48.0);
+        let close = IconButton::new(&icons::X)
+            .variant(IconButtonVariant::GhostMuted)
+            .label(tr("Close"))
+            .on_press(App::close_workflow_panel)
+            .build(k)
+            .key("workflow-panel-close");
+        let panel = panel(app, k).w(width).radius(style::R_CARD).border(1.0, k.c.border_weak);
+        let floating = el()
+            .pin(None, Some(style::S), Some(style::S), Some(style::S))
+            .w(width)
+            .child(panel)
+            .child(close.absolute(width - 40.0, style::S));
+        // Over the canvas's palette and zoom controls, which are raised over the cards.
+        body = body.child(style::float(floating).raise());
+    } else if !narrow && !editor.panel_hidden {
+        body = body.child(el().w(1.0).h_full().fill(k.c.border_weak)).child(panel(app, k).w(PANEL));
+    }
+    col()
+        .key("workflow-editor")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .child(header)
+        .child(separator(k))
+        .child(body)
+        .child(separator(k))
+        .child(footer(app, narrow, k))
+}
 
+/// The side panel: the selected step, or the workflow's name, channel and schedule, then its
+/// runs.
+fn panel(app: &App, k: &Kit) -> El {
+    let editor = &app.workflow_editor;
+    if let Some(step) = editor.selected_step() {
+        return col()
+            .key("workflow-panel")
+            .h_full()
+            .fill(k.c.bg_base)
+            .child(super::scrolling("workflow-panel-scroll", inspector(app, step, k)));
+    }
     let name = TextInput::new(&editor.name)
         .placeholder(tr("Weekly report"))
         .label(tr("Name"))
@@ -21,11 +82,13 @@ pub fn view(app: &App, k: &Kit) -> El {
         .on_edit(|s: &mut App| &mut s.workflow_editor.name)
         .build(k)
         .key("workflow-name");
-    let mut fields = vec![form::field(mark("Name"), mark("What the workflow does, in a few words."), name, k)];
-    fields.push(channel_picker(app, k));
-    fields.extend(schedule_fields(app, k));
-    fields.push(steps(app, k));
-    let paused = form::described(
+    let mut fields = col().w_full().padding(style::L).gap(style::XL);
+    fields = fields.child(form::field(mark("Name"), mark("What the workflow does, in a few words."), name, k));
+    fields = fields.child(channel_picker(app, k));
+    for field in schedule_fields(app, k) {
+        fields = fields.child(field);
+    }
+    fields = fields.child(form::described(
         Checkbox::new(editor.paused)
             .label(tr("Paused"))
             .on_toggle(|s: &mut App| s.workflow_editor.paused = !s.workflow_editor.paused)
@@ -33,37 +96,202 @@ pub fn view(app: &App, k: &Kit) -> El {
             .key("workflow-paused"),
         &tr("A paused workflow keeps its schedule but doesn't run on it."),
         k,
-    );
-    fields.push(paused);
+    ));
     if let Some(id) = editor.workflow {
-        fields.push(status_line(app, id, k));
-        fields.push(past_runs(app, k));
+        fields = fields.child(status_line(app, id, k)).child(past_runs(app, k));
     }
-    if let Some(error) = &editor.error {
-        fields.push(form::error("workflow-error", error, k));
+    col().key("workflow-panel").h_full().fill(k.c.bg_base).child(super::scrolling("workflow-panel-scroll", fields))
+}
+
+/// "Step 2 · Ask an agent", or "Not connected · …" for a step off the chain.
+fn step_title(app: &App, step: usize) -> String {
+    let editor = &app.workflow_editor;
+    let Some(fields) = editor.steps.get(step) else { return String::new() };
+    match (editor.chain().iter().position(|&c| c == step), fields.kind) {
+        (Some(n), StepType::Ask) => trf("Step {number} \u{b7} Ask an agent", &[("number", &(n + 1).to_string())]),
+        (Some(n), StepType::Approve) => {
+            trf("Step {number} \u{b7} Wait for approval", &[("number", &(n + 1).to_string())])
+        }
+        (None, _) => trf("Not connected \u{b7} {name}", &[("name", &step_name(app, step))]),
     }
-    let delete = editing.map(|w| Delete {
-        question: trf("Delete \u{201c}{name}\u{201d} and its runs?", &[("name", w.name())]),
-        label: mark("Delete workflow"),
-        confirming: editor.confirm_delete,
-        press: App::delete_workflow,
-    });
-    let save = if editing.is_some() { mark("Save") } else { mark("Create workflow") };
-    let mut actions = form::actions("workflow", save, App::save_workflow, app.selected.is_some(), delete, k);
-    actions = row()
-        .w_full()
-        .gap(8.0)
-        .center_y()
-        .child(
-            Button::new(tr("Run now"))
-                .variant(ButtonVariant::Neutral)
-                .on_press(App::run_workflow)
+}
+
+/// Who does a step: its agent's name, or "Your approval".
+fn step_name(app: &App, step: usize) -> String {
+    match app.workflow_editor.steps.get(step) {
+        Some(s) if s.kind == StepType::Approve => tr("Your approval"),
+        Some(s) => s.agent.and_then(|a| app.core.agent(a)).map(|a| a.name().to_string()).unwrap_or_default(),
+        None => String::new(),
+    }
+}
+
+/// A choice of the step that runs next: "Step 3 · Rusa", or "Not connected · Rusa".
+fn next_label(app: &App, step: usize) -> String {
+    let name = step_name(app, step);
+    match app.workflow_editor.chain().iter().position(|&c| c == step) {
+        Some(n) => trf("Step {number} \u{b7} {name}", &[("number", &(n + 1).to_string()), ("name", &name)]),
+        None => trf("Not connected \u{b7} {name}", &[("name", &name)]),
+    }
+}
+
+/// The selected step: who does it, what to do, what comes after, and removing it.
+fn inspector(app: &App, i: usize, k: &Kit) -> El {
+    let editor = &app.workflow_editor;
+    let Some(step) = editor.steps.get(i) else { return el() };
+    let back = Button::new(tr("Workflow"))
+        .variant(ButtonVariant::GhostMuted)
+        .icon(&icons::CHEVRON_LEFT)
+        .on_press(App::deselect_canvas)
+        .build(k)
+        .key("workflow-back");
+    let mut fields =
+        col().key("workflow-inspector").w_full().padding(style::L).gap(style::XL).child(row().child(back)).child(
+            text(step_title(app, i)).key("inspector-title").font(k.ty.ui_medium).color(k.c.text_base).wrap().w_full(),
+        );
+    if step.kind == StepType::Ask {
+        let members: Vec<_> = editor
+            .channel
+            .and_then(|c| app.core.channel(c))
+            .map(|c| c.spec.members.iter().filter_map(|&a| app.core.agent(a)).collect())
+            .unwrap_or_default();
+        let agents = if members.is_empty() {
+            text(tr("This channel has no agents yet.")).font(k.ty.small).color(k.c.warning.fg).wrap().w_full()
+        } else {
+            let mut chips = row().key("step-agents").w_full().gap(style::S).flex_wrap();
+            for agent in members {
+                let id = agent.id;
+                chips = chips.child(form::chip(
+                    format!("step-agent-{}", id.0),
+                    agent.name().to_string(),
+                    step.agent == Some(id),
+                    Some(super::avatar::agent(app, id, style::FACE_INLINE)),
+                    Box::new(move |s: &mut App| s.set_step_agent(i, id)),
+                    k,
+                ));
+            }
+            chips
+        };
+        fields = fields.child(form::group(mark("Agent"), "", agents, k));
+    }
+    let (label, placeholder) = match step.kind {
+        StepType::Ask => {
+            (tr("What to do"), tr("What to do. For example: Write this week's report in report.md, from the git log."))
+        }
+        StepType::Approve => {
+            (tr("What to check"), tr("What to check before going on. For example: Read report.md. Publish it?"))
+        }
+    };
+    let area = TextArea::new(&step.text)
+        .placeholder(placeholder)
+        .label(label.clone())
+        .width(None)
+        .rows(4)
+        .on_edit(move |s: &mut App| &mut s.workflow_editor.steps[i].text)
+        .build(k)
+        .key("step-text");
+    fields = fields.child(Field::new().label(label).control(area).build(k));
+    let choice = |key: String, label: String, chosen: bool| {
+        style::list_row(key, label.clone(), chosen, k)
+            .child(text(label).font(k.ty.ui).color(k.c.text_base).truncate().shrink())
+    };
+    let mut next = col().key("step-next").w_full().gap(2.0).child(
+        choice("step-next-none".into(), tr("Nothing, the workflow ends here"), step.next.is_none())
+            .on_press(move |s: &mut App| s.set_step_next(i, None)),
+    );
+    for j in (0..editor.steps.len()).filter(|&j| j != i && !editor.would_loop(Node::Step(i), j)) {
+        next = next.child(
+            choice(format!("step-next-{}", editor.steps[j].serial), next_label(app, j), step.next == Some(j))
+                .on_press(move |s: &mut App| s.set_step_next(i, Some(j))),
+        );
+    }
+    fields = fields.child(form::group(
+        mark("Goes on to"),
+        mark("The step after this one. You can also drag from the dot on its bottom edge."),
+        next,
+        k,
+    ));
+    fields.child(
+        row().child(
+            Button::new(tr("Remove step"))
+                .variant(ButtonVariant::GhostMuted)
+                .icon(&icons::TRASH_2)
+                .on_press(move |s: &mut App| s.remove_canvas_step(i))
                 .build(k)
-                .key("workflow-run"),
-        )
-        .child(actions.grow(1.0));
-    fields.push(actions);
-    form::page("workflow-editor", &title, fields, k)
+                .key("step-remove"),
+        ),
+    )
+}
+
+/// Delete at the left; the save error, Run now, Cancel and Save at the right.
+fn footer(app: &App, narrow: bool, k: &Kit) -> El {
+    let editor = &app.workflow_editor;
+    let editing = editor.workflow.and_then(|id| app.core.workflow(id));
+    let mut bar = row().key("workflow-actions").w_full().px(style::PAGE).py(style::M).gap(style::S).center_y();
+    if let Some(workflow) = editing {
+        bar = if editor.confirm_delete {
+            bar.child(
+                text(trf("Delete \u{201c}{name}\u{201d} and its runs?", &[("name", workflow.name())]))
+                    .font(k.ty.ui)
+                    .color(k.c.danger.fg)
+                    .wrap()
+                    .shrink(),
+            )
+            .child(
+                Button::new(tr("Delete"))
+                    .variant(ButtonVariant::Danger)
+                    .on_press(App::delete_workflow)
+                    .build(k)
+                    .key("workflow-confirm-delete"),
+            )
+        } else if narrow {
+            bar.child(
+                IconButton::new(&icons::TRASH_2)
+                    .variant(IconButtonVariant::GhostMuted)
+                    .label(tr("Delete workflow"))
+                    .help(tr("Delete workflow"))
+                    .on_press(App::delete_workflow)
+                    .build(k)
+                    .key("workflow-delete"),
+            )
+        } else {
+            bar.child(
+                Button::new(tr("Delete workflow"))
+                    .variant(ButtonVariant::GhostMuted)
+                    .icon(&icons::TRASH_2)
+                    .on_press(App::delete_workflow)
+                    .build(k)
+                    .key("workflow-delete"),
+            )
+        };
+    }
+    bar = bar.child(spacer());
+    if let Some(error) = &editor.error {
+        bar =
+            bar.child(text(error.clone()).key("workflow-error").font(k.ty.small).color(k.c.danger.fg).wrap().shrink());
+    }
+    bar = bar.child(
+        Button::new(tr("Run now"))
+            .variant(ButtonVariant::Neutral)
+            .on_press(App::run_workflow)
+            .build(k)
+            .key("workflow-run"),
+    );
+    if app.selected.is_some() {
+        bar = bar.child(
+            Button::new(tr("Cancel"))
+                .variant(ButtonVariant::GhostMuted)
+                .on_press(App::close_editor)
+                .build(k)
+                .key("workflow-cancel"),
+        );
+    }
+    bar.child(
+        Button::new(if editing.is_some() { tr("Save") } else { tr("Create workflow") })
+            .variant(ButtonVariant::Submit)
+            .on_press(App::save_workflow)
+            .build(k)
+            .key("workflow-save"),
+    )
 }
 
 fn channel_picker(app: &App, k: &Kit) -> El {
@@ -77,23 +305,19 @@ fn channel_picker(app: &App, k: &Kit) -> El {
             .w_full();
         return form::group(mark("Channel"), mark("Steps are posted here, and its agents do them."), note, k);
     }
-    let labels: Vec<String> = groups.iter().map(|c| format!("#{}", c.name())).collect();
-    let ids: Vec<_> = groups.iter().map(|c| c.id).collect();
-    let chosen = ids.iter().position(|&id| Some(id) == app.workflow_editor.channel);
-    let picker = style::segmented(
-        "workflow-channel",
-        tr("Channel"),
-        &labels,
-        chosen,
-        false,
-        move |s: &mut App, i| {
-            if let Some(&channel) = ids.get(i) {
-                s.set_workflow_channel(channel);
-            }
-        },
-        k,
-    );
-    form::field(mark("Channel"), mark("Steps are posted here, and its agents do them."), picker, k)
+    let mut chips = row().key("workflow-channel").w_full().gap(style::S).flex_wrap();
+    for channel in groups {
+        let id = channel.id;
+        chips = chips.child(form::chip(
+            format!("workflow-channel-{}", id.0),
+            format!("#{}", channel.name()),
+            app.workflow_editor.channel == Some(id),
+            None,
+            Box::new(move |s: &mut App| s.set_workflow_channel(id)),
+            k,
+        ));
+    }
+    form::group(mark("Channel"), mark("Steps are posted here, and its agents do them."), chips, k)
 }
 
 fn schedule_fields(app: &App, k: &Kit) -> Vec<El> {
@@ -138,110 +362,6 @@ fn schedule_fields(app: &App, k: &Kit) -> Vec<El> {
         out.push(form::field(mark("Time"), mark("24-hour, like 09:00 or 18:30."), time, k));
     }
     out
-}
-
-fn steps(app: &App, k: &Kit) -> El {
-    let editor = &app.workflow_editor;
-    let members: Vec<_> = editor
-        .channel
-        .and_then(|c| app.core.channel(c))
-        .map(|c| c.spec.members.iter().filter_map(|&a| app.core.agent(a)).collect())
-        .unwrap_or_default();
-    let mut list = col().key("workflow-steps").w_full().gap(14.0);
-    for (i, step) in editor.steps.iter().enumerate() {
-        let kind = style::segmented(
-            &format!("step-{i}-kind"),
-            tr("Step kind"),
-            &[tr("Ask an agent"), tr("Approval")],
-            Some(usize::from(step.kind == StepKind::Approve)),
-            false,
-            move |s: &mut App, choice| {
-                if let Some(step) = s.workflow_editor.steps.get_mut(i) {
-                    step.kind = if choice == 1 { StepKind::Approve } else { StepKind::Ask };
-                }
-            },
-            k,
-        );
-        let header = row()
-            .w_full()
-            .gap(10.0)
-            .center_y()
-            .child(
-                text(trf("Step {number}", &[("number", &(i + 1).to_string())]))
-                    .font(k.ty.ui_medium)
-                    .color(k.c.text_base),
-            )
-            .child(kind)
-            .child(spacer())
-            .child(
-                Button::new(tr("Remove"))
-                    .variant(ButtonVariant::GhostMuted)
-                    .on_press(move |s: &mut App| s.remove_step(i))
-                    .build(k)
-                    .key(format!("step-{i}-remove")),
-            );
-        let mut card = style::card(k).gap(style::S).padding(style::M).child(header);
-        if step.kind == StepKind::Ask {
-            if members.is_empty() {
-                card = card.child(text(tr("This channel has no agents yet.")).font(k.ty.small).color(k.c.warning.fg));
-            } else {
-                let names: Vec<String> = members.iter().map(|a| a.name().to_string()).collect();
-                let ids: Vec<_> = members.iter().map(|a| a.id).collect();
-                let chosen = ids.iter().position(|&id| Some(id) == step.agent);
-                card = card.child(row().child(style::segmented(
-                    &format!("step-{i}-agent"),
-                    tr("Agent"),
-                    &names,
-                    chosen,
-                    false,
-                    move |s: &mut App, choice| {
-                        if let (Some(step), Some(&agent)) = (s.workflow_editor.steps.get_mut(i), ids.get(choice)) {
-                            step.agent = Some(agent);
-                        }
-                    },
-                    k,
-                )));
-            }
-        }
-        let placeholder = match step.kind {
-            StepKind::Ask => tr("What to do. For example: Write this week's report in report.md, from the git log."),
-            StepKind::Approve => tr("What to check before going on. For example: Read report.md. Publish it?"),
-        };
-        card = card.child(
-            TextArea::new(&step.text)
-                .placeholder(placeholder)
-                .label(trf("Step {number} text", &[("number", &(i + 1).to_string())]))
-                .width(None)
-                .rows(3)
-                .on_edit(move |s: &mut App| &mut s.workflow_editor.steps[i].text)
-                .build(k)
-                .key(format!("step-{i}-text")),
-        );
-        list = list.child(card);
-    }
-    let add = row()
-        .gap(8.0)
-        .child(
-            Button::new(tr("Add a step"))
-                .variant(ButtonVariant::Neutral)
-                .on_press(|s: &mut App| s.add_step(StepKind::Ask))
-                .build(k)
-                .key("add-ask-step"),
-        )
-        .child(
-            Button::new(tr("Add an approval"))
-                .variant(ButtonVariant::Neutral)
-                .on_press(|s: &mut App| s.add_step(StepKind::Approve))
-                .build(k)
-                .key("add-approval-step"),
-        );
-    list = list.child(add);
-    form::group(
-        mark("Steps"),
-        mark("Each step waits for the one before. An approval waits for you, as long as it takes."),
-        list,
-        k,
-    )
 }
 
 /// Its latest runs: when each started, how, how it ended, and how long it took.

@@ -251,14 +251,13 @@ fn m4_the_weekly_report_runs_on_schedule_and_waits_for_approval() {
             channel: team,
             schedule: Some(Schedule { days: vec![Weekday::Monday], hour: 9, minute: 0 }),
             steps: vec![
-                Step::Ask {
-                    agent: ada,
-                    text: "Write this week's report in report.md: one line per commit in the git log, then one \
-                           sentence of summary. Don't commit it."
-                        .into(),
-                },
-                Step::Approve { text: "Read report.md. Commit it?".into() },
-                Step::Ask { agent: ada, text: "Commit report.md with the message \"Weekly report\".".into() },
+                Step::ask(
+                    ada,
+                    "Write this week's report in report.md: one line per commit in the git log, then one \
+                           sentence of summary. Don't commit it.",
+                ),
+                Step::approve("Read report.md. Commit it?"),
+                Step::ask(ada, "Commit report.md with the message \"Weekly report\"."),
             ],
             enabled: true,
         };

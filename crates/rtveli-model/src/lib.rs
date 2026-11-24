@@ -45,6 +45,6 @@ pub use spend::{
 pub use task::{Hook, HookId, HookSpec, Task, TaskError, TaskId, TaskSpec, TaskStatus, task_from_payload};
 pub use time::Timestamp;
 pub use workflow::{
-    MAX_WORKFLOW_NAME_LEN, Run, RunId, RunStatus, RunTrigger, Schedule, Step, Weekday, Workflow, WorkflowError,
-    WorkflowId, WorkflowSpec,
+    MAX_WORKFLOW_NAME_LEN, Point, Run, RunId, RunStatus, RunTrigger, Schedule, Step, StepId, StepKind, Weekday,
+    Workflow, WorkflowError, WorkflowId, WorkflowSpec,
 };

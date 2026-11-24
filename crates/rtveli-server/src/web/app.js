@@ -840,6 +840,10 @@ function workflowDialog(workflow) {
     kind.addEventListener("change", showAgent);
     showAgent();
     line.fillAgents = fillAgents;
+    // The id and canvas position aren't edited here, but sending them back keeps the step the same
+    // step, wherever the desktop's canvas drew it. A new row has neither; the core numbers it.
+    line.stepId = step.id;
+    line.stepAt = step.at;
     return line;
   };
   stepList.append(...(workflow?.steps ?? [{ type: "ask", agent: membersOf()[0], text: "" }]).map(stepRow));
@@ -876,10 +880,11 @@ function workflowDialog(workflow) {
     const steps = [...stepList.children].map((row) => {
       const type = row.querySelector(".step-kind").value;
       const text = row.querySelector(".step-text").value;
-      if (type === "approve") return { type, text };
+      const kept = { ...(row.stepId ? { id: row.stepId } : {}), ...(row.stepAt ? { at: row.stepAt } : {}) };
+      if (type === "approve") return { ...kept, type, text };
       const agent = Number(row.querySelector(".step-agent").value);
       if (!agent) throw new Error(tr("Each step for an agent needs one from the channel."));
-      return { type, agent, text };
+      return { ...kept, type, agent, text };
     });
     const spec = { name: name.value, channel: Number(channel.value), schedule, steps, enabled: !paused.checked };
     const command = workflow ? { command: "update_workflow", workflow: workflow.id, spec } : { command: "create_workflow", spec };

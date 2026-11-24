@@ -1,0 +1,328 @@
+//! What a hand does on the workflow canvas: presses, drags, keys, scrolls and pinches, and the
+//! panel's toggles.
+
+use rtveli_core::model::Point;
+use rune::{Drag, Key, KeyEvent, MagnifyEvent, Phase, Tx, WheelEvent};
+
+use super::{CanvasDrag, GRID, LINE_HIT, NEAR, Node, STEP_H, STEP_W, Selected, ZOOM_STEP, snap};
+use crate::app::App;
+use crate::app::workflow::{StepFields, StepType};
+
+impl App {
+    fn new_step(&self, kind: StepType) -> StepFields {
+        let agent = self
+            .workflow_editor
+            .channel
+            .and_then(|c| self.core.channel(c))
+            .and_then(|c| c.spec.members.first().copied());
+        StepFields::new(kind, agent)
+    }
+
+    /// A step from the palette, after the chain's last card.
+    pub fn add_canvas_step(&mut self, kind: StepType) {
+        let editor = &self.workflow_editor;
+        let last = editor.last();
+        let at = editor.after(last);
+        let step = StepFields { at, ..self.new_step(kind) };
+        self.workflow_editor.add(step, last);
+    }
+
+    /// Press a card to show it in the panel; Start shows the workflow's own fields.
+    pub fn select_card(&mut self, node: Node) {
+        self.workflow_editor.select(Some(Selected::Card(node)));
+    }
+
+    /// Back from a step to the workflow's own fields.
+    pub fn deselect_canvas(&mut self) {
+        self.workflow_editor.selected = None;
+    }
+
+    /// The selected step goes on to `to`, or ends the workflow.
+    pub fn set_step_next(&mut self, step: usize, to: Option<usize>) {
+        self.workflow_editor.reconnect(Node::Step(step), to);
+    }
+
+    pub fn remove_canvas_step(&mut self, step: usize) {
+        self.workflow_editor.remove_step(step);
+    }
+
+    pub fn set_step_agent(&mut self, step: usize, agent: rtveli_core::model::AgentId) {
+        if let Some(step) = self.workflow_editor.steps.get_mut(step) {
+            step.agent = Some(agent);
+        }
+    }
+
+    pub fn remove_selected_line(&mut self) {
+        if matches!(self.workflow_editor.selected, Some(Selected::Line(_))) {
+            self.workflow_editor.remove_selected();
+        }
+    }
+
+    /// Escape on the workflow editor: a selection goes back to the workflow, then the floating
+    /// panel closes. False when there was neither, so Escape can close the editor.
+    pub fn workflow_escape(&mut self) -> bool {
+        let editor = &mut self.workflow_editor;
+        let floating = editor.narrow() && editor.panel_floating;
+        if editor.selected.is_none() && !floating {
+            return false;
+        }
+        editor.selected = None;
+        if floating {
+            editor.panel_floating = false;
+        }
+        true
+    }
+
+    /// Keys on the canvas (they never reach it from a text field): Delete takes the selection
+    /// away, arrows move the selected card, ⌘= ⌘- ⌘0 zoom, Escape goes back.
+    pub fn canvas_key(&mut self, key: &KeyEvent) -> bool {
+        let editor = &mut self.workflow_editor;
+        let nudge = match key.key {
+            Key::Left => Some((-1, 0)),
+            Key::Right => Some((1, 0)),
+            Key::Up => Some((0, -1)),
+            Key::Down => Some((0, 1)),
+            _ => None,
+        };
+        if let (Some((dx, dy)), Some(Selected::Card(node @ Node::Step(_)))) = (nudge, editor.selected) {
+            let [x, y] = editor.place(node);
+            let at = Point { x: snap(x) + dx * GRID as i32, y: snap(y) + dy * GRID as i32 };
+            editor.move_to(node, at);
+            return true;
+        }
+        match key.key {
+            Key::Backspace | Key::Delete => editor.remove_selected(),
+            Key::Escape => self.workflow_escape(),
+            _ if key.is_command('=') || key.is_command('+') => {
+                self.zoom_canvas(true);
+                true
+            }
+            _ if key.is_command('-') => {
+                self.zoom_canvas(false);
+                true
+            }
+            _ if key.is_command('0') => {
+                self.fit_canvas();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The pointer over the canvas: the line near it lights.
+    pub fn hover_canvas(&mut self, at: Option<[f32; 2]>, tx: &mut Tx) {
+        let editor = &mut self.workflow_editor;
+        let line = at.and_then(|q| editor.line_near(editor.camera.world(q), LINE_HIT / editor.camera.zoom));
+        if line == editor.hover_line {
+            tx.live_only();
+        } else {
+            editor.hover_line = line;
+        }
+    }
+
+    pub fn hover_workflow_card(&mut self, node: Node, inside: bool) {
+        let editor = &mut self.workflow_editor;
+        if inside {
+            editor.hover_card = Some(node);
+        } else if editor.hover_card == Some(node) {
+            editor.hover_card = None;
+        }
+    }
+
+    pub fn drag_card(&mut self, node: Node, d: &mut Drag, tx: &mut Tx) {
+        let editor = &mut self.workflow_editor;
+        match d.phase {
+            Phase::Down => {
+                let [x, y] = editor.place(node);
+                editor.drag = Some(CanvasDrag::Card { node, from: Point { x: x as i32, y: y as i32 } });
+                editor.select(Some(Selected::Card(node)));
+            }
+            Phase::Move => {
+                tx.instant();
+                if let Some(CanvasDrag::Card { from, .. }) = editor.drag {
+                    let z = editor.camera.zoom;
+                    let at = Point { x: from.x + (d.dx / z) as i32, y: from.y + (d.dy / z) as i32 };
+                    editor.move_to(node, at);
+                }
+            }
+            Phase::Up => {
+                if let Some(CanvasDrag::Card { from, .. }) = editor.drag.take() {
+                    let [x, y] = editor.place(node);
+                    let at = if d.cancelled() { from } else { Point { x: snap(x), y: snap(y) } };
+                    editor.move_to(node, at);
+                }
+            }
+        }
+    }
+
+    /// A line drawn from `from`'s out-port. One already there is picked up once the pointer
+    /// moves, and put back unless it's dropped on a step that can take it. A press that doesn't
+    /// move selects the card instead: the port covers the middle of its bottom edge.
+    pub fn drag_line(&mut self, from: Node, d: &mut Drag, tx: &mut Tx) {
+        let editor = &mut self.workflow_editor;
+        let start = editor.out_port(from);
+        let z = editor.camera.zoom;
+        let to = [start[0] + d.dx / z, start[1] + d.dy / z];
+        let moved = d.dx.abs() >= 4.0 || d.dy.abs() >= 4.0;
+        match d.phase {
+            Phase::Down => {
+                let was = editor.next_of(from);
+                editor.drag = Some(CanvasDrag::Line { from, to: start, was });
+            }
+            Phase::Move => {
+                tx.instant();
+                if moved {
+                    editor.set_next(from, None);
+                }
+                if let Some(CanvasDrag::Line { to: end, .. }) = &mut editor.drag {
+                    *end = to;
+                }
+            }
+            Phase::Up => {
+                let Some(CanvasDrag::Line { was, .. }) = editor.drag.take() else { return };
+                let target = editor.step_at(to).filter(|&s| editor.can_connect(from, s));
+                match target {
+                    Some(step) if moved && !d.cancelled() => editor.set_next(from, Some(step)),
+                    _ => editor.set_next(from, was),
+                }
+                if !moved && !d.cancelled() {
+                    editor.select(Some(Selected::Card(from)));
+                }
+            }
+        }
+    }
+
+    /// A step dragged from the palette. `chip` is the chip's drawn rect in the window.
+    pub fn drag_new_step(&mut self, kind: StepType, chip: usize, d: &mut Drag, tx: &mut Tx) {
+        let editor = &self.workflow_editor;
+        let rect = editor.chips.get(chip).copied().unwrap_or_default();
+        let view = editor.viewport;
+        let at = [rect[0] + d.start_x + d.dx - view[0], rect[1] + d.start_y + d.dy - view[1]];
+        // As near on screen at any zoom.
+        let into = editor.line_near(editor.camera.world(at), NEAR / editor.camera.zoom);
+        match d.phase {
+            Phase::Down => self.workflow_editor.drag = Some(CanvasDrag::New { kind, at, into: None }),
+            Phase::Move => {
+                tx.instant();
+                self.workflow_editor.drag = Some(CanvasDrag::New { kind, at, into });
+            }
+            Phase::Up => {
+                self.workflow_editor.drag = None;
+                let on_chip = d.x >= 0.0 && d.y >= 0.0 && d.x < d.w && d.y < d.h;
+                let in_view = at[0] >= 0.0 && at[1] >= 0.0 && at[0] < view[2] && at[1] < view[3];
+                let window = [at[0] + view[0], at[1] + view[1]];
+                // Released on the chip, it's a press, which adds the step itself; on the other
+                // controls, nothing.
+                if d.cancelled() || on_chip || !in_view || self.workflow_editor.over_controls(window) {
+                    return;
+                }
+                let editor = &self.workflow_editor;
+                let p = editor.camera.world(at);
+                let at = Point { x: snap(p[0] - STEP_W / 2.0), y: snap(p[1] - STEP_H / 2.0) };
+                let into = into.unwrap_or_else(|| editor.last());
+                let step = StepFields { at, ..self.new_step(kind) };
+                self.workflow_editor.add(step, into);
+            }
+        }
+    }
+
+    /// Dragging the background pans; a click on it selects the line there, or nothing.
+    pub fn drag_canvas(&mut self, d: &mut Drag, tx: &mut Tx) {
+        let editor = &mut self.workflow_editor;
+        match d.phase {
+            Phase::Down => editor.drag = Some(CanvasDrag::Pan { from: editor.camera.offset }),
+            Phase::Move | Phase::Up => {
+                tx.instant();
+                let Some(CanvasDrag::Pan { from }) = editor.drag else { return };
+                let offset = if d.cancelled() { from } else { [from[0] + d.dx, from[1] + d.dy] };
+                editor.camera.set(offset, editor.camera.zoom);
+                editor.camera.moved |= offset != from;
+                if d.phase == Phase::Up {
+                    editor.drag = None;
+                    if !d.cancelled() && d.dx.abs() < 4.0 && d.dy.abs() < 4.0 {
+                        let line = editor.line_near(editor.camera.world([d.x, d.y]), LINE_HIT / editor.camera.zoom);
+                        editor.selected = line.map(Selected::Line);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Scrolling pans; with ⌘ it zooms about the pointer.
+    pub fn scroll_canvas(&mut self, e: WheelEvent, tx: &mut Tx) -> bool {
+        tx.instant();
+        let camera = &mut self.workflow_editor.camera;
+        camera.moved = true;
+        if e.mods.cmd {
+            camera.zoom_about([e.x, e.y], (e.dy * 0.01).exp());
+        } else {
+            camera.set([camera.offset[0] + e.dx, camera.offset[1] + e.dy], camera.zoom);
+        }
+        true
+    }
+
+    /// A pinch zooms about the pointer.
+    pub fn pinch_canvas(&mut self, e: MagnifyEvent, tx: &mut Tx) -> bool {
+        tx.instant();
+        self.workflow_editor.camera.moved = true;
+        self.workflow_editor.camera.zoom_about([e.x, e.y], 1.0 + e.delta);
+        true
+    }
+
+    /// The zoom buttons: by one step about the viewport's middle.
+    pub fn zoom_canvas(&mut self, zoom_in: bool) {
+        let camera = &mut self.workflow_editor.camera;
+        let middle = [camera.size[0] / 2.0, camera.size[1] / 2.0];
+        camera.moved = true;
+        camera.zoom_about(middle, if zoom_in { ZOOM_STEP } else { 1.0 / ZOOM_STEP });
+    }
+
+    pub fn fit_canvas(&mut self) {
+        self.workflow_editor.fit();
+    }
+
+    /// The viewport was drawn at `rect` (window points): keep the camera on it, framing the cards
+    /// again unless it was moved since they were framed.
+    pub fn canvas_drawn(&mut self, rect: [f32; 4], tx: &mut Tx) {
+        tx.instant();
+        let editor = &mut self.workflow_editor;
+        editor.viewport = rect;
+        editor.camera.size = [rect[2], rect[3]];
+        if !editor.camera.moved {
+            editor.fit();
+        } else {
+            let camera = &mut editor.camera;
+            camera.set(camera.offset, camera.zoom);
+        }
+    }
+
+    pub fn palette_chip_drawn(&mut self, chip: usize, rect: [f32; 4]) {
+        if let Some(r) = self.workflow_editor.chips.get_mut(chip) {
+            *r = rect;
+        }
+    }
+
+    pub fn zoom_drawn(&mut self, rect: [f32; 4]) {
+        self.workflow_editor.zoom_rect = rect;
+    }
+
+    pub fn workflow_body_drawn(&mut self, rect: [f32; 4]) {
+        self.workflow_editor.body_width = rect[2];
+    }
+
+    /// Show or hide the side panel. When the pane is narrow it floats, and starts hidden.
+    pub fn toggle_workflow_panel(&mut self) {
+        let editor = &mut self.workflow_editor;
+        if editor.narrow() {
+            editor.panel_floating = !editor.panel_floating;
+        } else {
+            editor.panel_hidden = !editor.panel_hidden;
+        }
+    }
+
+    /// The floating panel's X.
+    pub fn close_workflow_panel(&mut self) {
+        self.workflow_editor.panel_floating = false;
+        self.workflow_editor.selected = None;
+    }
+}
