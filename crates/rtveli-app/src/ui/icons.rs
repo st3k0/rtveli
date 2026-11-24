@@ -70,6 +70,8 @@ pub static GIFT: Icon = Icon { name: "lucide-gift", view: 24.0, body: r#"<rect x
 pub static HISTORY: Icon = Icon { name: "lucide-history", view: 24.0, body: r#"<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><path d="M3 3v5h5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 7v5l4 2" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>"# };
 pub static REPLY: Icon = Icon { name: "lucide-reply", view: 24.0, body: r#"<path d="M9 17 L4 12 L9 7" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><path d="M20 18v-2a4 4 0 0 0-4-4H4" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>"# };
 pub static SMARTPHONE: Icon = Icon { name: "lucide-smartphone", view: 24.0, body: r#"<rect width="14" height="20" x="5" y="2" rx="2" ry="2" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 18h.01" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>"# };
+pub static CLOCK: Icon = Icon { name: "lucide-clock", view: 24.0, body: r#"<circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 6 L12 12 L16 14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>"# };
+pub static SPLIT: Icon = Icon { name: "lucide-split", view: 24.0, body: r#"<path d="M16 3h5v5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 3H3v5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 22v-8.3a4 4 0 0 0-1.172-2.872L3 3" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><path d="m15 9 6-6" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>"# };
 
 /// Every icon, for tests and previews.
 pub static ALL: &[&Icon] = &[
@@ -136,4 +138,6 @@ pub static ALL: &[&Icon] = &[
     &HISTORY,
     &REPLY,
     &SMARTPHONE,
+    &CLOCK,
+    &SPLIT,
 ];

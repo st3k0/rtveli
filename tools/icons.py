@@ -38,6 +38,8 @@ NAMES = [
     "circle-help", "store", "book-open", "bug", "gift",
     # Activity, replies and phones
     "history", "reply", "smartphone",
+    # Workflow steps: waiting and deciding
+    "clock", "split",
 ]
 
 ROOT = Path(__file__).resolve().parent.parent
