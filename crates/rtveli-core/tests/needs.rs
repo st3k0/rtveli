@@ -137,6 +137,7 @@ fn a_workflow_waits_at_its_approval_step() {
             Step::ask(ada, "Publish it."),
         ],
         enabled: true,
+        start_at: None,
     };
     let Outcome::WorkflowCreated(workflow) = core.execute(Command::CreateWorkflow { spec }).unwrap() else {
         panic!("workflow")

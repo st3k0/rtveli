@@ -1055,6 +1055,7 @@ fn report_workflow(channel: ChannelId, ada: AgentId, schedule: Option<Schedule>)
             Step::ask(ada, "Publish it."),
         ],
         enabled: true,
+        start_at: None,
     }
 }
 
@@ -1214,6 +1215,22 @@ fn updating_a_workflow_keeps_its_step_ids_and_gives_new_steps_fresh_ones() {
     core.execute(Command::UpdateWorkflow { workflow: report, spec: edited }).unwrap();
     assert_eq!(step_ids(&core, report), [4, 2, 3], "the new step comes after the largest id");
     assert_eq!(core.workflow(report).unwrap().spec.steps[2].at, Some(Point { x: 80, y: 200 }));
+}
+
+#[test]
+fn updating_a_workflow_keeps_where_its_start_card_sits() {
+    use rtveli_core::model::Point;
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let launch = group(&mut core, "launch", &[ada]);
+    let placed = WorkflowSpec { start_at: Some(Point { x: -280, y: 40 }), ..report_workflow(launch, ada, None) };
+    let report = create_workflow(&mut core, placed);
+    let mut edited = core.workflow(report).unwrap().spec.clone();
+    edited.name = "Monthly report".into();
+    edited.steps.remove(1);
+    core.execute(Command::UpdateWorkflow { workflow: report, spec: edited }).unwrap();
+    assert_eq!(core.workflow(report).unwrap().spec.start_at, Some(Point { x: -280, y: 40 }));
 }
 
 #[test]

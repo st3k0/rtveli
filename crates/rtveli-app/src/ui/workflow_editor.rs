@@ -3,7 +3,7 @@
 
 use rtveli_core::model::{ChannelKind, RunStatus, Weekday};
 use rtveli_i18n::{mark, tr, trf};
-use rune::{El, col, el, row, spacer, text};
+use rune::{Cx, El, col, el, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, Checkbox, Field, IconButton, IconButtonVariant, Kit, TextArea, TextInput};
 
 use super::{form, header_bar, icons, separator, style};
@@ -12,7 +12,7 @@ use crate::app::{App, Node, StepType};
 /// The docked panel's width.
 const PANEL: f32 = 320.0;
 
-pub fn view(app: &App, k: &Kit) -> El {
+pub fn view(app: &App, k: &Kit, cx: &Cx<App>) -> El {
     let editor = &app.workflow_editor;
     let editing = editor.workflow.and_then(|id| app.core.workflow(id));
     let title = editing.map_or_else(|| mark("New workflow").to_string(), |w| trf("Edit {name}", &[("name", w.name())]));
@@ -32,7 +32,7 @@ pub fn view(app: &App, k: &Kit) -> El {
         .grow(1.0)
         .min_h(0.0)
         .on_drawn_layout(App::workflow_body_drawn)
-        .child(super::workflow_canvas::view(app, k));
+        .child(super::workflow_canvas::view(app, k, cx));
     if narrow && editor.panel_floating {
         let width = 320.0_f32.min(editor.body_width - 48.0);
         let close = IconButton::new(&icons::X)

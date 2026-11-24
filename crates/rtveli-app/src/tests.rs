@@ -178,6 +178,43 @@ fn moving_a_card_moves_where_its_step_is_saved() {
 }
 
 #[test]
+fn dragging_start_moves_it_and_it_opens_where_it_was_put() {
+    use rtveli_core::model::Point;
+    let mut rt = canvas(scenes::workflow);
+    let zoom = rt.state.workflow_editor.camera.zoom;
+    let was = rt.state.workflow_editor.start_at;
+    let (x, y) = at(&rt, "workflow-start");
+    drag(&mut rt, (x, y), (x - 120.0, y + 30.0));
+    let snap = |v: f32| ((v / 16.0).round() * 16.0) as i32;
+    let moved = Point { x: snap(was.x as f32 - 120.0 / zoom), y: snap(was.y as f32 + 30.0 / zoom) };
+    assert_eq!(rt.state.workflow_editor.start_at, moved, "it lands on the grid where it was dropped");
+    let spec = rt.state.workflow_editor.spec(|_| None).map(|s| s.start_at);
+    assert_eq!(spec, Ok(Some(moved)));
+    press(&mut rt, "workflow-save");
+    assert_eq!(rt.state.workflow_editor.error, None);
+    let id = rt.state.core.workflows()[0].id;
+    set(&mut rt, |app| app.edit_workflow(id));
+    assert_eq!(rt.state.workflow_editor.start_at, moved, "reopened, Start is where it was put");
+}
+
+#[test]
+fn a_card_dropped_with_option_held_stays_off_the_grid() {
+    use rtveli_core::model::Point;
+    let mut rt = canvas(scenes::workflow);
+    let zoom = rt.state.workflow_editor.camera.zoom;
+    let was = rt.state.workflow_editor.steps[1].at;
+    let (x, y) = at(&rt, "workflow-step-1");
+    let option = |alt| rune::PhysicalInput::Modifiers(rune::Mods { alt, ..Default::default() });
+    rt.physical_input(option(true));
+    drag(&mut rt, (x, y), (x + 40.0, y + 60.0));
+    rt.physical_input(option(false));
+    rt.frame(1.0 / 60.0);
+    let dropped = Point { x: was.x + (40.0 / zoom) as i32, y: was.y + (60.0 / zoom) as i32 };
+    assert_ne!(dropped.x % 16, 0, "the test drops it off the grid");
+    assert_eq!(rt.state.workflow_editor.steps[1].at, dropped);
+}
+
+#[test]
 fn escape_puts_a_dragged_card_back() {
     let mut rt = canvas(scenes::workflow);
     let was = rt.state.workflow_editor.steps[1].at;

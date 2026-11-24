@@ -84,7 +84,7 @@ impl App {
             Key::Down => Some((0, 1)),
             _ => None,
         };
-        if let (Some((dx, dy)), Some(Selected::Card(node @ Node::Step(_)))) = (nudge, editor.selected) {
+        if let (Some((dx, dy)), Some(Selected::Card(node))) = (nudge, editor.selected) {
             let [x, y] = editor.place(node);
             let at = Point { x: snap(x) + dx * GRID as i32, y: snap(y) + dy * GRID as i32 };
             editor.move_to(node, at);
@@ -129,6 +129,7 @@ impl App {
         }
     }
 
+    /// A card follows the pointer and lands on the grid, or where it was dropped with ⌥ held.
     pub fn drag_card(&mut self, node: Node, d: &mut Drag, tx: &mut Tx) {
         let editor = &mut self.workflow_editor;
         match d.phase {
@@ -148,7 +149,13 @@ impl App {
             Phase::Up => {
                 if let Some(CanvasDrag::Card { from, .. }) = editor.drag.take() {
                     let [x, y] = editor.place(node);
-                    let at = if d.cancelled() { from } else { Point { x: snap(x), y: snap(y) } };
+                    let at = if d.cancelled() {
+                        from
+                    } else if tx.mods().alt {
+                        Point { x: x as i32, y: y as i32 }
+                    } else {
+                        Point { x: snap(x), y: snap(y) }
+                    };
                     editor.move_to(node, at);
                 }
             }

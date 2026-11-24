@@ -98,6 +98,7 @@ pub fn seed(core: &mut Core, program: &Path, folder: &Path) -> Result<(), CoreEr
                 Step::ask(eka, "Publish the harvest notes."),
             ],
             enabled: true,
+            start_at: None,
         },
     })?;
     core.execute(Command::CreateWorkflow {
@@ -112,6 +113,7 @@ pub fn seed(core: &mut Core, program: &Path, folder: &Path) -> Result<(), CoreEr
                 Step::ask(rusa, "Deploy v3.1.0."),
             ],
             enabled: true,
+            start_at: None,
         },
     })?;
     Ok(())

@@ -347,6 +347,7 @@ fn weekly_report(channel: rtveli_model::ChannelId, agent: AgentId) -> rtveli_mod
         schedule: Some(Schedule { days: vec![Weekday::Monday], hour: 9, minute: 0 }),
         steps: vec![Step::ask(agent, "Write this week's report."), Step::approve("Publish it?")],
         enabled: true,
+        start_at: None,
     }
 }
 
@@ -387,6 +388,29 @@ fn workflow_steps_keep_their_ids_and_positions_and_old_ones_load_without() {
         .execute("UPDATE workflows SET definition = ?1 WHERE id = ?2", rusqlite::params![old, workflow.id.0])
         .unwrap();
     assert_eq!(store.workflows().unwrap()[0].spec.steps, vec![Step::ask(ada, "Write it."), Step::approve("Ship?")]);
+}
+
+#[test]
+fn workflow_start_position_is_kept_and_old_ones_load_without() {
+    use rtveli_model::Point;
+    let mut store = Store::open_in_memory().unwrap();
+    let ada = store.create_agent(&spec("Ada")).unwrap().id;
+    let launch = store.create_channel(&group("launch", &[ada])).unwrap().id;
+    let placed = rtveli_model::WorkflowSpec { start_at: Some(Point { x: -280, y: 40 }), ..weekly_report(launch, ada) };
+    let workflow = store.create_workflow(&placed).unwrap();
+    assert_eq!(store.workflows().unwrap()[0].spec.start_at, Some(Point { x: -280, y: 40 }));
+
+    let moved = rtveli_model::WorkflowSpec { start_at: Some(Point { x: 0, y: -8 }), ..placed };
+    store.update_workflow(workflow.id, &moved).unwrap();
+    assert_eq!(store.workflows().unwrap()[0].spec.start_at, Some(Point { x: 0, y: -8 }));
+
+    // A definition saved before the Start card could be placed reads as unplaced.
+    let old = r#"{"schedule":null,"steps":[{"type":"approve","text":"Ship?"}],"enabled":true}"#;
+    store
+        .conn
+        .execute("UPDATE workflows SET definition = ?1 WHERE id = ?2", rusqlite::params![old, workflow.id.0])
+        .unwrap();
+    assert_eq!(store.workflows().unwrap()[0].spec.start_at, None);
 }
 
 #[test]

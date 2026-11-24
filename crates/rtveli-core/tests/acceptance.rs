@@ -260,6 +260,7 @@ fn m4_the_weekly_report_runs_on_schedule_and_waits_for_approval() {
                 Step::ask(ada, "Commit report.md with the message \"Weekly report\"."),
             ],
             enabled: true,
+            start_at: None,
         };
         let Ok(Outcome::WorkflowCreated(report)) = core.execute(Command::CreateWorkflow { spec }) else {
             panic!("workflow")

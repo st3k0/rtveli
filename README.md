@@ -299,7 +299,8 @@ cargo run -p rtveli-app
   for its turn to end) or waits for your approval, shown as a card with Approve and Reject. In the
   desktop app you build a workflow on a canvas, where its steps are cards flowing down from
   **Start**. Drag **Ask an agent** or **Wait for approval** onto the canvas (dropped on a line, it goes
-  there), or press one to add it after the last step. Drag a card to move it, and drag from the dot
+  there), or press one to add it after the last step. Drag a card, or **Start**, to move it: it snaps
+  to a grid, or lands just where you drop it with Option held. Drag from the dot
   on its bottom edge to the top of another card to connect them: steps run in the order of that
   chain. A step left unconnected keeps the workflow from saving, and the editor names it. Press a
   card to choose its agent, what to do and what it **Goes on to** in the panel beside the canvas, or

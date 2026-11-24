@@ -818,7 +818,14 @@ pub fn workflow_many(app: &mut App) {
             _ => Step::ask(rusa, format!("Write part {} of the harvest notes in `notes.md`.", i + 1)),
         })
         .collect();
-    let spec = WorkflowSpec { name: "Long harvest".into(), channel: harvest, schedule: None, steps, enabled: true };
+    let spec = WorkflowSpec {
+        name: "Long harvest".into(),
+        channel: harvest,
+        schedule: None,
+        steps,
+        enabled: true,
+        start_at: None,
+    };
     let Ok(Outcome::WorkflowCreated(id)) = app.core.execute(Command::CreateWorkflow { spec }) else {
         panic!("preview workflow")
     };
@@ -863,6 +870,7 @@ fn harvest_with_notes(app: &mut App) -> (ChannelId, AgentId) {
             Step::ask(rusa, "Commit `notes.md` and post a one-line summary."),
         ],
         enabled: true,
+        start_at: None,
     };
     if let Err(e) = app.core.execute(Command::CreateWorkflow { spec }) {
         panic!("preview workflow: {e}");

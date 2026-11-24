@@ -52,6 +52,9 @@ pub struct WorkflowSpec {
     pub steps: Vec<Step>,
     /// A paused workflow keeps its schedule but doesn't run on it.
     pub enabled: bool,
+    /// Where the Start card sits on a canvas, if someone placed it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_at: Option<Point>,
 }
 
 /// Some days of the week at a time of day, in the computer's local time zone.
@@ -316,6 +319,7 @@ mod tests {
             schedule,
             steps,
             enabled: true,
+            start_at: None,
         };
         let ask = Step::ask(AgentId(1), "Write the report.");
         assert_eq!(spec(vec![ask.clone()], Some(weekly(&[Weekday::Monday], 9, 0))).validate(), Ok(()));

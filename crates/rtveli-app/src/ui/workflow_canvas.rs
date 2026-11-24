@@ -3,11 +3,11 @@
 
 use rtveli_core::model::Schedule;
 use rtveli_i18n::tr;
-use rune::{Color, El, LineCap, Shape, canvas, col, el, icon, row, spacer, text};
+use rune::{Color, Cx, El, LineCap, Shape, canvas, col, el, icon, row, spacer, text};
 use rune_kit::Kit;
 
 use super::{avatar, icons, style};
-use crate::app::workflow_canvas::{GRID, STEP_H, STEP_W, curve};
+use crate::app::workflow_canvas::{Camera, GRID, STEP_H, STEP_W, curve};
 use crate::app::{App, CanvasDrag, Node, Selected, StepType, WorkflowEditor, parse_time};
 
 /// Dots this far apart at 100%, every second one below 60%.
@@ -17,16 +17,40 @@ const PORT_HIT: f32 = 24.0;
 /// The arrow at a line's end: its length and width.
 const ARROW: [f32; 2] = [8.0, 7.0];
 
-pub fn view(app: &App, k: &Kit) -> El {
+/// What the camera shows this frame.
+struct Shown {
+    offset: [f32; 2],
+    zoom: f32,
+    size: [f32; 2],
+    /// Not yet the camera's own (see `shown`): drawn at fixed values, not its live ones.
+    fixed: bool,
+}
+
+/// The camera, or on the frame a workflow opens, before the canvas has reported its size, the
+/// cards framed in the size layout gives it, as `App::canvas_drawn` frames them next: the
+/// first frame shows them framed.
+fn shown(editor: &WorkflowEditor, cx: &Cx<App>) -> Shown {
+    let camera = &editor.camera;
+    let first = camera.size == [0.0, 0.0];
+    match cx.layout_size("workflow-canvas").filter(|_| first).and_then(|size| Some((size, editor.framed(size)?))) {
+        Some((size, (offset, zoom))) => Shown { offset, zoom, size, fixed: true },
+        None => Shown { offset: camera.offset, zoom: camera.zoom, size: camera.size, fixed: false },
+    }
+}
+
+pub fn view(app: &App, k: &Kit, cx: &Cx<App>) -> El {
     let editor = &app.workflow_editor;
     let camera = &editor.camera;
+    let shown = shown(editor, cx);
     let chain = editor.chain();
-    let mut world = el()
-        .key("workflow-world")
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .live_offset(&camera.live_pan)
-        .live_scale(&camera.live_zoom)
-        .child(lines(editor, k));
+    let world = el().key("workflow-world").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
+    let mut world = if shown.fixed {
+        let [x, y] = Camera::pan(shown.size, shown.offset, shown.zoom);
+        world.offset(x, y).scale(shown.zoom)
+    } else {
+        world.live_offset(&camera.live_pan).live_scale(&camera.live_zoom)
+    }
+    .child(lines(editor, k));
     if editor.steps.is_empty() {
         world = world.child(slot(editor, k));
     }
@@ -72,11 +96,11 @@ pub fn view(app: &App, k: &Kit) -> El {
         .focusable(true)
         .tab_index(-1)
         .no_focus_ring()
-        .child(dots(editor, k))
+        .child(dots(&shown, k))
         // The palette comes first for Tab and draws over the cards.
         .child(palette(k).absolute(style::M, style::M).raise())
         .child(world)
-        .child(zoom(editor, k).pin(Some(style::M), None, None, Some(style::M)).raise())
+        .child(zoom(shown.zoom, k).pin(Some(style::M), None, None, Some(style::M)).raise())
         .on_drawn_layout_tx(App::canvas_drawn)
         .on_drag(App::drag_canvas)
         .on_wheel(App::scroll_canvas)
@@ -91,8 +115,7 @@ pub fn view(app: &App, k: &Kit) -> El {
 }
 
 /// Dots on the grid, drawn where the camera shows them.
-fn dots(editor: &WorkflowEditor, k: &Kit) -> El {
-    let camera = &editor.camera;
+fn dots(camera: &Shown, k: &Kit) -> El {
     let every = if camera.zoom < 0.6 { 2.0 * DOTS } else { DOTS };
     let step = every * camera.zoom;
     let [w, h] = camera.size;
@@ -206,8 +229,7 @@ fn node_card(editor: &WorkflowEditor, node: Node, key: String, edge: Color, k: &
         .on_hover_change(move |s: &mut App, inside, _| s.hover_workflow_card(node, inside))
 }
 
-/// Start: what sets the workflow off. It can't be removed or moved by hand: it sits above the
-/// first step and follows it.
+/// Start: what sets the workflow off. It can't be removed; it moves as a step's card does.
 fn start_card(app: &App, k: &Kit) -> El {
     let editor = &app.workflow_editor;
     let when = parse_time(&editor.time.text).filter(|_| editor.scheduled && !editor.days.is_empty()).map_or_else(
@@ -226,6 +248,7 @@ fn start_card(app: &App, k: &Kit) -> El {
                     .child(text(when).font(k.ty.small).color(k.c.text_muted).truncate()),
             ),
         )
+        .on_drag(|s: &mut App, d, tx| s.drag_card(Node::Start, d, tx))
 }
 
 fn kind_words(kind: StepType) -> (&'static rune::Icon, String) {
@@ -407,7 +430,7 @@ fn palette(k: &Kit) -> El {
 }
 
 /// Zoom out, how far, zoom in, and Fit.
-fn zoom(editor: &WorkflowEditor, k: &Kit) -> El {
+fn zoom(amount: f32, k: &Kit) -> El {
     let button = |key: &str, label: String, shown: String, press: fn(&mut App)| {
         row()
             .key(key.to_string())
@@ -421,7 +444,7 @@ fn zoom(editor: &WorkflowEditor, k: &Kit) -> El {
             .child(text(shown).font(k.ty.small_medium).color(k.c.text_base))
             .on_press(press)
     };
-    let amount = format!("{}%", (editor.camera.zoom * 100.0).round());
+    let amount = format!("{}%", (amount * 100.0).round());
     pill(k)
         .key("workflow-zoom")
         .on_drawn_layout(App::zoom_drawn)

@@ -212,6 +212,7 @@ fn snapshot() -> Snapshot {
                 Step { id: StepId(2), at: Some(Point { x: 280, y: 0 }), ..Step::approve("Ship it?") },
             ],
             enabled: true,
+            start_at: Some(Point { x: -280, y: 0 }),
         },
     };
     let report = Workflow {
@@ -222,6 +223,7 @@ fn snapshot() -> Snapshot {
             schedule: Some(Schedule { days: vec![Weekday::Monday], hour: 9, minute: 0 }),
             steps: vec![Step { id: StepId(1), ..Step::ask(EKA, "Write the harvest notes.") }],
             enabled: true,
+            start_at: None,
         },
     };
 

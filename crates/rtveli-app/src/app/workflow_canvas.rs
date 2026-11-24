@@ -73,11 +73,16 @@ impl Camera {
     fn set(&mut self, offset: [f32; 2], zoom: f32) {
         self.zoom = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
         self.offset = offset;
-        // The world element is the viewport's size and scales about its centre `c`, so it
-        // draws `p` at `c + (p - c) * zoom + pan`: the pan that puts it at `p * zoom + offset`.
-        let c = [self.size[0] / 2.0, self.size[1] / 2.0];
-        self.live_pan.set([offset[0] - c[0] * (1.0 - self.zoom), offset[1] - c[1] * (1.0 - self.zoom)]);
+        self.live_pan.set(Self::pan(self.size, offset, self.zoom));
         self.live_zoom.set(self.zoom);
+    }
+
+    /// The world element's pan that shows canvas point `p` at `p * zoom + offset` in a viewport
+    /// of `size`. The element is the viewport's size and scales about its centre `c`, so it
+    /// draws `p` at `c + (p - c) * zoom + pan`.
+    pub fn pan(size: [f32; 2], offset: [f32; 2], zoom: f32) -> [f32; 2] {
+        let c = [size[0] / 2.0, size[1] / 2.0];
+        [offset[0] - c[0] * (1.0 - zoom), offset[1] - c[1] * (1.0 - zoom)]
     }
 
     /// Zoom by `factor`, keeping the canvas point under viewport point `q` where it is.
@@ -167,24 +172,16 @@ impl WorkflowEditor {
         }
     }
 
-    /// Start isn't saved (the model has no place for it): it sits above the first step,
-    /// centred, and follows it.
-    fn pin_start(&mut self) {
-        if let Some(first) = self.first.and_then(|i| self.steps.get(i)) {
-            let x = first.at.x + ((STEP_W - START_W) / 2.0) as i32;
-            self.start_at = Point { x, y: first.at.y - FIRST_Y };
-        }
-    }
-
-    /// Move a step's card. Start doesn't move by hand: it stays pinned above the first step, or
-    /// at its own place while there is none.
+    /// Move a card. Start stays where it's put, as steps do: it's saved with the workflow.
     fn move_to(&mut self, node: Node, at: Point) {
-        if let Node::Step(i) = node
-            && let Some(step) = self.steps.get_mut(i)
-        {
-            step.at = at;
+        match node {
+            Node::Start => self.start_at = at,
+            Node::Step(i) => {
+                if let Some(step) = self.steps.get_mut(i) {
+                    step.at = at;
+                }
+            }
         }
-        self.pin_start();
     }
 
     /// The middle of a card's bottom edge, where its line leaves.
@@ -216,7 +213,6 @@ impl WorkflowEditor {
                 }
             }
         }
-        self.pin_start();
     }
 
     /// The steps reached from Start, in the order they run.
@@ -292,7 +288,6 @@ impl WorkflowEditor {
         if let Some(before) = self.incoming(index) {
             self.set_next(before, next);
         }
-        let start = self.start_at;
         self.steps.remove(index);
         let shift = |n: usize| if n > index { n - 1 } else { n };
         self.first = self.first.filter(|&n| n != index).map(shift);
@@ -302,8 +297,6 @@ impl WorkflowEditor {
         self.selected = None;
         self.hover_card = None;
         self.hover_line = None;
-        self.start_at = start;
-        self.pin_start();
     }
 
     /// The chain's last card: where a new step goes after.
@@ -331,7 +324,8 @@ impl WorkflowEditor {
     }
 
     /// Cards with no position (saved before the canvas, or added by a client without one) go
-    /// below the card before them in the chain; the first, in one column under Start.
+    /// below the card before them in the chain; the first, in one column under Start. Start goes
+    /// above the first step, centred: a workflow saved with a place for it moves it there after.
     pub(super) fn lay_out(&mut self, placed: &[bool]) {
         let column = |k: usize| Point { x: 0, y: FIRST_Y + PITCH * k as i32 };
         let chain = self.chain();
@@ -349,8 +343,11 @@ impl WorkflowEditor {
             };
             done[i] = true;
         }
-        self.start_at = Point { x: ((STEP_W - START_W) / 2.0) as i32, y: 0 };
-        self.pin_start();
+        let centred = ((STEP_W - START_W) / 2.0) as i32;
+        self.start_at = match self.first.and_then(|i| self.steps.get(i)) {
+            Some(first) => Point { x: first.at.x + centred, y: first.at.y - FIRST_Y },
+            None => Point { x: centred, y: 0 },
+        };
         self.camera.moved = false;
     }
 
@@ -389,18 +386,23 @@ impl WorkflowEditor {
         b
     }
 
-    /// Frame the cards: centred across, their top below the palette, at 75% to 100%.
-    /// A workflow too long for that scrolls down rather than shrinking out of reading.
-    fn fit(&mut self) {
-        let [w, h] = self.camera.size;
+    /// The camera's offset and zoom that frame the cards in a viewport of `size`: centred
+    /// across, their top below the palette, at 75% to 100%. A workflow too long for that scrolls
+    /// down rather than shrinking out of reading.
+    pub fn framed(&self, [w, h]: [f32; 2]) -> Option<([f32; 2], f32)> {
         if w <= 0.0 || h <= 0.0 {
-            return;
+            return None;
         }
         let [x0, y0, x1, y1] = self.bounds();
         let zoom = ((w - 2.0 * FIT_MARGIN) / (x1 - x0)).min((h - FIT_TOP - FIT_MARGIN) / (y1 - y0)).clamp(FIT_MIN, 1.0);
-        let offset = [w / 2.0 - (x0 + x1) / 2.0 * zoom, FIT_TOP - y0 * zoom];
-        self.camera.set(offset, zoom);
-        self.camera.moved = false;
+        Some(([w / 2.0 - (x0 + x1) / 2.0 * zoom, FIT_TOP - y0 * zoom], zoom))
+    }
+
+    fn fit(&mut self) {
+        if let Some((offset, zoom)) = self.framed(self.camera.size) {
+            self.camera.set(offset, zoom);
+            self.camera.moved = false;
+        }
     }
 
     /// The line within `within` of canvas point `p`, by the card it leaves.
@@ -488,13 +490,14 @@ mod tests {
     }
 
     #[test]
-    fn start_follows_the_first_step() {
+    fn start_stays_where_it_is_put() {
         let mut e = editor(2);
+        e.move_to(Node::Start, Point { x: 320, y: -64 });
         e.move_to(Node::Step(0), Point { x: 64, y: 320 });
-        assert_eq!(e.start_at, Point { x: 64, y: 208 });
+        assert_eq!(e.start_at, Point { x: 320, y: -64 }, "it doesn't follow the first step");
         e.remove_step(0);
         assert_eq!(e.first, Some(0), "Start goes on to the step after the one taken away");
-        assert_eq!(e.start_at, Point { x: 0, y: 256 - FIRST_Y });
+        assert_eq!(e.start_at, Point { x: 320, y: -64 });
     }
 
     #[test]

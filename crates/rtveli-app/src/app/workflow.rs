@@ -26,7 +26,8 @@ pub struct WorkflowEditor {
     /// chain them from Start, which is the order they run in.
     pub steps: Vec<StepFields>,
     pub first: Option<usize>,
-    /// Where Start sits. It isn't saved: a workflow opens with it beside its first step.
+    /// Where Start sits; a workflow saved without a place for it opens with it above its first
+    /// step.
     pub start_at: Point,
     pub camera: Camera,
     pub drag: Option<CanvasDrag>,
@@ -146,6 +147,9 @@ impl WorkflowEditor {
         };
         let placed: Vec<bool> = spec.steps.iter().map(|s| s.at.is_some()).collect();
         editor.lay_out(&placed);
+        if let Some(at) = spec.start_at {
+            editor.start_at = at;
+        }
         editor
     }
 
@@ -153,7 +157,7 @@ impl WorkflowEditor {
     pub(super) fn print(&self) -> String {
         let steps: Vec<_> = self.steps.iter().map(|s| (s.kind, s.agent, s.text.text.as_str(), s.at, s.next)).collect();
         let fields = (&self.name.text, self.channel, self.scheduled, &self.days, &self.time.text, self.paused);
-        format!("{:?}", (fields, steps, self.first))
+        format!("{:?}", (fields, steps, self.first, self.start_at))
     }
 
     /// The workflow the form describes, or what to fix first. Steps run in the order they chain
@@ -200,7 +204,14 @@ impl WorkflowEditor {
                 Ok(Step { id: step.id, at: Some(step.at), kind })
             })
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(WorkflowSpec { name: self.name.text.clone(), channel, schedule, steps, enabled: !self.paused })
+        Ok(WorkflowSpec {
+            name: self.name.text.clone(),
+            channel,
+            schedule,
+            steps,
+            enabled: !self.paused,
+            start_at: Some(self.start_at),
+        })
     }
 }
 
