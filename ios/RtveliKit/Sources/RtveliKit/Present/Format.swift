@@ -159,3 +159,32 @@ public func statusWord(_ status: ToolStatus) -> String {
     default: status.rawValue
     }
 }
+
+extension Schedule {
+    private static let week = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+    private static let every = [
+        "monday": mark("Mondays at {time}"), "tuesday": mark("Tuesdays at {time}"), "wednesday": mark("Wednesdays at {time}"),
+        "thursday": mark("Thursdays at {time}"), "friday": mark("Fridays at {time}"), "saturday": mark("Saturdays at {time}"),
+        "sunday": mark("Sundays at {time}"),
+    ]
+    private static let short = [
+        "monday": mark("Mon"), "tuesday": mark("Tue"), "wednesday": mark("Wed"), "thursday": mark("Thu"), "friday": mark("Fri"),
+        "saturday": mark("Sat"), "sunday": mark("Sun"),
+    ]
+
+    /// "Mondays at 09:00", "Weekdays at 09:00", "Every day at 09:00", "Mon, Wed, Fri at 08:15", in
+    /// the language in use: what the desktop and the web client (`describe()`) say, by the same keys.
+    public var words: String { words(tr) }
+
+    /// The words, each string through `say`: the language in use, or a test's own.
+    func words(_ say: (String) -> String) -> String {
+        let time = String(format: "%02d:%02d", hour, minute)
+        let picked = Self.week.filter(days.contains)
+        func at(_ text: String) -> String { fill(say(text), ["time": time]) }
+        if picked.isEmpty || picked.count == Self.week.count { return at(mark("Every day at {time}")) }
+        if picked.count == 1, let one = Self.every[picked[0]] { return at(one) }
+        if picked == Array(Self.week.prefix(5)) { return at(mark("Weekdays at {time}")) }
+        let named = picked.compactMap { Self.short[$0] }.map { say($0) }.joined(separator: ", ")
+        return fill(say(mark("{days} at {time}")), ["days": named, "time": time])
+    }
+}

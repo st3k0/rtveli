@@ -48,7 +48,7 @@
 .wf-choice:hover { background: var(--hover); filter: none; }
 .wf-choice[aria-pressed="true"] { background: var(--selected); font-weight: 500; }
 .wf-canvas {
-  flex: 1; min-width: 0; position: relative; overflow: hidden; outline: none; touch-action: none; user-select: none; -webkit-user-select: none;
+  flex: 1; min-width: 0; position: relative; overflow: hidden; container: wf-canvas / inline-size; outline: none; touch-action: none; user-select: none; -webkit-user-select: none;
   background-color: var(--bg); --dot-step: 32px; --dot-r: 0.75px;
   background-image: radial-gradient(circle at center, var(--dots) var(--dot-r), transparent calc(var(--dot-r) + 0.5px));
   background-size: var(--dot-step) var(--dot-step);
@@ -164,14 +164,16 @@
 /* Which past run the canvas shows, at its top right, with the X that lets it go. */
 .wf-run-pill { position: absolute; right: var(--m); top: var(--m); z-index: 4; gap: var(--s); padding: 0 4px 0 var(--m); max-width: calc(100% - 2 * var(--m)); font: var(--small) var(--sans); color: var(--ink); }
 .wf-run-pill[hidden] { display: none; }
-/* On a phone it goes under the palette, which takes the width. */
-.wf.sheet:not(.readonly) .wf-run-pill { top: calc(var(--m) + 48px); }
+/* A canvas under 480px wide puts it under the palette, which it would cover, as the desktop does. */
+@container wf-canvas (max-width: 479.98px) { .wf:not(.readonly) .wf-run-pill { top: calc(var(--m) + 48px); } }
 .wf-run-pill > i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
 .wf-run-pill > i.ok { background: var(--ok); }
 .wf-run-pill > i.warn { background: var(--warn); }
 .wf-run-pill > i.bad { background: var(--bad); }
+.wf-run-pill > i.info { background: var(--info); }
 .wf-run-pill > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wf-run-pill button { flex: none; width: 24px; height: 24px; padding: 0; }
+.wf-run-pill button.wf-run-go { width: auto; padding: 0 8px; font: 500 var(--small) var(--sans); }
 /* Past runs in the panel are buttons; the one shown on the canvas is pressed. */
 .wf-runs .run-list { gap: 0; }
 .wf-run-row {
@@ -179,6 +181,9 @@
   border-radius: var(--r-row); color: var(--ink); text-align: left; font: var(--small) var(--sans);
 }
 .wf-run-row .check-line { margin-top: 0; align-items: baseline; }
+.wf-run-what { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--s); }
+.wf-run-time { flex: none; white-space: nowrap; }
+.wf-run-status { flex: 1 1 6em; min-width: 6em; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 button.wf-run-row:hover { background: var(--hover); filter: none; }
 .wf-run-row[aria-pressed="true"] { background: var(--selected); }
 .wf-run-ended { padding-left: 15px; margin-top: 2px; color: var(--muted); }

@@ -235,7 +235,12 @@ fn near_curve(points: &[[f32; 2]], p: [f32; 2], within: f32) -> bool {
 impl WorkflowEditor {
     /// The pane is too narrow for the panel beside the canvas: it floats over it instead.
     pub fn narrow(&self) -> bool {
-        self.body_width > 0.0 && self.body_width < 720.0
+        Self::narrow_at(self.body_width)
+    }
+
+    /// [`Self::narrow`] for a pane `width` points wide; 0 is not yet laid out.
+    pub fn narrow_at(width: f32) -> bool {
+        width > 0.0 && width < 720.0
     }
 
     pub fn place(&self, node: Node) -> [f32; 2] {
@@ -570,6 +575,26 @@ impl WorkflowEditor {
         let [x0, y0, x1, y1] = self.bounds();
         let zoom = ((w - 2.0 * FIT_MARGIN) / (x1 - x0)).min((h - FIT_TOP - FIT_MARGIN) / (y1 - y0)).clamp(FIT_MIN, 1.0);
         Some(([w / 2.0 - (x0 + x1) / 2.0 * zoom, FIT_TOP - y0 * zoom], zoom))
+    }
+
+    /// Whether the whole of `node`'s card shows through a camera at `offset` and `zoom` on a
+    /// viewport of `[w, h]` (the one the view draws with, which on the first frame isn't the
+    /// camera yet). Before the viewport's size is known it counts as shown.
+    pub fn in_view_at(&self, node: Node, offset: [f32; 2], zoom: f32, [w, h]: [f32; 2]) -> bool {
+        let ([x, y], [cw, ch]) = (self.place(node), Self::size(node));
+        let [left, top] = [x * zoom + offset[0], y * zoom + offset[1]];
+        let [right, bottom] = [left + cw * zoom, top + ch * zoom];
+        w <= 0.0 || h <= 0.0 || (left >= 0.0 && top >= 0.0 && right <= w && bottom <= h)
+    }
+
+    /// Pan, at the same zoom, so `node`'s card is in the middle of the viewport.
+    pub fn centre_on(&mut self, node: Node) {
+        let ([x, y], [cw, ch]) = (self.place(node), Self::size(node));
+        let camera = &mut self.camera;
+        let middle = [(x + cw / 2.0) * camera.zoom, (y + ch / 2.0) * camera.zoom];
+        let offset = [camera.size[0] / 2.0 - middle[0], camera.size[1] / 2.0 - middle[1]];
+        camera.moved = true;
+        camera.set(offset, camera.zoom);
     }
 
     fn fit(&mut self) {

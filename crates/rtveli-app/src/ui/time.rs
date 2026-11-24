@@ -3,7 +3,7 @@
 
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
-use rtveli_core::model::Timestamp;
+use rtveli_core::model::{Schedule, Timestamp, Weekday};
 use rtveli_i18n::{mark, tr, trf};
 
 /// Days of the week, short, Monday first.
@@ -64,6 +64,41 @@ pub fn short(at: Timestamp, now: Timestamp) -> String {
     if date(at).is_some() && date(at) == date(now) { clock(at) } else { day(at, now) }
 }
 
+/// A day's short name: "Mon".
+pub fn weekday_short(day: Weekday) -> String {
+    tr(WEEKDAYS[monday_zero(day)])
+}
+
+fn monday_zero(day: Weekday) -> usize {
+    Weekday::ALL.iter().position(|d| *d == day).unwrap_or(0)
+}
+
+/// When a schedule runs, in this person's words: "Mondays at 09:00", "Weekdays at 09:00",
+/// "Mon, Wed, Fri at 08:15". The same keys as the web's `describe()`; `Schedule::describe` stays
+/// English for logs and agents.
+pub fn schedule(schedule: &Schedule) -> String {
+    const EVERY: [&str; 7] = [
+        mark("Mondays at {time}"),
+        mark("Tuesdays at {time}"),
+        mark("Wednesdays at {time}"),
+        mark("Thursdays at {time}"),
+        mark("Fridays at {time}"),
+        mark("Saturdays at {time}"),
+        mark("Sundays at {time}"),
+    ];
+    let time = format!("{:02}:{:02}", schedule.hour, schedule.minute);
+    let days: Vec<Weekday> = Weekday::ALL.into_iter().filter(|d| schedule.days.contains(d)).collect();
+    match days.as_slice() {
+        [] | [_, _, _, _, _, _, _] => trf("Every day at {time}", &[("time", &time)]),
+        [day] => trf(EVERY[monday_zero(*day)], &[("time", &time)]),
+        many if many == &Weekday::ALL[..5] => trf("Weekdays at {time}", &[("time", &time)]),
+        many => {
+            let names: Vec<String> = many.iter().map(|d| weekday_short(*d)).collect();
+            trf("{days} at {time}", &[("days", &names.join(", ")), ("time", &time)])
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -88,6 +123,17 @@ mod tests {
             let at = Timestamp(now.0 - days * 24 * HOUR);
             let expected = date(at).map(|d| d.strftime("%a %-d %b").to_string()).unwrap_or_default();
             assert_eq!(day(at, now), expected);
+        }
+    }
+
+    #[test]
+    fn schedules_read_as_the_model_describes_them() {
+        use Weekday::*;
+        let at = |days: &[Weekday]| Schedule { days: days.to_vec(), hour: 8, minute: 5 };
+        for days in
+            [&[][..], &[Tuesday], &[Monday, Tuesday, Wednesday, Thursday, Friday], &[Friday, Monday], &Weekday::ALL]
+        {
+            assert_eq!(schedule(&at(days)), at(days).describe());
         }
     }
 }

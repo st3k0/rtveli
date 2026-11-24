@@ -7,7 +7,7 @@ use rune::{Cx, El, col, el, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, Checkbox, Field, IconButton, IconButtonVariant, Kit, TextArea, TextInput};
 
 use super::{form, header_bar, icons, separator, style};
-use crate::app::{App, Node, StepType};
+use crate::app::{App, Node, StepType, WorkflowEditor};
 
 /// The docked panel's width.
 const PANEL: f32 = 320.0;
@@ -25,7 +25,10 @@ pub fn view(app: &App, k: &Kit, cx: &Cx<App>) -> El {
             .build(k)
             .key("workflow-panel-toggle"),
     );
-    let narrow = editor.narrow();
+    // The pane's width as layout gives it, on the first frame too (before `body_width` hears of
+    // it), so a narrow window never shows the panel docked for a frame.
+    let width = cx.layout_with("workflow-body", |r| r[2]).unwrap_or(editor.body_width);
+    let narrow = WorkflowEditor::narrow_at(width);
     let mut body = row()
         .key("workflow-body")
         .w_full()
@@ -34,7 +37,7 @@ pub fn view(app: &App, k: &Kit, cx: &Cx<App>) -> El {
         .on_drawn_layout(App::workflow_body_drawn)
         .child(super::workflow_canvas::view(app, k, cx));
     if narrow && editor.panel_floating {
-        let width = 320.0_f32.min(editor.body_width - 48.0);
+        let width = 320.0_f32.min(width - 48.0);
         let close = IconButton::new(&icons::X)
             .variant(IconButtonVariant::GhostMuted)
             .label(tr("Close"))
@@ -450,7 +453,7 @@ fn schedule_fields(app: &App, k: &Kit) -> Vec<El> {
             days = days.child(
                 style::toggle_chip(
                     format!("workflow-day-{}", day.short().to_lowercase()),
-                    day_short(day),
+                    super::time::weekday_short(day),
                     None,
                     None,
                     editor.days.contains(&day),
@@ -518,14 +521,22 @@ fn past_runs(app: &App, k: &Kit) -> El {
         let took = run.finished_at.map(|end| format!(" · {}", took(end.0 - run.started_at.0))).unwrap_or_default();
         let outcome = format!("{word}{took}");
         let id = run.id;
-        let line = row()
-            .w_full()
+        // The start time is never cut; how it went takes what's left, cut if need be, and goes
+        // under the time when less than a word's room is left.
+        let started = row()
             .gap(8.0)
             .center_y()
             .child(rune::el().size(7.0, 7.0).radius(4.0).fill(run_color(run.status, k)))
-            .child(text(when.clone()).font(k.ty.small).color(k.c.text_base).truncate().shrink())
-            .child(spacer())
-            .child(text(outcome.clone()).font(k.ty.small).color(k.c.text_muted));
+            .child(text(when.clone()).font(k.ty.small).color(k.c.text_base));
+        let line = row().w_full().gaps(2.0, 8.0).center_y().flex_wrap().child(started).child(
+            text(outcome.clone())
+                .font(k.ty.small)
+                .color(k.c.text_muted)
+                .truncate()
+                .w(64.0)
+                .grow(1.0)
+                .align(rune::Align::End),
+        );
         let mut item =
             col().key(format!("workflow-run-{}", id.0)).w_full().gap(2.0).padding(8.0).radius(style::R_ROW).child(line);
         let chosen = editor.selected_run == Some(id);
@@ -572,19 +583,6 @@ fn took(millis: i64) -> String {
             "{hours} h {minutes} min",
             &[("hours", &(s / 3600).to_string()), ("minutes", &((s % 3600) / 60).to_string())],
         ),
-    }
-}
-
-/// A day's short name, as the schedule's checkboxes show it.
-fn day_short(day: Weekday) -> String {
-    match day {
-        Weekday::Monday => tr("Mon"),
-        Weekday::Tuesday => tr("Tue"),
-        Weekday::Wednesday => tr("Wed"),
-        Weekday::Thursday => tr("Thu"),
-        Weekday::Friday => tr("Fri"),
-        Weekday::Saturday => tr("Sat"),
-        Weekday::Sunday => tr("Sun"),
     }
 }
 

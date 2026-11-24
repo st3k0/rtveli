@@ -195,7 +195,7 @@ fn workflow_row(app: &App, workflow: &Workflow, k: &Kit) -> El {
         None => {
             let when = match &workflow.spec.schedule {
                 Some(_) if !workflow.spec.enabled => tr("Paused"),
-                Some(schedule) => schedule.describe(),
+                Some(schedule) => time::schedule(schedule),
                 None => tr("By hand"),
             };
             (None, when)

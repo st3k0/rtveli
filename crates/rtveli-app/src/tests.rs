@@ -1022,6 +1022,18 @@ fn narrow_canvas() -> Runtime<App> {
     rt
 }
 
+/// A narrow window's very first frame already has the panel out of the way, rather than docked
+/// for a frame until the pane's width is known.
+#[test]
+fn a_narrow_windows_first_frame_has_no_docked_panel() {
+    let mut app = App::new(Core::in_memory(Arc::new(|| {})).unwrap());
+    scenes::workflow(&mut app);
+    let mut rt = Runtime::new(app, ui::view, (760.0, 560.0), Env::new(true, 2.0));
+    rt.frame(0.0);
+    assert!(rt.find("workflow-canvas").is_some());
+    assert!(!visible(&rt, "workflow-panel"), "the first frame floats it, closed until wanted");
+}
+
 #[test]
 fn the_narrow_panel_floats_open_on_a_selection_and_closes() {
     let mut rt = narrow_canvas();
@@ -1037,6 +1049,35 @@ fn the_narrow_panel_floats_open_on_a_selection_and_closes() {
     assert!(visible(&rt, "workflow-name"));
     press(&mut rt, "workflow-panel-close");
     assert!(!visible(&rt, "workflow-panel"));
+}
+
+/// A run waiting at a card out of view says so in the canvas's corner; Show pans to the card,
+/// at the same zoom, and selects it, and the pill goes once the card is in view.
+#[test]
+fn show_brings_a_waiting_card_out_of_view_into_view() {
+    use crate::app::{Node, Selected};
+    let mut rt = preview(scenes::workflow_waiting);
+    let run = rt.state.shown_run().map(|(run, _)| run.clone());
+    let Some(card) = run.and_then(|run| rt.state.run_card(&run)) else { panic!("the run waits at a card") };
+    let shows = |editor: &crate::app::WorkflowEditor| {
+        let camera = &editor.camera;
+        editor.in_view_at(Node::Step(card), camera.offset, camera.zoom, camera.size)
+    };
+    assert!(shows(&rt.state.workflow_editor));
+    assert!(rt.find("workflow-run-show").is_none(), "no pill while the card shows");
+    set(&mut rt, |app| {
+        let camera = &mut app.workflow_editor.camera;
+        camera.moved = true;
+        camera.offset = [camera.offset[0] - 2000.0, camera.offset[1]];
+    });
+    assert!(!shows(&rt.state.workflow_editor));
+    let zoom = rt.state.workflow_editor.camera.zoom;
+    press(&mut rt, "workflow-run-show");
+    let editor = &rt.state.workflow_editor;
+    assert!(shows(editor), "the card is in view");
+    assert_eq!(editor.selected, Some(Selected::Card(Node::Step(card))), "and selected");
+    assert_eq!(editor.camera.zoom, zoom, "at the same zoom");
+    assert!(rt.find("workflow-run-show").is_none(), "the pill goes");
 }
 
 #[test]
@@ -2596,6 +2637,19 @@ fn the_main_screens_go_through_translation() {
     assert_on_screen(&rt, &["language"]);
     rtveli_i18n::use_language(&rtveli_i18n::LANGUAGES[0]);
     assert_eq!(rtveli_i18n::tr("General"), "General", "English again");
+}
+
+/// When a workflow runs is said in the person's words, in the sidebar and on Start alike, not in
+/// the English the core keeps for logs.
+#[test]
+fn a_schedule_is_said_in_the_persons_words() {
+    rtveli_i18n::use_marked();
+    let rt = preview(scenes::workflow);
+    let texts: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+    let said = texts.iter().filter(|t| *t == "\u{27e6}Mondays at 09:00\u{27e7}").count();
+    rtveli_i18n::use_language(&rtveli_i18n::LANGUAGES[0]);
+    assert_eq!(said, 2, "the sidebar's row and Start: {texts:?}");
+    assert!(!texts.iter().any(|t| t == "Mondays at 09:00"), "{texts:?}");
 }
 
 /// Every control on a screen has a key of its own: tests (and people's scripts) find a control by

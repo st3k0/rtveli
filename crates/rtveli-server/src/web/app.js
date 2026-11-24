@@ -756,7 +756,7 @@ function branchPill(branch) {
 }
 
 function workflowRow(w) {
-  const status = w.run ? (w.run.status === "awaiting_approval" ? tr("Waiting for approval") : tr("Running")) : !w.enabled ? tr("Paused") : (w.schedule_text || tr("By hand"));
+  const status = w.run ? (w.run.status === "awaiting_approval" ? tr("Waiting for approval") : tr("Running")) : !w.enabled ? tr("Paused") : (flowCanvas.scheduleWords(w.schedule) || tr("By hand"));
   const marker = w.run ? (w.run.status === "awaiting_approval" ? "warn" : "info") : null;
   const item = withMenu(rowButton(state.page === "workflow" && state.workflow === w.id, () => openWorkflow(w.id), el("span", { class: "tile" }, icon("workflow", 16)), w.name, null, null, status, marker), () => workflowMenu(w));
   return w.run ? [item] : [item, el("li", {}, el("button", { class: "run-now", onclick: () => run({ command: "run_workflow", workflow: w.id }) }, tr("Run now")))];

@@ -72,8 +72,8 @@ private struct WorkflowLabel: View {
             if let run = workflow.run {
                 Text(run.awaitsApproval ? tr("Waiting for approval") : tr("Running"))
                     .font(Theme.small).foregroundStyle(run.awaitsApproval ? Theme.warn : Theme.info)
-            } else if let schedule = workflow.scheduleText {
-                Text(schedule).font(Theme.small).foregroundStyle(.secondary)
+            } else if let schedule = workflow.schedule {
+                Text(schedule.words).font(Theme.small).foregroundStyle(.secondary)
             }
             Text(detail).font(Theme.small).foregroundStyle(.secondary).lineLimit(1)
         }
@@ -83,7 +83,7 @@ private struct WorkflowLabel: View {
     /// "# harvest · Next run Mon 17 Nov 09:00"
     private var detail: String {
         let next = workflow.run == nil && workflow.enabled ? workflow.nextRunText.map { trf("Next run {time}", ["time": $0]) } : nil
-        let paused = workflow.scheduleText != nil && !workflow.enabled ? tr("Paused") : nil
+        let paused = workflow.schedule != nil && !workflow.enabled ? tr("Paused") : nil
         return [channel.map { "# " + $0 }, next, paused].compactMap { $0 }.joined(separator: " · ")
     }
 }
