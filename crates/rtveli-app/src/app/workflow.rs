@@ -1,8 +1,8 @@
 //! The workflow form's state and the actions on workflows and their runs.
 
 use rtveli_core::model::{
-    AgentId, ChannelId, ChannelKind, Point, Run, Schedule, Step, StepId, StepKind, Weekday, Workflow, WorkflowId,
-    WorkflowSpec,
+    AgentId, ChannelId, ChannelKind, Point, Run, RunId, Schedule, Step, StepId, StepKind, Weekday, Workflow,
+    WorkflowId, WorkflowSpec,
 };
 use rtveli_core::{Command, Outcome};
 use rtveli_i18n::{tr, trf};
@@ -56,6 +56,8 @@ pub struct WorkflowEditor {
     /// Its latest runs, newest first, as last read; why they couldn't be read.
     pub runs: Vec<Run>,
     pub runs_error: Option<String>,
+    /// The past run picked in the panel, whose end the canvas marks in place of the live run.
+    pub selected_run: Option<RunId>,
 }
 
 /// One step's fields.
@@ -295,6 +297,50 @@ impl App {
         }
         self.load_workflow_runs();
         true
+    }
+
+    /// Press a past run to mark where it ended on the canvas; press it again to stop. The run
+    /// going on now isn't picked: the canvas shows it already.
+    pub fn select_workflow_run(&mut self, run: RunId) {
+        let editor = &mut self.workflow_editor;
+        let active = editor.workflow.and_then(|w| self.core.active_run(w)).map(|r| r.id);
+        if Some(run) == active {
+            return;
+        }
+        editor.selected_run = if editor.selected_run == Some(run) { None } else { Some(run) };
+    }
+
+    /// Back from a past run to the run going on now, if there is one.
+    pub fn clear_workflow_run(&mut self) {
+        self.workflow_editor.selected_run = None;
+    }
+
+    /// The run the canvas shows: the past one picked in the panel, else the one going on now.
+    /// True for a past one.
+    pub fn shown_run(&self) -> Option<(&Run, bool)> {
+        let editor = &self.workflow_editor;
+        let picked = editor.selected_run.and_then(|id| editor.runs.iter().find(|r| r.id == id));
+        if let Some(run) = picked {
+            return Some((run, true));
+        }
+        self.core.active_run(editor.workflow?).map(|run| (run, false))
+    }
+
+    /// The card `run` is (or ended) at: the draft's step with its step's id, or for a run saved
+    /// before steps had ids, the step at its place in the saved workflow. `None` when the draft
+    /// has no such step, because it was removed.
+    pub fn run_card(&self, run: &Run) -> Option<usize> {
+        let editor = &self.workflow_editor;
+        let id = if run.step_id == StepId::default() {
+            let saved = self.core.workflow(editor.workflow?)?;
+            saved.spec.steps.get(run.step)?.id
+        } else {
+            run.step_id
+        };
+        if id == StepId::default() {
+            return (run.step < editor.steps.len()).then_some(run.step);
+        }
+        editor.steps.iter().position(|s| s.id == id)
     }
 
     pub fn set_workflow_channel(&mut self, channel: ChannelId) {

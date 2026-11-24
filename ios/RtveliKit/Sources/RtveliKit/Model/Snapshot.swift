@@ -15,6 +15,8 @@ public typealias MessageID = Int64
 public typealias PersonID = Int64
 public typealias RunID = Int64
 public typealias WorkflowID = Int64
+/// A workflow step's id, which stays the same when the workflow is edited.
+public typealias StepID = Int64
 public typealias AttachmentID = Int64
 /// A waiting turn's number, for steering it.
 public typealias WorkID = Int64

@@ -6,7 +6,10 @@
 const TOKEN_KEY = "rtveli.token";
 const state = { token: null, data: null, channel: null, view: null, socket: null, timer: null, refreshing: false, again: false, section: "chats", page: null, changes: null, highlight: null, reveal: null, attaching: [],
   // The last place each channel was marked read; what the reader has been told about.
-  marked: {}, watch: { primed: false, asked: new Set(), approvals: new Set(), unread: new Map(), pending: new Set() } };
+  marked: {}, watch: { primed: false, asked: new Set(), approvals: new Set(), unread: new Map(), pending: new Set() },
+  // The reject note being written, for one approval ({ run, step, text }), and the approvals
+  // answered here that the run hasn't moved on from yet (by approvalKey).
+  rejecting: null, answering: new Set() };
 const $ = (id) => document.getElementById(id);
 
 // Small DOM helper: el("div", { class: "x", onclick }, child, "text", …)
@@ -342,6 +345,39 @@ const statusWord = (status) => (status ? tr(STATUS_WORDS[status] || status.toLow
 const busyIn = (channel) => channel.sessions.filter((s) => busy(s.status));
 // Whether a workflow run still waits for its approval.
 const waitingRun = (run) => state.data.workflows.some((w) => w.run && w.run.id === run);
+// The approval step (its id) a run waits at now, or null while it waits at none.
+function waitingStep(run) {
+  const r = state.data.workflows.find((w) => w.run?.id === run)?.run;
+  return r?.status === "awaiting_approval" ? r.step_id : null;
+}
+// One approval, the same in the chat and on the workflow canvas: a run waiting at a step.
+const approvalKey = (run, step) => `${run}:${step}`;
+const notingOn = (run, step) => state.rejecting?.run === run && state.rejecting.step === step;
+const answering = (run, step) => state.answering.has(approvalKey(run, step));
+// A note or a sent answer lasts only while its run still waits at that step, so the run's next
+// approval (or this one again, after a loop) starts clean.
+function settleApprovals() {
+  if (state.rejecting && waitingStep(state.rejecting.run) !== state.rejecting.step) state.rejecting = null;
+  for (const key of state.answering) {
+    const [run, step] = key.split(":").map(Number);
+    if (waitingStep(run) !== step) state.answering.delete(key);
+  }
+}
+// Answering names the step, so an answer to an approval the run has left (pressed twice, or
+// answered elsewhere first) is refused and shown as an error, never taken for the next one. Its
+// buttons stay disabled from the press until the run moves on, or the answer fails.
+async function answerApproval(runId, step, approve, note) {
+  const key = approvalKey(runId, step);
+  if (state.answering.has(key)) return;
+  state.answering.add(key);
+  if (notingOn(runId, step)) state.rejecting = null;
+  render();
+  const done = await run({ command: "answer_approval", run: runId, ...(step ? { step } : {}), approve, ...(note ? { note } : {}) });
+  if (done === null) {
+    state.answering.delete(key);
+    refresh();
+  }
+}
 const isMine = (m) => m.author.kind === "person" && m.author.id === state.data.me.id;
 // Step groups the reader opened or closed, against the default (open while running).
 const toggled = new Set();
@@ -460,6 +496,7 @@ const short = (at) => (sameDay(at, Date.now()) ? clock(at) : dayLabel(at));
 
 function render() {
   const data = state.data;
+  settleApprovals();
   const unread = data.channels.reduce((sum, c) => sum + (c.unread || 0), 0);
   document.title = unread ? `(${unread}) Rtveli` : "Rtveli";
   for (const node of document.querySelectorAll(".owner-only")) node.hidden = !isOwner();
@@ -473,6 +510,7 @@ function render() {
   for (const id of ["chat-head", "scroller", "chat-foot"]) $(id).hidden = Boolean(state.page);
   $("page").hidden = !state.page;
   $("page").classList.toggle("canvas-page", state.page === "workflow");
+  if (state.page !== "workflow") flowCanvas.leave();
   if (state.page === "settings") renderSettings(data);
   else if (state.page === "changes") renderChanges(data);
   else if (state.page === "workflow") renderWorkflow(data);
@@ -2290,7 +2328,7 @@ function event(m) {
       return handed([el("span", {}, "✦"), el("span", {}, trf("{workflow} asked {name}", { workflow: body.workflow, name: body.to.name })), agentFace(body.to.id, 16)],
         markdown(body.text));
     case "approval":
-      return el("div", { class: "event" }, approval(m, body.approved == null && waitingRun(body.run)));
+      return el("div", { class: "event" }, approval(m, body.approved == null && (body.step != null ? waitingStep(body.run) === body.step : waitingRun(body.run))));
     case "error":
       return el("div", { class: "event" }, el("div", { class: "oops" }, body.text));
     case "attempts":
@@ -2334,27 +2372,42 @@ function attemptsCard(m) {
 }
 
 // A looping run posts one approval card per pass, so the card's elements are keyed by its message;
-// the run goes in the command.
+// the run and the step go in the command. (Approvals posted before steps had ids name none: theirs
+// is the step the run waits at.)
 function approval(m, waiting) {
   const body = m.body;
+  const step = body.step ?? waitingStep(body.run);
   const card = el("div", { class: `card ${waiting ? "waiting" : ""}` }, el("div", { class: "label" }, `✦ ${trf("{workflow} asks you", { workflow: body.workflow })}`), markdown(body.text));
   if (body.approved === true) card.append(el("div", { class: "answer yes" }, tr("Approved")));
   else if (body.approved === false) {
     card.append(el("div", { class: "answer no" }, tr("Rejected")));
     if (body.note) card.append(el("div", { class: "approval-note", id: `approval-note-${m.id}` }, body.note));
   }
-  else if (waiting && state.rejecting?.message === m.id) card.append(rejectRow(m.id, body.run));
-  else if (waiting) card.append(el("div", { class: "actions" },
-    el("button", { class: "primary", id: `approve-${m.id}`, onclick: () => run({ command: "answer_approval", run: body.run, approve: true }) }, tr("Approve")),
-    el("button", { id: `reject-${m.id}`, onclick: () => { state.rejecting = { message: m.id, text: "" }; render(); $(`reject-note-${m.id}`)?.focus(); } }, tr("Reject"))));
+  else if (waiting && notingOn(body.run, step)) card.append(rejectRow(m.id, body.run, step));
+  else if (waiting) card.append(approveButtons(m.id, body.run, step));
   else card.append(el("div", { class: "answer" }, tr("No longer waiting")));
   return card;
 }
 
+// Approve and Reject for a waiting approval, in the chat or (ids starting with `prefix`) on the
+// workflow canvas. Reject opens the note, keeping one already written for this approval.
+function approveButtons(key, runId, step, prefix = "", cls = "actions") {
+  const sent = answering(runId, step);
+  const reject = () => {
+    if (!notingOn(runId, step)) state.rejecting = { run: runId, step, text: "" };
+    render();
+    $(`${prefix}reject-note-${key}`)?.focus({ preventScroll: true });
+  };
+  return el("div", { class: cls },
+    el("button", { type: "button", class: "primary", id: `${prefix}approve-${key}`, disabled: sent, onclick: () => answerApproval(runId, step, true) }, tr("Approve")),
+    el("button", { type: "button", id: `${prefix}reject-${key}`, disabled: sent, onclick: reject }, tr("Reject")));
+}
+
 // Rejecting with a note: the field takes the buttons' place. Its draft lives in `state.rejecting`,
-// and the focus is put back, so a refresh while typing loses neither.
-function rejectRow(messageId, runId) {
-  const id = `reject-note-${messageId}`;
+// keyed by the approval's run and step, so the chat and the workflow canvas (whose ids start with
+// `prefix`) show the same note; the focus is put back, so a refresh while typing loses neither.
+function rejectRow(key, runId, step, prefix = "") {
+  const id = `${prefix}reject-note-${key}`;
   const old = $(id);
   const typing = old && document.activeElement === old ? [old.selectionStart, old.selectionEnd] : null;
   const note = el("textarea", { id, class: "grow", rows: 1, placeholder: tr("What should change? (optional)"), "aria-label": tr("What should change? (optional)") });
@@ -2365,13 +2418,9 @@ function rejectRow(messageId, runId) {
   const cancel = () => {
     state.rejecting = null;
     render();
-    $(`reject-${messageId}`)?.focus();
+    $(`${prefix}reject-${key}`)?.focus({ preventScroll: true });
   };
-  const send = () => {
-    const text = note.value.trim();
-    state.rejecting = null;
-    run({ command: "answer_approval", run: runId, approve: false, ...(text ? { note: text } : {}) });
-  };
+  const send = () => answerApproval(runId, step, false, note.value.trim());
   note.addEventListener("input", () => { state.rejecting.text = note.value; grow(); });
   note.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
@@ -2391,8 +2440,8 @@ function rejectRow(messageId, runId) {
     });
   }
   return el("div", { class: "actions reject-row" }, note,
-    el("button", { class: "primary", id: `reject-send-${messageId}`, onclick: send }, tr("Reject")),
-    el("button", { class: "ghost", id: `reject-cancel-${messageId}`, onclick: cancel }, tr("Cancel")));
+    el("button", { class: "primary", id: `${prefix}reject-send-${key}`, onclick: send }, tr("Reject")),
+    el("button", { class: "ghost", id: `${prefix}reject-cancel-${key}`, onclick: cancel }, tr("Cancel")));
 }
 
 // An agent's question for the people here: its answers to pick, or one to write (in a dialog, so

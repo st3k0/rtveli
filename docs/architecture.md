@@ -321,7 +321,10 @@ in the computer's time zone, computed with `jiff` so daylight-saving changes com
   didn't finish and why.
 - **Rejecting with a note.** `Command::AnswerApproval` carries an optional `note`, kept only with a
   rejection (a note sent with an approval is dropped). The core trims it, keeps it on the approval card (`MessageBody::Approval`'s `note`, which every client shows on the
-  answered card), and passes it to the step a rejection leads to.
+  answered card), and passes it to the step a rejection leads to. The command also names the step it
+  answers (`step`, which every client sends from the approval's `MessageBody::Approval.step` or the
+  run's `step_id`); an answer for a step the run has moved past is refused ("That approval was already
+  answered."), so a double press or an old draft can't answer the next approval.
 - **Editors.** The desktop app's editor (`app/workflow_canvas.rs`, `ui/workflow_canvas.rs`) shows the
   steps as cards on a canvas, chained from Start by each card's next, with branches as dashed lines
   from a dot on a card's right edge, and won't save while a card is reached by neither. The web
@@ -332,11 +335,20 @@ in the computer's time zone, computed with `jiff` so daylight-saving changes com
   change never interrupts a drag and an unsaved draft survives going to other pages. A change from
   elsewhere to a workflow with unsaved edits shows **Changed elsewhere** and **Reload** instead of
   replacing the draft, and the page asks before closing while any draft is unsaved. Members get the
-  canvas read-only. It sends each step's id and position back, as the desktop does. Whoever saves,
+  canvas read-only, though they answer an approval from its card. Both editors draw the run over the
+  canvas from the workflow's active run, or the past run picked in **Past runs** instead: a ring and
+  a status on the card the run is on, or ended at. They find that card by the run's `step_id` (by
+  its place in the saved workflow when it's 0, for runs from before steps had ids), as
+  `WorkflowSpec::step_of` does, and mark none when the draft no longer has it. Only the run's
+  current or last step is known, not its path. The overlay sits beside the draft and never changes
+  it, so it never makes the draft unsaved. The web client sends each step's id and position back,
+  as the desktop does. Whoever saves,
   the core stores the steps in one order (`WorkflowSpec::put_in_order`: the chain from the first
   step, then the steps only branches reach), and also on load, giving ids to steps saved without
   them, so every client, error and "at step N" numbers the steps the same way. New ids never reuse
-  one the workflow had before.
+  one the workflow had before: the stored definition keeps the highest id ever used
+  (`last_step_id`, raised on load to cover the steps and where its runs ended), and a save that sends
+  a removed step's id for a new step gets a fresh one, with its links rewritten.
 - **Runs** are stored as they go (`workflow_runs`). A run follows its step by id (`Run.step_id`,
   added in migration 27), so editing the workflow mid-run keeps it on the same step wherever that
   step now sits; `Run.step`, the step's place in the list, is kept for showing "at step 2" and is

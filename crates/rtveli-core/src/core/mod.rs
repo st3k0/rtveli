@@ -518,7 +518,9 @@ impl Core {
                 self.flush();
                 run.map(Outcome::RunStarted)
             }
-            Command::AnswerApproval { run, approve, note } => self.answer_approval(run, approve, note).map(done),
+            Command::AnswerApproval { run, step, approve, note } => {
+                self.answer_approval(run, step, approve, note).map(done)
+            }
             Command::AnswerQuestion { channel, message, answer } => {
                 self.answer_question(channel, message, &answer)?;
                 self.flush();

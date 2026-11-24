@@ -449,9 +449,9 @@ private struct EventView: View {
             } content: {
                 quote(text)
             }
-        case .approval(let workflow, let run, let text, let approved, let note):
+        case .approval(let workflow, let run, let step, let text, let approved, let note):
             ApprovalCard(
-                workflow: workflow, run: run, text: text, approved: approved, note: note,
+                workflow: workflow, run: run, step: step, text: text, approved: approved, note: note,
                 waiting: approved == nil && snapshot?.isWaiting(run: run) == true)
         case .error(let text):
             ErrorBox(text: text)
@@ -483,12 +483,16 @@ private struct ApprovalCard: View {
     @Environment(WorkspaceStore.self) private var store
     let workflow: String
     let run: RunID
+    let step: StepID?
     let text: String
     let approved: Bool?
     let note: String?
     let waiting: Bool
     @State private var rejecting = false
     @State private var why = ""
+    /// An answer was sent: the buttons wait for the message to say it was taken, so a second
+    /// press can't answer twice. A failed answer lets them go again.
+    @State private var sent = false
 
     var body: some View {
         Card(waiting: waiting) {
@@ -505,11 +509,12 @@ private struct ApprovalCard: View {
             case nil:
                 if waiting {
                     HStack(spacing: 8) {
-                        Button(tr("Approve")) { Task { await store.run(.answerApproval(run: run, approve: true)) } }
+                        Button(tr("Approve")) { answer(approve: true, note: nil) }
                             .buttonStyle(.borderedProminent).accessibilityIdentifier("approve")
                         Button(tr("Reject")) { rejecting = true }
                             .buttonStyle(.bordered).accessibilityIdentifier("reject")
                     }
+                    .disabled(sent)
                 } else {
                     Text(tr("No longer waiting")).font(Theme.small).foregroundStyle(.secondary)
                 }
@@ -523,9 +528,18 @@ private struct ApprovalCard: View {
             Button(tr("Reject")) {
                 let said = why.trimmingCharacters(in: .whitespacesAndNewlines)
                 why = ""
-                Task { await store.run(.answerApproval(run: run, approve: false, note: said.isEmpty ? nil : said)) }
+                answer(approve: false, note: said.isEmpty ? nil : said)
             }
             Button(tr("Cancel"), role: .cancel) {}
+        }
+        .onChange(of: approved) { sent = false }
+    }
+
+    private func answer(approve: Bool, note: String?) {
+        guard !sent else { return }
+        sent = true
+        Task {
+            if await store.run(.answerApproval(run: run, step: step, approve: approve, note: note)) == nil { sent = false }
         }
     }
 }

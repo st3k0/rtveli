@@ -322,32 +322,19 @@ fn approval(app: &App, channel: ChannelId, run: RunId, workflow: &str, asks: &st
     if !asks.is_empty() {
         body = body.child(Markdown::new(asks.to_string()).style(super::markdown_style(k)).selectable(true).build(k));
     }
-    if app.rejecting.as_ref().is_some_and(|(r, _)| *r == run) {
+    // The step the run waits at: a need is always the approval waiting now.
+    let at = app.approval_at(run, None);
+    if app.is_rejecting(at) {
         let keys = [
             format!("{key}-reject-note"),
             format!("{key}-reject-send"),
             format!("{key}-reject-cancel"),
             format!("{key}-reject"),
         ];
-        return outer.child(body.child(super::message::reject_row(app, run, keys, k)));
+        return outer.child(body.child(super::message::reject_row(app, at, keys, k)));
     }
-    let buttons = row()
-        .gap(8.0)
+    let buttons = super::message::approve_buttons(app, at, [format!("{key}-approve"), format!("{key}-reject")], k)
         .flex_wrap()
-        .child(
-            Button::new(tr("Approve"))
-                .variant(ButtonVariant::Submit)
-                .on_press(move |s: &mut App| s.answer_approval(run, true, None))
-                .build(k)
-                .key(format!("{key}-approve")),
-        )
-        .child(
-            Button::new(tr("Reject"))
-                .variant(ButtonVariant::Neutral)
-                .on_press(move |s: &mut App| s.start_rejecting(run))
-                .build(k)
-                .key(format!("{key}-reject")),
-        )
         .child(open_chat(&key, Some(channel), None, k));
     outer.child(body.child(buttons))
 }

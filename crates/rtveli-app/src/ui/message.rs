@@ -5,8 +5,7 @@
 use std::path::Path;
 
 use rtveli_core::model::{
-    AgentId, Attachment, Author, Channel, Message, MessageBody, MessageId, PersonId, RunId, Timestamp, ToolCall,
-    ToolStatus,
+    AgentId, Attachment, Author, Channel, Message, MessageBody, MessageId, PersonId, Timestamp, ToolCall, ToolStatus,
 };
 use rtveli_i18n::{tr, trf, trn};
 use rune::{El, ScrollSpec, col, el, row, spacer, text, text_input};
@@ -14,7 +13,7 @@ use rune_kit::glyphs::SPARKLE;
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit, Markdown};
 
 use super::{avatar, diff, icons, time};
-use crate::app::{AGENT_LINK, App, Said};
+use crate::app::{AGENT_LINK, App, ApprovalAt, Said};
 
 /// Entries by the same author this close together read as one turn.
 const TURN_GAP_MS: i64 = 10 * 60 * 1000;
@@ -1407,8 +1406,8 @@ fn event(app: &App, message: &Message, k: &Kit) -> El {
             Markdown::new(step.clone()).style(super::markdown_style(k)).selectable(true).build(k),
             k,
         ),
-        MessageBody::Approval { workflow, run, text: question, approved, note } => {
-            approval(app, &key, workflow, *run, question, (*approved, note.as_deref()), k)
+        MessageBody::Approval { workflow, run, step, text: question, approved, note } => {
+            approval(app, &key, workflow, app.approval_at(*run, *step), question, (*approved, note.as_deref()), k)
         }
         MessageBody::Error { text: error } => {
             centered_line(text(error.clone()).key(key).font(k.ty.small).color(k.c.danger.fg).wrap().selectable(true))
@@ -1447,16 +1446,16 @@ fn centered_line(content: El) -> El {
 /// of Approve and Reject. Return rejects, Shift+Return starts a new line, Escape goes back.
 /// `keys` are the field's, Reject's, Cancel's, and the first Reject button's, which takes focus
 /// back when the row goes.
-pub(super) fn reject_row(app: &App, run: RunId, keys: [String; 4], k: &Kit) -> El {
+pub(super) fn reject_row(app: &App, at: ApprovalAt, keys: [String; 4], k: &Kit) -> El {
     let [note_key, send_key, cancel_key, back_to] = keys;
-    let note = app.rejecting.as_ref().filter(|(r, _)| *r == run).map(|(_, note)| note.clone()).unwrap_or_default();
+    let note = app.rejecting.as_ref().filter(|(open, _)| *open == at).map(|(_, note)| note.clone()).unwrap_or_default();
     let field = rune_kit::TextArea::new(&note)
         .placeholder(tr("What should change? (optional)"))
         .label(tr("What should change? (optional)"))
         .width(None)
         .auto_grow(1, 4)
-        .on_edit(move |s: &mut App| s.rejecting_note(run))
-        .on_submit(move |s: &mut App, _| s.send_rejection(run))
+        .on_edit(move |s: &mut App| s.rejecting_note(at))
+        .on_submit(move |s: &mut App, _| s.send_rejection(at))
         .on_key(|s: &mut App, key, _| {
             if key.key != rune::Key::Escape {
                 return false;
@@ -1471,7 +1470,8 @@ pub(super) fn reject_row(app: &App, run: RunId, keys: [String; 4], k: &Kit) -> E
         .child(
             Button::new(tr("Reject"))
                 .variant(ButtonVariant::Submit)
-                .on_press(move |s: &mut App| s.send_rejection(run))
+                .disabled(app.answering.contains(&at))
+                .on_press(move |s: &mut App| s.send_rejection(at))
                 .build(k)
                 .key(send_key),
         )
@@ -1494,15 +1494,41 @@ pub(super) fn reject_row(app: &App, run: RunId, keys: [String; 4], k: &Kit) -> E
         .child(buttons)
 }
 
+/// Approve and Reject for a waiting approval, keyed `keys`. Once one is pressed they stay off
+/// until the run moves on, so a second press sends nothing.
+pub(super) fn approve_buttons(app: &App, at: ApprovalAt, keys: [String; 2], k: &Kit) -> El {
+    let [approve, reject] = keys;
+    let answered = app.answering.contains(&at);
+    row()
+        .gap(8.0)
+        .child(
+            Button::new(tr("Approve"))
+                .variant(ButtonVariant::Submit)
+                .disabled(answered)
+                .on_press(move |s: &mut App| s.answer_approval(at, true, None))
+                .build(k)
+                .key(approve),
+        )
+        .child(
+            Button::new(tr("Reject"))
+                .variant(ButtonVariant::Neutral)
+                .disabled(answered)
+                .on_press(move |s: &mut App| s.start_rejecting(at))
+                .build(k)
+                .key(reject),
+        )
+}
+
 fn approval(
     app: &App,
     key: &str,
     workflow: &str,
-    run: RunId,
+    at: ApprovalAt,
     question: &str,
     (approved, note): (Option<bool>, Option<&str>),
     k: &Kit,
 ) -> El {
+    let (run, _) = at;
     let waiting = approved.is_none()
         && app.core.workflows().iter().any(|w| app.core.active_run(w.id).is_some_and(|r| r.id == run));
     let mut card = col()
@@ -1552,9 +1578,9 @@ fn approval(
             }
             card.child(rejected)
         }
-        None if waiting && app.rejecting.as_ref().is_some_and(|(r, _)| *r == run) => card.child(reject_row(
+        None if waiting && app.is_rejecting(at) => card.child(reject_row(
             app,
-            run,
+            at,
             [
                 format!("reject-note-{}", run.0),
                 format!("reject-send-{}", run.0),
@@ -1563,24 +1589,9 @@ fn approval(
             ],
             k,
         )),
-        None if waiting => card.child(
-            row()
-                .gap(8.0)
-                .child(
-                    Button::new(tr("Approve"))
-                        .variant(ButtonVariant::Submit)
-                        .on_press(move |s: &mut App| s.answer_approval(run, true, None))
-                        .build(k)
-                        .key(format!("approve-{}", run.0)),
-                )
-                .child(
-                    Button::new(tr("Reject"))
-                        .variant(ButtonVariant::Neutral)
-                        .on_press(move |s: &mut App| s.start_rejecting(run))
-                        .build(k)
-                        .key(format!("reject-{}", run.0)),
-                ),
-        ),
+        None if waiting => {
+            card.child(approve_buttons(app, at, [format!("approve-{}", run.0), format!("reject-{}", run.0)], k))
+        }
         None => card.child(text(tr("No longer waiting")).font(k.ty.small).color(k.c.text_muted)),
     };
     row().w_full().justify_center().child(card)

@@ -10,8 +10,8 @@
 //! [`MAX_STEP_RUNS`] times in one run. Runs are stored as they go.
 
 use rtveli_model::{
-    ActivityKind, AgentRef, Author, ChannelId, MessageBody, Run, RunId, RunStatus, RunTrigger, Step, StepId, StepKind,
-    Timestamp, Workflow, WorkflowId, WorkflowSpec,
+    ActivityKind, AgentRef, Author, ChannelId, MessageBody, Next, Run, RunId, RunStatus, RunTrigger, Step, StepId,
+    StepKind, Timestamp, Workflow, WorkflowId, WorkflowSpec,
 };
 use rtveli_store::StoreError;
 
@@ -69,7 +69,7 @@ impl Core {
     // Changing
 
     pub(super) fn create_workflow(&mut self, spec: &WorkflowSpec) -> Result<WorkflowId, CoreError> {
-        let spec = self.checked_workflow(spec, 0)?;
+        let spec = self.checked_workflow(spec, &[], 0)?;
         let workflow = self.store.create_workflow(&spec)?;
         // Nothing is due from before it existed.
         self.store.set_last_fired(workflow.id, Timestamp::now())?;
@@ -81,8 +81,9 @@ impl Core {
 
     pub(super) fn update_workflow(&mut self, id: WorkflowId, spec: &WorkflowSpec) -> Result<(), CoreError> {
         let before = self.workflow(id).ok_or(StoreError::NoSuchWorkflow(id))?.spec.clone();
-        // A new step never takes the id of one just removed, which a run may still be on.
-        let spec = self.checked_workflow(spec, before.steps.iter().map(|s| s.id.0).max().unwrap_or(0))?;
+        // A new step never takes the id of a step removed since, which a run may still name.
+        let last_id = self.store.last_step_id(id)?;
+        let spec = self.checked_workflow(spec, &before.steps, last_id)?;
         let updated = self.store.update_workflow(id, &spec)?;
         if before.schedule != spec.schedule || (!before.enabled && spec.enabled) {
             // A new or resumed schedule starts from now, not from times already past.
@@ -118,9 +119,11 @@ impl Core {
         Ok(())
     }
 
-    /// Validate and tidy a workflow: its channel exists and every agent it asks is in it. New
-    /// steps get ids above `last_id`; the steps are put in the order every client numbers them.
-    fn checked_workflow(&self, spec: &WorkflowSpec, last_id: u32) -> Result<WorkflowSpec, CoreError> {
+    /// Validate and tidy a workflow: its channel exists and every agent it asks is in it. Steps
+    /// that aren't among the `saved` ones get ids above `last_id`, the highest the workflow ever
+    /// used, when they have none or one it used before; the steps are put in the order every
+    /// client numbers them.
+    fn checked_workflow(&self, spec: &WorkflowSpec, saved: &[Step], last_id: u32) -> Result<WorkflowSpec, CoreError> {
         let mut spec = spec.clone();
         spec.name = spec.name.trim().to_string();
         for step in &mut spec.steps {
@@ -128,6 +131,7 @@ impl Core {
                 StepKind::Ask { text, .. } | StepKind::Approve { text, .. } => *text = text.trim().to_string(),
             }
         }
+        let last_id = renumber_reused_ids(&mut spec.steps, saved, last_id);
         give_step_ids(&mut spec.steps, last_id);
         spec.put_in_order();
         if let Some(schedule) = &mut spec.schedule {
@@ -220,6 +224,7 @@ impl Core {
                 let body = MessageBody::Approval {
                     workflow: flow.name().to_string(),
                     run: run_id,
+                    step: (step.id != StepId::default()).then_some(step.id),
                     text,
                     approved: None,
                     note: None,
@@ -294,16 +299,24 @@ impl Core {
     }
 
     /// The user approved or rejected the step the run waits on, saying why if `note` isn't blank.
+    /// An answer naming its `step` is refused unless the run waits on that very step, so a second
+    /// press, or an answer drafted earlier, never answers a later approval of the same run.
     pub(super) fn answer_approval(
         &mut self,
         run_id: RunId,
+        step: Option<StepId>,
         approve: bool,
         note: Option<String>,
     ) -> Result<(), CoreError> {
-        let run = self.runs.iter().find(|r| r.id == run_id).cloned().ok_or(CoreError::NoSuchRun)?;
-        if run.status != RunStatus::AwaitingApproval {
-            return Err(CoreError::NoSuchRun);
-        }
+        let waiting = self.runs.iter().find(|r| r.id == run_id && r.status == RunStatus::AwaitingApproval).cloned();
+        let run = match (waiting, step) {
+            (Some(run), Some(step)) if self.waiting_step(&run) != Some(step) => {
+                return Err(CoreError::ApprovalAnswered);
+            }
+            (Some(run), _) => run,
+            (None, Some(_)) => return Err(CoreError::ApprovalAnswered),
+            (None, None) => return Err(CoreError::NoSuchRun),
+        };
         // A note says why a step is rejected; one with an approval would go unseen.
         let note = note.map(|n| n.trim().to_string()).filter(|n| !approve && !n.is_empty());
         let channel = self.workflow(run.workflow).map(|w| w.spec.channel);
@@ -348,6 +361,16 @@ impl Core {
         }
         self.flush();
         Ok(())
+    }
+
+    /// The id of the step `run` is on; for runs saved before steps had ids, the id its step has
+    /// now.
+    fn waiting_step(&self, run: &Run) -> Option<StepId> {
+        if run.step_id != StepId::default() {
+            return Some(run.step_id);
+        }
+        let spec = &self.workflow(run.workflow)?.spec;
+        spec.step_of(run).map(|index| spec.steps[index].id)
     }
 
     /// Someone took the run's step out of the queue: the run stops, rather than going where a
@@ -453,8 +476,9 @@ impl Core {
     pub(super) fn load_workflows(&mut self) -> Result<(), StoreError> {
         self.workflows = self.store.workflows()?;
         for workflow in &mut self.workflows {
+            let last_id = self.store.last_step_id(workflow.id)?;
             let mut spec = workflow.spec.clone();
-            give_step_ids(&mut spec.steps, 0);
+            give_step_ids(&mut spec.steps, last_id);
             spec.put_in_order();
             if spec != workflow.spec {
                 if let Err(e) = self.store.update_workflow(workflow.id, &spec) {
@@ -511,6 +535,46 @@ impl Core {
 /// "goes back to" a step at or before `from` in the list, "goes on to" one after it.
 fn direction(from: usize, to: usize) -> &'static str {
     if to <= from { "goes back to" } else { "goes on to" }
+}
+
+/// Give each step that isn't one of the `saved` ones but has an id the workflow used before (at
+/// or below `last_id`) a fresh one above it, and point every link to it at the new id: past runs
+/// may name the old id, which belonged to a step since removed. A second step sending the same
+/// reused id gets none here and a fresh one from [`give_step_ids`]. Returns the new mark.
+fn renumber_reused_ids(steps: &mut [Step], saved: &[Step], last_id: u32) -> u32 {
+    let mut last = last_id;
+    let mut renamed = std::collections::HashMap::new();
+    for step in steps.iter_mut() {
+        let id = step.id;
+        if id == StepId::default() || id.0 > last_id || saved.iter().any(|s| s.id == id) {
+            continue;
+        }
+        if renamed.contains_key(&id) {
+            step.id = StepId::default();
+            continue;
+        }
+        last = last.saturating_add(1);
+        step.id = StepId(last);
+        renamed.insert(id, step.id);
+    }
+    if renamed.is_empty() {
+        return last;
+    }
+    let moved = |id: &mut StepId| {
+        if let Some(&new) = renamed.get(id) {
+            *id = new;
+        }
+    };
+    for step in steps.iter_mut() {
+        if let Next::Step(id) = &mut step.next {
+            moved(id);
+        }
+        match &mut step.kind {
+            StepKind::Ask { on_fail: Some(id), .. } | StepKind::Approve { on_reject: Some(id), .. } => moved(id),
+            _ => {}
+        }
+    }
+    last
 }
 
 /// Give every step without an id, or with an id an earlier step already has, a fresh one above

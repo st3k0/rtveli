@@ -297,10 +297,14 @@ function flowPanel(C) {
       pausedField, runs].filter(Boolean);
   }
 
-  // Its latest 20 runs: when each started, how, how it ended, and how long it took.
+  // Its latest 20 runs: when each started, how, how it ended, and how long it took. Pressing one
+  // shows on the canvas where it ended, and pressing it again lets it go; the run under way isn't
+  // picked, as the canvas shows it already.
   function drawRuns(f) {
     if (!f.runs || f.id == null || !f.runs.isConnected) return;
     const runs = state.runs?.workflow === f.id ? state.runs : { list: null, error: null };
+    const live = C.saved(f)?.run?.id;
+    const focus = document.activeElement, keep = f.runs.contains(focus) ? focus.id : null;
     f.runs.replaceChildren(runs.error ? el("p", { class: "note" }, runs.error)
       : runs.list === null ? el("p", { class: "note" }, tr("Reading its runs…"))
       : !runs.list.length ? el("p", { class: "note" }, tr("No runs yet."))
@@ -308,10 +312,21 @@ function flowPanel(C) {
         const [word, tone] = RUN_WORDS[r.status] || [r.status, ""];
         const how = r.status === "done" || r.status === "running" ? tr(word) : trf("{status} at step {step}", { status: tr(word), step: r.step + 1 });
         const time = startedAt(r.started_at);
-        return el("li", { id: `workflow-run-${r.id}`, class: `check-line ${tone}` }, el("i"),
+        const line = el("span", { class: `check-line ${tone}` }, el("i"),
           el("span", { class: "grow" }, r.trigger === "schedule" ? trf("{time} on schedule", { time }) : trf("{time} by hand", { time })),
           el("span", { class: "note" }, `${how}${r.finished_at ? ` · ${took(r.finished_at - r.started_at)}` : ""}`));
+        if (r.id === live || r.status === "running" || r.status === "awaiting_approval") {
+          return el("li", {}, el("div", { class: "wf-run-row", id: `workflow-run-${r.id}` }, line));
+        }
+        const picked = f.pastRun?.id === r.id;
+        const ended = startedAt(r.finished_at ?? r.started_at);
+        // A done run says when it finished even when its last step has been removed since.
+        const second = !picked ? null : r.status === "done" ? trf("Finished {time}", { time: ended })
+          : C.stepOf(f, r) == null ? tr("Its step is no longer in this workflow.") : trf("Ended {time}", { time: ended });
+        return el("li", {}, el("button", { type: "button", class: "wf-run-row", id: `workflow-run-${r.id}`, "aria-pressed": String(picked),
+          onclick: () => C.pickRun(f, picked ? null : r) }, line, second ? el("span", { class: "wf-run-ended", id: "workflow-run-ended" }, second) : null));
       })));
+    if (keep) document.getElementById(keep)?.focus({ preventScroll: true });
   }
 
   return { layout, showPanel, togglePanel, closePanel, drawHead, drawFoot, drawPanel, drawRuns };

@@ -25,7 +25,9 @@ public enum Command: Encodable, Equatable, Sendable {
     /// Let an agent open pages on `site` in the desktop app's browser panel, once or always, or not.
     case allowSite(channel: ChannelID, agent: AgentID, site: String, allow: Bool, always: Bool)
     /// Approve a waiting approval step, or reject it, with `note` saying what should change.
-    case answerApproval(run: RunID, approve: Bool, note: String? = nil)
+    /// `step` names the approval step answered, so an answer to one the run has moved past is
+    /// refused rather than taken for the one it waits at now.
+    case answerApproval(run: RunID, step: StepID? = nil, approve: Bool, note: String? = nil)
     case answerQuestion(channel: ChannelID, message: MessageID, answer: String)
     /// Stop every turn and workflow run in the channel.
     case cancel(channel: ChannelID)
@@ -58,7 +60,7 @@ public enum Command: Encodable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case command, channel, text, attachments, message, agent, pattern, allow, run, approve, answer, workflow
-        case item, paused, kind, note, model, plan, agents, merge, up, spec, site, always
+        case item, paused, kind, note, model, plan, agents, merge, up, spec, site, always, step
         case replyTo = "reply_to"
         case optionID = "option_id"
     }
@@ -117,9 +119,10 @@ public enum Command: Encodable, Equatable, Sendable {
             try c.encode(site, forKey: .site)
             try c.encode(allow, forKey: .allow)
             try c.encode(always, forKey: .always)
-        case .answerApproval(let run, let approve, let note):
+        case .answerApproval(let run, let step, let approve, let note):
             try c.encode("answer_approval", forKey: .command)
             try c.encode(run, forKey: .run)
+            try c.encodeIfPresent(step, forKey: .step)
             try c.encode(approve, forKey: .approve)
             try c.encodeIfPresent(note, forKey: .note)
         case .answerQuestion(let channel, let message, let answer):

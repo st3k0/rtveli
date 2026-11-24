@@ -232,6 +232,7 @@
         "type": "approval",
         "workflow": "Release",
         "run": 5,
+        "step": 2,
         "text": "Ship it?",
         "approved": null
       }

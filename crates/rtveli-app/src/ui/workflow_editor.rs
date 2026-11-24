@@ -1,7 +1,7 @@
 //! The workflow editor: its steps on a canvas, the panel beside it with the workflow's name,
 //! channel and schedule, and the footer to save, run now, or delete.
 
-use rtveli_core::model::{ChannelKind, RunStatus, Weekday};
+use rtveli_core::model::{ChannelKind, Run, RunStatus, RunTrigger, Weekday};
 use rtveli_i18n::{mark, tr, trf};
 use rune::{Cx, El, col, el, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, Checkbox, Field, IconButton, IconButtonVariant, Kit, TextArea, TextInput};
@@ -393,10 +393,31 @@ fn schedule_fields(app: &App, k: &Kit) -> Vec<El> {
     out
 }
 
-/// Its latest runs: when each started, how, how it ended, and how long it took.
+/// A run's colour, for its dot: info while it runs, warning while it waits, then how it ended.
+pub(super) fn run_color(status: RunStatus, k: &Kit) -> rune::Color {
+    match status {
+        RunStatus::Running => k.c.info.fg,
+        RunStatus::AwaitingApproval => k.c.warning.fg,
+        RunStatus::Done => k.c.success.fg,
+        RunStatus::Rejected | RunStatus::Cancelled => k.c.text_muted,
+        RunStatus::Failed => k.c.danger.fg,
+    }
+}
+
+/// When a run started and how: "Mon 09:00 on schedule", "14:02 by hand".
+pub(super) fn run_when(app: &App, run: &Run) -> String {
+    let time = app.core.local_time(run.started_at);
+    match run.trigger {
+        RunTrigger::Schedule => trf("{time} on schedule", &[("time", &time)]),
+        RunTrigger::Manual => trf("{time} by hand", &[("time", &time)]),
+    }
+}
+
+/// Its latest runs: when each started, how, how it ended, and how long it took. Press one that's
+/// over to mark on the canvas where it ended; the one going on now shows there already.
 fn past_runs(app: &App, k: &Kit) -> El {
-    use rtveli_core::model::RunTrigger;
     let editor = &app.workflow_editor;
+    let active = editor.workflow.and_then(|w| app.core.active_run(w)).map(|r| r.id);
     let mut list = col().key("workflow-runs").w_full().gap(0.0);
     if let Some(error) = &editor.runs_error {
         list = list.child(text(error.clone()).font(k.ty.small).color(k.c.danger.fg).wrap().w_full());
@@ -406,32 +427,58 @@ fn past_runs(app: &App, k: &Kit) -> El {
     for run in &editor.runs {
         let step = (run.step + 1).to_string();
         let step = [("step", step.as_str())];
-        let (word, color) = match run.status {
-            RunStatus::Running => (tr("Running"), k.c.info.fg),
-            RunStatus::AwaitingApproval => (trf("Waiting for approval at step {step}", &step), k.c.warning.fg),
-            RunStatus::Done => (tr("Done"), k.c.success.fg),
-            RunStatus::Rejected => (trf("Rejected at step {step}", &step), k.c.text_muted),
-            RunStatus::Failed => (trf("Failed at step {step}", &step), k.c.danger.fg),
-            RunStatus::Cancelled => (trf("Stopped at step {step}", &step), k.c.text_muted),
+        let word = match run.status {
+            RunStatus::Running => tr("Running"),
+            RunStatus::AwaitingApproval => trf("Waiting for approval at step {step}", &step),
+            RunStatus::Done => tr("Done"),
+            RunStatus::Rejected => trf("Rejected at step {step}", &step),
+            RunStatus::Failed => trf("Failed at step {step}", &step),
+            RunStatus::Cancelled => trf("Stopped at step {step}", &step),
         };
-        let time = app.core.local_time(run.started_at);
-        let when = match run.trigger {
-            RunTrigger::Schedule => trf("{time} on schedule", &[("time", &time)]),
-            RunTrigger::Manual => trf("{time} by hand", &[("time", &time)]),
-        };
+        let when = run_when(app, run);
         let took = run.finished_at.map(|end| format!(" · {}", took(end.0 - run.started_at.0))).unwrap_or_default();
-        list = list.child(
-            row()
-                .key(format!("workflow-run-{}", run.id.0))
-                .w_full()
-                .gap(8.0)
-                .py(6.0)
-                .center_y()
-                .child(rune::el().size(7.0, 7.0).radius(4.0).fill(color))
-                .child(text(when).font(k.ty.small).color(k.c.text_base).shrink())
-                .child(spacer())
-                .child(text(format!("{word}{took}")).font(k.ty.small).color(k.c.text_muted)),
-        );
+        let outcome = format!("{word}{took}");
+        let id = run.id;
+        let line = row()
+            .w_full()
+            .gap(8.0)
+            .center_y()
+            .child(rune::el().size(7.0, 7.0).radius(4.0).fill(run_color(run.status, k)))
+            .child(text(when.clone()).font(k.ty.small).color(k.c.text_base).truncate().shrink())
+            .child(spacer())
+            .child(text(outcome.clone()).font(k.ty.small).color(k.c.text_muted));
+        let mut item =
+            col().key(format!("workflow-run-{}", id.0)).w_full().gap(2.0).padding(8.0).radius(style::R_ROW).child(line);
+        let chosen = editor.selected_run == Some(id);
+        if chosen {
+            let end = app.core.local_time(run.finished_at.unwrap_or(run.started_at));
+            let second = if run.status == RunStatus::Done {
+                trf("Finished {time}", &[("time", &end)])
+            } else if app.run_card(run).is_none() {
+                tr("Its step is no longer in this workflow.")
+            } else {
+                trf("Ended {time}", &[("time", &end)])
+            };
+            item = item.fill(style::selected(k)).child(
+                text(second)
+                    .key(format!("workflow-run-{}-end", id.0))
+                    .font(k.ty.small)
+                    .color(k.c.text_muted)
+                    .wrap()
+                    .w_full()
+                    .pl(15.0),
+            );
+        }
+        if Some(id) != active {
+            item = item
+                .role("button")
+                .label(format!("{when}, {outcome}"))
+                .focusable(true)
+                .checked(chosen)
+                .hover(style::hovered(k))
+                .on_press(move |s: &mut App| s.select_workflow_run(id));
+        }
+        list = list.child(item);
     }
     form::group(mark("Past runs"), mark("The latest 20, newest first."), list, k)
 }

@@ -110,6 +110,9 @@ pub const SCENES: &[Scene] = &[
     ("workflow-selected", workflow_selected),
     ("workflow-many", workflow_many),
     ("workflow-branch", workflow_branch),
+    ("workflow-running", workflow_running),
+    ("workflow-waiting", workflow_waiting),
+    ("workflow-past-run", workflow_past_run),
     ("approval", approval),
     ("approval-rejected", approval_rejected),
     ("palette", palette),
@@ -836,8 +839,65 @@ pub fn workflow_many(app: &mut App) {
 
 /// The demo's Release on its canvas: rejected, its approval goes back to Rusa's fix.
 pub fn workflow_branch(app: &mut App) {
+    let (workflow, ..) = release(app);
+    app.edit_workflow(workflow);
+}
+
+/// Release running: Rusa is at work on its first step.
+pub fn workflow_running(app: &mut App) {
+    let (workflow, harvest, rusa, dato) = release(app);
+    event(app, rusa, harvest, SessionEvent::Ready { session_id: "preview".into(), resumed: false });
+    event(app, dato, harvest, SessionEvent::Ready { session_id: "preview".into(), resumed: false });
+    if let Err(e) = app.core.execute(Command::RunWorkflow { workflow }) {
+        panic!("preview run: {e}");
+    }
+    app.edit_workflow(workflow);
+}
+
+/// Release waiting on its approval: Rusa fixed what failed, Dato reviewed, and it asks you.
+pub fn workflow_waiting(app: &mut App) {
+    workflow_running(app);
+    let Some(harvest) = app.workflow_editor.channel else { return };
+    for (name, reply) in [("Rusa", "Nothing was failing; the suite is green."), ("Dato", "The changes look right.")] {
+        let Some(agent) = agent_named(app, name) else { return };
+        turn(app, agent, harvest, reply);
+    }
+    app.poll();
+    app.load_workflow_runs();
+}
+
+/// The harvest notes with two past runs, one that went through and one rejected at its
+/// approval; the rejected one is picked, so the canvas marks where it ended.
+pub fn workflow_past_run(app: &mut App) {
     let (harvest, rusa) = harvest_with_notes(app);
-    let Some(dato) = agent_named(app, "Dato") else { return };
+    let Some(workflow) = app.core.workflows().first().map(|w| w.id) else { return };
+    event(app, rusa, harvest, SessionEvent::Ready { session_id: "preview".into(), resumed: false });
+    for approve in [true, false] {
+        if let Err(e) = app.core.execute(Command::RunWorkflow { workflow }) {
+            panic!("preview run: {e}");
+        }
+        turn(app, rusa, harvest, "The notes are in `notes.md`.");
+        let Some(run) = app.core.active_run(workflow).map(|r| r.id) else { panic!("preview run waits") };
+        let note = (!approve).then(|| "Add the two open reviews.".to_string());
+        if let Err(e) = app.core.execute(Command::AnswerApproval { run, step: None, approve, note }) {
+            panic!("preview answer: {e}");
+        }
+        if approve {
+            turn(app, rusa, harvest, "Committed, and posted the summary.");
+        }
+    }
+    app.poll();
+    app.edit_workflow(workflow);
+    if let Some(run) = app.workflow_editor.runs.first().map(|r| r.id) {
+        app.select_workflow_run(run);
+    }
+}
+
+/// Release, the demo's workflow in #harvest: Rusa fixes, Dato reviews, you approve (or it goes
+/// back to Rusa), Rusa deploys. With its channel and its two agents.
+fn release(app: &mut App) -> (rtveli_core::model::WorkflowId, ChannelId, AgentId, AgentId) {
+    let (harvest, rusa) = harvest_with_notes(app);
+    let Some(dato) = agent_named(app, "Dato") else { panic!("preview team has Dato") };
     let spec = WorkflowSpec {
         name: "Release".into(),
         channel: harvest,
@@ -858,14 +918,22 @@ pub fn workflow_branch(app: &mut App) {
     let Ok(Outcome::WorkflowCreated(id)) = app.core.execute(Command::CreateWorkflow { spec }) else {
         panic!("preview workflow")
     };
-    app.edit_workflow(id);
+    (id, harvest, rusa, dato)
+}
+
+/// An agent says `reply` and ends its turn.
+fn turn(app: &mut App, agent: AgentId, channel: ChannelId, reply: &str) {
+    event(app, agent, channel, SessionEvent::MessageChunk(reply.into()));
+    event(app, agent, channel, SessionEvent::TurnEnded { stop_reason: "end_turn".into() });
 }
 
 /// The harvest notes waited for approval, and were rejected with a note saying what to change.
 pub fn approval_rejected(app: &mut App) {
     approval(app);
     let note = "Add the two open reviews, and say which one blocks the release.".to_string();
-    if let Err(e) = app.core.execute(Command::AnswerApproval { run: RunId(1), approve: false, note: Some(note) }) {
+    if let Err(e) =
+        app.core.execute(Command::AnswerApproval { run: RunId(1), step: None, approve: false, note: Some(note) })
+    {
         panic!("preview rejection: {e}");
     }
     app.poll();

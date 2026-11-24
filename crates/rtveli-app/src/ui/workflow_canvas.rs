@@ -1,14 +1,14 @@
 //! The workflow's canvas: Start and the step cards, the lines that chain them, the palette that
 //! adds steps and the zoom controls, over a field of dots.
 
-use rtveli_core::model::Schedule;
-use rtveli_i18n::tr;
+use rtveli_core::model::{RunStatus, Schedule};
+use rtveli_i18n::{tr, trf};
 use rune::{Color, Cx, El, LineCap, Shape, canvas, col, el, icon, row, spacer, text};
-use rune_kit::Kit;
+use rune_kit::{IconButton, IconButtonVariant, Kit};
 
 use super::{avatar, icons, style};
 use crate::app::workflow_canvas::{ARROW_GAP, CHIP_GAP, Camera, GRID, STEP_H, STEP_W, branch_word, curve};
-use crate::app::{App, CanvasDrag, Node, Selected, StepType, WorkflowEditor, parse_time};
+use crate::app::{App, ApprovalAt, CanvasDrag, Node, Selected, StepFields, StepType, WorkflowEditor, parse_time};
 
 /// Dots this far apart at 100%, every second one below 60%.
 const DOTS: f32 = 2.0 * GRID;
@@ -65,20 +65,36 @@ pub fn view(app: &App, k: &Kit, cx: &Cx<App>) -> El {
         Some(CanvasDrag::Card { node, .. }) => Some(node),
         _ => None,
     };
+    let marked = marked(app);
+    // A card with a rejection being written on it grows over what's below, without its ports.
+    let open = marked.and_then(|(i, status)| match status {
+        RunMark::Waiting(at) if app.is_rejecting(at) => Some(i),
+        _ => None,
+    });
     for &node in &nodes {
         let card = match node {
             Node::Start => start_card(app, k),
-            Node::Step(i) => step_card(app, i, order.iter().position(|&c| c == i).map(|n| n + 1), k),
+            Node::Step(i) => {
+                let mark = marked.filter(|(at, _)| *at == i).map(|(_, status)| status);
+                step_card(app, i, order.iter().position(|&c| c == i).map(|n| n + 1), mark, k)
+            }
         };
         // The card being moved draws over the others.
-        world = world.child(if Some(node) == moving { style::float(card).raise() } else { card });
+        let lifted = Some(node) == moving || matches!(node, Node::Step(i) if Some(i) == open);
+        world = world.child(if lifted { style::float(card).raise() } else { card });
     }
     for node in nodes {
-        world = world.child(out_port(editor, node, k));
-        if let Node::Step(i) = node {
-            world = world.child(in_port(editor, i, k)).child(branch_port(editor, i, k));
-            if let Some(chip) = branch_chip(editor, i, k) {
-                world = world.child(chip);
+        match node {
+            Node::Step(i) if Some(i) == open => world = world.child(in_port(editor, i, k)),
+            Node::Start => world = world.child(out_port(editor, node, k)),
+            Node::Step(i) => {
+                world = world
+                    .child(out_port(editor, node, k))
+                    .child(in_port(editor, i, k))
+                    .child(branch_port(editor, i, k));
+                if let Some(chip) = branch_chip(editor, i, k) {
+                    world = world.child(chip);
+                }
             }
         }
     }
@@ -94,7 +110,8 @@ pub fn view(app: &App, k: &Kit, cx: &Cx<App>) -> El {
         let [x, y] = camera.world(at);
         world = world.child(ghost(kind, k).absolute(x - STEP_W / 2.0, y - STEP_H / 2.0).opacity(0.6));
     }
-    el().key("workflow-canvas")
+    let mut canvas = el()
+        .key("workflow-canvas")
         .grow(1.0)
         .h_full()
         .min_w(0.0)
@@ -109,12 +126,16 @@ pub fn view(app: &App, k: &Kit, cx: &Cx<App>) -> El {
         // The palette comes first for Tab and draws over the cards.
         .child(palette(k).absolute(style::M, style::M).raise())
         .child(world)
-        .child(zoom(shown.zoom, k).pin(Some(style::M), None, None, Some(style::M)).raise())
+        .child(zoom(shown.zoom, k).pin(Some(style::M), None, None, Some(style::M)).raise());
+    if let Some((run, true)) = app.shown_run() {
+        canvas = canvas.child(run_pill(app, run, k).pin(None, Some(style::M), Some(style::M), None).raise());
+    }
+    canvas
         .on_drawn_layout_tx(App::canvas_drawn)
         .on_drag(App::drag_canvas)
         .on_wheel(App::scroll_canvas)
         .on_magnify(App::pinch_canvas)
-        .on_key(|s: &mut App, key, _| s.canvas_key(key))
+        .on_key(|s: &mut App, key, tx| s.canvas_key(key, tx.focused()))
         .on_pointer_move_local(|s: &mut App, p, tx| s.hover_canvas(Some([p.x, p.y]), tx))
         .on_hover_change(|s: &mut App, inside, tx| {
             if !inside {
@@ -294,12 +315,11 @@ fn line_remove(k: &Kit) -> El {
     )
 }
 
-/// A card's box: the fill, edge and corners every card shares.
-fn card(key: String, [x, y]: [f32; 2], [w, h]: [f32; 2], edge: Color, k: &Kit) -> El {
-    col()
-        .key(key)
-        .absolute(x, y)
-        .size(w, h)
+/// A card's box: the fill, edge and corners every card shares. One that `grows` is at least its
+/// height rather than exactly.
+fn card(key: String, [x, y]: [f32; 2], [w, h]: [f32; 2], grows: bool, edge: Color, k: &Kit) -> El {
+    let card = col().key(key).absolute(x, y).w(w);
+    if grows { card.min_h(h) } else { card.h(h) }
         .padding(style::M)
         .radius(style::R_CARD)
         .fill(style::subtle(k))
@@ -308,10 +328,10 @@ fn card(key: String, [x, y]: [f32; 2], [w, h]: [f32; 2], edge: Color, k: &Kit) -
 }
 
 /// A card on the canvas: pressed (or Return on it) it's selected and shows in the panel.
-fn node_card(editor: &WorkflowEditor, node: Node, key: String, edge: Color, k: &Kit) -> El {
+fn node_card(editor: &WorkflowEditor, node: Node, key: String, grows: bool, edge: Color, k: &Kit) -> El {
     let selected = editor.selected == Some(Selected::Card(node));
     let edge = if selected { k.c.border_focus } else { edge };
-    card(key, editor.place(node), WorkflowEditor::size(node), edge, k)
+    card(key, editor.place(node), WorkflowEditor::size(node), grows, edge, k)
         .border(if selected { 2.0 } else { 1.0 }, edge)
         .focusable(true)
         .focus_ring(2.0, -2.0, k.c.border_focus)
@@ -326,7 +346,7 @@ fn start_card(app: &App, k: &Kit) -> El {
         || tr("When you press Run now"),
         |(hour, minute)| Schedule { days: editor.days.clone(), hour, minute }.describe(),
     );
-    node_card(editor, Node::Start, "workflow-start".into(), k.c.border_weak, k)
+    node_card(editor, Node::Start, "workflow-start".into(), false, k.c.border_weak, k)
         .label(tr("Start"))
         .justify_center()
         .child(
@@ -348,18 +368,22 @@ fn kind_words(kind: StepType) -> (&'static rune::Icon, String) {
     }
 }
 
-/// A step card's three rows: its kind and number, who does it, and the first line of what.
-fn step_rows(kind: StepType, corner: El, face: El, name: String, line: &str, k: &Kit) -> Vec<El> {
+/// A step card's top row: what kind of step it is, or how a run stands at it, then its number.
+fn head(lead: El, corner: El) -> El {
+    row().w_full().h(16.0).gap(6.0).center_y().child(lead).child(spacer()).child(corner)
+}
+
+fn kind_lead(kind: StepType, k: &Kit) -> El {
     let (glyph, word) = kind_words(kind);
-    let head = row()
-        .w_full()
-        .h(16.0)
+    row()
         .gap(6.0)
         .center_y()
         .child(icon(glyph, 12.0).color(k.c.icon_muted))
         .child(text(word).font(k.ty.small_medium).color(k.c.text_muted))
-        .child(spacer())
-        .child(corner);
+}
+
+/// A step card's three rows: its kind and number, who does it, and the first line of what.
+fn step_rows(lead: El, corner: El, face: El, name: String, line: &str, k: &Kit) -> Vec<El> {
     let who = row()
         .w_full()
         .mt(style::S)
@@ -367,15 +391,109 @@ fn step_rows(kind: StepType, corner: El, face: El, name: String, line: &str, k: 
         .center_y()
         .child(face)
         .child(text(name).font(k.ty.ui_medium).color(k.c.text_base).truncate().shrink());
-    let first = line.lines().map(str::trim).find(|l| !l.is_empty());
-    let what = match first {
-        Some(l) => text(l.to_string()).color(k.c.text_muted),
-        None => text(tr("No instructions yet")).color(k.c.text_faint),
-    };
-    vec![head, who, what.font(k.ty.small).truncate().w_full().mt(6.0)]
+    vec![head(lead, corner), who, first_line(line, k).font(k.ty.small).truncate().w_full().mt(6.0)]
 }
 
-fn step_card(app: &App, i: usize, number: Option<usize>, k: &Kit) -> El {
+/// The first line of a step's text, or that there's none yet.
+fn first_line(line: &str, k: &Kit) -> El {
+    match line.lines().map(str::trim).find(|l| !l.is_empty()) {
+        Some(l) => text(l.to_string()).color(k.c.text_muted),
+        None => text(tr("No instructions yet")).color(k.c.text_faint),
+    }
+}
+
+/// How the run the canvas shows stands at a card.
+#[derive(Clone, Copy)]
+enum RunMark {
+    /// The step's agent is at work on it.
+    Working,
+    /// The approval waits for you.
+    Waiting(ApprovalAt),
+    /// A past run ended here: failed, rejected or stopped.
+    Ended(RunStatus),
+}
+
+impl RunMark {
+    /// What its chip says.
+    fn word(self) -> String {
+        match self {
+            RunMark::Working => tr("Working"),
+            RunMark::Waiting(_) => tr("Waiting for you"),
+            RunMark::Ended(RunStatus::Failed) => tr("Failed here"),
+            RunMark::Ended(RunStatus::Rejected) => tr("Rejected here"),
+            RunMark::Ended(_) => tr("Stopped here"),
+        }
+    }
+
+    /// The ring's colour, and the chip's fill and ink.
+    fn colors(self, k: &Kit) -> (Color, Color, Color) {
+        match self {
+            RunMark::Working => (k.c.info.fg, k.c.info.bg, k.c.info.fg),
+            RunMark::Waiting(_) => (k.c.warning.fg, k.c.warning.bg, k.c.warning.fg),
+            RunMark::Ended(RunStatus::Failed) => (k.c.danger.fg, k.c.danger.bg, k.c.danger.fg),
+            RunMark::Ended(_) => (k.c.text_muted, style::bubble(k), k.c.text_muted),
+        }
+    }
+}
+
+/// The card the shown run is at, and how it stands there: working or waiting for the live run,
+/// how it ended for a past one picked in the panel. A run that finished marks nothing.
+fn marked(app: &App) -> Option<(usize, RunMark)> {
+    let (run, past) = app.shown_run()?;
+    let mark = match (run.status, past) {
+        (RunStatus::Running, false) => RunMark::Working,
+        (RunStatus::AwaitingApproval, false) => RunMark::Waiting(app.approval_at(run.id, Some(run.step_id))),
+        (RunStatus::Failed | RunStatus::Rejected | RunStatus::Cancelled, true) => RunMark::Ended(run.status),
+        _ => return None,
+    };
+    Some((app.run_card(run)?, mark))
+}
+
+/// The run's state at the head of its card, in place of the step's kind.
+fn run_chip(app: &App, mark: RunMark, step: &StepFields, key: String, k: &Kit) -> El {
+    let (_, fill, ink) = mark.colors(k);
+    let face = match (mark, step.agent) {
+        (RunMark::Working, Some(agent)) => Some(avatar::agent(app, agent, style::FACE_INLINE)),
+        (RunMark::Working, None) => Some(style::icon_tile(&icons::BOT, style::FACE_INLINE, k)),
+        (RunMark::Waiting(_), _) => Some(avatar::you(style::FACE_INLINE, k)),
+        (RunMark::Ended(_), _) => None,
+    };
+    let mut chip = row()
+        .key(key)
+        .h(CHIP_H)
+        .pl(if face.is_some() { 2.0 } else { 6.0 })
+        .pr(6.0)
+        .gap(4.0)
+        .radius(CHIP_H / 2.0)
+        .fill(fill)
+        .center_y();
+    if let Some(face) = face {
+        chip = chip.child(face);
+    }
+    chip = chip.child(text(mark.word()).font(k.ty.small_medium).color(ink));
+    if matches!(mark, RunMark::Working) {
+        chip = chip.child(rune_kit::Spinner::new().size(11.0).color(k.c.info.fg).build(k));
+    }
+    chip
+}
+
+/// A waiting approval's card below its head: the question, then Approve and Reject; or what
+/// should change, while a rejection is written.
+fn waiting_rows(app: &App, at: ApprovalAt, line: &str, k: &Kit) -> Vec<El> {
+    let (run, _) = at;
+    if app.is_rejecting(at) {
+        let keys = ["note", "send", "cancel"].map(|part| format!("canvas-reject-{part}-{}", run.0));
+        let [note, send, cancel] = keys;
+        let row = super::message::reject_row(app, at, [note, send, cancel, format!("canvas-reject-{}", run.0)], k);
+        return vec![row.mt(style::S)];
+    }
+    let question = first_line(line, k).font(k.ty.small).color(k.c.text_base).truncate().w_full().mt(style::S);
+    let keys = [format!("canvas-approve-{}", run.0), format!("canvas-reject-{}", run.0)];
+    let buttons = super::message::approve_buttons(app, at, keys, k).mt(style::S);
+    vec![question, buttons]
+}
+
+fn step_card(app: &App, i: usize, number: Option<usize>, mark: Option<RunMark>, k: &Kit) -> El {
     let editor = &app.workflow_editor;
     let Some(step) = editor.steps.get(i) else { return el() };
     let corner = match number {
@@ -391,13 +509,57 @@ fn step_card(app: &App, i: usize, number: Option<usize>, k: &Kit) -> El {
         (StepType::Approve, _) => (avatar::you(style::FACE_CHIP, k), tr("You")),
     };
     let edge = if number.is_some() { k.c.border_weak } else { k.c.warning.border };
-    let label = kind_words(step.kind).1;
+    let label = match (mark, number) {
+        (Some(mark), Some(n)) => {
+            trf("Step {number}, {status}", &[("number", &n.to_string()), ("status", &mark.word().to_lowercase())])
+        }
+        _ => kind_words(step.kind).1,
+    };
     let key = format!("workflow-step-{}", step.serial);
-    let mut card = node_card(editor, Node::Step(i), key, edge, k).label(label);
-    for part in step_rows(step.kind, corner, face, name, &step.text.text, k) {
+    let rows = match mark {
+        None => step_rows(kind_lead(step.kind, k), corner, face, name, &step.text.text, k),
+        Some(mark) => {
+            let chip = run_chip(app, mark, step, format!("{key}-run"), k);
+            match mark {
+                RunMark::Waiting(at) => {
+                    let mut rows = vec![head(chip, corner)];
+                    rows.extend(waiting_rows(app, at, &step.text.text, k));
+                    rows
+                }
+                _ => step_rows(chip, corner, face, name, &step.text.text, k),
+            }
+        }
+    };
+    let grows = matches!(mark, Some(RunMark::Waiting(at)) if app.is_rejecting(at));
+    let mut card = node_card(editor, Node::Step(i), key, grows, edge, k).label(label);
+    if let Some(mark) = mark {
+        card = card.outline(2.0, 3.0, mark.colors(k).0);
+    }
+    for part in rows {
         card = card.child(part);
     }
     card.on_drag(move |s: &mut App, d, tx| s.drag_card(Node::Step(i), d, tx))
+}
+
+/// A past run picked in the panel, over the canvas's corner, so it's clear what the canvas marks
+/// even with the panel closed: its dot, when it started, and X to stop showing it.
+fn run_pill(app: &App, run: &rtveli_core::model::Run, k: &Kit) -> El {
+    pill(k)
+        .key("workflow-run-pill")
+        .pl(style::M)
+        .pr(2.0)
+        .gap(8.0)
+        .child(el().size(7.0, 7.0).radius(3.5).fill(super::workflow_editor::run_color(run.status, k)))
+        .child(text(super::workflow_editor::run_when(app, run)).font(k.ty.small).color(k.c.text_base))
+        .child(
+            IconButton::new(&icons::X)
+                .variant(IconButtonVariant::GhostMuted)
+                .label(tr("Stop showing this run"))
+                .help(tr("Stop showing this run"))
+                .on_press(App::clear_workflow_run)
+                .build(k)
+                .key("workflow-run-clear"),
+        )
 }
 
 /// A step from the palette under the pointer, before it's dropped.
@@ -410,8 +572,8 @@ fn ghost(kind: StepType, k: &Kit) -> El {
         StepType::Ask => tr("Ask an agent"),
         StepType::Approve => tr("You"),
     };
-    let mut card = card("workflow-ghost".into(), [0.0, 0.0], [STEP_W, STEP_H], k.c.border_focus, k);
-    for part in step_rows(kind, el(), face, name, "", k) {
+    let mut card = card("workflow-ghost".into(), [0.0, 0.0], [STEP_W, STEP_H], false, k.c.border_focus, k);
+    for part in step_rows(kind_lead(kind, k), el(), face, name, "", k) {
         card = card.child(part);
     }
     card

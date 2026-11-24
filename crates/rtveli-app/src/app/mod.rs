@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use rtveli_core::model::{AgentId, Channel, ChannelId, ChannelKind, ChannelSpec, MessageId};
+use rtveli_core::model::{AgentId, Channel, ChannelId, ChannelKind, ChannelSpec, MessageId, RunId, RunStatus, StepId};
 use rtveli_core::{Command, Outcome, Place, Posted, Ticket, Wake, Workspace};
 use rune::TextEdit;
 use rune_kit::shell::PaneState;
@@ -67,7 +67,7 @@ pub use spend::UsageView;
 use suggest::Suggest;
 pub use suggest::Suggestion;
 pub use tasks::{Import, TaskForm};
-pub use workflow::{StepType, WorkflowEditor, parse_time};
+pub use workflow::{StepFields, StepType, WorkflowEditor, parse_time};
 pub use workflow_canvas::{CanvasDrag, Node, Selected};
 
 /// What the main pane shows.
@@ -205,9 +205,12 @@ pub struct App {
     pub answers: HashMap<MessageId, TextEdit>,
     /// The plan whose "what to change" field is open (what's typed is in `answers`).
     pub changing_plan: Option<MessageId>,
-    /// The approval being rejected and the note being written for it, shared by its card in the
-    /// chat and in Waiting on you.
-    pub rejecting: Option<(rtveli_core::model::RunId, TextEdit)>,
+    /// The approval being rejected and the note being written for it, shared by its cards in the
+    /// chat, in Waiting on you and on the canvas. It goes once its run no longer waits there.
+    pub rejecting: Option<(ApprovalAt, TextEdit)>,
+    /// Approvals answered and not yet moved on from: their buttons stay off, so a second press
+    /// can't send a second answer.
+    pub answering: HashSet<ApprovalAt>,
     /// The message being written asks for a plan first.
     pub composer_plan: bool,
     /// The message being written goes to these agents at once, each on its own (Ask several).
@@ -361,7 +364,12 @@ pub(super) enum Followup {
     Send { channel: ChannelId, text: String, attachments: Vec<rtveli_core::model::Attachment> },
     /// Anything else: only a failure shows.
     Chat,
+    /// An approval's answer: if it fails, its buttons come back.
+    Answer(ApprovalAt),
 }
+
+/// An approval a run waits at: the run, and its approval step (0 when it can't be told).
+pub type ApprovalAt = (rtveli_core::model::RunId, rtveli_core::model::StepId);
 
 /// One file edit inside one tool call message. The text lengths catch an edit that changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -404,6 +412,7 @@ impl App {
             answers: HashMap::new(),
             changing_plan: None,
             rejecting: None,
+            answering: HashSet::new(),
             composer_plan: false,
             asking_several: None,
             memory_form: MemoryForm::default(),
@@ -535,6 +544,7 @@ impl App {
         }
         // Cheap when nothing moved: it compares the latest run with the list's first.
         changed |= self.follow_workflow_runs();
+        changed |= self.forget_answered_approvals();
         changed |= self.sync_pages();
         // Last, so what the window itself just did (marking a chat read) is told too.
         self.tell_phones(changed);
@@ -589,6 +599,10 @@ impl App {
                 self.error = Some(e.to_string());
             }
             (Followup::Chat, Err(e)) => self.error = Some(e.to_string()),
+            (Followup::Answer(at), Err(e)) => {
+                self.answering.remove(&at);
+                self.error = Some(e.to_string());
+            }
             (Followup::Send { channel, .. }, Ok(Outcome::Sent { to })) => {
                 let group = self.core.channel(channel).is_some_and(|c| c.kind == ChannelKind::Group);
                 if to.is_empty() && group && self.selected == Some(channel) {
@@ -869,19 +883,75 @@ impl App {
         self.activity_folded = !self.activity_folded;
     }
 
+    /// The approval step `run` waits at, as the core tells it: the run's step id, or for a run
+    /// saved before steps had ids, the id of the saved workflow's step at its place. `None` when
+    /// it doesn't wait for an approval.
+    pub fn waiting_step(&self, run: RunId) -> Option<StepId> {
+        let run = self
+            .core
+            .workflows()
+            .iter()
+            .filter_map(|w| self.core.active_run(w.id))
+            .find(|r| r.id == run && r.status == RunStatus::AwaitingApproval)?;
+        if run.step_id != StepId::default() {
+            return Some(run.step_id);
+        }
+        let spec = &self.core.workflow(run.workflow)?.spec;
+        spec.step_of(run).and_then(|i| spec.steps.get(i)).map(|s| s.id)
+    }
+
+    /// The approval a card answers: its run and `step`, or the step the run waits at when the
+    /// card doesn't name one (approvals posted before steps had ids).
+    pub fn approval_at(&self, run: RunId, step: Option<StepId>) -> ApprovalAt {
+        let step = step.filter(|s| *s != StepId::default()).or_else(|| self.waiting_step(run));
+        (run, step.unwrap_or_default())
+    }
+
+    /// Whether a rejection is being written for `at`.
+    pub fn is_rejecting(&self, at: ApprovalAt) -> bool {
+        self.rejecting.as_ref().is_some_and(|(open, _)| *open == at)
+    }
+
+    /// Notes and answers for approvals their runs have moved on from go, so neither reaches an
+    /// approval that comes later.
+    /// True when one went.
+    fn forget_answered_approvals(&mut self) -> bool {
+        let mut forgot = false;
+        if let Some(((run, step), _)) = &self.rejecting
+            && self.waiting_step(*run) != Some(*step)
+        {
+            self.rejecting = None;
+            forgot = true;
+        }
+        if !self.answering.is_empty() {
+            let before = self.answering.len();
+            let answering = std::mem::take(&mut self.answering);
+            self.answering =
+                answering.into_iter().filter(|(run, step)| self.waiting_step(*run) == Some(*step)).collect();
+            forgot |= self.answering.len() != before;
+        }
+        forgot
+    }
+
     /// Approve or reject a workflow's step; a rejection may say what should change, which goes
-    /// to the step that runs next.
-    pub fn answer_approval(&mut self, run: rtveli_core::model::RunId, approve: bool, note: Option<String>) {
-        if self.rejecting.as_ref().is_some_and(|(r, _)| *r == run) {
+    /// to the step that runs next. Once per approval: a second press while the first is on its
+    /// way sends nothing.
+    pub fn answer_approval(&mut self, at: ApprovalAt, approve: bool, note: Option<String>) {
+        if self.is_rejecting(at) {
             self.rejecting = None;
         }
+        if !self.answering.insert(at) {
+            return;
+        }
+        let (run, step) = at;
+        let step = (step != StepId::default()).then_some(step);
         let note = note.map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
-        self.post(Command::AnswerApproval { run, approve, note }, Followup::Chat);
+        self.post(Command::AnswerApproval { run, step, approve, note }, Followup::Answer(at));
     }
 
     /// Reject pressed: the field for what should change opens in place of the buttons.
-    pub fn start_rejecting(&mut self, run: rtveli_core::model::RunId) {
-        self.rejecting = Some((run, focused("")));
+    pub fn start_rejecting(&mut self, at: ApprovalAt) {
+        self.rejecting = Some((at, focused("")));
     }
 
     /// Cancel or Escape: back to Approve and Reject.
@@ -890,17 +960,17 @@ impl App {
     }
 
     /// Reject, with what's written, if anything.
-    pub fn send_rejection(&mut self, run: rtveli_core::model::RunId) {
-        let note = self.rejecting.as_ref().filter(|(r, _)| *r == run).map(|(_, note)| note.text.clone());
-        self.answer_approval(run, false, note);
+    pub fn send_rejection(&mut self, at: ApprovalAt) {
+        let note = self.rejecting.as_ref().filter(|(open, _)| *open == at).map(|(_, note)| note.text.clone());
+        self.answer_approval(at, false, note);
     }
 
-    /// The note being written for the approval of `run`; a field drawn for it opens one.
-    pub(crate) fn rejecting_note(&mut self, run: rtveli_core::model::RunId) -> &mut TextEdit {
-        if self.rejecting.as_ref().is_none_or(|(r, _)| *r != run) {
-            self.rejecting = Some((run, TextEdit::new("")));
+    /// The note being written for the approval `at`; a field drawn for it opens one.
+    pub(crate) fn rejecting_note(&mut self, at: ApprovalAt) -> &mut TextEdit {
+        if !self.is_rejecting(at) {
+            self.rejecting = Some((at, TextEdit::new("")));
         }
-        let (_, note) = self.rejecting.get_or_insert_with(|| (run, TextEdit::new("")));
+        let (_, note) = self.rejecting.get_or_insert_with(|| (at, TextEdit::new("")));
         note
     }
 

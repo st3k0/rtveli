@@ -124,6 +124,53 @@
 .wf-zoom button { height: 100%; padding: 0 10px; border: none; border-radius: 0; background: none; box-shadow: none; font: 500 var(--small) var(--sans); }
 .wf-zoom button:hover { background: var(--hover); filter: none; }
 .wf-zoom-amount { font: var(--small) var(--sans); color: var(--muted); padding: 0 4px; min-width: 40px; text-align: center; }
+/* Runs on the canvas: a ring outside the card, so the selection's inner ring still shows, and a
+   chip in its head row in the kind's place. The live run's step works or waits for you; a past run
+   picked in the panel marks where it ended. */
+.wf-card.run-working, .wf-card.run-waiting, .wf-card.run-failed, .wf-card.run-rejected, .wf-card.run-stopped { outline: 2px solid var(--muted); outline-offset: 3px; }
+.wf-card.run-working { outline-color: var(--info); }
+.wf-card.run-waiting { outline-color: var(--warn); }
+.wf-card.run-failed { outline-color: var(--bad); }
+.wf-chip {
+  height: 20px; margin: -2px 0; padding: 0 6px; border-radius: 10px; display: inline-flex; align-items: center; gap: 4px;
+  font: 500 var(--small) var(--sans); white-space: nowrap; min-width: 0;
+}
+.wf-chip.face { padding-left: 2px; }
+.wf-chip.working { background: var(--info-bg); color: var(--info); }
+.wf-chip.waiting { background: var(--warn-bg); color: var(--warn); }
+.wf-chip.failed { background: var(--bad-bg); color: var(--bad); }
+.wf-chip.rejected, .wf-chip.stopped { background: var(--bubble); color: var(--muted); }
+.wf-chip .mark.spinner { width: 11px; height: 11px; }
+@media (prefers-reduced-motion: reduce) { .wf-chip .mark.spinner::before { animation: none; } }
+.wf-card-ask { margin-top: var(--s); font: var(--small) var(--sans); color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wf-run-act { margin-top: var(--s); display: flex; gap: var(--s); }
+.wf-run-act button { position: relative; height: 24px; padding: 0 10px; font: 500 var(--small) var(--sans); }
+.wf-card .reject-row { flex-wrap: wrap; }
+.wf-card .reject-row textarea { flex: 1 0 100%; padding: 4px 8px; font: var(--small) var(--sans); }
+/* A reject note grows the card down, over the lines and the card below. */
+.wf-card.noting { z-index: 3; box-shadow: var(--float); }
+.wf-card.noting.selected, .wf-card.noting:focus-visible { box-shadow: inset 0 0 0 1px var(--accent-ink), var(--float); }
+/* Which past run the canvas shows, at its top right, with the X that lets it go. */
+.wf-run-pill { position: absolute; right: var(--m); top: var(--m); z-index: 4; gap: var(--s); padding: 0 4px 0 var(--m); max-width: calc(100% - 2 * var(--m)); font: var(--small) var(--sans); color: var(--ink); }
+.wf-run-pill[hidden] { display: none; }
+/* On a phone it goes under the palette, which takes the width. */
+.wf.sheet:not(.readonly) .wf-run-pill { top: calc(var(--m) + 48px); }
+.wf-run-pill > i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+.wf-run-pill > i.ok { background: var(--ok); }
+.wf-run-pill > i.warn { background: var(--warn); }
+.wf-run-pill > i.bad { background: var(--bad); }
+.wf-run-pill > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wf-run-pill button { flex: none; width: 24px; height: 24px; padding: 0; }
+/* Past runs in the panel are buttons; the one shown on the canvas is pressed. */
+.wf-runs .run-list { gap: 0; }
+.wf-run-row {
+  display: flex; flex-direction: column; width: 100%; padding: var(--s); border: none; box-shadow: none; background: none;
+  border-radius: var(--r-row); color: var(--ink); text-align: left; font: var(--small) var(--sans);
+}
+.wf-run-row .check-line { margin-top: 0; align-items: baseline; }
+button.wf-run-row:hover { background: var(--hover); filter: none; }
+.wf-run-row[aria-pressed="true"] { background: var(--selected); }
+.wf-run-ended { padding-left: 15px; margin-top: 2px; color: var(--muted); }
 /* On a phone the header leads with Back, and Open channel is its icon alone. */
 @media (max-width: 720px) {
   .wf-head button.wf-back { display: inline-flex; }
@@ -137,4 +184,6 @@
   .wf-line-x { width: 32px; height: 32px; margin: -6px; }
   .wf-line-x span { width: 24px; height: 24px; }
   .wf-palette .wf-add { height: 40px; }
+  /* A run's buttons on a card: 32px to press, around the same 24px face. */
+  .wf-run-act button::after { content: ""; position: absolute; inset: -4px; }
 }

@@ -1,0 +1,108 @@
+// Runs on the workflow canvas (workflow.js draws the canvas itself): which card a run is on, the
+// chip and buttons drawn over that card, the past run picked in the panel, and the pill naming it,
+// as the desktop app shows them (crates/rtveli-app/src/app/workflow.rs, ui/workflow_canvas.rs).
+// All of it is drawn over the draft and never part of it. workflow.js makes this once, with the
+// canvas's own helpers as C, the first time it needs it.
+"use strict";
+
+function flowRuns(C) {
+  // Which card a run is on, as the desktop's App::run_card: the draft's step with its step's id.
+  // A run saved before steps had ids goes by its place in the saved workflow, whose step there
+  // names the card. A step gone from the draft marks nothing.
+  function stepOf(f, r) {
+    if (!r) return null;
+    let id = r.step_id;
+    if (!id) {
+      const w = C.saved(f);
+      if (!w || r.step >= w.steps.length) return null;
+      id = w.steps[r.step].id;
+      if (!id) return r.step < f.draft.steps.length ? r.step : null;
+    }
+    const i = f.draft.steps.findIndex((s) => s.id === id);
+    return i < 0 ? null : i;
+  }
+  const ENDS = { failed: "failed", rejected: "rejected", cancelled: "stopped" };
+  // What the canvas shows: where a past run picked in the panel ended, or else the live run's step,
+  // working or waiting for you.
+  function runShown(f) {
+    if (f.pastRun) return { run: f.pastRun, card: stepOf(f, f.pastRun), kind: ENDS[f.pastRun.status] ?? null, live: false };
+    const r = C.saved(f)?.run;
+    return r ? { run: r, card: stepOf(f, r), kind: r.status === "awaiting_approval" ? "waiting" : "working", live: true } : null;
+  }
+  function chipWord(kind) {
+    switch (kind) {
+      case "working": return tr("Working");
+      case "waiting": return tr("Waiting for you");
+      case "failed": return tr("Failed here");
+      case "rejected": return tr("Rejected here");
+      default: return tr("Stopped here");
+    }
+  }
+  const waiting = (shown) => Boolean(shown?.live && shown.kind === "waiting");
+  // Whether a reject note is open on the live run's card: the same draft the chat's card shows.
+  const noting = (shown) => waiting(shown) && notingOn(shown.run.id, shown.run.step_id);
+  // When this changes (a run moves on, a past run is picked, a note opens or is written in the
+  // chat, an answer goes), the cards are drawn again.
+  function overlayKey(f) {
+    const s = runShown(f);
+    return s ? JSON.stringify([s.run.id, s.run.status, s.run.step_id, s.card, s.kind, noting(s) && state.rejecting.text, waiting(s) && answering(s.run.id, s.run.step_id)]) : "";
+  }
+  // Picking a past run in the panel, or letting it go (null).
+  function pickRun(f, r) {
+    f.pastRun = r ? { ...r } : null;
+    C.draw(f);
+    drawPill(f);
+    C.drawRuns(f);
+  }
+  function closeNote(id) {
+    state.rejecting = null;
+    render();
+    $(`canvas-reject-${id}`)?.focus({ preventScroll: true });
+  }
+  // The pill at the canvas's top right says which past run it shows, so a closed panel still does.
+  function drawPill(f) {
+    const r = f.pastRun;
+    f.runPill.hidden = !r;
+    if (!r) { f.runPill.replaceChildren(); return; }
+    const time = startedAt(r.started_at), clear = tr("Stop showing this run");
+    f.runPill.replaceChildren(el("i", { class: RUN_WORDS[r.status]?.[1] ?? "" }),
+      el("span", {}, r.trigger === "schedule" ? trf("{time} on schedule", { time }) : trf("{time} by hand", { time })),
+      el("button", { type: "button", class: "ghost icon", id: "workflow-run-clear", title: clear, "aria-label": clear, onclick: () => pickRun(f, null) }, icon("x", 14)));
+  }
+  // The chip: who (the agent working, or you), the word, and a spinner while it works.
+  function runChip(s, kind, word) {
+    const me = state.data.me;
+    const face = kind === "working" && s.agent != null ? agentFace(s.agent, 16) : kind === "waiting" ? avatar("person", me.id, me.name, 16) : null;
+    return el("span", { class: `wf-chip ${kind}${face ? " face" : ""}` }, face, el("span", {}, word),
+      kind === "working" ? el("span", { class: "mark spinner", "aria-hidden": "true" }) : null);
+  }
+  // A waiting card's body, in place of who and what: the question with Approve and Reject, or
+  // the reject note. They answer for the step the run waits at, keyed by the run.
+  function waitingBody(shown, first) {
+    const id = shown.run.id, step = shown.run.step_id;
+    if (noting(shown)) {
+      const row = rejectRow(id, id, step, "canvas-");
+      row.classList.add("wf-run-act");
+      return [row];
+    }
+    return [el("div", { class: "wf-card-ask" }, first || tr("No instructions yet")), approveButtons(id, id, step, "canvas-", "wf-run-act")];
+  }
+  // Escape, after a drag, as the desktop's App::workflow_escape: a note the canvas shows goes first
+  // (no past run picked, the run waiting at that step, its card in the draft); then the card
+  // selection and the floating panel, together; last the past run. False when there was none.
+  function escape(f, at) {
+    const shown = runShown(f);
+    const floating = f.narrow && f.panelOpen;
+    if (noting(shown) && shown.card != null) closeNote(shown.run.id);
+    else if (f.selected || floating) {
+      const fromPanel = f.panel.contains(at);
+      if (f.selected) C.select(f, null, false);
+      if (floating) C.closePanel(f);
+      if (fromPanel) f.canvas.focus({ preventScroll: true });
+    } else if (f.pastRun) pickRun(f, null);
+    else return false;
+    return true;
+  }
+
+  return { stepOf, runShown, chipWord, waiting, noting, overlayKey, pickRun, drawPill, runChip, waitingBody, escape };
+}

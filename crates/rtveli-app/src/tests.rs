@@ -121,6 +121,15 @@ fn the_workflow_scenes_lay_out_their_parts() {
     );
     assert_on_screen(&preview(scenes::workflow_new), &["workflow-start", "workflow-slot", "palette-ask"]);
     assert_on_screen(&preview(scenes::workflow_many), &["workflow-step-39", "workflow-zoom"]);
+    assert_on_screen(&preview(scenes::workflow_running), &["workflow-step-0-run"]);
+    assert_on_screen(
+        &preview(scenes::workflow_waiting),
+        &["workflow-step-2-run", "canvas-approve-1", "canvas-reject-1"],
+    );
+    assert_on_screen(
+        &preview(scenes::workflow_past_run),
+        &["workflow-step-1-run", "workflow-run-pill", "workflow-run-clear"],
+    );
     let mut approval = preview(scenes::approval);
     assert_on_screen(&approval, &["approve-1", "reject-1"]);
     press(&mut approval, "rail-workflows");
@@ -563,6 +572,152 @@ fn a_new_step_can_be_a_branch_target_before_it_is_saved() {
     assert_eq!((links[3].0, links[0].2), (id.0, Some(id.0)), "the core kept the id it was given");
 }
 
+/// The run going on in the open workflow: its id, step and status.
+fn live_run(rt: &Runtime<App>) -> Option<(rtveli_core::model::RunId, usize, rtveli_core::model::RunStatus)> {
+    let workflow = rt.state.workflow_editor.workflow?;
+    rt.state.core.active_run(workflow).map(|r| (r.id, r.step, r.status))
+}
+
+/// What the element keyed `key` reads as: its text, or its label.
+fn words(rt: &Runtime<App>, key: &str) -> Option<String> {
+    rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).and_then(|e| e.text.or(e.label))
+}
+
+#[test]
+fn approving_on_the_card_moves_the_run_on() {
+    use rtveli_core::model::RunStatus;
+    let mut rt = canvas(scenes::workflow_waiting);
+    let Some((run, 2, RunStatus::AwaitingApproval)) = live_run(&rt) else { panic!("Release waits at step 3") };
+    assert_on_screen(&rt, &["workflow-step-2-run"]);
+    assert_eq!(words(&rt, "workflow-step-2").as_deref(), Some("Step 3, waiting for you"));
+    press(&mut rt, &format!("canvas-approve-{}", run.0));
+    assert_eq!(live_run(&rt), Some((run, 3, RunStatus::Running)), "on to the deploy");
+    assert_eq!(rt.state.workflow_editor.selected, None, "the press didn't select the card");
+    assert!(rt.find("workflow-step-2-run").is_none(), "the mark moved with the run");
+    assert_on_screen(&rt, &["workflow-step-3-run"]);
+}
+
+#[test]
+fn rejecting_on_the_card_takes_the_branch_with_the_note() {
+    use rtveli_core::model::RunStatus;
+    let mut rt = canvas(scenes::workflow_waiting);
+    let Some((run, ..)) = live_run(&rt) else { panic!("Release waits") };
+    press(&mut rt, &format!("canvas-reject-{}", run.0));
+    let note = format!("canvas-reject-note-{}", run.0);
+    assert_on_screen(&rt, &[&note, &format!("canvas-reject-cancel-{}", run.0)]);
+    assert!(rt.find(&format!("canvas-approve-{}", run.0)).is_none(), "the note takes the buttons' place");
+    assert!(rt.find("workflow-step-2-out").is_none() && rt.find("workflow-step-2-branch").is_none(), "no ports");
+    assert_eq!(rt.state.workflow_editor.selected, None, "the press didn't select the card");
+    rt.key(rune::KeyEvent { key: rune::Key::Text("Wait for the fix.".into()), mods: rune::Mods::default() });
+    rt.frame(1.0 / 60.0);
+    press(&mut rt, &format!("canvas-reject-send-{}", run.0));
+    assert_eq!(live_run(&rt), Some((run, 0, RunStatus::Running)), "back to Rusa's fix");
+    let Some(channel) = rt.state.workflow_editor.channel else { panic!("Release posts in #harvest") };
+    let answer = rt.state.core.messages(channel).iter().find_map(|m| match &m.body {
+        MessageBody::Approval { run: r, approved, note, .. } if *r == run => Some((*approved, note.clone())),
+        _ => None,
+    });
+    assert_eq!(answer, Some((Some(false), Some("Wait for the fix.".into()))));
+    assert_on_screen(&rt, &["workflow-step-0-run", "workflow-step-2-out"]);
+}
+
+#[test]
+fn escape_closes_the_cards_note_and_sends_nothing() {
+    let mut rt = canvas(scenes::workflow_waiting);
+    let Some((run, ..)) = live_run(&rt) else { panic!("Release waits") };
+    let reject = format!("canvas-reject-{}", run.0);
+    press(&mut rt, &reject);
+    key(&mut rt, rune::Key::Escape, false);
+    assert!(rt.state.rejecting.is_none());
+    assert_on_screen(&rt, &[&format!("canvas-approve-{}", run.0), &reject, "workflow-step-2-out"]);
+    assert_eq!(focused(&rt).as_deref(), Some(reject.as_str()), "focus goes back to Reject");
+    assert_eq!(rt.state.pane, Pane::WorkflowEditor, "Escape only closed the note");
+    assert!(live_run(&rt).is_some_and(|(_, step, _)| step == 2), "nothing was sent");
+}
+
+#[test]
+fn a_past_run_marks_where_it_ended_until_let_go() {
+    let mut rt = canvas(scenes::workflow_past_run);
+    let runs: Vec<_> = rt.state.workflow_editor.runs.iter().map(|r| r.id).collect();
+    let [rejected, done] = runs[..] else { panic!("two past runs") };
+    assert_eq!(rt.state.workflow_editor.selected_run, Some(rejected), "the scene picks the rejected one");
+    assert_eq!(words(&rt, "workflow-step-1").as_deref(), Some("Step 2, rejected here"));
+    press(&mut rt, "workflow-run-clear");
+    assert_eq!(rt.state.workflow_editor.selected_run, None);
+    assert!(rt.find("workflow-step-1-run").is_none() && rt.find("workflow-run-pill").is_none());
+
+    let row = format!("workflow-run-{}", rejected.0);
+    press(&mut rt, &row);
+    assert_on_screen(&rt, &["workflow-step-1-run", "workflow-run-pill"]);
+    assert!(words(&rt, &format!("{row}-end")).is_some_and(|w| w.starts_with("Ended ")));
+    press(&mut rt, &row);
+    assert_eq!(rt.state.workflow_editor.selected_run, None, "pressed again, it lets go");
+
+    // A run that went through marks no card; the panel says when it finished.
+    let finished = format!("workflow-run-{}", done.0);
+    press(&mut rt, &finished);
+    assert!(
+        rt.elements()
+            .iter()
+            .all(|e| e.exiting
+                || !e.key.as_deref().is_some_and(|k| k.starts_with("workflow-step-") && k.ends_with("-run"))),
+        "no chip"
+    );
+    assert!(words(&rt, &format!("{finished}-end")).is_some_and(|w| w.starts_with("Finished ")));
+
+    // Escape lets go of a selected card first, then the run.
+    press(&mut rt, &row);
+    press(&mut rt, "workflow-step-0");
+    key(&mut rt, rune::Key::Escape, false);
+    assert_eq!(rt.state.workflow_editor.selected, None);
+    assert_eq!(rt.state.workflow_editor.selected_run, Some(rejected), "the run still shows");
+    key(&mut rt, rune::Key::Escape, false);
+    assert_eq!(rt.state.workflow_editor.selected_run, None);
+    assert_eq!(rt.state.pane, Pane::WorkflowEditor);
+}
+
+#[test]
+fn the_run_going_on_now_isnt_picked_in_the_panel() {
+    let mut rt = canvas(scenes::workflow_waiting);
+    let Some((run, ..)) = live_run(&rt) else { panic!("Release waits") };
+    press(&mut rt, &format!("workflow-run-{}", run.0));
+    assert_eq!(rt.state.workflow_editor.selected_run, None);
+    assert_on_screen(&rt, &["workflow-step-2-run"]);
+}
+
+#[test]
+fn a_run_whose_step_was_removed_marks_nothing_and_the_panel_says_so() {
+    let mut rt = canvas(scenes::workflow_past_run);
+    let Some(run) = rt.state.workflow_editor.selected_run else { panic!("the scene picks a run") };
+    press(&mut rt, "workflow-step-1");
+    press(&mut rt, "step-remove");
+    assert!(
+        rt.elements()
+            .iter()
+            .all(|e| e.exiting
+                || !e.key.as_deref().is_some_and(|k| k.starts_with("workflow-step-") && k.ends_with("-run"))),
+        "no chip"
+    );
+    assert_on_screen(&rt, &["workflow-run-pill"]);
+    let end = words(&rt, &format!("workflow-run-{}-end", run.0));
+    assert_eq!(end.as_deref(), Some("Its step is no longer in this workflow."));
+}
+
+#[test]
+fn the_run_on_the_canvas_never_makes_the_workflow_unsaved() {
+    let mut rt = canvas(scenes::workflow_waiting);
+    let Some((run, ..)) = live_run(&rt) else { panic!("Release waits") };
+    press(&mut rt, &format!("canvas-reject-{}", run.0));
+    key(&mut rt, rune::Key::Escape, false);
+    let mut rt2 = canvas(scenes::workflow_past_run);
+    press(&mut rt2, "workflow-run-clear");
+    for rt in [&mut rt, &mut rt2] {
+        let mut unchanged = false;
+        set(rt, |app| unchanged = app.may_leave());
+        assert!(unchanged, "leaving asks nothing");
+    }
+}
+
 /// The approval in the harvest notes' chat, as it was answered.
 fn approval_answer(rt: &Runtime<App>) -> Option<(Option<bool>, Option<String>)> {
     let channel = rt.state.selected?;
@@ -631,6 +786,193 @@ fn rejecting_from_waiting_on_you_sends_the_note() {
         _ => None,
     });
     assert_eq!(answer, Some((Some(false), Some("Not yet.".into()))), "the note is sent trimmed");
+}
+
+/// A workflow in the open chat that asks twice in a row, and its run, waiting at the first ask.
+fn two_approvals(rt: &mut Runtime<App>) -> (rtveli_core::model::WorkflowId, rtveli_core::model::RunId) {
+    use rtveli_core::model::{Step, WorkflowSpec};
+    let Some(channel) = rt.state.selected else { panic!("a chat is open") };
+    let spec = WorkflowSpec {
+        name: "Two checks".into(),
+        channel,
+        schedule: None,
+        steps: vec![Step::approve("Is the menu right?"), Step::approve("Are the prices right?")],
+        enabled: true,
+        start_at: None,
+    };
+    let mut ids = None;
+    set(rt, |app| {
+        let Ok(Outcome::WorkflowCreated(workflow)) = app.core.execute(Command::CreateWorkflow { spec }) else {
+            panic!("workflow")
+        };
+        let Ok(Outcome::RunStarted(run)) = app.core.execute(Command::RunWorkflow { workflow }) else { panic!("run") };
+        app.poll();
+        ids = Some((workflow, run));
+    });
+    let Some(ids) = ids else { panic!("made") };
+    ids
+}
+
+/// The step id the run waits at, as the core sets it.
+fn waiting_at(rt: &Runtime<App>, workflow: rtveli_core::model::WorkflowId) -> rtveli_core::model::StepId {
+    let Some(run) = rt.state.core.active_run(workflow) else { panic!("the run waits") };
+    assert_ne!(run.step_id, rtveli_core::model::StepId::default());
+    run.step_id
+}
+
+#[test]
+fn every_approval_card_names_the_step_it_answers() {
+    use rtveli_core::Need;
+    let mut rt = preview(scenes::needs);
+    let Some((workflow, run)) = rt.state.core.needs().into_iter().find_map(|n| match n {
+        Need::Approval { workflow, run, .. } => Some((workflow, run)),
+        _ => None,
+    }) else {
+        panic!("the scene waits on an approval")
+    };
+    let step = waiting_at(&rt, workflow);
+    press(&mut rt, &format!("need-approval-{}-reject", run.0));
+    assert_eq!(rt.state.rejecting.as_ref().map(|(at, _)| *at), Some((run, step)), "Waiting on you");
+
+    let mut rt = preview(scenes::approval);
+    let workflow = rtveli_core::model::WorkflowId(1);
+    let step = waiting_at(&rt, workflow);
+    press(&mut rt, "reject-1");
+    assert_eq!(rt.state.rejecting.as_ref().map(|(at, _)| *at), Some((rtveli_core::model::RunId(1), step)), "chat");
+
+    let mut rt = canvas(scenes::workflow_waiting);
+    let Some((run, ..)) = live_run(&rt) else { panic!("Release waits") };
+    let Some(workflow) = rt.state.workflow_editor.workflow else { panic!("Release is open") };
+    let step = waiting_at(&rt, workflow);
+    press(&mut rt, &format!("canvas-reject-{}", run.0));
+    assert_eq!(rt.state.rejecting.as_ref().map(|(at, _)| *at), Some((run, step)), "canvas");
+}
+
+#[test]
+fn a_note_for_one_approval_doesnt_reach_the_next() {
+    let mut rt = preview(scenes::approval);
+    let (workflow, run) = two_approvals(&mut rt);
+    let first = waiting_at(&rt, workflow);
+    press(&mut rt, &format!("reject-{}", run.0));
+    rt.key(rune::KeyEvent { key: rune::Key::Text("Not the old menu.".into()), mods: rune::Mods::default() });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(
+        rt.state.rejecting.as_ref().map(|(at, note)| (*at, note.text.as_str())),
+        Some(((run, first), "Not the old menu."))
+    );
+    set(&mut rt, |app| {
+        let answer = Command::AnswerApproval { run, step: Some(first), approve: true, note: None };
+        assert!(app.core.execute(answer).is_ok());
+    });
+    assert_ne!(waiting_at(&rt, workflow), first, "on to the second ask");
+    assert!(rt.state.rejecting.is_none(), "the note went with the first ask");
+    assert_on_screen(&rt, &[&format!("approve-{}", run.0), &format!("reject-{}", run.0)]);
+    assert!(rt.find(&format!("reject-note-{}", run.0)).is_none(), "the second ask shows no note");
+}
+
+#[test]
+fn escape_on_the_canvas_keeps_a_note_it_doesnt_show() {
+    let mut rt = preview(scenes::approval);
+    let (workflow, first_run) = two_approvals(&mut rt);
+    // The first run goes through, so it's a past one; the second waits.
+    set(&mut rt, |app| {
+        for _ in 0..2 {
+            let answer = Command::AnswerApproval { run: first_run, step: None, approve: true, note: None };
+            assert!(app.core.execute(answer).is_ok());
+        }
+    });
+    let mut started = None;
+    set(&mut rt, |app| {
+        if let Ok(Outcome::RunStarted(run)) = app.core.execute(Command::RunWorkflow { workflow }) {
+            started = Some(run);
+        }
+    });
+    let Some(run) = started else { panic!("a second run") };
+    press(&mut rt, &format!("reject-{}", run.0));
+    rt.key(rune::KeyEvent { key: rune::Key::Text("Check the wine list.".into()), mods: rune::Mods::default() });
+    rt.frame(1.0 / 60.0);
+    set(&mut rt, |app| app.edit_workflow(workflow));
+    press(&mut rt, &format!("workflow-run-{}", first_run.0));
+    assert_eq!(rt.state.workflow_editor.selected_run, Some(first_run));
+    key(&mut rt, rune::Key::Escape, false);
+    assert_eq!(rt.state.workflow_editor.selected_run, None, "the past run stops showing");
+    let note = rt.state.rejecting.as_ref().map(|((r, _), note)| (*r, note.text.clone()));
+    assert_eq!(note, Some((run, "Check the wine list.".into())), "the note written in the chat stays");
+}
+
+#[test]
+fn keys_on_a_cards_buttons_leave_the_step_alone() {
+    let mut rt = canvas(scenes::workflow_waiting);
+    let Some((run, ..)) = live_run(&rt) else { panic!("Release waits") };
+    set(&mut rt, |app| app.select_card(crate::app::Node::Step(2)));
+    let at = rt.state.workflow_editor.place(crate::app::Node::Step(2));
+    let approve = format!("canvas-approve-{}", run.0);
+    for _ in 0..120 {
+        if focused(&rt).as_deref() == Some(approve.as_str()) {
+            break;
+        }
+        key(&mut rt, rune::Key::Tab, false);
+    }
+    assert_eq!(focused(&rt).as_deref(), Some(approve.as_str()), "Tab reaches Approve");
+    key(&mut rt, rune::Key::Backspace, false);
+    key(&mut rt, rune::Key::Delete, false);
+    key(&mut rt, rune::Key::Left, false);
+    assert_eq!(rt.state.workflow_editor.steps.len(), 4, "the step is still there");
+    assert_eq!(rt.state.workflow_editor.place(crate::app::Node::Step(2)), at, "and where it was");
+    assert!(live_run(&rt).is_some_and(|(_, step, _)| step == 2), "nothing was answered");
+}
+
+#[test]
+fn keys_on_the_canvas_controls_leave_the_step_alone() {
+    let mut rt = canvas(scenes::workflow_past_run);
+    let step = crate::app::Node::Step(1);
+    for control in ["workflow-zoom-in", "palette-ask", "workflow-run-clear"] {
+        set(&mut rt, |app| app.select_card(step));
+        let at = rt.state.workflow_editor.place(step);
+        for _ in 0..120 {
+            if focused(&rt).as_deref() == Some(control) {
+                break;
+            }
+            key(&mut rt, rune::Key::Tab, false);
+        }
+        assert_eq!(focused(&rt).as_deref(), Some(control), "Tab reaches {control}");
+        key(&mut rt, rune::Key::Backspace, false);
+        key(&mut rt, rune::Key::Delete, false);
+        key(&mut rt, rune::Key::Right, false);
+        assert_eq!(rt.state.workflow_editor.steps.len(), 3, "{control}: the step is still there");
+        assert_eq!(rt.state.workflow_editor.place(step), at, "{control}: and where it was");
+    }
+    // On the card itself, the keys are the canvas's.
+    press(&mut rt, "workflow-step-1");
+    key(&mut rt, rune::Key::Delete, false);
+    assert_eq!(rt.state.workflow_editor.steps.len(), 2);
+}
+
+#[test]
+fn an_approval_is_answered_once() {
+    use rtveli_core::model::{RunId, RunStatus, WorkflowId};
+    let mut rt = preview(scenes::approval);
+    let at = rt.state.approval_at(RunId(1), None);
+    // Answered and not yet moved on (a server takes a moment): the buttons are off.
+    set(&mut rt, |app| {
+        app.answering.insert(at);
+    });
+    let off =
+        |rt: &Runtime<App>, key: &str| rt.elements().iter().any(|e| e.key.as_deref() == Some(key) && !e.focusable);
+    assert!(off(&rt, "approve-1") && off(&rt, "reject-1"), "both buttons are off");
+    press(&mut rt, "approve-1");
+    assert_eq!(rt.state.core.active_run(WorkflowId(1)).map(|r| r.status), Some(RunStatus::AwaitingApproval));
+    set(&mut rt, |app| {
+        app.answering.clear();
+        // Two presses before the window draws again: one answer goes.
+        app.answer_approval(at, true, None);
+        app.answer_approval(at, true, None);
+    });
+    assert_eq!(rt.state.error, None);
+    assert_eq!(rt.state.core.active_run(WorkflowId(1)).map(|r| (r.status, r.step)), Some((RunStatus::Running, 2)));
+    // An answer to an approval that was already answered is refused, and says so.
+    set(&mut rt, |app| app.answer_approval(at, true, None));
+    assert_eq!(rt.state.error.as_deref(), Some("That approval was already answered."));
 }
 
 #[test]
@@ -713,7 +1055,7 @@ fn a_workflows_past_runs_show_and_follow_the_latest() {
     assert_eq!(rt.state.workflow_editor.runs[0].status, RunStatus::AwaitingApproval);
 
     set(&mut rt, |app| {
-        let _ = app.core.execute(Command::AnswerApproval { run: RunId(1), approve: false, note: None });
+        let _ = app.core.execute(Command::AnswerApproval { run: RunId(1), step: None, approve: false, note: None });
         app.poll();
     });
     assert_eq!(rt.state.workflow_editor.runs[0].status, RunStatus::Rejected, "the list followed");

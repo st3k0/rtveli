@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{AgentId, ChannelId, PersonId, PersonRef, RunId, Timestamp};
+use crate::{AgentId, ChannelId, PersonId, PersonRef, RunId, StepId, Timestamp};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -160,10 +160,13 @@ pub enum MessageBody {
     /// A workflow's step for an agent.
     WorkflowStep { workflow: String, run: RunId, to: AgentRef, text: String },
     /// A workflow waits for the user's approval; `approved` is filled in when they answer, with
-    /// `note` if they said why.
+    /// `note` if they said why. `step` is the approval step it asks about, so an answer can name
+    /// it (none on approvals posted before steps were named).
     Approval {
         workflow: String,
         run: RunId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        step: Option<StepId>,
         text: String,
         approved: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]

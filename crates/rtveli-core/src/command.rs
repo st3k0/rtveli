@@ -1,8 +1,8 @@
 use rtveli_agents::LaunchError;
 use rtveli_model::{
     AgentId, AgentSpec, AttachmentId, ChannelError, ChannelId, ChannelSpec, HookId, HookSpec, MemoryError, MemoryId,
-    MessageId, PersonError, Provider, ProviderKind, RuleId, RunId, SkillId, SkillSpec, SpecError, TaskError, TaskId,
-    TaskSpec, TaskStatus, WorkflowError, WorkflowId, WorkflowSpec,
+    MessageId, PersonError, Provider, ProviderKind, RuleId, RunId, SkillId, SkillSpec, SpecError, StepId, TaskError,
+    TaskId, TaskSpec, TaskStatus, WorkflowError, WorkflowId, WorkflowSpec,
 };
 use rtveli_store::StoreError;
 
@@ -242,9 +242,13 @@ pub enum Command {
     },
     /// Approve (go on to the next step) or reject (to the step's `on_reject`, or stop the run) a
     /// waiting approval step. `note` says why; it shows on the approval, and the step a rejection
-    /// leads to hears it.
+    /// leads to hears it. `step` names the approval step answered, so an answer to one the run
+    /// has moved past is refused rather than taken for the step it waits on now; without it (older
+    /// clients), the answer is for whatever approval the run waits on.
     AnswerApproval {
         run: RunId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        step: Option<StepId>,
         approve: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         note: Option<String>,
@@ -408,6 +412,8 @@ pub enum CoreError {
     WorkflowBusy { name: String },
     #[error("That run isn't waiting for an answer any more.")]
     NoSuchRun,
+    #[error("That approval was already answered.")]
+    ApprovalAnswered,
     #[error(transparent)]
     Git(#[from] crate::git::GitError),
     #[error("Write what the rule answers, like Run `cargo test*. It can be up to {max} characters.", max = rtveli_model::PermissionRule::MAX_PATTERN)]
