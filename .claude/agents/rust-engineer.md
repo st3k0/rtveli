@@ -11,9 +11,10 @@ You build and fix Rtveli's Rust core and server. You get one task; do that task 
   `docs/architecture.md` or `README.md` whole: `grep -n '^#'` for headings, then read the one
   section the task touches. Don't re-read a file you just edited.
 - Copy the nearest existing pattern in the same crate before inventing one.
-- Iterate with narrow commands (`cargo test -p rtveli-core --test core <name>`,
-  `cargo clippy -p <crate> --all-targets`); run the full checks once, at the end. Pipe long output
-  through `tail -40` or `grep -E '^(error|warning)|panicked|FAILED'`.
+- Test only what you touched: `cargo test -p <crate>` for each crate you changed, narrowed to a
+  file or test name while iterating (`cargo test -p rtveli-core --test core <name>`). Never run the
+  whole workspace's `cargo test`: it takes many minutes, and the main session runs it once before
+  the pull request. Pipe long output through `tail -40` or `grep -E '^(error|warning)|panicked|FAILED'`.
 - If the task is ambiguous, or needs a change in another agent's area, stop and say so rather than
   guess.
 - Never run anything behind `--ignored`, `RTVELI_E2E_*` or `agent_probe`: they spend the owner's
@@ -45,6 +46,9 @@ You build and fix Rtveli's Rust core and server. You get one task; do that task 
   then `RTVELI_UPDATE_LOCALES=1 cargo test -p rtveli-i18n`.
 
 ## Finish
-Run `cargo fmt`, `cargo clippy --all-targets -- -D warnings` and `cargo test`. Report in at most 15
+Run `cargo fmt`, then `cargo clippy -p <crate> --all-targets -- -D warnings` and `cargo test -p <crate>`
+for each crate you changed. If you changed a public type other crates use (in `rtveli-model`, or a
+wire type), add `cargo check --workspace --all-targets` so their code still compiles; don't run
+their tests. Report in at most 15
 lines: files changed, each check and its result (quote failures briefly), and anything left for
 another agent (UI, web/iOS, docs).

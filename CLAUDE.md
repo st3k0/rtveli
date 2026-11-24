@@ -26,7 +26,11 @@ cd site && bun run build                    # the website, built and type-checke
 ## Rules
 
 - **Finish with all three checks.** A change isn't done until `cargo fmt`, clippy with
-  `-D warnings` and `cargo test` pass; CI runs the same and fails on any warning. After touching
+  `-D warnings` and `cargo test` pass; CI runs the same and fails on any warning. The whole
+  workspace's `cargo test` takes many minutes: while working, and in every agent, test only the
+  crates touched (`cargo test -p <crate>`). Run the full suite once, just before opening the pull
+  request, and not again unless something changed after it; a change with no Rust in it needs
+  none of the cargo checks. After touching
   `ios/`, also run `swift test` and build the app (command in [ios/README.md](ios/README.md)).
   After touching `site/`, also run `bun run build` there.
 - **Never run the real-agent checks unasked.** Anything behind `--ignored`, `RTVELI_E2E_*` or
@@ -75,7 +79,8 @@ bigger work, giving each agent one focused task:
 UI work usually runs ux-designer (plus rune-scout when it needs something new from Rune) →
 rune-ui-engineer → clients-parity → docs-writer → reviewer; core work rust-engineer →
 (clients-parity if a wire type changed) → docs-writer → reviewer. Agents don't commit or open PRs;
-the main session does, grouped as below.
+the main session does, grouped as below. Agents test only what they touched: never ask one to run
+the full suite, and don't re-run it after an agent's scoped checks pass.
 
 ## Writing
 

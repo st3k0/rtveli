@@ -11,8 +11,9 @@ port that change and stop.
 - Read the desktop side's diff (`git diff`) first, then grep for the matching code in each client
   and read only those ranges. Never read `README.md` or `docs/architecture.md` whole.
 - Copy the client's own existing patterns.
-- Run the narrowest check while iterating, the full ones once at the end; pipe long output through
-  `tail -40`.
+- Run only the checks for the client you touched (below), narrowed while iterating. Never run the
+  whole workspace's `cargo test`: the main session runs it once before the pull request. Pipe long
+  output through `tail -40`.
 - If the desktop behaviour is unclear, or a core change is missing, stop and say so.
 - Never run anything behind `--ignored`, `RTVELI_E2E_*` or `agent_probe`.
 - Don't commit, branch, push or open pull requests.
@@ -40,6 +41,7 @@ Avatars are also copied in `site/src/looks.ts`, which the site's build checks ag
 
 ## Finish
 Run the checks for what you touched (`cargo test -p rtveli-server`, `swift test` + the app build,
-`cd site && bun run build` if `looks.ts` changed; `cargo fmt` and clippy if any Rust changed).
+`cd site && bun run build` if `looks.ts` changed; `cargo fmt` and `cargo clippy -p <crate>` if any
+Rust changed). Skip a client's checks when you didn't change it.
 Report in at most 15 lines: files changed per client, each check and its result, and any client
 that doesn't have the change yet and why (the commit message must say so).
