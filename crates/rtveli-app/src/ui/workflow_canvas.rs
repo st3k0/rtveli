@@ -7,7 +7,7 @@ use rune::{Color, Cx, El, LineCap, Shape, canvas, col, el, icon, row, spacer, te
 use rune_kit::{IconButton, IconButtonVariant, Kit};
 
 use super::{avatar, icons, style};
-use crate::app::workflow_canvas::{ARROW_GAP, CHIP_GAP, Camera, GRID, STEP_H, STEP_W, branch_word, curve};
+use crate::app::workflow_canvas::{ARROW_GAP, CHIP_GAP, Camera, GRID, STEP_H, STEP_W, Undoable, branch_word, curve};
 use crate::app::{App, ApprovalAt, CanvasDrag, Node, Selected, StepFields, StepType, WorkflowEditor, parse_time};
 
 /// Dots this far apart at 100%, every second one below 60%.
@@ -126,7 +126,7 @@ pub fn view(app: &App, k: &Kit, cx: &Cx<App>) -> El {
         // The palette comes first for Tab and draws over the cards.
         .child(palette(k).absolute(style::M, style::M).raise())
         .child(world)
-        .child(zoom(shown.zoom, k).pin(Some(style::M), None, None, Some(style::M)).raise());
+        .child(controls(app, shown.zoom, k).pin(Some(style::M), None, None, Some(style::M)).raise());
     if let Some((run, true)) = app.shown_run() {
         canvas = canvas.child(run_pill(app, run, k).pin(None, Some(style::M), Some(style::M), None).raise());
     }
@@ -728,25 +728,51 @@ fn palette(k: &Kit) -> El {
     ))
 }
 
+/// A button in the zoom and undo pills.
+fn pill_button(key: &str, label: String, k: &Kit) -> El {
+    row()
+        .key(key.to_string())
+        .role("button")
+        .label(label)
+        .focusable(true)
+        .h_full()
+        .px(10.0)
+        .center()
+        .hover(k.c.text_base.alpha(0.05))
+}
+
+/// The zoom pill, and the undo pill beside it; drops on either add no step.
+fn controls(app: &App, amount: f32, k: &Kit) -> El {
+    let mut controls = row().gap(style::S).on_drawn_layout(App::zoom_drawn).child(zoom(amount, k));
+    if let Some(can) = app.workflow_history() {
+        controls = controls.child(history(can, k));
+    }
+    controls
+}
+
+/// Undo and Redo. Rune can't mirror an icon, so Redo is its word rather than Undo's arrow turned.
+fn history(can: Undoable, k: &Kit) -> El {
+    let button = |key: &str, label: String, on: bool, glyph: El, press: fn(&mut App)| {
+        let color = if on { k.c.text_base } else { k.c.text_muted.alpha(0.5) };
+        let button = pill_button(key, label.clone(), k).help(label).disabled(!on).child(glyph.color(color));
+        if on { button.on_press(press) } else { button.hover(Color::TRANSPARENT) }
+    };
+    let undo = tr("Undo");
+    let redo = tr("Redo");
+    pill(k)
+        .key("workflow-history")
+        .child(button("workflow-undo", undo, can.undo, icon(&icons::UNDO_2, 14.0), App::undo_workflow))
+        .child(button("workflow-redo", redo.clone(), can.redo, text(redo).font(k.ty.small_medium), App::redo_workflow))
+}
+
 /// Zoom out, how far, zoom in, and Fit.
 fn zoom(amount: f32, k: &Kit) -> El {
     let button = |key: &str, label: String, shown: String, press: fn(&mut App)| {
-        row()
-            .key(key.to_string())
-            .role("button")
-            .label(label)
-            .focusable(true)
-            .h_full()
-            .px(10.0)
-            .center()
-            .hover(k.c.text_base.alpha(0.05))
-            .child(text(shown).font(k.ty.small_medium).color(k.c.text_base))
-            .on_press(press)
+        pill_button(key, label, k).child(text(shown).font(k.ty.small_medium).color(k.c.text_base)).on_press(press)
     };
     let amount = format!("{}%", (amount * 100.0).round());
     pill(k)
         .key("workflow-zoom")
-        .on_drawn_layout(App::zoom_drawn)
         .child(button("workflow-zoom-out", tr("Zoom out"), "\u{2212}".into(), |s| s.zoom_canvas(false)))
         .child(text(amount).key("workflow-zoom-amount").font(k.ty.small).color(k.c.text_muted).px(4.0))
         .child(button("workflow-zoom-in", tr("Zoom in"), "+".into(), |s| s.zoom_canvas(true)))

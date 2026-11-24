@@ -329,7 +329,9 @@ in the computer's time zone, computed with `jiff` so daylight-saving changes com
   steps as cards on a canvas, chained from Start by each card's next, with branches as dashed lines
   from a dot on a card's right edge, and won't save while a card is reached by neither. The web
   client draws the same canvas, with the desktop's sizes and rules (`web/workflow.js` for the cards,
-  lines, pointers and keys; `web/workflow_panel.js` for the panel, the footer and saving; `web/workflow.css` for their styles). Each
+  lines and keys; `web/workflow_pointer.js` for the mouse, pen and touch; `web/workflow_panel.js` for
+  the panel, the footer and saving; `web/workflow_runs.js` for runs on the cards; `web/workflow_undo.js`
+  for undo and redo; `web/workflow.css` for their styles). Each
   workflow's editor, by id or `new` for one not yet saved, keeps its draft and one DOM root in
   `state.flows`, put back on the page rather than rebuilt when the client refetches, so a server
   change never interrupts a drag and an unsaved draft survives going to other pages. A change from
@@ -349,6 +351,14 @@ in the computer's time zone, computed with `jiff` so daylight-saving changes com
   one the workflow had before: the stored definition keeps the highest id ever used
   (`last_step_id`, raised on load to cover the steps and where its runs ended), and a save that sends
   a removed step's id for a new step gets a fresh one, with its links rewritten.
+- **Undo.** Both editors keep a history of whole drafts (at most 100) for the workflow being edited:
+  each change to the draft is one step, typing in one field is one step per visit, and arrow moves of
+  one card join until the selection changes. The camera, the selection and runs aren't in it, and it
+  stays after a save, so undoing gives back changes to save again. The desktop records a step by
+  comparing the draft once a frame in `App::poll` (`app/workflow_canvas/history.rs`), which catches
+  every change in one place without each action pushing its own; the web records in `changed()`
+  (`web/workflow_undo.js`). Cmd+Z is the field's own while a text field has focus. On the web, Cancel
+  stays on the page and is itself a step; on the desktop it leaves the editor after asking.
 - **Runs** are stored as they go (`workflow_runs`). A run follows its step by id (`Run.step_id`,
   added in migration 27), so editing the workflow mid-run keeps it on the same step wherever that
   step now sits; `Run.step`, the step's place in the list, is kept for showing "at step 2" and is

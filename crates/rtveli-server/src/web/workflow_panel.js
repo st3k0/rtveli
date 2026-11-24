@@ -124,7 +124,8 @@ function flowPanel(C) {
   function cancel(f) {
     const w = C.saved(f);
     if (w) {
-      C.load(f, w, true);
+      // Cancel is one more step: Undo brings the changes back.
+      C.load(f, w, true, "record");
       return;
     }
     C.forget(f);
@@ -238,7 +239,7 @@ function flowPanel(C) {
     const text = el("textarea", { id: "step-text", rows: 4, placeholder: ask ? tr("What to do. For example: Write this week's report in report.md, from the git log.")
       : tr("What to check before going on. For example: Read report.md. Publish it?") });
     text.value = s.text;
-    text.addEventListener("input", () => { s.text = text.value; C.changed(f); });
+    text.addEventListener("input", () => { s.text = text.value; C.changed(f, "typing"); });
     const others = d.steps.map((_, j) => j).filter((j) => j !== i);
     parts.push(group(textLabel, text, null, "step-text"),
       group(tr("Goes on to"), choices("step-next", [["step-next-none", tr("Nothing, the workflow ends here"), next == null, pick(() => C.setNext(d, i, null))],
@@ -268,7 +269,7 @@ function flowPanel(C) {
     }
     const name = el("input", { id: "workflow-name", placeholder: tr("Weekly report"), autocomplete: "off" });
     name.value = d.name;
-    name.addEventListener("input", () => { d.name = name.value; C.changed(f); });
+    name.addEventListener("input", () => { d.name = name.value; C.changed(f, "typing"); });
     const groups = groupChannels();
     const pickChannel = (id) => {
       d.channel = id;
@@ -286,7 +287,7 @@ function flowPanel(C) {
     const dayRow = el("div", { class: "day-row" }, C.DAYS.map((x) => el("button", { type: "button", class: "weekday", id: `workflow-day-${x.slice(0, 3)}`, "aria-pressed": String(d.days.includes(x)),
       onclick: () => { d.days = d.days.includes(x) ? d.days.filter((y) => y !== x) : C.DAYS.filter((y) => y === x || d.days.includes(y)); C.changed(f); } }, DAY_NAMES[x])));
     const time = el("input", { id: "workflow-time", type: "time", value: d.time });
-    time.addEventListener("input", () => { d.time = time.value; C.changed(f); });
+    time.addEventListener("input", () => { d.time = time.value; C.changed(f, "typing"); });
     const when = el("div", { class: "wf-when" }, el("label", {}, tr("Days")), dayRow, group(tr("Time"), time, tr("In the server's time zone."), "workflow-time"));
     when.hidden = !d.scheduled;
     scheduled.addEventListener("change", () => { d.scheduled = scheduled.checked; when.hidden = !d.scheduled; C.changed(f); });

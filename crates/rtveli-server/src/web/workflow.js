@@ -2,7 +2,9 @@
 // desktop app draws them (crates/rtveli-app/src/app/workflow_canvas.rs, ui/workflow_canvas.rs).
 // Each workflow's editor keeps its draft and one DOM root in state.flows (by id, or "new") across
 // refreshes and pages, so a refresh never interrupts a drag and leaving never loses an edit.
-// workflow_panel.js draws the page around the canvas, and workflow_runs.js the runs shown on it.
+// workflow_panel.js draws the page around the canvas, workflow_runs.js the runs shown on it,
+// workflow_pointer.js takes its presses, drags and wheel, and workflow_undo.js keeps each draft's
+// undo history.
 // All use app.js's helpers (el, icon, tr…) only inside functions, so the files load in any order.
 "use strict";
 
@@ -12,16 +14,13 @@ const flowCanvas = (() => {
   // The first step's distance below Start's top, and each next step's below the one before.
   const FIRST_Y = 112, PITCH = 144;
   const MIN_ZOOM = 0.25, MAX_ZOOM = 2, ZOOM_STEP = 1.25, FIT_MIN = 0.75, FIT_MARGIN = 48, FIT_TOP = 80;
-  // How near a port or a line a drop counts as on it; how near (on screen) a line is hovered.
-  const NEAR = 16, LINE_HIT = 8, TOUCH_HIT = 12;
+  // How near a port or a line a drop counts as on it.
+  const NEAR = 16;
   // Where a line stops above the in-port: the port's radius and the arrow's length.
   const ARROW_GAP = 13, PORT = 10, ARROW = [8, 7];
   // Branches leave a step's right edge this far down, beside a chip, and run in a lane to its right.
   const BRANCH_Y = 48, CHIP_GAP = 14, CHIP_H = 20, LANE_GAP = 40, LANE_STEP = 12, CORNER = 16, BRANCH_COLUMN = 352;
   const DOTS = 32;
-  // How far a pointer moves before a press becomes a drag; a finger that moves this far before
-  // it has held a card for LIFT ms pans instead.
-  const SLOP = 4, TOUCH_SLOP = 8, LIFT = 250;
   // Arrow keys move a card a grid step, or four with Shift.
   const NUDGE = 16, SHOVE = 64;
   const START = -1;
@@ -311,7 +310,8 @@ const flowCanvas = (() => {
     build(f);
     return f;
   }
-  function load(f, w, keep) {
+  // `history`: what happens to the draft's undo history (workflow_undo.js's `loaded`).
+  function load(f, w, keep, history = "clear") {
     const picked = f.selected?.card >= 0 ? f.draft?.steps[f.selected.card]?.id : undefined;
     f.draft = w ? draftOf(w) : draftNew();
     f.base = print(f.draft);
@@ -321,7 +321,7 @@ const flowCanvas = (() => {
     f.error = null;
     f.loaded = new Set(w ? w.steps.map((s) => s.id) : []);
     f.lastId = Math.max(f.lastId, ...f.draft.steps.map((s) => s.id));
-    f.nextSerial = f.draft.steps.length;
+    raiseSerial(f);
     f.drag = null;
     f.hover = null;
     const again = picked !== undefined ? f.draft.steps.findIndex((s) => s.id === picked) : -1;
@@ -329,7 +329,9 @@ const flowCanvas = (() => {
     if (!keep) { f.cam.moved = false; f.panelOpen = !w; }
     if (!f.cam.moved) fit(f);
     f.panelFor = undefined;
+    H().loaded(f, history);
     draw(f);
+    H().drawPill(f);
     const p = P();
     p.drawPanel(f);
     p.showPanel(f);
@@ -378,7 +380,7 @@ const flowCanvas = (() => {
         if (f.drag || f.saving) f.pending = true;
         else if (f.mine && dirty(f)) Object.assign(f, { source: sourceKey(w), loaded: new Set(w.steps.map((s) => s.id)), mine: false });
         else if (dirty(f)) f.stale = true;
-        else load(f, w, true);
+        else load(f, w, true, f.mine ? "keep" : "clear");
       }
     }
     if (w) {
@@ -387,6 +389,7 @@ const flowCanvas = (() => {
     }
     if (f.overlay !== R().overlayKey(f)) draw(f);
     f.palette.hidden = !isOwner();
+    H().drawPill(f);
     const fresh = f.root.parentNode !== $("page");
     if (fresh) $("page").replaceChildren(f.root);
     const p = P();
@@ -418,19 +421,20 @@ const flowCanvas = (() => {
       zoomButton("workflow-zoom-in", tr("Zoom in"), "+", () => zoomBy(f, ZOOM_STEP)),
       zoomButton("workflow-fit", tr("Fit"), tr("Fit"), () => fit(f)));
     f.runPill = el("div", { class: "wf-pill wf-run-pill", id: "workflow-run-shown", hidden: true });
-    // Tab goes through the palette, then the cards in order, then the zoom.
-    f.canvas = el("div", { class: "wf-canvas", id: "workflow-canvas", tabindex: "-1" }, f.palette, f.world, f.zoom, f.runPill);
     f.panel = el("aside", { class: "wf-panel", id: "workflow-panel" });
+    // Tab goes through the palette, then the cards in order, then the zoom, Undo and Redo.
+    f.canvas = el("div", { class: "wf-canvas", id: "workflow-canvas", tabindex: "-1" }, f.palette, f.world,
+      el("div", { class: "wf-corner" }, f.zoom, H().build(f)), f.runPill);
     f.foot = el("footer", { class: "wf-foot" });
     f.root = el("div", { class: "wf" }, f.head, el("div", { class: "wf-body" }, f.canvas, f.panel), f.foot);
-    f.canvas.addEventListener("pointerdown", (e) => down(f, e));
-    f.canvas.addEventListener("pointermove", (e) => move(f, e));
-    f.canvas.addEventListener("pointerup", (e) => up(f, e));
-    f.canvas.addEventListener("pointercancel", (e) => lost(f, e));
+    f.canvas.addEventListener("pointerdown", (e) => G().down(f, e));
+    f.canvas.addEventListener("pointermove", (e) => G().move(f, e));
+    f.canvas.addEventListener("pointerup", (e) => G().up(f, e));
+    f.canvas.addEventListener("pointercancel", (e) => G().lost(f, e));
     // The capture goes after every pointerup too, by which time its drag has ended.
-    f.canvas.addEventListener("lostpointercapture", (e) => lost(f, e));
+    f.canvas.addEventListener("lostpointercapture", (e) => G().lost(f, e));
     f.canvas.addEventListener("pointerleave", () => { if (!f.drag && f.hover) { f.hover = null; draw(f); } });
-    f.canvas.addEventListener("wheel", (e) => wheel(f, e), { passive: false });
+    f.canvas.addEventListener("wheel", (e) => G().wheel(f, e), { passive: false });
     // Tabbing onto a card selects it, as a click does; the panel opens for it on Enter. Its run's
     // buttons and note don't.
     f.world.addEventListener("focusin", (e) => {
@@ -453,9 +457,12 @@ const flowCanvas = (() => {
     else applyCamera(f);
   }
 
-  // After an edit: the cards, the panel, the footer's Cancel and Save, and the header's name.
-  function changed(f) {
+  // After an edit: its undo step (`key` names edits that go on as one), then the cards, the panel,
+  // the footer's Cancel and Save, and the header's name.
+  function changed(f, key = null) {
     f.error = null;
+    H().note(f, key);
+    H().drawPill(f);
     draw(f);
     const p = P();
     p.drawPanel(f);
@@ -465,6 +472,7 @@ const flowCanvas = (() => {
   }
   // Selecting a step shows it in the panel, which a narrow page opens for it unless `open` is false.
   function select(f, selected, open = true) {
+    if (JSON.stringify(selected) !== JSON.stringify(f.selected)) H().split(f);
     f.selected = selected;
     if (open && selected?.card >= 0 && f.narrow) { f.panelOpen = true; P().showPanel(f); }
     P().drawPanel(f);
@@ -481,8 +489,15 @@ const flowCanvas = (() => {
     const w = saved(f), fresh = f.draft.steps.filter((s) => !f.loaded.has(s.id));
     if (!w || !fresh.length) return;
     let top = Math.max(f.lastId, ...w.steps.map((s) => s.id));
-    for (const s of fresh) s.id = ++top;
+    const ids = new Map(fresh.map((s) => [s.id, ++top]));
+    for (const s of fresh) s.id = ids.get(s.id);
     f.lastId = top;
+    H().renamed(f, ids);
+  }
+  // Cards are told apart on the page by their serial, which never goes down, so a step added after
+  // a load or an undo never takes one a card in the draft already has.
+  function raiseSerial(f) {
+    f.nextSerial = Math.max(f.nextSerial, ...f.draft.steps.map((s) => s.serial + 1));
   }
   // Add a step after `into`, with an id above any seen, so a branch can lead to it before it's
   // saved and it never takes the id of a removed step a run may still be on.
@@ -507,159 +522,6 @@ const flowCanvas = (() => {
     select(f, null);
     changed(f);
     return true;
-  }
-
-  // Pointers: one central handler on the canvas, which holds the capture, since a card's own
-  // element is drawn again while it moves. Members only pan, zoom and pick.
-  const viewPoint = (f, e) => { const r = f.canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
-  function down(f, e) {
-    if (e.pointerType === "mouse" && e.button !== 0) return;
-    // A run's buttons and note, and the pill, are pressed, never selected or dragged with their card.
-    if (e.target.closest(".wf-zoom, .wf-line-x, .wf-run-act, .wf-run-pill")) return;
-    const q = viewPoint(f, e);
-    f.pointers.set(e.pointerId, q);
-    // A drag still going (its pointer's up was lost, or a second finger came) goes back first.
-    cancelDrag(f);
-    if (f.pointers.size === 2) {
-      const [a, b] = [...f.pointers.values()];
-      f.pinch = { dist: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, mid: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], cam: { ...f.cam } };
-      f.canvas.setPointerCapture(e.pointerId);
-      return;
-    }
-    if (f.pointers.size > 2) return;
-    const d = f.draft, owner = isOwner(), touch = e.pointerType === "touch";
-    const mine = (sel) => (owner ? e.target.closest(sel) : null);
-    const chip = mine("[data-add]"), label = mine(".wf-label.on"), port = mine("[data-port]"), card = e.target.closest("[data-card]");
-    const n = card ? Number(card.dataset.card) : null;
-    if (chip) f.drag = { kind: "new", type: chip.dataset.add, chip, at: q };
-    else if (label) { select(f, { branch: n }); return; }
-    else if (port?.dataset.port === "out") f.drag = { kind: "line", from: n, was: nextOf(d, n), to: outPort(d, n) };
-    else if (port?.dataset.port === "branch") f.drag = { kind: "branch", from: n, was: branchOf(d, n), to: branchPort(d, n) };
-    else if (card && (touch || !owner)) {
-      // A finger holds a card to pick it up, and pans if it moves first; a member's press only picks.
-      // A card waiting for you isn't picked up, so a finger near its buttons never moves it.
-      const g = f.drag = { kind: "press", node: n, from: { ...place(d, n) }, cam: [f.cam.x, f.cam.y] };
-      if (owner && !card.classList.contains("run-waiting")) g.timer = setTimeout(() => lift(f, g), LIFT);
-    } else if (card) {
-      f.drag = { kind: "card", node: n, from: { ...place(d, n) } };
-      select(f, { card: n });
-    } else f.drag = { kind: "pan", from: [f.cam.x, f.cam.y] };
-    Object.assign(f.drag, { q0: q, moved: false, pointer: e.pointerId, touch });
-    f.canvas.setPointerCapture(e.pointerId);
-    f.canvas.focus({ preventScroll: true });
-    e.preventDefault();
-  }
-  // A held card is picked up, and shows it, but only moving it moves it.
-  function lift(f, g) {
-    if (f.drag !== g || g.kind !== "press") return;
-    Object.assign(g, { kind: "card", lifted: true });
-    select(f, { card: g.node });
-  }
-  function move(f, e) {
-    const q = viewPoint(f, e);
-    if (f.pointers.has(e.pointerId)) f.pointers.set(e.pointerId, q);
-    if (f.pinch) {
-      // Two fingers zoom about their midpoint, and pan as it moves.
-      const [a, b] = [...f.pointers.values()];
-      if (!b) return;
-      const p = f.pinch, mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-      const z = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, p.cam.z * Math.hypot(a[0] - b[0], a[1] - b[1]) / p.dist));
-      const at = [(p.mid[0] - p.cam.x) / p.cam.z, (p.mid[1] - p.cam.y) / p.cam.z];
-      setCam(f, mid[0] - at[0] * z, mid[1] - at[1] * z, z);
-      f.cam.moved = true;
-      return;
-    }
-    const g = f.drag, d = f.draft;
-    if (!g) {
-      const hover = isOwner() ? linkNear(d, world(f, q), LINE_HIT / f.cam.z) : null;
-      if (JSON.stringify(hover) !== JSON.stringify(f.hover)) { f.hover = hover; draw(f); }
-      return;
-    }
-    if (e.pointerId !== g.pointer) return;
-    const dx = q[0] - g.q0[0], dy = q[1] - g.q0[1];
-    if (g.kind === "press") {
-      if (Math.hypot(dx, dy) <= (g.touch ? TOUCH_SLOP : SLOP)) return;
-      clearTimeout(g.timer);
-      Object.assign(g, { kind: "pan", from: g.cam });
-    }
-    if (!g.moved && Math.abs(dx) < SLOP && Math.abs(dy) < SLOP) return;
-    g.moved = true;
-    const z = f.cam.z;
-    if (g.kind === "pan") {
-      setCam(f, g.from[0] + dx, g.from[1] + dy, z);
-      f.cam.moved = true;
-      return;
-    }
-    if (g.kind === "card") setPlace(d, g.node, { x: g.from.x + dx / z, y: g.from.y + dy / z });
-    else if (g.kind === "line") { setNext(d, g.from, null); g.to = world(f, q); }
-    else if (g.kind === "branch") { setBranch(d, g.from, null); g.to = world(f, q); }
-    else if (g.kind === "new") { g.at = q; g.into = lineNear(d, world(f, q), NEAR / z); }
-    drawSoon(f);
-  }
-  const inside = (node, e) => { const r = node.getBoundingClientRect(); return e.clientX >= r.left && e.clientX < r.right && e.clientY >= r.top && e.clientY < r.bottom; };
-  function up(f, e) {
-    f.pointers.delete(e.pointerId);
-    if (f.pinch) { if (f.pointers.size < 2) f.pinch = null; return; }
-    const g = f.drag;
-    if (!g) { catchUp(f); return; }
-    if (e.pointerId !== g.pointer) return;
-    f.drag = null;
-    clearTimeout(g.timer);
-    const d = f.draft, q = viewPoint(f, e), p = world(f, q);
-    if (g.kind === "press") select(f, { card: g.node });
-    else if (g.kind === "card" && g.moved) {
-      const at = place(d, g.node);
-      setPlace(d, g.node, e.altKey ? { x: Math.round(at.x), y: Math.round(at.y) } : { x: snap(at.x), y: snap(at.y) });
-    } else if (g.kind === "line") {
-      const target = stepAt(d, p);
-      setNext(d, g.from, g.moved && target != null && canConnect(d, g.from, target) ? target : g.was);
-      if (!g.moved) select(f, { card: g.from });
-    } else if (g.kind === "branch") {
-      const target = stepAt(d, p);
-      setBranch(d, g.from, g.moved && target != null && target !== g.from ? target : g.was);
-      if (!g.moved) select(f, { card: g.from });
-    } else if (g.kind === "new") {
-      // Released on its chip it's a press; on the other controls or off the canvas, nothing.
-      if (inside(g.chip, e)) addStep(f, g.type);
-      else if (g.moved && inside(f.canvas, e) && !inside(f.palette, e) && !inside(f.zoom, e)) {
-        add(f, newStep(f, g.type, { x: snap(p[0] - STEP_W / 2), y: snap(p[1] - STEP_H / 2) }), g.into ?? last(d));
-      }
-    } else if (g.kind === "pan" && !g.moved) {
-      select(f, isOwner() ? linkNear(d, p, (g.touch ? TOUCH_HIT : LINE_HIT) / f.cam.z) : null);
-    }
-    changed(f);
-    catchUp(f);
-  }
-  // A pointer the canvas lost (cancelled, or its capture taken): it's forgotten, so a stale finger
-  // never starts a pinch, and its drag goes back.
-  function lost(f, e) {
-    f.pointers.delete(e.pointerId);
-    if (f.pinch && f.pointers.size < 2) f.pinch = null;
-    if (f.drag?.pointer === e.pointerId) cancelDrag(f);
-  }
-  // Escape, or a lost pointer: everything goes back to where it was before the drag.
-  function cancelDrag(f) {
-    const g = f.drag;
-    if (!g) return false;
-    f.drag = null;
-    clearTimeout(g.timer);
-    const d = f.draft;
-    if (g.kind === "card") setPlace(d, g.node, g.from);
-    else if (g.kind === "line") setNext(d, g.from, g.was);
-    else if (g.kind === "branch") setBranch(d, g.from, g.was);
-    else if (g.kind === "pan") setCam(f, g.from[0], g.from[1], f.cam.z);
-    changed(f);
-    catchUp(f);
-    return true;
-  }
-  function wheel(f, e) {
-    e.preventDefault();
-    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? f.size[1] : 1;
-    if (e.ctrlKey || e.metaKey) zoomAbout(f, viewPoint(f, e), Math.exp(-e.deltaY * unit * 0.01));
-    else {
-      setCam(f, f.cam.x - e.deltaX * unit, f.cam.y - e.deltaY * unit, f.cam.z);
-      f.cam.moved = true;
-    }
   }
 
   // Drawing: the world holds the lines, the cards with their ports, and what's being dragged.
@@ -819,10 +681,19 @@ const flowCanvas = (() => {
     if (e.key === "Escape" && f.drag) {
       e.preventDefault();
       f.pointers.clear();
-      cancelDrag(f);
+      G().cancelDrag(f);
       return;
     }
     const at = document.activeElement;
+    // Undo and redo work anywhere in the editor (or with nothing focused), but in a text field
+    // they're its own. A member's do nothing.
+    const travel = H().keyFor(e, mac, at);
+    if (travel && (at === document.body || f.root.contains(at))) {
+      if (!isOwner()) return;
+      e.preventDefault();
+      H()[travel](f);
+      return;
+    }
     if (!f.root.contains(at)) return;
     // A card's Approve and Reject, and its reject note, take their own keys: none act on the canvas.
     if (at.closest(".wf-run-act")) return;
@@ -854,7 +725,7 @@ const flowCanvas = (() => {
       e.preventDefault();
       const step = e.shiftKey ? SHOVE : NUDGE, p = place(f.draft, n);
       setPlace(f.draft, n, { x: p.x + by[0] * step, y: p.y + by[1] * step });
-      changed(f);
+      changed(f, `nudge:${n}`);
     } else if (owner && (e.key === "Delete" || e.key === "Backspace") && removeSelected(f)) e.preventDefault();
   }, true);
   // Leaving the window drops a drag: its pointer's up may never come.
@@ -863,7 +734,7 @@ const flowCanvas = (() => {
     if (!f) return;
     f.pointers.clear();
     f.pinch = null;
-    cancelDrag(f);
+    G().cancelDrag(f);
   });
   // A draft with unsaved changes, in any workflow, asks before the tab closes. The listener is
   // there only while one is, since having one at all keeps the browser from caching the page.
@@ -880,13 +751,18 @@ const flowCanvas = (() => {
     else window.removeEventListener("beforeunload", ask);
   }
 
-  // What the page around the canvas (workflow_panel.js) and the runs on it (workflow_runs.js) use,
-  // each made the first time it's needed.
-  const C = { START, DAYS, order, nextOf, branchOf, setNext, setBranch, canConnect, removeStep, stepName, describe, parseTime, print, dirty, saved, load, select, changed, forget, renumber, guard, draw,
+  // What the page around the canvas (workflow_panel.js), the runs on it (workflow_runs.js), its
+  // pointers (workflow_pointer.js) and the undo history (workflow_undo.js) use, each made the first
+  // time it's needed.
+  const C = { START, DAYS, STEP_W, STEP_H, NEAR, MIN_ZOOM, MAX_ZOOM, order, nextOf, branchOf, setNext, setBranch, canConnect, removeStep, stepName, describe, parseTime, print,
+    dirty, saved, load, select, changed, forget, renumber, guard, draw, drawSoon, raiseSerial, place, setPlace, outPort, branchPort, snap, stepAt, linkNear, lineNear,
+    world, setCam, zoomAbout, catchUp, add, addStep, newStep, last,
     stepOf: (f, r) => R().stepOf(f, r), pickRun: (f, r) => R().pickRun(f, r), drawRuns: (f) => P().drawRuns(f), closePanel: (f) => P().closePanel(f) };
-  let panel = null, runs = null;
+  let panel = null, runs = null, pointer = null, history = null;
   const P = () => (panel ??= flowPanel(C));
   const R = () => (runs ??= flowRuns(C));
+  const G = () => (pointer ??= flowPointer(C));
+  const H = () => (history ??= flowUndo(C));
 
   return { show, dirty, leave };
 })();

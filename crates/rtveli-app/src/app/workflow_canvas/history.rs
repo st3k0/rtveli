@@ -1,0 +1,426 @@
+//! Undo and redo for the workflow being edited. The history keeps whole drafts. Rather than
+//! each action pushing one, the draft is compared with how it was last seen at the start of
+//! every frame (`App::poll`), before that frame's input is handled, so every way of changing it
+//! (a drag, a key, a panel's picker, typing) is caught in one place, and the focus and selection
+//! a change was made with are what that look sees. A drag counts once it's dropped; typing in
+//! one field, and arrow moves of one card, join the step before them.
+
+use rtveli_core::model::{AgentId, ChannelId, Point, StepId, Weekday};
+use rune::{KeyEvent, TextEdit};
+
+use super::{Node, Selected};
+use crate::app::workflow::{StepFields, StepType, WorkflowEditor};
+use crate::app::{App, Pane};
+
+/// How many steps back undo goes.
+const DEPTH: usize = 100;
+
+/// Everything about the workflow that undo puts back: not the camera, the selection or a run.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Draft {
+    name: String,
+    channel: Option<ChannelId>,
+    scheduled: bool,
+    days: Vec<Weekday>,
+    time: String,
+    paused: bool,
+    steps: Vec<StepDraft>,
+    first: Option<usize>,
+    start_at: Point,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct StepDraft {
+    id: StepId,
+    at: Point,
+    next: Option<usize>,
+    branch: Option<usize>,
+    serial: u32,
+    kind: StepType,
+    agent: Option<AgentId>,
+    text: String,
+}
+
+/// A text field of the draft: the workflow's name, its time, or a step's text by its serial.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Field {
+    Name,
+    Time,
+    Text(u32),
+}
+
+/// A change the next one joins when it's more of the same.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Run {
+    Typing(Field),
+    Nudge(Node),
+}
+
+#[derive(Default)]
+pub struct History {
+    undo: Vec<Draft>,
+    redo: Vec<Draft>,
+    /// The draft as last seen: what the next change is a change from. `None` until the editor
+    /// is first seen, which is how it opened.
+    seen: Option<Draft>,
+    run: Option<Run>,
+    /// The field with focus, and the selection, as last seen: a run ends when either changes.
+    field: Option<Field>,
+    selected: Option<Selected>,
+    /// The card an arrow key just moved, for the next look to join it to the moves before.
+    pub(super) nudged: Option<Node>,
+    #[cfg(test)]
+    snapshots: usize,
+}
+
+/// Whether Undo and Redo have something to do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Undoable {
+    pub undo: bool,
+    pub redo: bool,
+}
+
+impl WorkflowEditor {
+    fn draft(&self) -> Draft {
+        Draft {
+            name: self.name.text.clone(),
+            channel: self.channel,
+            scheduled: self.scheduled,
+            days: self.days.clone(),
+            time: self.time.text.clone(),
+            paused: self.paused,
+            steps: self
+                .steps
+                .iter()
+                .map(|s| StepDraft {
+                    id: s.id,
+                    at: s.at,
+                    next: s.next,
+                    branch: s.branch,
+                    serial: s.serial,
+                    kind: s.kind,
+                    agent: s.agent,
+                    text: s.text.text.clone(),
+                })
+                .collect(),
+            first: self.first,
+            start_at: self.start_at,
+        }
+    }
+
+    /// Whether the draft is still `seen`, compared in place: this runs every frame (on runs and
+    /// while panning too), so it builds nothing.
+    fn is(&self, seen: &Draft) -> bool {
+        self.name.text == seen.name
+            && self.channel == seen.channel
+            && self.scheduled == seen.scheduled
+            && self.days == seen.days
+            && self.time.text == seen.time
+            && self.paused == seen.paused
+            && self.first == seen.first
+            && self.start_at == seen.start_at
+            && self.steps.len() == seen.steps.len()
+            && self.steps.iter().zip(&seen.steps).all(|(s, d)| {
+                s.id == d.id
+                    && s.at == d.at
+                    && s.next == d.next
+                    && s.branch == d.branch
+                    && s.serial == d.serial
+                    && s.kind == d.kind
+                    && s.agent == d.agent
+                    && s.text.text == d.text
+            })
+    }
+
+    fn focused_field(&self) -> Option<Field> {
+        if self.name.focused {
+            return Some(Field::Name);
+        }
+        if self.time.focused {
+            return Some(Field::Time);
+        }
+        self.steps.iter().find(|s| s.text.focused).map(|s| Field::Text(s.serial))
+    }
+
+    /// Look at the draft: what changed since it was last seen becomes an undo step, or joins
+    /// the one before. Nothing counts while a drag lasts. True when the history changed.
+    pub(crate) fn record(&mut self) -> bool {
+        if self.drag.is_some() {
+            return false;
+        }
+        let field = self.focused_field();
+        if field != self.history.field {
+            self.history.field = field;
+            if matches!(self.history.run, Some(Run::Typing(_))) {
+                self.history.run = None;
+            }
+        }
+        if self.selected != self.history.selected {
+            self.history.selected = self.selected;
+            if matches!(self.history.run, Some(Run::Nudge(_))) {
+                self.history.run = None;
+            }
+        }
+        let nudged = self.history.nudged.take();
+        if self.history.seen.as_ref().is_some_and(|seen| self.is(seen)) {
+            return false;
+        }
+        let now = self.snapshot();
+        let Some(seen) = self.history.seen.take() else {
+            self.history.seen = Some(now);
+            return false;
+        };
+        let run = match nudged {
+            Some(node) => Some(Run::Nudge(node)),
+            None => typed(&seen, &now).map(Run::Typing),
+        };
+        let joins = run.is_some() && run == self.history.run;
+        self.history.run = run;
+        if joins {
+            // Typed and taken back again (a field's own undo): the step it began is no change.
+            if self.history.undo.last() == Some(&now) {
+                self.history.undo.pop();
+                self.history.run = None;
+            }
+            self.history.seen = Some(now);
+            return true;
+        }
+        self.history.seen = Some(now);
+        let history = &mut self.history;
+        history.undo.push(seen);
+        if history.undo.len() > DEPTH {
+            history.undo.remove(0);
+        }
+        history.redo.clear();
+        true
+    }
+
+    /// The draft, kept as it is now. Only a change builds one: `record` checks `is` first.
+    fn snapshot(&mut self) -> Draft {
+        #[cfg(test)]
+        {
+            self.history.snapshots += 1;
+        }
+        self.draft()
+    }
+
+    /// Whether Undo and Redo have something to do. A change made since the draft was last seen
+    /// counts already: the next frame's poll records it, but a window at rest draws no next
+    /// frame. One comparison answers both, so the view asks once.
+    pub fn undoable(&self) -> Undoable {
+        let pending = self.history.seen.as_ref().is_some_and(|seen| !self.is(seen));
+        Undoable {
+            undo: !self.history.undo.is_empty() || pending,
+            // A change since the last undo leaves nothing to redo.
+            redo: !self.history.redo.is_empty() && !pending,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn can_undo(&self) -> bool {
+        self.undoable().undo
+    }
+
+    #[cfg(test)]
+    pub fn can_redo(&self) -> bool {
+        self.undoable().redo
+    }
+
+    #[cfg(test)]
+    pub fn history_len(&self) -> usize {
+        self.history.undo.len()
+    }
+
+    /// How many times the draft was kept whole, to show a frame with no change keeps none.
+    #[cfg(test)]
+    pub fn snapshots(&self) -> usize {
+        self.history.snapshots
+    }
+
+    fn undo(&mut self) -> bool {
+        if self.drag.is_some() {
+            return false;
+        }
+        self.record();
+        let Some(draft) = self.history.undo.pop() else { return false };
+        let now = self.snapshot();
+        self.history.redo.push(now);
+        self.restore(draft);
+        true
+    }
+
+    fn redo(&mut self) -> bool {
+        if self.drag.is_some() {
+            return false;
+        }
+        self.record();
+        let Some(draft) = self.history.redo.pop() else { return false };
+        let now = self.snapshot();
+        self.history.undo.push(now);
+        self.restore(draft);
+        true
+    }
+
+    /// The workflow was just saved, and its new steps may have taken ids: the history goes on
+    /// from here, and earlier drafts give the same cards the same ids.
+    pub(crate) fn saved(&mut self) {
+        let ids: Vec<(u32, StepId)> = self.steps.iter().map(|s| (s.serial, s.id)).collect();
+        let history = &mut self.history;
+        for draft in history.undo.iter_mut().chain(history.redo.iter_mut()) {
+            for step in &mut draft.steps {
+                if let Some(&(_, id)) = ids.iter().find(|(serial, _)| *serial == step.serial) {
+                    step.id = id;
+                }
+            }
+        }
+        history.run = None;
+        self.history.seen = Some(self.snapshot());
+    }
+
+    /// Put `draft` back. The selection stays on the same card or line if it's still there; the
+    /// camera stays where it is. Fields keep their focus.
+    fn restore(&mut self, draft: Draft) {
+        let serial = |i: usize, steps: &[StepFields]| steps.get(i).map(|s| s.serial);
+        let kept = self.selected.and_then(|selected| {
+            Some(match selected {
+                Selected::Card(Node::Start) => Kept::Card(None),
+                Selected::Card(Node::Step(i)) => Kept::Card(Some(serial(i, &self.steps)?)),
+                Selected::Line(Node::Start) => Kept::Line(None),
+                Selected::Line(Node::Step(i)) => Kept::Line(Some(serial(i, &self.steps)?)),
+                Selected::Branch(i) => Kept::Branch(serial(i, &self.steps)?),
+            })
+        });
+        self.history.seen = Some(draft.clone());
+        self.history.run = None;
+        if self.name.text != draft.name {
+            self.name.replace_text(draft.name);
+        }
+        if self.time.text != draft.time {
+            self.time.replace_text(draft.time);
+        }
+        self.channel = draft.channel;
+        self.scheduled = draft.scheduled;
+        self.days = draft.days;
+        self.paused = draft.paused;
+        self.first = draft.first;
+        self.start_at = draft.start_at;
+        let mut old = std::mem::take(&mut self.steps);
+        self.steps = draft
+            .steps
+            .into_iter()
+            .map(|d| {
+                let text = match old.iter().position(|s| s.serial == d.serial) {
+                    Some(j) => {
+                        let mut text = old.swap_remove(j).text;
+                        if text.text != d.text {
+                            text.replace_text(d.text);
+                        }
+                        text
+                    }
+                    None => TextEdit::new(d.text),
+                };
+                StepFields {
+                    id: d.id,
+                    at: d.at,
+                    next: d.next,
+                    branch: d.branch,
+                    serial: d.serial,
+                    kind: d.kind,
+                    agent: d.agent,
+                    text,
+                }
+            })
+            .collect();
+        let index = |serial: u32| self.steps.iter().position(|s| s.serial == serial);
+        let node = |serial: Option<u32>| match serial {
+            None => Some(Node::Start),
+            Some(serial) => index(serial).map(Node::Step),
+        };
+        self.selected = match kept {
+            Some(Kept::Card(card)) => node(card).map(Selected::Card),
+            Some(Kept::Line(from)) => node(from).filter(|&n| self.next_of(n).is_some()).map(Selected::Line),
+            Some(Kept::Branch(from)) => index(from).filter(|&i| self.branch_of(i).is_some()).map(Selected::Branch),
+            None => None,
+        };
+        self.history.selected = self.selected;
+        self.hover_card = None;
+        self.hover_line = None;
+    }
+}
+
+/// The selection by the cards' serials, which stay the same while their indices move.
+enum Kept {
+    Card(Option<u32>),
+    Line(Option<u32>),
+    Branch(u32),
+}
+
+/// The text field that is all that changed from `old` to `new`, if that's what happened.
+fn typed(old: &Draft, new: &Draft) -> Option<Field> {
+    if old.name != new.name {
+        let mut probe = old.clone();
+        probe.name.clone_from(&new.name);
+        return (probe == *new).then_some(Field::Name);
+    }
+    if old.time != new.time {
+        let mut probe = old.clone();
+        probe.time.clone_from(&new.time);
+        return (probe == *new).then_some(Field::Time);
+    }
+    if old.steps.len() != new.steps.len() {
+        return None;
+    }
+    let i = old.steps.iter().zip(&new.steps).position(|(a, b)| a.text != b.text)?;
+    let mut probe = old.clone();
+    probe.steps[i].text.clone_from(&new.steps[i].text);
+    (probe == *new).then_some(Field::Text(new.steps[i].serial))
+}
+
+impl App {
+    /// Whether the workflow can be changed from here: members only look.
+    fn may_edit_workflow(&self) -> bool {
+        self.core.place().can_manage()
+    }
+
+    pub fn undo_workflow(&mut self) {
+        if self.may_edit_workflow() {
+            self.workflow_editor.undo();
+        }
+    }
+
+    pub fn redo_workflow(&mut self) {
+        if self.may_edit_workflow() {
+            self.workflow_editor.redo();
+        }
+    }
+
+    /// What the undo buttons can do, or `None` where they don't show: not for members, nor on a
+    /// new workflow before it changes.
+    pub fn workflow_history(&self) -> Option<Undoable> {
+        if !self.may_edit_workflow() {
+            return None;
+        }
+        let editor = &self.workflow_editor;
+        let can = editor.undoable();
+        (editor.workflow.is_some() || can.undo || can.redo).then_some(can)
+    }
+
+    /// ⌘Z and ⇧⌘Z (off macOS Ctrl+Z, and Ctrl+Shift+Z or Ctrl+Y) anywhere in the workflow
+    /// editor. A text field with focus never passes them on: there they undo its typing. Under a
+    /// sheet or menu they do nothing, so the canvas can't change out of sight.
+    pub fn workflow_history_key(&mut self, key: &KeyEvent) -> bool {
+        if self.pane != Pane::WorkflowEditor || !self.may_edit_workflow() || key.mods.alt || self.covered() {
+            return false;
+        }
+        let y = key.is_command('y') && !key.mods.shift && !cfg!(target_os = "macos");
+        if key.is_command('z') && key.mods.shift || y {
+            self.workflow_editor.redo();
+            true
+        } else if key.is_command('z') {
+            self.workflow_editor.undo();
+            true
+        } else {
+            false
+        }
+    }
+}

@@ -143,7 +143,9 @@ fn template() -> BTreeMap<String, Value> {
     let root = root();
     let mut files = Vec::new();
     rust_files(&root.join("crates/rtveli-app/src"), &mut files);
-    for script in ["app.js", "workflow.js", "workflow_panel.js", "workflow_runs.js"] {
+    for script in
+        ["app.js", "workflow.js", "workflow_panel.js", "workflow_runs.js", "workflow_pointer.js", "workflow_undo.js"]
+    {
         files.push(root.join("crates/rtveli-server/src/web").join(script));
     }
     swift_files(&root.join("ios/RtveliKit/Sources"), &mut files);

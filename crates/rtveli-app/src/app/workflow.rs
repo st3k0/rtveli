@@ -8,7 +8,7 @@ use rtveli_core::{Command, Outcome};
 use rtveli_i18n::{tr, trf};
 use rune::TextEdit;
 
-use super::workflow_canvas::{Camera, CanvasDrag, Node, Selected};
+use super::workflow_canvas::{Camera, CanvasDrag, History, Node, Selected};
 use super::{App, Pane, focused};
 
 /// The workflow form's fields.
@@ -47,7 +47,7 @@ pub struct WorkflowEditor {
     pub hover_card: Option<Node>,
     /// The line under the pointer: `Selected::Line` or `Selected::Branch`.
     pub hover_line: Option<Selected>,
-    /// Where the zoom controls were drawn, in window points.
+    /// Where the zoom and undo controls were drawn, in window points.
     pub zoom_rect: [f32; 4],
     pub panel_floating: bool,
     pub paused: bool,
@@ -58,6 +58,8 @@ pub struct WorkflowEditor {
     pub runs_error: Option<String>,
     /// The past run picked in the panel, whose end the canvas marks in place of the live run.
     pub selected_run: Option<RunId>,
+    /// Undo and redo; a new editor starts with none.
+    pub history: History,
 }
 
 /// One step's fields.
@@ -167,7 +169,7 @@ impl WorkflowEditor {
     }
 
     /// Every field in one line, valid or not, to tell whether the form changed since it opened.
-    pub(super) fn print(&self) -> String {
+    pub(crate) fn print(&self) -> String {
         let steps: Vec<_> =
             self.steps.iter().map(|s| (s.kind, s.agent, s.text.text.as_str(), s.at, s.next, s.branch)).collect();
         let fields = (&self.name.text, self.channel, self.scheduled, &self.days, &self.time.text, self.paused);
@@ -369,6 +371,8 @@ impl App {
     }
 
     pub fn save_workflow(&mut self) {
+        // What changed just now is its own undo step, before the save takes ids for new steps.
+        self.workflow_editor.record();
         let core = &self.core;
         let spec = match self.workflow_editor.spec(|a| core.agent(a).map(|a| a.name().to_string())) {
             Ok(spec) => spec,
@@ -384,6 +388,7 @@ impl App {
                     self.workflow_editor.workflow = Some(id);
                 }
                 self.keep_step_ids();
+                self.workflow_editor.saved();
                 self.workflow_editor.error = None;
                 self.form_kept();
             }

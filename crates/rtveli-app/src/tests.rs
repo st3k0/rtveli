@@ -4356,3 +4356,304 @@ fn ask_several_sends_to_the_agents_picked_and_keeps_one() {
     let (newer, _) = card(&rt).unwrap_or_else(|| panic!("no card"));
     assert!(newer > id, "a new card for the new message");
 }
+
+/// The workflow being edited, every field in one line.
+fn draft(rt: &Runtime<App>) -> String {
+    rt.state.workflow_editor.print()
+}
+
+/// `change` makes a change Undo takes back and Redo makes again.
+fn undoes_and_redoes(rt: &mut Runtime<App>, what: &str, change: impl FnOnce(&mut Runtime<App>)) {
+    let before = draft(rt);
+    change(rt);
+    let after = draft(rt);
+    assert_ne!(before, after, "{what} changes the workflow");
+    press(rt, "workflow-undo");
+    assert_eq!(draft(rt), before, "{what} is undone");
+    press(rt, "workflow-redo");
+    assert_eq!(draft(rt), after, "{what} is done again");
+}
+
+/// How many steps Undo can go back, once the next frame has looked at the last change.
+fn steps_back(rt: &mut Runtime<App>) -> usize {
+    rt.frame(1.0 / 60.0);
+    rt.state.workflow_editor.history_len()
+}
+
+fn type_text(rt: &mut Runtime<App>, text: &str) {
+    rt.key(rune::KeyEvent { key: rune::Key::Text(text.into()), mods: rune::Mods::default() });
+    rt.frame(1.0 / 60.0);
+}
+
+/// Whether the history leaves nothing to save.
+fn workflow_unchanged(rt: &mut Runtime<App>) -> bool {
+    let mut unchanged = false;
+    set(rt, |app| {
+        unchanged = app.may_leave();
+        app.keep_editing();
+    });
+    unchanged
+}
+
+#[test]
+fn every_change_on_the_canvas_undoes_and_redoes() {
+    let mut rt = canvas(scenes::workflow);
+    assert_on_screen(&rt, &["workflow-undo", "workflow-redo"]);
+    undoes_and_redoes(&mut rt, "adding a step", |rt| press(rt, "palette-ask"));
+    undoes_and_redoes(&mut rt, "drawing a branch", |rt| {
+        let (from, to) = (at(rt, "workflow-step-1-branch"), at(rt, "workflow-step-0"));
+        drag(rt, from, to);
+    });
+    undoes_and_redoes(&mut rt, "moving a card", |rt| {
+        let (x, y) = at(rt, "workflow-step-1");
+        drag(rt, (x, y), (x + 300.0, y));
+    });
+    undoes_and_redoes(&mut rt, "moving Start", |rt| {
+        let (x, y) = at(rt, "workflow-start");
+        drag(rt, (x, y), (x - 80.0, y));
+    });
+    undoes_and_redoes(&mut rt, "connecting a line", |rt| {
+        let (from, to) = (at(rt, "workflow-step-0-out"), at(rt, "workflow-step-2-in"));
+        drag(rt, from, to);
+    });
+    undoes_and_redoes(&mut rt, "taking a line away", |rt| {
+        let middle = between(rt, "workflow-step-2-out", "workflow-step-3-in");
+        click(rt, middle);
+        press(rt, "workflow-line-remove");
+    });
+    undoes_and_redoes(&mut rt, "removing a step", |rt| {
+        press(rt, "workflow-step-2");
+        key(rt, rune::Key::Delete, false);
+    });
+    undoes_and_redoes(&mut rt, "dropping a step", |rt| {
+        let (x, y) = at(rt, "workflow-step-0");
+        let chip = at(rt, "palette-approval");
+        drag(rt, chip, (x + 200.0, y));
+    });
+    // A drag put back with Escape adds nothing.
+    let steps = steps_back(&mut rt);
+    let (x, y) = at(&rt, "workflow-step-0");
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_move(x + 60.0, y + 60.0);
+    rt.frame(1.0 / 60.0);
+    key(&mut rt, rune::Key::Escape, false);
+    rt.pointer_up(x + 60.0, y + 60.0);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(steps_back(&mut rt), steps, "a cancelled drag is no step");
+}
+
+#[test]
+fn every_choice_in_the_panel_undoes_and_redoes() {
+    let mut rt = canvas(scenes::workflow);
+    let members = rt.state.workflow_editor.steps[0].agent.into_iter().collect();
+    let spec = ChannelSpec { name: "cellar".into(), topic: String::new(), members, lead: None };
+    let mut cellar = None;
+    set(&mut rt, |app| {
+        if let Ok(Outcome::ChannelCreated(id)) = app.core.execute(Command::CreateChannel { spec }) {
+            cellar = Some(id);
+        }
+    });
+    let Some(cellar) = cellar else { panic!("a second channel") };
+    press(&mut rt, "workflow-step-0");
+    undoes_and_redoes(&mut rt, "an agent", |rt| press(rt, "step-agent-2"));
+    undoes_and_redoes(&mut rt, "goes on to", |rt| press(rt, "step-next-2"));
+    undoes_and_redoes(&mut rt, "a branch picked", |rt| press(rt, "step-branch-1"));
+    press(&mut rt, "workflow-back");
+    undoes_and_redoes(&mut rt, "a channel", |rt| press(rt, &format!("workflow-channel-{}", cellar.0)));
+    undoes_and_redoes(&mut rt, "a day", |rt| press(rt, "workflow-day-tue"));
+    undoes_and_redoes(&mut rt, "when", |rt| press(rt, "workflow-when-0"));
+    undoes_and_redoes(&mut rt, "paused", |rt| press(rt, "workflow-paused"));
+}
+
+#[test]
+fn typing_is_one_step_a_field_and_arrow_moves_one_a_card() {
+    let mut rt = canvas(scenes::workflow);
+    let opened = rt.state.workflow_editor.name.text.clone();
+    press(&mut rt, "workflow-name");
+    type_text(&mut rt, "A");
+    type_text(&mut rt, "B");
+    let typed = rt.state.workflow_editor.name.text.clone();
+    press(&mut rt, "workflow-time");
+    type_text(&mut rt, "1");
+    press(&mut rt, "workflow-name");
+    type_text(&mut rt, "C");
+    assert_eq!(steps_back(&mut rt), 3, "a step for each visit to a field");
+    press(&mut rt, "workflow-undo");
+    assert_eq!(rt.state.workflow_editor.name.text, typed);
+    press(&mut rt, "workflow-undo");
+    assert_eq!(rt.state.workflow_editor.time.text, "09:00");
+    press(&mut rt, "workflow-undo");
+    assert_eq!(rt.state.workflow_editor.name.text, opened);
+    // After an undo, typing in the same field starts a new step.
+    press(&mut rt, "workflow-redo");
+    press(&mut rt, "workflow-name");
+    type_text(&mut rt, "D");
+    type_text(&mut rt, "E");
+    press(&mut rt, "workflow-undo");
+    assert_eq!(rt.state.workflow_editor.name.text, typed);
+
+    let step = crate::app::Node::Step(1);
+    let was = rt.state.workflow_editor.place(step);
+    press(&mut rt, "workflow-step-1");
+    let steps = steps_back(&mut rt);
+    for _ in 0..3 {
+        key(&mut rt, rune::Key::Right, false);
+    }
+    assert_eq!(steps_back(&mut rt), steps + 1, "arrow moves of one card are one step");
+    press(&mut rt, "workflow-step-0");
+    press(&mut rt, "workflow-step-1");
+    key(&mut rt, rune::Key::Down, false);
+    assert_eq!(steps_back(&mut rt), steps + 2, "selecting again starts another");
+    chord(&mut rt, 'z', rune::Mods { cmd: true, ..rune::Mods::default() });
+    chord(&mut rt, 'z', rune::Mods { cmd: true, ..rune::Mods::default() });
+    assert_eq!(rt.state.workflow_editor.place(step), was);
+    chord(&mut rt, 'z', rune::Mods { cmd: true, shift: true, ..rune::Mods::default() });
+    assert_eq!(rt.state.workflow_editor.place(step), [was[0] + 48.0, was[1]], "⇧⌘Z redoes");
+}
+
+#[test]
+fn undoing_back_to_the_saved_workflow_leaves_nothing_to_save() {
+    let mut rt = canvas(scenes::workflow);
+    press(&mut rt, "workflow-paused");
+    assert!(!workflow_unchanged(&mut rt));
+    press(&mut rt, "workflow-undo");
+    assert!(workflow_unchanged(&mut rt), "back as it opened");
+    // Saving keeps the history: undoing then is a change to save.
+    press(&mut rt, "workflow-redo");
+    press(&mut rt, "workflow-save");
+    assert_eq!(rt.state.workflow_editor.error, None);
+    assert!(workflow_unchanged(&mut rt));
+    press(&mut rt, "workflow-undo");
+    assert!(!rt.state.workflow_editor.paused);
+    assert!(!workflow_unchanged(&mut rt), "undone after saving, there's something to save");
+    press(&mut rt, "workflow-redo");
+    assert!(workflow_unchanged(&mut rt));
+}
+
+#[test]
+fn a_new_change_clears_redo() {
+    let mut rt = canvas(scenes::workflow);
+    press(&mut rt, "palette-ask");
+    press(&mut rt, "workflow-undo");
+    assert!(rt.state.workflow_editor.can_redo());
+    press(&mut rt, "palette-approval");
+    assert!(!rt.state.workflow_editor.can_redo());
+    let off = rt.elements().iter().any(|e| e.key.as_deref() == Some("workflow-redo") && !e.focusable);
+    assert!(off, "Redo is off");
+    press(&mut rt, "workflow-redo");
+    assert_eq!(rt.state.workflow_editor.steps.len(), 4);
+}
+
+#[test]
+fn opening_a_workflow_starts_its_history_afresh() {
+    let mut rt = canvas(scenes::workflow);
+    let id = rt.state.core.workflows()[0].id;
+    press(&mut rt, "workflow-paused");
+    press(&mut rt, "workflow-save");
+    assert_eq!(rt.state.workflow_editor.error, None);
+    assert!(rt.state.workflow_editor.can_undo());
+    set(&mut rt, |app| app.new_workflow());
+    assert!(!rt.state.workflow_editor.can_undo());
+    assert!(rt.find("workflow-history").is_none(), "a new workflow shows no undo until it changes");
+    press(&mut rt, "palette-ask");
+    assert_on_screen(&rt, &["workflow-undo", "workflow-redo"]);
+    press(&mut rt, "workflow-undo");
+    set(&mut rt, |app| app.edit_workflow(id));
+    assert_eq!(rt.state.workflow_editor.workflow, Some(id));
+    assert!(!rt.state.workflow_editor.can_undo() && !rt.state.workflow_editor.can_redo());
+}
+
+#[test]
+fn command_z_in_a_text_field_undoes_its_typing_not_the_canvas() {
+    let mut rt = canvas(scenes::workflow);
+    press(&mut rt, "palette-ask");
+    press(&mut rt, "step-text");
+    type_text(&mut rt, "Taste the wine.");
+    chord(&mut rt, 'z', rune::Mods { cmd: true, ..rune::Mods::default() });
+    assert_eq!(rt.state.workflow_editor.steps.len(), 4, "the step stays");
+    assert_eq!(rt.state.workflow_editor.steps[3].text.text, "", "the field took its typing back");
+    // Typed and taken back is no step: the next undo takes the step away.
+    press(&mut rt, "workflow-step-3");
+    chord(&mut rt, 'z', rune::Mods { cmd: true, ..rune::Mods::default() });
+    assert_eq!(rt.state.workflow_editor.steps.len(), 3);
+}
+
+#[test]
+fn a_frame_with_no_change_keeps_no_copy_of_the_workflow() {
+    let mut rt = canvas(scenes::workflow);
+    let steps = steps_back(&mut rt);
+    let kept = rt.state.workflow_editor.snapshots();
+    for _ in 0..5 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert_eq!(rt.state.workflow_editor.snapshots(), kept, "drawing the same workflow copies nothing");
+    assert_eq!(steps_back(&mut rt), steps);
+    press(&mut rt, "palette-ask");
+    for _ in 0..5 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert_eq!(rt.state.workflow_editor.snapshots(), kept + 1, "a change is kept once");
+    assert_eq!(steps_back(&mut rt), steps + 1);
+}
+
+#[test]
+fn command_z_under_a_sheet_or_menu_leaves_the_canvas_alone() {
+    let mut rt = canvas(scenes::workflow);
+    let opened = draft(&rt);
+    press(&mut rt, "palette-ask");
+    let changed = draft(&rt);
+    let command = rune::Mods { cmd: true, ..rune::Mods::default() };
+    let shift = rune::Mods { shift: true, ..command };
+    type Open = fn(&mut App);
+    let opens: [(&str, Open); 3] = [
+        ("the shortcut sheet", App::toggle_shortcuts),
+        ("the + menu", App::toggle_create_menu),
+        ("the palette", App::toggle_palette),
+    ];
+    for (what, open) in opens {
+        set(&mut rt, open);
+        chord(&mut rt, 'z', command);
+        assert_eq!(draft(&rt), changed, "⌘Z under {what} undoes nothing");
+        set(&mut rt, open);
+    }
+    chord(&mut rt, 'z', command);
+    assert_eq!(draft(&rt), opened, "with nothing open, ⌘Z undoes");
+    for (what, open) in opens {
+        set(&mut rt, open);
+        chord(&mut rt, 'z', shift);
+        assert_eq!(draft(&rt), opened, "⇧⌘Z under {what} redoes nothing");
+        set(&mut rt, open);
+    }
+    chord(&mut rt, 'z', shift);
+    assert_eq!(draft(&rt), changed, "with nothing open, ⇧⌘Z redoes");
+}
+
+#[test]
+fn a_step_undone_and_added_again_gets_a_new_id() {
+    let mut rt = canvas(scenes::workflow);
+    press(&mut rt, "palette-ask");
+    let first = rt.state.workflow_editor.steps[3].id;
+    press(&mut rt, "workflow-undo");
+    press(&mut rt, "palette-ask");
+    let second = rt.state.workflow_editor.steps[3].id;
+    assert!(second.0 > first.0, "{second:?} comes after {first:?}");
+}
+
+#[test]
+fn members_have_no_undo() {
+    let server = rtveli_server::test_support::demo_server();
+    let mut rt = runtime(App::new(connect(&server, &server.member)));
+    let Some(id) = rt.state.core.workflows().first().map(|w| w.id) else { panic!("the demo has a workflow") };
+    set(&mut rt, |app| app.edit_workflow(id));
+    for _ in 0..10 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert_eq!(rt.state.pane, Pane::WorkflowEditor);
+    assert!(rt.find("workflow-history").is_none() && rt.find("workflow-undo").is_none());
+    set(&mut rt, |app| app.add_canvas_step(crate::app::StepType::Ask));
+    let steps = rt.state.workflow_editor.steps.len();
+    chord(&mut rt, 'z', rune::Mods { cmd: true, ..rune::Mods::default() });
+    assert_eq!(rt.state.workflow_editor.steps.len(), steps, "⌘Z does nothing");
+    assert!(rt.find("workflow-undo").is_none());
+}

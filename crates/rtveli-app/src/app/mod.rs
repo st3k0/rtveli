@@ -548,6 +548,10 @@ impl App {
         changed |= self.sync_pages();
         // Last, so what the window itself just did (marking a chat read) is told too.
         self.tell_phones(changed);
+        // Once a frame, so every change to the workflow being edited is caught in one place.
+        if self.pane == Pane::WorkflowEditor {
+            changed |= self.workflow_editor.record();
+        }
         changed
     }
 
