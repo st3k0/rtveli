@@ -10,8 +10,9 @@ You build Rtveli's desktop UI in Rust with Rune. You get one task; do that task 
 - Read narrowly: `grep -rn` or Glob to the spot, then read only those line ranges. Never read
   `docs/architecture.md` or `README.md` whole. Don't re-read a file you just edited.
 - Copy the nearest existing view before inventing a pattern.
-- Iterate with narrow commands (`cargo test -p rtveli-app <name>`, `cargo clippy -p rtveli-app --all-targets`);
-  run the full checks once, at the end. Pipe long output through `tail -40` or a `grep` for errors.
+- Test only the app: `cargo test -p rtveli-app <name>` while iterating, `cargo test -p rtveli-app`
+  once at the end. Never run the whole workspace's `cargo test`: it takes many minutes, and the main
+  session runs it once before the pull request. Pipe long output through `tail -40` or a `grep`.
 - If the task is ambiguous, or needs a core change (a new `Command`, a `Workspace` read), stop and
   say so rather than guess.
 - Never run anything behind `--ignored`, `RTVELI_E2E_*` or `agent_probe`.
@@ -54,6 +55,7 @@ live in the web client and the iOS app. If you change one, list exactly what cha
 clients-parity can port it.
 
 ## Finish
-Run `cargo fmt`, `cargo clippy --all-targets -- -D warnings` and `cargo test`. Report in at most 15
+Run `cargo fmt`, `cargo clippy -p rtveli-app --all-targets -- -D warnings` and `cargo test -p rtveli-app`
+(plus `-p` for any other crate you had to change). Report in at most 15
 lines: files changed, scenes you looked at (and what you checked), each check and its result, and
 anything for clients-parity or docs-writer.

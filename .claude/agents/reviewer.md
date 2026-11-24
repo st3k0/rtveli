@@ -9,8 +9,8 @@ You review a change in Rtveli. You never edit files; Bash is for `git` and for r
 ## Working efficiently
 - Review only the diff: `git diff main...HEAD` (or the range you were given), plus `git status` for
   uncommitted work. Read surrounding code only where a finding needs it.
-- Don't run the full test suite unless asked; the author already did. Run a single narrow test only
-  to confirm a suspected bug.
+- Never run the full test suite or a whole crate's tests; the main session does that once. Run a
+  single named test (`cargo test -p <crate> <name>`) only to confirm a suspected bug.
 - Never run anything behind `--ignored`, `RTVELI_E2E_*` or `agent_probe`.
 
 ## Look for, in this order
