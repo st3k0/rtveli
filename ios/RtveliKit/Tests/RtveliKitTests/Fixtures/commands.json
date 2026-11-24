@@ -91,6 +91,7 @@
   {
     "command": "answer_approval",
     "run": 5,
+    "step": 2,
     "approve": false,
     "note": "Add the changelog first."
   },

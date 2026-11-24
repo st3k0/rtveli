@@ -173,7 +173,7 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
     #expect(byID[108]?.body == .handoff(to: AgentRef(id: 2, name: "Dato"), task: "Review the expiry fix.", branch: "rtveli/rusa"))
     #expect(byID[109]?.body == .checkpoint(commit: "3f9c2ab71d0e", files: 2, insertions: 12, deletions: 3))
     #expect(byID[110]?.author == .system)
-    #expect(byID[111]?.body == .approval(workflow: "Release", run: 5, text: "Ship it?", approved: nil))
+    #expect(byID[111]?.body == .approval(workflow: "Release", run: 5, step: 2, text: "Ship it?", approved: nil))
     #expect(byID[112]?.body == .question(text: "Squash the commits?", options: ["Squash", "Keep them"], answer: nil))
     #expect(
         byID[113]?.body
@@ -205,7 +205,7 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
         .answerPermission(channel: 1, agent: 1, optionID: nil),
         .addPermissionRule(agent: 1, pattern: "Run `cargo test`", allow: true),
         .allowSite(channel: 1, agent: 1, site: "example.com", allow: true, always: false),
-        .answerApproval(run: 5, approve: false, note: "Add the changelog first."),
+        .answerApproval(run: 5, step: 2, approve: false, note: "Add the changelog first."),
         .answerQuestion(channel: 1, message: 112, answer: "Squash"),
         .cancel(channel: 1),
         .cancelQueued(channel: 1, item: 7),

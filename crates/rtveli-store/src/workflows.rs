@@ -16,6 +16,10 @@ struct Definition {
     // Older definitions were saved before the Start card could be placed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     start_at: Option<Point>,
+    /// The highest step id the workflow has ever used, so a removed step's id, which past runs
+    /// may still name, never goes to a new step. 0 in definitions saved before it was kept.
+    #[serde(default)]
+    last_step_id: u32,
 }
 
 const RUN_COLUMNS: &str = "id, workflow_id, trigger, status, step, started_at, finished_at, step_id";
@@ -52,7 +56,7 @@ impl Store {
             .prepare_cached(
                 "INSERT INTO workflows (name, channel_id, definition, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)",
             )?
-            .execute(params![spec.name, spec.channel.0, definition_json(spec)?, now])
+            .execute(params![spec.name, spec.channel.0, definition_json(spec, 0)?, now])
             .map_err(|e| match e.sqlite_error_code() {
                 Some(rusqlite::ErrorCode::ConstraintViolation) => StoreError::NoSuchChannel(spec.channel),
                 _ => e.into(),
@@ -60,17 +64,55 @@ impl Store {
         Ok(Workflow { id: WorkflowId(self.conn.last_insert_rowid()), spec: spec.clone() })
     }
 
+    /// Save the workflow's new name, channel and definition. Its mark of step ids ever used only
+    /// goes up.
     pub fn update_workflow(&self, id: WorkflowId, spec: &WorkflowSpec) -> Result<Workflow> {
+        let (stored, _) = self.stored_definition(id)?;
         let changed = self
             .conn
             .prepare_cached(
                 "UPDATE workflows SET name = ?2, channel_id = ?3, definition = ?4, updated_at = ?5 WHERE id = ?1",
             )?
-            .execute(params![id.0, spec.name, spec.channel.0, definition_json(spec)?, Timestamp::now().0])?;
+            .execute(params![
+                id.0,
+                spec.name,
+                spec.channel.0,
+                definition_json(spec, stored.last_step_id)?,
+                Timestamp::now().0
+            ])?;
         if changed == 0 {
             return Err(StoreError::NoSuchWorkflow(id));
         }
         Ok(Workflow { id, spec: spec.clone() })
+    }
+
+    /// The highest step id the workflow has ever used: in its steps, in its stored mark, or as
+    /// the step one of its runs is on or ended at. Stored as its mark when that is higher, so
+    /// the mark covers ids from before it was kept.
+    pub fn last_step_id(&self, id: WorkflowId) -> Result<u32> {
+        let (mut definition, runs) = self.stored_definition(id)?;
+        let mark = definition.steps.iter().map(|s| s.id.0).chain([definition.last_step_id, runs]).max().unwrap_or(0);
+        if mark > definition.last_step_id {
+            definition.last_step_id = mark;
+            self.conn
+                .prepare_cached("UPDATE workflows SET definition = ?2 WHERE id = ?1")?
+                .execute(params![id.0, serde_json::to_string(&definition)?])?;
+        }
+        Ok(mark)
+    }
+
+    /// The workflow's stored definition, and the highest step id its runs name (0 if none).
+    fn stored_definition(&self, id: WorkflowId) -> Result<(Definition, u32)> {
+        let (definition, runs): (String, u32) = self
+            .conn
+            .prepare_cached(
+                "SELECT definition, (SELECT COALESCE(MAX(step_id), 0) FROM workflow_runs WHERE workflow_id = ?1) \
+                 FROM workflows WHERE id = ?1",
+            )?
+            .query_row([id.0], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?
+            .ok_or(StoreError::NoSuchWorkflow(id))?;
+        Ok((serde_json::from_str(&definition)?, runs))
     }
 
     /// Delete a workflow and its runs.
@@ -170,12 +212,15 @@ impl Store {
     }
 }
 
-fn definition_json(spec: &WorkflowSpec) -> Result<String> {
+/// The definition to store for `spec`, its mark of step ids raised from `last_step_id` to cover
+/// its steps.
+fn definition_json(spec: &WorkflowSpec, last_step_id: u32) -> Result<String> {
     let definition = Definition {
         schedule: spec.schedule.clone(),
         steps: spec.steps.clone(),
         enabled: spec.enabled,
         start_at: spec.start_at,
+        last_step_id: spec.steps.iter().map(|s| s.id.0).fold(last_step_id, u32::max),
     };
     Ok(serde_json::to_string(&definition)?)
 }

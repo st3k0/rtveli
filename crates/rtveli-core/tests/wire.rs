@@ -487,6 +487,7 @@ fn messages() -> Vec<Message> {
             MessageBody::Approval {
                 workflow: "Release".into(),
                 run: RunId(5),
+                step: Some(StepId(2)),
                 text: "Ship it?".into(),
                 approved: None,
                 note: None,
@@ -509,6 +510,7 @@ fn messages() -> Vec<Message> {
             MessageBody::Approval {
                 workflow: "Release".into(),
                 run: RunId(4),
+                step: None,
                 text: "Ship last week's?".into(),
                 approved: Some(false),
                 note: Some("Add the changelog first.".into()),
@@ -682,7 +684,12 @@ fn commands() -> Vec<Command> {
         Command::AnswerPermission { channel: LAUNCH, agent: RUSA, option_id: None },
         Command::AddPermissionRule { agent: Some(RUSA), pattern: "Run `cargo test`".into(), allow: true },
         Command::AllowSite { channel: LAUNCH, agent: RUSA, site: "example.com".into(), allow: true, always: false },
-        Command::AnswerApproval { run: RunId(5), approve: false, note: Some("Add the changelog first.".into()) },
+        Command::AnswerApproval {
+            run: RunId(5),
+            step: Some(StepId(2)),
+            approve: false,
+            note: Some("Add the changelog first.".into()),
+        },
         Command::AnswerQuestion { channel: LAUNCH, message: MessageId(112), answer: "Squash".into() },
         Command::Cancel { channel: LAUNCH },
         Command::CancelQueued { channel: LAUNCH, item: rtveli_core::WorkId(7) },

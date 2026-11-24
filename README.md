@@ -319,12 +319,19 @@ cargo run -p rtveli-app
   with Cmd-scroll, a pinch, **−**, **+** and **Fit**, or Cmd+=, Cmd+- and Cmd+0. From the keyboard,
   Tab goes through the cards, the arrows move one, Delete removes it and Return opens it. Schedules use
   the computer's time; a run missed by less than a day (asleep, or Rtveli closed) happens when Rtveli is
-  next open, and older ones are skipped. A workflow's page lists its last 20 runs: when each started,
-  by hand or on schedule, and how it ended. On a server, owners make, edit, pause and delete workflows
+  next open, and older ones are skipped. While a workflow runs, the step it's on stands out on the
+  canvas: **Working** with the agent's face, or **Waiting for you** with **Approve** and **Reject** on
+  the card (Reject asks **What should change? (optional)** there, as in the chat). The panel's
+  **Past runs** lists the last 20: when each started, by hand or on schedule, and how it ended. Press
+  one and the canvas marks the step where it ended, **Failed here**, **Rejected here** or **Stopped
+  here**; a finished run marks none, and its row says when it finished. A pill on the canvas says
+  which run it shows, and its X stops showing it. Only where a run ended is shown, not the way it
+  went, and if that step has since been removed, the panel says so. On a server, owners make, edit, pause and delete workflows
   in the web client too, on the same canvas, with **Save** and **Cancel** at the foot of the page.
   On a touch screen, hold a card to pick it up; one finger moves the canvas and two fingers zoom. In
   a narrow window the panel floats over the canvas, and on a phone it rises as a sheet from the
-  bottom. Members see the same canvas without changing it, and anyone presses **Run now**. Changes
+  bottom. Members see the same canvas without changing it, answer an approval from its card, and anyone
+  presses **Run now**. Changes
   you haven't saved wait while you look elsewhere, and the page warns you before you leave with them.
 
 Data lives in `~/Library/Application Support/run.rtveli.Rtveli` on macOS (`~/.local/share/rtveli` on Linux).

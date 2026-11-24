@@ -1086,7 +1086,7 @@ fn a_workflow_runs_its_steps_and_waits_for_approval() {
     let again = core.execute(Command::RunWorkflow { workflow: report });
     assert!(matches!(again, Err(CoreError::WorkflowBusy { .. })), "one run at a time");
 
-    core.execute(Command::AnswerApproval { run, approve: true, note: None }).unwrap();
+    core.execute(Command::AnswerApproval { run, step: None, approve: true, note: None }).unwrap();
     settle(&mut core);
     assert_eq!(status_of(&core, report), Some(RunStatus::Done));
     let last = replies(&core, launch, ada).pop().unwrap_or_default();
@@ -1105,7 +1105,7 @@ fn a_rejected_approval_ends_the_run() {
     let report = create_workflow(&mut core, report_workflow(launch, ada, None));
     let Ok(Outcome::RunStarted(run)) = core.execute(Command::RunWorkflow { workflow: report }) else { panic!("run") };
     settle(&mut core);
-    core.execute(Command::AnswerApproval { run, approve: false, note: None }).unwrap();
+    core.execute(Command::AnswerApproval { run, step: None, approve: false, note: None }).unwrap();
     settle(&mut core);
     assert_eq!(status_of(&core, report), Some(RunStatus::Rejected));
     assert_eq!(replies(&core, launch, ada).len(), 1, "the step after the approval never ran");
@@ -1115,7 +1115,7 @@ fn a_rejected_approval_ends_the_run() {
         ("You", rtveli_core::model::ActivityKind::Approval, "Rejected step 2 of \u{201c}Weekly report\u{201d}")
     );
     assert!(matches!(
-        core.execute(Command::AnswerApproval { run, approve: true, note: None }),
+        core.execute(Command::AnswerApproval { run, step: None, approve: true, note: None }),
         Err(CoreError::NoSuchRun)
     ));
 }
@@ -1142,7 +1142,7 @@ fn a_schedule_starts_the_run_once_and_an_approval_waits_across_a_restart() {
 
     let mut core = open(&db);
     let run = core.active_run(report).map(|r| r.id).unwrap_or_else(|| panic!("the approval was lost"));
-    core.execute(Command::AnswerApproval { run, approve: true, note: None }).unwrap();
+    core.execute(Command::AnswerApproval { run, step: None, approve: true, note: None }).unwrap();
     settle(&mut core);
     assert_eq!(status_of(&core, report), Some(RunStatus::Done));
     assert!(replies(&core, launch, ada).last().is_some_and(|r| r.contains("Publish it.")));
@@ -1280,7 +1280,7 @@ fn a_rejection_with_a_note_goes_back_and_the_step_hears_why() {
     settle(&mut core);
 
     let note = Some("  Add the numbers.  ".to_string());
-    core.execute(Command::AnswerApproval { run, approve: false, note }).unwrap();
+    core.execute(Command::AnswerApproval { run, step: None, approve: false, note }).unwrap();
     settle(&mut core);
     assert_eq!(core.active_run(report).map(|r| (r.status, r.step)), Some((RunStatus::AwaitingApproval, 1)));
     assert!(
@@ -1305,7 +1305,7 @@ fn a_rejection_with_a_note_goes_back_and_the_step_hears_why() {
     assert_eq!(answered, [Some("Add the numbers.".to_string())]);
 
     let run = core.active_run(report).map(|r| r.id).unwrap_or_else(|| panic!("the run ended"));
-    core.execute(Command::AnswerApproval { run, approve: true, note: Some("  ".into()) }).unwrap();
+    core.execute(Command::AnswerApproval { run, step: None, approve: true, note: Some("  ".into()) }).unwrap();
     settle(&mut core);
     assert_eq!(status_of(&core, report), Some(RunStatus::Done));
 }
@@ -1390,7 +1390,7 @@ fn a_run_follows_its_step_through_an_edit() {
         .collect();
     assert_eq!(waiting, ["Publish the report?"]);
 
-    core.execute(Command::AnswerApproval { run, approve: true, note: None }).unwrap();
+    core.execute(Command::AnswerApproval { run, step: None, approve: true, note: None }).unwrap();
     settle(&mut core);
     assert_eq!(status_of(&core, report), Some(RunStatus::Done));
     let asked = replies(&core, launch, ada);
@@ -1403,7 +1403,7 @@ fn a_run_follows_its_step_through_an_edit() {
     let mut edited = core.workflow(report).unwrap().spec.clone();
     edited.steps.remove(2);
     core.execute(Command::UpdateWorkflow { workflow: report, spec: edited }).unwrap();
-    let answered = core.execute(Command::AnswerApproval { run, approve: true, note: None });
+    let answered = core.execute(Command::AnswerApproval { run, step: None, approve: true, note: None });
     assert!(matches!(answered, Err(CoreError::NoSuchRun)), "{answered:?}");
     assert_eq!(status_of(&core, report), Some(RunStatus::Cancelled));
     assert_eq!(
@@ -1480,6 +1480,151 @@ fn a_new_step_never_takes_the_id_of_a_step_just_removed() {
     assert_eq!(step_ids(&core, report), [1, 2, 4]);
 }
 
+/// Save the workflow again with a new step on the end that sends `id`.
+fn readd_with_id(core: &mut Core, workflow: WorkflowId, ada: AgentId, id: u32) {
+    use rtveli_core::model::StepId;
+    let mut edited = core.workflow(workflow).unwrap().spec.clone();
+    edited.steps.push(Step { id: StepId(id), ..Step::ask(ada, "Send it round.") });
+    core.execute(Command::UpdateWorkflow { workflow, spec: edited }).unwrap();
+}
+
+#[test]
+fn a_new_step_sending_a_removed_steps_id_gets_a_fresh_one_and_its_links_follow() {
+    use rtveli_core::model::{StepId, StepKind};
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let launch = group(&mut core, "launch", &[ada]);
+    let report = create_workflow(&mut core, report_workflow(launch, ada, None));
+    let mut edited = core.workflow(report).unwrap().spec.clone();
+    edited.steps.pop();
+    core.execute(Command::UpdateWorkflow { workflow: report, spec: edited }).unwrap();
+    assert_eq!(step_ids(&core, report), [1, 2]);
+
+    let mut edited = core.workflow(report).unwrap().spec.clone();
+    edited.steps[1].kind = StepKind::Approve { text: "Publish the report?".into(), on_reject: Some(StepId(3)) };
+    edited.steps.push(Step { id: StepId(3), ..Step::ask(ada, "Fix it.") });
+    core.execute(Command::UpdateWorkflow { workflow: report, spec: edited }).unwrap();
+    assert_eq!(step_ids(&core, report), [1, 2, 4]);
+    let approval = &core.workflow(report).unwrap().spec.steps[1];
+    assert_eq!(approval.branch(), Some(StepId(4)), "the rejection goes to the new step");
+}
+
+#[test]
+fn the_highest_step_id_used_survives_a_reload() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("rtveli.db");
+    let (ada, report) = {
+        let mut core = open(&db);
+        let ada = create(&mut core, spec("Ada", dir.path(), ""));
+        let launch = group(&mut core, "launch", &[ada]);
+        let report = create_workflow(&mut core, report_workflow(launch, ada, None));
+        let mut edited = core.workflow(report).unwrap().spec.clone();
+        edited.steps.pop();
+        core.execute(Command::UpdateWorkflow { workflow: report, spec: edited }).unwrap();
+        (ada, report)
+    };
+
+    let mut core = open(&db);
+    readd_with_id(&mut core, report, ada, 3);
+    assert_eq!(step_ids(&core, report), [1, 2, 4]);
+}
+
+#[test]
+fn a_step_id_a_past_run_ended_at_is_never_handed_out_again() {
+    use rtveli_core::model::{RunTrigger, StepId};
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("rtveli.db");
+    let (ada, report) = {
+        let mut core = open(&db);
+        let ada = create(&mut core, spec("Ada", dir.path(), ""));
+        let launch = group(&mut core, "launch", &[ada]);
+        (ada, create_workflow(&mut core, report_workflow(launch, ada, None)))
+    };
+    // A run that ended on step 5, from before the workflow kept its highest id.
+    {
+        let store = rtveli_store::Store::open(&db).unwrap();
+        let mut run = store.create_run(report, RunTrigger::Manual).unwrap();
+        run.status = RunStatus::Done;
+        run.step_id = StepId(5);
+        store.update_run(&run).unwrap();
+    }
+
+    let mut core = open(&db);
+    readd_with_id(&mut core, report, ada, 5);
+    assert_eq!(step_ids(&core, report), [1, 2, 3, 6]);
+}
+
+/// Steps 1 to 3: an ask, then two approvals.
+fn two_approvals(channel: ChannelId, ada: AgentId) -> WorkflowSpec {
+    use rtveli_core::model::StepId;
+    let mut spec = report_workflow(channel, ada, None);
+    spec.steps[2] = Step::approve("Send it out?");
+    for (i, step) in spec.steps.iter_mut().enumerate() {
+        step.id = StepId(i as u32 + 1);
+    }
+    spec
+}
+
+/// The approval cards in the channel: the step each asks about, and its answer.
+fn approvals(core: &Core, channel: ChannelId) -> Vec<(Option<u32>, Option<bool>)> {
+    core.messages(channel)
+        .iter()
+        .filter_map(|m| match &m.body {
+            MessageBody::Approval { step, approved, .. } => Some((step.map(|s| s.0), *approved)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn an_answer_naming_another_step_is_refused_and_changes_nothing() {
+    use rtveli_core::model::StepId;
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let launch = group(&mut core, "launch", &[ada]);
+    let flow = create_workflow(&mut core, two_approvals(launch, ada));
+    let Ok(Outcome::RunStarted(run)) = core.execute(Command::RunWorkflow { workflow: flow }) else { panic!("run") };
+    settle(&mut core);
+    assert_eq!(approvals(&core, launch), [(Some(2), None)], "the card names its step");
+
+    for step in [1, 3] {
+        let answer = Command::AnswerApproval { run, step: Some(StepId(step)), approve: true, note: None };
+        let refused = core.execute(answer);
+        assert!(matches!(refused, Err(CoreError::ApprovalAnswered)), "step {step}: {refused:?}");
+    }
+    assert_eq!(CoreError::ApprovalAnswered.to_string(), "That approval was already answered.");
+    assert_eq!(core.active_run(flow).map(|r| (r.status, r.step)), Some((RunStatus::AwaitingApproval, 1)));
+    assert_eq!(approvals(&core, launch), [(Some(2), None)]);
+}
+
+#[test]
+fn a_second_answer_to_an_approval_the_run_moved_past_is_refused() {
+    use rtveli_core::model::StepId;
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let launch = group(&mut core, "launch", &[ada]);
+    let flow = create_workflow(&mut core, two_approvals(launch, ada));
+    let Ok(Outcome::RunStarted(run)) = core.execute(Command::RunWorkflow { workflow: flow }) else { panic!("run") };
+    settle(&mut core);
+
+    let answer = Command::AnswerApproval { run, step: Some(StepId(2)), approve: true, note: None };
+    core.execute(answer.clone()).unwrap();
+    settle(&mut core);
+    assert_eq!(approvals(&core, launch), [(Some(2), Some(true)), (Some(3), None)]);
+    assert!(matches!(core.execute(answer.clone()), Err(CoreError::ApprovalAnswered)));
+    assert_eq!(core.active_run(flow).map(|r| (r.status, r.step)), Some((RunStatus::AwaitingApproval, 2)));
+    assert_eq!(approvals(&core, launch), [(Some(2), Some(true)), (Some(3), None)]);
+
+    // Without a step, as older clients send it, the answer is for the approval waiting now.
+    core.execute(Command::AnswerApproval { run, step: None, approve: true, note: None }).unwrap();
+    settle(&mut core);
+    assert_eq!(status_of(&core, flow), Some(RunStatus::Done));
+    assert!(matches!(core.execute(answer), Err(CoreError::ApprovalAnswered)), "the run is over");
+}
+
 #[test]
 fn taking_a_workflow_step_out_of_the_queue_stops_the_run_without_its_branch() {
     use rtveli_core::model::{StepId, StepKind};
@@ -1519,7 +1664,8 @@ fn a_note_with_an_approval_is_dropped() {
     let report = create_workflow(&mut core, report_workflow(launch, ada, None));
     let Ok(Outcome::RunStarted(run)) = core.execute(Command::RunWorkflow { workflow: report }) else { panic!("run") };
     settle(&mut core);
-    core.execute(Command::AnswerApproval { run, approve: true, note: Some("Lovely charts.".into()) }).unwrap();
+    core.execute(Command::AnswerApproval { run, step: None, approve: true, note: Some("Lovely charts.".into()) })
+        .unwrap();
     settle(&mut core);
     assert_eq!(status_of(&core, report), Some(RunStatus::Done));
     let approved: Vec<_> = core

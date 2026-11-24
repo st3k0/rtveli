@@ -1,7 +1,7 @@
 //! What a hand does on the workflow canvas: presses, drags, keys, scrolls and pinches, and the
 //! panel's toggles.
 
-use rtveli_core::model::Point;
+use rtveli_core::model::{Point, RunStatus};
 use rune::{Drag, Key, KeyEvent, MagnifyEvent, Phase, Tx, WheelEvent};
 
 use super::{CanvasDrag, GRID, LINE_HIT, NEAR, Node, STEP_H, STEP_W, Selected, ZOOM_STEP, snap};
@@ -63,24 +63,47 @@ impl App {
         }
     }
 
-    /// Escape on the workflow editor: a selection goes back to the workflow, then the floating
-    /// panel closes. False when there was neither, so Escape can close the editor.
+    /// Escape on the workflow editor: a rejection being written on a card goes, then a selection
+    /// goes back to the workflow and the floating panel closes, then a past run stops showing.
+    /// False when there was none of these, so Escape can close the editor.
     pub fn workflow_escape(&mut self) -> bool {
+        if self.canvas_shows_rejection() {
+            self.cancel_rejecting();
+            return true;
+        }
         let editor = &mut self.workflow_editor;
         let floating = editor.narrow() && editor.panel_floating;
-        if editor.selected.is_none() && !floating {
-            return false;
+        if editor.selected.is_some() || floating {
+            editor.selected = None;
+            if floating {
+                editor.panel_floating = false;
+            }
+            return true;
         }
-        editor.selected = None;
-        if floating {
-            editor.panel_floating = false;
-        }
-        true
+        editor.selected_run.take().is_some()
     }
 
-    /// Keys on the canvas (they never reach it from a text field): Delete takes the selection
-    /// away, arrows move the selected card, ⌘= ⌘- ⌘0 zoom, Escape goes back.
-    pub fn canvas_key(&mut self, key: &KeyEvent) -> bool {
+    /// Whether the canvas shows the rejection being written: on the card of the run going on now
+    /// (no past run is picked), at the step it waits at. One written in the chat for a run the
+    /// canvas doesn't show isn't the canvas's to close.
+    fn canvas_shows_rejection(&self) -> bool {
+        let Some(((run, step), _)) = &self.rejecting else { return false };
+        let Some((shown, false)) = self.shown_run() else { return false };
+        shown.id == *run
+            && shown.status == RunStatus::AwaitingApproval
+            && self.waiting_step(shown.id) == Some(*step)
+            && self.run_card(shown).is_some()
+    }
+
+    /// Keys on the canvas, with `focused` the key of what has focus. They act only while focus
+    /// is on the canvas itself, a card or a branch's label: on any other control in it (a card's
+    /// Approve, the zoom buttons, the palette, the run's pill) they stay that control's, so
+    /// Backspace there doesn't take the selected step away. Delete takes the selection away,
+    /// arrows move the selected card, ⌘= ⌘- ⌘0 zoom, Escape goes back.
+    pub fn canvas_key(&mut self, key: &KeyEvent, focused: Option<&str>) -> bool {
+        if !focused.is_none_or(canvas_owns_keys) {
+            return false;
+        }
         let editor = &mut self.workflow_editor;
         let nudge = match key.key {
             Key::Left => Some((-1, 0)),
@@ -379,4 +402,15 @@ impl App {
         self.workflow_editor.panel_floating = false;
         self.workflow_editor.selected = None;
     }
+}
+
+/// Whether the element keyed `key` is the canvas, a card (`workflow-start`,
+/// `workflow-step-{serial}`) or a branch's label, whose keys are the canvas's.
+fn canvas_owns_keys(key: &str) -> bool {
+    if key == "workflow-canvas" || key == "workflow-start" {
+        return true;
+    }
+    let Some(rest) = key.strip_prefix("workflow-step-") else { return false };
+    let serial = rest.strip_suffix("-branch-label").unwrap_or(rest);
+    !serial.is_empty() && serial.bytes().all(|b| b.is_ascii_digit())
 }

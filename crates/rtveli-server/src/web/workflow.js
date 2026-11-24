@@ -2,8 +2,8 @@
 // desktop app draws them (crates/rtveli-app/src/app/workflow_canvas.rs, ui/workflow_canvas.rs).
 // Each workflow's editor keeps its draft and one DOM root in state.flows (by id, or "new") across
 // refreshes and pages, so a refresh never interrupts a drag and leaving never loses an edit.
-// workflow_panel.js draws the page around the canvas. Both use app.js's helpers (el, icon, tr…)
-// only inside functions, so the files load in any order.
+// workflow_panel.js draws the page around the canvas, and workflow_runs.js the runs shown on it.
+// All use app.js's helpers (el, icon, tr…) only inside functions, so the files load in any order.
 "use strict";
 
 const flowCanvas = (() => {
@@ -306,7 +306,8 @@ const flowCanvas = (() => {
   function create(id) {
     const f = { id, draft: null, base: "", source: null, stale: false, saving: false, pending: false, error: null, confirmDelete: false,
       cam: { x: 0, y: 0, z: 1, moved: false }, size: [0, 0], selected: null, hover: null, drag: null, pointers: new Map(), pinch: null,
-      lastId: 0, loaded: new Set(), mine: false, nextSerial: 0, narrow: false, sheet: false, panelHidden: false, panelOpen: false, frame: 0, panelFor: undefined, quiet: false, back: null };
+      lastId: 0, loaded: new Set(), mine: false, nextSerial: 0, narrow: false, sheet: false, panelHidden: false, panelOpen: false, frame: 0, panelFor: undefined, quiet: false, back: null,
+      pastRun: null, overlay: "" };
     build(f);
     return f;
   }
@@ -337,6 +338,14 @@ const flowCanvas = (() => {
     guard();
   }
   const live = (f) => state.flow === f && f.root.isConnected;
+  // Leaving a workflow (for another, or another page) lets a past run picked on it go, as the
+  // desktop does: coming back shows the run going on now.
+  function leave() {
+    const f = state.flow;
+    if (!f?.pastRun) return;
+    f.pastRun = null;
+    R().drawPill(f);
+  }
   // Let go of an editor: its workflow was saved under a new id, deleted, or its draft dropped.
   function forget(f) {
     for (const [key, g] of Object.entries(state.flows ?? {})) if (g === f) delete state.flows[key];
@@ -355,6 +364,7 @@ const flowCanvas = (() => {
       return;
     }
     let f = state.flows[id ?? "new"];
+    if (state.flow !== f) leave();
     if (!f) {
       f = state.flows[id ?? "new"] = state.flow = create(id);
       load(f, w, false);
@@ -375,6 +385,7 @@ const flowCanvas = (() => {
       if (state.runs?.workflow !== w.id) state.runs = { workflow: w.id, list: null, seen: null, error: null };
       if (state.runs.seen !== runKey(w)) loadRuns(w);
     }
+    if (f.overlay !== R().overlayKey(f)) draw(f);
     f.palette.hidden = !isOwner();
     const fresh = f.root.parentNode !== $("page");
     if (fresh) $("page").replaceChildren(f.root);
@@ -406,8 +417,9 @@ const flowCanvas = (() => {
       zoomButton("workflow-zoom-out", tr("Zoom out"), "−", () => zoomBy(f, 1 / ZOOM_STEP)), f.zoomAmount,
       zoomButton("workflow-zoom-in", tr("Zoom in"), "+", () => zoomBy(f, ZOOM_STEP)),
       zoomButton("workflow-fit", tr("Fit"), tr("Fit"), () => fit(f)));
+    f.runPill = el("div", { class: "wf-pill wf-run-pill", id: "workflow-run-shown", hidden: true });
     // Tab goes through the palette, then the cards in order, then the zoom.
-    f.canvas = el("div", { class: "wf-canvas", id: "workflow-canvas", tabindex: "-1" }, f.palette, f.world, f.zoom);
+    f.canvas = el("div", { class: "wf-canvas", id: "workflow-canvas", tabindex: "-1" }, f.palette, f.world, f.zoom, f.runPill);
     f.panel = el("aside", { class: "wf-panel", id: "workflow-panel" });
     f.foot = el("footer", { class: "wf-foot" });
     f.root = el("div", { class: "wf" }, f.head, el("div", { class: "wf-body" }, f.canvas, f.panel), f.foot);
@@ -419,10 +431,11 @@ const flowCanvas = (() => {
     f.canvas.addEventListener("lostpointercapture", (e) => lost(f, e));
     f.canvas.addEventListener("pointerleave", () => { if (!f.drag && f.hover) { f.hover = null; draw(f); } });
     f.canvas.addEventListener("wheel", (e) => wheel(f, e), { passive: false });
-    // Tabbing onto a card selects it, as a click does; the panel opens for it on Enter.
+    // Tabbing onto a card selects it, as a click does; the panel opens for it on Enter. Its run's
+    // buttons and note don't.
     f.world.addEventListener("focusin", (e) => {
       const card = e.target.closest("[data-card]");
-      if (f.quiet || !card) return;
+      if (f.quiet || !card || card !== e.target) return;
       const n = Number(card.dataset.card);
       if (f.selected?.card !== n) select(f, { card: n }, false);
     });
@@ -501,7 +514,8 @@ const flowCanvas = (() => {
   const viewPoint = (f, e) => { const r = f.canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
   function down(f, e) {
     if (e.pointerType === "mouse" && e.button !== 0) return;
-    if (e.target.closest(".wf-zoom, .wf-line-x")) return;
+    // A run's buttons and note, and the pill, are pressed, never selected or dragged with their card.
+    if (e.target.closest(".wf-zoom, .wf-line-x, .wf-run-act, .wf-run-pill")) return;
     const q = viewPoint(f, e);
     f.pointers.set(e.pointerId, q);
     // A drag still going (its pointer's up was lost, or a second finger came) goes back first.
@@ -523,8 +537,9 @@ const flowCanvas = (() => {
     else if (port?.dataset.port === "branch") f.drag = { kind: "branch", from: n, was: branchOf(d, n), to: branchPort(d, n) };
     else if (card && (touch || !owner)) {
       // A finger holds a card to pick it up, and pans if it moves first; a member's press only picks.
+      // A card waiting for you isn't picked up, so a finger near its buttons never moves it.
       const g = f.drag = { kind: "press", node: n, from: { ...place(d, n) }, cam: [f.cam.x, f.cam.y] };
-      if (owner) g.timer = setTimeout(() => lift(f, g), LIFT);
+      if (owner && !card.classList.contains("run-waiting")) g.timer = setTimeout(() => lift(f, g), LIFT);
     } else if (card) {
       f.drag = { kind: "card", node: n, from: { ...place(d, n) } };
       select(f, { card: n });
@@ -656,13 +671,15 @@ const flowCanvas = (() => {
     f.frame = 0;
     const d = f.draft, g = f.drag, ord = order(d), owner = isOwner();
     f.root.classList.toggle("readonly", !owner);
+    f.overlay = R().overlayKey(f);
+    const shown = R().runShown(f);
     const parts = [linesLayer(f, ord)];
     if (!d.steps.length) {
       const at = after(d, START);
       parts.push(el("div", { class: "wf-slot", id: "workflow-slot", style: `left:${at.x}px;top:${at.y}px;width:${STEP_W}px;height:${STEP_H}px` }, tr("Drag a step here, or press one above.")));
     }
     const nodes = [START, ...ord, ...d.steps.map((_, i) => i).filter((i) => !ord.includes(i))];
-    for (const n of nodes) parts.push(cardEl(f, n, ord, owner));
+    for (const n of nodes) parts.push(cardEl(f, n, ord, owner, shown?.card === n && shown.kind ? shown : null));
     const s = f.selected;
     const middle = !owner ? null : s?.line != null && nextOf(d, s.line) != null ? curve(outPort(d, s.line), inPort(d, nextOf(d, s.line)))[16]
       : s?.branch != null ? branchRoutes(d).filter(([from]) => from === s.branch).map(([, , pts]) => halfway(pts))[0] : null;
@@ -677,13 +694,17 @@ const flowCanvas = (() => {
       ghost.style.cssText = `left:${x - STEP_W / 2}px;top:${y - STEP_H / 2}px;width:${STEP_W}px;height:${STEP_H}px`;
       parts.push(ghost);
     }
-    // Drawing again replaces the focused card: focus its new self, without selecting it again.
+    // Drawing again replaces the focused card, or a run's button on it: focus its new self, without
+    // selecting it again, or the card when the button went or was disabled by its press. (A reject
+    // note puts its own caret back.)
     const focus = document.activeElement;
     const had = f.world.contains(focus) ? focus.closest("[data-card]")?.dataset.card ?? "" : null;
+    const control = had != null && focus.id && !focus.matches("[data-card]") ? focus.id : null;
     f.world.replaceChildren(...parts);
     if (had != null) {
       f.quiet = true;
-      ((had && f.world.querySelector(`[data-card="${had}"]`)) || f.canvas).focus({ preventScroll: true });
+      const again = control ? $(control) : null;
+      ((again && !again.disabled && again) || (had && f.world.querySelector(`[data-card="${had}"]`)) || f.canvas).focus({ preventScroll: true });
       f.quiet = false;
     }
     f.canvas.classList.toggle("linking", Boolean(g && (g.kind === "line" || g.kind === "branch")));
@@ -724,8 +745,10 @@ const flowCanvas = (() => {
   }
 
   const kindWords = (type) => (type === "approve" ? ["shield-check", tr("Wait for approval")] : ["bot", tr("Ask an agent")]);
-  // A step's card body: its kind and number, who does it, and the first line of what.
-  function stepCard(f, s, number, ghost) {
+  // A step's card body: its kind and number, who does it, and the first line of what. With a run
+  // shown on it, a chip takes the kind's place: the agent working, you being waited for (with
+  // Approve and Reject in place of who and what), or where a past run ended.
+  function stepCard(f, s, number, ghost, shown) {
     const [glyph, word] = kindWords(s.type);
     const corner = ghost ? null : number ? el("span", { class: "wf-num" }, String(number)) : el("span", { class: "wf-num warn" }, icon("circle-alert", 12));
     const me = state.data.me;
@@ -733,16 +756,26 @@ const flowCanvas = (() => {
       : s.agent != null ? [agentFace(s.agent, 20), agentName(s.agent)]
       : [el("span", { class: "tile wf-face" }, icon("bot", 12)), ghost ? tr("Ask an agent") : tr("No agent yet")];
     const first = s.text.split("\n").map((l) => l.trim()).find(Boolean);
-    return el("div", { class: "wf-card", role: "button", "aria-label": word },
-      el("div", { class: "wf-card-head" }, icon(glyph, 12), el("span", {}, word), corner),
-      el("div", { class: "wf-card-who" }, face, el("span", {}, name)),
+    const status = shown ? R().chipWord(shown.kind) : null;
+    const label = status && number ? trf("Step {number}, {status}", { number, status: status.toLocaleLowerCase() }) : word;
+    const head = el("div", { class: "wf-card-head" }, ...(shown ? [R().runChip(s, shown.kind, status)] : [icon(glyph, 12), el("span", {}, word)]), corner);
+    const card = el("div", { class: "wf-card", role: "button", "aria-label": label }, head);
+    if (R().waiting(shown)) {
+      card.append(...R().waitingBody(shown, first));
+      return card;
+    }
+    card.append(el("div", { class: "wf-card-who" }, face, el("span", {}, name)),
       el("div", { class: `wf-card-what${first ? "" : " empty"}` }, first || tr("No instructions yet")));
+    return card;
   }
   const port = (kind, x, y, cls) => el("div", { class: `wf-port ${kind}${cls}`, "data-port": kind, style: `left:${x - 12}px;top:${y - 12}px` }, el("i"));
   // A card, with its ports and branch chip for owners; members see only a connected branch's chip.
-  function cardEl(f, n, ord, owner) {
+  // A run's chip and ring go on the card it's on (`shown`); with a reject note open, the card grows
+  // over what's below it and its out and branch ports go, as nothing can be drawn from them then.
+  function cardEl(f, n, ord, owner, shown) {
     const d = f.draft, g = f.drag, p = place(d, n), [w, h] = size(n);
     const linking = g && (g.kind === "line" || g.kind === "branch") ? g : null;
+    const open = R().noting(shown);
     let card;
     if (n === START) {
       card = el("div", { class: "wf-card start", id: "workflow-start", role: "button", "aria-label": tr("Start") },
@@ -750,12 +783,14 @@ const flowCanvas = (() => {
           el("div", { class: "wf-start-words" }, el("div", { class: "wf-card-name" }, tr("Start")), el("div", { class: "wf-card-what" }, trigger(f)))));
     } else {
       const s = d.steps[n], number = ord.indexOf(n) + 1, linked = branchOf(d, n) != null;
-      card = stepCard(f, s, number, false);
+      card = stepCard(f, s, number, false, shown);
       card.id = `workflow-step-${s.serial}`;
       if (!number) card.classList.add("loose");
+      if (shown) card.classList.add(`run-${shown.kind}`);
+      if (open) card.classList.add("noting");
       const target = linking ? (linking.kind === "line" ? canConnect(d, linking.from, n) : linking.from !== n) : false;
-      if (owner) {
-        card.append(port("in", w / 2, 0, `${reached(d, n) ? " on" : ""}${target ? " target" : ""}`));
+      if (owner) card.append(port("in", w / 2, 0, `${reached(d, n) ? " on" : ""}${target ? " target" : ""}`));
+      if (owner && !open) {
         card.append(port("branch", w, BRANCH_Y, linked ? " on" : ""));
         card.lastChild.id = `workflow-step-${s.serial}-branch`;
       }
@@ -764,10 +799,10 @@ const flowCanvas = (() => {
           style: `left:${w + CHIP_GAP}px;top:${BRANCH_Y - CHIP_H / 2}px` }, branchWord(s.type)));
       }
     }
-    if (owner) card.append(port("out", w / 2, h, nextOf(d, n) != null ? " on" : ""));
+    if (owner && !open) card.append(port("out", w / 2, h, nextOf(d, n) != null ? " on" : ""));
     card.dataset.card = String(n);
     card.tabIndex = 0;
-    card.style.cssText = `left:${p.x}px;top:${p.y}px;width:${w}px;height:${h}px`;
+    card.style.cssText = `left:${p.x}px;top:${p.y}px;width:${w}px;${open ? "min-" : ""}height:${h}px`;
     if (f.selected?.card === n) card.classList.add("selected");
     if (g?.kind === "card" && g.node === n && (g.moved || g.lifted)) card.classList.add("moving");
     return card;
@@ -789,6 +824,8 @@ const flowCanvas = (() => {
     }
     const at = document.activeElement;
     if (!f.root.contains(at)) return;
+    // A card's Approve and Reject, and its reject note, take their own keys: none act on the canvas.
+    if (at.closest(".wf-run-act")) return;
     const command = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
     if (command && !e.altKey && ["=", "+", "-", "0"].includes(e.key) && f.canvas.contains(at) && !typing(at)) {
       e.preventDefault();
@@ -796,19 +833,14 @@ const flowCanvas = (() => {
       else zoomBy(f, e.key === "-" ? 1 / ZOOM_STEP : ZOOM_STEP);
       return;
     }
+    // Escape closes a reject note, then the selection with a floating panel, then a past run.
     if (e.key === "Escape") {
-      if (f.selected) {
-        e.preventDefault();
-        const fromPanel = f.panel.contains(at);
-        select(f, null, false);
-        if (fromPanel) f.canvas.focus({ preventScroll: true });
-      } else if (f.narrow && f.panelOpen) {
-        e.preventDefault();
-        P().closePanel(f);
-      }
+      if (R().escape(f, at)) e.preventDefault();
       return;
     }
     if (typing(at) || !f.canvas.contains(at) || e.metaKey || e.ctrlKey || e.altKey) return;
+    // The pill's button, and anything else on a card, take their own keys.
+    if ((f.world.contains(at) && !at.matches("[data-card]")) || f.runPill.contains(at)) return;
     const focused = f.world.contains(at) ? at.closest("[data-card]") : null;
     const owner = isOwner();
     if (e.key === "Enter" && focused) {
@@ -848,10 +880,13 @@ const flowCanvas = (() => {
     else window.removeEventListener("beforeunload", ask);
   }
 
-  // What the page around the canvas uses (workflow_panel.js), made the first time it's needed.
-  const C = { START, DAYS, order, nextOf, branchOf, setNext, setBranch, canConnect, removeStep, stepName, describe, parseTime, print, dirty, saved, load, select, changed, forget, renumber, guard };
-  let panel = null;
+  // What the page around the canvas (workflow_panel.js) and the runs on it (workflow_runs.js) use,
+  // each made the first time it's needed.
+  const C = { START, DAYS, order, nextOf, branchOf, setNext, setBranch, canConnect, removeStep, stepName, describe, parseTime, print, dirty, saved, load, select, changed, forget, renumber, guard, draw,
+    stepOf: (f, r) => R().stepOf(f, r), pickRun: (f, r) => R().pickRun(f, r), drawRuns: (f) => P().drawRuns(f), closePanel: (f) => P().closePanel(f) };
+  let panel = null, runs = null;
   const P = () => (panel ??= flowPanel(C));
+  const R = () => (runs ??= flowRuns(C));
 
-  return { show, dirty };
+  return { show, dirty, leave };
 })();

@@ -270,7 +270,7 @@ mod tests {
         core.execute(Command::RunWorkflow { workflow: release }).unwrap();
         settle(&mut core, |c| c.active_run(release).is_some_and(|r| r.status == RunStatus::AwaitingApproval));
         let run = core.active_run(release).map(|r| r.id).unwrap();
-        core.execute(Command::AnswerApproval { run, approve: true, note: None }).unwrap();
+        core.execute(Command::AnswerApproval { run, step: None, approve: true, note: None }).unwrap();
         // The deploy asks first; allow it, as the user would.
         settle(&mut core, |c| !c.permissions(harvest).is_empty());
         let (agent, request) = core.permissions(harvest)[0];

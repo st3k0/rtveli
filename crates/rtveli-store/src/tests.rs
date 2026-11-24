@@ -414,6 +414,38 @@ fn workflow_start_position_is_kept_and_old_ones_load_without() {
 }
 
 #[test]
+fn the_highest_step_id_covers_removed_steps_and_where_runs_ended() {
+    use rtveli_model::{RunStatus, RunTrigger, StepId};
+    let mut store = Store::open_in_memory().unwrap();
+    let ada = store.create_agent(&spec("Ada")).unwrap().id;
+    let launch = store.create_channel(&group("launch", &[ada])).unwrap().id;
+    let mut report = weekly_report(launch, ada);
+    for (i, step) in report.steps.iter_mut().enumerate() {
+        step.id = StepId(i as u32 + 1);
+    }
+    let workflow = store.create_workflow(&report).unwrap().id;
+    let last = report.steps.len() as u32;
+    report.steps.pop();
+    store.update_workflow(workflow, &report).unwrap();
+    assert_eq!(store.last_step_id(workflow).unwrap(), last, "a removed step's id stays used");
+
+    // A definition saved before the mark was kept, and a run that ended on step 5.
+    let old = r#"{"schedule":null,"steps":[{"id":1,"type":"approve","text":"Ship?"}],"enabled":true}"#;
+    store
+        .conn
+        .execute("UPDATE workflows SET definition = ?1 WHERE id = ?2", rusqlite::params![old, workflow.0])
+        .unwrap();
+    let mut run = store.create_run(workflow, RunTrigger::Manual).unwrap();
+    run.status = RunStatus::Done;
+    run.step_id = StepId(5);
+    store.update_run(&run).unwrap();
+    assert_eq!(store.last_step_id(workflow).unwrap(), 5);
+    let stored: String =
+        store.conn.query_row("SELECT definition FROM workflows WHERE id = ?1", [workflow.0], |r| r.get(0)).unwrap();
+    assert!(stored.contains(r#""last_step_id":5"#), "{stored}");
+}
+
+#[test]
 fn runs_are_saved_and_active_ones_found_again() {
     use rtveli_model::{RunStatus, RunTrigger, Timestamp};
     let mut store = Store::open_in_memory().unwrap();

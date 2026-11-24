@@ -44,7 +44,7 @@ export const PROVIDERS: { name: string; kind: "tried" | "untried" | "chat" }[] =
 export const MORE: { title: string; text: string; shot: ShotName }[] = [
   {
     title: "Workflows on a schedule",
-    text: "Lay out steps for agents on a canvas, with a stop for your approval where you want one, and connect them in the order they run. Reject a step and it can go back to an agent with your note. Run them by hand, or every Monday at 9:00.",
+    text: "Lay out steps for agents on a canvas, with a stop for your approval where you want one, and connect them in the order they run. Reject a step and it can go back to an agent with your note. See which step a run is on, approve it right on the card, and see where a past run stopped. Run them by hand, or every Monday at 9:00.",
     shot: "workflow",
   },
   {
