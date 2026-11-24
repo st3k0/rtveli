@@ -349,10 +349,11 @@ const flowCanvas = (() => {
     guard();
   }
   const live = (f) => state.flow === f && f.root.isConnected;
-  // Leaving a workflow (for another, or another page) lets a past run picked on it go, as the
-  // desktop does: coming back shows the run going on now.
+  // Leaving a workflow (for another, or another page) ends select mode and lets a past run picked on
+  // it go, as the desktop does: coming back shows the run going on now.
   function leave() {
     const f = state.flow;
+    if (f?.picking) S().mode(f, false);
     if (!f?.pastRun) return;
     f.pastRun = null;
     R().drawPill(f);
@@ -423,7 +424,7 @@ const flowCanvas = (() => {
     const add = (type, id, glyph, word) => el("button", { type: "button", class: "wf-pill wf-add", id, "data-add": type,
       onclick: (e) => { if (e.detail === 0) addStep(f, type); } }, icon(glyph, 14), el("span", {}, word));
     f.palette = el("div", { class: "wf-palette", id: "workflow-palette" },
-      add("ask", "palette-ask", "bot", tr("Ask an agent")), add("approve", "palette-approval", "shield-check", tr("Wait for approval")));
+      add("ask", "palette-ask", "bot", tr("Ask an agent")), add("approve", "palette-approval", "shield-check", tr("Wait for approval")), ...S().chip(f));
     const zoomButton = (id, label, shown, onclick) => el("button", { type: "button", id, title: label, "aria-label": label, onclick }, shown);
     f.zoom = el("div", { class: "wf-pill wf-zoom", id: "workflow-zoom" },
       zoomButton("workflow-zoom-out", tr("Zoom out"), "−", () => zoomBy(f, 1 / ZOOM_STEP)), f.zoomAmount,

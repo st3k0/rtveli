@@ -124,10 +124,24 @@
   background: var(--bg); border: 1px solid var(--border); box-shadow: var(--lift); color: var(--muted);
 }
 .wf-pill { height: 32px; display: flex; align-items: center; border-radius: var(--r-row); background: var(--bg); border: 1px solid var(--border); box-shadow: var(--lift); }
-.wf-palette { position: absolute; left: var(--m); top: var(--m); display: flex; gap: var(--s); z-index: 4; }
+.wf-palette { position: absolute; left: var(--m); top: var(--m); display: flex; flex-wrap: wrap; gap: var(--s); z-index: 4; max-width: calc(100% - 2 * var(--m)); }
 .wf-add { padding: 0 var(--m); gap: 6px; font: 500 var(--small) var(--sans); color: var(--ink); cursor: grab; }
 .wf-add svg { color: var(--muted); }
 .wf-add:hover { background: var(--hover); filter: none; }
+/* Select mode's chip, on touch screens only (or once a finger was seen); on, it's pressed and reads
+   Done, and a bar under the palette says what a tap and a drag do. */
+.wf-select-mode { display: none; cursor: pointer; }
+.wf-touch .wf-select-mode { display: flex; }
+.wf-select-mode[aria-pressed="true"], .wf-select-mode[aria-pressed="true"]:hover {
+  background: var(--selected); border-color: var(--accent-ink); color: var(--accent-ink);
+}
+.wf-select-hint {
+  flex: 1 0 100%; padding: 4px var(--m); border-radius: var(--r-row); background: var(--bg); border: 1px solid var(--border);
+  color: var(--muted); font: var(--small) var(--sans); pointer-events: none;
+}
+.wf-select-hint[hidden] { display: none; }
+/* The bar says how to select, so the panel's Shift-click help doesn't. */
+.wf.picking #selection-help { display: none; }
 /* The zoom's pill at the bottom left, and Undo and Redo in one just right of it. */
 .wf-corner { position: absolute; left: var(--m); bottom: var(--m); z-index: 4; display: flex; gap: var(--s); pointer-events: none; }
 .wf-corner > * { pointer-events: auto; }
@@ -221,6 +235,7 @@ button.wf-path-row:hover { background: var(--hover); filter: none; }
   .wf-line-x { width: 32px; height: 32px; margin: -6px; }
   .wf-line-x span { width: 24px; height: 24px; }
   .wf-palette .wf-add { height: 40px; }
+  .wf-select-mode { display: flex; }
   /* A run's buttons on a card: 32px to press, around the same 24px face. */
   .wf-run-act button::after { content: ""; position: absolute; inset: -4px; }
 }
