@@ -325,8 +325,14 @@ in the computer's time zone, computed with `jiff` so daylight-saving changes com
 - **Editors.** The desktop app's editor (`app/workflow_canvas.rs`, `ui/workflow_canvas.rs`) shows the
   steps as cards on a canvas, chained from Start by each card's next, with branches as dashed lines
   from a dot on a card's right edge, and won't save while a card is reached by neither. The web
-  client's form edits the list, with pickers for each step's next and branch, and sends each step's
-  id and position back, so the layout survives its edits; it doesn't draw branches. Whoever saves,
+  client draws the same canvas, with the desktop's sizes and rules (`web/workflow.js` for the cards,
+  lines, pointers and keys; `web/workflow_panel.js` for the panel, the footer and saving; `web/workflow.css` for their styles). Each
+  workflow's editor, by id or `new` for one not yet saved, keeps its draft and one DOM root in
+  `state.flows`, put back on the page rather than rebuilt when the client refetches, so a server
+  change never interrupts a drag and an unsaved draft survives going to other pages. A change from
+  elsewhere to a workflow with unsaved edits shows **Changed elsewhere** and **Reload** instead of
+  replacing the draft, and the page asks before closing while any draft is unsaved. Members get the
+  canvas read-only. It sends each step's id and position back, as the desktop does. Whoever saves,
   the core stores the steps in one order (`WorkflowSpec::put_in_order`: the chain from the first
   step, then the steps only branches reach), and also on load, giving ids to steps saved without
   them, so every client, error and "at step N" numbers the steps the same way. New ids never reuse

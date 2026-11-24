@@ -1,0 +1,857 @@
+// The workflow canvas: a workflow's page, its steps as cards chained down from Start, as the
+// desktop app draws them (crates/rtveli-app/src/app/workflow_canvas.rs, ui/workflow_canvas.rs).
+// Each workflow's editor keeps its draft and one DOM root in state.flows (by id, or "new") across
+// refreshes and pages, so a refresh never interrupts a drag and leaving never loses an edit.
+// workflow_panel.js draws the page around the canvas. Both use app.js's helpers (el, icon, tr…)
+// only inside functions, so the files load in any order.
+"use strict";
+
+const flowCanvas = (() => {
+  // Canvas points at 100% zoom: the desktop's numbers.
+  const STEP_W = 240, STEP_H = 96, START_W = 240, START_H = 64, GRID = 16;
+  // The first step's distance below Start's top, and each next step's below the one before.
+  const FIRST_Y = 112, PITCH = 144;
+  const MIN_ZOOM = 0.25, MAX_ZOOM = 2, ZOOM_STEP = 1.25, FIT_MIN = 0.75, FIT_MARGIN = 48, FIT_TOP = 80;
+  // How near a port or a line a drop counts as on it; how near (on screen) a line is hovered.
+  const NEAR = 16, LINE_HIT = 8, TOUCH_HIT = 12;
+  // Where a line stops above the in-port: the port's radius and the arrow's length.
+  const ARROW_GAP = 13, PORT = 10, ARROW = [8, 7];
+  // Branches leave a step's right edge this far down, beside a chip, and run in a lane to its right.
+  const BRANCH_Y = 48, CHIP_GAP = 14, CHIP_H = 20, LANE_GAP = 40, LANE_STEP = 12, CORNER = 16, BRANCH_COLUMN = 352;
+  const DOTS = 32;
+  // How far a pointer moves before a press becomes a drag; a finger that moves this far before
+  // it has held a card for LIFT ms pans instead.
+  const SLOP = 4, TOUCH_SLOP = 8, LIFT = 250;
+  // Arrow keys move a card a grid step, or four with Shift.
+  const NUDGE = 16, SHOVE = 64;
+  const START = -1;
+  const DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+
+  // The draft's geometry. A node is START or a step's index in draft.steps.
+  const place = (d, n) => (n === START ? d.startAt : d.steps[n]?.at ?? d.startAt);
+  const size = (n) => (n === START ? [START_W, START_H] : [STEP_W, STEP_H]);
+  function setPlace(d, n, at) { if (n === START) d.startAt = at; else if (d.steps[n]) d.steps[n].at = at; }
+  const outPort = (d, n) => { const p = place(d, n), [w, h] = size(n); return [p.x + w / 2, p.y + h]; };
+  const inPort = (d, i) => { const p = place(d, i); return [p.x + STEP_W / 2, p.y]; };
+  const branchPort = (d, i) => { const p = place(d, i); return [p.x + STEP_W, p.y + BRANCH_Y]; };
+  const nextOf = (d, n) => (n === START ? d.first : d.steps[n]?.next ?? null);
+  function setNext(d, n, to) { if (n === START) d.first = to; else if (d.steps[n]) d.steps[n].next = to; }
+  const branchOf = (d, i) => { const b = d.steps[i]?.branch; return b != null && b < d.steps.length ? b : null; };
+  function setBranch(d, from, to) { if (d.steps[from]) d.steps[from].branch = to != null && to !== from && to < d.steps.length ? to : null; }
+  const snap = (v) => Math.round(v / GRID) * GRID;
+  const near = (a, b, within) => Math.hypot(a[0] - b[0], a[1] - b[1]) <= within;
+
+  // The steps reached from Start along `next`, in the order they run.
+  function chain(d) {
+    const out = [];
+    for (let at = d.first; at != null && at < d.steps.length && !out.includes(at); at = d.steps[at].next) out.push(at);
+    return out;
+  }
+  // Every step something reaches, in the order the core numbers and saves them
+  // (WorkflowSpec::numbered): the chain, then each branch's chain in turn.
+  function order(d) {
+    const out = [];
+    const follow = (at) => { while (at != null && at < d.steps.length && !out.includes(at)) { out.push(at); at = d.steps[at].next; } };
+    follow(d.first);
+    for (let k = 0; k < out.length; k++) follow(branchOf(d, out[k]));
+    return out;
+  }
+  function lines(d) {
+    const out = d.first != null ? [[START, d.first]] : [];
+    d.steps.forEach((s, i) => { if (s.next != null) out.push([i, s.next]); });
+    return out.filter(([, to]) => to < d.steps.length);
+  }
+  const branches = (d) => d.steps.map((_, i) => [i, branchOf(d, i)]).filter(([, to]) => to != null);
+  const reached = (d, i) => lines(d).some(([, to]) => to === i) || branches(d).some(([, to]) => to === i);
+  // Whether a line from `from` to `to` would close a loop of `next` links, which would never end.
+  function wouldLoop(d, from, to) {
+    const seen = new Set();
+    for (let at = to; at != null && !seen.has(at); at = d.steps[at]?.next ?? null) {
+      if (at === from) return true;
+      seen.add(at);
+    }
+    return false;
+  }
+  const canConnect = (d, from, to) => from !== to && to < d.steps.length && !wouldLoop(d, from, to);
+
+  // Take a step away: the cards before it go on to the one after; branches to it stop instead.
+  function removeStep(d, index) {
+    const next = d.steps[index].next === index ? null : d.steps[index].next;
+    if (d.first === index) d.first = next;
+    for (const s of d.steps) {
+      if (s.next === index) s.next = next;
+      if (s.branch === index) s.branch = null;
+    }
+    d.steps.splice(index, 1);
+    const shift = (n) => (n == null || n === index ? null : n > index ? n - 1 : n);
+    d.first = shift(d.first);
+    for (const s of d.steps) { s.next = shift(s.next); s.branch = shift(s.branch); }
+  }
+  const last = (d) => { const c = chain(d); return c.length ? c[c.length - 1] : START; };
+  // Where a step goes after `n`: a gap below it, centred under it.
+  const after = (d, n) => (n === START ? { x: d.startAt.x + (START_W - STEP_W) / 2, y: d.startAt.y + FIRST_Y }
+    : { x: d.steps[n].at.x, y: d.steps[n].at.y + PITCH });
+
+  // Cards with no position go below the card before them; one only a branch reaches goes in a
+  // second column level with the step that branches to it. Start goes above the first step.
+  function layOut(d, placed) {
+    const numbered = order(d);
+    const all = [...numbered, ...d.steps.map((_, i) => i).filter((i) => !numbered.includes(i))];
+    const onChain = new Set(chain(d));
+    const done = d.steps.map((_, i) => Boolean(placed[i]));
+    all.forEach((i, k) => {
+      if (done[i]) return;
+      const earlier = all.slice(0, k);
+      const byBranch = earlier.find((p) => done[p] && d.steps[p].branch === i);
+      const byNext = earlier.find((p) => done[p] && d.steps[p].next === i);
+      const before = k > 0 && done[all[k - 1]] ? all[k - 1] : undefined;
+      let at;
+      if (!onChain.has(i) && byNext !== undefined) at = after(d, byNext);
+      else if (!onChain.has(i) && byBranch !== undefined) at = { x: d.steps[byBranch].at.x + BRANCH_COLUMN, y: d.steps[byBranch].at.y };
+      else at = before !== undefined ? after(d, before) : { x: 0, y: FIRST_Y + PITCH * k };
+      if (!onChain.has(i)) {
+        const taken = (a) => d.steps.some((s, j) => done[j] && Math.abs(s.at.x - a.x) < STEP_W && Math.abs(s.at.y - a.y) < STEP_H);
+        while (taken(at)) at = { x: at.x, y: at.y + PITCH };
+      }
+      d.steps[i].at = at;
+      done[i] = true;
+    });
+    const centred = (STEP_W - START_W) / 2;
+    const first = d.first != null ? d.steps[d.first] : null;
+    d.startAt = first ? { x: first.at.x + centred, y: first.at.y - FIRST_Y } : { x: centred, y: 0 };
+  }
+
+  // Lines: a curve from an out-port down to an in-port, looping out when the in-port is above.
+  function curveControls(a, b) {
+    const dd = b[1] < a[1] + 40 ? 80 : Math.max(Math.abs(b[1] - a[1]) / 2, 40);
+    return [[a[0], a[1] + dd], [b[0], b[1] - dd]];
+  }
+  function curve(a, b) {
+    const [c1, c2] = curveControls(a, b);
+    return Array.from({ length: 33 }, (_, i) => {
+      const t = i / 32, u = 1 - t, w = [u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t];
+      return [0, 1].map((k) => w[0] * a[k] + w[1] * c1[k] + w[2] * c2[k] + w[3] * b[k]);
+    });
+  }
+  const branchWord = (type) => (type === "approve" ? tr("If rejected") : tr("If it fails"));
+  // About how wide the branch's chip is, as the desktop reckons it, so lanes fall in the same place.
+  const chipWidth = (type) => branchWord(type).length * 6 + 12;
+  // The polyline through `corners`, each inner corner rounded by a quadratic curve.
+  function rounded(corners) {
+    const out = [corners[0]];
+    for (let k = 1; k + 1 < corners.length; k++) {
+      const [a, c, b] = [corners[k - 1], corners[k], corners[k + 1]];
+      const da = Math.hypot(a[0] - c[0], a[1] - c[1]), db = Math.hypot(b[0] - c[0], b[1] - c[1]);
+      const r = Math.min(CORNER, da / 2, db / 2);
+      if (r <= 0.5) { out.push(c); continue; }
+      const p0 = [c[0] + (a[0] - c[0]) * r / da, c[1] + (a[1] - c[1]) * r / da];
+      const p2 = [c[0] + (b[0] - c[0]) * r / db, c[1] + (b[1] - c[1]) * r / db];
+      for (let i = 0; i <= 8; i++) {
+        const t = i / 8, u = 1 - t;
+        out.push([0, 1].map((j) => u * u * p0[j] + 2 * u * t * c[j] + t * t * p2[j]));
+      }
+    }
+    out.push(corners[corners.length - 1]);
+    return out;
+  }
+  function halfway(points) {
+    const len = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+    let left = points.slice(1).reduce((sum, p, i) => sum + len(points[i], p), 0) / 2;
+    for (let i = 1; i < points.length; i++) {
+      const l = len(points[i - 1], points[i]);
+      if (l >= left && l > 0) return [0, 1].map((k) => points[i - 1][k] + (points[i][k] - points[i - 1][k]) * left / l);
+      left -= l;
+    }
+    return points[0];
+  }
+  function nearCurve(points, p, within) {
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1], vx = points[i][0] - a[0], vy = points[i][1] - a[1], len = vx * vx + vy * vy;
+      const t = len > 0 ? Math.min(1, Math.max(0, ((p[0] - a[0]) * vx + (p[1] - a[1]) * vy) / len)) : 0;
+      if (near(p, [a[0] + t * vx, a[1] + t * vy], within)) return true;
+    }
+    return false;
+  }
+  // Each branch's path: right to a lane clear of the cards beside it, along it, then in over the
+  // step it reaches, so a loop never cuts through a card. Later branches sharing a lane sit right.
+  function branchRoutes(d) {
+    const ord = order(d);
+    const rank = (i) => { const r = ord.indexOf(i); return r < 0 ? ord.length + i : r; };
+    const nodes = [START, ...d.steps.map((_, i) => i)];
+    const lanes = [];
+    return branches(d).sort((a, b) => rank(a[0]) - rank(b[0])).map(([from, to]) => {
+      const [x1, y1] = branchPort(d, from), [x2, y2] = inPort(d, to);
+      const top = Math.min(y1, y2 - LANE_GAP), bottom = Math.max(y1, y2);
+      const right = nodes.filter((n) => place(d, n).y <= bottom && place(d, n).y + size(n)[1] >= top)
+        .reduce((r, n) => Math.max(r, place(d, n).x + size(n)[0]), x1);
+      let lane = Math.max(x1 + chipWidth(d.steps[from].type) + LANE_GAP, right + LANE_GAP);
+      for (let l; (l = lanes.find(([x, t, b]) => Math.abs(x - lane) < LANE_STEP && t <= bottom && b >= top));) lane = l[0] + LANE_STEP;
+      lanes.push([lane, top, bottom]);
+      return [from, to, rounded([[x1, y1], [lane, y1], [lane, y2 - LANE_GAP], [x2, y2 - LANE_GAP], [x2, y2 - ARROW_GAP]])];
+    });
+  }
+  const lineNear = (d, p, within) => lines(d).find(([from, to]) => nearCurve(curve(outPort(d, from), inPort(d, to)), p, within))?.[0];
+  function linkNear(d, p, within) {
+    const line = lineNear(d, p, within);
+    if (line !== undefined) return { line };
+    const b = branchRoutes(d).find(([, , pts]) => nearCurve(pts, p, within));
+    return b ? { branch: b[0] } : null;
+  }
+  const stepAt = (d, p) => {
+    const i = d.steps.findIndex((s, k) => near(inPort(d, k), p, NEAR) || (p[0] >= s.at.x && p[0] <= s.at.x + STEP_W && p[1] >= s.at.y && p[1] <= s.at.y + STEP_H));
+    return i < 0 ? null : i;
+  };
+  function bounds(d) {
+    const b = [Infinity, Infinity, -Infinity, -Infinity];
+    const grow = (p, [w, h]) => { b[0] = Math.min(b[0], p.x); b[1] = Math.min(b[1], p.y); b[2] = Math.max(b[2], p.x + w); b[3] = Math.max(b[3], p.y + h); };
+    grow(d.startAt, size(START));
+    d.steps.forEach((s) => grow(s.at, size(0)));
+    if (!d.steps.length) grow(after(d, START), size(0));
+    // The branches' lane to the right, and their chips.
+    for (const [, , pts] of branchRoutes(d)) for (const p of pts) grow({ x: p[0], y: p[1] }, [0, 0]);
+    return b;
+  }
+
+  // The schedule as the desktop describes it (Schedule::describe), each day a whole word to
+  // translate. (The words are made here, not above: tr comes from app.js, which loads after.)
+  function describe(days, time) {
+    const sorted = DAYS.filter((x) => days.includes(x));
+    if (!sorted.length || sorted.length === 7) return trf("Every day at {time}", { time });
+    if (sorted.length === 1) {
+      const every = { monday: mark("Mondays at {time}"), tuesday: mark("Tuesdays at {time}"), wednesday: mark("Wednesdays at {time}"),
+        thursday: mark("Thursdays at {time}"), friday: mark("Fridays at {time}"), saturday: mark("Saturdays at {time}"), sunday: mark("Sundays at {time}") };
+      return trf(every[sorted[0]], { time });
+    }
+    if (sorted.join() === DAYS.slice(0, 5).join()) return trf("Weekdays at {time}", { time });
+    const short = { monday: tr("Mon"), tuesday: tr("Tue"), wednesday: tr("Wed"), thursday: tr("Thu"), friday: tr("Fri"), saturday: tr("Sat"), sunday: tr("Sun") };
+    return trf("{days} at {time}", { days: sorted.map((x) => short[x]).join(", "), time });
+  }
+  // What Start says: the server's words while the draft keeps the saved schedule, else the draft's.
+  function trigger(f) {
+    const d = f.draft, w = saved(f), time = parseTime(d.time), sch = w?.schedule;
+    if (!d.scheduled || !time || !d.days.length) return tr("When you press Run now");
+    const same = sch && w.schedule_text && sch.hour === time[0] && sch.minute === time[1] && DAYS.filter((x) => d.days.includes(x)).join() === DAYS.filter((x) => sch.days.includes(x)).join();
+    return same ? w.schedule_text : describe(d.days, `${pad(time[0])}:${pad(time[1])}`);
+  }
+  const parseTime = (text) => {
+    const m = /^\s*(\d{1,2}):(\d{2})\s*$/.exec(text);
+    return m && +m[1] < 24 && +m[2] < 60 ? [+m[1], +m[2]] : null;
+  };
+  const pad = (n) => String(n).padStart(2, "0");
+
+  // The draft, from a saved workflow or for a new one.
+  function draftOf(w) {
+    const index = (id) => { const i = w.steps.findIndex((s) => s.id === id); return i < 0 ? null : i; };
+    const steps = w.steps.map((s, i) => ({
+      id: s.id, serial: i, at: s.at ? { x: s.at.x, y: s.at.y } : { x: 0, y: 0 }, type: s.type, agent: s.agent ?? null, text: s.text || "",
+      next: s.next == null ? (i + 1 < w.steps.length ? i + 1 : null) : s.next === "end" ? null : index(s.next),
+      branch: index(s.type === "approve" ? s.on_reject : s.on_fail),
+    }));
+    const sch = w.schedule;
+    const d = { name: w.name, channel: w.channel, scheduled: Boolean(sch), days: sch ? [...sch.days] : ["monday"],
+      time: sch ? `${pad(sch.hour)}:${pad(sch.minute)}` : "09:00", paused: !w.enabled, steps, first: steps.length ? 0 : null, startAt: { x: 0, y: 0 } };
+    layOut(d, w.steps.map((s) => Boolean(s.at)));
+    if (w.start_at) d.startAt = { x: w.start_at.x, y: w.start_at.y };
+    return d;
+  }
+  function draftNew() {
+    const open = channelOf(state.channel);
+    const d = { name: "", channel: open?.kind === "group" ? open.id : null, scheduled: false, days: ["monday"], time: "09:00", paused: false, steps: [], first: null, startAt: { x: 0, y: 0 } };
+    layOut(d, []);
+    return d;
+  }
+  // Every field in one line, to tell whether the draft changed since it was loaded or saved.
+  const print = (d) => JSON.stringify([d.name, d.channel, d.scheduled, d.days, d.time, d.paused,
+    d.steps.map((s) => [s.type, s.agent, s.text, s.at, s.next, s.branch]), d.first, d.startAt]);
+  const sourceKey = (w) => JSON.stringify([w.name, w.channel, w.schedule, w.steps, w.enabled, w.start_at]);
+  const dirty = (f = state.flow) => Boolean(f?.draft) && print(f.draft) !== f.base;
+  const stepName = (s) => (s.type === "approve" ? tr("Your approval") : s.agent != null ? agentName(s.agent) : tr("Ask an agent"));
+
+  // The camera: canvas point p shows at p * z + (x, y) in the canvas.
+  const world = (f, q) => [(q[0] - f.cam.x) / f.cam.z, (q[1] - f.cam.y) / f.cam.z];
+  function setCam(f, x, y, z) {
+    f.cam.z = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z));
+    f.cam.x = x;
+    f.cam.y = y;
+    applyCamera(f);
+  }
+  function zoomAbout(f, q, factor) {
+    const p = world(f, q), z = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, f.cam.z * factor));
+    setCam(f, q[0] - p[0] * z, q[1] - p[1] * z, z);
+    f.cam.moved = true;
+  }
+  const zoomBy = (f, factor) => zoomAbout(f, [f.size[0] / 2, f.size[1] / 2], factor);
+  // Frame the cards and the branches' lane: centred across, their top below the palette, never
+  // above 100%. The whole width always fits; a tall workflow stops shrinking at 75%.
+  function fit(f) {
+    const [w, h] = f.size;
+    if (w <= 0 || h <= 0) return;
+    const [x0, y0, x1, y1] = bounds(f.draft);
+    const across = (w - 2 * FIT_MARGIN) / (x1 - x0), down = (h - FIT_TOP - FIT_MARGIN) / (y1 - y0);
+    const z = Math.max(MIN_ZOOM, Math.min(1, across, Math.max(FIT_MIN, down)));
+    setCam(f, w / 2 - (x0 + x1) / 2 * z, FIT_TOP - y0 * z, z);
+    f.cam.moved = false;
+  }
+  function applyCamera(f) {
+    const { x, y, z } = f.cam;
+    f.world.style.transform = `translate(${x}px, ${y}px) scale(${z})`;
+    const step = (z < 0.6 ? 2 * DOTS : DOTS) * z;
+    f.canvas.style.setProperty("--dot-step", `${step}px`);
+    f.canvas.style.setProperty("--dot-r", `${0.75 * z}px`);
+    f.canvas.style.backgroundPosition = `${x - step / 2}px ${y - step / 2}px`;
+    f.zoomAmount.textContent = `${Math.round(z * 100)}%`;
+  }
+
+  // Loading, and keeping each workflow's editor while other pages show.
+  function create(id) {
+    const f = { id, draft: null, base: "", source: null, stale: false, saving: false, pending: false, error: null, confirmDelete: false,
+      cam: { x: 0, y: 0, z: 1, moved: false }, size: [0, 0], selected: null, hover: null, drag: null, pointers: new Map(), pinch: null,
+      lastId: 0, loaded: new Set(), mine: false, nextSerial: 0, narrow: false, sheet: false, panelHidden: false, panelOpen: false, frame: 0, panelFor: undefined, quiet: false, back: null };
+    build(f);
+    return f;
+  }
+  function load(f, w, keep) {
+    const picked = f.selected?.card >= 0 ? f.draft?.steps[f.selected.card]?.id : undefined;
+    f.draft = w ? draftOf(w) : draftNew();
+    f.base = print(f.draft);
+    f.source = w ? sourceKey(w) : null;
+    f.stale = false;
+    f.mine = false;
+    f.error = null;
+    f.loaded = new Set(w ? w.steps.map((s) => s.id) : []);
+    f.lastId = Math.max(f.lastId, ...f.draft.steps.map((s) => s.id));
+    f.nextSerial = f.draft.steps.length;
+    f.drag = null;
+    f.hover = null;
+    const again = picked !== undefined ? f.draft.steps.findIndex((s) => s.id === picked) : -1;
+    f.selected = keep && again >= 0 ? { card: again } : null;
+    if (!keep) { f.cam.moved = false; f.panelOpen = !w; }
+    if (!f.cam.moved) fit(f);
+    f.panelFor = undefined;
+    draw(f);
+    const p = P();
+    p.drawPanel(f);
+    p.showPanel(f);
+    p.drawFoot(f);
+    p.drawHead(f);
+    guard();
+  }
+  const live = (f) => state.flow === f && f.root.isConnected;
+  // Let go of an editor: its workflow was saved under a new id, deleted, or its draft dropped.
+  function forget(f) {
+    for (const [key, g] of Object.entries(state.flows ?? {})) if (g === f) delete state.flows[key];
+    if (state.flow === f) state.flow = null;
+    guard();
+  }
+
+  function show(data) {
+    const id = state.workflow ?? null;
+    const w = id != null ? data.workflows.find((x) => x.id === id) : null;
+    state.flows ??= {};
+    if (id != null && !w) {
+      if (state.flows[id]) forget(state.flows[id]);
+      state.page = null;
+      render();
+      return;
+    }
+    let f = state.flows[id ?? "new"];
+    if (!f) {
+      f = state.flows[id ?? "new"] = state.flow = create(id);
+      load(f, w, false);
+    } else {
+      state.flow = f;
+      // New steps take ids above any the server has used, even while a draft holds its own.
+      if (w) f.lastId = Math.max(f.lastId, ...w.steps.map((s) => s.id));
+      if (w && sourceKey(w) !== f.source) {
+        // Someone changed it: take it in, unless that would drop a drag or an edit. Our own save
+        // coming back keeps what was typed while it went.
+        if (f.drag || f.saving) f.pending = true;
+        else if (f.mine && dirty(f)) Object.assign(f, { source: sourceKey(w), loaded: new Set(w.steps.map((s) => s.id)), mine: false });
+        else if (dirty(f)) f.stale = true;
+        else load(f, w, true);
+      }
+    }
+    if (w) {
+      if (state.runs?.workflow !== w.id) state.runs = { workflow: w.id, list: null, seen: null, error: null };
+      if (state.runs.seen !== runKey(w)) loadRuns(w);
+    }
+    f.palette.hidden = !isOwner();
+    const fresh = f.root.parentNode !== $("page");
+    if (fresh) $("page").replaceChildren(f.root);
+    const p = P();
+    p.drawHead(f);
+    p.drawFoot(f);
+    p.drawRuns(f);
+    // A new workflow starts at its name.
+    if (fresh && f.id == null && !f.draft.name) $("workflow-name")?.focus({ preventScroll: true });
+  }
+  // A server change that waited for a drag or a save to end.
+  function catchUp(f) {
+    if (!f.pending) return;
+    f.pending = false;
+    if (state.data && live(f)) show(state.data);
+  }
+  const saved = (f) => (f.id != null ? state.data.workflows.find((x) => x.id === f.id) : null);
+
+  function build(f) {
+    f.head = el("header", { class: "wf-head" });
+    f.world = el("div", { class: "wf-world" });
+    f.zoomAmount = el("span", { class: "wf-zoom-amount", id: "workflow-zoom-amount" });
+    const add = (type, id, glyph, word) => el("button", { type: "button", class: "wf-pill wf-add", id, "data-add": type,
+      onclick: (e) => { if (e.detail === 0) addStep(f, type); } }, icon(glyph, 14), el("span", {}, word));
+    f.palette = el("div", { class: "wf-palette", id: "workflow-palette" },
+      add("ask", "palette-ask", "bot", tr("Ask an agent")), add("approve", "palette-approval", "shield-check", tr("Wait for approval")));
+    const zoomButton = (id, label, shown, onclick) => el("button", { type: "button", id, title: label, "aria-label": label, onclick }, shown);
+    f.zoom = el("div", { class: "wf-pill wf-zoom", id: "workflow-zoom" },
+      zoomButton("workflow-zoom-out", tr("Zoom out"), "−", () => zoomBy(f, 1 / ZOOM_STEP)), f.zoomAmount,
+      zoomButton("workflow-zoom-in", tr("Zoom in"), "+", () => zoomBy(f, ZOOM_STEP)),
+      zoomButton("workflow-fit", tr("Fit"), tr("Fit"), () => fit(f)));
+    // Tab goes through the palette, then the cards in order, then the zoom.
+    f.canvas = el("div", { class: "wf-canvas", id: "workflow-canvas", tabindex: "-1" }, f.palette, f.world, f.zoom);
+    f.panel = el("aside", { class: "wf-panel", id: "workflow-panel" });
+    f.foot = el("footer", { class: "wf-foot" });
+    f.root = el("div", { class: "wf" }, f.head, el("div", { class: "wf-body" }, f.canvas, f.panel), f.foot);
+    f.canvas.addEventListener("pointerdown", (e) => down(f, e));
+    f.canvas.addEventListener("pointermove", (e) => move(f, e));
+    f.canvas.addEventListener("pointerup", (e) => up(f, e));
+    f.canvas.addEventListener("pointercancel", (e) => lost(f, e));
+    // The capture goes after every pointerup too, by which time its drag has ended.
+    f.canvas.addEventListener("lostpointercapture", (e) => lost(f, e));
+    f.canvas.addEventListener("pointerleave", () => { if (!f.drag && f.hover) { f.hover = null; draw(f); } });
+    f.canvas.addEventListener("wheel", (e) => wheel(f, e), { passive: false });
+    // Tabbing onto a card selects it, as a click does; the panel opens for it on Enter.
+    f.world.addEventListener("focusin", (e) => {
+      const card = e.target.closest("[data-card]");
+      if (f.quiet || !card) return;
+      const n = Number(card.dataset.card);
+      if (f.selected?.card !== n) select(f, { card: n }, false);
+    });
+    const watch = new ResizeObserver(() => resized(f));
+    watch.observe(f.root);
+    watch.observe(f.canvas);
+  }
+  function resized(f) {
+    if (!f.root.isConnected) return;
+    P().layout(f);
+    const r = f.canvas.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    f.size = [r.width, r.height];
+    if (!f.cam.moved) fit(f);
+    else applyCamera(f);
+  }
+
+  // After an edit: the cards, the panel, the footer's Cancel and Save, and the header's name.
+  function changed(f) {
+    f.error = null;
+    draw(f);
+    const p = P();
+    p.drawPanel(f);
+    p.drawFoot(f);
+    p.drawHead(f);
+    guard();
+  }
+  // Selecting a step shows it in the panel, which a narrow page opens for it unless `open` is false.
+  function select(f, selected, open = true) {
+    f.selected = selected;
+    if (open && selected?.card >= 0 && f.narrow) { f.panelOpen = true; P().showPanel(f); }
+    P().drawPanel(f);
+    draw(f);
+  }
+  function newStep(f, type, at) {
+    const agent = type === "ask" ? channelOf(f.draft.channel)?.members?.[0] ?? null : null;
+    return { at, type, agent, text: "" };
+  }
+  // Before a save: the steps new in this draft take ids above any the server or this editor has
+  // seen, so they never clash with steps someone else added meanwhile. Links are by place in the
+  // draft, so `next`, `on_reject` and `on_fail` follow them into the spec.
+  function renumber(f) {
+    const w = saved(f), fresh = f.draft.steps.filter((s) => !f.loaded.has(s.id));
+    if (!w || !fresh.length) return;
+    let top = Math.max(f.lastId, ...w.steps.map((s) => s.id));
+    for (const s of fresh) s.id = ++top;
+    f.lastId = top;
+  }
+  // Add a step after `into`, with an id above any seen, so a branch can lead to it before it's
+  // saved and it never takes the id of a removed step a run may still be on.
+  function add(f, step, into) {
+    const d = f.draft, i = d.steps.length;
+    f.lastId = Math.max(f.lastId, ...d.steps.map((s) => s.id)) + 1;
+    d.steps.push({ ...step, id: f.lastId, serial: f.nextSerial++, next: nextOf(d, into), branch: null });
+    setNext(d, into, i);
+    select(f, { card: i });
+    changed(f);
+  }
+  function addStep(f, type) {
+    const into = last(f.draft);
+    add(f, newStep(f, type, after(f.draft, into)), into);
+  }
+  function removeSelected(f) {
+    const s = f.selected, d = f.draft;
+    if (s?.line != null) setNext(d, s.line, null);
+    else if (s?.branch != null) setBranch(d, s.branch, null);
+    else if (s?.card >= 0) removeStep(d, s.card);
+    else return false;
+    select(f, null);
+    changed(f);
+    return true;
+  }
+
+  // Pointers: one central handler on the canvas, which holds the capture, since a card's own
+  // element is drawn again while it moves. Members only pan, zoom and pick.
+  const viewPoint = (f, e) => { const r = f.canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  function down(f, e) {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    if (e.target.closest(".wf-zoom, .wf-line-x")) return;
+    const q = viewPoint(f, e);
+    f.pointers.set(e.pointerId, q);
+    // A drag still going (its pointer's up was lost, or a second finger came) goes back first.
+    cancelDrag(f);
+    if (f.pointers.size === 2) {
+      const [a, b] = [...f.pointers.values()];
+      f.pinch = { dist: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, mid: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], cam: { ...f.cam } };
+      f.canvas.setPointerCapture(e.pointerId);
+      return;
+    }
+    if (f.pointers.size > 2) return;
+    const d = f.draft, owner = isOwner(), touch = e.pointerType === "touch";
+    const mine = (sel) => (owner ? e.target.closest(sel) : null);
+    const chip = mine("[data-add]"), label = mine(".wf-label.on"), port = mine("[data-port]"), card = e.target.closest("[data-card]");
+    const n = card ? Number(card.dataset.card) : null;
+    if (chip) f.drag = { kind: "new", type: chip.dataset.add, chip, at: q };
+    else if (label) { select(f, { branch: n }); return; }
+    else if (port?.dataset.port === "out") f.drag = { kind: "line", from: n, was: nextOf(d, n), to: outPort(d, n) };
+    else if (port?.dataset.port === "branch") f.drag = { kind: "branch", from: n, was: branchOf(d, n), to: branchPort(d, n) };
+    else if (card && (touch || !owner)) {
+      // A finger holds a card to pick it up, and pans if it moves first; a member's press only picks.
+      const g = f.drag = { kind: "press", node: n, from: { ...place(d, n) }, cam: [f.cam.x, f.cam.y] };
+      if (owner) g.timer = setTimeout(() => lift(f, g), LIFT);
+    } else if (card) {
+      f.drag = { kind: "card", node: n, from: { ...place(d, n) } };
+      select(f, { card: n });
+    } else f.drag = { kind: "pan", from: [f.cam.x, f.cam.y] };
+    Object.assign(f.drag, { q0: q, moved: false, pointer: e.pointerId, touch });
+    f.canvas.setPointerCapture(e.pointerId);
+    f.canvas.focus({ preventScroll: true });
+    e.preventDefault();
+  }
+  // A held card is picked up, and shows it, but only moving it moves it.
+  function lift(f, g) {
+    if (f.drag !== g || g.kind !== "press") return;
+    Object.assign(g, { kind: "card", lifted: true });
+    select(f, { card: g.node });
+  }
+  function move(f, e) {
+    const q = viewPoint(f, e);
+    if (f.pointers.has(e.pointerId)) f.pointers.set(e.pointerId, q);
+    if (f.pinch) {
+      // Two fingers zoom about their midpoint, and pan as it moves.
+      const [a, b] = [...f.pointers.values()];
+      if (!b) return;
+      const p = f.pinch, mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      const z = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, p.cam.z * Math.hypot(a[0] - b[0], a[1] - b[1]) / p.dist));
+      const at = [(p.mid[0] - p.cam.x) / p.cam.z, (p.mid[1] - p.cam.y) / p.cam.z];
+      setCam(f, mid[0] - at[0] * z, mid[1] - at[1] * z, z);
+      f.cam.moved = true;
+      return;
+    }
+    const g = f.drag, d = f.draft;
+    if (!g) {
+      const hover = isOwner() ? linkNear(d, world(f, q), LINE_HIT / f.cam.z) : null;
+      if (JSON.stringify(hover) !== JSON.stringify(f.hover)) { f.hover = hover; draw(f); }
+      return;
+    }
+    if (e.pointerId !== g.pointer) return;
+    const dx = q[0] - g.q0[0], dy = q[1] - g.q0[1];
+    if (g.kind === "press") {
+      if (Math.hypot(dx, dy) <= (g.touch ? TOUCH_SLOP : SLOP)) return;
+      clearTimeout(g.timer);
+      Object.assign(g, { kind: "pan", from: g.cam });
+    }
+    if (!g.moved && Math.abs(dx) < SLOP && Math.abs(dy) < SLOP) return;
+    g.moved = true;
+    const z = f.cam.z;
+    if (g.kind === "pan") {
+      setCam(f, g.from[0] + dx, g.from[1] + dy, z);
+      f.cam.moved = true;
+      return;
+    }
+    if (g.kind === "card") setPlace(d, g.node, { x: g.from.x + dx / z, y: g.from.y + dy / z });
+    else if (g.kind === "line") { setNext(d, g.from, null); g.to = world(f, q); }
+    else if (g.kind === "branch") { setBranch(d, g.from, null); g.to = world(f, q); }
+    else if (g.kind === "new") { g.at = q; g.into = lineNear(d, world(f, q), NEAR / z); }
+    drawSoon(f);
+  }
+  const inside = (node, e) => { const r = node.getBoundingClientRect(); return e.clientX >= r.left && e.clientX < r.right && e.clientY >= r.top && e.clientY < r.bottom; };
+  function up(f, e) {
+    f.pointers.delete(e.pointerId);
+    if (f.pinch) { if (f.pointers.size < 2) f.pinch = null; return; }
+    const g = f.drag;
+    if (!g) { catchUp(f); return; }
+    if (e.pointerId !== g.pointer) return;
+    f.drag = null;
+    clearTimeout(g.timer);
+    const d = f.draft, q = viewPoint(f, e), p = world(f, q);
+    if (g.kind === "press") select(f, { card: g.node });
+    else if (g.kind === "card" && g.moved) {
+      const at = place(d, g.node);
+      setPlace(d, g.node, e.altKey ? { x: Math.round(at.x), y: Math.round(at.y) } : { x: snap(at.x), y: snap(at.y) });
+    } else if (g.kind === "line") {
+      const target = stepAt(d, p);
+      setNext(d, g.from, g.moved && target != null && canConnect(d, g.from, target) ? target : g.was);
+      if (!g.moved) select(f, { card: g.from });
+    } else if (g.kind === "branch") {
+      const target = stepAt(d, p);
+      setBranch(d, g.from, g.moved && target != null && target !== g.from ? target : g.was);
+      if (!g.moved) select(f, { card: g.from });
+    } else if (g.kind === "new") {
+      // Released on its chip it's a press; on the other controls or off the canvas, nothing.
+      if (inside(g.chip, e)) addStep(f, g.type);
+      else if (g.moved && inside(f.canvas, e) && !inside(f.palette, e) && !inside(f.zoom, e)) {
+        add(f, newStep(f, g.type, { x: snap(p[0] - STEP_W / 2), y: snap(p[1] - STEP_H / 2) }), g.into ?? last(d));
+      }
+    } else if (g.kind === "pan" && !g.moved) {
+      select(f, isOwner() ? linkNear(d, p, (g.touch ? TOUCH_HIT : LINE_HIT) / f.cam.z) : null);
+    }
+    changed(f);
+    catchUp(f);
+  }
+  // A pointer the canvas lost (cancelled, or its capture taken): it's forgotten, so a stale finger
+  // never starts a pinch, and its drag goes back.
+  function lost(f, e) {
+    f.pointers.delete(e.pointerId);
+    if (f.pinch && f.pointers.size < 2) f.pinch = null;
+    if (f.drag?.pointer === e.pointerId) cancelDrag(f);
+  }
+  // Escape, or a lost pointer: everything goes back to where it was before the drag.
+  function cancelDrag(f) {
+    const g = f.drag;
+    if (!g) return false;
+    f.drag = null;
+    clearTimeout(g.timer);
+    const d = f.draft;
+    if (g.kind === "card") setPlace(d, g.node, g.from);
+    else if (g.kind === "line") setNext(d, g.from, g.was);
+    else if (g.kind === "branch") setBranch(d, g.from, g.was);
+    else if (g.kind === "pan") setCam(f, g.from[0], g.from[1], f.cam.z);
+    changed(f);
+    catchUp(f);
+    return true;
+  }
+  function wheel(f, e) {
+    e.preventDefault();
+    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? f.size[1] : 1;
+    if (e.ctrlKey || e.metaKey) zoomAbout(f, viewPoint(f, e), Math.exp(-e.deltaY * unit * 0.01));
+    else {
+      setCam(f, f.cam.x - e.deltaX * unit, f.cam.y - e.deltaY * unit, f.cam.z);
+      f.cam.moved = true;
+    }
+  }
+
+  // Drawing: the world holds the lines, the cards with their ports, and what's being dragged.
+  function drawSoon(f) {
+    if (!f.frame) f.frame = requestAnimationFrame(() => draw(f));
+  }
+  function draw(f) {
+    if (f.frame) cancelAnimationFrame(f.frame);
+    f.frame = 0;
+    const d = f.draft, g = f.drag, ord = order(d), owner = isOwner();
+    f.root.classList.toggle("readonly", !owner);
+    const parts = [linesLayer(f, ord)];
+    if (!d.steps.length) {
+      const at = after(d, START);
+      parts.push(el("div", { class: "wf-slot", id: "workflow-slot", style: `left:${at.x}px;top:${at.y}px;width:${STEP_W}px;height:${STEP_H}px` }, tr("Drag a step here, or press one above.")));
+    }
+    const nodes = [START, ...ord, ...d.steps.map((_, i) => i).filter((i) => !ord.includes(i))];
+    for (const n of nodes) parts.push(cardEl(f, n, ord, owner));
+    const s = f.selected;
+    const middle = !owner ? null : s?.line != null && nextOf(d, s.line) != null ? curve(outPort(d, s.line), inPort(d, nextOf(d, s.line)))[16]
+      : s?.branch != null ? branchRoutes(d).filter(([from]) => from === s.branch).map(([, , pts]) => halfway(pts))[0] : null;
+    if (middle) {
+      parts.push(el("button", { type: "button", class: "wf-line-x", id: "workflow-line-remove", title: tr("Remove this line"), "aria-label": tr("Remove this line"),
+        style: `left:${middle[0] - 10}px;top:${middle[1] - 10}px`, onclick: () => removeSelected(f) }, el("span", {}, icon("x", 12))));
+    }
+    if (g?.kind === "new" && g.moved) {
+      const [x, y] = world(f, g.at);
+      const ghost = stepCard(f, { type: g.type, agent: null, text: "" }, null, true);
+      ghost.classList.add("ghost");
+      ghost.style.cssText = `left:${x - STEP_W / 2}px;top:${y - STEP_H / 2}px;width:${STEP_W}px;height:${STEP_H}px`;
+      parts.push(ghost);
+    }
+    // Drawing again replaces the focused card: focus its new self, without selecting it again.
+    const focus = document.activeElement;
+    const had = f.world.contains(focus) ? focus.closest("[data-card]")?.dataset.card ?? "" : null;
+    f.world.replaceChildren(...parts);
+    if (had != null) {
+      f.quiet = true;
+      ((had && f.world.querySelector(`[data-card="${had}"]`)) || f.canvas).focus({ preventScroll: true });
+      f.quiet = false;
+    }
+    f.canvas.classList.toggle("linking", Boolean(g && (g.kind === "line" || g.kind === "branch")));
+  }
+
+  const SVG = (tag, attrs) => {
+    const node = document.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+    return node;
+  };
+  const xy = (p) => `${p[0].toFixed(1)} ${p[1].toFixed(1)}`;
+  const polyPath = (pts) => `M${pts.map(xy).join("L")}`;
+  function linesLayer(f, ord) {
+    const d = f.draft, g = f.drag, sel = f.selected, hov = f.hover;
+    const layer = SVG("svg", { class: "wf-lines", width: 1, height: 1, "aria-hidden": "true" });
+    // Each in-port's one arrow takes the colour of the line that stands out most.
+    const arrows = new Map();
+    const arrive = (to, cls, rank) => { const a = arrows.get(to); if (!a || rank > a[1]) arrows.set(to, [cls, rank]); };
+    for (const [from, to] of lines(d)) {
+      const a = outPort(d, from), b = inPort(d, to), base = [b[0], b[1] - ARROW_GAP];
+      const [cls, rank] = sel?.line === from ? ["picked", 4] : g?.kind === "new" && g.into === from ? ["lit", 3] : hov?.line === from ? ["hover", 2] : ["", 1];
+      const [c1, c2] = curveControls(a, base);
+      layer.append(SVG("path", { class: `main ${cls}`, d: `M${xy(a)}C${xy(c1)} ${xy(c2)} ${xy(base)}` }));
+      arrive(to, `main ${cls}`, rank);
+    }
+    for (const [from, to, pts] of branchRoutes(d)) {
+      const cls = sel?.branch === from ? "picked" : hov?.branch === from ? "hover" : "";
+      layer.append(SVG("path", { class: `branch ${cls}`, d: polyPath(pts) }));
+      arrive(to, `branch ${cls === "picked" ? cls : ""}`, cls === "picked" ? 4 : 0);
+    }
+    for (const [to, [cls]] of arrows) {
+      const b = inPort(d, to), tip = [b[0], b[1] - PORT / 2], y = tip[1] - ARROW[0], half = ARROW[1] / 2;
+      layer.append(SVG("polygon", { class: `arrow ${cls}`, points: `${xy(tip)} ${xy([tip[0] - half, y])} ${xy([tip[0] + half, y])}` }));
+    }
+    if (g?.kind === "line" && g.moved) layer.append(SVG("path", { class: "main drawing", d: polyPath([outPort(d, g.from), g.to]) }));
+    if (g?.kind === "branch" && g.moved) layer.append(SVG("path", { class: "branch", d: polyPath([branchPort(d, g.from), g.to]) }));
+    return layer;
+  }
+
+  const kindWords = (type) => (type === "approve" ? ["shield-check", tr("Wait for approval")] : ["bot", tr("Ask an agent")]);
+  // A step's card body: its kind and number, who does it, and the first line of what.
+  function stepCard(f, s, number, ghost) {
+    const [glyph, word] = kindWords(s.type);
+    const corner = ghost ? null : number ? el("span", { class: "wf-num" }, String(number)) : el("span", { class: "wf-num warn" }, icon("circle-alert", 12));
+    const me = state.data.me;
+    const [face, name] = s.type === "approve" ? [avatar("person", me.id, me.name, 20), tr("You")]
+      : s.agent != null ? [agentFace(s.agent, 20), agentName(s.agent)]
+      : [el("span", { class: "tile wf-face" }, icon("bot", 12)), ghost ? tr("Ask an agent") : tr("No agent yet")];
+    const first = s.text.split("\n").map((l) => l.trim()).find(Boolean);
+    return el("div", { class: "wf-card", role: "button", "aria-label": word },
+      el("div", { class: "wf-card-head" }, icon(glyph, 12), el("span", {}, word), corner),
+      el("div", { class: "wf-card-who" }, face, el("span", {}, name)),
+      el("div", { class: `wf-card-what${first ? "" : " empty"}` }, first || tr("No instructions yet")));
+  }
+  const port = (kind, x, y, cls) => el("div", { class: `wf-port ${kind}${cls}`, "data-port": kind, style: `left:${x - 12}px;top:${y - 12}px` }, el("i"));
+  // A card, with its ports and branch chip for owners; members see only a connected branch's chip.
+  function cardEl(f, n, ord, owner) {
+    const d = f.draft, g = f.drag, p = place(d, n), [w, h] = size(n);
+    const linking = g && (g.kind === "line" || g.kind === "branch") ? g : null;
+    let card;
+    if (n === START) {
+      card = el("div", { class: "wf-card start", id: "workflow-start", role: "button", "aria-label": tr("Start") },
+        el("div", { class: "wf-start-row" }, el("span", { class: "tile" }, icon("workflow", 16)),
+          el("div", { class: "wf-start-words" }, el("div", { class: "wf-card-name" }, tr("Start")), el("div", { class: "wf-card-what" }, trigger(f)))));
+    } else {
+      const s = d.steps[n], number = ord.indexOf(n) + 1, linked = branchOf(d, n) != null;
+      card = stepCard(f, s, number, false);
+      card.id = `workflow-step-${s.serial}`;
+      if (!number) card.classList.add("loose");
+      const target = linking ? (linking.kind === "line" ? canConnect(d, linking.from, n) : linking.from !== n) : false;
+      if (owner) {
+        card.append(port("in", w / 2, 0, `${reached(d, n) ? " on" : ""}${target ? " target" : ""}`));
+        card.append(port("branch", w, BRANCH_Y, linked ? " on" : ""));
+        card.lastChild.id = `workflow-step-${s.serial}-branch`;
+      }
+      if (owner || linked) {
+        card.append(el("span", { class: `wf-label${linked ? " on" : ""}${f.selected?.branch === n ? " picked" : ""}`, id: `workflow-step-${s.serial}-branch-label`,
+          style: `left:${w + CHIP_GAP}px;top:${BRANCH_Y - CHIP_H / 2}px` }, branchWord(s.type)));
+      }
+    }
+    if (owner) card.append(port("out", w / 2, h, nextOf(d, n) != null ? " on" : ""));
+    card.dataset.card = String(n);
+    card.tabIndex = 0;
+    card.style.cssText = `left:${p.x}px;top:${p.y}px;width:${w}px;height:${h}px`;
+    if (f.selected?.card === n) card.classList.add("selected");
+    if (g?.kind === "card" && g.node === n && (g.moved || g.lifted)) card.classList.add("moving");
+    return card;
+  }
+
+  // Keys on the canvas: Escape drops a drag, then the selection, then a floating panel. ⌘= ⌘- ⌘0
+  // (Ctrl off a Mac) zoom while the focus is in the canvas itself, not the panel, header or footer;
+  // elsewhere they're the browser's. Enter opens the focused card in the panel; arrows move it;
+  // Delete takes the selection away. None of them act while a field has the focus.
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+  document.addEventListener("keydown", (e) => {
+    const f = state.flow;
+    if (!f || state.page !== "workflow" || !live(f)) return;
+    if (e.key === "Escape" && f.drag) {
+      e.preventDefault();
+      f.pointers.clear();
+      cancelDrag(f);
+      return;
+    }
+    const at = document.activeElement;
+    if (!f.root.contains(at)) return;
+    const command = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+    if (command && !e.altKey && ["=", "+", "-", "0"].includes(e.key) && f.canvas.contains(at) && !typing(at)) {
+      e.preventDefault();
+      if (e.key === "0") fit(f);
+      else zoomBy(f, e.key === "-" ? 1 / ZOOM_STEP : ZOOM_STEP);
+      return;
+    }
+    if (e.key === "Escape") {
+      if (f.selected) {
+        e.preventDefault();
+        const fromPanel = f.panel.contains(at);
+        select(f, null, false);
+        if (fromPanel) f.canvas.focus({ preventScroll: true });
+      } else if (f.narrow && f.panelOpen) {
+        e.preventDefault();
+        P().closePanel(f);
+      }
+      return;
+    }
+    if (typing(at) || !f.canvas.contains(at) || e.metaKey || e.ctrlKey || e.altKey) return;
+    const focused = f.world.contains(at) ? at.closest("[data-card]") : null;
+    const owner = isOwner();
+    if (e.key === "Enter" && focused) {
+      e.preventDefault();
+      select(f, { card: Number(focused.dataset.card) }, true);
+      if (f.narrow && !f.panelOpen) { f.panelOpen = true; P().showPanel(f); }
+    } else if (owner && e.key.startsWith("Arrow")) {
+      const n = focused ? Number(focused.dataset.card) : f.selected?.card;
+      const by = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+      if (n == null || !by || (n !== START && !f.draft.steps[n])) return;
+      e.preventDefault();
+      const step = e.shiftKey ? SHOVE : NUDGE, p = place(f.draft, n);
+      setPlace(f.draft, n, { x: p.x + by[0] * step, y: p.y + by[1] * step });
+      changed(f);
+    } else if (owner && (e.key === "Delete" || e.key === "Backspace") && removeSelected(f)) e.preventDefault();
+  }, true);
+  // Leaving the window drops a drag: its pointer's up may never come.
+  window.addEventListener("blur", () => {
+    const f = state.flow;
+    if (!f) return;
+    f.pointers.clear();
+    f.pinch = null;
+    cancelDrag(f);
+  });
+  // A draft with unsaved changes, in any workflow, asks before the tab closes. The listener is
+  // there only while one is, since having one at all keeps the browser from caching the page.
+  const ask = (e) => {
+    e.preventDefault();
+    e.returnValue = "";
+  };
+  let asking = false;
+  function guard() {
+    const now = Object.values(state.flows ?? {}).some((f) => dirty(f));
+    if (now === asking) return;
+    asking = now;
+    if (now) window.addEventListener("beforeunload", ask);
+    else window.removeEventListener("beforeunload", ask);
+  }
+
+  // What the page around the canvas uses (workflow_panel.js), made the first time it's needed.
+  const C = { START, DAYS, order, nextOf, branchOf, setNext, setBranch, canConnect, removeStep, stepName, describe, parseTime, print, dirty, saved, load, select, changed, forget, renumber, guard };
+  let panel = null;
+  const P = () => (panel ??= flowPanel(C));
+
+  return { show, dirty };
+})();

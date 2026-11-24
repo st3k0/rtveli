@@ -36,6 +36,13 @@
   --info-bg: light-dark(#e4f0ff, #132946);
   --warn-bg: light-dark(#ffebd1, #3a2400);
   --bad-bg: light-dark(#ffe9e6, #421c19);
+  /* The workflow canvas's lines and dots, and what floats over it: the desktop's border_strong,
+     warning.border, dots, lift and float. */
+  --border-bold: color-mix(in oklab, var(--bg), var(--ink) 20%);
+  --warn-border: color-mix(in oklab, var(--bg), var(--warn) 35%);
+  --dots: color-mix(in oklab, var(--bg), var(--ink) 14%);
+  --lift: 0 2px 8px rgb(0 0 0 / 0.15);
+  --float: 0 8px 24px rgb(0 0 0 / 0.25);
   /* Space, corners and sizes. */
   --xs: 4px;
   --s: 8px;
@@ -207,7 +214,7 @@ button.send { display: inline-flex; align-items: center; justify-content: center
 
 /* The details beside the chat; in a narrow window they float over it. */
 .details { width: 300px; flex: none; background: var(--bg); border-left: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; }
-.details.floating { position: absolute; top: var(--header); right: 0; bottom: 0; z-index: 5; box-shadow: -8px 0 24px rgb(0 0 0 / 0.25); }
+.details.floating { position: absolute; top: var(--header); right: 0; bottom: 0; z-index: 5; box-shadow: var(--float); }
 .details-body { flex: 1; overflow-y: auto; padding: var(--l); display: flex; flex-direction: column; gap: var(--xl); }
 .details-card { display: flex; flex-direction: column; gap: var(--m); }
 .details-card .who { display: flex; gap: var(--m); align-items: center; }
@@ -632,15 +639,9 @@ dialog .inline input { flex: 1; min-width: 0; }
 .mcp-row input { min-width: 0; }
 .danger-zone { border-top: 1px solid var(--border); margin-top: 16px; padding-top: 12px; }
 .details-card > button { display: inline-flex; gap: 6px; align-items: center; margin-top: 8px; }
-.step-list { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 8px; }
-.step-list strong { margin-right: 4px; }
 .run-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .run-list li { align-items: center; }
 .run-list .grow { flex: 1; }
-.step-editor { display: flex; flex-direction: column; gap: 10px; margin-bottom: 8px; }
-.step-row { border: 1px solid var(--border); border-radius: var(--radius); padding: 8px; display: flex; flex-direction: column; gap: 6px; }
-.step-row select { flex: 1; min-width: 0; }
-dialog .step-branch-row label { margin: 0; white-space: nowrap; color: var(--muted); font: var(--small) var(--sans); }
 .day-row { display: flex; gap: 4px; flex-wrap: wrap; }
 .weekday { height: 26px; padding: 0 10px; border-radius: 13px; box-shadow: none; background: none; color: var(--muted); font: 500 var(--small) var(--sans); }
 .weekday[aria-pressed="true"] { background: color-mix(in oklab, var(--bg), var(--accent) 16%); border-color: color-mix(in srgb, var(--accent) 45%, transparent); color: var(--ink); }

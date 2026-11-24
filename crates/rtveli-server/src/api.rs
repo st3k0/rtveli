@@ -46,8 +46,17 @@ pub fn router_with(engine: Engine, rates: crate::limits::Rates) -> Router {
     Router::new()
         .route("/", get(|| async { file("text/html; charset=utf-8", include_str!("web/index.html")) }))
         .route("/app.js", get(|| async { file("text/javascript; charset=utf-8", include_str!("web/app.js")) }))
+        .route(
+            "/workflow.js",
+            get(|| async { file("text/javascript; charset=utf-8", include_str!("web/workflow.js")) }),
+        )
+        .route(
+            "/workflow_panel.js",
+            get(|| async { file("text/javascript; charset=utf-8", include_str!("web/workflow_panel.js")) }),
+        )
         .route("/icons.js", get(|| async { file("text/javascript; charset=utf-8", include_str!("web/icons.js")) }))
         .route("/style.css", get(|| async { file("text/css; charset=utf-8", include_str!("web/style.css")) }))
+        .route("/workflow.css", get(|| async { file("text/css; charset=utf-8", include_str!("web/workflow.css")) }))
         // The Marketplace's listings, as the desktop app reads them.
         .route("/catalog.json", get(|| async { file("application/json", rtveli_core::CATALOG_JSON) }))
         // What changed lately: the same page the desktop app's Help opens.

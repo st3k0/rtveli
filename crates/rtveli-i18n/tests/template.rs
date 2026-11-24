@@ -1,5 +1,5 @@
 //! `locales/template.json` lists every string the clients translate: each `tr("…")`, `trf("…")`
-//! and `mark("…")` in the desktop app's code, the web client's script and the iOS app's Swift, and
+//! and `mark("…")` in the desktop app's code, the web client's scripts and the iOS app's Swift, and
 //! each count's
 //! `trn(n, "…", "…")`, keyed by its English `other` form with a slot per plural form. This test fails when
 //! it's out of date; `RTVELI_UPDATE_LOCALES=1 cargo test -p rtveli-i18n` writes it again. Each
@@ -143,7 +143,9 @@ fn template() -> BTreeMap<String, Value> {
     let root = root();
     let mut files = Vec::new();
     rust_files(&root.join("crates/rtveli-app/src"), &mut files);
-    files.push(root.join("crates/rtveli-server/src/web/app.js"));
+    for script in ["app.js", "workflow.js", "workflow_panel.js"] {
+        files.push(root.join("crates/rtveli-server/src/web").join(script));
+    }
     swift_files(&root.join("ios/RtveliKit/Sources"), &mut files);
     swift_files(&root.join("ios/Rtveli"), &mut files);
     let mut out = BTreeMap::new();

@@ -156,6 +156,22 @@ fn the_web_client_is_served() {
     assert!(page.contains("<title>Rtveli</title>") && page.contains("/app.js"));
     let script = http().get(format!("{}/app.js", server.url)).call().unwrap().body_mut().read_to_string().unwrap();
     assert!(script.contains("/api/events"));
+    // The workflow canvas and its panel are files of their own, loaded beside it.
+    for (path, inside) in [("/workflow.js", "const flowCanvas"), ("/workflow_panel.js", "function renderWorkflow")] {
+        assert!(page.contains(path), "the page doesn't load {path}");
+        let script = http().get(format!("{}{path}", server.url)).call().unwrap().body_mut().read_to_string().unwrap();
+        assert!(script.contains(inside), "{path} isn't the script");
+    }
+    // So are the page's styles: the canvas's own after the rest, since they build on them.
+    for (path, inside) in [("/style.css", ".browse-setup"), ("/workflow.css", ".wf-canvas")] {
+        let mut answer = http().get(format!("{}{path}", server.url)).call().unwrap();
+        assert_eq!(answer.headers().get("content-type").unwrap(), "text/css; charset=utf-8");
+        assert!(answer.body_mut().read_to_string().unwrap().contains(inside), "{path} isn't the stylesheet");
+    }
+    assert!(
+        page.find("/style.css").zip(page.find("/workflow.css")).is_some_and(|(a, b)| a < b),
+        "workflow.css loads after style.css"
+    );
     // Its mark and its tab's icon are drawings, served as such.
     for (path, inside) in [("/logo.svg", "grape bunch"), ("/icon.svg", "<rect")] {
         let mut answer = http().get(format!("{}{path}", server.url)).call().unwrap();
