@@ -6,6 +6,7 @@ use rtveli_i18n::{tr, trf};
 use rune::{Color, Cx, El, LineCap, Shape, canvas, col, el, icon, row, spacer, text};
 use rune_kit::Kit;
 
+use super::workflow_path::{Path, counted};
 use super::{avatar, icons, style};
 use crate::app::workflow_canvas::{ARROW_GAP, CHIP_GAP, Camera, GRID, STEP_H, STEP_W, Undoable, branch_word, curve};
 use crate::app::{App, ApprovalAt, CanvasDrag, Node, Selected, StepFields, StepType, WorkflowEditor, parse_time};
@@ -46,6 +47,7 @@ pub fn view(app: &App, k: &Kit, cx: &Cx<App>) -> El {
     let camera = &editor.camera;
     let shown = shown(editor, cx);
     let order = editor.order();
+    let path = Path::of(app);
     let world = el().key("workflow-world").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
     let mut world = if shown.fixed {
         let [x, y] = Camera::pan(shown.size, shown.offset, shown.zoom);
@@ -53,7 +55,7 @@ pub fn view(app: &App, k: &Kit, cx: &Cx<App>) -> El {
     } else {
         world.live_offset(&camera.live_pan).live_scale(&camera.live_zoom)
     }
-    .child(lines(editor, k));
+    .child(lines(editor, &path, k));
     if editor.steps.is_empty() {
         world = world.child(slot(editor, k));
     }
@@ -76,7 +78,7 @@ pub fn view(app: &App, k: &Kit, cx: &Cx<App>) -> El {
             Node::Start => start_card(app, k),
             Node::Step(i) => {
                 let mark = marked.filter(|(at, _)| *at == i).map(|(_, status)| status);
-                step_card(app, i, order.iter().position(|&c| c == i).map(|n| n + 1), mark, k)
+                step_card(app, i, order.iter().position(|&c| c == i).map(|n| n + 1), mark, path.visits(i), k)
             }
         };
         // The card being moved draws over the others.
@@ -240,8 +242,9 @@ fn dashes(points: &[[f32; 2]]) -> Vec<Vec<[f32; 2]>> {
     out
 }
 
-/// Every line and branch, the arrows where they arrive, and the one being drawn.
-fn lines(editor: &WorkflowEditor, k: &Kit) -> El {
+/// Every line and branch, the arrows where they arrive, and the one being drawn. Those the shown
+/// run took stand out.
+fn lines(editor: &WorkflowEditor, path: &Path, k: &Kit) -> El {
     let lit = match editor.drag {
         Some(CanvasDrag::New { into, .. }) => into,
         _ => None,
@@ -262,6 +265,8 @@ fn lines(editor: &WorkflowEditor, k: &Kit) -> El {
             (k.c.border_focus, 2.5, 4)
         } else if lit == Some(from) {
             (k.c.border_focus, 1.5, 3)
+        } else if path.took_line(from, to) {
+            (k.c.border_focus, 2.0, 3)
         } else if editor.hover_line == Some(Selected::Line(from)) {
             (k.c.text_muted, 1.5, 2)
         } else {
@@ -274,6 +279,8 @@ fn lines(editor: &WorkflowEditor, k: &Kit) -> El {
     for (from, to, points) in editor.branch_routes() {
         let (color, width, rank) = if editor.selected == Some(Selected::Branch(from)) {
             (k.c.border_focus, 2.5, 4)
+        } else if path.took(from, to, true) {
+            (k.c.border_focus, 2.0, 3)
         } else if editor.hover_line == Some(Selected::Branch(from)) {
             (k.c.warning.fg, 2.25, 0)
         } else {
@@ -516,7 +523,9 @@ fn waiting_rows(app: &App, at: ApprovalAt, line: &str, k: &Kit) -> Vec<El> {
     vec![question, buttons]
 }
 
-fn step_card(app: &App, i: usize, number: Option<usize>, mark: Option<RunMark>, k: &Kit) -> El {
+/// A step's card. `visits` is how many times the shown run was at it: a card it ran more than
+/// once says how often, and one it passed through without stopping there is ringed faintly.
+fn step_card(app: &App, i: usize, number: Option<usize>, mark: Option<RunMark>, visits: usize, k: &Kit) -> El {
     let editor = &app.workflow_editor;
     let Some(step) = editor.steps.get(i) else { return el() };
     let corner = match number {
@@ -539,10 +548,13 @@ fn step_card(app: &App, i: usize, number: Option<usize>, mark: Option<RunMark>, 
         _ => kind_words(step.kind).1,
     };
     let key = format!("workflow-step-{}", step.serial);
+    let count = format!("{key}-count");
     let rows = match mark {
-        None => step_rows(kind_lead(step.kind, k), corner, face, name, &step.text.text, k),
+        None => {
+            step_rows(counted(kind_lead(step.kind, k), visits, count, false, k), corner, face, name, &step.text.text, k)
+        }
         Some(mark) => {
-            let chip = run_chip(app, mark, step, format!("{key}-run"), k);
+            let chip = counted(run_chip(app, mark, step, format!("{key}-run"), k), visits, count, true, k);
             match mark {
                 RunMark::Waiting(at) => {
                     let mut rows = vec![head(chip, corner)];
@@ -557,6 +569,9 @@ fn step_card(app: &App, i: usize, number: Option<usize>, mark: Option<RunMark>, 
     let mut card = node_card(editor, Node::Step(i), key, grows, edge, k).label(label);
     if let Some(mark) = mark {
         card = card.outline(2.0, 3.0, mark.colors(k).0);
+    } else if visits > 0 {
+        // `text_faint` is lost against the card's edge in dark.
+        card = card.outline(1.0, 3.0, k.c.text_muted);
     }
     for part in rows {
         card = card.child(part);

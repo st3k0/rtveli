@@ -306,7 +306,56 @@
         "step": 1,
         "step_id": 2,
         "started_at": 1762855740000,
-        "finished_at": null
+        "finished_at": null,
+        "path": [
+          {
+            "step": 1,
+            "number": 1,
+            "started_at": 1762855740000,
+            "finished_at": 1762855800000,
+            "outcome": {
+              "type": "done"
+            }
+          },
+          {
+            "step": 2,
+            "number": 2,
+            "started_at": 1762855800000,
+            "finished_at": 1762855860000,
+            "outcome": {
+              "type": "rejected",
+              "note": "Bump the version."
+            }
+          },
+          {
+            "step": 1,
+            "number": 1,
+            "started_at": 1762855860000,
+            "finished_at": 1762855920000,
+            "outcome": {
+              "type": "failed",
+              "why": "the tests failed"
+            }
+          },
+          {
+            "step": 3,
+            "number": 3,
+            "started_at": 1762855920000,
+            "finished_at": 1762855980000,
+            "outcome": {
+              "type": "done"
+            }
+          },
+          {
+            "step": 2,
+            "number": 2,
+            "started_at": 1762855980000,
+            "finished_at": null,
+            "outcome": {
+              "type": "waiting"
+            }
+          }
+        ]
       },
       "last_run": null,
       "next_run_at": null,

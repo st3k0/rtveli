@@ -335,8 +335,14 @@ cargo run -p rtveli-app
   schedule, and how it ended. Press
   one and the canvas marks the step where it ended, **Failed here**, **Rejected here** or **Stopped
   here**; a finished run marks none, and its row says when it finished. A pill on the canvas says
-  which run it shows, and its X stops showing it. Only where a run ended is shown, not the way it
-  went, and if that step has since been removed, the panel says so. On a server, owners make, edit, pause and delete workflows
+  which run it shows, and its X stops showing it. A run keeps every step it goes through, so the
+  canvas shows the way it went: each step it passed through has an outline, the lines it took from
+  **Start** on are highlighted, and a step that ran more than once says how often, **2×**. Under the
+  picked run, or under the live one, the panel lists its steps in order: each step's number, its
+  agent or **Your approval**, when it started and how it went (**Done**, **Approved**, **Rejected**
+  with your note, **Failed** with why, **Stopped**); press one to see that step on the canvas. Runs
+  from before Rtveli kept this show only where they ended, and if that step has since been removed,
+  the panel says so. On a server, owners make, edit, pause and delete workflows
   in the web client too, on the same canvas, with **Save** and **Cancel** at the foot of the page.
   On a touch screen, hold a card to pick it up; one finger moves the canvas and two fingers zoom. A
   tap selects one step: there's no way yet to select several by touch. In

@@ -352,6 +352,20 @@ const MIGRATIONS: &[&str] = &[
     r#"
     ALTER TABLE workflow_runs ADD COLUMN step_id INTEGER NOT NULL DEFAULT 0;
     "#,
+    // 28: every step a run goes through, in order, so a run's path can be shown. Runs from
+    // before have none.
+    r#"
+    CREATE TABLE workflow_run_steps (
+        run_id      INTEGER NOT NULL REFERENCES workflow_runs(id) ON DELETE CASCADE,
+        seq         INTEGER NOT NULL,         -- 0, 1, 2… in the order the run went through them
+        step_id     INTEGER NOT NULL,
+        number      INTEGER NOT NULL,         -- the step's place in the list when it ran, from 1
+        started_at  INTEGER NOT NULL,
+        finished_at INTEGER,
+        outcome     TEXT    NOT NULL,         -- JSON rtveli_model::StepOutcome
+        PRIMARY KEY (run_id, seq)
+    ) STRICT;
+    "#,
 ];
 
 /// The schema version this build writes.

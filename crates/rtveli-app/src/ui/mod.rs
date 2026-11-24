@@ -40,6 +40,7 @@ pub mod time;
 mod topbar;
 mod workflow_canvas;
 mod workflow_editor;
+pub(crate) mod workflow_path;
 mod workflow_run;
 
 use std::sync::OnceLock;

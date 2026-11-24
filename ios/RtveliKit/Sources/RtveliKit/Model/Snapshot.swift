@@ -540,8 +540,38 @@ public struct Run: Decodable, Hashable, Sendable {
     public var id: RunID
     /// `running`, `awaiting_approval`, `done`, `rejected`, `failed`, `cancelled`.
     public var status: String
+    /// Every step the run went through, in order; nil for runs from before paths were kept. The
+    /// app doesn't show it yet: the desktop and web canvases do.
+    public var path: [RunStep]?
 
     public var awaitsApproval: Bool { status == "awaiting_approval" }
+}
+
+/// One time a run went through a step.
+public struct RunStep: Decodable, Hashable, Sendable {
+    public var step: StepID
+    /// The step's place in the list when it ran, from 1.
+    public var number: Int
+    public var startedAt: Timestamp
+    public var finishedAt: Timestamp?
+    public var outcome: StepOutcome
+
+    enum CodingKeys: String, CodingKey {
+        case step, number, outcome
+        case startedAt = "started_at"
+        case finishedAt = "finished_at"
+    }
+}
+
+/// How a run's time on one step went.
+public struct StepOutcome: Decodable, Hashable, Sendable {
+    /// `running`, `waiting`, `done`, `approved`, `rejected`, `failed`, `stopped`; a string, so one
+    /// a newer server adds still decodes.
+    public var type: String
+    /// What the person said when rejecting, if anything.
+    public var note: String?
+    /// Why the step failed.
+    public var why: String?
 }
 
 /// How much of a provider's plan is used: one window each for the five hours and the week, as

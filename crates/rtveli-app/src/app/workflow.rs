@@ -342,6 +342,17 @@ impl App {
         self.select_card(Node::Step(step));
     }
 
+    /// A row of a run's steps in the panel: select its card, brought to the middle when it's out
+    /// of view.
+    pub fn show_path_step(&mut self, step: usize) {
+        let editor = &mut self.workflow_editor;
+        let camera = &editor.camera;
+        if !editor.in_view_at(Node::Step(step), camera.offset, camera.zoom, camera.size) {
+            editor.centre_on(Node::Step(step));
+        }
+        self.select_card(Node::Step(step));
+    }
+
     /// The card `run` is (or ended) at: the draft's step with its step's id, or for a run saved
     /// before steps had ids, the step at its place in the saved workflow. `None` when the draft
     /// has no such step, because it was removed.

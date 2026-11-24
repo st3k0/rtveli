@@ -109,7 +109,12 @@ fn panel(app: &App, k: &Kit) -> El {
         k,
     ));
     if let Some(id) = editor.workflow {
-        fields = fields.child(status_line(app, id, k)).child(past_runs(app, k));
+        // The run going on now, step by step, under how it stands.
+        let mut status = col().w_full().gap(style::S).child(status_line(app, id, k));
+        if let Some(steps) = app.core.active_run(id).and_then(|run| super::workflow_path::list(app, run, k)) {
+            status = status.child(steps);
+        }
+        fields = fields.child(status).child(past_runs(app, k));
     }
     col().key("workflow-panel").h_full().fill(k.c.bg_base).child(super::scrolling("workflow-panel-scroll", fields))
 }
@@ -569,6 +574,9 @@ fn past_runs(app: &App, k: &Kit) -> El {
                 .on_press(move |s: &mut App| s.select_workflow_run(id));
         }
         list = list.child(item);
+        if let Some(steps) = super::workflow_path::list(app, run, k).filter(|_| chosen) {
+            list = list.child(steps.pl(15.0));
+        }
     }
     form::group(mark("Past runs"), mark("The latest 20, newest first."), list, k)
 }

@@ -7,11 +7,12 @@
 //! rejection goes to `on_reject`, or ends the run). A run follows its step by id, so editing the
 //! workflow mid-run keeps it on the same step; removing that step, or changing its kind, stops the
 //! run. Branches can loop, so a step runs at most
-//! [`MAX_STEP_RUNS`] times in one run. Runs are stored as they go.
+//! [`MAX_STEP_RUNS`] times in one run. Runs are stored as they go, with their path: every step
+//! they went through and how it went.
 
 use rtveli_model::{
-    ActivityKind, AgentRef, Author, ChannelId, MessageBody, Next, Run, RunId, RunStatus, RunTrigger, Step, StepId,
-    StepKind, Timestamp, Workflow, WorkflowId, WorkflowSpec,
+    ActivityKind, AgentRef, Author, ChannelId, MessageBody, Next, Run, RunId, RunStatus, RunStep, RunTrigger, Step,
+    StepId, StepKind, StepOutcome, Timestamp, Workflow, WorkflowId, WorkflowSpec,
 };
 use rtveli_store::StoreError;
 
@@ -181,22 +182,35 @@ impl Core {
             return self.finish(run_id, RunStatus::Failed, "the step it was going on to was removed");
         };
         let number = index + 1;
-        self.update_run(run_id, |run| {
-            run.step = index;
-            run.step_id = step.id;
-        });
         // Steps without ids were saved before branches, so they can't go round.
-        if step.id != StepId::default() {
+        let used_up = step.id != StepId::default() && {
             let count = self.step_counts.entry((run_id, step.id)).or_insert(0);
             *count += 1;
-            if *count > MAX_STEP_RUNS {
-                return self.finish(
-                    run_id,
-                    RunStatus::Failed,
-                    &format!("step {number} ran {MAX_STEP_RUNS} times in this run"),
-                );
+            *count > MAX_STEP_RUNS
+        };
+        let outcome = match step.kind {
+            StepKind::Ask { .. } => StepOutcome::Running,
+            StepKind::Approve { .. } => StepOutcome::Waiting,
+        };
+        let to_step = |run: &mut Run| {
+            run.step = index;
+            run.step_id = step.id;
+            // A step that has run its last time doesn't start again, so the path doesn't show it.
+            if !used_up {
+                let started_at = Timestamp::now();
+                run.path.push(RunStep { step: step.id, number, started_at, finished_at: None, outcome });
             }
+        };
+        if used_up {
+            // The run's end stores it, with the step before closed, in one write.
+            self.change_run(run_id, to_step);
+            return self.finish(
+                run_id,
+                RunStatus::Failed,
+                &format!("step {number} ran {MAX_STEP_RUNS} times in this run"),
+            );
         }
+        self.update_run(run_id, to_step);
         let status = match step.kind {
             StepKind::Ask { agent, text, .. } => {
                 let Some(name) = self.agent(agent).map(|a| a.name().to_string()) else {
@@ -277,9 +291,14 @@ impl Core {
         }
         let Some((flow, index)) = self.current_step(&run) else { return };
         let number = index + 1;
+        // The step closes here and is stored with whatever comes next: the next step's start or
+        // the run's end.
         if ok {
+            self.change_run(run_id, |run| end_step(run, StepOutcome::Done));
             return self.go_on(run_id, &flow.spec, index);
         }
+        let failed = StepOutcome::Failed { why: why.trim().trim_end_matches('.').to_string() };
+        self.change_run(run_id, |run| end_step(run, failed));
         let Some(target) = flow.spec.steps[index].branch().and_then(|id| flow.spec.step_index(id)) else {
             return self.finish(run_id, RunStatus::Failed, &format!("step {number} didn't finish: {why}"));
         };
@@ -334,7 +353,12 @@ impl Core {
                 },
             );
         }
-        self.update_run(run_id, |run| run.status = RunStatus::Running);
+        let answer = if approve { StepOutcome::Approved } else { StepOutcome::Rejected { note: note.clone() } };
+        // Stored with the next step's start or the run's end, which every path below goes on to.
+        self.change_run(run_id, |run| {
+            run.status = RunStatus::Running;
+            end_step(run, answer);
+        });
         if let Some((flow, index)) = self.current_step(&run) {
             let step = &flow.spec.steps[index];
             let target = step.branch().and_then(|id| flow.spec.step_index(id));
@@ -398,6 +422,15 @@ impl Core {
         let mut run = self.runs.remove(index);
         run.status = status;
         run.finished_at = Some(Timestamp::now());
+        // The step still going ends with the run; one already answered or finished keeps its
+        // outcome.
+        let outcome = match status {
+            RunStatus::Done => StepOutcome::Done,
+            RunStatus::Rejected => StepOutcome::Rejected { note: None },
+            RunStatus::Failed => StepOutcome::Failed { why: why.to_string() },
+            RunStatus::Cancelled | RunStatus::Running | RunStatus::AwaitingApproval => StepOutcome::Stopped,
+        };
+        end_step(&mut run, outcome);
         if let Err(e) = self.store.update_run(&run) {
             tracing::error!(run = %run.id, "could not store a run: {e}");
         }
@@ -425,6 +458,15 @@ impl Core {
         change(run);
         if let Err(e) = self.store.update_run(run) {
             tracing::error!(run = %run_id, "could not store a run: {e}");
+        }
+    }
+
+    /// Change the run without storing it, for a step that closes when the next one starts: the
+    /// caller goes on to [`Self::advance`] or [`Self::finish`], whose write stores both, so a
+    /// stored path never ends in a closed step while its run is still on it.
+    fn change_run(&mut self, run_id: RunId, change: impl FnOnce(&mut Run)) {
+        if let Some(run) = self.runs.iter_mut().find(|r| r.id == run_id) {
+            change(run);
         }
     }
 
@@ -490,8 +532,9 @@ impl Core {
         Ok(())
     }
 
-    /// Runs found in the store at start: those waiting for approval keep waiting; those that were
-    /// mid-step lost their agent's session and stop, saying so.
+    /// Runs found in the store at start: those waiting for approval keep waiting, with the times
+    /// each step has run counted from their paths; those that were mid-step lost their agent's
+    /// session and stop, saying so.
     pub(super) fn restore_runs(&mut self) -> Result<(), StoreError> {
         for workflow in &self.workflows {
             if let Some(run) = self.store.latest_run(workflow.id)? {
@@ -509,6 +552,15 @@ impl Core {
                 _ => false,
             };
             let lost = run.status == RunStatus::AwaitingApproval && !waiting;
+            // The times each step has run so far count toward its limit after a restart too.
+            if waiting {
+                for step in run.path.iter().filter(|s| s.step != StepId::default()) {
+                    *self.step_counts.entry((id, step.step)).or_insert(0) += 1;
+                }
+            }
+            if !waiting && !lost {
+                reopen_step(&mut run);
+            }
             self.runs.push(run);
             if lost {
                 self.finish(id, RunStatus::Failed, "the step it was waiting on was removed");
@@ -530,6 +582,33 @@ impl Core {
             }
         }
     }
+}
+
+/// End the run's latest step with `outcome`, now, if it is still going.
+fn end_step(run: &mut Run, outcome: StepOutcome) {
+    if let Some(last) = run.path.last_mut().filter(|step| step.outcome.is_open()) {
+        last.outcome = outcome;
+        last.finished_at = Some(Timestamp::now());
+    }
+}
+
+/// Give a run that stopped mid-step an open entry for the step it is on, so ending the run fails
+/// that entry. Builds before one write closed a step and opened the next could stop between the
+/// two, leaving the path's last step closed (Done, Approved) while the run went on: that run gets
+/// a new entry for its step, starting when the last one finished, which the run's end then marks
+/// failed.
+fn reopen_step(run: &mut Run) {
+    if run.path.last().is_some_and(|step| step.outcome.is_open()) {
+        return;
+    }
+    let started_at = run.path.last().and_then(|step| step.finished_at).unwrap_or(run.started_at);
+    run.path.push(RunStep {
+        step: run.step_id,
+        number: run.step + 1,
+        started_at,
+        finished_at: None,
+        outcome: StepOutcome::Running,
+    });
 }
 
 /// "goes back to" a step at or before `from` in the list, "goes on to" one after it.
