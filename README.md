@@ -345,7 +345,8 @@ cargo run -p rtveli-app
   the panel says so. On a server, owners make, edit, pause and delete workflows
   in the web client too, on the same canvas, with **Save** and **Cancel** at the foot of the page.
   On a touch screen, hold a card to pick it up; one finger moves the canvas and two fingers zoom. A
-  tap selects one step: there's no way yet to select several by touch. In
+  tap selects one step; to select several, press **Select**, then tap steps or drag on empty space
+  to draw a box, and press **Done** when finished. In
   a narrow window the panel floats over the canvas, and on a phone it rises as a sheet from the
   bottom. Members see the same canvas without changing it, answer an approval from its card, and anyone
   presses **Run now**. Changes

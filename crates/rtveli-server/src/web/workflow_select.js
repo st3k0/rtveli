@@ -2,18 +2,49 @@
 // desktop's: Shift- or ⌘-click adds a card or takes it away, a Shift-drag on the background draws a
 // box that adds every step card it touches, ⌘A takes every step, and ⌘D or the panel's buttons
 // duplicate them. Start can be selected with the steps, to move it along, but is never duplicated
-// or removed. Only owners do any of it; touch has none of it. workflow.js makes this once, with
-// the canvas's own helpers as C, the first time it needs it.
+// or removed. A touch screen has no Shift or ⌘, so it has select mode instead: the palette's Select
+// chip turns it on, then a tap adds a card or takes it away, a one-finger drag on the background
+// draws the box, and a long press on a selected card lifts them all (workflow_pointer.js). It isn't
+// part of the draft or its undo history. Only owners do any of it. workflow.js makes this once,
+// with the canvas's own helpers as C, the first time it needs it.
 "use strict";
 
 function flowSelect(C) {
   // Copies go this far right and down from their originals, before snapping.
   const OFFSET = 32;
 
-  // A card added to the selection, or taken out of it.
+  // A card added to the selection, or taken out of it. In select mode the sheet opens only for two
+  // or more, so it doesn't cover the cards still to be tapped.
   function toggle(f, n) {
-    const now = C.cardsOf(f.selected);
-    C.select(f, C.pick(now.includes(n) ? now.filter((m) => m !== n) : [...now, n]));
+    const now = C.cardsOf(f.selected), next = C.pick(now.includes(n) ? now.filter((m) => m !== n) : [...now, n]);
+    C.select(f, next, !f.picking || Boolean(next?.cards));
+  }
+
+  // The palette's Select chip, shown on touch screens (workflow.css), and the bar that says what
+  // select mode does, under the palette.
+  function chip(f) {
+    f.pickChip = el("button", { type: "button", class: "wf-pill wf-add wf-select-mode", id: "workflow-select-mode", "aria-pressed": "false",
+      onclick: () => mode(f, !f.picking) }, icon("square", 14), el("span", {}, tr("Select")));
+    f.pickHint = el("div", { class: "wf-select-hint", id: "workflow-select-hint", hidden: true }, tr("Tap steps to select them, or drag on empty space to draw a box."));
+    return [f.pickChip, f.pickHint];
+  }
+  // Select mode on or off. Ending it keeps the selection.
+  function mode(f, on) {
+    f.picking = on && isOwner();
+    f.root.classList.toggle("picking", f.picking);
+    f.pickChip.setAttribute("aria-pressed", String(f.picking));
+    f.pickChip.lastChild.textContent = f.picking ? tr("Done") : tr("Select");
+    f.pickHint.hidden = !f.picking;
+    if (f.picking) requestAnimationFrame(() => clearHint(f));
+  }
+  // The bar sits over the canvas: when it would cover a card, move the canvas down just enough.
+  function clearHint(f) {
+    if (f.pickHint.hidden) return;
+    const bar = f.pickHint.getBoundingClientRect();
+    const tops = [...f.root.querySelectorAll(".wf-card")].map((c) => c.getBoundingClientRect())
+      .filter((r) => r.bottom > bar.top && r.left < bar.right && r.right > bar.left).map((r) => r.top);
+    const dy = tops.length ? bar.bottom + 8 - Math.min(...tops) : 0;
+    if (dy > 0) C.setCam(f, f.cam.x, f.cam.y + dy, f.cam.z);
   }
   // ⌘A: every step (Start stays where it is unless picked too).
   function all(f) {
@@ -61,8 +92,14 @@ function flowSelect(C) {
   }
 
   // ⌘A while the canvas has the focus, and ⌘D anywhere in the editor, outside a text field. ⌘D
-  // never reaches the browser there, which would bookmark the page. True when the key was taken.
+  // never reaches the browser there, which would bookmark the page. Escape ends select mode first.
+  // True when the key was taken.
   function key(f, e, at, command) {
+    if (e.key === "Escape" && f.picking && !typing(at)) {
+      e.preventDefault();
+      mode(f, false);
+      return true;
+    }
     const k = e.key.toLowerCase();
     if (!command || e.altKey || e.shiftKey || !isOwner() || typing(at) || (k !== "a" && k !== "d")) return false;
     if (k === "a" && !f.canvas.contains(at)) return false;
@@ -72,5 +109,5 @@ function flowSelect(C) {
     return true;
   }
 
-  return { toggle, all, drawBox, endBox, duplicate, key };
+  return { toggle, all, drawBox, endBox, duplicate, key, chip, mode };
 }
