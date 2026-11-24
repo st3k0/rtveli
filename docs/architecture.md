@@ -338,7 +338,7 @@ in the computer's time zone, computed with `jiff` so daylight-saving changes com
   Dragging, arrows and Delete act on the whole group, and the panel then shows "{count} steps
   selected", counting steps only. Duplicating copies the selected steps (never Start) with fresh ids,
   32 right and 32 down: links among the copies are pointed at the copies, links out kept, and the
-  copies become the group. Touch has no group gestures yet. Each
+  copies become the group. On touch screens the web has a select mode (`web/workflow_select.js`, the palette's Select chip): taps add to the group and a one-finger drag on empty space draws the box, while two fingers still pan and zoom. Each
   workflow's editor, by id or `new` for one not yet saved, keeps its draft and one DOM root in
   `state.flows`, put back on the page rather than rebuilt when the client refetches, so a server
   change never interrupts a drag and an unsaved draft survives going to other pages. A change from

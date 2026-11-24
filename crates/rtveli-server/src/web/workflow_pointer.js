@@ -2,8 +2,9 @@
 // the canvas, which holds the capture, since a card's own element is drawn again while it moves.
 // A press picks, drags a card (with the rest of the selection), a line, a branch or a new step from
 // the palette, or pans; Shift- or ⌘-click adds a card to the selection or takes it away, and a
-// Shift-drag on the background draws a selection box (workflow_select.js); two fingers pinch; the
-// wheel pans, or zooms with ⌘ or Ctrl. Members only pan, zoom and pick one card.
+// Shift-drag on the background draws a selection box (workflow_select.js), as a tap and a drag do in
+// select mode; two fingers pinch; the wheel pans, or zooms with ⌘ or Ctrl. Members only pan, zoom
+// and pick one card.
 // workflow.js makes this once, with the canvas's own helpers as C, the first time it needs it.
 "use strict";
 
@@ -20,7 +21,7 @@ function flowPointer(C) {
   function down(f, e) {
     if (e.pointerType === "mouse" && e.button !== 0) return;
     // A run's buttons and note, and the pill, are pressed, never selected or dragged with their card.
-    if (e.target.closest(".wf-zoom, .wf-undo, .wf-line-x, .wf-run-act, .wf-run-pill")) return;
+    if (e.target.closest(".wf-zoom, .wf-undo, .wf-line-x, .wf-run-act, .wf-run-pill, .wf-select-mode")) return;
     const q = viewPoint(f, e);
     f.pointers.set(e.pointerId, q);
     // A drag still going (its pointer's up was lost, or a second finger came) goes back first.
@@ -33,11 +34,14 @@ function flowPointer(C) {
     }
     if (f.pointers.size > 2) return;
     const d = f.draft, owner = isOwner(), touch = e.pointerType === "touch";
-    const mine = (sel) => (owner ? e.target.closest(sel) : null);
-    const chip = mine("[data-add]"), label = mine(".wf-label.on"), port = mine("[data-port]"), card = e.target.closest("[data-card]");
+    // A finger seen once shows the palette's Select chip, on any screen (workflow.css).
+    if (touch) document.documentElement.classList.add("wf-touch");
+    // In select mode a card's ports and branch chip are part of the card, to tap.
+    const mine = (sel) => (owner ? e.target.closest(sel) : null), edges = (sel) => (f.picking ? null : mine(sel));
+    const chip = mine("[data-add]"), label = edges(".wf-label.on"), port = edges("[data-port]"), card = e.target.closest("[data-card]");
     const n = card ? Number(card.dataset.card) : null;
-    // Shift, or ⌘ (Ctrl off a Mac), with a mouse: the press adds to the selection.
-    const adding = owner && !touch && (e.shiftKey || (C.mac ? e.metaKey : e.ctrlKey));
+    // Select mode, or Shift or ⌘ (Ctrl off a Mac) with a mouse: the press adds to the selection.
+    const adding = owner && (f.picking || (!touch && (e.shiftKey || (C.mac ? e.metaKey : e.ctrlKey))));
     if (chip) f.drag = { kind: "new", type: chip.dataset.add, chip, at: q };
     else if (label) { select(f, { branch: n }); return; }
     else if (port?.dataset.port === "out") f.drag = { kind: "line", from: n, was: nextOf(d, n), to: outPort(d, n) };
@@ -56,18 +60,22 @@ function flowPointer(C) {
       const group = cardsOf(f.selected);
       if (!group.includes(n)) { f.canvas.focus({ preventScroll: true }); e.preventDefault(); return; }
       f.drag = { kind: "card", node: n, from: { ...place(d, n) }, group: group.map((m) => [m, { ...place(d, m) }]), only: !adding && group.length > 1 };
-    } else if (adding && e.shiftKey) f.drag = { kind: "box", was: f.selected, base: cardsOf(f.selected) };
+    } else if (adding && (e.shiftKey || f.picking)) f.drag = { kind: "box", was: f.selected, base: cardsOf(f.selected) };
     else f.drag = { kind: "pan", from: [f.cam.x, f.cam.y] };
     Object.assign(f.drag, { q0: q, moved: false, pointer: e.pointerId, touch });
     f.canvas.setPointerCapture(e.pointerId);
     f.canvas.focus({ preventScroll: true });
     e.preventDefault();
   }
-  // A held card is picked up, and shows it, but only moving it moves it.
+  // A held card is picked up, and shows it, but only moving it moves it. In select mode it joins
+  // the selection, and the selection is lifted with it.
   function lift(f, g) {
     if (f.drag !== g || g.kind !== "press") return;
     Object.assign(g, { kind: "card", lifted: true });
-    select(f, { card: g.node });
+    if (!f.picking) { select(f, { card: g.node }); return; }
+    if (!cardsOf(f.selected).includes(g.node)) C.S().toggle(f, g.node);
+    g.group = cardsOf(f.selected).map((m) => [m, { ...place(f.draft, m) }]);
+    drawSoon(f);
   }
   function move(f, e) {
     const q = viewPoint(f, e);
@@ -123,7 +131,10 @@ function flowPointer(C) {
     f.drag = null;
     clearTimeout(g.timer);
     const d = f.draft, q = viewPoint(f, e), p = world(f, q);
-    if (g.kind === "press") select(f, { card: g.node });
+    if (g.kind === "press") {
+      if (f.picking) C.S().toggle(f, g.node);
+      else select(f, { card: g.node });
+    }
     else if (g.kind === "card" && g.moved) {
       // The dragged card snaps (or with ⌥ doesn't), and the others move as far as it did.
       const at = place(d, g.node), to = e.altKey ? { x: Math.round(at.x), y: Math.round(at.y) } : { x: snap(at.x), y: snap(at.y) };
