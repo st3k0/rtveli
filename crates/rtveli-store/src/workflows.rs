@@ -1,5 +1,5 @@
 use rtveli_model::{
-    ChannelId, Run, RunId, RunStatus, RunTrigger, Schedule, Step, Timestamp, Workflow, WorkflowId, WorkflowSpec,
+    ChannelId, Point, Run, RunId, RunStatus, RunTrigger, Schedule, Step, Timestamp, Workflow, WorkflowId, WorkflowSpec,
 };
 use rusqlite::{OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
@@ -12,6 +12,9 @@ struct Definition {
     schedule: Option<Schedule>,
     steps: Vec<Step>,
     enabled: bool,
+    // Older definitions were saved before the Start card could be placed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    start_at: Option<Point>,
 }
 
 const RUN_COLUMNS: &str = "id, workflow_id, trigger, status, step, started_at, finished_at";
@@ -35,6 +38,7 @@ impl Store {
                     schedule: definition.schedule,
                     steps: definition.steps,
                     enabled: definition.enabled,
+                    start_at: definition.start_at,
                 },
             })
         })
@@ -157,7 +161,12 @@ impl Store {
 }
 
 fn definition_json(spec: &WorkflowSpec) -> Result<String> {
-    let definition = Definition { schedule: spec.schedule.clone(), steps: spec.steps.clone(), enabled: spec.enabled };
+    let definition = Definition {
+        schedule: spec.schedule.clone(),
+        steps: spec.steps.clone(),
+        enabled: spec.enabled,
+        start_at: spec.start_at,
+    };
     Ok(serde_json::to_string(&definition)?)
 }
 

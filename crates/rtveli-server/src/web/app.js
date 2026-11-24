@@ -765,7 +765,7 @@ function renderWorkflow(data) {
   if (state.runs.seen !== runKey(w)) loadRuns(w);
   const channel = channelOf(w.channel);
   const timing = !w.enabled ? tr("Paused") : w.schedule_text ? (w.next_run_text ? trf("{schedule} · next {when}", { schedule: w.schedule_text, when: w.next_run_text }) : w.schedule_text) : tr("By hand");
-  const spec = { name: w.name, channel: w.channel, schedule: w.schedule, steps: w.steps, enabled: w.enabled };
+  const spec = { name: w.name, channel: w.channel, schedule: w.schedule, steps: w.steps, enabled: w.enabled, ...(w.start_at ? { start_at: w.start_at } : {}) };
   const steps = w.steps.map((s, i) => el("li", { id: `workflow-step-${i}` },
     el("strong", {}, s.type === "approve" ? tr("Approval") : agentName(s.agent)), " ", el("span", {}, s.text)));
   const runs = state.runs;
@@ -840,6 +840,10 @@ function workflowDialog(workflow) {
     kind.addEventListener("change", showAgent);
     showAgent();
     line.fillAgents = fillAgents;
+    // The id and canvas position aren't edited here, but sending them back keeps the step the same
+    // step, wherever the desktop's canvas drew it. A new row has neither; the core numbers it.
+    line.stepId = step.id;
+    line.stepAt = step.at;
     return line;
   };
   stepList.append(...(workflow?.steps ?? [{ type: "ask", agent: membersOf()[0], text: "" }]).map(stepRow));
@@ -876,12 +880,14 @@ function workflowDialog(workflow) {
     const steps = [...stepList.children].map((row) => {
       const type = row.querySelector(".step-kind").value;
       const text = row.querySelector(".step-text").value;
-      if (type === "approve") return { type, text };
+      const kept = { ...(row.stepId ? { id: row.stepId } : {}), ...(row.stepAt ? { at: row.stepAt } : {}) };
+      if (type === "approve") return { ...kept, type, text };
       const agent = Number(row.querySelector(".step-agent").value);
       if (!agent) throw new Error(tr("Each step for an agent needs one from the channel."));
-      return { type, agent, text };
+      return { ...kept, type, agent, text };
     });
-    const spec = { name: name.value, channel: Number(channel.value), schedule, steps, enabled: !paused.checked };
+    // Where the desktop canvas put Start; a save here mustn't move it.
+    const spec = { name: name.value, channel: Number(channel.value), schedule, steps, enabled: !paused.checked, ...(workflow?.start_at ? { start_at: workflow.start_at } : {}) };
     const command = workflow ? { command: "update_workflow", workflow: workflow.id, spec } : { command: "create_workflow", spec };
     const answer = await api("/api/command", { method: "POST", body: JSON.stringify(command) });
     if (answer.outcome?.WorkflowCreated != null) {

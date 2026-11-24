@@ -44,7 +44,7 @@ export const PROVIDERS: { name: string; kind: "tried" | "untried" | "chat" }[] =
 export const MORE: { title: string; text: string; shot: ShotName }[] = [
   {
     title: "Workflows on a schedule",
-    text: "Save steps for agents, with a stop for your approval where you want one. Run them by hand, or every Monday at 9:00.",
+    text: "Lay out steps for agents on a canvas, with a stop for your approval where you want one, and connect them in the order they run. Run them by hand, or every Monday at 9:00.",
     shot: "workflow",
   },
   {

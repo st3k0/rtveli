@@ -43,6 +43,7 @@ mod spend;
 mod suggest;
 mod tasks;
 mod workflow;
+pub mod workflow_canvas;
 
 pub use activity::ActivityView;
 pub use agent::{AgentEditor, Picker, ProviderFields, Which, hint, short_label};
@@ -66,7 +67,8 @@ pub use spend::UsageView;
 use suggest::Suggest;
 pub use suggest::Suggestion;
 pub use tasks::{Import, TaskForm};
-pub use workflow::{StepKind, WorkflowEditor};
+pub use workflow::{StepType, WorkflowEditor, parse_time};
+pub use workflow_canvas::{CanvasDrag, Node, Selected};
 
 /// What the main pane shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

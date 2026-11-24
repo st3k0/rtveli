@@ -296,11 +296,22 @@ cargo run -p rtveli-app
   far. With a fallback set, an agent whose plan hits its limit moves there by itself and carries on.
 
 - **Workflows** run in a channel. Each step either asks an agent to do something (the next step waits
-  for its turn to end) or waits for your approval, shown as a card with Approve and Reject. Schedules use
+  for its turn to end) or waits for your approval, shown as a card with Approve and Reject. In the
+  desktop app you build a workflow on a canvas, where its steps are cards flowing down from
+  **Start**. Drag **Ask an agent** or **Wait for approval** onto the canvas (dropped on a line, it goes
+  there), or press one to add it after the last step. Drag a card, or **Start**, to move it: it snaps
+  to a grid, or lands just where you drop it with Option held. Drag from the dot
+  on its bottom edge to the top of another card to connect them: steps run in the order of that
+  chain. A step left unconnected keeps the workflow from saving, and the editor names it. Press a
+  card to choose its agent, what to do and what it **Goes on to** in the panel beside the canvas, or
+  to remove it; press a line to remove it. Drag the background or scroll to look around, and zoom
+  with Cmd-scroll, a pinch, **−**, **+** and **Fit**, or Cmd+=, Cmd+- and Cmd+0. From the keyboard,
+  Tab goes through the cards, the arrows move one, Delete removes it and Return opens it. Schedules use
   the computer's time; a run missed by less than a day (asleep, or Rtveli closed) happens when Rtveli is
   next open, and older ones are skipped. A workflow's page lists its last 20 runs: when each started,
   by hand or on schedule, and how it ended. On a server, owners make, edit, pause and delete workflows
-  in the web client too, and anyone runs them.
+  in the web client too, with a form that keeps the canvas's layout when it saves, and anyone runs
+  them.
 
 Data lives in `~/Library/Application Support/run.rtveli.Rtveli` on macOS (`~/.local/share/rtveli` on Linux).
 `RTVELI_DATA_DIR=/some/folder` uses another place. New agents work in `~/Rtveli/<name>` unless you choose

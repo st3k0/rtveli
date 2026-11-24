@@ -630,6 +630,55 @@ fn a_workflows_runs_are_listed_for_anyone() {
     assert_eq!(server.get(&server.lela, "/api/workflows/999/runs").0, 404);
 }
 
+/// Saving a workflow the way the web's form does keeps each step's id and canvas position, even
+/// when the steps are reordered or a step changes kind; a new step gets a fresh id. Pausing it the
+/// way the web's button does leaves the Start card where the desktop canvas put it.
+#[test]
+fn editing_a_workflow_on_the_web_keeps_its_steps_ids_and_positions() {
+    let server = server();
+    let (_, state) = server.get(&server.owner, "/api/state");
+    let report = ids(&state, "workflows", "Harvest notes");
+    let flow = state["workflows"].as_array().unwrap().iter().find(|w| w["id"] == report).unwrap().clone();
+    let ids_of = |flow: &serde_json::Value| -> Vec<u64> {
+        flow["steps"].as_array().unwrap().iter().map(|s| s["id"].as_u64().unwrap()).collect()
+    };
+    assert_eq!(ids_of(&flow), [1, 2, 3]);
+    let eka = ids(&state, "agents", "Eka");
+    let spec = json!({
+        "name": "Harvest notes", "channel": flow["channel"], "schedule": flow["schedule"],
+        "steps": [
+            { "id": 3, "at": { "x": -40, "y": 120 }, "type": "ask", "agent": eka, "text": "Publish the harvest notes." },
+            { "id": 2, "type": "ask", "agent": eka, "text": "Check `notes.md` before it goes out." },
+            { "type": "approve", "text": "Publish the notes?" },
+        ],
+        "enabled": true,
+        "start_at": { "x": -200, "y": 40 },
+    });
+    let (status, answer) =
+        server.command(&server.owner, json!({ "command": "update_workflow", "workflow": report, "spec": spec }));
+    assert_eq!(status, 200, "{answer}");
+    let (_, state) = server.get(&server.owner, "/api/state");
+    let flow = state["workflows"].as_array().unwrap().iter().find(|w| w["id"] == report).unwrap();
+    assert_eq!(ids_of(flow), [3, 2, 4]);
+    let steps = &flow["steps"];
+    assert_eq!(steps[0]["at"], json!({ "x": -40, "y": 120 }));
+    assert_eq!(steps[1]["type"], "ask");
+    assert!(steps[1].get("at").is_none() && steps[2].get("at").is_none());
+    assert_eq!(flow["start_at"], json!({ "x": -200, "y": 40 }));
+
+    let pause = json!({
+        "name": flow["name"], "channel": flow["channel"], "schedule": flow["schedule"], "steps": flow["steps"],
+        "enabled": false, "start_at": flow["start_at"],
+    });
+    let (status, answer) =
+        server.command(&server.owner, json!({ "command": "update_workflow", "workflow": report, "spec": pause }));
+    assert_eq!(status, 200, "{answer}");
+    let (_, state) = server.get(&server.owner, "/api/state");
+    let flow = state["workflows"].as_array().unwrap().iter().find(|w| w["id"] == report).unwrap();
+    assert_eq!((&flow["enabled"], &flow["start_at"]), (&json!(false), &json!({ "x": -200, "y": 40 })));
+    assert_eq!(ids_of(flow), [3, 2, 4]);
+}
+
 /// A flood of webhook posts from one address gets 429s once its burst is spent; the tasks it did
 /// make are in the activity log, which only owners read.
 #[test]

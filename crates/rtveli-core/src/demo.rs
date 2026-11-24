@@ -93,14 +93,12 @@ pub fn seed(core: &mut Core, program: &Path, folder: &Path) -> Result<(), CoreEr
             channel: cellar,
             schedule: Some(Schedule { days: vec![Weekday::Monday], hour: 9, minute: 0 }),
             steps: vec![
-                Step::Ask {
-                    agent: eka,
-                    text: "Write this week's harvest notes in `notes.md`, from the git log.".into(),
-                },
-                Step::Approve { text: "Read `notes.md`. Publish the notes?".into() },
-                Step::Ask { agent: eka, text: "Publish the harvest notes.".into() },
+                Step::ask(eka, "Write this week's harvest notes in `notes.md`, from the git log."),
+                Step::approve("Read `notes.md`. Publish the notes?"),
+                Step::ask(eka, "Publish the harvest notes."),
             ],
             enabled: true,
+            start_at: None,
         },
     })?;
     core.execute(Command::CreateWorkflow {
@@ -109,12 +107,13 @@ pub fn seed(core: &mut Core, program: &Path, folder: &Path) -> Result<(), CoreEr
             channel: harvest,
             schedule: None,
             steps: vec![
-                Step::Ask { agent: rusa, text: "Fix anything failing before the release.".into() },
-                Step::Ask { agent: dato, text: "Review today's changes.".into() },
-                Step::Approve { text: "Ship v3.1.0 to production?".into() },
-                Step::Ask { agent: rusa, text: "Deploy v3.1.0.".into() },
+                Step::ask(rusa, "Fix anything failing before the release."),
+                Step::ask(dato, "Review today's changes."),
+                Step::approve("Ship v3.1.0 to production?"),
+                Step::ask(rusa, "Deploy v3.1.0."),
             ],
             enabled: true,
+            start_at: None,
         },
     })?;
     Ok(())

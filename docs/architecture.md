@@ -301,7 +301,14 @@ in the computer's time zone, computed with `jiff` so daylight-saving changes com
 - **Steps.** `Ask` posts the step in the channel and queues it for the agent as a turn; the step is done
   when that turn ends well, and a failed or stopped turn fails the run. The run id travels with the work,
   so a step that falls back to another provider stays part of its run. `Approve` posts an approval card
-  and waits, as long as it takes. Approving moves on; rejecting ends the run.
+  and waits, as long as it takes. Approving moves on; rejecting ends the run. Each step also carries an
+  id, unique within its workflow and kept across edits (the core gives one to any step sent without
+  it, or with an id an earlier step already has), and an optional position on a canvas, for editors.
+  Neither changes how a run goes: steps run in the order they're listed. The desktop app's editor
+  (`app/workflow_canvas.rs`, `ui/workflow_canvas.rs`) shows the steps as cards on a canvas, chained
+  from Start by each card's next. It saves them in the order of that chain, so the chain is the order
+  they run in, and it won't save while a card is off the chain. The web client's form edits the list
+  as it is and sends each step's id and position back unchanged, so the layout survives its edits.
 - **Runs** are stored as they go (`workflow_runs`). On start, a run waiting for approval keeps waiting; a
   run that was mid-step lost its agent's session, so it ends as failed and says why.
 - **History.** `Workspace::workflow_runs` gives a workflow's latest 20 runs, newest first (on a server

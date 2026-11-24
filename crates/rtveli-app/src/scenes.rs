@@ -106,6 +106,9 @@ pub const SCENES: &[Scene] = &[
     ("light", light),
     ("channel-editor", channel_editor),
     ("workflow", workflow),
+    ("workflow-new", workflow_new),
+    ("workflow-selected", workflow_selected),
+    ("workflow-many", workflow_many),
     ("approval", approval),
     ("palette", palette),
     ("shortcuts", shortcuts),
@@ -794,6 +797,41 @@ pub fn workflow(app: &mut App) {
     }
 }
 
+/// The harvest notes workflow with its first step selected, open in the panel.
+pub fn workflow_selected(app: &mut App) {
+    workflow(app);
+    app.select_card(crate::app::Node::Step(0));
+}
+
+/// A new workflow in #harvest: Start and an empty slot for the first step.
+pub fn workflow_new(app: &mut App) {
+    team(app);
+    app.new_workflow();
+}
+
+/// A workflow of 40 steps in a chain, to see the canvas keep up.
+pub fn workflow_many(app: &mut App) {
+    let (harvest, rusa) = harvest_with_notes(app);
+    let steps = (0..40)
+        .map(|i| match i % 4 {
+            3 => Step::approve(format!("Check part {} and say if it can go on.", i / 4 + 1)),
+            _ => Step::ask(rusa, format!("Write part {} of the harvest notes in `notes.md`.", i + 1)),
+        })
+        .collect();
+    let spec = WorkflowSpec {
+        name: "Long harvest".into(),
+        channel: harvest,
+        schedule: None,
+        steps,
+        enabled: true,
+        start_at: None,
+    };
+    let Ok(Outcome::WorkflowCreated(id)) = app.core.execute(Command::CreateWorkflow { spec }) else {
+        panic!("preview workflow")
+    };
+    app.edit_workflow(id);
+}
+
 /// The harvest notes ran on schedule: Rusa wrote them, and it waits for the user's approval.
 pub fn approval(app: &mut App) {
     let (harvest, rusa) = harvest_with_notes(app);
@@ -827,14 +865,12 @@ fn harvest_with_notes(app: &mut App) -> (ChannelId, AgentId) {
         channel: harvest,
         schedule: Some(Schedule { days: vec![Weekday::Monday], hour: 9, minute: 0 }),
         steps: vec![
-            Step::Ask {
-                agent: rusa,
-                text: "Write this week's harvest notes in `notes.md`, from the git log and the channel.".into(),
-            },
-            Step::Approve { text: "Read `notes.md`. Publish the notes?".into() },
-            Step::Ask { agent: rusa, text: "Commit `notes.md` and post a one-line summary.".into() },
+            Step::ask(rusa, "Write this week's harvest notes in `notes.md`, from the git log and the channel."),
+            Step::approve("Read `notes.md`. Publish the notes?"),
+            Step::ask(rusa, "Commit `notes.md` and post a one-line summary."),
         ],
         enabled: true,
+        start_at: None,
     };
     if let Err(e) = app.core.execute(Command::CreateWorkflow { spec }) {
         panic!("preview workflow: {e}");

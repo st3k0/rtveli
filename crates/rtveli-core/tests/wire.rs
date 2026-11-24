@@ -15,9 +15,9 @@ use rtveli_core::model::{
     Agent, AgentId, AgentRef, AgentSpec, Answer, Attachment, AttachmentId, Author, Budget, BudgetState, Channel,
     ChannelId, ChannelKind, ChannelSpec, DaySpend, Effort, FileEdit, HookId, Limit, Look, McpServerSpec, Message,
     MessageBody, MessageId, ModelOption, ModelPrice, ModelShare, PermissionKind, PermissionOption, PermissionRequest,
-    Person, PersonId, Provider, ProviderKind, Reply, RequestId, Role, Run, RunId, RunStatus, RunTrigger, Schedule,
-    Shape, Share, Skill, SkillId, SkillSpec, Spend, Step, Swatch, TaskId, Timestamp, Tokens, ToolCall, ToolStatus,
-    UsageReport, UsageWindow, Weekday, Workflow, WorkflowId, WorkflowSpec,
+    Person, PersonId, Point, Provider, ProviderKind, Reply, RequestId, Role, Run, RunId, RunStatus, RunTrigger,
+    Schedule, Shape, Share, Skill, SkillId, SkillSpec, Spend, Step, StepId, Swatch, TaskId, Timestamp, Tokens,
+    ToolCall, ToolStatus, UsageReport, UsageWindow, Weekday, Workflow, WorkflowId, WorkflowSpec,
 };
 use rtveli_core::{
     AgentState, Asking, BranchState, ChannelMessages, ChannelState, Command, EarlierMessages, Need, Outcome, Preview,
@@ -208,10 +208,11 @@ fn snapshot() -> Snapshot {
             channel: LAUNCH,
             schedule: None,
             steps: vec![
-                Step::Ask { agent: RUSA, text: "Run the release checks.".into() },
-                Step::Approve { text: "Ship it?".into() },
+                Step { id: StepId(1), at: Some(Point { x: 0, y: 0 }), ..Step::ask(RUSA, "Run the release checks.") },
+                Step { id: StepId(2), at: Some(Point { x: 280, y: 0 }), ..Step::approve("Ship it?") },
             ],
             enabled: true,
+            start_at: Some(Point { x: -280, y: 0 }),
         },
     };
     let report = Workflow {
@@ -220,8 +221,9 @@ fn snapshot() -> Snapshot {
             name: "Harvest notes".into(),
             channel: LAUNCH,
             schedule: Some(Schedule { days: vec![Weekday::Monday], hour: 9, minute: 0 }),
-            steps: vec![Step::Ask { agent: EKA, text: "Write the harvest notes.".into() }],
+            steps: vec![Step { id: StepId(1), ..Step::ask(EKA, "Write the harvest notes.") }],
             enabled: true,
+            start_at: None,
         },
     };
 

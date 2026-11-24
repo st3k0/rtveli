@@ -52,6 +52,9 @@ pub struct WorkflowSpec {
     pub steps: Vec<Step>,
     /// A paused workflow keeps its schedule but doesn't run on it.
     pub enabled: bool,
+    /// Where the Start card sits on a canvas, if someone placed it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_at: Option<Point>,
 }
 
 /// Some days of the week at a time of day, in the computer's local time zone.
@@ -127,14 +130,67 @@ impl Weekday {
     }
 }
 
-/// One step of a workflow.
+/// One step of a workflow. Steps run in the order they're listed; the id and position are for
+/// editors, so a step stays the same step across edits wherever it's drawn.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Step {
+    /// Unique within its workflow once saved; 0 until the core gives it one.
+    #[serde(default)]
+    pub id: StepId,
+    /// Where the step sits on a canvas, if someone placed it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<Point>,
+    #[serde(flatten)]
+    pub kind: StepKind,
+}
+
+/// What a step does.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-pub enum Step {
+pub enum StepKind {
     /// An agent in the channel does something; the step is done when its turn ends.
     Ask { agent: AgentId, text: String },
     /// The run waits until the user approves (on to the next step) or rejects (the run ends).
     Approve { text: String },
+}
+
+/// A step's id within its workflow. 0 means it hasn't been given one yet.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct StepId(pub u32);
+
+/// A position on a canvas, in whole units so the model stays `Eq`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Point {
+    pub x: i32,
+    pub y: i32,
+}
+
+impl Step {
+    /// A step asking `agent` to do `text`, with no id or position yet.
+    pub fn ask(agent: AgentId, text: impl Into<String>) -> Step {
+        Step { id: StepId::default(), at: None, kind: StepKind::Ask { agent, text: text.into() } }
+    }
+
+    /// A step waiting for the user to approve `text`, with no id or position yet.
+    pub fn approve(text: impl Into<String>) -> Step {
+        Step { id: StepId::default(), at: None, kind: StepKind::Approve { text: text.into() } }
+    }
+
+    /// What the step asks for, whatever its kind.
+    pub fn text(&self) -> &str {
+        match &self.kind {
+            StepKind::Ask { text, .. } | StepKind::Approve { text } => text,
+        }
+    }
+
+    /// The agent the step asks, if it asks one.
+    pub fn agent(&self) -> Option<AgentId> {
+        match self.kind {
+            StepKind::Ask { agent, .. } => Some(agent),
+            StepKind::Approve { .. } => None,
+        }
+    }
 }
 
 impl WorkflowSpec {
@@ -151,10 +207,7 @@ impl WorkflowSpec {
             return Err(WorkflowError::NoSteps);
         }
         for (i, step) in self.steps.iter().enumerate() {
-            let text = match step {
-                Step::Ask { text, .. } | Step::Approve { text } => text,
-            };
-            if text.trim().is_empty() {
+            if step.text().trim().is_empty() {
                 return Err(WorkflowError::StepEmpty(i + 1));
             }
         }
@@ -266,21 +319,38 @@ mod tests {
             schedule,
             steps,
             enabled: true,
+            start_at: None,
         };
-        let ask = Step::Ask { agent: AgentId(1), text: "Write the report.".into() };
+        let ask = Step::ask(AgentId(1), "Write the report.");
         assert_eq!(spec(vec![ask.clone()], Some(weekly(&[Weekday::Monday], 9, 0))).validate(), Ok(()));
         assert_eq!(spec(vec![], None).validate(), Err(WorkflowError::NoSteps));
-        let blank = Step::Approve { text: " ".into() };
+        let blank = Step::approve(" ");
         assert_eq!(spec(vec![ask.clone(), blank], None).validate(), Err(WorkflowError::StepEmpty(2)));
         assert_eq!(spec(vec![ask], Some(weekly(&[], 24, 0))).validate(), Err(WorkflowError::TimeInvalid));
     }
 
     #[test]
     fn steps_and_statuses_round_trip() {
-        let step = Step::Approve { text: "Publish it?".into() };
-        assert_eq!(serde_json::to_string(&step).unwrap(), r#"{"type":"approve","text":"Publish it?"}"#);
+        let step = Step { id: StepId(2), ..Step::approve("Publish it?") };
+        assert_eq!(serde_json::to_string(&step).unwrap(), r#"{"id":2,"type":"approve","text":"Publish it?"}"#);
         for status in [RunStatus::Running, RunStatus::AwaitingApproval, RunStatus::Cancelled] {
             assert_eq!(RunStatus::parse(status.as_str()), Some(status));
         }
+    }
+
+    #[test]
+    fn steps_saved_without_an_id_or_position_still_load() {
+        let steps: Vec<Step> =
+            serde_json::from_str(r#"[{"type":"ask","agent":1,"text":"Write it."},{"type":"approve","text":"Ship?"}]"#)
+                .unwrap();
+        assert_eq!(steps, vec![Step::ask(AgentId(1), "Write it."), Step::approve("Ship?")]);
+    }
+
+    #[test]
+    fn step_positions_round_trip() {
+        let step = Step { id: StepId(3), at: Some(Point { x: -40, y: 120 }), ..Step::ask(AgentId(7), "Review it.") };
+        let json = serde_json::to_string(&step).unwrap();
+        assert_eq!(json, r#"{"id":3,"at":{"x":-40,"y":120},"type":"ask","agent":7,"text":"Review it."}"#);
+        assert_eq!(serde_json::from_str::<Step>(&json).unwrap(), step);
     }
 }

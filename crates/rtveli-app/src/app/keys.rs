@@ -106,6 +106,9 @@ impl App {
         if self.close_floating_details() {
             return true;
         }
+        if self.pane == Pane::WorkflowEditor && self.workflow_escape() {
+            return true;
+        }
         if self.pane == Pane::Chat || self.selected_channel().is_none() {
             return false;
         }

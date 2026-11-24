@@ -38,6 +38,7 @@ mod skills;
 pub mod style;
 pub mod time;
 mod topbar;
+mod workflow_canvas;
 mod workflow_editor;
 
 use std::sync::OnceLock;
@@ -247,7 +248,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
         (Pane::Chat, Some(channel)) if app.right_shown() => Some(details::view(app, channel, k)),
         _ => None,
     };
-    let main = main_pane(app, k);
+    let main = main_pane(app, k, cx);
     // The browser takes the details' place beside whatever's open, and stays as chats change.
     let inside = if app.browser_fits() {
         let panel = browser::view(app, k);
@@ -324,11 +325,11 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
 const CARD_GAP: f32 = 8.0;
 const CARD_RADIUS: f32 = 12.0;
 
-fn main_pane(app: &App, k: &Kit) -> El {
+fn main_pane(app: &App, k: &Kit, cx: &Cx<App>) -> El {
     let body = match (app.pane, app.selected_channel()) {
         (Pane::Chat, Some(channel)) => chat::view(app, channel, k),
         (Pane::ChannelEditor, _) => channel_editor::view(app, k),
-        (Pane::WorkflowEditor, _) => workflow_editor::view(app, k),
+        (Pane::WorkflowEditor, _) => workflow_editor::view(app, k, cx),
         (Pane::Connect, _) => connect::view(app, k),
         (Pane::Settings, _) => settings::view(app, k),
         (Pane::Changes, _) => changes::view(app, k),

@@ -5,8 +5,8 @@
 //! one page can answer them all without opening each chat.
 
 use rtveli_model::{
-    AgentId, ChannelId, Checks, MessageBody, MessageId, PermissionRequest, PullState, RunId, RunStatus, Step, TaskId,
-    TaskStatus, WorkflowId,
+    AgentId, ChannelId, Checks, MessageBody, MessageId, PermissionRequest, PullState, RunId, RunStatus, Step, StepKind,
+    TaskId, TaskStatus, WorkflowId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -179,7 +179,7 @@ impl Core {
                 continue;
             };
             let text = match workflow.spec.steps.get(run.step) {
-                Some(Step::Approve { text }) => text.clone(),
+                Some(Step { kind: StepKind::Approve { text }, .. }) => text.clone(),
                 _ => String::new(),
             };
             needs.push(Need::Approval {
