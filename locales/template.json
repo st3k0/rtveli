@@ -226,7 +226,10 @@
   "Downloading Browse and checking it…": "",
   "Draft": "",
   "Drag a step here, or press one above.": "",
+  "Drag one to move them all. Shift-click a step to add it or take it away.": "",
   "Drop": "",
+  "Duplicate": "",
+  "Duplicate step": "",
   "Each is trying on its own": "",
   "Each of the {n} tries on its own.": {
     "one": "",
@@ -601,6 +604,7 @@
   "Removal": "",
   "Remove": "",
   "Remove step": "",
+  "Remove steps": "",
   "Remove them?": "",
   "Remove this line": "",
   "Remove {name}": "",
@@ -991,6 +995,10 @@
   "with {branch}": "",
   "working": "",
   "{by} kept {name}'s": "",
+  "{count} steps selected": {
+    "one": "",
+    "other": ""
+  },
   "{days} at {time}": "",
   "{done} of {n} done": {
     "one": "",

@@ -523,6 +523,10 @@ impl App {
     /// Take in the workspace's news and posted commands' answers, running first what phones
     /// asked for and telling them afterwards what changed. A channel someone else deleted closes.
     pub fn poll(&mut self) -> bool {
+        // A card drag's release and the press it answers come in the same frame. Past it, no
+        // press followed (the card was let go over a part of it clipped away), and the next
+        // press, Return on the card, is its own.
+        self.workflow_editor.pressed = None;
         let mut changed = self.serve_phones();
         changed |= self.core.poll();
         // Agents' page tools wait for the browser panel, which is this window's.

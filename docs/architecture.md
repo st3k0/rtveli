@@ -331,7 +331,14 @@ in the computer's time zone, computed with `jiff` so daylight-saving changes com
   client draws the same canvas, with the desktop's sizes and rules (`web/workflow.js` for the cards,
   lines and keys; `web/workflow_pointer.js` for the mouse, pen and touch; `web/workflow_panel.js` for
   the panel, the footer and saving; `web/workflow_runs.js` for runs on the cards; `web/workflow_undo.js`
-  for undo and redo; `web/workflow.css` for their styles). Each
+  for undo and redo; `web/workflow_select.js` for selecting several and duplicating; `web/workflow.css`
+  for their styles). Beside the one selected card or line, both editors keep a group of selected cards
+  (the desktop's in `app/workflow_canvas/select.rs`): Shift- or Cmd-click adds or takes away a card,
+  Start included so it can move along; the Shift-drag box and Cmd+A take steps only and always add.
+  Dragging, arrows and Delete act on the whole group, and the panel then shows "{count} steps
+  selected", counting steps only. Duplicating copies the selected steps (never Start) with fresh ids,
+  32 right and 32 down: links among the copies are pointed at the copies, links out kept, and the
+  copies become the group. Touch has no group gestures yet. Each
   workflow's editor, by id or `new` for one not yet saved, keeps its draft and one DOM root in
   `state.flows`, put back on the page rather than rebuilt when the client refetches, so a server
   change never interrupts a drag and an unsaved draft survives going to other pages. A change from
@@ -353,8 +360,8 @@ in the computer's time zone, computed with `jiff` so daylight-saving changes com
   a removed step's id for a new step gets a fresh one, with its links rewritten.
 - **Undo.** Both editors keep a history of whole drafts (at most 100) for the workflow being edited:
   each change to the draft is one step, typing in one field is one step per visit, and arrow moves of
-  one card join until the selection changes. The camera, the selection and runs aren't in it, and it
-  stays after a save, so undoing gives back changes to save again. The desktop records a step by
+  the selected cards join until the selection changes. The camera, the selection and runs aren't in
+  it, and it stays after a save, so undoing gives back changes to save again. The desktop records a step by
   comparing the draft once a frame in `App::poll` (`app/workflow_canvas/history.rs`), which catches
   every change in one place without each action pushing its own; the web records in `changed()`
   (`web/workflow_undo.js`). Cmd+Z is the field's own while a text field has focus. On the web, Cancel

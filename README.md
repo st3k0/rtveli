@@ -317,21 +317,29 @@ cargo run -p rtveli-app
   stops that run, as does taking its step out of the agent's queue. Drag the background or scroll to
   look around, and zoom
   with Cmd-scroll, a pinch, **−**, **+** and **Fit**, or Cmd+=, Cmd+- and Cmd+0. From the keyboard,
-  Tab goes through the cards, the arrows move one, Delete removes it and Return opens it. **Undo** and
+  Tab goes through the cards, the arrows move one, Delete removes it and Return opens it.
+  Shift-click or Cmd-click a card (or **Start**) to add it to the selection or take it away,
+  Shift-drag across empty canvas to select the steps the box touches, or press Cmd+A for every step;
+  then drag one and they all move, and the arrows and Delete act on them all. Cmd+D, or **Duplicate**
+  in the panel (**Duplicate step** for one), copies the selected steps a little below and to the
+  right: links between the copies lead to the copies, links out lead where the originals' did, and
+  nothing leads to the copies yet. They're selected, ready to drag into place. **Undo** and
   **Redo** beside the zoom buttons, or Cmd+Z and Shift+Cmd+Z (Ctrl+Z and Ctrl+Y elsewhere), step back
-  and forth through every change to the workflow you're editing, even after you save; in a text field
-  they undo its typing. Schedules use
-  the computer's time; a run missed by less than a day (asleep, or Rtveli closed) happens when Rtveli is
-  next open, and older ones are skipped. While a workflow runs, the step it's on stands out on the
-  canvas: **Working** with the agent's face, or **Waiting for you** with **Approve** and **Reject** on
-  the card (Reject asks **What should change? (optional)** there, as in the chat). The panel's
-  **Past runs** lists the last 20: when each started, by hand or on schedule, and how it ended. Press
+  and forth through every change to the workflow you're editing, even after you save, and moving,
+  removing or duplicating several steps is one change; in a text field they undo its typing.
+  Schedules use the computer's time; a run missed by less than a day (asleep, or Rtveli closed)
+  happens when Rtveli is next open, and older ones are skipped. While a workflow runs, the step it's
+  on stands out on the canvas: **Working** with the agent's face, or **Waiting for you** with
+  **Approve** and **Reject** on the card (Reject asks **What should change? (optional)** there, as in
+  the chat). The panel's **Past runs** lists the last 20: when each started, by hand or on
+  schedule, and how it ended. Press
   one and the canvas marks the step where it ended, **Failed here**, **Rejected here** or **Stopped
   here**; a finished run marks none, and its row says when it finished. A pill on the canvas says
   which run it shows, and its X stops showing it. Only where a run ended is shown, not the way it
   went, and if that step has since been removed, the panel says so. On a server, owners make, edit, pause and delete workflows
   in the web client too, on the same canvas, with **Save** and **Cancel** at the foot of the page.
-  On a touch screen, hold a card to pick it up; one finger moves the canvas and two fingers zoom. In
+  On a touch screen, hold a card to pick it up; one finger moves the canvas and two fingers zoom. A
+  tap selects one step: there's no way yet to select several by touch. In
   a narrow window the panel floats over the canvas, and on a phone it rises as a sheet from the
   bottom. Members see the same canvas without changing it, answer an approval from its card, and anyone
   presses **Run now**. Changes

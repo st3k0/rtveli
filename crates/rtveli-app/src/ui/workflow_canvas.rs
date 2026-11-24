@@ -125,8 +125,18 @@ pub fn view(app: &App, k: &Kit, cx: &Cx<App>) -> El {
         .child(dots(&shown, k))
         // The palette comes first for Tab and draws over the cards.
         .child(palette(k).absolute(style::M, style::M).raise())
-        .child(world)
-        .child(controls(app, shown.zoom, k).pin(Some(style::M), None, None, Some(style::M)).raise());
+        .child(world);
+    if let Some([x, y, w, h]) = editor.select_box() {
+        canvas = canvas.child(
+            el().key("workflow-select-box")
+                .absolute(x, y)
+                .size(w, h)
+                .fill(k.c.bg_accent.alpha(0.08))
+                .border(1.0, k.c.border_focus)
+                .border_dash(4.0, 3.0),
+        );
+    }
+    canvas = canvas.child(controls(app, shown.zoom, k).pin(Some(style::M), None, None, Some(style::M)).raise());
     if let Some((run, true)) = app.shown_run() {
         canvas = canvas.child(run_pill(app, run, k).pin(None, Some(style::M), Some(style::M), None).raise());
     }
@@ -329,13 +339,13 @@ fn card(key: String, [x, y]: [f32; 2], [w, h]: [f32; 2], grows: bool, edge: Colo
 
 /// A card on the canvas: pressed (or Return on it) it's selected and shows in the panel.
 fn node_card(editor: &WorkflowEditor, node: Node, key: String, grows: bool, edge: Color, k: &Kit) -> El {
-    let selected = editor.selected == Some(Selected::Card(node));
+    let selected = editor.is_picked(node);
     let edge = if selected { k.c.border_focus } else { edge };
     card(key, editor.place(node), WorkflowEditor::size(node), grows, edge, k)
         .border(if selected { 2.0 } else { 1.0 }, edge)
         .focusable(true)
         .focus_ring(2.0, -2.0, k.c.border_focus)
-        .on_press(move |s: &mut App| s.select_card(node))
+        .on_press(move |s: &mut App| s.press_card(node))
         .on_hover_change(move |s: &mut App, inside, _| s.hover_workflow_card(node, inside))
 }
 

@@ -156,14 +156,15 @@ fn the_web_client_is_served() {
     assert!(page.contains("<title>Rtveli</title>") && page.contains("/app.js"));
     let script = http().get(format!("{}/app.js", server.url)).call().unwrap().body_mut().read_to_string().unwrap();
     assert!(script.contains("/api/events"));
-    // The workflow canvas, its panel, the runs on it, its pointers and its undo history are files of
-    // their own, loaded beside it.
+    // The workflow canvas, its panel, the runs on it, its pointers, its undo history and its
+    // selection are files of their own, loaded beside it.
     for (path, inside) in [
         ("/workflow.js", "const flowCanvas"),
         ("/workflow_panel.js", "function renderWorkflow"),
         ("/workflow_runs.js", "function flowRuns"),
         ("/workflow_pointer.js", "function flowPointer"),
         ("/workflow_undo.js", "function flowUndo"),
+        ("/workflow_select.js", "function flowSelect"),
     ] {
         assert!(page.contains(path), "the page doesn't load {path}");
         let script = http().get(format!("{}{path}", server.url)).call().unwrap().body_mut().read_to_string().unwrap();

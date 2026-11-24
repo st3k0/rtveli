@@ -1,6 +1,6 @@
 // The page around the workflow canvas (workflow.js draws the canvas itself): its header, the
-// footer with Save and Run now, and the panel beside the canvas, which shows the workflow's fields
-// or the selected step's, as the desktop's editor does (crates/rtveli-app/src/ui/workflow_editor.rs).
+// footer with Save and Run now, and the panel beside the canvas, which shows the workflow's fields,
+// the selected step's, or what to do with several selected, as the desktop's editor does (crates/rtveli-app/src/ui/workflow_editor.rs).
 // Owners edit them; members read the same fields as text. workflow.js makes this once, with the
 // canvas's own helpers as C, the first time it needs it.
 "use strict";
@@ -185,17 +185,19 @@ function flowPanel(C) {
     }
   }
 
-  // The panel: the selected step's inspector, or the workflow's fields. Drawn again after every
-  // change, except while one of its own text fields is being typed in, which would lose the caret.
+  // The panel: the selected step's inspector, the several selected cards', or the workflow's
+  // fields. Drawn again after every change, except while one of its own text fields is being typed
+  // in, which would lose the caret.
   function drawPanel(f) {
-    const step = f.selected?.card >= 0 && f.draft.steps[f.selected.card] ? f.selected.card : null;
+    const many = C.cardsOf(f.selected).length > 1 ? "many" : null;
+    const step = many ?? (f.selected?.card >= 0 && f.draft.steps[f.selected.card] ? f.selected.card : null);
     const focus = document.activeElement, inside = f.panel.contains(focus);
     if (inside && typing(focus) && f.panelFor === step) return;
     const keep = inside ? focus.id : null, same = f.panelFor === step, top = f.panel.scrollTop;
     f.panelFor = step;
     const close = f.narrow ? el("button", { type: "button", class: "ghost icon wf-panel-close", id: "workflow-panel-close", title: tr("Close"), "aria-label": tr("Close"),
       onclick: () => { C.select(f, null, false); closePanel(f); } }, icon("x", 16)) : null;
-    f.panel.replaceChildren(...(step != null ? inspector(f, step, close) : fields(f, close)));
+    f.panel.replaceChildren(...(many ? several(f, close) : step != null ? inspector(f, step, close) : fields(f, close)));
     if (same) f.panel.scrollTop = top;
     if (keep) document.getElementById(keep)?.focus({ preventScroll: true });
     drawRuns(f);
@@ -247,8 +249,23 @@ function flowPanel(C) {
       tr("The step after this one. You can also drag from the dot on its bottom edge.")),
       group(branchLabel, choices("step-branch", [["step-branch-none", tr("Stop the workflow"), branch == null, pick(() => C.setBranch(d, i, null))],
         ...others.map((j) => [`step-branch-${d.steps[j].serial}`, stepLabel(d, j), branch === j, pick(() => C.setBranch(d, i, j))])]), branchHelp),
-      el("button", { type: "button", class: "ghost wf-remove", id: "step-remove", onclick: () => { C.removeStep(d, i); C.select(f, null, false); C.changed(f); } }, icon("trash-2", 14), tr("Remove step")));
+      el("div", { class: "wf-actions" },
+        action("step-duplicate", "copy", tr("Duplicate step"), () => C.S().duplicate(f)),
+        action("step-remove", "trash-2", tr("Remove step"), () => { C.removeStep(d, i); C.select(f, null, false); C.changed(f); })));
     return parts;
+  }
+  const action = (id, glyph, word, onclick) => el("button", { type: "button", class: "ghost", id, onclick }, icon(glyph, 14), word);
+
+  // Several cards selected (only an owner can): how many steps (Start moves with them, but isn't
+  // counted, duplicated or removed), Duplicate and Remove steps, and how to move them.
+  function several(f, close) {
+    const back = el("button", { type: "button", class: "ghost", id: "workflow-back", onclick: () => C.select(f, null, false) }, icon("chevron-left", 14), tr("Workflow"));
+    const count = C.cardsOf(f.selected).filter((n) => n >= 0).length;
+    return [el("div", { class: "wf-panel-top" }, back, close), el("h3", { id: "selection-title" }, trn(count, "{count} step selected", "{count} steps selected", { count })),
+      el("div", { class: "wf-field" }, el("div", { class: "wf-actions" },
+        action("workflow-duplicate", "copy", tr("Duplicate"), () => C.S().duplicate(f)),
+        action("workflow-remove-selected", "trash-2", tr("Remove steps"), () => C.removeSelected(f))),
+      el("p", { class: "help", id: "selection-help" }, tr("Drag one to move them all. Shift-click a step to add it or take it away.")))].filter(Boolean);
   }
 
   // The workflow's own fields: its name, channel, when it runs, Paused, and its past runs.

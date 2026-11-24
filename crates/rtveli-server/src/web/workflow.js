@@ -3,8 +3,8 @@
 // Each workflow's editor keeps its draft and one DOM root in state.flows (by id, or "new") across
 // refreshes and pages, so a refresh never interrupts a drag and leaving never loses an edit.
 // workflow_panel.js draws the page around the canvas, workflow_runs.js the runs shown on it,
-// workflow_pointer.js takes its presses, drags and wheel, and workflow_undo.js keeps each draft's
-// undo history.
+// workflow_pointer.js takes its presses, drags and wheel, workflow_undo.js keeps each draft's
+// undo history, and workflow_select.js acts on several steps at once.
 // All use app.js's helpers (el, icon, tr…) only inside functions, so the files load in any order.
 "use strict";
 
@@ -38,6 +38,9 @@ const flowCanvas = (() => {
   const branchOf = (d, i) => { const b = d.steps[i]?.branch; return b != null && b < d.steps.length ? b : null; };
   function setBranch(d, from, to) { if (d.steps[from]) d.steps[from].branch = to != null && to !== from && to < d.steps.length ? to : null; }
   const snap = (v) => Math.round(v / GRID) * GRID;
+  // The selection is one card ({card}), several ({cards}, two or more, in order), a line or a branch.
+  const cardsOf = (sel) => (sel?.cards ? sel.cards : sel?.card != null ? [sel.card] : []);
+  const pick = (nodes) => { const u = [...new Set(nodes)].sort((a, b) => a - b); return !u.length ? null : u.length === 1 ? { card: u[0] } : { cards: u }; };
   const near = (a, b, within) => Math.hypot(a[0] - b[0], a[1] - b[1]) <= within;
 
   // The steps reached from Start along `next`, in the order they run.
@@ -196,9 +199,12 @@ const flowCanvas = (() => {
     const b = branchRoutes(d).find(([, , pts]) => nearCurve(pts, p, within));
     return b ? { branch: b[0] } : null;
   }
+  // The step at p, looking from the card drawn on top down (draw's order, reversed), since a copy
+  // lies over its original.
   const stepAt = (d, p) => {
-    const i = d.steps.findIndex((s, k) => near(inPort(d, k), p, NEAR) || (p[0] >= s.at.x && p[0] <= s.at.x + STEP_W && p[1] >= s.at.y && p[1] <= s.at.y + STEP_H));
-    return i < 0 ? null : i;
+    const ord = order(d), top = [...ord, ...d.steps.map((_, i) => i).filter((i) => !ord.includes(i))].reverse();
+    const hit = (k) => { const s = d.steps[k]; return near(inPort(d, k), p, NEAR) || (p[0] >= s.at.x && p[0] <= s.at.x + STEP_W && p[1] >= s.at.y && p[1] <= s.at.y + STEP_H); };
+    return top.find(hit) ?? null;
   };
   function bounds(d) {
     const b = [Infinity, Infinity, -Infinity, -Infinity];
@@ -312,7 +318,7 @@ const flowCanvas = (() => {
   }
   // `history`: what happens to the draft's undo history (workflow_undo.js's `loaded`).
   function load(f, w, keep, history = "clear") {
-    const picked = f.selected?.card >= 0 ? f.draft?.steps[f.selected.card]?.id : undefined;
+    const picked = cardsOf(f.selected).filter((n) => n >= 0).map((n) => f.draft?.steps[n]?.id);
     f.draft = w ? draftOf(w) : draftNew();
     f.base = print(f.draft);
     f.source = w ? sourceKey(w) : null;
@@ -324,8 +330,8 @@ const flowCanvas = (() => {
     raiseSerial(f);
     f.drag = null;
     f.hover = null;
-    const again = picked !== undefined ? f.draft.steps.findIndex((s) => s.id === picked) : -1;
-    f.selected = keep && again >= 0 ? { card: again } : null;
+    const again = picked.map((id) => f.draft.steps.findIndex((s) => s.id === id)).filter((i) => i >= 0);
+    f.selected = keep ? pick(again) : null;
     if (!keep) { f.cam.moved = false; f.panelOpen = !w; }
     if (!f.cam.moved) fit(f);
     f.panelFor = undefined;
@@ -423,7 +429,8 @@ const flowCanvas = (() => {
     f.runPill = el("div", { class: "wf-pill wf-run-pill", id: "workflow-run-shown", hidden: true });
     f.panel = el("aside", { class: "wf-panel", id: "workflow-panel" });
     // Tab goes through the palette, then the cards in order, then the zoom, Undo and Redo.
-    f.canvas = el("div", { class: "wf-canvas", id: "workflow-canvas", tabindex: "-1" }, f.palette, f.world,
+    f.box = el("div", { class: "wf-box", id: "workflow-box", hidden: true });
+    f.canvas = el("div", { class: "wf-canvas", id: "workflow-canvas", tabindex: "-1" }, f.palette, f.world, f.box,
       el("div", { class: "wf-corner" }, f.zoom, H().build(f)), f.runPill);
     f.foot = el("footer", { class: "wf-foot" });
     f.root = el("div", { class: "wf" }, f.head, el("div", { class: "wf-body" }, f.canvas, f.panel), f.foot);
@@ -470,11 +477,12 @@ const flowCanvas = (() => {
     p.drawHead(f);
     guard();
   }
-  // Selecting a step shows it in the panel, which a narrow page opens for it unless `open` is false.
+  // Selecting a step, or several cards, shows them in the panel, which a narrow page opens for
+  // them unless `open` is false.
   function select(f, selected, open = true) {
     if (JSON.stringify(selected) !== JSON.stringify(f.selected)) H().split(f);
     f.selected = selected;
-    if (open && selected?.card >= 0 && f.narrow) { f.panelOpen = true; P().showPanel(f); }
+    if (open && (selected?.card >= 0 || selected?.cards) && f.narrow) { f.panelOpen = true; P().showPanel(f); }
     P().drawPanel(f);
     draw(f);
   }
@@ -517,7 +525,7 @@ const flowCanvas = (() => {
     const s = f.selected, d = f.draft;
     if (s?.line != null) setNext(d, s.line, null);
     else if (s?.branch != null) setBranch(d, s.branch, null);
-    else if (s?.card >= 0) removeStep(d, s.card);
+    else if (cardsOf(s).some((n) => n >= 0)) cardsOf(s).filter((n) => n >= 0).reverse().forEach((n) => removeStep(d, n));
     else return false;
     select(f, null);
     changed(f);
@@ -665,15 +673,16 @@ const flowCanvas = (() => {
     card.dataset.card = String(n);
     card.tabIndex = 0;
     card.style.cssText = `left:${p.x}px;top:${p.y}px;width:${w}px;${open ? "min-" : ""}height:${h}px`;
-    if (f.selected?.card === n) card.classList.add("selected");
-    if (g?.kind === "card" && g.node === n && (g.moved || g.lifted)) card.classList.add("moving");
+    if (cardsOf(f.selected).includes(n)) card.classList.add("selected");
+    if (g?.kind === "card" && (g.group ? g.group.some(([m]) => m === n) : g.node === n) && (g.moved || g.lifted)) card.classList.add("moving");
     return card;
   }
 
   // Keys on the canvas: Escape drops a drag, then the selection, then a floating panel. ⌘= ⌘- ⌘0
   // (Ctrl off a Mac) zoom while the focus is in the canvas itself, not the panel, header or footer;
-  // elsewhere they're the browser's. Enter opens the focused card in the panel; arrows move it;
-  // Delete takes the selection away. None of them act while a field has the focus.
+  // elsewhere they're the browser's; so does ⌘A, and ⌘D in the editor (workflow_select.js). Enter
+  // opens the focused card in the panel; arrows move the selected cards; Delete takes the selection
+  // away. None of them act while a field has the focus.
   const mac = /Mac|iPhone|iPad/.test(navigator.platform);
   document.addEventListener("keydown", (e) => {
     const f = state.flow;
@@ -704,6 +713,7 @@ const flowCanvas = (() => {
       else zoomBy(f, e.key === "-" ? 1 / ZOOM_STEP : ZOOM_STEP);
       return;
     }
+    if (S().key(f, e, at, command)) return;
     // Escape closes a reject note, then the selection with a floating panel, then a past run.
     if (e.key === "Escape") {
       if (R().escape(f, at)) e.preventDefault();
@@ -719,13 +729,15 @@ const flowCanvas = (() => {
       select(f, { card: Number(focused.dataset.card) }, true);
       if (f.narrow && !f.panelOpen) { f.panelOpen = true; P().showPanel(f); }
     } else if (owner && e.key.startsWith("Arrow")) {
-      const n = focused ? Number(focused.dataset.card) : f.selected?.card;
+      // The focused card, with the rest of the selection when it's in it.
+      const n = focused ? Number(focused.dataset.card) : null, sel = cardsOf(f.selected);
+      const nodes = (n == null || sel.includes(n) ? sel : [n]).filter((m) => m === START || f.draft.steps[m]);
       const by = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
-      if (n == null || !by || (n !== START && !f.draft.steps[n])) return;
+      if (!nodes.length || !by) return;
       e.preventDefault();
-      const step = e.shiftKey ? SHOVE : NUDGE, p = place(f.draft, n);
-      setPlace(f.draft, n, { x: p.x + by[0] * step, y: p.y + by[1] * step });
-      changed(f, `nudge:${n}`);
+      const step = e.shiftKey ? SHOVE : NUDGE;
+      for (const m of nodes) { const p = place(f.draft, m); setPlace(f.draft, m, { x: p.x + by[0] * step, y: p.y + by[1] * step }); }
+      changed(f, `nudge:${nodes}`);
     } else if (owner && (e.key === "Delete" || e.key === "Backspace") && removeSelected(f)) e.preventDefault();
   }, true);
   // Leaving the window drops a drag: its pointer's up may never come.
@@ -752,17 +764,19 @@ const flowCanvas = (() => {
   }
 
   // What the page around the canvas (workflow_panel.js), the runs on it (workflow_runs.js), its
-  // pointers (workflow_pointer.js) and the undo history (workflow_undo.js) use, each made the first
-  // time it's needed.
-  const C = { START, DAYS, STEP_W, STEP_H, NEAR, MIN_ZOOM, MAX_ZOOM, order, nextOf, branchOf, setNext, setBranch, canConnect, removeStep, stepName, describe, parseTime, print,
+  // pointers (workflow_pointer.js), the undo history (workflow_undo.js) and the selection
+  // (workflow_select.js) use, each made the first time it's needed.
+  const C = { START, DAYS, STEP_W, STEP_H, NEAR, MIN_ZOOM, MAX_ZOOM, mac, order, nextOf, branchOf, setNext, setBranch, canConnect, removeStep, stepName, describe, parseTime, print,
     dirty, saved, load, select, changed, forget, renumber, guard, draw, drawSoon, raiseSerial, place, setPlace, outPort, branchPort, snap, stepAt, linkNear, lineNear,
-    world, setCam, zoomAbout, catchUp, add, addStep, newStep, last,
-    stepOf: (f, r) => R().stepOf(f, r), pickRun: (f, r) => R().pickRun(f, r), drawRuns: (f) => P().drawRuns(f), closePanel: (f) => P().closePanel(f) };
-  let panel = null, runs = null, pointer = null, history = null;
+    world, setCam, zoomAbout, catchUp, add, addStep, newStep, last, cardsOf, pick, removeSelected,
+    stepOf: (f, r) => R().stepOf(f, r), pickRun: (f, r) => R().pickRun(f, r), drawRuns: (f) => P().drawRuns(f), closePanel: (f) => P().closePanel(f),
+    S: () => S() };
+  let panel = null, runs = null, pointer = null, history = null, choice = null;
   const P = () => (panel ??= flowPanel(C));
   const R = () => (runs ??= flowRuns(C));
   const G = () => (pointer ??= flowPointer(C));
   const H = () => (history ??= flowUndo(C));
+  const S = () => (choice ??= flowSelect(C));
 
   return { show, dirty, leave };
 })();
