@@ -4,15 +4,19 @@
 //! in the channel and queues it for the agent; the step is done when that turn ends well (a failed
 //! or stopped turn goes to the step's `on_fail`, or fails the run). An `Approve` step posts an
 //! approval card and waits, as long as it takes and across restarts, for the user's answer (a
-//! rejection goes to `on_reject`, or ends the run). A run follows its step by id, so editing the
-//! workflow mid-run keeps it on the same step; removing that step, or changing its kind, stops the
-//! run. Branches can loop, so a step runs at most
-//! [`MAX_STEP_RUNS`] times in one run. Runs are stored as they go, with their path: every step
+//! rejection goes to `on_reject`, or ends the run). A `Decide` step asks an agent like an `Ask`,
+//! and the first word of its reply picks the way: yes by `next`, no by `on_no` (or the run stops).
+//! A `Wait` step keeps the run running with a `resume_at`, which [`Core::poll`] goes on from, across
+//! restarts too. A `Post` step posts a notice and goes on at once.
+//!
+//! A run follows its step by id, so editing the workflow mid-run keeps it on the same step;
+//! removing that step, or changing its kind, stops the run. Branches can loop, so a step runs at
+//! most [`MAX_STEP_RUNS`] times in one run. Runs are stored as they go, with their path: every step
 //! they went through and how it went.
 
 use rtveli_model::{
-    ActivityKind, AgentRef, Author, ChannelId, MessageBody, Next, Run, RunId, RunStatus, RunStep, RunTrigger, Step,
-    StepId, StepKind, StepOutcome, Timestamp, Workflow, WorkflowId, WorkflowSpec,
+    ActivityKind, AgentId, AgentRef, Author, ChannelId, MessageBody, Next, Run, RunId, RunStatus, RunStep, RunTrigger,
+    Schedule, Step, StepId, StepKind, StepOutcome, Timestamp, WaitFor, Workflow, WorkflowId, WorkflowSpec,
 };
 use rtveli_store::StoreError;
 
@@ -129,7 +133,11 @@ impl Core {
         spec.name = spec.name.trim().to_string();
         for step in &mut spec.steps {
             match &mut step.kind {
-                StepKind::Ask { text, .. } | StepKind::Approve { text, .. } => *text = text.trim().to_string(),
+                StepKind::Ask { text, .. }
+                | StepKind::Approve { text, .. }
+                | StepKind::Decide { question: text, .. }
+                | StepKind::Post { text } => *text = text.trim().to_string(),
+                StepKind::Wait { .. } => {}
             }
         }
         let last_id = renumber_reused_ids(&mut spec.steps, saved, last_id);
@@ -189,8 +197,8 @@ impl Core {
             *count > MAX_STEP_RUNS
         };
         let outcome = match step.kind {
-            StepKind::Ask { .. } => StepOutcome::Running,
-            StepKind::Approve { .. } => StepOutcome::Waiting,
+            StepKind::Ask { .. } | StepKind::Decide { .. } | StepKind::Post { .. } => StepOutcome::Running,
+            StepKind::Approve { .. } | StepKind::Wait { .. } => StepOutcome::Waiting,
         };
         let to_step = |run: &mut Run| {
             run.step = index;
@@ -210,9 +218,19 @@ impl Core {
                 &format!("step {number} ran {MAX_STEP_RUNS} times in this run"),
             );
         }
+        // A Post closes at once, stored with what comes next, like any step that closes.
+        if let StepKind::Post { text } = step.kind {
+            self.change_run(run_id, to_step);
+            if self.post(channel, Author::System, MessageBody::Notice { text }).is_none() {
+                return self.finish(run_id, RunStatus::Failed, "its message could not be saved");
+            }
+            self.change_run(run_id, |run| end_step(run, StepOutcome::Done));
+            return self.go_on(run_id, &flow.spec, index);
+        }
         self.update_run(run_id, to_step);
+        let decide = matches!(step.kind, StepKind::Decide { .. });
         let status = match step.kind {
-            StepKind::Ask { agent, text, .. } => {
+            StepKind::Ask { agent, text, .. } | StepKind::Decide { agent, question: text, .. } => {
                 let Some(name) = self.agent(agent).map(|a| a.name().to_string()) else {
                     return self.finish(run_id, RunStatus::Failed, &format!("step {number}'s agent was deleted"));
                 };
@@ -229,7 +247,8 @@ impl Core {
                     return self.finish(run_id, RunStatus::Failed, "its step could not be saved");
                 };
                 let key = SessionKey { agent, channel };
-                let work = Work::Workflow { id, run: run_id, workflow: flow.name().to_string(), text, branched };
+                let work =
+                    Work::Workflow { id, run: run_id, workflow: flow.name().to_string(), text, branched, decide };
                 self.queue.push_back(key, work);
                 self.start_next(key);
                 RunStatus::Running
@@ -248,8 +267,50 @@ impl Core {
                 }
                 RunStatus::AwaitingApproval
             }
+            StepKind::Wait { wait } => {
+                let now = Timestamp::now();
+                let resume_at = match wait {
+                    WaitFor::Minutes { minutes } => Some(Timestamp(now.0 + i64::from(minutes) * 60_000)),
+                    WaitFor::Until { hour, minute } => {
+                        let daily = Schedule { days: Vec::new(), hour, minute };
+                        schedule::next_after(&daily, now, &self.tz)
+                    }
+                };
+                let Some(resume_at) = resume_at else {
+                    return self.finish(run_id, RunStatus::Failed, &format!("step {number} has no time to wait until"));
+                };
+                self.update_run(run_id, |run| {
+                    run.status = RunStatus::Running;
+                    run.resume_at = Some(resume_at);
+                });
+                return;
+            }
+            // Posted and gone on from above.
+            StepKind::Post { .. } => return,
         };
         self.update_run(run_id, |run| run.status = status);
+    }
+
+    /// Take every run whose wait is over at `now` on to its next step. [`Core::poll`] calls this
+    /// with the clock; tests call it with any time. Returns whether any went on.
+    pub fn resume_waiting_runs(&mut self, now: Timestamp) -> bool {
+        let due: Vec<RunId> =
+            self.runs.iter().filter(|r| r.resume_at.is_some_and(|at| at <= now)).map(|r| r.id).collect();
+        for run_id in &due {
+            let Some(run) = self.runs.iter().find(|r| r.id == *run_id).cloned() else { continue };
+            // Stored with the next step's start or the run's end.
+            self.change_run(*run_id, |run| {
+                run.resume_at = None;
+                end_step(run, StepOutcome::Done);
+            });
+            if let Some((flow, index)) = self.current_step(&run) {
+                self.go_on(*run_id, &flow.spec, index);
+            }
+        }
+        if !due.is_empty() {
+            self.flush();
+        }
+        !due.is_empty()
     }
 
     /// The run's step went well: on to its next step, or done.
@@ -286,11 +347,15 @@ impl Core {
     /// `on_fail` if the turn failed, or fail the run.
     pub(super) fn step_done(&mut self, run_id: RunId, ok: bool, why: &str) {
         let Some(run) = self.runs.iter().find(|r| r.id == run_id).cloned() else { return };
-        if run.status != RunStatus::Running {
+        if run.status != RunStatus::Running || run.resume_at.is_some() {
             return;
         }
         let Some((flow, index)) = self.current_step(&run) else { return };
         let number = index + 1;
+        let step = &flow.spec.steps[index];
+        if let (true, StepKind::Decide { agent, .. }) = (ok, &step.kind) {
+            return self.decided(&run, &flow, index, *agent);
+        }
         // The step closes here and is stored with whatever comes next: the next step's start or
         // the run's end.
         if ok {
@@ -299,7 +364,9 @@ impl Core {
         }
         let failed = StepOutcome::Failed { why: why.trim().trim_end_matches('.').to_string() };
         self.change_run(run_id, |run| end_step(run, failed));
-        let Some(target) = flow.spec.steps[index].branch().and_then(|id| flow.spec.step_index(id)) else {
+        // A Decide's branch is where "no" goes, not where a failed turn goes.
+        let branch = if matches!(step.kind, StepKind::Decide { .. }) { None } else { step.branch() };
+        let Some(target) = branch.and_then(|id| flow.spec.step_index(id)) else {
             return self.finish(run_id, RunStatus::Failed, &format!("step {number} didn't finish: {why}"));
         };
         let why = why.trim().trim_end_matches('.');
@@ -315,6 +382,56 @@ impl Core {
             );
         }
         self.advance(run_id, target, Some(Branched::Failed { step: number, why: why.to_string() }));
+    }
+
+    /// The agent's turn on the run's Decide step, at `index`, ended well. The first word of its
+    /// last reply since the step was posted decides: yes goes on by `next`, no to `on_no` or ends
+    /// the run as stopped, and anything else fails the run.
+    fn decided(&mut self, run: &Run, flow: &Workflow, index: usize, agent: AgentId) {
+        let (run_id, number, channel) = (run.id, index + 1, flow.spec.channel);
+        let reply = self.conversations.get(&channel).and_then(|conversation| {
+            let messages = conversation.messages();
+            let asked = messages
+                .iter()
+                .rposition(|m| matches!(&m.body, MessageBody::WorkflowStep { run, .. } if *run == run_id))?;
+            messages[asked + 1..].iter().rev().find_map(|m| match &m.body {
+                MessageBody::Agent { text } if m.author.agent() == Some(agent) && !text.trim().is_empty() => {
+                    Some(text.clone())
+                }
+                _ => None,
+            })
+        });
+        let Some(yes) = reply.as_deref().and_then(yes_or_no) else {
+            return self.finish(run_id, RunStatus::Failed, &format!("step {number}'s answer wasn't yes or no"));
+        };
+        // Stored with the next step's start or the run's end.
+        self.change_run(run_id, |run| end_step(run, StepOutcome::Decided { yes }));
+        let name = self.agent(agent).map_or_else(|| "The agent".to_string(), |a| a.name().to_string());
+        let target = if yes {
+            flow.spec.next_of(index)
+        } else {
+            flow.spec.steps[index].branch().and_then(|id| flow.spec.step_index(id))
+        };
+        let Some(target) = target else {
+            return if yes {
+                self.finish(run_id, RunStatus::Done, "")
+            } else {
+                self.finish(run_id, RunStatus::Cancelled, &format!("{name} answered no"))
+            };
+        };
+        if !self.used_up(run_id, &flow.spec, target) {
+            self.note(
+                channel,
+                format!(
+                    "Workflow \u{201c}{}\u{201d} {} step {}: {name} answered {}.",
+                    flow.name(),
+                    direction(index, target),
+                    target + 1,
+                    if yes { "yes" } else { "no" }
+                ),
+            );
+        }
+        self.advance(run_id, target, None);
     }
 
     /// The user approved or rejected the step the run waits on, saying why if `note` isn't blank.
@@ -387,6 +504,14 @@ impl Core {
         Ok(())
     }
 
+    /// Whether the active run is on a Decide step: work for it that starts again (on a fallback
+    /// provider, or after the program fell over) is still asked for yes or no.
+    pub(super) fn on_decide_step(&self, run_id: RunId) -> bool {
+        let Some(run) = self.runs.iter().find(|r| r.id == run_id) else { return false };
+        let Some(spec) = self.workflow(run.workflow).map(|w| &w.spec) else { return false };
+        spec.step_of(run).is_some_and(|i| matches!(spec.steps[i].kind, StepKind::Decide { .. }))
+    }
+
     /// The id of the step `run` is on; for runs saved before steps had ids, the id its step has
     /// now.
     fn waiting_step(&self, run: &Run) -> Option<StepId> {
@@ -422,6 +547,7 @@ impl Core {
         let mut run = self.runs.remove(index);
         run.status = status;
         run.finished_at = Some(Timestamp::now());
+        run.resume_at = None;
         // The step still going ends with the run; one already answered or finished keeps its
         // outcome.
         let outcome = match status {
@@ -532,7 +658,8 @@ impl Core {
         Ok(())
     }
 
-    /// Runs found in the store at start: those waiting for approval keep waiting, with the times
+    /// Runs found in the store at start: those waiting for approval or on a Wait step (going on
+    /// at the next poll if its time passed while closed) keep waiting, with the times
     /// each step has run counted from their paths; those that were mid-step lost their agent's
     /// session and stop, saying so.
     pub(super) fn restore_runs(&mut self) -> Result<(), StoreError> {
@@ -544,14 +671,20 @@ impl Core {
         for mut run in self.store.active_runs()? {
             let id = run.id;
             let step = self.workflow(run.workflow).and_then(|w| Some((w, w.spec.step_of(&run)?)));
+            // Waiting for an approval, or for a Wait step's time, outlasts a restart.
+            let was_waiting = run.status == RunStatus::AwaitingApproval || run.resume_at.is_some();
             let waiting = match step {
-                Some((flow, index)) if run.status == RunStatus::AwaitingApproval => {
+                Some((flow, index)) if was_waiting => {
                     run.step = index;
-                    matches!(flow.spec.steps[index].kind, StepKind::Approve { .. })
+                    match flow.spec.steps[index].kind {
+                        StepKind::Approve { .. } => run.status == RunStatus::AwaitingApproval,
+                        StepKind::Wait { .. } => run.resume_at.is_some(),
+                        _ => false,
+                    }
                 }
                 _ => false,
             };
-            let lost = run.status == RunStatus::AwaitingApproval && !waiting;
+            let lost = was_waiting && !waiting;
             // The times each step has run so far count toward its limit after a restart too.
             if waiting {
                 for step in run.path.iter().filter(|s| s.step != StepId::default()) {
@@ -611,6 +744,18 @@ fn reopen_step(run: &mut Run) {
     });
 }
 
+/// What a reply to a Decide step answers, by its first word, whatever its case and the
+/// punctuation around it: `Some(true)` for "yes" or "y", `Some(false)` for "no" or "n".
+fn yes_or_no(reply: &str) -> Option<bool> {
+    let start = reply.trim_start_matches(|c: char| !c.is_alphanumeric());
+    let word: String = start.chars().take_while(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
+    match word.as_str() {
+        "yes" | "y" => Some(true),
+        "no" | "n" => Some(false),
+        _ => None,
+    }
+}
+
 /// "goes back to" a step at or before `from` in the list, "goes on to" one after it.
 fn direction(from: usize, to: usize) -> &'static str {
     if to <= from { "goes back to" } else { "goes on to" }
@@ -649,7 +794,9 @@ fn renumber_reused_ids(steps: &mut [Step], saved: &[Step], last_id: u32) -> u32 
             moved(id);
         }
         match &mut step.kind {
-            StepKind::Ask { on_fail: Some(id), .. } | StepKind::Approve { on_reject: Some(id), .. } => moved(id),
+            StepKind::Ask { on_fail: Some(id), .. }
+            | StepKind::Approve { on_reject: Some(id), .. }
+            | StepKind::Decide { on_no: Some(id), .. } => moved(id),
             _ => {}
         }
     }

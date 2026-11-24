@@ -4,8 +4,8 @@
 //!
 //! Two personas:
 //! - [`Persona::Echo`] for tests: it echoes the prompt, and keywords trigger behaviours
-//!   ("permission", "edit", `write <file> <text>` and `mcp <tool> <json>` lines, `[slow]`, and
-//!   `[crash]` or `[crash:N]` to fall over mid-turn).
+//!   ("permission", "edit", `write <file> <text>`, `mcp <tool> <json>` and `answer <text>` lines,
+//!   `[slow]`, and `[crash]` or `[crash:N]` to fall over mid-turn).
 //! - [`Persona::Demo`] for trying Rtveli without spending a plan: it answers like a teammate
 //!   (fixes a bug, reviews, writes the weekly notes, asks before deploying, hands work on).
 
@@ -215,6 +215,13 @@ fn echo_turn<W: Write>(
     cwd: &std::path::Path,
     text: &str,
 ) -> io::Result<&'static str> {
+    // `answer <text>`: reply with just that text, as an agent answering a question does. The last
+    // such line is the newest ask's; one indented in the replayed history counts, so work that
+    // starts again answers as it would have.
+    if let Some(answer) = text.lines().rev().find_map(|l| l.trim_start().strip_prefix("answer ")) {
+        agent.say(answer)?;
+        return Ok("end_turn");
+    }
     agent.say("You said: ")?;
     agent.say(text)?;
     if text.contains("edit") {

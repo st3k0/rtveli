@@ -396,6 +396,82 @@
       "next_run_at": 1763460000000,
       "schedule_text": "Mondays at 09:00",
       "next_run_text": "Mon 17 Nov 09:00"
+    },
+    {
+      "id": 3,
+      "name": "Morning check",
+      "channel": 1,
+      "schedule": null,
+      "steps": [
+        {
+          "id": 1,
+          "type": "decide",
+          "agent": 3,
+          "question": "Is the field ready to harvest?",
+          "on_no": 4
+        },
+        {
+          "id": 2,
+          "type": "wait",
+          "wait": {
+            "type": "minutes",
+            "minutes": 30
+          }
+        },
+        {
+          "id": 3,
+          "type": "wait",
+          "wait": {
+            "type": "until",
+            "hour": 9,
+            "minute": 0
+          },
+          "next": "end"
+        },
+        {
+          "id": 4,
+          "type": "post",
+          "text": "Not yet: @Eka looks again tomorrow.",
+          "next": "end"
+        }
+      ],
+      "enabled": true,
+      "run": {
+        "id": 6,
+        "workflow": 3,
+        "trigger": "manual",
+        "status": "running",
+        "step": 1,
+        "step_id": 2,
+        "started_at": 1762856040000,
+        "finished_at": null,
+        "resume_at": 1762857960000,
+        "path": [
+          {
+            "step": 1,
+            "number": 1,
+            "started_at": 1762856040000,
+            "finished_at": 1762856160000,
+            "outcome": {
+              "type": "decided",
+              "yes": true
+            }
+          },
+          {
+            "step": 2,
+            "number": 2,
+            "started_at": 1762856160000,
+            "finished_at": null,
+            "outcome": {
+              "type": "waiting"
+            }
+          }
+        ]
+      },
+      "last_run": null,
+      "next_run_at": null,
+      "schedule_text": null,
+      "next_run_text": null
     }
   ],
   "models": [

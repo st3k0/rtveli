@@ -14,6 +14,9 @@ pub const HISTORY_MESSAGES: usize = 30;
 /// Each replayed message is cut to this many characters.
 const MESSAGE_CHARS: usize = 1_500;
 
+/// What a workflow's Decide step adds to its prompt: the reply's first word picks the way.
+pub const DECIDE_LINE: &str = "Answer with Yes or No first, then why, in a sentence or two.";
+
 /// Why the turn starts.
 #[derive(Clone, Copy, Debug)]
 pub enum Trigger<'a> {
@@ -22,10 +25,12 @@ pub enum Trigger<'a> {
     Message { text: &'a str, from: Option<&'a str> },
     /// Another agent handed it a task.
     Handoff { from: &'a str, task: &'a str },
-    /// Interrupted work starts again (on another provider); the text says why.
-    Resume(&'a str),
-    /// A workflow's step for the agent; `branched` when a branch led to it.
-    Workflow { workflow: &'a str, text: &'a str, branched: Option<&'a Branched> },
+    /// Interrupted work starts again (on another provider); `reason` says why. `decide` when the
+    /// work was a workflow's Decide step, whose answer must still start with yes or no.
+    Resume { reason: &'a str, decide: bool },
+    /// A workflow's step for the agent; `branched` when a branch led to it, `decide` when it asks
+    /// yes or no.
+    Workflow { workflow: &'a str, text: &'a str, branched: Option<&'a Branched>, decide: bool },
     /// Someone answered the agent's plan: carry it out, or change it. The text says which.
     Plan(&'a str),
 }
@@ -279,18 +284,22 @@ impl Prompt<'_> {
                     "{from} handed you a task:\n{task}\n\nWhen you are done, reply in the channel with what you did."
                 )
             }
-            Trigger::Workflow { workflow, text, branched } => {
+            Trigger::Workflow { workflow, text, branched, decide } => {
                 let because = branched.map(|b| format!("{}\n\n", b.line())).unwrap_or_default();
+                let answer = if decide { format!("\n{DECIDE_LINE}") } else { String::new() };
                 format!(
                     "The workflow \u{201c}{workflow}\u{201d} asks you to do this:\n{text}\n\n{because}When you are done, \
-                     reply in the channel with what you did."
+                     reply in the channel with what you did.{answer}"
                 )
             }
             Trigger::Plan(text) => text.to_string(),
-            Trigger::Resume(reason) => format!(
-                "{reason}\nCarry on with the task from where the conversation above stops. Check what is already \
-                 done before doing it again."
-            ),
+            Trigger::Resume { reason, decide } => {
+                let answer = if decide { format!("\n{DECIDE_LINE}") } else { String::new() };
+                format!(
+                    "{reason}\nCarry on with the task from where the conversation above stops. Check what is already \
+                     done before doing it again.{answer}"
+                )
+            }
         }
     }
 }
@@ -453,13 +462,43 @@ mod tests {
             memory: &[],
             fresh: false,
             history: &[],
-            trigger: Trigger::Workflow { workflow: "Release", text: "Fix it.", branched: Some(&failed) },
+            trigger: Trigger::Workflow { workflow: "Release", text: "Fix it.", branched: Some(&failed), decide: false },
             folder: None,
         };
         assert!(prompt.render().ends_with(
             "asks you to do this:\nFix it.\n\nYou're here because step 2 didn't finish: the agent stopped\n\nWhen you \
              are done, reply in the channel with what you did."
         ));
+    }
+
+    #[test]
+    fn a_decide_step_asks_for_yes_or_no_first() {
+        let ada = agent(1, "Ada", "");
+        let launch = channel(ChannelKind::Group, "launch", "");
+        let prompt = Prompt {
+            agent: &ada,
+            channel: &launch,
+            others: &[],
+            team_tools: true,
+            browser: false,
+            pages: false,
+            branch: None,
+            memory: &[],
+            fresh: false,
+            history: &[],
+            trigger: Trigger::Workflow {
+                workflow: "Release",
+                text: "Are the tests green?",
+                branched: None,
+                decide: true,
+            },
+            folder: None,
+        };
+        assert_eq!(
+            prompt.render(),
+            "The workflow \u{201c}Release\u{201d} asks you to do this:\nAre the tests green?\n\nWhen you are done, reply \
+             in the channel with what you did.\nAnswer with Yes or No first, then why, in a sentence or two."
+        );
     }
 
     #[test]

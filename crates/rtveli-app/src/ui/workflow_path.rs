@@ -105,7 +105,8 @@ fn who(app: &App, at: Option<usize>, step: &RunStep) -> String {
     let saved = app.workflow_editor.workflow.and_then(|id| app.core.workflow(id));
     match saved.and_then(|w| w.spec.steps.iter().find(|s| s.id == step.step)).map(|s| &s.kind) {
         Some(StepKind::Approve { .. }) => tr("Your approval"),
-        Some(StepKind::Ask { agent, .. }) => name(Some(*agent)),
+        Some(StepKind::Ask { agent, .. } | StepKind::Decide { agent, .. }) => name(Some(*agent)),
+        Some(StepKind::Wait { .. } | StepKind::Post { .. }) => tr("Workflow"),
         None => tr("No longer in this workflow"),
     }
 }
@@ -128,6 +129,8 @@ fn outcome_word(outcome: &StepOutcome) -> String {
         StepOutcome::Waiting => tr("Waiting for you"),
         StepOutcome::Done => tr("Done"),
         StepOutcome::Approved => tr("Approved"),
+        StepOutcome::Decided { yes: true } => tr("Answered yes"),
+        StepOutcome::Decided { yes: false } => tr("Answered no"),
         StepOutcome::Rejected { note: Some(note) } if !note.trim().is_empty() => {
             trf("Rejected: “{note}”", &[("note", note.trim())])
         }

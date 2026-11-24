@@ -66,8 +66,8 @@ pub(crate) enum Work {
     /// Another agent handed over a task, in message `id`. `depth` counts handoffs in the chain.
     Handoff { id: MessageId, from: String, task: String, depth: u8 },
     /// A workflow's step for the agent, posted as message `id`; its turn ending moves `run` on.
-    /// `branched` says why, when a branch led to the step.
-    Workflow { id: MessageId, run: RunId, workflow: String, text: String, branched: Option<Branched> },
+    /// `branched` says why, when a branch led to the step; `decide` when it asks yes or no.
+    Workflow { id: MessageId, run: RunId, workflow: String, text: String, branched: Option<Branched>, decide: bool },
     /// Interrupted work starts again on another provider; `reason` tells the agent why. `origin`
     /// is the message the interrupted work answered.
     Resume { reason: String, depth: u8, run: Option<RunId>, origin: Option<MessageId> },
@@ -554,9 +554,11 @@ impl Core {
         let trigger = match work {
             Work::Message { text, from, .. } => Trigger::Message { text, from: from.as_deref() },
             Work::Handoff { from, task, .. } => Trigger::Handoff { from, task },
-            Work::Resume { reason, .. } => Trigger::Resume(reason),
-            Work::Workflow { workflow, text, branched, .. } => {
-                Trigger::Workflow { workflow, text, branched: branched.as_ref() }
+            Work::Resume { reason, run, .. } => {
+                Trigger::Resume { reason, decide: run.is_some_and(|run| self.on_decide_step(run)) }
+            }
+            Work::Workflow { workflow, text, branched, decide, .. } => {
+                Trigger::Workflow { workflow, text, branched: branched.as_ref(), decide: *decide }
             }
             Work::Plan { text, .. } => Trigger::Plan(text),
             Work::Attempt { text, from, .. } => Trigger::Message { text, from: from.as_deref() },
@@ -719,6 +721,7 @@ impl Core {
         changed |= self.poll_browse();
         changed |= self.follow_pulls();
         changed |= self.run_due_workflows(rtveli_model::Timestamp::now());
+        changed |= self.resume_waiting_runs(rtveli_model::Timestamp::now());
         changed |= self.recheck_budgets();
         let keys: Vec<SessionKey> = self.live.keys().copied().collect();
         let mut finished = Vec::new();

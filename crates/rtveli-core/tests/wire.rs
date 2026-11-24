@@ -17,8 +17,8 @@ use rtveli_core::model::{
     MessageBody, MessageId, ModelOption, ModelPrice, ModelShare, Next, PermissionKind, PermissionOption,
     PermissionRequest, Person, PersonId, Point, Provider, ProviderKind, Reply, RequestId, Role, Run, RunId, RunStatus,
     RunStep, RunTrigger, Schedule, Shape, Share, Skill, SkillId, SkillSpec, Spend, Step, StepId, StepKind, StepOutcome,
-    Swatch, TaskId, Timestamp, Tokens, ToolCall, ToolStatus, UsageReport, UsageWindow, Weekday, Workflow, WorkflowId,
-    WorkflowSpec,
+    Swatch, TaskId, Timestamp, Tokens, ToolCall, ToolStatus, UsageReport, UsageWindow, WaitFor, Weekday, Workflow,
+    WorkflowId, WorkflowSpec,
 };
 use rtveli_core::{
     AgentState, Asking, BranchState, ChannelMessages, ChannelState, Command, EarlierMessages, Need, Outcome, Preview,
@@ -251,6 +251,47 @@ fn snapshot() -> Snapshot {
             start_at: None,
         },
     };
+    // One of each step kind that only asks yes or no, waits or posts.
+    let check = Workflow {
+        id: WorkflowId(3),
+        spec: WorkflowSpec {
+            name: "Morning check".into(),
+            channel: LAUNCH,
+            schedule: None,
+            steps: vec![
+                Step {
+                    id: StepId(1),
+                    at: None,
+                    kind: StepKind::Decide {
+                        agent: EKA,
+                        question: "Is the field ready to harvest?".into(),
+                        on_no: Some(StepId(4)),
+                    },
+                    next: Next::Following,
+                },
+                Step {
+                    id: StepId(2),
+                    at: None,
+                    kind: StepKind::Wait { wait: WaitFor::Minutes { minutes: 30 } },
+                    next: Next::Following,
+                },
+                Step {
+                    id: StepId(3),
+                    at: None,
+                    kind: StepKind::Wait { wait: WaitFor::Until { hour: 9, minute: 0 } },
+                    next: Next::End,
+                },
+                Step {
+                    id: StepId(4),
+                    at: None,
+                    kind: StepKind::Post { text: "Not yet: @Eka looks again tomorrow.".into() },
+                    next: Next::End,
+                },
+            ],
+            enabled: true,
+            start_at: None,
+        },
+    };
 
     // One of each kind of thing that waits for a person.
     let needs = vec![
@@ -303,6 +344,7 @@ fn snapshot() -> Snapshot {
                     step_id: StepId(2),
                     started_at: at(9),
                     finished_at: None,
+                    resume_at: None,
                     // Rejected once, then the checks failed and Dato fixed them.
                     path: vec![
                         run_step(1, 1, 9, Some(10), StepOutcome::Done),
@@ -329,12 +371,36 @@ fn snapshot() -> Snapshot {
                     step_id: StepId(1),
                     started_at: at(-60),
                     finished_at: Some(at(-55)),
+                    resume_at: None,
                     // A run from before paths were kept.
                     path: Vec::new(),
                 }),
                 next_run_at: Some(at(7 * 24 * 60)),
                 schedule_text: Some("Mondays at 09:00".into()),
                 next_run_text: Some("Mon 17 Nov 09:00".into()),
+            },
+            WorkflowState {
+                workflow: check,
+                // Eka said yes; the run waits half an hour on step 2.
+                run: Some(Run {
+                    id: RunId(6),
+                    workflow: WorkflowId(3),
+                    trigger: RunTrigger::Manual,
+                    status: RunStatus::Running,
+                    step: 1,
+                    step_id: StepId(2),
+                    started_at: at(14),
+                    finished_at: None,
+                    resume_at: Some(at(46)),
+                    path: vec![
+                        run_step(1, 1, 14, Some(16), StepOutcome::Decided { yes: true }),
+                        run_step(2, 2, 16, None, StepOutcome::Waiting),
+                    ],
+                }),
+                last_run: None,
+                next_run_at: None,
+                schedule_text: None,
+                next_run_text: None,
             },
         ],
         models: vec![ProviderModels {

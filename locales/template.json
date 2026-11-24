@@ -45,6 +45,8 @@
   "An agent": "",
   "An owner of this workspace adds agents and channels. They show here once there are some.": "",
   "Answer": "",
+  "Answered no": "",
+  "Answered yes": "",
   "Answer…": "",
   "Any OpenAI-compatible API: OpenAI, OpenRouter, LM Studio, vLLM. Chat only, like Ollama.": "",
   "Any program that speaks ACP, with its arguments.": "",

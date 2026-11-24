@@ -108,8 +108,9 @@ impl StepFields {
 
     fn of(step: &Step) -> StepFields {
         let kind = match step.kind {
-            StepKind::Ask { .. } => StepType::Ask,
-            StepKind::Approve { .. } => StepType::Approve,
+            // The editor has no fields for Decide, Wait and Post steps yet; they come with its cards.
+            StepKind::Ask { .. } | StepKind::Decide { .. } => StepType::Ask,
+            StepKind::Approve { .. } | StepKind::Wait { .. } | StepKind::Post { .. } => StepType::Approve,
         };
         let at = step.at.unwrap_or_default();
         StepFields {
