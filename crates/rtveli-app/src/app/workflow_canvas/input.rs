@@ -1,7 +1,7 @@
 //! What a hand does on the workflow canvas: presses, drags, keys, scrolls and pinches, and the
 //! panel's toggles.
 
-use rtveli_core::model::{Point, RunStatus};
+use rtveli_core::model::Point;
 use rune::{Drag, Key, KeyEvent, MagnifyEvent, Phase, Tx, WheelEvent};
 
 use super::{CanvasDrag, GRID, LINE_HIT, NEAR, Node, STEP_H, STEP_W, Selected, ZOOM_STEP, snap};
@@ -24,7 +24,7 @@ impl App {
         let last = editor.last();
         let at = editor.after(last);
         let step = StepFields { at, ..self.new_step(kind) };
-        self.workflow_editor.add(step, last);
+        self.workflow_editor.add(step, (last, 0));
     }
 
     /// Press a card to show it in the panel; Start shows the workflow's own fields.
@@ -65,7 +65,7 @@ impl App {
     }
 
     pub fn remove_selected_line(&mut self) {
-        if matches!(self.workflow_editor.selected, Some(Selected::Line(_) | Selected::Branch(_))) {
+        if matches!(self.workflow_editor.selected, Some(Selected::Line(_) | Selected::Branch(_) | Selected::Also(..))) {
             self.workflow_editor.remove_selected();
         }
     }
@@ -96,10 +96,7 @@ impl App {
     fn canvas_shows_rejection(&self) -> bool {
         let Some(((run, step), _)) = &self.rejecting else { return false };
         let Some((shown, false)) = self.shown_run() else { return false };
-        shown.id == *run
-            && shown.status == RunStatus::AwaitingApproval
-            && self.waiting_step(shown.id) == Some(*step)
-            && self.run_card(shown).is_some()
+        shown.id == *run && self.waits_at(shown.id, *step) && self.workflow_editor.steps.iter().any(|s| s.id == *step)
     }
 
     /// Keys on the canvas, with `focused` the key of what has focus. They act only while focus
@@ -225,24 +222,25 @@ impl App {
         }
     }
 
-    /// A line drawn from `from`'s out-port. One already there is picked up once the pointer
-    /// moves, and put back unless it's dropped on a step that can take it. A press that doesn't
-    /// move selects the card instead: the port covers the middle of its bottom edge.
-    pub fn drag_line(&mut self, from: Node, d: &mut Drag, tx: &mut Tx) {
+    /// A line drawn from `from`'s out-port (a Run at once's `line`th). One already there is
+    /// picked up once the pointer moves, and put back unless it's dropped on a step that can take
+    /// it. A press that doesn't move selects the card instead: the port covers part of its bottom
+    /// edge.
+    pub fn drag_line(&mut self, from: Node, line: usize, d: &mut Drag, tx: &mut Tx) {
         let editor = &mut self.workflow_editor;
-        let start = editor.out_port(from);
+        let start = editor.out_port_at(from, line);
         let z = editor.camera.zoom;
         let to = [start[0] + d.dx / z, start[1] + d.dy / z];
         let moved = d.dx.abs() >= 4.0 || d.dy.abs() >= 4.0;
         match d.phase {
             Phase::Down => {
-                let was = editor.next_of(from);
-                editor.drag = Some(CanvasDrag::Line { from, to: start, was });
+                let was = editor.line_to(from, line);
+                editor.drag = Some(CanvasDrag::Line { from, line, to: start, was });
             }
             Phase::Move => {
                 tx.instant();
                 if moved {
-                    editor.set_next(from, None);
+                    editor.set_line(from, line, None);
                 }
                 if let Some(CanvasDrag::Line { to: end, .. }) = &mut editor.drag {
                     *end = to;
@@ -252,8 +250,8 @@ impl App {
                 let Some(CanvasDrag::Line { was, .. }) = editor.drag.take() else { return };
                 let target = editor.step_at(to).filter(|&s| editor.can_connect(from, s));
                 match target {
-                    Some(step) if moved && !d.cancelled() => editor.set_next(from, Some(step)),
-                    _ => editor.set_next(from, was),
+                    Some(step) if moved && !d.cancelled() => editor.set_line(from, line, Some(step)),
+                    _ => editor.set_line(from, line, was),
                 }
                 if !moved && !d.cancelled() {
                     editor.select(Some(Selected::Card(from)));
@@ -331,7 +329,7 @@ impl App {
                 let editor = &self.workflow_editor;
                 let p = editor.camera.world(at);
                 let at = Point { x: snap(p[0] - STEP_W / 2.0), y: snap(p[1] - STEP_H / 2.0) };
-                let into = into.unwrap_or_else(|| editor.last());
+                let into = into.unwrap_or_else(|| (editor.last(), 0));
                 let step = StepFields { at, ..self.new_step(kind) };
                 self.workflow_editor.add(step, into);
             }

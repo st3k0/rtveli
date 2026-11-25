@@ -41,9 +41,11 @@ mod topbar;
 mod workflow_canvas;
 mod workflow_editor;
 mod workflow_kinds;
+mod workflow_live;
 mod workflow_palette;
 pub(crate) mod workflow_path;
 mod workflow_run;
+mod workflow_split;
 
 use std::sync::OnceLock;
 

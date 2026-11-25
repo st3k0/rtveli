@@ -125,6 +125,14 @@ public struct Snapshot: Decodable, Equatable, Sendable {
     public func isWaiting(run: RunID) -> Bool {
         workflows.contains { $0.run?.id == run }
     }
+
+    /// Whether a workflow run waits at the approval `step`: lines running at once can wait at
+    /// more than one. An approval with no step (posted before steps had ids) waits while its run
+    /// goes on.
+    public func isWaiting(run: RunID, step: StepID?) -> Bool {
+        guard let step else { return isWaiting(run: run) }
+        return workflows.contains { $0.run?.id == run && $0.run?.approvalSteps.contains(step) == true }
+    }
 }
 
 public struct Person: Decodable, Hashable, Sendable, Identifiable {
@@ -546,13 +554,61 @@ public struct Run: Decodable, Hashable, Sendable {
     /// When a run waiting at a Wait step goes on; nil when it isn't waiting. Its status stays
     /// `running` meanwhile.
     public var resumeAt: Timestamp?
+    /// The step it's on: the first line's still going, while steps run at once.
+    public var stepID: StepID?
+    /// Where each line of it is: one, outside a Run at once; empty from older servers and for runs
+    /// that are over.
+    public var threads: [RunThread] = []
 
     enum CodingKeys: String, CodingKey {
-        case id, status, path
+        case id, status, path, threads
         case resumeAt = "resume_at"
+        case stepID = "step_id"
     }
 
-    public var awaitsApproval: Bool { status == "awaiting_approval" }
+    /// Every line waits for approval. Its status says so, so a run with a line still working
+    /// reads as running.
+    /// Whether someone's approval holds it up: any line waiting counts, not only all of them, as the
+    /// core's `Run::awaits_approval` does.
+    public var awaitsApproval: Bool {
+        status == "awaiting_approval" || threads.contains { $0.status == "awaiting_approval" }
+    }
+
+    /// The approval steps it waits at: one per line waiting, while steps run at once.
+    public var approvalSteps: [StepID] {
+        if threads.isEmpty { return awaitsApproval ? stepID.map { [$0] } ?? [] : [] }
+        return threads.filter { $0.status == "awaiting_approval" }.map(\.stepID)
+    }
+}
+
+extension Run {
+    // In an extension, so the memberwise initializer stays for tests and previews.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(RunID.self, forKey: .id)
+        status = try c.decode(String.self, forKey: .status)
+        path = try c.decodeIfPresent([RunStep].self, forKey: .path)
+        resumeAt = try c.decodeIfPresent(Timestamp.self, forKey: .resumeAt)
+        stepID = try c.decodeIfPresent(StepID.self, forKey: .stepID)
+        // A thread this app can't read is left out, rather than losing the whole run.
+        threads = (try? c.decodeIfPresent(Lossy<RunThread>.self, forKey: .threads))?.items ?? []
+    }
+}
+
+/// Where one line of a run is: 0 outside a Run at once, 1 to 4 for its lines A to D.
+public struct RunThread: Decodable, Hashable, Sendable {
+    public var id: Int
+    public var stepID: StepID
+    /// `running`, `awaiting_approval` or `arrived` (waiting at its Wait for all); a string, so one
+    /// a newer server adds still decodes.
+    public var status: String
+    public var resumeAt: Timestamp?
+
+    enum CodingKeys: String, CodingKey {
+        case id, status
+        case stepID = "step_id"
+        case resumeAt = "resume_at"
+    }
 }
 
 /// One time a run went through a step.
@@ -563,9 +619,11 @@ public struct RunStep: Decodable, Hashable, Sendable {
     public var startedAt: Timestamp
     public var finishedAt: Timestamp?
     public var outcome: StepOutcome
+    /// The line of a Run at once that went through it (1 to 4); nil outside one.
+    public var thread: Int?
 
     enum CodingKeys: String, CodingKey {
-        case step, number, outcome
+        case step, number, outcome, thread
         case startedAt = "started_at"
         case finishedAt = "finished_at"
     }

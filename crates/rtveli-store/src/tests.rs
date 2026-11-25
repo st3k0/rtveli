@@ -468,6 +468,7 @@ fn the_highest_step_id_covers_steps_a_run_passed_through() {
         started_at: Timestamp(1),
         finished_at: Some(Timestamp(2)),
         outcome: StepOutcome::Done,
+        thread: 0,
     };
     let mut run = store.create_run(workflow, RunTrigger::Manual).unwrap();
     run.status = RunStatus::Done;
@@ -541,6 +542,7 @@ fn a_runs_path_is_saved_with_it_and_kept_up_to_date() {
         started_at: Timestamp(10),
         finished_at: None,
         outcome,
+        thread: 0,
     };
 
     let mut run = store.create_run(workflow, RunTrigger::Manual).unwrap();
@@ -576,6 +578,7 @@ fn a_step_outcome_that_does_not_decode_loads_as_unknown() {
         started_at: Timestamp(10),
         finished_at: Some(Timestamp(20)),
         outcome,
+        thread: 0,
     };
     run.path = vec![step(1, StepOutcome::Done), step(2, StepOutcome::Done), step(3, StepOutcome::Running)];
     run.path[2].finished_at = None;
@@ -650,6 +653,89 @@ fn a_waiting_runs_resume_time_is_kept_and_older_runs_are_not_waiting() {
     run.resume_at = None;
     store.update_run(&run).unwrap();
     assert_eq!(store.latest_run(rtveli_model::WorkflowId(5)).unwrap().unwrap().resume_at, None);
+}
+
+#[test]
+fn a_runs_threads_and_each_path_steps_thread_are_saved_with_it() {
+    use rtveli_model::{RunStep, RunTrigger, StepId, StepOutcome, Thread, ThreadStatus, Timestamp};
+    let mut store = Store::open_in_memory().unwrap();
+    let ada = store.create_agent(&spec("Ada")).unwrap().id;
+    let launch = store.create_channel(&group("launch", &[ada])).unwrap().id;
+    let workflow = store.create_workflow(&weekly_report(launch, ada)).unwrap().id;
+    let mut run = store.create_run(workflow, RunTrigger::Manual).unwrap();
+    let thread =
+        |id, step: u32, status| Thread { id, step_id: StepId(step), step: step as usize - 1, status, resume_at: None };
+    run.threads = vec![thread(1, 3, ThreadStatus::Arrived), thread(2, 4, ThreadStatus::AwaitingApproval)];
+    run.threads[1].resume_at = None;
+    let step = |id: u32, thread, outcome| RunStep {
+        step: StepId(id),
+        number: id as usize,
+        started_at: Timestamp(10),
+        finished_at: None,
+        outcome,
+        thread,
+    };
+    run.path = vec![step(3, 1, StepOutcome::Running), step(4, 2, StepOutcome::Waiting)];
+    store.update_run(&run).unwrap();
+    assert_eq!(store.active_runs().unwrap(), std::slice::from_ref(&run));
+
+    run.threads.clear();
+    store.update_run(&run).unwrap();
+    assert_eq!(store.latest_run(workflow).unwrap().unwrap().threads, []);
+}
+
+#[test]
+fn runs_from_before_threads_load_without_them_and_each_step_on_thread_zero() {
+    use rtveli_model::{RunStatus, StepId, Thread, ThreadStatus};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rtveli.db");
+    {
+        let mut conn = Connection::open(&path).unwrap();
+        migrations::migrate_to(&mut conn, 29).unwrap();
+        conn.execute_batch(
+            r#"INSERT INTO channels (id, kind, name, created_at, updated_at) VALUES (3, 'group', 'launch', 1, 1);
+               INSERT INTO workflows (id, name, channel_id, definition, created_at, updated_at)
+                   VALUES (5, 'Release', 3, '{"schedule":null,"steps":[{"id":1,"type":"approve","text":"Ship?"}],"enabled":true}', 1, 1);
+               INSERT INTO workflow_runs (id, workflow_id, trigger, status, step, started_at, step_id)
+                   VALUES (8, 5, 'manual', 'awaiting_approval', 0, 2, 1);
+               INSERT INTO workflow_run_steps (run_id, seq, step_id, number, started_at, outcome)
+                   VALUES (8, 0, 1, 1, 2, '{"type":"waiting"}');"#,
+        )
+        .unwrap();
+    }
+    let store = Store::open(&path).unwrap();
+    let old = store.active_runs().unwrap();
+    assert_eq!(old.len(), 1);
+    assert!(old[0].threads.is_empty());
+    assert_eq!(old[0].path[0].thread, 0);
+    let one = Thread { id: 0, step_id: StepId(1), step: 0, status: ThreadStatus::AwaitingApproval, resume_at: None };
+    assert_eq!((old[0].status, old[0].live_threads()), (RunStatus::AwaitingApproval, vec![one]));
+}
+
+#[test]
+fn unreadable_threads_fall_back_to_the_runs_summary_instead_of_stopping_the_workspace_opening() {
+    use rtveli_model::{RunStatus, RunTrigger, StepId, Thread, ThreadStatus};
+    let mut store = Store::open_in_memory().unwrap();
+    let ada = store.create_agent(&spec("Ada")).unwrap().id;
+    let launch = store.create_channel(&group("launch", &[ada])).unwrap().id;
+    let workflow = store.create_workflow(&weekly_report(launch, ada)).unwrap().id;
+    let run = store.create_run(workflow, RunTrigger::Manual).unwrap();
+    let newer = r#"[{"id":1,"step_id":2,"step":1,"status":"thinking_it_over"}]"#;
+    for threads in ["not json at all {", newer] {
+        store
+            .conn
+            .execute(
+                "UPDATE workflow_runs SET status = 'running', step = 1, step_id = 2, threads = ?2 WHERE id = ?1",
+                (run.id.0, threads),
+            )
+            .unwrap();
+        let active = store.active_runs().unwrap();
+        assert_eq!(active.len(), 1, "{threads}");
+        assert!(active[0].threads.is_empty(), "{threads}");
+        let one = Thread { id: 0, step_id: StepId(2), step: 1, status: ThreadStatus::Running, resume_at: None };
+        assert_eq!((active[0].status, active[0].live_threads()), (RunStatus::Running, vec![one]));
+        assert!(store.latest_run(workflow).unwrap().is_some());
+    }
 }
 
 #[test]

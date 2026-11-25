@@ -11,7 +11,7 @@ use rtveli_core::{Command, Outcome, SessionEvent};
 use crate::app::App;
 
 pub(crate) mod kinds;
-pub use kinds::{workflow_kinds, workflow_kinds_narrow, workflow_waiting_wait};
+pub use kinds::{workflow_kinds, workflow_kinds_narrow, workflow_split, workflow_split_live, workflow_waiting_wait};
 
 /// A named scene: it puts a fresh app in some state.
 pub type Scene = (&'static str, fn(&mut App));
@@ -124,6 +124,8 @@ pub const SCENES: &[Scene] = &[
     ("workflow-kinds", workflow_kinds),
     ("workflow-kinds-narrow", workflow_kinds_narrow),
     ("workflow-waiting-wait", workflow_waiting_wait),
+    ("workflow-split", workflow_split),
+    ("workflow-split-live", workflow_split_live),
     ("approval", approval),
     ("approval-rejected", approval_rejected),
     ("palette", palette),

@@ -345,11 +345,14 @@ const statusWord = (status) => (status ? tr(STATUS_WORDS[status] || status.toLow
 const busyIn = (channel) => channel.sessions.filter((s) => busy(s.status));
 // Whether a workflow run still waits for its approval.
 const waitingRun = (run) => state.data.workflows.some((w) => w.run && w.run.id === run);
-// The approval step (its id) a run waits at now, or null while it waits at none.
-function waitingStep(run) {
-  const r = state.data.workflows.find((w) => w.run?.id === run)?.run;
-  return r?.status === "awaiting_approval" ? r.step_id : null;
+// The approval steps (their ids) a run waits at now: one per line waiting while steps run at once
+// (its threads), none while it waits at none.
+const waitingSteps = (run) => stepsWaiting(state.data.workflows.find((w) => w.run?.id === run)?.run);
+function stepsWaiting(r) {
+  if (r?.threads?.length) return r.threads.filter((t) => t.status === "awaiting_approval").map((t) => t.step_id);
+  return r?.status === "awaiting_approval" ? [r.step_id] : [];
 }
+const waitsAt = (run, step) => waitingSteps(run).includes(step);
 // One approval, the same in the chat and on the workflow canvas: a run waiting at a step.
 const approvalKey = (run, step) => `${run}:${step}`;
 const notingOn = (run, step) => state.rejecting?.run === run && state.rejecting.step === step;
@@ -357,10 +360,10 @@ const answering = (run, step) => state.answering.has(approvalKey(run, step));
 // A note or a sent answer lasts only while its run still waits at that step, so the run's next
 // approval (or this one again, after a loop) starts clean.
 function settleApprovals() {
-  if (state.rejecting && waitingStep(state.rejecting.run) !== state.rejecting.step) state.rejecting = null;
+  if (state.rejecting && !waitsAt(state.rejecting.run, state.rejecting.step)) state.rejecting = null;
   for (const key of state.answering) {
     const [run, step] = key.split(":").map(Number);
-    if (waitingStep(run) !== step) state.answering.delete(key);
+    if (!waitsAt(run, step)) state.answering.delete(key);
   }
 }
 // Answering names the step, so an answer to an approval the run has left (pressed twice, or
@@ -538,8 +541,8 @@ function attention(data, section) {
     return tasks.some((t) => t.status === "review") ? "warn" : tasks.some((t) => t.status === "doing") ? "info" : null;
   }
   if (section === "chats") return data.channels.some((c) => c.asking) ? "warn" : data.busy ? "info" : null;
-  const active = data.workflows.find((w) => w.run);
-  return active ? (active.run.status === "awaiting_approval" ? "warn" : "info") : null;
+  const running = data.workflows.filter((w) => w.run);
+  return running.some((w) => awaitsApproval(w.run)) ? "warn" : running.length ? "info" : null;
 }
 
 function renderRail(data) {
@@ -755,9 +758,13 @@ function branchPill(branch) {
     c.files ? [el("span", { class: "plus" }, `+${c.insertions}`), el("span", { class: "minus" }, `−${c.deletions}`)] : null);
 }
 
+// A run waits on someone when any of its lines does, not only when all of them do.
+const awaitsApproval = (r) => r.status === "awaiting_approval" || (r.threads || []).some((t) => t.status === "awaiting_approval");
+
 function workflowRow(w) {
-  const status = w.run ? (w.run.status === "awaiting_approval" ? tr("Waiting for approval") : w.run.resume_at ? flowCanvas.waitingWords(w.run) : tr("Running")) : !w.enabled ? tr("Paused") : (flowCanvas.scheduleWords(w.schedule) || tr("By hand"));
-  const marker = w.run ? (w.run.status === "awaiting_approval" ? "warn" : "info") : null;
+  const asking = w.run && awaitsApproval(w.run);
+  const status = w.run ? (asking ? tr("Waiting for approval") : w.run.resume_at ? flowCanvas.waitingWords(w.run) : tr("Running")) : !w.enabled ? tr("Paused") : (flowCanvas.scheduleWords(w.schedule) || tr("By hand"));
+  const marker = w.run ? (asking ? "warn" : "info") : null;
   const item = withMenu(rowButton(state.page === "workflow" && state.workflow === w.id, () => openWorkflow(w.id), el("span", { class: "tile" }, icon("workflow", 16)), w.name, null, null, status, marker), () => workflowMenu(w));
   return w.run ? [item] : [item, el("li", {}, el("button", { class: "run-now", onclick: () => run({ command: "run_workflow", workflow: w.id }) }, tr("Run now")))];
 }
@@ -1441,15 +1448,18 @@ function watch(data) {
       alerts.push({ channel: c.id, title: unread > 1 ? `${from} · ${trn(unread, "{n} new", "{n} new")}` : from, body: c.preview?.text || "" });
     }
   }
+  // One alert per approval: lines running at once can wait at more than one in a run.
   const approvals = new Set();
   for (const wf of data.workflows) {
-    if (wf.run?.status !== "awaiting_approval") continue;
-    if (!w.approvals.has(wf.run.id)) {
-      const channel = channelOf(wf.channel);
-      alerts.push({ channel: wf.channel, title: trf("{name} needs your approval", { name: wf.name }),
-        body: channel ? trf("Approve or reject it in #{channel}.", { channel: channel.name }) : tr("Approve or reject it.") });
+    for (const step of stepsWaiting(wf.run)) {
+      const key = approvalKey(wf.run.id, step);
+      if (!w.approvals.has(key)) {
+        const channel = channelOf(wf.channel);
+        alerts.push({ channel: wf.channel, title: trf("{name} needs your approval", { name: wf.name }),
+          body: channel ? trf("Approve or reject it in #{channel}.", { channel: channel.name }) : tr("Approve or reject it.") });
+      }
+      approvals.add(key);
     }
-    approvals.add(wf.run.id);
   }
   w.asked = asked;
   w.approvals = approvals;
@@ -2328,7 +2338,7 @@ function event(m) {
       return handed([el("span", {}, "✦"), el("span", {}, trf("{workflow} asked {name}", { workflow: body.workflow, name: body.to.name })), agentFace(body.to.id, 16)],
         markdown(body.text));
     case "approval":
-      return el("div", { class: "event" }, approval(m, body.approved == null && (body.step != null ? waitingStep(body.run) === body.step : waitingRun(body.run))));
+      return el("div", { class: "event" }, approval(m, body.approved == null && (body.step != null ? waitsAt(body.run, body.step) : waitingRun(body.run))));
     case "error":
       return el("div", { class: "event" }, el("div", { class: "oops" }, body.text));
     case "attempts":
@@ -2376,7 +2386,7 @@ function attemptsCard(m) {
 // is the step the run waits at.)
 function approval(m, waiting) {
   const body = m.body;
-  const step = body.step ?? waitingStep(body.run);
+  const step = body.step ?? waitingSteps(body.run)[0] ?? null;
   const card = el("div", { class: `card ${waiting ? "waiting" : ""}` }, el("div", { class: "label" }, `✦ ${trf("{workflow} asks you", { workflow: body.workflow })}`), markdown(body.text));
   if (body.approved === true) card.append(el("div", { class: "answer yes" }, tr("Approved")));
   else if (body.approved === false) {

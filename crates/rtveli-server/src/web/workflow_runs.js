@@ -1,5 +1,5 @@
-// Runs on the workflow canvas (workflow.js draws the canvas itself): which card a run is on, the
-// chip and buttons drawn over that card, the path it took, the past run picked in the panel, and
+// Runs on the workflow canvas (workflow.js draws the canvas itself): which cards a run is on (one
+// per line while steps run at once), the chip and buttons drawn over each, the path it took, the past run picked in the panel, and
 // the pill naming it, as the desktop app shows them (crates/rtveli-app/src/app/workflow.rs, ui/workflow_canvas.rs).
 // All of it is drawn over the draft and never part of it. workflow.js makes this once, with the
 // canvas's own helpers as C, the first time it needs it.
@@ -29,11 +29,34 @@ function flowRuns(C) {
     const r = C.saved(f)?.run;
     return r ? { run: r, card: stepOf(f, r), kind: r.status === "awaiting_approval" ? "waiting" : r.resume_at ? "until" : "working", live: true } : null;
   }
+  // Every card a run shows on, by card: where a past run ended, or each live line's step (one
+  // outside a Run at once), and the Wait for all lines have arrived at ("arrived"). Each one's run
+  // is the run as that line sees it: the step and the time it goes on are the line's, so an answer
+  // there names the line's step.
+  function shownOn(f) {
+    const s = runShown(f), out = new Map(), threads = s?.live ? s.run.threads ?? [] : [];
+    if (!threads.length) {
+      if (s?.card != null && s.kind) out.set(s.card, s);
+      return out;
+    }
+    const lines = threads.filter((t) => t.id > 0), arrived = lines.filter((t) => t.status === "arrived").length;
+    for (const t of threads) {
+      const card = stepOf(f, t);
+      if (card == null) continue;
+      const kind = t.status === "arrived" ? "arrived" : t.status === "awaiting_approval" ? "waiting" : t.resume_at ? "until" : "working";
+      out.set(card, { run: { ...s.run, step_id: t.step_id, step: t.step, resume_at: t.resume_at ?? null, arrived, count: lines.length }, card, kind, live: true, line: t.id });
+    }
+    return out;
+  }
+  // The ids of a waiting card's buttons and note name its run, and on a line of a Run at once the
+  // line's letter, as the desktop's keys do: `canvas-approve-7-b`.
+  const keyOf = (shown) => (shown.line ? `${shown.run.id}-${"abcd"[shown.line - 1]}` : shown.run.id);
   function chipWord(kind, run) {
     switch (kind) {
       case "working": return tr("Working");
       case "until": return C.K().waitingWords(run);
       case "waiting": return tr("Waiting for you");
+      case "arrived": return trf("{arrived} of {count} here", { arrived: run.arrived, count: run.count });
       case "failed": return tr("Failed here");
       case "rejected": return tr("Rejected here");
       default: return tr("Stopped here");
@@ -45,21 +68,28 @@ function flowRuns(C) {
   // branch, anything else by its main line. Only lines the draft still has are drawn, so one is lit only
   // when it's the line the run went by and still leads to the next step on the path; another line
   // that leads there now stays unlit. Runs from before paths were kept mark nothing beyond their
-  // end step.
+  // end step. Each line of a Run at once (its thread) is followed on its own, from the Run at once
+  // to its Wait for all, which every line goes to when they meet, or as each arrives.
   const cardOfStep = (f, id) => { const i = f.draft.steps.findIndex((s) => s.id === id); return i < 0 ? null : i; };
   function pathMarks(f, shown) {
     const counts = new Map(), trod = new Set(), path = shown?.run.path ?? [];
-    // Every run starts at Start, so its line to the first step on the path is lit too.
-    let before = path.length ? [C.START, { type: "done" }] : null;
+    const went = (from, n) => {
+      if (from?.[0] == null || n == null) return;
+      const o = from[1], byBranch = o.type === "rejected" || o.type === "failed" || (o.type === "decided" && !o.yes);
+      trod.add(`${byBranch ? "b" : "m"}${from[0]}>${n}`);
+    };
+    // Where each thread was last. Every run starts at Start, so its line to the first step on the
+    // path is lit too.
+    const last = new Map(path.length ? [[0, [C.START, { type: "done" }]]] : []);
     for (const e of path) {
-      const n = cardOfStep(f, e.step);
+      const n = cardOfStep(f, e.step), thread = e.thread ?? 0;
       if (n != null) counts.set(n, (counts.get(n) ?? 0) + 1);
-      if (before && before[0] != null && n != null) {
-        const o = before[1], byBranch = o.type === "rejected" || o.type === "failed" || (o.type === "decided" && !o.yes);
-        trod.add(`${byBranch ? "b" : "m"}${before[0]}>${n}`);
-      }
-      before = [n, e.outcome];
+      if (thread === 0 && [...last.keys()].some((k) => k > 0)) {
+        for (const [k, from] of last) if (k > 0) { went(from, n); last.delete(k); }
+      } else went(last.get(thread) ?? last.get(0), n);
+      last.set(thread, [n, e.outcome]);
     }
+    for (const t of shown?.live ? shown.run.threads ?? [] : []) if (t.status === "arrived") went(last.get(t.id), stepOf(f, t));
     return { counts, trod };
   }
   // A visited card: "2×" when it ran more than once, at the left of its head after any status
@@ -98,7 +128,8 @@ function flowRuns(C) {
   // The run's path, step by step, under its row in the panel, as the desktop's: each step's number,
   // who did it and when it started (HH:MM), with how it went under them. Pressing a row selects its
   // card. Null for an old run. Its ids name the run, as the desktop's keys do, so the live run's
-  // list and a picked past run's never share one.
+  // list and a picked past run's never share one. A step on a line of a Run at once has the line's
+  // letter after its number.
   function pathList(f, r) {
     if (!r?.path?.length) return null;
     const saved = C.saved(f);
@@ -108,8 +139,9 @@ function flowRuns(C) {
       const who = !s ? tr("No longer in this workflow") : C.K().hasAgent(s.type) && s.agent == null ? tr("No agent") : C.stepName(s);
       const time = hhmm(e.started_at), how = outcomeWord(e.outcome, s, r);
       const tone = s?.type === "wait" && e.outcome.type === "waiting" ? "info" : OUTCOME_TONES[e.outcome.type] ?? "";
-      const label = trf("Step {number}, {who}: {outcome}, {time}", { number: e.number, who, outcome: how, time });
-      const parts = [el("span", { class: "wf-path-step", "aria-hidden": "true" }, trf("Step {number} · {name}", { number: e.number, name: who })),
+      const number = `${e.number}${e.thread ? C.X().letter(e.thread - 1) : ""}`;
+      const label = trf("Step {number}, {who}: {outcome}, {time}", { number, who, outcome: how, time });
+      const parts = [el("span", { class: "wf-path-step", "aria-hidden": "true" }, trf("Step {number} · {name}", { number, name: who })),
         el("span", { class: "wf-path-time", "aria-hidden": "true" }, time),
         el("span", { class: `wf-path-how ${tone}`, "aria-hidden": "true" }, how)];
       return el("li", {}, n == null ? el("div", { class: "wf-path-row", id: `workflow-path-${r.id}-${i}`, role: "group", "aria-label": label }, ...parts)
@@ -133,13 +165,15 @@ function flowRuns(C) {
     return left < 0 || top < 0 || left + C.STEP_W * z > f.size[0] || top + C.STEP_H * z > f.size[1];
   }
   const waiting = (shown) => Boolean(shown?.live && shown.kind === "waiting");
-  // Whether a reject note is open on the live run's card: the same draft the chat's card shows.
+  // Whether a reject note is open on a live run's card: the same draft the chat's card shows.
   const noting = (shown) => waiting(shown) && notingOn(shown.run.id, shown.run.step_id);
   // When this changes (a run moves on, a past run is picked, a note opens or is written in the
   // chat, an answer goes), the cards are drawn again.
   function overlayKey(f) {
     const s = runShown(f);
-    return s ? JSON.stringify([s.run.id, s.run.status, s.run.step_id, s.run.resume_at, s.card, s.kind, (s.run.path ?? []).map((e) => `${e.step}:${e.outcome.type}`).join(), noting(s) && state.rejecting.text, waiting(s) && answering(s.run.id, s.run.step_id)]) : "";
+    if (!s) return "";
+    const cards = [...shownOn(f).values()].map((x) => [x.card, x.kind, x.run.step_id, x.run.resume_at, x.run.arrived, noting(x) && state.rejecting.text, waiting(x) && answering(x.run.id, x.run.step_id)]);
+    return JSON.stringify([s.run.id, s.run.status, s.card, (s.run.path ?? []).map((e) => `${e.step}:${e.outcome.type}:${e.thread ?? 0}`).join(), cards]);
   }
   // Picking a past run in the panel, or letting it go (null).
   function pickRun(f, r) {
@@ -148,10 +182,10 @@ function flowRuns(C) {
     drawPill(f);
     C.drawRuns(f);
   }
-  function closeNote(id) {
+  function closeNote(key) {
     state.rejecting = null;
     render();
-    $(`canvas-reject-${id}`)?.focus({ preventScroll: true });
+    $(`canvas-reject-${key}`)?.focus({ preventScroll: true });
   }
   // The live run's card when any of it is outside the canvas, as the desktop's: null when it's in
   // view, or there's no live run on a card.
@@ -181,32 +215,33 @@ function flowRuns(C) {
       el("button", { type: "button", class: "ghost icon", id: "workflow-run-clear", title: clear, "aria-label": clear, onclick: () => pickRun(f, null) }, icon("x", 14)));
   }
   // The chip: who (the agent working, or you), the word, and a spinner while it works; a clock
-  // while a Wait step waits.
+  // while a Wait step waits; at a Wait for all, how many lines are there.
   function runChip(s, kind, word) {
     if (kind === "until") return el("span", { class: "wf-chip until" }, icon("clock", 12), el("span", {}, word));
+    if (kind === "arrived") return el("span", { class: "wf-chip arrived" }, icon("merge", 12), el("span", {}, word));
     const me = state.data.me;
     const face = kind === "working" && s.agent != null ? agentFace(s.agent, 16) : kind === "waiting" ? avatar("person", me.id, me.name, 16) : null;
     return el("span", { class: `wf-chip ${kind}${face ? " face" : ""}` }, face, el("span", {}, word),
       kind === "working" ? el("span", { class: "mark spinner", "aria-hidden": "true" }) : null);
   }
   // A waiting card's body, in place of who and what: the question with Approve and Reject, or
-  // the reject note. They answer for the step the run waits at, keyed by the run.
+  // the reject note. They answer for the step the card's line waits at.
   function waitingBody(shown, first) {
-    const id = shown.run.id, step = shown.run.step_id;
+    const id = shown.run.id, step = shown.run.step_id, key = keyOf(shown);
     if (noting(shown)) {
-      const row = rejectRow(id, id, step, "canvas-");
+      const row = rejectRow(key, id, step, "canvas-");
       row.classList.add("wf-run-act");
       return [row];
     }
-    return [el("div", { class: "wf-card-ask" }, first || tr("No instructions yet")), approveButtons(id, id, step, "canvas-", "wf-run-act")];
+    return [el("div", { class: "wf-card-ask" }, first || tr("No instructions yet")), approveButtons(key, id, step, "canvas-", "wf-run-act")];
   }
   // Escape, after a drag, as the desktop's App::workflow_escape: a note the canvas shows goes first
   // (no past run picked, the run waiting at that step, its card in the draft); then the card
   // selection and the floating panel, together; last the past run. False when there was none.
   function escape(f, at) {
-    const shown = runShown(f);
+    const note = [...shownOn(f).values()].find(noting);
     const floating = f.narrow && f.panelOpen;
-    if (noting(shown) && shown.card != null) closeNote(shown.run.id);
+    if (note) closeNote(keyOf(note));
     else if (f.selected || floating) {
       const fromPanel = f.panel.contains(at);
       if (f.selected) C.select(f, null, false);
@@ -217,5 +252,5 @@ function flowRuns(C) {
     return true;
   }
 
-  return { stepOf, runShown, chipWord, waiting, noting, overlayKey, pickRun, drawPill, runChip, waitingBody, escape, pathMarks, markVisit, pathList };
+  return { stepOf, runShown, shownOn, chipWord, waiting, noting, overlayKey, pickRun, drawPill, runChip, waitingBody, escape, pathMarks, markVisit, pathList };
 }

@@ -3,7 +3,7 @@
 //! with how much of each plan is used, and settings.
 
 use rtveli_core::Status;
-use rtveli_core::model::{ProviderKind, RunStatus};
+use rtveli_core::model::ProviderKind;
 use rtveli_i18n::{mark, tr, trf};
 use rune::{Color, El, Icon, col, el, icon, row, spacer};
 use rune_kit::{Kit, Placement};
@@ -171,10 +171,7 @@ fn attention(app: &App, section: Section, k: &Kit) -> Option<Color> {
     match section {
         Section::Chats => {
             let asking = core.channels().iter().any(|c| asks(app, c));
-            let approving = core
-                .workflows()
-                .iter()
-                .any(|w| core.active_run(w.id).is_some_and(|r| r.status == RunStatus::AwaitingApproval));
+            let approving = core.workflows().iter().any(|w| core.active_run(w.id).is_some_and(|r| r.awaits_approval()));
             if asking || approving { Some(k.c.warning.fg) } else { core.any_busy().then_some(k.c.info.fg) }
         }
         // An agent asking something, else one at work.
@@ -195,10 +192,14 @@ fn attention(app: &App, section: Section, k: &Kit) -> Option<Color> {
                 tasks.iter().any(|t| t.status == rtveli_core::model::TaskStatus::Doing).then_some(k.c.info.fg)
             }
         }
-        Section::Workflows => core.workflows().iter().find_map(|w| match core.active_run(w.id)?.status {
-            RunStatus::AwaitingApproval => Some(k.c.warning.fg),
-            _ => Some(k.c.info.fg),
-        }),
+        Section::Workflows => {
+            let runs: Vec<_> = core.workflows().iter().filter_map(|w| core.active_run(w.id)).collect();
+            if runs.iter().any(|r| r.awaits_approval()) {
+                Some(k.c.warning.fg)
+            } else {
+                (!runs.is_empty()).then_some(k.c.info.fg)
+            }
+        }
     }
 }
 
@@ -283,4 +284,24 @@ fn provider(app: &App, kind: ProviderKind, k: &Kit) -> El {
 /// to them in their browser.
 pub(super) fn asks(app: &App, channel: &rtveli_core::model::Channel) -> bool {
     !app.core.permissions(channel.id).is_empty() || !super::activity::in_browser(app, channel).is_empty()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use rtveli_core::Core;
+
+    use super::*;
+
+    #[test]
+    fn one_line_waiting_for_approval_flags_chats_and_workflows() {
+        let Ok(core) = Core::in_memory(Arc::new(|| {})) else { panic!("an in-memory core") };
+        let mut app = App::new(core);
+        crate::scenes::workflow_split_live(&mut app);
+        let k = Kit::neutral(false);
+        for section in [Section::Chats, Section::Workflows] {
+            assert_eq!(attention(&app, section, &k), Some(k.c.warning.fg), "{section:?}: line A waits for you");
+        }
+    }
 }

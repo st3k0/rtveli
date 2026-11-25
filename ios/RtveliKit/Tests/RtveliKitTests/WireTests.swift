@@ -62,7 +62,7 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
     #expect(snapshot.pageSites == [PageSite(channel: 1, agent: 2, site: "example.com")])
 
     // Workflows and the run that waits.
-    #expect(snapshot.workflows.map(\.name) == ["Release", "Harvest notes", "Morning check"])
+    #expect(snapshot.workflows.map(\.name) == ["Release", "Harvest notes", "Morning check", "Harvest day"])
     #expect(snapshot.workflows[0].run?.awaitsApproval == true)
     #expect(snapshot.workflows[1].run == nil)
     #expect(snapshot.isWaiting(run: 5) && !snapshot.isWaiting(run: 4))
@@ -82,6 +82,16 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
     #expect(waiting?.status == "running" && !(waiting?.awaitsApproval ?? true) && waiting?.resumeAt == 1762857960000)
     #expect(waiting?.path?.map(\.outcome.type) == ["decided", "waiting"])
     #expect(snapshot.workflows[0].run?.resumeAt == nil)
+    #expect(waiting?.threads.map(\.resumeAt) == [1762857960000])
+    // Lines running at once: a thread each, one working and one waiting for approval, so the run's
+    // summary reads as running, yet it does wait on an approval, and only that step's card does.
+    let lines = snapshot.workflows[3].run
+    #expect(lines?.status == "running" && lines?.awaitsApproval == true)
+    #expect(lines?.threads.map(\.id) == [1, 2] && lines?.threads.map(\.status) == ["running", "awaiting_approval"])
+    #expect(lines?.approvalSteps == [3] && snapshot.workflows[0].run?.approvalSteps == [2])
+    #expect(snapshot.isWaiting(run: 7, step: 3) && !snapshot.isWaiting(run: 7, step: 2) && snapshot.isWaiting(run: 7, step: nil))
+    #expect(snapshot.isWaiting(run: 5, step: 2) && !snapshot.isWaiting(run: 5, step: 3))
+    #expect(lines?.path?.map(\.thread) == [nil, 1, 2])
     #expect(snapshot.skills.map(\.name) == ["review"])
 
     // How much of each provider's plan is used.

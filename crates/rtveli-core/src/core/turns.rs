@@ -5,11 +5,12 @@ use rtveli_agents::{Launch, Session, SessionCommand, SessionEvent};
 use rtveli_hub::SERVER_NAME;
 use rtveli_model::{
     Agent, AgentId, AgentRef, Author, Channel, ChannelId, ChannelKind, MENTION_ALL, Message, MessageBody, MessageId,
-    PermissionKind, PermissionRequest, RunId, mentions,
+    PermissionKind, PermissionRequest, mentions,
 };
 use rtveli_store::{SavedSession, StoreError};
 use serde::{Deserialize, Serialize};
 
+use super::workflow_runs::RunAt;
 use super::{Core, ensure_folder};
 use crate::command::{CoreError, Outcome};
 use crate::conversation::{Conversation, Stream};
@@ -65,12 +66,13 @@ pub(crate) enum Work {
     Attempt { id: MessageId, card: MessageId, text: String, from: Option<String> },
     /// Another agent handed over a task, in message `id`. `depth` counts handoffs in the chain.
     Handoff { id: MessageId, from: String, task: String, depth: u8 },
-    /// A workflow's step for the agent, posted as message `id`; its turn ending moves `run` on.
-    /// `branched` says why, when a branch led to the step; `decide` when it asks yes or no.
-    Workflow { id: MessageId, run: RunId, workflow: String, text: String, branched: Option<Branched>, decide: bool },
+    /// A workflow's step for the agent, posted as message `id`; its turn ending moves the run's
+    /// thread on that step (`at`) on. `branched` says why, when a branch led to the step;
+    /// `decide` when it asks yes or no.
+    Workflow { id: MessageId, at: RunAt, workflow: String, text: String, branched: Option<Branched>, decide: bool },
     /// Interrupted work starts again on another provider; `reason` tells the agent why. `origin`
     /// is the message the interrupted work answered.
-    Resume { reason: String, depth: u8, run: Option<RunId>, origin: Option<MessageId> },
+    Resume { reason: String, depth: u8, run: Option<RunAt>, origin: Option<MessageId> },
 }
 
 impl Work {
@@ -118,10 +120,10 @@ impl Work {
         }
     }
 
-    /// The workflow run this work is a step of.
-    pub(super) fn run(&self) -> Option<RunId> {
+    /// The workflow run, and its step, this work is.
+    pub(super) fn run(&self) -> Option<RunAt> {
         match self {
-            Work::Workflow { run, .. } => Some(*run),
+            Work::Workflow { at, .. } => Some(*at),
             Work::Resume { run, .. } => *run,
             Work::Message { .. } | Work::Handoff { .. } | Work::Plan { .. } | Work::Attempt { .. } => None,
         }
@@ -178,8 +180,8 @@ pub(crate) struct Live {
     pages: bool,
     /// The provider's limit message, when this turn hit the plan's limit.
     limit: Option<String>,
-    /// The workflow run whose step this turn is.
-    pub(super) run: Option<RunId>,
+    /// The workflow run, and its step, this turn is.
+    pub(super) run: Option<RunAt>,
     /// How the last turn ended.
     last_stop: Option<String>,
     /// What the running turn was asked, in one line.
@@ -692,6 +694,20 @@ impl Core {
         }
     }
 
+    /// Stop the running turns doing a step of workflow run `run`, as Stop does: the run ended,
+    /// so their agents shouldn't carry on with its other lines.
+    pub(super) fn stop_run_turns(&mut self, run: rtveli_model::RunId) {
+        let keys: Vec<SessionKey> = self
+            .live
+            .iter()
+            .filter(|(_, l)| l.working && l.run.is_some_and(|at| at.run == run))
+            .map(|(k, _)| *k)
+            .collect();
+        if !keys.is_empty() {
+            self.stop_turns_where(|k| keys.contains(k));
+        }
+    }
+
     pub(super) fn answer(&mut self, key: SessionKey, option_id: Option<String>) -> Result<(), CoreError> {
         let place = self.place_label(key);
         let Some(live) = self.live.get_mut(&key) else { return Ok(()) };
@@ -768,7 +784,7 @@ impl Core {
         self.refresh_branch(key.agent);
         let Some(live) = self.live.get_mut(&key) else { return };
         let (limit, run, stop) = (live.limit.take(), live.run.take(), live.last_stop.take());
-        let turn = super::workflows::StepTurn { agent: key.agent, after: live.seen };
+        let turn = super::workflow_runs::StepTurn { agent: key.agent, after: live.seen };
         let planned = std::mem::take(&mut live.planning).then_some((live.proposed, live.tripped, live.seen));
         let carried = live.plan_card.take();
         let attempted = live.attempt_card.take().map(|card| (card, live.seen));

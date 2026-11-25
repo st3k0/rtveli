@@ -244,7 +244,8 @@ pub enum Command {
     /// waiting approval step. `note` says why; it shows on the approval, and the step a rejection
     /// leads to hears it. `step` names the approval step answered, so an answer to one the run
     /// has moved past is refused rather than taken for the step it waits on now; without it (older
-    /// clients), the answer is for whatever approval the run waits on.
+    /// clients), the answer is for the one approval the run waits on, and refused when lines
+    /// running at once wait on more than one.
     AnswerApproval {
         run: RunId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -414,6 +415,8 @@ pub enum CoreError {
     NoSuchRun,
     #[error("That approval was already answered.")]
     ApprovalAnswered,
+    #[error("Say which approval: this run waits at more than one.")]
+    ApprovalAmbiguous,
     #[error(transparent)]
     Git(#[from] crate::git::GitError),
     #[error("Write what the rule answers, like Run `cargo test*. It can be up to {max} characters.", max = rtveli_model::PermissionRule::MAX_PATTERN)]

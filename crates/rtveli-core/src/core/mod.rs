@@ -28,6 +28,7 @@ mod spend;
 mod tasks;
 mod team;
 mod turns;
+mod workflow_runs;
 mod workflows;
 
 use std::collections::{HashMap, HashSet};

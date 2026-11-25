@@ -1,8 +1,8 @@
 //! The workflow form's state and the actions on workflows and their runs.
 
 use rtveli_core::model::{
-    AgentId, ChannelId, ChannelKind, Point, Run, RunId, Schedule, Step, StepId, StepKind, WaitFor, Weekday, Workflow,
-    WorkflowId, WorkflowSpec,
+    AgentId, ChannelId, ChannelKind, Point, Run, RunId, Schedule, Step, StepId, StepKind, Thread, WaitFor, Weekday,
+    Workflow, WorkflowId, WorkflowSpec,
 };
 use rtveli_core::{Command, Outcome};
 use rtveli_i18n::{tr, trf};
@@ -35,7 +35,7 @@ pub struct WorkflowEditor {
     /// menu) were drawn, in window points.
     pub viewport: [f32; 4],
     pub palette: [f32; 4],
-    pub chips: [[f32; 4]; 5],
+    pub chips: [[f32; 4]; StepType::PALETTE.len()],
     /// The narrow palette's "Add a step" menu is open.
     pub add_menu: bool,
     /// The width of the canvas and panel together, as last drawn.
@@ -83,6 +83,9 @@ pub struct StepFields {
     /// Where the run goes if an approval is rejected, an agent's step fails or its answer is
     /// no; `None` stops it. Waits and posts have none.
     pub branch: Option<usize>,
+    /// A Run at once's lines after the first (which is `next`): where each starts, `None` for
+    /// one that leads nowhere. Empty for other kinds.
+    pub also: Vec<Option<usize>>,
     /// Which card it is while the editor is open, for its keys: unlike its index it stays the
     /// same when another step is removed, and unlike `id` a new step has one.
     pub serial: u32,
@@ -104,15 +107,25 @@ pub enum StepType {
     Approve,
     Wait,
     Post,
+    /// "Run at once": its lines run at the same time.
+    Split,
+    /// "Wait for all": where a Run at once's lines meet. It comes with its Split, never alone.
+    Join,
 }
 
 impl StepType {
-    /// Every kind, in the palette's order.
+    /// The kinds that are one card each, in the palette's order.
+    #[cfg(test)]
     pub const ALL: [StepType; 5] = [StepType::Ask, StepType::Decide, StepType::Approve, StepType::Wait, StepType::Post];
 
-    /// Its place in [`Self::ALL`], which is its chip's in the palette.
+    /// The palette's chips, in order: each kind of card, and Run at once, which brings its Wait
+    /// for all.
+    pub const PALETTE: [StepType; 6] =
+        [StepType::Ask, StepType::Decide, StepType::Approve, StepType::Wait, StepType::Post, StepType::Split];
+
+    /// Its place in [`Self::PALETTE`], which is its chip's.
     pub fn index(self) -> usize {
-        Self::ALL.iter().position(|&k| k == self).unwrap_or(0)
+        Self::PALETTE.iter().position(|&k| k == self).unwrap_or(0)
     }
 
     /// The word its keys use: `palette-{word}`, `palette-add-{word}`.
@@ -123,6 +136,8 @@ impl StepType {
             StepType::Approve => "approval",
             StepType::Wait => "wait",
             StepType::Post => "post",
+            StepType::Split => "split",
+            StepType::Join => "join",
         }
     }
 
@@ -148,6 +163,7 @@ impl StepFields {
             at: Point::default(),
             next: None,
             branch: None,
+            also: Vec::new(),
             serial: 0,
             kind,
             agent: agent.filter(|_| kind.has_agent()),
@@ -165,6 +181,8 @@ impl StepFields {
             StepKind::Approve { .. } => StepType::Approve,
             StepKind::Wait { .. } => StepType::Wait,
             StepKind::Post { .. } => StepType::Post,
+            StepKind::Split { .. } => StepType::Split,
+            StepKind::Join {} => StepType::Join,
         };
         let (until, minutes, time) = match step.kind {
             StepKind::Wait { wait: WaitFor::Minutes { minutes } } => (false, minutes.to_string(), TIME.to_string()),
@@ -178,6 +196,7 @@ impl StepFields {
             at: step.at.unwrap_or_default(),
             next: None,
             branch: None,
+            also: Vec::new(),
             serial: 0,
             kind,
             agent: step.agent(),
@@ -195,6 +214,7 @@ impl StepFields {
             at: self.at,
             next: self.next,
             branch: self.branch,
+            also: self.also.clone(),
             serial: self.serial,
             kind: self.kind,
             agent: self.agent,
@@ -239,6 +259,7 @@ impl WorkflowEditor {
         for (i, step) in steps.iter_mut().enumerate() {
             step.next = spec.next_of(i);
             step.branch = spec.steps[i].branch().and_then(|id| spec.step_index(id));
+            step.also = spec.steps[i].also().iter().map(|&id| spec.step_index(id)).collect();
             step.serial = i as u32;
         }
         let mut editor = WorkflowEditor {
@@ -270,7 +291,7 @@ impl WorkflowEditor {
             .iter()
             .map(|s| {
                 let wait = (s.until, s.minutes.text.as_str(), s.time.text.as_str());
-                (s.kind, s.agent, s.text.text.as_str(), wait, s.at, s.next, s.branch)
+                (s.kind, s.agent, s.text.text.as_str(), wait, s.at, s.next, s.branch, &s.also)
             })
             .collect();
         let fields = (&self.name.text, self.channel, self.scheduled, &self.days, &self.time.text, self.paused);
@@ -299,6 +320,8 @@ impl WorkflowEditor {
                 StepType::Approve => tr("Your approval"),
                 StepType::Wait => tr("Wait"),
                 StepType::Post => tr("Post a message"),
+                StepType::Split => tr("Run at once"),
+                StepType::Join => tr("Wait for all"),
             };
             return Err(trf(
                 "\u{201c}{name}\u{201d} isn't connected to the other steps. Connect it or remove it.",
@@ -323,6 +346,14 @@ impl WorkflowEditor {
                     (StepType::Decide, Some(agent)) => StepKind::Decide { agent, question: text, on_no: branch },
                     (StepType::Approve, _) => StepKind::Approve { text, on_reject: branch },
                     (StepType::Post, _) => StepKind::Post { text },
+                    // A line that leads nowhere can't be saved: the model has no word for it.
+                    (StepType::Split, _) if step.next.is_none() || step.also.contains(&None) => {
+                        return Err(trf(
+                            "A line from step {number} never reaches Wait for all.",
+                            &[("number", &number.to_string())],
+                        ));
+                    }
+                    (StepType::Split | StepType::Join, _) => linked.kind.clone(),
                     // The core checks a wait it can read; one it can't gets the same words.
                     (StepType::Wait, _) => match step.wait() {
                         Some(wait) => StepKind::Wait { wait },
@@ -352,6 +383,10 @@ impl WorkflowEditor {
             start_at: Some(self.start_at),
         };
         spec.put_in_order();
+        // The core checks it all again; the lines' errors are said here in the person's words.
+        if let Some(words) = spec.validate().err().as_ref().and_then(super::workflow_canvas::split_error) {
+            return Err(words);
+        }
         Ok(spec)
     }
 }
@@ -474,15 +509,24 @@ impl App {
     /// before steps had ids, the step at its place in the saved workflow. `None` when the draft
     /// has no such step, because it was removed.
     pub fn run_card(&self, run: &Run) -> Option<usize> {
+        self.card_at(run.step_id, run.step)
+    }
+
+    /// The card a line of a run is at, as [`Self::run_card`] finds a run's.
+    pub fn thread_card(&self, thread: &Thread) -> Option<usize> {
+        self.card_at(thread.step_id, thread.step)
+    }
+
+    fn card_at(&self, step_id: StepId, step: usize) -> Option<usize> {
         let editor = &self.workflow_editor;
-        let id = if run.step_id == StepId::default() {
+        let id = if step_id == StepId::default() {
             let saved = self.core.workflow(editor.workflow?)?;
-            saved.spec.steps.get(run.step)?.id
+            saved.spec.steps.get(step)?.id
         } else {
-            run.step_id
+            step_id
         };
         if id == StepId::default() {
-            return (run.step < editor.steps.len()).then_some(run.step);
+            return (step < editor.steps.len()).then_some(step);
         }
         editor.steps.iter().position(|s| s.id == id)
     }

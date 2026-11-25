@@ -1,16 +1,17 @@
 //! The workflow's canvas: Start and the step cards, the lines that chain them, the palette that
 //! adds steps and the zoom controls, over a field of dots.
 
-use rtveli_core::model::{RunStatus, Schedule, Timestamp};
+use rtveli_core::model::{Schedule, Timestamp};
 use rtveli_i18n::{tr, trf};
 use rune::{Color, Cx, El, LineCap, Shape, canvas, col, el, icon, row, spacer, text};
 use rune_kit::Kit;
 
 use super::workflow_kinds::{self as kinds, kind_words};
+use super::workflow_live::{RunMark, marked, run_chip, waiting_rows};
 use super::workflow_path::{Path, counted};
-use super::{avatar, icons, style};
+use super::{icons, style, workflow_split as split};
 use crate::app::workflow_canvas::{ARROW_GAP, CHIP_GAP, Camera, GRID, STEP_H, STEP_W, Undoable, branch_word, curve};
-use crate::app::{App, ApprovalAt, CanvasDrag, Node, Selected, StepFields, StepType, WorkflowEditor, parse_time};
+use crate::app::{App, CanvasDrag, Node, Selected, StepType, WorkflowEditor, parse_time};
 
 /// Dots this far apart at 100%, every second one below 60%.
 const DOTS: f32 = 2.0 * GRID;
@@ -70,15 +71,15 @@ pub fn view(app: &App, k: &Kit, cx: &Cx<App>) -> El {
     };
     let marked = marked(app);
     // A card with a rejection being written on it grows over what's below, without its ports.
-    let open = marked.and_then(|(i, status)| match status {
-        RunMark::Waiting(at) if app.is_rejecting(at) => Some(i),
+    let open = marked.iter().find_map(|&(i, status)| match status {
+        RunMark::Waiting(at, _) if app.is_rejecting(at) => Some(i),
         _ => None,
     });
     for &node in &nodes {
         let card = match node {
             Node::Start => start_card(app, k),
             Node::Step(i) => {
-                let mark = marked.filter(|(at, _)| *at == i).map(|(_, status)| status);
+                let mark = marked.iter().find(|(at, _)| *at == i).map(|&(_, status)| status);
                 step_card(app, i, order.iter().position(|&c| c == i).map(|n| n + 1), mark, path.visits(i), k)
             }
         };
@@ -89,10 +90,10 @@ pub fn view(app: &App, k: &Kit, cx: &Cx<App>) -> El {
     for node in nodes {
         match node {
             Node::Step(i) if Some(i) == open => world = world.child(in_port(editor, i, k)),
-            Node::Start => world = world.child(out_port(editor, node, k)),
+            Node::Start => world = world.children(out_ports(editor, node, k)),
             Node::Step(i) => {
                 world = world
-                    .child(out_port(editor, node, k))
+                    .children(out_ports(editor, node, k))
                     .child(in_port(editor, i, k))
                     .child(branch_port(editor, i, k));
                 if let Some(chip) = branch_chip(editor, i, k) {
@@ -101,11 +102,15 @@ pub fn view(app: &App, k: &Kit, cx: &Cx<App>) -> El {
                 if let Some(chip) = kinds::yes_chip(editor, i, k) {
                     world = world.child(chip);
                 }
+                for chip in split::line_chips(editor, i, k) {
+                    world = world.child(chip);
+                }
             }
         }
     }
     let middle = match editor.selected {
-        Some(Selected::Line(from)) => editor.line_middle(from),
+        Some(Selected::Line(from)) => editor.line_middle(from, 0),
+        Some(Selected::Also(from, line)) => editor.line_middle(Node::Step(from), line),
         Some(Selected::Branch(from)) => editor.branch_middle(from),
         _ => None,
     };
@@ -146,7 +151,7 @@ pub fn view(app: &App, k: &Kit, cx: &Cx<App>) -> El {
     canvas = canvas.child(controls(app, shown.zoom, k).pin(Some(style::M), None, None, Some(style::M)).raise());
     // The run's pill in the corner: the past run picked, or where the live one is when its card is
     // out of view.
-    let corner = match (app.shown_run(), marked) {
+    let corner = match (app.shown_run(), marked.first().copied()) {
         (Some((run, true)), _) => Some(super::workflow_run::past(app, run, k)),
         (Some((_, false)), Some((i, mark)))
             if !editor.in_view_at(Node::Step(i), shown.offset, shown.zoom, shown.size) =>
@@ -264,17 +269,21 @@ fn lines(editor: &WorkflowEditor, path: &Path, k: &Kit) -> El {
         Some(_) => {}
         None => arrows.push((to, color, rank)),
     };
-    for (from, to) in editor.lines() {
-        let a = editor.out_port(from);
+    for (from, line, to) in editor.lines() {
+        let a = editor.out_port_at(from, line);
         let b = editor.in_port(to);
         let base = [b[0], b[1] - ARROW_GAP];
-        let (color, width, rank) = if editor.selected == Some(Selected::Line(from)) {
+        let picked = match (from, line) {
+            (Node::Step(i), k) if k > 0 => Selected::Also(i, k),
+            _ => Selected::Line(from),
+        };
+        let (color, width, rank) = if editor.selected == Some(picked) {
             (k.c.border_focus, 2.5, 4)
-        } else if lit == Some(from) {
+        } else if lit == Some((from, line)) {
             (k.c.border_focus, 1.5, 3)
         } else if path.took_line(from, to) {
             (k.c.border_focus, 2.0, 3)
-        } else if editor.hover_line == Some(Selected::Line(from)) {
+        } else if editor.hover_line == Some(picked) {
             (k.c.text_muted, 1.5, 2)
         } else {
             // `border_strong` is lost among the dots in dark; this reads in both themes.
@@ -306,8 +315,8 @@ fn lines(editor: &WorkflowEditor, path: &Path, k: &Kit) -> El {
         ));
     }
     match editor.drag {
-        Some(CanvasDrag::Line { from, to, .. }) => {
-            marks.push(Mark::Line(vec![editor.out_port(from), to], k.c.border_focus, 1.5));
+        Some(CanvasDrag::Line { from, line, to, .. }) => {
+            marks.push(Mark::Line(vec![editor.out_port_at(from, line), to], k.c.border_focus, 1.5));
         }
         Some(CanvasDrag::Branch { from, to, .. }) => {
             marks.push(Mark::Dashed(vec![editor.branch_port(from), to], k.c.warning.fg, 1.5));
@@ -424,113 +433,6 @@ fn step_rows(lead: El, corner: El, (face, name, line): (El, String, El), k: &Kit
     vec![head(lead, corner), who, line.font(k.ty.small).truncate().w_full().mt(6.0)]
 }
 
-/// How the run the canvas shows stands at a card.
-#[derive(Clone, Copy)]
-enum RunMark {
-    /// The step's agent is at work on it.
-    Working,
-    /// The approval waits for you.
-    Waiting(ApprovalAt),
-    /// A Wait waits, until this time.
-    Until(Timestamp),
-    /// A past run ended here: failed, rejected or stopped.
-    Ended(RunStatus),
-}
-
-impl RunMark {
-    /// What its chip says.
-    fn word(self) -> String {
-        match self {
-            RunMark::Working => tr("Working"),
-            RunMark::Waiting(_) => tr("Waiting for you"),
-            RunMark::Until(at) => trf("Waiting until {time}", &[("time", &super::time::until(at, Timestamp::now()))]),
-            RunMark::Ended(RunStatus::Failed) => tr("Failed here"),
-            RunMark::Ended(RunStatus::Rejected) => tr("Rejected here"),
-            RunMark::Ended(_) => tr("Stopped here"),
-        }
-    }
-
-    /// The ring's colour, and the chip's fill and ink.
-    fn colors(self, k: &Kit) -> (Color, Color, Color) {
-        match self {
-            RunMark::Working | RunMark::Until(_) => (k.c.info.fg, k.c.info.bg, k.c.info.fg),
-            RunMark::Waiting(_) => (k.c.warning.fg, k.c.warning.bg, k.c.warning.fg),
-            RunMark::Ended(RunStatus::Failed) => (k.c.danger.fg, k.c.danger.bg, k.c.danger.fg),
-            RunMark::Ended(_) => (k.c.text_muted, style::bubble(k), k.c.text_muted),
-        }
-    }
-}
-
-/// The card the shown run is at, and how it stands there: working or waiting for the live run,
-/// how it ended for a past one picked in the panel. A run that finished marks nothing.
-fn marked(app: &App) -> Option<(usize, RunMark)> {
-    let (run, past) = app.shown_run()?;
-    let card = app.run_card(run)?;
-    let waits = app.workflow_editor.steps.get(card).is_some_and(|s| s.kind == StepType::Wait);
-    let mark = match (run.status, past) {
-        (RunStatus::Running, false) => match run.resume_at.filter(|_| waits) {
-            Some(at) => RunMark::Until(at),
-            None => RunMark::Working,
-        },
-        (RunStatus::AwaitingApproval, false) => RunMark::Waiting(app.approval_at(run.id, Some(run.step_id))),
-        (RunStatus::Failed | RunStatus::Rejected | RunStatus::Cancelled, true) => RunMark::Ended(run.status),
-        _ => return None,
-    };
-    Some((card, mark))
-}
-
-/// The run's state at the head of its card, in place of the step's kind.
-fn run_chip(app: &App, mark: RunMark, step: &StepFields, key: String, k: &Kit) -> El {
-    let (_, fill, ink) = mark.colors(k);
-    let face = match (mark, step.agent) {
-        (RunMark::Working, Some(agent)) => Some(avatar::agent(app, agent, style::FACE_INLINE)),
-        (RunMark::Working, None) => Some(style::icon_tile(&icons::BOT, style::FACE_INLINE, k)),
-        (RunMark::Waiting(_), _) => Some(avatar::you(style::FACE_INLINE, k)),
-        (RunMark::Until(_) | RunMark::Ended(_), _) => None,
-    };
-    let mut chip = row()
-        .key(key)
-        .h(CHIP_H)
-        .pl(if face.is_some() { 2.0 } else { 6.0 })
-        .pr(6.0)
-        .gap(4.0)
-        .radius(CHIP_H / 2.0)
-        .fill(fill)
-        .center_y();
-    if let Some(face) = face {
-        chip = chip.child(face);
-    }
-    if matches!(mark, RunMark::Until(_)) {
-        chip = chip.child(icon(&icons::CLOCK, 12.0).color(ink));
-    }
-    chip = chip.child(text(mark.word()).font(k.ty.small_medium).color(ink));
-    if matches!(mark, RunMark::Working) {
-        chip = chip.child(rune_kit::Spinner::new().size(11.0).color(k.c.info.fg).build(k));
-    }
-    chip
-}
-
-/// A waiting approval's card below its head: the question, then Approve and Reject; or what
-/// should change, while a rejection is written.
-fn waiting_rows(app: &App, at: ApprovalAt, line: &str, k: &Kit) -> Vec<El> {
-    let (run, _) = at;
-    if app.is_rejecting(at) {
-        let keys = ["note", "send", "cancel"].map(|part| format!("canvas-reject-{part}-{}", run.0));
-        let [note, send, cancel] = keys;
-        let row = super::message::reject_row(app, at, [note, send, cancel, format!("canvas-reject-{}", run.0)], k);
-        return vec![row.mt(style::S)];
-    }
-    let question = kinds::first_line(line, tr("No instructions yet"), k)
-        .font(k.ty.small)
-        .color(k.c.text_base)
-        .truncate()
-        .w_full()
-        .mt(style::S);
-    let keys = [format!("canvas-approve-{}", run.0), format!("canvas-reject-{}", run.0)];
-    let buttons = super::message::approve_buttons(app, at, keys, k).mt(style::S);
-    vec![question, buttons]
-}
-
 /// A step's card. `visits` is how many times the shown run was at it: a card it ran more than
 /// once says how often, and one it passed through without stopping there is ringed faintly.
 fn step_card(app: &App, i: usize, number: Option<usize>, mark: Option<RunMark>, visits: usize, k: &Kit) -> El {
@@ -553,23 +455,22 @@ fn step_card(app: &App, i: usize, number: Option<usize>, mark: Option<RunMark>, 
     };
     let key = format!("workflow-step-{}", step.serial);
     let count = format!("{key}-count");
-    let rows = match mark {
-        None => {
-            step_rows(counted(kind_lead(step.kind, k), visits, count, false, k), corner, kinds::body(app, step, k), k)
-        }
-        Some(mark) => {
-            let chip = counted(run_chip(app, mark, step, format!("{key}-run"), k), visits, count, true, k);
-            match mark {
-                RunMark::Waiting(at) => {
-                    let mut rows = vec![head(chip, corner)];
-                    rows.extend(waiting_rows(app, at, &step.text.text, k));
-                    rows
-                }
-                _ => step_rows(chip, corner, kinds::body(app, step, k), k),
-            }
-        }
+    let lead = match mark {
+        None => counted(kind_lead(step.kind, k), visits, count, false, k),
+        Some(mark) => counted(run_chip(app, mark, step, format!("{key}-run"), k), visits, count, true, k),
     };
-    let grows = matches!(mark, Some(RunMark::Waiting(at)) if app.is_rejecting(at));
+    let rows = match mark {
+        Some(RunMark::Waiting(at, thread)) => {
+            let mut rows = vec![head(lead, corner)];
+            rows.extend(waiting_rows(app, at, thread, &step.text.text, k));
+            rows
+        }
+        _ => match split::rows(editor, i, k) {
+            Some(about) => vec![head(lead, corner), about],
+            None => step_rows(lead, corner, kinds::body(app, step, k), k),
+        },
+    };
+    let grows = matches!(mark, Some(RunMark::Waiting(at, _)) if app.is_rejecting(at));
     let mut card = node_card(editor, Node::Step(i), key, grows, edge, k).label(label);
     if let Some(mark) = mark {
         card = card.outline(2.0, 3.0, mark.colors(k).0);
@@ -586,7 +487,11 @@ fn step_card(app: &App, i: usize, number: Option<usize>, mark: Option<RunMark>, 
 /// A step from the palette under the pointer, before it's dropped.
 fn ghost(kind: StepType, k: &Kit) -> El {
     let mut card = card("workflow-ghost".into(), [0.0, 0.0], [STEP_W, STEP_H], false, k.c.border_focus, k);
-    for part in step_rows(kind_lead(kind, k), el(), kinds::ghost_body(kind, k), k) {
+    let rows = match split::ghost_rows(kind, k) {
+        Some(about) => vec![head(kind_lead(kind, k), el()), about],
+        None => step_rows(kind_lead(kind, k), el(), kinds::ghost_body(kind, k), k),
+    };
+    for part in rows {
         card = card.child(part);
     }
     card
@@ -622,13 +527,19 @@ fn port(key: String, at: [f32; 2], size: f32, fill: Color, edge: Color) -> El {
         .child(el().size(size, size).radius(size / 2.0).fill(fill).border(1.5, edge))
 }
 
-/// Where a card's line leaves: drag from it to connect the card to the next.
-fn out_port(editor: &WorkflowEditor, node: Node, k: &Kit) -> El {
-    let key = match node {
-        Node::Start => "workflow-start-out".to_string(),
-        Node::Step(i) => format!("workflow-step-{}-out", serial(editor, i)),
+/// Where a card's lines leave: drag from one to connect the card to the next. A Run at once has
+/// one for each of its lines, keyed `…-out` for the first and `…-out-{line}` for the others.
+fn out_ports(editor: &WorkflowEditor, node: Node, k: &Kit) -> Vec<El> {
+    (0..editor.line_count(node)).map(|line| out_port(editor, node, line, k)).collect()
+}
+
+fn out_port(editor: &WorkflowEditor, node: Node, line: usize, k: &Kit) -> El {
+    let key = match (node, line) {
+        (Node::Start, _) => "workflow-start-out".to_string(),
+        (Node::Step(i), 0) => format!("workflow-step-{}-out", serial(editor, i)),
+        (Node::Step(i), line) => format!("workflow-step-{}-out-{line}", serial(editor, i)),
     };
-    let connected = editor.next_of(node).is_some();
+    let connected = editor.line_to(node, line).is_some();
     let edge = if matches!(editor.drag, Some(CanvasDrag::Line { .. } | CanvasDrag::Branch { .. })) {
         k.c.text_faint
     } else if editor.hover_card == Some(node) {
@@ -637,10 +548,11 @@ fn out_port(editor: &WorkflowEditor, node: Node, k: &Kit) -> El {
         k.c.border_base
     };
     let fill = if connected { k.c.text_faint } else { k.c.bg_base };
-    port(key, editor.out_port(node), PORT, fill, edge)
+    let label = split::port_label(editor, node, line).unwrap_or_else(|| tr("Connect to the next step"));
+    port(key, editor.out_port_at(node, line), PORT, fill, edge)
         .role("button")
-        .label(tr("Connect to the next step"))
-        .on_drag(move |s: &mut App, d, tx| s.drag_line(node, d, tx))
+        .label(label)
+        .on_drag(move |s: &mut App, d, tx| s.drag_line(node, line, d, tx))
 }
 
 fn in_port(editor: &WorkflowEditor, step: usize, k: &Kit) -> El {

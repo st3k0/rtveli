@@ -21,6 +21,8 @@ pub(super) fn kind_words(kind: StepType) -> (&'static Icon, String) {
         StepType::Approve => (&icons::SHIELD_CHECK, tr("Wait for approval")),
         StepType::Wait => (&icons::CLOCK, tr("Wait")),
         StepType::Post => (&icons::MESSAGE_SQUARE, tr("Post a message")),
+        StepType::Split => (&icons::GIT_FORK, tr("Run at once")),
+        StepType::Join => (&icons::MERGE, tr("Wait for all")),
     }
 }
 
@@ -55,6 +57,11 @@ pub(super) fn body(app: &App, step: &StepFields, k: &Kit) -> (El, String, El) {
             let name = channel.map_or_else(|| tr("No channel yet"), |c| format!("#{}", c.name()));
             (style::icon_tile(&icons::MESSAGE_SQUARE, style::FACE_CHIP, k), name, line(tr("No message yet")))
         }
+        // Their cards say something else (`workflow_split::rows`); this is their name alone.
+        StepType::Split | StepType::Join => {
+            let (glyph, name) = kind_words(step.kind);
+            (style::icon_tile(glyph, style::FACE_CHIP, k), name, text(String::new()))
+        }
     }
 }
 
@@ -68,6 +75,7 @@ pub(super) fn ghost_body(kind: StepType, k: &Kit) -> (El, String, El) {
         StepType::Decide => (style::icon_tile(glyph, style::FACE_CHIP, k), name, faint(tr("No question yet"))),
         StepType::Wait => (style::icon_tile(glyph, style::FACE_CHIP, k), name, faint(tr("Goes on by itself"))),
         StepType::Post => (style::icon_tile(glyph, style::FACE_CHIP, k), name, faint(tr("No message yet"))),
+        StepType::Split | StepType::Join => (style::icon_tile(glyph, style::FACE_CHIP, k), name, faint(String::new())),
     }
 }
 
@@ -127,7 +135,9 @@ pub(super) fn branch_port_label(kind: StepType) -> String {
     match kind {
         StepType::Approve => tr("If rejected, go to another step"),
         StepType::Decide => tr("If no, go to another step"),
-        StepType::Ask | StepType::Wait | StepType::Post => tr("If it fails, go to another step"),
+        StepType::Ask | StepType::Wait | StepType::Post | StepType::Split | StepType::Join => {
+            tr("If it fails, go to another step")
+        }
     }
 }
 
@@ -141,6 +151,8 @@ pub(super) fn title(kind: StepType, number: usize) -> String {
         StepType::Approve => trf("Step {number} \u{b7} Wait for approval", &n),
         StepType::Wait => trf("Step {number} \u{b7} Wait", &n),
         StepType::Post => trf("Step {number} \u{b7} Post a message", &n),
+        StepType::Split => trf("Step {number} \u{b7} Run at once", &n),
+        StepType::Join => trf("Step {number} \u{b7} Wait for all", &n),
     }
 }
 
@@ -179,7 +191,7 @@ pub(super) fn branch_words(kind: StepType) -> Option<(&'static str, &'static str
             mark("If no, go to"),
             mark("Where the workflow goes when the answer is no. You can also drag from the dot on its right edge."),
         ),
-        StepType::Wait | StepType::Post => return None,
+        StepType::Wait | StepType::Post | StepType::Split | StepType::Join => return None,
     })
 }
 
@@ -227,6 +239,7 @@ pub(super) fn field(app: &App, i: usize, k: &Kit) -> El {
             )
         }
         StepType::Wait => wait_field(app, step, i, k),
+        StepType::Split | StepType::Join => super::workflow_split::field(app, i, k).unwrap_or_else(rune::el),
     }
 }
 

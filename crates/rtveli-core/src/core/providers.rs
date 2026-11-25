@@ -5,10 +5,11 @@
 //! [`Work::Resume`], and the new session's first prompt carries the stored history, so the agent
 //! carries on where it stopped.
 
-use rtveli_model::{Agent, AgentId, Author, MessageBody, ModelOption, Provider, ProviderKind, RunId};
+use rtveli_model::{Agent, AgentId, Author, MessageBody, ModelOption, Provider, ProviderKind};
 
 use super::Core;
 use super::turns::{SessionKey, Work};
+use super::workflow_runs::RunAt;
 
 impl Core {
     /// The provider the agent runs on now: its own, or its fallback after a limit.
@@ -46,7 +47,7 @@ impl Core {
 
     /// A turn in `key` hit the provider's plan limit: carry on with the agent's fallback, or
     /// say how to set one up.
-    pub(super) fn fall_back(&mut self, key: SessionKey, limit: &str, run: Option<RunId>) {
+    pub(super) fn fall_back(&mut self, key: SessionKey, limit: &str, run: Option<RunAt>) {
         let Some(agent) = self.agent(key.agent).cloned() else { return };
         let name = agent.name().to_string();
         let current = self.provider_of(&agent).describe();
@@ -81,8 +82,8 @@ impl Core {
     /// End the agent's sessions and start its interrupted work again, first in line, with
     /// `reason` for the agent and `note` for the channel. `ended` is a turn that already ended
     /// but should run again (the one that hit a limit).
-    fn restart(&mut self, agent: AgentId, reason: &str, note: &str, ended: Option<(SessionKey, Option<RunId>)>) {
-        let mut again: Vec<(SessionKey, u8, Option<RunId>, Option<rtveli_model::MessageId>)> = Vec::new();
+    fn restart(&mut self, agent: AgentId, reason: &str, note: &str, ended: Option<(SessionKey, Option<RunAt>)>) {
+        let mut again: Vec<(SessionKey, u8, Option<RunAt>, Option<rtveli_model::MessageId>)> = Vec::new();
         for (key, live) in self.live.iter_mut().filter(|(k, l)| k.agent == agent && l.is_working()) {
             // The run (and the task, by its message) goes with the work: ending the session must
             // not fail it.

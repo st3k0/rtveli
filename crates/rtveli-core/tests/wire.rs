@@ -17,8 +17,8 @@ use rtveli_core::model::{
     MessageBody, MessageId, ModelOption, ModelPrice, ModelShare, Next, PermissionKind, PermissionOption,
     PermissionRequest, Person, PersonId, Point, Provider, ProviderKind, Reply, RequestId, Role, Run, RunId, RunStatus,
     RunStep, RunTrigger, Schedule, Shape, Share, Skill, SkillId, SkillSpec, Spend, Step, StepId, StepKind, StepOutcome,
-    Swatch, TaskId, Timestamp, Tokens, ToolCall, ToolStatus, UsageReport, UsageWindow, WaitFor, Weekday, Workflow,
-    WorkflowId, WorkflowSpec,
+    Swatch, TaskId, Thread, ThreadStatus, Timestamp, Tokens, ToolCall, ToolStatus, UsageReport, UsageWindow, WaitFor,
+    Weekday, Workflow, WorkflowId, WorkflowSpec,
 };
 use rtveli_core::{
     AgentState, Asking, BranchState, ChannelMessages, ChannelState, Command, EarlierMessages, Need, Outcome, Preview,
@@ -43,7 +43,11 @@ fn at(minutes: i64) -> Timestamp {
 }
 
 fn run_step(id: u32, number: usize, start: i64, end: Option<i64>, outcome: StepOutcome) -> RunStep {
-    RunStep { step: StepId(id), number, started_at: at(start), finished_at: end.map(at), outcome }
+    RunStep { step: StepId(id), number, started_at: at(start), finished_at: end.map(at), outcome, thread: 0 }
+}
+
+fn thread(id: u32, step: u32, status: ThreadStatus, resume_at: Option<Timestamp>) -> Thread {
+    Thread { id, step_id: StepId(step), step: step as usize - 1, status, resume_at }
 }
 
 fn rusa() -> Author {
@@ -292,6 +296,34 @@ fn snapshot() -> Snapshot {
             start_at: None,
         },
     };
+    // Two lines run at once: Rusa picks while you approve the crates; both meet before the post.
+    let harvest_day = Workflow {
+        id: WorkflowId(4),
+        spec: WorkflowSpec {
+            name: "Harvest day".into(),
+            channel: LAUNCH,
+            schedule: None,
+            steps: vec![
+                Step {
+                    id: StepId(1),
+                    at: None,
+                    kind: StepKind::Split { also: vec![StepId(3)] },
+                    next: Next::Following,
+                },
+                Step { id: StepId(2), next: Next::Step(StepId(4)), ..Step::ask(RUSA, "Pick the grapes.") },
+                Step { id: StepId(3), ..Step::approve("Order the crates?") },
+                Step { id: StepId(4), at: None, kind: StepKind::Join {}, next: Next::Following },
+                Step {
+                    id: StepId(5),
+                    at: None,
+                    kind: StepKind::Post { text: "The harvest is in.".into() },
+                    next: Next::Following,
+                },
+            ],
+            enabled: true,
+            start_at: None,
+        },
+    };
 
     // One of each kind of thing that waits for a person.
     let needs = vec![
@@ -311,6 +343,15 @@ fn snapshot() -> Snapshot {
             run: RunId(5),
             name: "Release".into(),
             text: "Ship it?".into(),
+            step: Some(StepId(2)),
+        },
+        Need::Approval {
+            channel: LAUNCH,
+            workflow: WorkflowId(4),
+            run: RunId(7),
+            name: "Harvest day".into(),
+            text: "Order the crates?".into(),
+            step: Some(StepId(3)),
         },
         Need::Held { agent: EKA, reason: "Eka reached today's budget.".into() },
         Need::Checks {
@@ -353,6 +394,7 @@ fn snapshot() -> Snapshot {
                         run_step(3, 3, 12, Some(13), StepOutcome::Done),
                         run_step(2, 2, 13, None, StepOutcome::Waiting),
                     ],
+                    threads: vec![thread(0, 2, ThreadStatus::AwaitingApproval, None)],
                 }),
                 last_run: None,
                 next_run_at: None,
@@ -374,6 +416,7 @@ fn snapshot() -> Snapshot {
                     resume_at: None,
                     // A run from before paths were kept.
                     path: Vec::new(),
+                    threads: Vec::new(),
                 }),
                 next_run_at: Some(at(7 * 24 * 60)),
                 schedule_text: Some("Mondays at 09:00".into()),
@@ -395,6 +438,34 @@ fn snapshot() -> Snapshot {
                     path: vec![
                         run_step(1, 1, 14, Some(16), StepOutcome::Decided { yes: true }),
                         run_step(2, 2, 16, None, StepOutcome::Waiting),
+                    ],
+                    threads: vec![thread(0, 2, ThreadStatus::Running, Some(at(46)))],
+                }),
+                last_run: None,
+                next_run_at: None,
+                schedule_text: None,
+                next_run_text: None,
+            },
+            WorkflowState {
+                workflow: harvest_day,
+                run: Some(Run {
+                    id: RunId(7),
+                    workflow: WorkflowId(4),
+                    trigger: RunTrigger::Manual,
+                    status: RunStatus::Running,
+                    step: 1,
+                    step_id: StepId(2),
+                    started_at: at(20),
+                    finished_at: None,
+                    resume_at: None,
+                    path: vec![
+                        run_step(1, 1, 20, Some(20), StepOutcome::Done),
+                        RunStep { thread: 1, ..run_step(2, 2, 20, None, StepOutcome::Running) },
+                        RunStep { thread: 2, ..run_step(3, 3, 20, None, StepOutcome::Waiting) },
+                    ],
+                    threads: vec![
+                        thread(1, 2, ThreadStatus::Running, None),
+                        thread(2, 3, ThreadStatus::AwaitingApproval, None),
                     ],
                 }),
                 last_run: None,

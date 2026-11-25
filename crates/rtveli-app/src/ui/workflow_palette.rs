@@ -18,7 +18,7 @@ const MIN_WIDE: f32 = 640.0;
 /// Before the canvas is laid out they're taken to fit.
 pub(super) fn fits(width: f32, k: &Kit) -> bool {
     // Each chip: its padding, a 14pt icon, the gap after it, its words and its edge.
-    let chips: f32 = StepType::ALL
+    let chips: f32 = StepType::PALETTE
         .iter()
         .map(|&kind| rune::text::measure(&kind_words(kind).1, &[], k.ty.small_medium, None).0)
         .map(|words| 2.0 * style::M + 14.0 + 6.0 + words + 2.0)
@@ -34,7 +34,7 @@ pub(super) fn palette(app: &App, wide: bool, k: &Kit) -> El {
     if !wide {
         return palette.child(add_chip(app, k));
     }
-    StepType::ALL.into_iter().fold(palette, |palette, kind| palette.child(chip(kind, k)))
+    StepType::PALETTE.into_iter().fold(palette, |palette, kind| palette.child(chip(kind, k)))
 }
 
 /// A kind's chip.
@@ -81,7 +81,7 @@ pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
     if !app.add_step_menu_open() {
         return Vec::new();
     }
-    let rows: Vec<El> = StepType::ALL.into_iter().map(|kind| menu_row(kind, k)).collect();
+    let rows: Vec<El> = StepType::PALETTE.into_iter().map(|kind| menu_row(kind, k)).collect();
     let panel = col()
         .key("palette-add-menu")
         .role("menu")

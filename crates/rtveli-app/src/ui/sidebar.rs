@@ -2,7 +2,7 @@
 //! the board), with a search and what each item last did. It sits on the window's colour, beside
 //! the chat's card; it folds away (⇧⌘B) and resizes from its edge. Making things is the rail's +.
 
-use rtveli_core::model::{Agent, Channel, ChannelId, RunStatus, Timestamp, Workflow};
+use rtveli_core::model::{Agent, Channel, ChannelId, Timestamp, Workflow};
 use rtveli_i18n::{tr, trf};
 use rune::{Color, El, Icon, col, el, icon, row, spacer, text};
 use rune_kit::glyphs::SEARCH;
@@ -189,8 +189,8 @@ fn cluster(app: &App, members: &[&Agent], k: &Kit) -> El {
 
 fn workflow_row(app: &App, workflow: &Workflow, k: &Kit) -> El {
     let id = workflow.id;
-    let (marker, line) = match app.core.active_run(id).map(|r| (r.status, r.resume_at)) {
-        Some((RunStatus::AwaitingApproval, _)) => (Some(k.c.warning.fg), tr("Waiting for approval")),
+    let (marker, line) = match app.core.active_run(id).map(|r| (r.awaits_approval(), r.resume_at)) {
+        Some((true, _)) => (Some(k.c.warning.fg), tr("Waiting for approval")),
         Some((_, Some(at))) => {
             (Some(k.c.info.fg), trf("Waiting until {time}", &[("time", &time::until(at, Timestamp::now()))]))
         }
@@ -275,9 +275,10 @@ fn preview_line(app: &App, channel: ChannelId) -> String {
 }
 
 fn waits_for_approval(app: &App, channel: ChannelId) -> bool {
-    app.core.workflows().iter().any(|w| {
-        w.spec.channel == channel && app.core.active_run(w.id).is_some_and(|r| r.status == RunStatus::AwaitingApproval)
-    })
+    app.core
+        .workflows()
+        .iter()
+        .any(|w| w.spec.channel == channel && app.core.active_run(w.id).is_some_and(|r| r.awaits_approval()))
 }
 
 /// How many news messages the channel has that you haven't read, as a pill; `None` when none.
@@ -341,4 +342,25 @@ fn base_row(key: String, label: &str, selected: bool, k: &Kit) -> El {
 fn item(key: String, label: &str, app: &App, channel: Option<ChannelId>, k: &Kit) -> El {
     let selected = channel.is_some() && app.selected == channel && app.pane == Pane::Chat;
     base_row(key, label, selected, k)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use rtveli_core::Core;
+
+    use super::*;
+
+    #[test]
+    fn a_channel_waits_when_one_line_waits_for_approval() {
+        let Ok(core) = Core::in_memory(Arc::new(|| {})) else { panic!("an in-memory core") };
+        let mut app = App::new(core);
+        crate::scenes::workflow_split_live(&mut app);
+        let workflows = app.core.workflows();
+        let Some(channel) = workflows.iter().find(|w| w.name() == "Release day").map(|w| w.spec.channel) else {
+            panic!("Release day is saved")
+        };
+        assert!(waits_for_approval(&app, channel), "line A waits while Rusa writes on line B");
+    }
 }

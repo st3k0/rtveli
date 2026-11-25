@@ -4,8 +4,8 @@
 // refreshes and pages, so a refresh never interrupts a drag and leaving never loses an edit.
 // workflow_panel.js draws the page around the canvas, workflow_runs.js the runs shown on it,
 // workflow_pointer.js takes its presses, drags and wheel, workflow_undo.js keeps each draft's
-// undo history, workflow_select.js acts on several steps at once, and workflow_kinds.js knows
-// what differs between the kinds of step.
+// undo history, workflow_select.js acts on several steps at once, workflow_kinds.js knows what
+// differs between the kinds of step, and workflow_split.js runs steps at once.
 // All use app.js's helpers (el, icon, tr…) only inside functions, so the files load in any order.
 "use strict";
 
@@ -33,7 +33,12 @@ const flowCanvas = (() => {
   const place = (d, n) => (n === START ? d.startAt : d.steps[n]?.at ?? d.startAt);
   const size = (n) => (n === START ? [START_W, START_H] : [STEP_W, STEP_H]);
   function setPlace(d, n, at) { if (n === START) d.startAt = at; else if (d.steps[n]) d.steps[n].at = at; }
-  const outPort = (d, n) => { const p = place(d, n), [w, h] = size(n); return [p.x + w / 2, p.y + h]; };
+  // A node's lines out: its `next`; a Run at once's 2–4 lines (`next`, then `also`) leave from
+  // dots spread along its bottom edge.
+  const outs = (d, n) => (n === START ? [d.first] : [d.steps[n]?.next ?? null, ...(d.steps[n]?.also ?? [])]);
+  const outOf = (d, n, k = 0) => outs(d, n)[k] ?? null;
+  function setOut(d, n, k, to) { if (k) d.steps[n].also[k - 1] = to; else setNext(d, n, to); }
+  const outPort = (d, n, k = 0) => { const p = place(d, n), [w, h] = size(n); return [p.x + w * (k + 1) / (outs(d, n).length + 1), p.y + h]; };
   const inPort = (d, i) => { const p = place(d, i); return [p.x + STEP_W / 2, p.y]; };
   const branchPort = (d, i) => { const p = place(d, i); return [p.x + STEP_W, p.y + BRANCH_Y]; };
   const nextOf = (d, n) => (n === START ? d.first : d.steps[n]?.next ?? null);
@@ -53,44 +58,57 @@ const flowCanvas = (() => {
     return out;
   }
   // Every step something reaches, in the order the core numbers and saves them
-  // (WorkflowSpec::numbered): the chain, then each branch's chain in turn.
+  // (WorkflowSpec::numbered): the chain, a Run at once's lines (each with its branches) before its
+  // Wait for all, then each step only a branch reaches, followed the same way.
   function order(d) {
     const out = [];
-    const follow = (at) => { while (at != null && at < d.steps.length && !out.includes(at)) { out.push(at); at = d.steps[at].next; } };
-    follow(d.first);
-    for (let k = 0; k < out.length; k++) follow(branchOf(d, out[k]));
+    const follow = (at, until) => {
+      while (at != null && at < d.steps.length && at !== until && !out.includes(at)) {
+        out.push(at);
+        if (d.steps[at].type !== "split") { at = d.steps[at].next; continue; }
+        const join = X().joinOf(d, at);
+        for (const start of outs(d, at)) block(start, join);
+        at = join;
+      }
+    };
+    const block = (from, until) => { const begin = out.length; follow(from, until); for (let k = begin; k < out.length; k++) follow(branchOf(d, out[k]), until); };
+    block(d.first, null);
     return out;
   }
+  // Each line as [from, to, which of `from`'s lines out].
   function lines(d) {
-    const out = d.first != null ? [[START, d.first]] : [];
-    d.steps.forEach((s, i) => { if (s.next != null) out.push([i, s.next]); });
-    return out.filter(([, to]) => to < d.steps.length);
+    const out = [];
+    for (const n of [START, ...d.steps.keys()]) outs(d, n).forEach((to, k) => { if (to != null && to < d.steps.length) out.push([n, to, k]); });
+    return out;
   }
   const branches = (d) => d.steps.map((_, i) => [i, branchOf(d, i)]).filter(([, to]) => to != null);
   const reached = (d, i) => lines(d).some(([, to]) => to === i) || branches(d).some(([, to]) => to === i);
   // Whether a line from `from` to `to` would close a loop of `next` links, which would never end.
   function wouldLoop(d, from, to) {
-    const seen = new Set();
-    for (let at = to; at != null && !seen.has(at); at = d.steps[at]?.next ?? null) {
-      if (at === from) return true;
-      seen.add(at);
-    }
+    for (let at = to, seen = new Set(); at != null && !seen.has(at); at = d.steps[at]?.next ?? null) if (at === from) return true; else seen.add(at);
     return false;
   }
   const canConnect = (d, from, to) => from !== to && to < d.steps.length && !wouldLoop(d, from, to);
 
-  // Take a step away: the cards before it go on to the one after; branches to it stop instead.
-  function removeStep(d, index) {
+  // Take steps away: the cards before each go on to the one after; branches to it stop instead.
+  // A Run at once goes with its Wait for all, and the other way round.
+  function removeSteps(d, nodes) {
+    const ids = new Set(nodes.flatMap((n) => [n, X().partner(d, n)]).filter((n) => n != null && n >= 0 && d.steps[n]).map((n) => d.steps[n].id));
+    for (const id of ids) removeOne(d, d.steps.findIndex((s) => s.id === id));
+  }
+  const removeStep = (d, n) => removeSteps(d, [n]);
+  function removeOne(d, index) {
     const next = d.steps[index].next === index ? null : d.steps[index].next;
     if (d.first === index) d.first = next;
     for (const s of d.steps) {
       if (s.next === index) s.next = next;
       if (s.branch === index) s.branch = null;
+      if (s.also) s.also = s.also.map((a) => (a === index ? next : a));
     }
     d.steps.splice(index, 1);
     const shift = (n) => (n == null || n === index ? null : n > index ? n - 1 : n);
     d.first = shift(d.first);
-    for (const s of d.steps) { s.next = shift(s.next); s.branch = shift(s.branch); }
+    for (const s of d.steps) { s.next = shift(s.next); s.branch = shift(s.branch); if (s.also) s.also = s.also.map(shift); }
   }
   const last = (d) => { const c = chain(d); return c.length ? c[c.length - 1] : START; };
   // Where a step goes after `n`: a gap below it, centred under it.
@@ -108,10 +126,10 @@ const flowCanvas = (() => {
       if (done[i]) return;
       const earlier = all.slice(0, k);
       const byBranch = earlier.find((p) => done[p] && d.steps[p].branch === i);
-      const byNext = earlier.find((p) => done[p] && d.steps[p].next === i);
+      const byNext = earlier.find((p) => done[p] && (d.steps[p].next === i || d.steps[p].also?.includes(i)));
       const before = k > 0 && done[all[k - 1]] ? all[k - 1] : undefined;
       let at;
-      if (!onChain.has(i) && byNext !== undefined) at = after(d, byNext);
+      if (!onChain.has(i) && byNext !== undefined) at = { ...after(d, byNext), x: d.steps[byNext].at.x + BRANCH_COLUMN * (d.steps[byNext].also?.indexOf(i) + 1 || 0) };
       else if (!onChain.has(i) && byBranch !== undefined) at = { x: d.steps[byBranch].at.x + BRANCH_COLUMN, y: d.steps[byBranch].at.y };
       else at = before !== undefined ? after(d, before) : { x: 0, y: FIRST_Y + PITCH * k };
       if (!onChain.has(i)) {
@@ -194,10 +212,11 @@ const flowCanvas = (() => {
       return [from, to, rounded([[x1, y1], [lane, y1], [lane, y2 - LANE_GAP], [x2, y2 - LANE_GAP], [x2, y2 - ARROW_GAP]])];
     });
   }
-  const lineNear = (d, p, within) => lines(d).find(([from, to]) => nearCurve(curve(outPort(d, from), inPort(d, to)), p, within))?.[0];
+  // The line near p, as its node and which of its lines out (`port`).
+  const lineNear = (d, p, within) => { const l = lines(d).find(([from, to, k]) => nearCurve(curve(outPort(d, from, k), inPort(d, to)), p, within)); return l && { from: l[0], port: l[2] }; };
   function linkNear(d, p, within) {
     const line = lineNear(d, p, within);
-    if (line !== undefined) return { line };
+    if (line) return line.port ? { line: line.from, port: line.port } : { line: line.from };
     const b = branchRoutes(d).find(([, , pts]) => nearCurve(pts, p, within));
     return b ? { branch: b[0] } : null;
   }
@@ -254,7 +273,7 @@ const flowCanvas = (() => {
     const steps = w.steps.map((s, i) => ({
       id: s.id, serial: i, at: s.at ? { x: s.at.x, y: s.at.y } : { x: 0, y: 0 }, ...K().fromWire(s),
       next: s.next == null ? (i + 1 < w.steps.length ? i + 1 : null) : s.next === "end" ? null : index(s.next),
-      branch: index(K().branchOfWire(s)),
+      branch: index(K().branchOfWire(s)), ...(s.type === "split" ? { also: (s.also ?? []).map(index) } : {}),
     }));
     const sch = w.schedule;
     const d = { name: w.name, channel: w.channel, scheduled: Boolean(sch), days: sch ? [...sch.days] : ["monday"],
@@ -271,7 +290,7 @@ const flowCanvas = (() => {
   }
   // Every field in one line, to tell whether the draft changed since it was loaded or saved.
   const print = (d) => JSON.stringify([d.name, d.channel, d.scheduled, d.days, d.time, d.paused,
-    d.steps.map((s) => [s.type, s.agent, s.text, s.wait, s.at, s.next, s.branch]), d.first, d.startAt]);
+    d.steps.map((s) => [s.type, s.agent, s.text, s.wait, s.at, s.next, s.branch, s.also]), d.first, d.startAt]);
   const sourceKey = (w) => JSON.stringify([w.name, w.channel, w.schedule, w.steps, w.enabled, w.start_at]);
   const dirty = (f = state.flow) => Boolean(f?.draft) && print(f.draft) !== f.base;
   const stepName = (s) => K().name(s);
@@ -279,9 +298,7 @@ const flowCanvas = (() => {
   // The camera: canvas point p shows at p * z + (x, y) in the canvas.
   const world = (f, q) => [(q[0] - f.cam.x) / f.cam.z, (q[1] - f.cam.y) / f.cam.z];
   function setCam(f, x, y, z) {
-    f.cam.z = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z));
-    f.cam.x = x;
-    f.cam.y = y;
+    Object.assign(f.cam, { x, y, z: Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z)) });
     applyCamera(f);
   }
   function zoomAbout(f, q, factor) {
@@ -326,15 +343,10 @@ const flowCanvas = (() => {
     const picked = cardsOf(f.selected).filter((n) => n >= 0).map((n) => f.draft?.steps[n]?.id);
     f.draft = w ? draftOf(w) : draftNew();
     f.base = print(f.draft);
-    f.source = w ? sourceKey(w) : null;
-    f.stale = false;
-    f.mine = false;
-    f.error = null;
+    Object.assign(f, { source: w ? sourceKey(w) : null, stale: false, mine: false, error: null, drag: null, hover: null });
     f.loaded = new Set(w ? w.steps.map((s) => s.id) : []);
     f.lastId = Math.max(f.lastId, ...f.draft.steps.map((s) => s.id));
     raiseSerial(f);
-    f.drag = null;
-    f.hover = null;
     const again = picked.map((id) => f.draft.steps.findIndex((s) => s.id === id)).filter((i) => i >= 0);
     f.selected = keep ? pick(again) : null;
     if (!keep) { f.cam.moved = false; f.panelOpen = !w; }
@@ -508,13 +520,14 @@ const flowCanvas = (() => {
   function raiseSerial(f) {
     f.nextSerial = Math.max(f.nextSerial, ...f.draft.steps.map((s) => s.serial + 1));
   }
-  // Add a step after `into`, with an id above any seen, so a branch can lead to it before it's
-  // saved and it never takes the id of a removed step a run may still be on.
-  function add(f, step, into) {
+  // Add a step on `into`'s line out `port`, with an id above any seen, so a branch can lead to it
+  // before it's saved and it never takes the id of a removed step a run may still be on.
+  function add(f, step, into, port = 0) {
+    if (step.type === "split") return X().addSplit(f, step, into, port);
     const d = f.draft, i = d.steps.length;
     f.lastId = Math.max(f.lastId, ...d.steps.map((s) => s.id)) + 1;
-    d.steps.push({ ...step, id: f.lastId, serial: f.nextSerial++, next: nextOf(d, into), branch: null });
-    setNext(d, into, i);
+    d.steps.push({ ...step, id: f.lastId, serial: f.nextSerial++, next: outOf(d, into, port), branch: null });
+    setOut(d, into, port, i);
     select(f, { card: i });
     changed(f);
   }
@@ -524,9 +537,9 @@ const flowCanvas = (() => {
   }
   function removeSelected(f) {
     const s = f.selected, d = f.draft;
-    if (s?.line != null) setNext(d, s.line, null);
+    if (s?.line != null) setOut(d, s.line, s.port ?? 0, null);
     else if (s?.branch != null) setBranch(d, s.branch, null);
-    else if (cardsOf(s).some((n) => n >= 0)) cardsOf(s).filter((n) => n >= 0).reverse().forEach((n) => removeStep(d, n));
+    else if (cardsOf(s).some((n) => n >= 0)) removeSteps(d, cardsOf(s).filter((n) => n >= 0));
     else return false;
     select(f, null);
     changed(f);
@@ -534,26 +547,24 @@ const flowCanvas = (() => {
   }
 
   // Drawing: the world holds the lines, the cards with their ports, and what's being dragged.
-  function drawSoon(f) {
-    if (!f.frame) f.frame = requestAnimationFrame(() => draw(f));
-  }
+  const drawSoon = (f) => { f.frame ||= requestAnimationFrame(() => draw(f)); };
   function draw(f) {
     if (f.frame) cancelAnimationFrame(f.frame);
     f.frame = 0;
     const d = f.draft, g = f.drag, ord = order(d), owner = isOwner();
     f.root.classList.toggle("readonly", !owner);
     f.overlay = R().overlayKey(f);
-    const shown = R().runShown(f);
-    f.path = R().pathMarks(f, shown);
+    const shown = R().shownOn(f);
+    f.path = R().pathMarks(f, R().runShown(f));
     const parts = [linesLayer(f, ord)];
     if (!d.steps.length) {
       const at = after(d, START);
       parts.push(el("div", { class: "wf-slot", id: "workflow-slot", style: `left:${at.x}px;top:${at.y}px;width:${STEP_W}px;height:${STEP_H}px` }, tr("Drag a step here, or press one above.")));
     }
     const nodes = [START, ...ord, ...d.steps.map((_, i) => i).filter((i) => !ord.includes(i))];
-    for (const n of nodes) parts.push(cardEl(f, n, ord, owner, shown?.card === n && shown.kind ? shown : null));
-    const s = f.selected;
-    const middle = !owner ? null : s?.line != null && nextOf(d, s.line) != null ? curve(outPort(d, s.line), inPort(d, nextOf(d, s.line)))[16]
+    for (const n of nodes) parts.push(cardEl(f, n, ord, owner, shown.get(n) ?? null));
+    const s = f.selected, to = s?.line != null ? outOf(d, s.line, s.port) : null;
+    const middle = !owner ? null : to != null ? curve(outPort(d, s.line, s.port), inPort(d, to))[16]
       : s?.branch != null ? branchRoutes(d).filter(([from]) => from === s.branch).map(([, , pts]) => halfway(pts))[0] : null;
     if (middle) {
       parts.push(el("button", { type: "button", class: "wf-line-x", id: "workflow-line-remove", title: tr("Remove this line"), "aria-label": tr("Remove this line"),
@@ -583,11 +594,7 @@ const flowCanvas = (() => {
     R().drawPill(f);
   }
 
-  const SVG = (tag, attrs) => {
-    const node = document.createElementNS(SVG_NS, tag);
-    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
-    return node;
-  };
+  const SVG = (tag, attrs) => { const node = document.createElementNS(SVG_NS, tag); for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v); return node; };
   const xy = (p) => `${p[0].toFixed(1)} ${p[1].toFixed(1)}`;
   const polyPath = (pts) => `M${pts.map(xy).join("L")}`;
   function linesLayer(f, ord) {
@@ -596,9 +603,10 @@ const flowCanvas = (() => {
     // Each in-port's one arrow takes the colour of the line that stands out most.
     const arrows = new Map();
     const arrive = (to, cls, rank) => { const a = arrows.get(to); if (!a || rank > a[1]) arrows.set(to, [cls, rank]); };
-    for (const [from, to] of lines(d)) {
-      const a = outPort(d, from), b = inPort(d, to), base = [b[0], b[1] - ARROW_GAP];
-      const [cls, rank] = sel?.line === from ? ["picked", 4] : g?.kind === "new" && g.into === from ? ["lit", 3] : f.path.trod.has(`m${from}>${to}`) ? ["trod", 2.5] : hov?.line === from ? ["hover", 2] : ["", 1];
+    const on = (x, from, k) => x?.line === from && (x.port ?? 0) === k;
+    for (const [from, to, k] of lines(d)) {
+      const a = outPort(d, from, k), b = inPort(d, to), base = [b[0], b[1] - ARROW_GAP];
+      const [cls, rank] = on(sel, from, k) ? ["picked", 4] : g?.kind === "new" && on({ line: g.into?.from, port: g.into?.port }, from, k) ? ["lit", 3] : f.path.trod.has(`m${from}>${to}`) ? ["trod", 2.5] : on(hov, from, k) ? ["hover", 2] : ["", 1];
       const [c1, c2] = curveControls(a, base);
       layer.append(SVG("path", { class: `main ${cls}`, d: `M${xy(a)}C${xy(c1)} ${xy(c2)} ${xy(base)}` }));
       arrive(to, `main ${cls}`, rank);
@@ -613,7 +621,7 @@ const flowCanvas = (() => {
       const b = inPort(d, to), tip = [b[0], b[1] - PORT / 2], y = tip[1] - ARROW[0], half = ARROW[1] / 2;
       layer.append(SVG("polygon", { class: `arrow ${cls}`, points: `${xy(tip)} ${xy([tip[0] - half, y])} ${xy([tip[0] + half, y])}` }));
     }
-    if (g?.kind === "line" && g.moved) layer.append(SVG("path", { class: "main drawing", d: polyPath([outPort(d, g.from), g.to]) }));
+    if (g?.kind === "line" && g.moved) layer.append(SVG("path", { class: "main drawing", d: polyPath([outPort(d, g.from, g.port), g.to]) }));
     if (g?.kind === "branch" && g.moved) layer.append(SVG("path", { class: "branch", d: polyPath([branchPort(d, g.from), g.to]) }));
     return layer;
   }
@@ -676,7 +684,8 @@ const flowCanvas = (() => {
           "data-link": "line", style: `left:${w / 2}px;top:${h + YES_Y}px` }, tr("Yes")));
       }
     }
-    if (owner && !open) card.append(port("out", w / 2, h, nextOf(d, n) != null ? " on" : ""));
+    if (d.steps[n]?.type === "split") X().ports(f, n, card, owner, port);
+    else if (owner && !open) card.append(port("out", w / 2, h, nextOf(d, n) != null ? " on" : ""));
     card.dataset.card = String(n);
     card.tabIndex = 0;
     card.style.cssText = `left:${p.x}px;top:${p.y}px;width:${w}px;${open ? "min-" : ""}height:${h}px`;
@@ -751,16 +760,12 @@ const flowCanvas = (() => {
   window.addEventListener("blur", () => {
     const f = state.flow;
     if (!f) return;
-    f.pointers.clear();
-    f.pinch = null;
+    Object.assign(f, { pinch: null }).pointers.clear();
     G().cancelDrag(f);
   });
   // A draft with unsaved changes, in any workflow, asks before the tab closes. The listener is
   // there only while one is, since having one at all keeps the browser from caching the page.
-  const ask = (e) => {
-    e.preventDefault();
-    e.returnValue = "";
-  };
+  const ask = (e) => { e.preventDefault(); e.returnValue = ""; };
   let asking = false;
   function guard() {
     const now = Object.values(state.flows ?? {}).some((f) => dirty(f));
@@ -773,18 +778,19 @@ const flowCanvas = (() => {
   // What the page around the canvas (workflow_panel.js), the runs on it (workflow_runs.js), its
   // pointers (workflow_pointer.js), the undo history (workflow_undo.js) and the selection
   // (workflow_select.js) use, each made the first time it's needed.
-  const C = { START, DAYS, STEP_W, STEP_H, NEAR, MIN_ZOOM, MAX_ZOOM, mac, order, nextOf, branchOf, setNext, setBranch, canConnect, removeStep, stepName, describe, scheduleWords, parseTime, print,
+  const C = { START, DAYS, STEP_W, STEP_H, PITCH, NEAR, MIN_ZOOM, MAX_ZOOM, mac, order, nextOf, branchOf, setNext, setBranch, outs, outOf, setOut, canConnect, removeStep, removeSteps, stepName, describe, scheduleWords, parseTime, print,
     dirty, saved, load, select, changed, forget, renumber, guard, draw, drawSoon, raiseSerial, place, setPlace, outPort, branchPort, snap, stepAt, linkNear, lineNear,
     world, setCam, zoomAbout, catchUp, add, addStep, newStep, last, cardsOf, pick, removeSelected, fromMenu: (f, e, type, row) => G().fromMenu(f, e, type, row),
     stepOf: (f, r) => R().stepOf(f, r), pickRun: (f, r) => R().pickRun(f, r), pathList: (f, r) => R().pathList(f, r), drawRuns: (f) => P().drawRuns(f), closePanel: (f) => P().closePanel(f),
-    S: () => S(), K: () => K() };
-  let panel = null, runs = null, pointer = null, history = null, choice = null, kinds = null;
+    S: () => S(), K: () => K(), X: () => X() };
+  let panel = null, runs = null, pointer = null, history = null, choice = null, kinds = null, split = null;
   const P = () => (panel ??= flowPanel(C));
   const R = () => (runs ??= flowRuns(C));
   const G = () => (pointer ??= flowPointer(C));
   const H = () => (history ??= flowUndo(C));
   const S = () => (choice ??= flowSelect(C));
   const K = () => (kinds ??= flowKinds(C));
+  const X = () => (split ??= flowSplit(C));
 
   return { show, dirty, leave, scheduleWords, waitingWords: (r) => K().waitingWords(r) };
 })();

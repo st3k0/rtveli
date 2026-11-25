@@ -72,8 +72,9 @@ function flowUndo(C) {
       const id = n === C.START ? C.START : was.steps[n]?.id;
       const i = id === C.START ? C.START : f.draft.steps.findIndex((s) => s.id === id);
       const there = i === C.START ? kind !== "branch" : i >= 0;
-      const linked = kind === "line" ? C.nextOf(f.draft, i) != null : kind === "branch" ? C.branchOf(f.draft, i) != null : true;
-      if (id !== undefined && there && linked) f.selected = { [kind]: i };
+      // A Run at once's other lines keep which line (`port`) they are.
+      const linked = kind === "line" ? C.outOf(f.draft, i, sel.port) != null : kind === "branch" ? C.branchOf(f.draft, i) != null : true;
+      if (id !== undefined && there && linked) f.selected = { ...sel, [kind]: i };
     }
     f.hover = null;
     // The panel draws again even while one of its fields has the focus, as its draft has gone.

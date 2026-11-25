@@ -152,7 +152,8 @@ fn a_workflow_waits_at_its_approval_step() {
             workflow,
             run,
             name: "Weekly report".into(),
-            text: "Publish the report?".into()
+            text: "Publish the report?".into(),
+            step: Some(rtveli_core::model::StepId(2)),
         }]
     );
 

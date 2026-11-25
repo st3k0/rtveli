@@ -84,7 +84,7 @@ function flowSelect(C) {
       const s = d.steps[n];
       f.lastId = Math.max(f.lastId, ...d.steps.map((x) => x.id)) + 1;
       d.steps.push({ id: f.lastId, serial: f.nextSerial++, at: { x: C.snap(s.at.x + OFFSET), y: C.snap(s.at.y + OFFSET) },
-        type: s.type, agent: s.agent, text: s.text, wait: s.wait && { ...s.wait }, next: to(s.next), branch: to(s.branch) });
+        type: s.type, agent: s.agent, text: s.text, wait: s.wait && { ...s.wait }, next: to(s.next), branch: to(s.branch), ...(s.also ? { also: s.also.map(to) } : {}) });
     }
     C.select(f, C.pick([...copy.values()]));
     C.changed(f);

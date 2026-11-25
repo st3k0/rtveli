@@ -10,8 +10,10 @@ use super::workflow::{StepFields, StepType, WorkflowEditor};
 mod history;
 mod input;
 mod select;
+mod split;
 
 pub use history::{History, Undoable};
+pub use split::split_error;
 
 pub const STEP_W: f32 = 240.0;
 pub const STEP_H: f32 = 96.0;
@@ -111,12 +113,14 @@ impl Camera {
     }
 }
 
-/// What's selected on the canvas: a card, the line leaving a card, or the branch leaving a step.
+/// What's selected on the canvas: a card, the line leaving a card, the branch leaving a step,
+/// or a Run at once's line after its first (`Also(split, line)`, line 1 to 3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Selected {
     Card(Node),
     Line(Node),
     Branch(usize),
+    Also(usize, usize),
 }
 
 /// A drag on the canvas, while it lasts.
@@ -127,14 +131,15 @@ pub enum CanvasDrag {
     /// just it.
     Card { node: Node, from: Point, alone: bool },
     /// A line being drawn from `from`'s out-port to the pointer, at `to`; `was` is the step the
-    /// line went to before it was picked up.
-    Line { from: Node, to: [f32; 2], was: Option<usize> },
+    /// line went to before it was picked up. `line` is which of a Run at once's lines, 0 for
+    /// any other card's one line.
+    Line { from: Node, line: usize, to: [f32; 2], was: Option<usize> },
     /// A branch being drawn from step `from`'s branch port, as `Line`.
     Branch { from: usize, to: [f32; 2], was: Option<usize> },
     /// A step from the palette, its ghost under the pointer at viewport point `at`; `into` is
-    /// the card whose line it would go into. `from_menu`: dragged out of the "Add a step" menu,
-    /// which hides once the pointer moves.
-    New { kind: StepType, at: [f32; 2], into: Option<Node>, from_menu: bool },
+    /// the line it would go into, by the card it leaves and which of its lines. `from_menu`:
+    /// dragged out of the "Add a step" menu, which hides once the pointer moves.
+    New { kind: StepType, at: [f32; 2], into: Option<(Node, usize)>, from_menu: bool },
     /// The background, from the camera's offset at the press.
     Pan { from: [f32; 2] },
     /// A box drawn with Shift from viewport point `from` to `to`, selecting the steps it touches.
@@ -173,7 +178,7 @@ pub fn branch_word(kind: StepType) -> String {
     match kind {
         StepType::Approve => tr("If rejected"),
         StepType::Decide => tr("If no"),
-        StepType::Ask | StepType::Wait | StepType::Post => tr("If it fails"),
+        StepType::Ask | StepType::Wait | StepType::Post | StepType::Split | StepType::Join => tr("If it fails"),
     }
 }
 
@@ -273,10 +278,17 @@ impl WorkflowEditor {
         }
     }
 
-    /// The middle of a card's bottom edge, where its line leaves.
+    /// The middle of a card's bottom edge, where its line leaves; a Run at once's first line's.
     pub fn out_port(&self, node: Node) -> [f32; 2] {
+        self.out_port_at(node, 0)
+    }
+
+    /// Where a card's `line` leaves: the middle of its bottom edge, or a Run at once's lines
+    /// spread evenly along it, the first at the left.
+    pub fn out_port_at(&self, node: Node, line: usize) -> [f32; 2] {
         let ([x, y], [w, h]) = (self.place(node), Self::size(node));
-        [x + w / 2.0, y + h]
+        let count = self.line_count(node) as f32;
+        [x + w * (line as f32 + 1.0) / (count + 1.0), y + h]
     }
 
     /// The middle of a step's top edge, where a line arrives.
@@ -350,11 +362,17 @@ impl WorkflowEditor {
         };
         let steps = cards
             .iter()
-            .map(|&i| Step {
-                id: id(i),
-                at: None,
-                kind: StepKind::Approve { text: String::new(), on_reject: self.branch_of(i).map(&id) },
-                next: self.steps[i].next.filter(|&n| n < len).map_or(Next::End, |n| Next::Step(id(n))),
+            .map(|&i| {
+                let step = &self.steps[i];
+                let kind = match step.kind {
+                    StepType::Split => StepKind::Split {
+                        also: step.also.iter().flatten().filter(|&&n| n < len).map(|&n| id(n)).collect(),
+                    },
+                    StepType::Join => StepKind::Join {},
+                    _ => StepKind::Approve { text: String::new(), on_reject: self.branch_of(i).map(&id) },
+                };
+                let next = step.next.filter(|&n| n < len).map_or(Next::End, |n| Next::Step(id(n)));
+                Step { id: id(i), at: None, kind, next }
             })
             .collect();
         let spec = WorkflowSpec {
@@ -373,11 +391,15 @@ impl WorkflowEditor {
         self.order().iter().position(|&i| i == step).map(|n| n + 1)
     }
 
-    /// Every line, from the card it leaves to the step it reaches.
-    pub fn lines(&self) -> Vec<(Node, usize)> {
-        let mut out: Vec<_> = self.first.map(|i| (Node::Start, i)).into_iter().collect();
-        out.extend(self.steps.iter().enumerate().filter_map(|(i, s)| s.next.map(|n| (Node::Step(i), n))));
-        out.retain(|&(_, to)| to < self.steps.len());
+    /// Every line, from the card it leaves (and which of its lines, for a Run at once) to the
+    /// step it reaches.
+    pub fn lines(&self) -> Vec<(Node, usize, usize)> {
+        let mut out: Vec<_> = self.first.map(|i| (Node::Start, 0, i)).into_iter().collect();
+        for (i, step) in self.steps.iter().enumerate() {
+            out.extend(step.next.map(|n| (Node::Step(i), 0, n)));
+            out.extend(step.also.iter().enumerate().filter_map(|(k, to)| to.map(|to| (Node::Step(i), k + 1, to))));
+        }
+        out.retain(|&(_, _, to)| to < self.steps.len());
         out
     }
 
@@ -388,7 +410,7 @@ impl WorkflowEditor {
 
     /// Whether a line or a branch reaches `step`.
     pub fn reached(&self, step: usize) -> bool {
-        self.lines().iter().any(|&(_, to)| to == step) || self.branches().iter().any(|&(_, to)| to == step)
+        self.lines().iter().any(|&(_, _, to)| to == step) || self.branches().iter().any(|&(_, to)| to == step)
     }
 
     /// Whether `from` follows from `to`, so a line from `from` to `to` would make a loop of
@@ -422,8 +444,17 @@ impl WorkflowEditor {
     }
 
     /// Take a step away: the cards before it go on to the one after, and branches to it stop the
-    /// workflow instead.
+    /// workflow instead. A Run at once and its Wait for all go together.
     pub fn remove_step(&mut self, index: usize) {
+        let mut gone: Vec<usize> = std::iter::once(index).chain(self.partner(index)).collect();
+        gone.sort_unstable();
+        for &i in gone.iter().rev() {
+            self.remove_one(i);
+        }
+    }
+
+    /// Take one card away, as [`Self::remove_step`] says, leaving its partner.
+    pub(super) fn remove_one(&mut self, index: usize) {
         if index >= self.steps.len() {
             return;
         }
@@ -438,6 +469,9 @@ impl WorkflowEditor {
             if step.branch == Some(index) {
                 step.branch = None;
             }
+            for to in step.also.iter_mut().filter(|to| **to == Some(index)) {
+                *to = next;
+            }
         }
         self.steps.remove(index);
         let shift = |n: usize| if n > index { n - 1 } else { n };
@@ -445,6 +479,9 @@ impl WorkflowEditor {
         for step in &mut self.steps {
             step.next = step.next.filter(|&n| n != index).map(shift);
             step.branch = step.branch.filter(|&n| n != index).map(shift);
+            for to in &mut step.also {
+                *to = to.filter(|&n| n != index).map(shift);
+            }
         }
         self.select(None);
         self.hover_card = None;
@@ -466,18 +503,28 @@ impl WorkflowEditor {
         }
     }
 
-    /// Add a step after `into`. It gets its id now, above any id seen since the editor opened,
-    /// so a branch can lead to it before it's saved, and it never takes the id of a removed step
-    /// a run may still be on; the core keeps the ids it's given.
-    fn add(&mut self, step: StepFields, into: Node) {
+    /// Add a step on the line `into` (the card it leaves, and which of its lines), so that line
+    /// goes to it and it goes on where the line went. It gets its id now, above any id seen since
+    /// the editor opened, so a branch can lead to it before it's saved, and it never takes the id
+    /// of a removed step a run may still be on; the core keeps the ids it's given. A Run at once
+    /// comes with its Wait for all.
+    fn add(&mut self, step: StepFields, (node, line): (Node, usize)) {
+        if step.kind == StepType::Split {
+            return self.add_split(step, (node, line));
+        }
+        let i = self.push(step, self.line_to(node, line));
+        self.set_line(node, line, Some(i));
+        self.select(Some(Selected::Card(Node::Step(i))));
+    }
+
+    /// Put a new card at the end, going on to `next`, with a fresh id and serial. Its index.
+    fn push(&mut self, step: StepFields, next: Option<usize>) -> usize {
         let i = self.steps.len();
-        let next = self.next_of(into);
         self.last_id = self.steps.iter().map(|s| s.id.0).fold(self.last_id, u32::max).saturating_add(1);
         let id = StepId(self.last_id);
         self.steps.push(StepFields { id, next, serial: self.next_serial, ..step });
         self.next_serial += 1;
-        self.set_next(into, Some(i));
-        self.select(Some(Selected::Card(Node::Step(i))));
+        i
     }
 
     /// Cards with no position (saved before the canvas, or added by a client without one) go
@@ -500,9 +547,12 @@ impl WorkflowEditor {
             let by_branch = earlier.iter().copied().find(|&p| done[p] && self.steps[p].branch == Some(i));
             let by_next = earlier.iter().copied().find(|&p| done[p] && self.steps[p].next == Some(i));
             let before = k.checked_sub(1).map(|p| order[p]).filter(|&p| done[p]);
-            let mut at = match (chain.contains(&i), by_next, by_branch) {
-                (false, Some(p), _) => self.after(Node::Step(p)),
-                (false, None, Some(p)) => {
+            // A Run at once's lines go side by side under it, and its Wait for all below them.
+            let lined = self.split_place(i, &done);
+            let mut at = match (lined, chain.contains(&i), by_next, by_branch) {
+                (Some(at), ..) => at,
+                (None, false, Some(p), _) => self.after(Node::Step(p)),
+                (None, false, None, Some(p)) => {
                     let from = self.steps[p].at;
                     Point { x: from.x + BRANCH_COLUMN, y: from.y }
                 }
@@ -608,17 +658,21 @@ impl WorkflowEditor {
         }
     }
 
-    /// The line within `within` of canvas point `p`, by the card it leaves.
-    fn line_near(&self, p: [f32; 2], within: f32) -> Option<Node> {
+    /// The line within `within` of canvas point `p`, by the card it leaves and which of its lines.
+    fn line_near(&self, p: [f32; 2], within: f32) -> Option<(Node, usize)> {
         self.lines()
             .into_iter()
-            .find(|&(from, to)| near_curve(&curve(self.out_port(from), self.in_port(to)), p, within))
-            .map(|(from, _)| from)
+            .find(|&(from, line, to)| near_curve(&curve(self.out_port_at(from, line), self.in_port(to)), p, within))
+            .map(|(from, line, _)| (from, line))
     }
 
     /// The line or branch within `within` of canvas point `p`.
     fn link_near(&self, p: [f32; 2], within: f32) -> Option<Selected> {
-        self.line_near(p, within).map(Selected::Line).or_else(|| {
+        let line = self.line_near(p, within).map(|(from, line)| match (from, line) {
+            (Node::Step(i), k) if k > 0 => Selected::Also(i, k),
+            _ => Selected::Line(from),
+        });
+        line.or_else(|| {
             self.branch_routes()
                 .into_iter()
                 .find(|(_, _, points)| near_curve(points, p, within))
@@ -627,9 +681,9 @@ impl WorkflowEditor {
     }
 
     /// Where a line is drawn from: its middle, where its remove button sits.
-    pub fn line_middle(&self, from: Node) -> Option<[f32; 2]> {
-        let to = self.next_of(from)?;
-        curve(self.out_port(from), self.in_port(to)).get(16).copied()
+    pub fn line_middle(&self, from: Node, line: usize) -> Option<[f32; 2]> {
+        let to = self.line_to(from, line)?;
+        curve(self.out_port_at(from, line), self.in_port(to)).get(16).copied()
     }
 
     /// The middle of the branch leaving `from`, where its remove button sits.
@@ -694,6 +748,11 @@ impl WorkflowEditor {
             }
             Some(Selected::Branch(from)) => {
                 self.set_branch(from, None);
+                self.selected = None;
+                true
+            }
+            Some(Selected::Also(from, line)) => {
+                self.set_line(Node::Step(from), line, None);
                 self.selected = None;
                 true
             }

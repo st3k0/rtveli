@@ -1,7 +1,7 @@
 //! The workflow editor: its steps on a canvas, the panel beside it with the workflow's name,
 //! channel and schedule, and the footer to save, run now, or delete.
 
-use rtveli_core::model::{ChannelKind, Run, RunStatus, RunTrigger, Timestamp, Weekday};
+use rtveli_core::model::{ChannelKind, Run, RunStatus, RunTrigger, ThreadStatus, Timestamp, Weekday};
 use rtveli_i18n::{mark, tr, trf, trn};
 use rune::{Cx, El, col, el, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, Checkbox, IconButton, IconButtonVariant, Kit, TextInput};
@@ -142,7 +142,7 @@ fn step_name(app: &App, step: usize) -> String {
 }
 
 /// A choice of the step that runs next: "Step 3 · Rusa", or "Not connected · Rusa".
-fn next_label(app: &App, step: usize) -> String {
+pub(super) fn next_label(app: &App, step: usize) -> String {
     let name = step_name(app, step);
     match app.workflow_editor.number(step) {
         Some(n) => trf("Step {number} \u{b7} {name}", &[("number", &n.to_string()), ("name", &name)]),
@@ -190,6 +190,10 @@ fn inspector(app: &App, i: usize, k: &Kit) -> El {
         fields = fields.child(form::group(mark("Agent"), "", agents, k));
     }
     fields = fields.child(super::workflow_kinds::field(app, i, k));
+    // A Run at once's first line is its `next`: it lists its lines itself.
+    if step.kind == StepType::Split {
+        return fields.child(step_actions(app, i, k));
+    }
     let mut next = col().key("step-next").w_full().gap(2.0).child(
         choice("step-next-none".into(), tr("Nothing, the workflow ends here"), step.next.is_none(), k)
             .on_press(move |s: &mut App| s.set_step_next(i, None)),
@@ -205,6 +209,11 @@ fn inspector(app: &App, i: usize, k: &Kit) -> El {
     if let Some((label, help)) = super::workflow_kinds::branch_words(step.kind) {
         fields = fields.child(branch_list(app, i, label, help, k));
     }
+    fields.child(step_actions(app, i, k))
+}
+
+/// Duplicating the step, for someone who may, and removing it.
+fn step_actions(app: &App, i: usize, k: &Kit) -> El {
     let mut actions = row().gap(style::S).flex_wrap();
     if app.core.place().can_manage() {
         actions = actions.child(
@@ -218,15 +227,13 @@ fn inspector(app: &App, i: usize, k: &Kit) -> El {
                 .key("step-duplicate"),
         );
     }
-    fields.child(
-        actions.child(
-            Button::new(tr("Remove step"))
-                .variant(ButtonVariant::GhostMuted)
-                .icon(&icons::TRASH_2)
-                .on_press(move |s: &mut App| s.remove_canvas_step(i))
-                .build(k)
-                .key("step-remove"),
-        ),
+    actions.child(
+        Button::new(tr("Remove step"))
+            .variant(ButtonVariant::GhostMuted)
+            .icon(&icons::TRASH_2)
+            .on_press(move |s: &mut App| s.remove_canvas_step(i))
+            .build(k)
+            .key("step-remove"),
     )
 }
 
@@ -581,18 +588,20 @@ fn status_line(app: &App, workflow: rtveli_core::model::WorkflowId, k: &Kit) -> 
         parts.push(trf("Next run {time}", &[("time", &app.core.local_time(next))]));
     }
     if let Some(run) = app.core.last_run(workflow) {
-        let state = match run.status {
-            RunStatus::Running => match run.resume_at {
+        // One line waiting for you while another works is waiting all the same: name its step.
+        let waiting = run.live_threads().into_iter().find(|t| t.status == ThreadStatus::AwaitingApproval);
+        let state = match (run.status, waiting) {
+            (RunStatus::Running | RunStatus::AwaitingApproval, Some(thread)) => {
+                trf("waiting for your approval (step {step})", &[("step", &(thread.step + 1).to_string())])
+            }
+            (RunStatus::Running | RunStatus::AwaitingApproval, _) => match run.resume_at {
                 Some(at) => trf("waiting until {time}", &[("time", &super::time::until(at, Timestamp::now()))]),
                 None => tr("running now"),
             },
-            RunStatus::AwaitingApproval => {
-                trf("waiting for your approval (step {step})", &[("step", &(run.step + 1).to_string())])
-            }
-            RunStatus::Done => tr("last run finished"),
-            RunStatus::Rejected => tr("last run rejected"),
-            RunStatus::Failed => tr("last run failed"),
-            RunStatus::Cancelled => tr("last run stopped"),
+            (RunStatus::Done, _) => tr("last run finished"),
+            (RunStatus::Rejected, _) => tr("last run rejected"),
+            (RunStatus::Failed, _) => tr("last run failed"),
+            (RunStatus::Cancelled, _) => tr("last run stopped"),
         };
         parts.push(state);
     }
