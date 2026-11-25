@@ -2,23 +2,44 @@
 
 use rtveli_i18n::tr;
 use rune::{El, ScrollSpec, col};
-use rune_kit::{Dialog, Kit, Markdown, Placement, ScrollBar};
+use rune_kit::{Dialog, Kit, Markdown, Menu, MenuItem, Placement, ScrollBar};
 
-use super::{icons, popmenu, style};
+use super::{icons, style};
 use crate::app::App;
 
 /// The help menu, while open, beside the rail's ?.
 pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
     let mut out = Vec::new();
     if app.help_menu {
-        let rows = vec![
-            popmenu::item("help-shortcuts", &icons::TYPE, tr("Keyboard shortcuts"), App::show_shortcuts, k),
-            popmenu::item_tx("help-docs", &icons::BOOK_OPEN, tr("Documentation"), App::open_docs, k),
-            popmenu::item_tx("help-report", &icons::BUG, tr("Report a problem"), App::report_problem, k),
-            popmenu::divider(k),
-            popmenu::item("help-whats-new", &icons::GIFT, tr("What's new"), App::open_whats_new, k),
-        ];
-        out.extend(popmenu::overlays("help", "rail-help", Placement::Right, App::close_help_menu, rows, k));
+        let menu = Menu::new("help")
+            .label(tr("Help"))
+            .open(true)
+            .placement(Placement::Right)
+            .min_width(style::MENU)
+            .item(
+                MenuItem::new(tr("Keyboard shortcuts"))
+                    .key("help-shortcuts")
+                    .icon(&icons::TYPE)
+                    .on_select(App::show_shortcuts),
+            )
+            .item(
+                MenuItem::new(tr("Documentation"))
+                    .key("help-docs")
+                    .icon(&icons::BOOK_OPEN)
+                    .on_select_tx(App::open_docs),
+            )
+            .item(
+                MenuItem::new(tr("Report a problem"))
+                    .key("help-report")
+                    .icon(&icons::BUG)
+                    .on_select_tx(App::report_problem),
+            )
+            .separator()
+            .item(
+                MenuItem::new(tr("What's new")).key("help-whats-new").icon(&icons::GIFT).on_select(App::open_whats_new),
+            )
+            .on_close(App::close_help_menu);
+        out.extend(style::menu_layer(menu, k));
     }
     if app.whats_new {
         out.extend(whats_new(k));

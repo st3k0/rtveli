@@ -2736,7 +2736,7 @@ fn the_main_screens_go_through_translation() {
     let texts: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
     assert!(texts.contains(&"\u{27e6}Appearance\u{27e7}".to_string()), "{texts:?}");
     assert!(texts.contains(&"\u{27e6}Language\u{27e7}".to_string()), "{texts:?}");
-    assert_on_screen(&rt, &["language"]);
+    assert_on_screen(&rt, &["language-trigger"]);
     rtveli_i18n::use_language(&rtveli_i18n::LANGUAGES[0]);
     assert_eq!(rtveli_i18n::tr("General"), "General", "English again");
 }
@@ -2826,6 +2826,27 @@ fn the_language_choice_is_kept() {
     assert_eq!(rt.state.prefs.language.as_deref(), Some("en"));
     let json = serde_json::to_string(&rt.state.prefs).unwrap();
     assert!(json.contains(r#""language":"en""#), "{json}");
+}
+
+/// Settings → General lists the languages under its field: picking one closes the list and
+/// speaks it; Escape closes the list without a change.
+#[test]
+fn the_language_list_picks_a_language() {
+    let mut rt = preview(scenes::settings);
+    assert!(rt.find("language-content").is_none(), "closed until pressed");
+    press(&mut rt, "language-trigger");
+    assert_on_screen(&rt, &["language-content", "option0", "option1"]);
+    press(&mut rt, "option1");
+    assert_eq!(rt.state.prefs.language.as_deref(), Some(rtveli_i18n::LANGUAGES[0].id));
+    assert!(!rt.state.language_menu && rt.find("language-content").is_none(), "picking closes it");
+    press(&mut rt, "language-trigger");
+    key(&mut rt, rune::Key::Escape, false);
+    assert!(!rt.state.language_menu, "Escape closes it");
+    assert_eq!(rt.state.prefs.language.as_deref(), Some(rtveli_i18n::LANGUAGES[0].id), "and changes nothing");
+    press(&mut rt, "language-trigger");
+    press(&mut rt, "option0");
+    assert_eq!(rt.state.prefs.language, None, "back to the system's");
+    rtveli_i18n::use_language(&rtveli_i18n::LANGUAGES[0]);
 }
 
 /// Settings → General picks the accent, which colours the window's buttons at once and is kept
@@ -3457,11 +3478,14 @@ fn every_scroller_reaches_its_end() {
     /// The least room left under the last thing, scrolled to the end.
     const MARGIN: f32 = 6.0;
     // An open popover holds the wheel, as it should: the model picker's, the palette's, the
-    // shortcut sheet's, and the workflow canvas's "Add a step" menu.
+    // shortcut sheet's, the workflow canvas's "Add a step" menu, and every open menu's.
     type Case = (String, Box<dyn Fn(&mut App)>);
     let mut cases: Vec<Case> = scenes::SCENES
         .iter()
-        .filter(|(name, _)| !matches!(*name, "model-picker" | "palette" | "shortcuts" | "workflow-kinds-narrow"))
+        .filter(|(name, _)| {
+            !matches!(*name, "model-picker" | "palette" | "shortcuts" | "workflow-kinds-narrow")
+                && !name.ends_with("-menu")
+        })
         .map(|&(name, scene)| (name.to_string(), Box::new(scene) as Box<dyn Fn(&mut App)>))
         .collect();
     for tab in crate::app::SettingsTab::ALL {
@@ -4134,7 +4158,7 @@ fn the_rail_names_the_workspace_and_opens_its_settings() {
     let label = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("workspace-menu")).and_then(|e| e.label);
     assert_eq!(label.as_deref(), Some("This computer"));
     press(&mut rt, "workspace-menu");
-    assert_on_screen(&rt, &["workspace", "workspace-settings"]);
+    assert_on_screen(&rt, &["place-menu", "workspace-settings"]);
     press(&mut rt, "workspace-settings");
     assert_eq!((rt.state.pane, rt.state.settings_tab), (Pane::Settings, crate::app::SettingsTab::Workspace));
     assert!(!rt.state.workspace_menu);

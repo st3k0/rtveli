@@ -6,7 +6,7 @@
 //! looks the same on every screen.
 
 use rune::{Color, El, Icon, col, el, icon, row, spacer, text};
-use rune_kit::Kit;
+use rune_kit::{Kit, Menu};
 
 use super::icons;
 use crate::app::App;
@@ -52,6 +52,9 @@ pub const READING: f32 = 760.0;
 pub const FORM: f32 = 640.0;
 /// Dialogs: the palette, the shortcuts sheet.
 pub const DIALOG: f32 = 560.0;
+/// The narrowest a menu that drops from a button is: the kit's menus don't widen to their
+/// labels, so this fits the longest of ours.
+pub const MENU: f32 = 220.0;
 
 /// The background with a little of the text colour in it: a fill that shows on the background in
 /// light and dark alike. Views use the named fills below rather than an amount of their own.
@@ -100,6 +103,27 @@ pub fn float(e: El) -> El {
 /// A small control floating over content (jump to the latest, a message's actions).
 pub fn lift(e: El) -> El {
     e.shadow(2.0, 8.0, Color::BLACK.alpha(0.15))
+}
+
+/// A button that opens one of the kit's menus, wrapped as the kit wraps a trigger
+/// (`{key}-trigger`, saying whether the menu is open). The menu itself is built among the
+/// window's overlays ([`menu_layer`]), and anchors to this wrapper by its key.
+pub fn menu_trigger(key: &str, open: bool, button: El, k: &Kit) -> El {
+    Menu::new(key).trigger(button).open(open).build(k, &mut Vec::new())
+}
+
+/// What an open menu puts over the window: the press outside that closes it, and the menu
+/// beside its [`menu_trigger`] (or where a right-click landed).
+///
+/// The kit fills a menu with `layer_01`, which this app makes the window's own colour, so a
+/// menu over the rail or the list would show only by its shadow in the dark. Menus take the
+/// card's colour and a hairline instead, like the other raised surfaces.
+pub fn menu_layer(menu: Menu, k: &Kit) -> Vec<El> {
+    let mut raised = k.clone();
+    raised.c.layer_01 = raised.c.surface_raised;
+    let mut layer = Vec::new();
+    let _ = menu.inner_border(1.0).build(&raised, &mut layer);
+    layer
 }
 
 /// A line across, between rows or under a header.

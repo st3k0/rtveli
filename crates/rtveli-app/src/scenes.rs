@@ -101,6 +101,7 @@ pub const SCENES: &[Scene] = &[
     ("plan", plan),
     ("at-work", at_work),
     ("settings", settings),
+    ("language-menu", language_menu),
     ("usage", usage),
     ("activity", activity),
     ("providers", providers),
@@ -130,6 +131,11 @@ pub const SCENES: &[Scene] = &[
     ("approval-rejected", approval_rejected),
     ("palette", palette),
     ("shortcuts", shortcuts),
+    ("help-menu", help_menu),
+    ("create-menu", create_menu),
+    ("workspace-menu", workspace_menu),
+    ("details-menu", details_menu),
+    ("model-menu", model_menu),
     ("mention", mention),
     ("board", board),
     ("needs", needs),
@@ -302,6 +308,44 @@ pub fn palette(app: &mut App) {
 pub fn shortcuts(app: &mut App) {
     team(app);
     app.toggle_shortcuts();
+}
+
+/// The rail's Help menu, open beside its ?.
+pub fn help_menu(app: &mut App) {
+    team(app);
+    app.toggle_help_menu();
+}
+
+/// The rail's + menu, open: what can be made.
+pub fn create_menu(app: &mut App) {
+    team(app);
+    app.toggle_create_menu();
+}
+
+/// The workspace's menu, open beside its tile at the foot of the rail.
+pub fn workspace_menu(app: &mut App) {
+    team(app);
+    app.toggle_workspace_menu();
+}
+
+/// The details' ⋯ menu, open under it.
+pub fn details_menu(app: &mut App) {
+    team(app);
+    app.toggle_details_menu();
+}
+
+/// Rusa's chat, with the model menu open over the message box on Claude Code's models and one
+/// picked for this message.
+pub fn model_menu(app: &mut App) {
+    chat(app);
+    let rusa = AgentId(1);
+    let channel = direct(app, rusa);
+    let models = [("opus", "Claude Opus 5.5"), ("sonnet", "Claude Sonnet 5.5"), ("haiku", "Claude Haiku 5.5")]
+        .map(|(id, name)| rtveli_core::model::ModelOption { id: id.into(), name: name.into() });
+    event(app, rusa, channel, SessionEvent::Models(models.to_vec()));
+    app.open_channel(channel);
+    app.pick_model(Some("opus".into()));
+    app.toggle_model_menu();
 }
 
 pub fn welcome(app: &mut App) {
@@ -661,6 +705,12 @@ pub fn at_work(app: &mut App) {
 pub fn settings(app: &mut App) {
     team(app);
     app.open_settings();
+}
+
+/// Settings → General with the list of languages open under its field.
+pub fn language_menu(app: &mut App) {
+    settings(app);
+    app.toggle_language_menu();
 }
 
 /// Settings → Providers after checking each program: some signed in, some not, Hermes missing.

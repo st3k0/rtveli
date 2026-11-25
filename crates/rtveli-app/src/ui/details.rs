@@ -6,7 +6,7 @@
 use rtveli_core::model::{Agent, AgentId, Channel, ChannelKind, Task, TaskStatus};
 use rtveli_i18n::{mark, tr, trf, trn};
 use rune::{El, col, icon, row, spacer, text};
-use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit, Placement};
+use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit, Menu, MenuItem, Placement};
 
 use super::style::{self, Fold, L, M, S, Tone, XL};
 use super::{activity, avatar, chat, icons, logos, memory, rules, status_color, status_label};
@@ -414,14 +414,14 @@ fn link_row(key: String, face: El, name: &str, press: impl Fn(&mut App) + 'stati
 
 /// The rest of what can be done with the chat, in a menu: saving it as Markdown.
 fn more_button(app: &App, k: &Kit) -> El {
-    IconButton::new(&icons::ELLIPSIS)
+    let button = IconButton::new(&icons::ELLIPSIS)
         .variant(IconButtonVariant::GhostMuted)
         .label(tr("More"))
         .help(tr("More"))
         .on_press(App::toggle_details_menu)
         .build(k)
-        .key("details-more")
-        .expanded(app.details_menu)
+        .key("details-more");
+    style::menu_trigger("details", app.details_menu, button, k)
 }
 
 /// The details' more menu, while open.
@@ -429,15 +429,17 @@ pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
     if !app.details_menu {
         return Vec::new();
     }
-    let rows = vec![super::popmenu::item_tx(
-        "export-chat",
-        &icons::FILE,
-        tr("Export chat…"),
-        |s: &mut App, tx| {
-            s.details_menu = false;
-            s.export_chat(tx);
-        },
-        k,
-    )];
-    super::popmenu::overlays("details-menu", "details-more", Placement::BottomEnd, App::close_details_menu, rows, k)
+    let menu = Menu::new("details")
+        .label(tr("More"))
+        .open(true)
+        .placement(Placement::BottomEnd)
+        .min_width(style::MENU)
+        .item(MenuItem::new(tr("Export chat…")).key("export-chat").icon(&icons::FILE).on_select_tx(
+            |s: &mut App, tx| {
+                s.details_menu = false;
+                s.export_chat(tx);
+            },
+        ))
+        .on_close(App::close_details_menu);
+    style::menu_layer(menu, k)
 }

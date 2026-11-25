@@ -81,6 +81,7 @@ impl App {
             || self.workspace_menu
             || self.details_menu
             || self.help_menu
+            || self.language_menu
             || self.model_menu
             || self.menu.is_some()
             || self.agent_editor.picker.is_some()

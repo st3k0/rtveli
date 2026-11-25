@@ -28,7 +28,6 @@ mod needs;
 mod palette;
 mod panes;
 mod plan;
-mod popmenu;
 mod rail;
 mod rules;
 mod settings;
@@ -330,6 +329,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     overlays.extend(details::overlays(app, k));
     overlays.extend(rail::overlays(app, k));
     overlays.extend(help::overlays(app, k));
+    overlays.extend(settings::overlays(app, k));
     overlays.extend(palette::overlays(app, k));
     overlays.extend(shortcuts::overlays(app, k));
     overlays.extend(context::overlays(app, k));

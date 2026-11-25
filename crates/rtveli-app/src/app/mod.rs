@@ -268,6 +268,8 @@ pub struct App {
     pub market: MarketView,
     /// The rail's help menu is open.
     pub help_menu: bool,
+    /// General settings' list of languages is open.
+    pub language_menu: bool,
     /// The What's new sheet is open.
     pub whats_new: bool,
     /// A model picked for the message being written, instead of its agent's own.
@@ -446,6 +448,7 @@ impl App {
             details_menu: false,
             market: MarketView::default(),
             help_menu: false,
+            language_menu: false,
             whats_new: false,
             composer_model: None,
             model_menu: false,
@@ -734,6 +737,20 @@ impl App {
         self.prefs.language = language;
         self.save_prefs();
         self.apply_language();
+    }
+
+    pub fn toggle_language_menu(&mut self) {
+        self.language_menu = !self.language_menu;
+    }
+
+    pub fn close_language_menu(&mut self) {
+        self.language_menu = false;
+    }
+
+    /// A language picked from the list in Settings, which closes.
+    pub fn choose_language(&mut self, language: Option<String>) {
+        self.language_menu = false;
+        self.set_language(language);
     }
 
     /// Use the chosen language's words, or the system's.

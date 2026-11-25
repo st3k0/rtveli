@@ -5,7 +5,10 @@ use rtveli_core::Usage;
 use rtveli_core::model::{Agent, AgentId, Channel, ChannelKind, PermissionRequest, Timestamp};
 use rtveli_i18n::{tr, trf, trn};
 use rune::{El, ScrollSpec, col, row, spacer, text, text_input};
-use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit, PopupItem, PopupList, ScrollBar};
+use rune_kit::{
+    Button, ButtonVariant, IconButton, IconButtonVariant, Kit, Menu, MenuItem, Placement, PopupItem, PopupList,
+    ScrollBar,
+};
 
 use super::{avatar, header_bar, message, separator, status_label, style};
 use crate::app::{App, Suggestion};
@@ -656,7 +659,7 @@ fn model_chip(app: &App, k: &Kit) -> Option<El> {
         .label(trf("Model: {model}", &[("model", &label)]))
         .max_w(220.0)
         .on_press(App::toggle_model_menu);
-    Some(chip)
+    Some(style::menu_trigger("model", app.model_menu, chip, k))
 }
 
 /// The model menu over the message box: the agent's own model, then each one its provider
@@ -668,42 +671,40 @@ pub fn model_overlays(app: &App, k: &Kit) -> Vec<El> {
     let Some(agent) = app.chip_agent().and_then(|a| app.core.agent(a)) else { return Vec::new() };
     let kind = app.core.active_provider(agent.id).map_or_else(|| agent.spec.provider.kind(), |p| p.kind());
     let own = agent.spec.provider.model().filter(|m| !m.is_empty()).map(String::from);
-    let mut rows = vec![super::popmenu::caption(
-        tr("Model for this message"),
-        Some(trf("{name} goes back to its own after it.", &[("name", agent.name())])),
-        k,
-    )];
-    rows.push(super::popmenu::divider(k));
     let own_label = match &own {
         Some(model) => trf("Its own ({model})", &[("model", model)]),
         None => tr("Its own"),
     };
     let current = app.composer_model.clone();
-    let mark = |chosen: bool| if chosen { &super::icons::CHECK } else { &super::icons::SPARKLES };
-    rows.push(super::popmenu::item(
-        "model-own",
-        mark(current.is_none()),
-        own_label,
-        |s: &mut App| s.pick_model(None),
-        k,
-    ));
+    let mut menu = Menu::new("model")
+        .label(tr("Model for this message"))
+        .open(true)
+        .placement(Placement::TopStart)
+        .min_width(260.0)
+        .group_label(tr("Model for this message"))
+        .item(
+            MenuItem::new(own_label)
+                .key("model-own")
+                .checked(current.is_none())
+                .on_select(|s: &mut App| s.pick_model(None)),
+        )
+        .on_close(App::close_model_menu);
     let models = app.core.models(kind);
     if models.is_empty() {
-        rows.push(super::popmenu::caption(tr("Its models show once it has started here."), None, k));
+        menu = menu.group_label(tr("Its models show once it has started here."));
     }
     for (i, model) in models.iter().enumerate() {
         let id = model.id.clone();
         let chosen = current.as_deref() == Some(id.as_str());
         let label = if model.name == model.id { model.id.clone() } else { format!("{} ({})", model.name, model.id) };
-        rows.push(super::popmenu::item(
-            &format!("model-{i}"),
-            mark(chosen),
-            label,
-            move |s: &mut App| s.pick_model(Some(id.clone())),
-            k,
-        ));
+        menu = menu.item(
+            MenuItem::new(label)
+                .key(format!("model-{i}"))
+                .checked(chosen)
+                .on_select(move |s: &mut App| s.pick_model(Some(id.clone()))),
+        );
     }
-    super::popmenu::overlays("model-menu", "model-chip", rune_kit::Placement::TopStart, App::close_model_menu, rows, k)
+    style::menu_layer(menu, k)
 }
 
 /// After an `@` or a `/`: the agents, files and skills it could be, the chosen one marked. The

@@ -17,7 +17,7 @@ use rune_kit::{Button, ButtonVariant, Kit, Spinner, TextInput};
 
 use super::style::{self, L, M, S};
 use super::{avatar, form, header_bar, icons, logos, rules, sidebar, tidy_path};
-use crate::app::{App, SettingsTab, hint, short_label};
+use crate::app::{App, Pane, SettingsTab, hint, short_label};
 
 pub fn view(app: &App, k: &Kit) -> El {
     let tab = shown(app);
@@ -39,6 +39,14 @@ pub fn view(app: &App, k: &Kit) -> El {
         SettingsTab::About => vec![about(app, k)],
     };
     form::page(&format!("settings-page-{}", tab.id()), tab.label(), fields, k)
+}
+
+/// What General settings draws over the page: its open language list.
+pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
+    if app.pane != Pane::Settings || shown(app) != SettingsTab::General {
+        return Vec::new();
+    }
+    general::overlays(app, k)
 }
 
 /// The tab to show: the chosen one, unless it isn't offered here (webhooks off a server).

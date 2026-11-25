@@ -345,6 +345,7 @@ impl App {
             || self.menu.is_some()
             || self.shortcuts
             || self.help_menu
+            || self.language_menu
             || self.whats_new
             || self.workspace_menu
             || self.details_menu

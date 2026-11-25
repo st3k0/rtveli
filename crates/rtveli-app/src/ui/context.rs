@@ -28,9 +28,7 @@ pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
     for item in items {
         m = m.item(item);
     }
-    let mut layer = Vec::new();
-    let _ = m.build(k, &mut layer);
-    layer
+    super::style::menu_layer(m, k)
 }
 
 /// A chat in the list: open it, mark it read, edit or export it.
@@ -209,7 +207,5 @@ fn message(said: &Said, at: PointerPress, can_manage: bool, k: &Kit) -> Vec<El> 
                 .on_select(move |s: &mut App| s.fork_from(last)),
         );
     }
-    let mut layer = Vec::new();
-    let _ = m.build(k, &mut layer);
-    layer
+    super::style::menu_layer(m, k)
 }

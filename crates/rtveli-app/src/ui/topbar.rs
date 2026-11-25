@@ -9,10 +9,10 @@ use rtveli_core::Place;
 use rtveli_core::model::Role;
 use rtveli_i18n::{tr, trf};
 use rune::{El, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, Kit, Placement};
+use rune_kit::{Button, ButtonVariant, Kit, Menu, MenuItem, Placement};
 
 use super::style::{self, M, S};
-use super::{icons, popmenu, sidebar};
+use super::{icons, sidebar};
 use crate::app::{App, Pane, SettingsTab};
 
 pub const HEIGHT: f32 = 44.0;
@@ -133,7 +133,9 @@ pub fn workspace_tile(app: &App, k: &Kit) -> El {
         .center()
         .child(face)
         .on_press(App::toggle_workspace_menu);
-    if app.workspace_menu { tile.fill(style::selected(k)) } else { k.interactive(tile) }
+    let tile = if app.workspace_menu { tile.fill(style::selected(k)) } else { k.interactive(tile) };
+    // The menu is keyed `place`: the kit names a menu's panel `{key}-menu`, which the tile is.
+    style::menu_trigger("place", app.workspace_menu, tile, k)
 }
 
 /// The workspace menu, while open.
@@ -141,73 +143,65 @@ pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
     if !app.workspace_menu {
         return Vec::new();
     }
-    let mut rows = Vec::new();
+    let mut menu = Menu::new("place")
+        .open(true)
+        .placement(Placement::Right)
+        .min_width(style::MENU)
+        .on_close(App::close_workspace_menu);
     match app.core.place() {
         Place::Here => {
-            rows.push(popmenu::caption(tr("This computer"), Some(tr("The agents run here, on your own plans.")), k));
-            rows.push(popmenu::divider(k));
-            rows.push(settings_item(k));
+            menu = menu.label(tr("This computer")).group_label(tr("This computer")).separator().item(settings_item());
             if app.places.is_some() {
-                rows.push(popmenu::item(
-                    "workspace-connect",
-                    &icons::SERVER,
-                    tr("Connect to a server…"),
-                    |s: &mut App| {
-                        s.workspace_menu = false;
-                        s.open_connect();
-                    },
-                    k,
-                ));
+                menu = menu.item(
+                    MenuItem::new(tr("Connect to a server…")).key("workspace-connect").icon(&icons::SERVER).on_select(
+                        |s: &mut App| {
+                            s.workspace_menu = false;
+                            s.open_connect();
+                        },
+                    ),
+                );
             }
         }
-        Place::Server { address, me, problem } => {
+        // A problem reaching the server shows over the chat, so the menu says only where and who.
+        Place::Server { address, me, .. } => {
             let role = match me.role {
                 Role::Owner => tr("Owner"),
                 Role::Member => tr("Member"),
             };
             let who = trf("Signed in as {name} · {role}", &[("name", &me.name), ("role", &role)]);
-            let detail = match problem {
-                Some(problem) => format!("{who}\n{problem}"),
-                None => who,
-            };
-            rows.push(popmenu::caption(address.clone(), Some(detail), k));
-            rows.push(popmenu::divider(k));
-            rows.push(settings_item(k));
             let shown = address.clone();
-            rows.push(popmenu::item_tx(
-                "workspace-copy",
-                &icons::COPY,
-                tr("Copy the server's address"),
-                move |s: &mut App, tx| {
-                    s.workspace_menu = false;
-                    s.copy("workspace-copy".into(), &shown, tx);
-                },
-                k,
-            ));
-            rows.push(popmenu::item(
-                "workspace-disconnect",
-                &icons::ARROW_LEFT,
-                tr("Back to this computer"),
-                |s: &mut App| {
-                    s.workspace_menu = false;
-                    s.disconnect();
-                },
-                k,
-            ));
+            menu = menu
+                .label(address.clone())
+                .group_label(address.clone())
+                .group_label(who)
+                .separator()
+                .item(settings_item())
+                .item(
+                    MenuItem::new(tr("Copy the server's address"))
+                        .key("workspace-copy")
+                        .icon(&icons::COPY)
+                        .on_select_tx(move |s: &mut App, tx| {
+                            s.workspace_menu = false;
+                            s.copy("workspace-copy".into(), &shown, tx);
+                        }),
+                )
+                .item(
+                    MenuItem::new(tr("Back to this computer"))
+                        .key("workspace-disconnect")
+                        .icon(&icons::ARROW_LEFT)
+                        .on_select(|s: &mut App| {
+                            s.workspace_menu = false;
+                            s.disconnect();
+                        }),
+                );
         }
     }
-    popmenu::overlays("workspace", "workspace-menu", Placement::Right, App::close_workspace_menu, rows, k)
+    style::menu_layer(menu, k)
 }
 
-fn settings_item(k: &Kit) -> El {
-    popmenu::item(
-        "workspace-settings",
-        &icons::SETTINGS,
-        tr("Workspace settings"),
-        |s: &mut App| {
-            s.workspace_menu = false;
-            s.open_settings_tab(SettingsTab::Workspace);
-        },
-        k,
-    )
+fn settings_item() -> MenuItem {
+    MenuItem::new(tr("Workspace settings")).key("workspace-settings").icon(&icons::SETTINGS).on_select(|s: &mut App| {
+        s.workspace_menu = false;
+        s.open_settings_tab(SettingsTab::Workspace);
+    })
 }
