@@ -72,6 +72,8 @@ pub static REPLY: Icon = Icon { name: "lucide-reply", view: 24.0, body: r#"<path
 pub static SMARTPHONE: Icon = Icon { name: "lucide-smartphone", view: 24.0, body: r#"<rect width="14" height="20" x="5" y="2" rx="2" ry="2" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 18h.01" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>"# };
 pub static CLOCK: Icon = Icon { name: "lucide-clock", view: 24.0, body: r#"<circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 6 L12 12 L16 14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>"# };
 pub static SPLIT: Icon = Icon { name: "lucide-split", view: 24.0, body: r#"<path d="M16 3h5v5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 3H3v5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 22v-8.3a4 4 0 0 0-1.172-2.872L3 3" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><path d="m15 9 6-6" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>"# };
+pub static GIT_FORK: Icon = Icon { name: "lucide-git-fork", view: 24.0, body: r#"<circle cx="12" cy="18" r="3" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><circle cx="6" cy="6" r="3" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><circle cx="18" cy="6" r="3" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><path d="M18 9v2c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 12v3" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>"# };
+pub static MERGE: Icon = Icon { name: "lucide-merge", view: 24.0, body: r#"<path d="m8 6 4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 2v10.3a4 4 0 0 1-1.172 2.872L4 22" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><path d="m20 22-5-5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>"# };
 
 /// Every icon, for tests and previews.
 pub static ALL: &[&Icon] = &[
@@ -140,4 +142,6 @@ pub static ALL: &[&Icon] = &[
     &SMARTPHONE,
     &CLOCK,
     &SPLIT,
+    &GIT_FORK,
+    &MERGE,
 ];
