@@ -24,8 +24,8 @@ const MONTHS: [&str; 12] = [
     mark("Dec"),
 ];
 
-fn zoned(at: Timestamp) -> Option<jiff::Zoned> {
-    jiff::Timestamp::from_millisecond(at.0).ok().map(|t| t.to_zoned(TimeZone::system()))
+fn zoned(at: Timestamp) -> Option<jiff::ZonedDateTime> {
+    jiff::Timestamp::from_millisecond(at.0).ok().map(|t| t.to_zoned_datetime(TimeZone::system()))
 }
 
 /// The day a time falls on here.

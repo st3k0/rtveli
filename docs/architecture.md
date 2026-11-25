@@ -1045,4 +1045,7 @@ marked dirty and written in one transaction per poll.
   `ProviderKind::is_program`, `has_effort` and `install_hint` say what each offers; pickers, Settings
   and model probes read those instead of naming providers. Keys use `ProviderKind::id` (`provider-grok`),
   so adding a provider moves no other's key.
-- **Rune is pinned to one commit.** It is pre-release. `rune` and `rune-kit` move together, on purpose.
+- **Rune is pinned to one commit.** It is pre-release. `rune` and `rune-kit` move together, on purpose,
+  and so does the `[patch.crates-io]` block beside them: Rune builds against its own patched copies of
+  a few crates (winit, wgpu-hal, naga, parley_engine, AccessKit's adapters), and Cargo doesn't pass a
+  dependency's patches on. When moving the pin, copy that list from Rune's `Cargo.toml` at the new rev.

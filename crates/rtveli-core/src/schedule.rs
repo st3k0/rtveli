@@ -10,7 +10,7 @@ pub const GRACE_MS: i64 = 24 * 60 * 60 * 1000;
 
 /// The schedule's first time strictly after `after`, in `tz`.
 pub fn next_after(schedule: &Schedule, after: Timestamp, tz: &TimeZone) -> Option<Timestamp> {
-    let start = Instant::from_millisecond(after.0).ok()?.to_zoned(tz.clone()).date();
+    let start = Instant::from_millisecond(after.0).ok()?.to_zoned_datetime(tz.clone()).date();
     // Eight days covers a weekly schedule whose day is today but whose time has passed.
     (0..=7).find_map(|offset| {
         let date: Date = start.checked_add(offset.days()).ok()?;
@@ -19,7 +19,7 @@ pub fn next_after(schedule: &Schedule, after: Timestamp, tz: &TimeZone) -> Optio
         }
         let time = date.at(i8::try_from(schedule.hour).ok()?, i8::try_from(schedule.minute).ok()?, 0, 0);
         // In a spring-forward gap the time moves later; in a fall-back fold the first one counts.
-        let when = tz.to_ambiguous_zoned(time).compatible().ok()?.timestamp().as_millisecond();
+        let when = tz.to_ambiguous_zoned_datetime(time).compatible().ok()?.timestamp().as_millisecond();
         (when > after.0).then_some(Timestamp(when))
     })
 }
@@ -65,7 +65,7 @@ mod tests {
 
     fn at(tz: &TimeZone, text: &str) -> Timestamp {
         let civil: jiff::civil::DateTime = text.parse().unwrap();
-        Timestamp(tz.to_ambiguous_zoned(civil).compatible().unwrap().timestamp().as_millisecond())
+        Timestamp(tz.to_ambiguous_zoned_datetime(civil).compatible().unwrap().timestamp().as_millisecond())
     }
 
     fn mondays_at_nine() -> Schedule {

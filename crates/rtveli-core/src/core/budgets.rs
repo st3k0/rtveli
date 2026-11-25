@@ -133,7 +133,7 @@ impl Core {
     /// Spent since the budget's period began: today for an agent's, this month for the
     /// workspace's.
     fn spent_this_period(&self, agent: Option<AgentId>) -> Spend {
-        let now = jiff::Timestamp::now().to_zoned(self.tz.clone());
+        let now = jiff::Timestamp::now().to_zoned_datetime(self.tz.clone());
         let start = match agent {
             Some(_) => now.start_of_day(),
             None => now.first_of_month().and_then(|z| z.start_of_day()),

@@ -93,11 +93,11 @@ impl Core {
     pub fn usage_report(&self) -> Result<UsageReport, CoreError> {
         let today = Timestamp::now().0;
         let day_of = |at: i64| -> Option<jiff::civil::Date> {
-            Some(jiff::Timestamp::from_millisecond(at).ok()?.to_zoned(self.tz.clone()).date())
+            Some(jiff::Timestamp::from_millisecond(at).ok()?.to_zoned_datetime(self.tz.clone()).date())
         };
         let Some(last) = day_of(today) else { return Ok(UsageReport::default()) };
         let first = last.checked_sub(jiff::Span::new().days(REPORT_DAYS - 1)).unwrap_or(last);
-        let since = first.to_zoned(self.tz.clone()).map(|z| z.timestamp().as_millisecond()).unwrap_or(0);
+        let since = first.to_zoned_datetime(self.tz.clone()).map(|z| z.timestamp().as_millisecond()).unwrap_or(0);
         let records = self.store.usage_since(Timestamp(since))?;
 
         let mut days: Vec<DaySpend> = (0..REPORT_DAYS)

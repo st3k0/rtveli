@@ -21,7 +21,7 @@ pub struct BackupView {
 
 /// "2026-11-09 0130", in the computer's time zone: for folder names.
 fn stamp() -> String {
-    jiff::Zoned::now().strftime("%Y-%m-%d %H%M").to_string()
+    jiff::ZonedDateTime::now().strftime("%Y-%m-%d %H%M").to_string()
 }
 
 impl App {

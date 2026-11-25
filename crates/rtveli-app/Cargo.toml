@@ -32,7 +32,7 @@ tracing-subscriber.workspace = true
 # The browser panel's pages: the system's own web view (WebKit on macOS, WebView2 on Windows).
 # Linux would need WebKitGTK, so there links open in the person's browser instead.
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
-wry = { version = "0.57", default-features = false, features = ["os-webview"] }
+wry = { version = "0.58", default-features = false, features = ["os-webview"] }
 
 [dev-dependencies]
 rtveli-agents = { workspace = true, features = ["test-support"] }
