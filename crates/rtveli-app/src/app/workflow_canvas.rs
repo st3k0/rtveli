@@ -132,8 +132,9 @@ pub enum CanvasDrag {
     /// A branch being drawn from step `from`'s branch port, as `Line`.
     Branch { from: usize, to: [f32; 2], was: Option<usize> },
     /// A step from the palette, its ghost under the pointer at viewport point `at`; `into` is
-    /// the card whose line it would go into.
-    New { kind: StepType, at: [f32; 2], into: Option<Node> },
+    /// the card whose line it would go into. `from_menu`: dragged out of the "Add a step" menu,
+    /// which hides once the pointer moves.
+    New { kind: StepType, at: [f32; 2], into: Option<Node>, from_menu: bool },
     /// The background, from the camera's offset at the press.
     Pan { from: [f32; 2] },
     /// A box drawn with Shift from viewport point `from` to `to`, selecting the steps it touches.
@@ -166,11 +167,13 @@ pub fn curve(a: [f32; 2], b: [f32; 2]) -> Vec<[f32; 2]> {
         .collect()
 }
 
-/// A step's branch label: "If rejected" for an approval, "If it fails" for an agent's step.
+/// A step's branch label: "If rejected" for an approval, "If it fails" for an agent's step,
+/// "If no" for a decision. Waits and posts have no branch.
 pub fn branch_word(kind: StepType) -> String {
     match kind {
         StepType::Approve => tr("If rejected"),
-        StepType::Ask => tr("If it fails"),
+        StepType::Decide => tr("If no"),
+        StepType::Ask | StepType::Wait | StepType::Post => tr("If it fails"),
     }
 }
 
@@ -306,10 +309,11 @@ impl WorkflowEditor {
         self.steps.get(i).and_then(|s| s.branch).filter(|&b| b < self.steps.len())
     }
 
-    /// Step `from` branches to `to`, or stops the workflow; never to itself.
+    /// Step `from` branches to `to`, or stops the workflow; never to itself, and only a kind
+    /// that has a branch.
     pub fn set_branch(&mut self, from: usize, to: Option<usize>) {
         let to = to.filter(|&t| t != from && t < self.steps.len());
-        if let Some(step) = self.steps.get_mut(from) {
+        if let Some(step) = self.steps.get_mut(from).filter(|s| s.kind.has_branch()) {
             step.branch = to;
         }
     }
@@ -700,9 +704,7 @@ impl WorkflowEditor {
     /// Whether window point `p` is over the palette or the zoom controls.
     fn over_controls(&self, p: [f32; 2]) -> bool {
         let inside = |r: &[f32; 4]| p[0] >= r[0] && p[1] >= r[1] && p[0] < r[0] + r[2] && p[1] < r[1] + r[3];
-        let [a, b] = self.chips;
-        let palette = [a[0], a[1], (b[0] + b[2] - a[0]).max(a[2]), a[3].max(b[3])];
-        inside(&palette) || inside(&self.zoom_rect)
+        inside(&self.palette) || inside(&self.zoom_rect)
     }
 
     /// The step whose in-port (or card) is under canvas point `p`, looking from the card drawn

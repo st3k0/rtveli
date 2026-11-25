@@ -39,14 +39,42 @@ struct StepDraft {
     kind: StepType,
     agent: Option<AgentId>,
     text: String,
+    until: bool,
+    minutes: String,
+    time: String,
 }
 
-/// A text field of the draft: the workflow's name, its time, or a step's text by its serial.
+impl StepDraft {
+    /// Its text fields, in the order [`Field::of`] numbers them.
+    fn texts(&self) -> [&String; 3] {
+        [&self.text, &self.minutes, &self.time]
+    }
+
+    fn texts_mut(&mut self) -> [&mut String; 3] {
+        [&mut self.text, &mut self.minutes, &mut self.time]
+    }
+}
+
+/// A text field of the draft: the workflow's name, its time, or one of a step's by its serial
+/// (its text, a Wait's minutes or its time).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Field {
     Name,
     Time,
     Text(u32),
+    Minutes(u32),
+    Until(u32),
+}
+
+impl Field {
+    /// A step's `n`th text field, as [`StepDraft::texts`] lists them.
+    fn of(serial: u32, n: usize) -> Field {
+        match n {
+            0 => Field::Text(serial),
+            1 => Field::Minutes(serial),
+            _ => Field::Until(serial),
+        }
+    }
 }
 
 /// A change the next one joins when it's more of the same.
@@ -102,6 +130,9 @@ impl WorkflowEditor {
                     kind: s.kind,
                     agent: s.agent,
                     text: s.text.text.clone(),
+                    until: s.until,
+                    minutes: s.minutes.text.clone(),
+                    time: s.time.text.clone(),
                 })
                 .collect(),
             first: self.first,
@@ -130,6 +161,9 @@ impl WorkflowEditor {
                     && s.kind == d.kind
                     && s.agent == d.agent
                     && s.text.text == d.text
+                    && s.until == d.until
+                    && s.minutes.text == d.minutes
+                    && s.time.text == d.time
             })
     }
 
@@ -140,7 +174,9 @@ impl WorkflowEditor {
         if self.time.focused {
             return Some(Field::Time);
         }
-        self.steps.iter().find(|s| s.text.focused).map(|s| Field::Text(s.serial))
+        self.steps
+            .iter()
+            .find_map(|s| [&s.text, &s.minutes, &s.time].iter().position(|t| t.focused).map(|n| Field::of(s.serial, n)))
     }
 
     /// Look at the draft: what changed since it was last seen becomes an undo step, or joins
@@ -315,19 +351,24 @@ impl WorkflowEditor {
         self.first = draft.first;
         self.start_at = draft.start_at;
         let mut old = std::mem::take(&mut self.steps);
+        // A field kept, so it keeps its focus and its own undo, with the draft's words.
+        let keep = |edit: Option<TextEdit>, words: String| match edit {
+            Some(mut edit) => {
+                if edit.text != words {
+                    edit.replace_text(words);
+                }
+                edit
+            }
+            None => TextEdit::new(words),
+        };
         self.steps = draft
             .steps
             .into_iter()
             .map(|d| {
-                let text = match old.iter().position(|s| s.serial == d.serial) {
-                    Some(j) => {
-                        let mut text = old.swap_remove(j).text;
-                        if text.text != d.text {
-                            text.replace_text(d.text);
-                        }
-                        text
-                    }
-                    None => TextEdit::new(d.text),
+                let was = old.iter().position(|s| s.serial == d.serial).map(|j| old.swap_remove(j));
+                let (text, minutes, time) = match was {
+                    Some(s) => (Some(s.text), Some(s.minutes), Some(s.time)),
+                    None => (None, None, None),
                 };
                 StepFields {
                     id: d.id,
@@ -337,7 +378,10 @@ impl WorkflowEditor {
                     serial: d.serial,
                     kind: d.kind,
                     agent: d.agent,
-                    text,
+                    text: keep(text, d.text),
+                    until: d.until,
+                    minutes: keep(minutes, d.minutes),
+                    time: keep(time, d.time),
                 }
             })
             .collect();
@@ -389,10 +433,15 @@ fn typed(old: &Draft, new: &Draft) -> Option<Field> {
     if old.steps.len() != new.steps.len() {
         return None;
     }
-    let i = old.steps.iter().zip(&new.steps).position(|(a, b)| a.text != b.text)?;
+    let (i, n) = old
+        .steps
+        .iter()
+        .zip(&new.steps)
+        .enumerate()
+        .find_map(|(i, (a, b))| a.texts().into_iter().zip(b.texts()).position(|(a, b)| a != b).map(|n| (i, n)))?;
     let mut probe = old.clone();
-    probe.steps[i].text.clone_from(&new.steps[i].text);
-    (probe == *new).then_some(Field::Text(new.steps[i].serial))
+    probe.steps[i].texts_mut()[n].clone_from(new.steps[i].texts()[n]);
+    (probe == *new).then_some(Field::of(new.steps[i].serial, n))
 }
 
 impl App {

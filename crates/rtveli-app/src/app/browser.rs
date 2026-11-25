@@ -350,6 +350,7 @@ impl App {
             || self.details_menu
             || self.create_menu
             || self.model_menu
+            || self.add_step_menu_open()
     }
 
     /// Bring the pages in line with the panel, and take in what they did. `true` when that

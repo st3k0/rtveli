@@ -5,7 +5,7 @@
 //! - a line starting `mcp <tool> <json arguments>` (not indented) calls that tool on the session's
 //!   first MCP server, after asking permission the way Claude Code does, and says what it answered;
 //! - a line starting `answer <text>` (indented or not) makes the reply just that text, and nothing
-//!   else happens;
+//!   else happens; `[tool]` in the text puts a tool call between the parts around it;
 //! - a prompt containing `[slow]` takes 300 ms longer to finish;
 //! - it offers the models `fake-1` (default) and `fake-2`; once one is chosen, replies end with
 //!   `[model]`;

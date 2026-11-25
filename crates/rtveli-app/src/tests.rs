@@ -18,8 +18,11 @@ use crate::{poll, scenes, ui};
 
 mod canvas_multi;
 mod run_path;
+mod workflow_kinds;
 
 const SIZE: (f32, f32) = (1240.0, 760.0);
+/// Wide enough that the workflow canvas beside its panel has room for every palette chip.
+const WIDE: (f32, f32) = (1440.0, 760.0);
 
 fn runtime(app: App) -> Runtime<App> {
     let mut rt = Runtime::new(app, ui::view, SIZE, Env::new(true, 2.0));
@@ -105,7 +108,7 @@ fn every_scene_lays_out_its_parts() {
 #[test]
 fn the_workflow_scenes_lay_out_their_parts() {
     assert_on_screen(
-        &preview(scenes::workflow),
+        &canvas(scenes::workflow),
         &[
             "workflow-name",
             "workflow-channel",
@@ -122,7 +125,7 @@ fn the_workflow_scenes_lay_out_their_parts() {
             "workflow-run",
         ],
     );
-    assert_on_screen(&preview(scenes::workflow_new), &["workflow-start", "workflow-slot", "palette-ask"]);
+    assert_on_screen(&canvas(scenes::workflow_new), &["workflow-start", "workflow-slot", "palette-ask"]);
     assert_on_screen(&preview(scenes::workflow_many), &["workflow-step-39", "workflow-zoom"]);
     assert_on_screen(
         &preview(scenes::workflow_multi),
@@ -144,8 +147,15 @@ fn the_workflow_scenes_lay_out_their_parts() {
 }
 
 /// A workflow open on its canvas, framed.
+/// A workflow scene in a window wide enough for the palette's chip of every kind beside the
+/// docked panel, its first frames drawn.
 fn canvas(scene: fn(&mut App)) -> Runtime<App> {
-    let mut rt = preview(scene);
+    let mut app = App::new(Core::in_memory(Arc::new(|| {})).unwrap());
+    scene(&mut app);
+    let mut rt = Runtime::new(app, ui::view, WIDE, Env::new(true, 2.0));
+    rt.poll = Some(poll);
+    rt.on_key = Some(crate::on_key);
+    rt.frame(0.0);
     for _ in 0..10 {
         rt.frame(1.0 / 60.0);
     }
@@ -3347,12 +3357,12 @@ fn the_action_strip_follows_a_real_mouse() {
 fn every_scroller_reaches_its_end() {
     /// The least room left under the last thing, scrolled to the end.
     const MARGIN: f32 = 6.0;
-    // An open popover holds the wheel, as it should: the model picker's, the palette's, and the
-    // shortcut sheet's.
+    // An open popover holds the wheel, as it should: the model picker's, the palette's, the
+    // shortcut sheet's, and the workflow canvas's "Add a step" menu.
     type Case = (String, Box<dyn Fn(&mut App)>);
     let mut cases: Vec<Case> = scenes::SCENES
         .iter()
-        .filter(|(name, _)| !matches!(*name, "model-picker" | "palette" | "shortcuts"))
+        .filter(|(name, _)| !matches!(*name, "model-picker" | "palette" | "shortcuts" | "workflow-kinds-narrow"))
         .map(|&(name, scene)| (name.to_string(), Box::new(scene) as Box<dyn Fn(&mut App)>))
         .collect();
     for tab in crate::app::SettingsTab::ALL {

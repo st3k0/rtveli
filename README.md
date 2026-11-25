@@ -295,11 +295,18 @@ cargo run -p rtveli-app
   sessions stop, and the work it was doing starts again on the new provider, with the conversation so
   far. With a fallback set, an agent whose plan hits its limit moves there by itself and carries on.
 
-- **Workflows** run in a channel. Each step either asks an agent to do something (the next step waits
-  for its turn to end) or waits for your approval, shown as a card with Approve and Reject. In the
-  desktop app you build a workflow on a canvas, where its steps are cards flowing down from
-  **Start**. Drag **Ask an agent** or **Wait for approval** onto the canvas (dropped on a line, it goes
-  there), or press one to add it after the last step. Drag a card, or **Start**, to move it: it snaps
+- **Workflows** run in a channel. A step asks an agent to do something (the next step waits for its
+  turn to end), waits for your approval (a card with Approve and Reject), lets an agent decide,
+  waits a while, or posts a message. **Let an agent decide** asks an agent a yes-or-no question: on
+  yes the workflow goes on by its line, on no by its **If no** branch, and with no branch a no stops
+  the run; an answer that isn't yes or no fails it. **Wait** pauses for some minutes (up to a week) or
+  until a time of day, then goes on by itself, even if Rtveli was closed in between. **Post a
+  message** posts a note in the channel and goes straight on; mentioning an agent there doesn't
+  start it. In the desktop app you build a workflow on a canvas, where its steps are cards flowing
+  down from **Start**. Drag a kind from the palette (**Ask an agent**, **Let an agent decide**,
+  **Wait for approval**, **Wait** or **Post a message**) onto the canvas (dropped on a line, it goes
+  there), or press one to add it after the last step; on a narrow canvas they're in one **Add a
+  step** menu. Drag a card, or **Start**, to move it: it snaps
   to a grid, or lands just where you drop it with Option held. Drag from the dot
   on its bottom edge to the top of another card to connect them: steps run in the order of that
   chain. A step that nothing leads to keeps the workflow from saving, and the editor names it. Press a
@@ -329,8 +336,8 @@ cargo run -p rtveli-app
   removing or duplicating several steps is one change; in a text field they undo its typing.
   Schedules use the computer's time; a run missed by less than a day (asleep, or Rtveli closed)
   happens when Rtveli is next open, and older ones are skipped. While a workflow runs, the step it's
-  on stands out on the canvas: **Working** with the agent's face, or **Waiting for you** with
-  **Approve** and **Reject** on the card (Reject asks **What should change? (optional)** there, as in
+  on stands out on the canvas: **Working** with the agent's face, **Waiting until 09:12** on a Wait
+  step, or **Waiting for you** with **Approve** and **Reject** on the card (Reject asks **What should change? (optional)** there, as in
   the chat). The panel's **Past runs** lists the last 20: when each started, by hand or on
   schedule, and how it ended. Press
   one and the canvas marks the step where it ended, **Failed here**, **Rejected here** or **Stopped
@@ -340,7 +347,7 @@ cargo run -p rtveli-app
   **Start** on are highlighted, and a step that ran more than once says how often, **2×**. Under the
   picked run, or under the live one, the panel lists its steps in order: each step's number, its
   agent or **Your approval**, when it started and how it went (**Done**, **Approved**, **Rejected**
-  with your note, **Failed** with why, **Stopped**); press one to see that step on the canvas. Runs
+  with your note, **Answered yes**, **Answered no**, **Waited**, **Failed** with why, **Stopped**); press one to see that step on the canvas. Runs
   from before Rtveli kept this show only where they ended, and if that step has since been removed,
   the panel says so. On a server, owners make, edit, pause and delete workflows
   in the web client too, on the same canvas, with **Save** and **Cancel** at the foot of the page.

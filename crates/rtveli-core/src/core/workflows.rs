@@ -5,7 +5,8 @@
 //! or stopped turn goes to the step's `on_fail`, or fails the run). An `Approve` step posts an
 //! approval card and waits, as long as it takes and across restarts, for the user's answer (a
 //! rejection goes to `on_reject`, or ends the run). A `Decide` step asks an agent like an `Ask`,
-//! and the first word of its reply picks the way: yes by `next`, no by `on_no` (or the run stops).
+//! and the first word of its turn's first reply that starts with yes or no picks the way: yes by
+//! `next`, no by `on_no` (or the run stops).
 //! A `Wait` step keeps the run running with a `resume_at`, which [`Core::poll`] goes on from, across
 //! restarts too. A `Post` step posts a notice and goes on at once.
 //!
@@ -15,8 +16,8 @@
 //! they went through and how it went.
 
 use rtveli_model::{
-    ActivityKind, AgentId, AgentRef, Author, ChannelId, MessageBody, Next, Run, RunId, RunStatus, RunStep, RunTrigger,
-    Schedule, Step, StepId, StepKind, StepOutcome, Timestamp, WaitFor, Workflow, WorkflowId, WorkflowSpec,
+    ActivityKind, AgentId, AgentRef, Author, ChannelId, MessageBody, MessageId, Next, Run, RunId, RunStatus, RunStep,
+    RunTrigger, Schedule, Step, StepId, StepKind, StepOutcome, Timestamp, WaitFor, Workflow, WorkflowId, WorkflowSpec,
 };
 use rtveli_store::StoreError;
 
@@ -31,6 +32,17 @@ pub const RUN_HISTORY: usize = 20;
 
 /// The most times one step runs in one run; a loop through a branch stops there.
 pub const MAX_STEP_RUNS: u32 = 5;
+
+/// The most characters of a "no" the step it leads to is told.
+const ANSWER_CHARS: usize = 280;
+
+/// The turn that did a run's step: whose turn it was, and the last channel message before it
+/// started. Its replies are that agent's messages after this one, whoever the step names now.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct StepTurn {
+    pub agent: AgentId,
+    pub after: Option<MessageId>,
+}
 
 impl Core {
     // Reading
@@ -108,8 +120,29 @@ impl Core {
             Some(_) if kind(&before) != kind(&after) => {
                 self.finish(run.id, RunStatus::Cancelled, "the step it was on was changed")
             }
-            Some(index) if index != run.step => self.update_run(run.id, |run| run.step = index),
-            Some(_) => {}
+            Some(index) => {
+                // A wait it is in the middle of now counts from when the step started; a time
+                // already past goes on at the next poll.
+                let wait = |spec: &WorkflowSpec| match spec.step_of(&run).map(|i| &spec.steps[i].kind) {
+                    Some(StepKind::Wait { wait }) => Some(*wait),
+                    _ => None,
+                };
+                let retimed = match (run.resume_at, wait(&before), wait(&after)) {
+                    (Some(_), Some(old), Some(new)) if old != new => {
+                        let started = run.path.last().filter(|s| s.outcome.is_open()).map(|s| s.started_at);
+                        self.wait_ends(new, started.unwrap_or(run.started_at))
+                    }
+                    _ => None,
+                };
+                if index != run.step || retimed.is_some() {
+                    self.update_run(run.id, |run| {
+                        run.step = index;
+                        if retimed.is_some() {
+                            run.resume_at = retimed;
+                        }
+                    });
+                }
+            }
         }
         Ok(())
     }
@@ -268,15 +301,7 @@ impl Core {
                 RunStatus::AwaitingApproval
             }
             StepKind::Wait { wait } => {
-                let now = Timestamp::now();
-                let resume_at = match wait {
-                    WaitFor::Minutes { minutes } => Some(Timestamp(now.0 + i64::from(minutes) * 60_000)),
-                    WaitFor::Until { hour, minute } => {
-                        let daily = Schedule { days: Vec::new(), hour, minute };
-                        schedule::next_after(&daily, now, &self.tz)
-                    }
-                };
-                let Some(resume_at) = resume_at else {
+                let Some(resume_at) = self.wait_ends(wait, Timestamp::now()) else {
                     return self.finish(run_id, RunStatus::Failed, &format!("step {number} has no time to wait until"));
                 };
                 self.update_run(run_id, |run| {
@@ -289,6 +314,17 @@ impl Core {
             StepKind::Post { .. } => return,
         };
         self.update_run(run_id, |run| run.status = status);
+    }
+
+    /// When a wait that starts at `from` is over; `None` for a time of day that never comes.
+    fn wait_ends(&self, wait: WaitFor, from: Timestamp) -> Option<Timestamp> {
+        match wait {
+            WaitFor::Minutes { minutes } => Some(Timestamp(from.0 + i64::from(minutes) * 60_000)),
+            WaitFor::Until { hour, minute } => {
+                let daily = Schedule { days: Vec::new(), hour, minute };
+                schedule::next_after(&daily, from, &self.tz)
+            }
+        }
     }
 
     /// Take every run whose wait is over at `now` on to its next step. [`Core::poll`] calls this
@@ -344,8 +380,9 @@ impl Core {
     }
 
     /// The agent's turn for the run's current step ended: on to the next step, to the step's
-    /// `on_fail` if the turn failed, or fail the run.
-    pub(super) fn step_done(&mut self, run_id: RunId, ok: bool, why: &str) {
+    /// `on_fail` if the turn failed, or fail the run. `turn` is the turn that ended, when one did:
+    /// a Decide step reads its answer from it.
+    pub(super) fn step_done(&mut self, run_id: RunId, ok: bool, why: &str, turn: Option<StepTurn>) {
         let Some(run) = self.runs.iter().find(|r| r.id == run_id).cloned() else { return };
         if run.status != RunStatus::Running || run.resume_at.is_some() {
             return;
@@ -353,8 +390,8 @@ impl Core {
         let Some((flow, index)) = self.current_step(&run) else { return };
         let number = index + 1;
         let step = &flow.spec.steps[index];
-        if let (true, StepKind::Decide { agent, .. }) = (ok, &step.kind) {
-            return self.decided(&run, &flow, index, *agent);
+        if let (true, StepKind::Decide { question, .. }) = (ok, &step.kind) {
+            return self.decided(&run, &flow, index, question, turn);
         }
         // The step closes here and is stored with whatever comes next: the next step's start or
         // the run's end.
@@ -384,24 +421,23 @@ impl Core {
         self.advance(run_id, target, Some(Branched::Failed { step: number, why: why.to_string() }));
     }
 
-    /// The agent's turn on the run's Decide step, at `index`, ended well. The first word of its
-    /// last reply since the step was posted decides: yes goes on by `next`, no to `on_no` or ends
-    /// the run as stopped, and anything else fails the run.
-    fn decided(&mut self, run: &Run, flow: &Workflow, index: usize, agent: AgentId) {
+    /// The `turn` on the run's Decide step, at `index`, asking `question`, ended well. The first
+    /// of its replies, in order, whose first word is yes or no decides (a reply comes in pieces
+    /// around tool calls): yes goes on by `next`, no to `on_no` or ends the run as stopped, and a
+    /// turn with neither fails the run.
+    fn decided(&mut self, run: &Run, flow: &Workflow, index: usize, question: &str, turn: Option<StepTurn>) {
         let (run_id, number, channel) = (run.id, index + 1, flow.spec.channel);
-        let reply = self.conversations.get(&channel).and_then(|conversation| {
-            let messages = conversation.messages();
-            let asked = messages
+        let answer = turn.zip(self.conversations.get(&channel)).and_then(|(turn, conversation)| {
+            conversation
+                .messages()
                 .iter()
-                .rposition(|m| matches!(&m.body, MessageBody::WorkflowStep { run, .. } if *run == run_id))?;
-            messages[asked + 1..].iter().rev().find_map(|m| match &m.body {
-                MessageBody::Agent { text } if m.author.agent() == Some(agent) && !text.trim().is_empty() => {
-                    Some(text.clone())
-                }
-                _ => None,
-            })
+                .filter(|m| turn.after.is_none_or(|after| m.id > after) && m.author.agent() == Some(turn.agent))
+                .find_map(|m| match &m.body {
+                    MessageBody::Agent { text } => yes_or_no(text).map(|yes| (yes, text.clone(), turn.agent)),
+                    _ => None,
+                })
         });
-        let Some(yes) = reply.as_deref().and_then(yes_or_no) else {
+        let Some((yes, reply, agent)) = answer else {
             return self.finish(run_id, RunStatus::Failed, &format!("step {number}'s answer wasn't yes or no"));
         };
         // Stored with the next step's start or the run's end.
@@ -431,7 +467,13 @@ impl Core {
                 ),
             );
         }
-        self.advance(run_id, target, None);
+        // The step a "no" leads to is told what was asked and why not.
+        let branched = (!yes).then(|| Branched::Decided {
+            agent: name,
+            question: one_line(question, usize::MAX),
+            answer: one_line(&reply, ANSWER_CHARS),
+        });
+        self.advance(run_id, target, branched);
     }
 
     /// The user approved or rejected the step the run waits on, saying why if `note` isn't blank.
@@ -744,16 +786,45 @@ fn reopen_step(run: &mut Run) {
     });
 }
 
-/// What a reply to a Decide step answers, by its first word, whatever its case and the
-/// punctuation around it: `Some(true)` for "yes" or "y", `Some(false)` for "no" or "n".
+/// What a reply to a Decide step answers, by its first word, whatever its case: `Some(true)` for
+/// yes, y, yeah or yep, `Some(false)` for no, n or nope. Quotes, markdown emphasis and a leading
+/// "Answer:" before it, and punctuation after it, don't count.
 fn yes_or_no(reply: &str) -> Option<bool> {
-    let start = reply.trim_start_matches(|c: char| !c.is_alphanumeric());
-    let word: String = start.chars().take_while(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
-    match word.as_str() {
-        "yes" | "y" => Some(true),
-        "no" | "n" => Some(false),
+    let decoration = |c: char| c.is_whitespace() || "\"'\u{201c}\u{201d}\u{2018}\u{2019}`*_#>".contains(c);
+    let mut rest = reply.trim_start_matches(decoration);
+    if let Some(label) = rest.get(..7).filter(|label| label.eq_ignore_ascii_case("answer:")) {
+        rest = rest[label.len()..].trim_start_matches(decoration);
+    }
+    let (word, tail) = rest.split_at(rest.find(|c: char| !c.is_alphabetic()).unwrap_or(rest.len()));
+    // The word ends at punctuation or a space: "N/A" and "No-one" aren't answers.
+    if tail
+        .chars()
+        .next()
+        .is_some_and(|c| !c.is_whitespace() && !".,!?;:)\u{2014}\u{2013}\"'\u{201d}\u{2019}*_".contains(c))
+    {
+        return None;
+    }
+    match word.to_lowercase().as_str() {
+        "yes" | "y" | "yeah" | "yep" => Some(true),
+        "no" | "n" | "nope" => Some(false),
         _ => None,
     }
+}
+
+/// `text` on one line, its runs of spaces and line breaks made one space, cut after a whole word
+/// to at most `max` characters.
+fn one_line(text: &str, max: usize) -> String {
+    let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if words.chars().count() <= max {
+        return words;
+    }
+    let cut: String = words.chars().take(max.saturating_sub(1)).collect();
+    let whole = if words[cut.len()..].starts_with(' ') {
+        cut.as_str()
+    } else {
+        cut.rsplit_once(' ').map_or(cut.as_str(), |(whole, _)| whole)
+    };
+    format!("{}\u{2026}", whole.trim_end())
 }
 
 /// "goes back to" a step at or before `from` in the list, "goes on to" one after it.
@@ -820,5 +891,62 @@ fn give_step_ids(steps: &mut [Step], last_id: u32) {
             taken.insert(step.id);
             seen.insert(step.id);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{one_line, yes_or_no};
+
+    #[test]
+    fn an_answer_is_read_from_its_first_word_whatever_dresses_it() {
+        let yes = [
+            "Yes",
+            "yes.",
+            "  YES, all tests pass.",
+            "**Yes**",
+            "_yes_",
+            "\"Yes\"",
+            "\u{201c}Yes\u{201d} \u{2014} ok",
+            "y",
+            "Yeah",
+            "yep!",
+        ];
+        for reply in yes {
+            assert_eq!(yes_or_no(reply), Some(true), "{reply:?}");
+        }
+        let no = [
+            "No",
+            "no.",
+            "NO!",
+            "Nope, two fail.",
+            "n",
+            "Answer: No",
+            "**Answer:** no",
+            "answer:  *No.*",
+            "No\nTwo fail.",
+        ];
+        for reply in no {
+            assert_eq!(yes_or_no(reply), Some(false), "{reply:?}");
+        }
+        let neither = [
+            "",
+            "Yesterday it passed.",
+            "Nothing failed.",
+            "N/A",
+            "Maybe",
+            "You said: yes",
+            "Answer is yes",
+            "Not yet.",
+        ];
+        for reply in neither {
+            assert_eq!(yes_or_no(reply), None, "{reply:?}");
+        }
+    }
+
+    #[test]
+    fn a_long_answer_is_cut_to_one_short_line() {
+        assert_eq!(one_line("No.\n\nTwo   tests fail.", 280), "No. Two tests fail.");
+        assert_eq!(one_line("No, the build is red", 10), "No, the\u{2026}");
     }
 }

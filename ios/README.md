@@ -17,7 +17,7 @@ or later, run now or be taken out, and owners can pause the agent; holding a mes
 **Fork from here** to owners. The chat's title opens its details: an agent's face, status and the
 step it's on while it works, with Pause and **Export chat…** in its … menu; a channel's members
 and how each is. A drawer over the chats opens the workflows (when each runs,
-and a button to start it), usage (the last thirty days, budgets, who spent it) and the people
+how a run stands, such as **Waiting until 09:12** on a Wait step, and a button to start it), usage (the last thirty days, budgets, who spent it) and the people
 here; the rings at the top of the list show how much of each provider's plan is left, and open
 every window of it. The drawer also opens the **Marketplace** (apps to add to agents, ready-made
 agents to start from, skills), and Settings has **Help**: the documentation, reporting a problem,

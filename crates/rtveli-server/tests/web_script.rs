@@ -16,6 +16,7 @@ fn the_web_client_parses() {
         "workflow_pointer.js",
         "workflow_undo.js",
         "workflow_select.js",
+        "workflow_kinds.js",
     ] {
         let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/web").join(file);
         let Ok(out) = Command::new("node").arg("--check").arg(&script).output() else {

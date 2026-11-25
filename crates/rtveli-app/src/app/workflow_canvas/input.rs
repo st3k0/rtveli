@@ -57,6 +57,13 @@ impl App {
         }
     }
 
+    /// A Wait waits until a time of day, or for some minutes.
+    pub fn set_step_wait_until(&mut self, step: usize, until: bool) {
+        if let Some(step) = self.workflow_editor.steps.get_mut(step).filter(|s| s.kind == StepType::Wait) {
+            step.until = until;
+        }
+    }
+
     pub fn remove_selected_line(&mut self) {
         if matches!(self.workflow_editor.selected, Some(Selected::Line(_) | Selected::Branch(_))) {
             self.workflow_editor.remove_selected();
@@ -290,23 +297,30 @@ impl App {
         }
     }
 
-    /// A step dragged from the palette. `chip` is the chip's drawn rect in the window.
-    pub fn drag_new_step(&mut self, kind: StepType, chip: usize, d: &mut Drag, tx: &mut Tx) {
+    /// A step dragged from the palette, or with `from_menu` from the "Add a step" menu, which
+    /// closes once it's let go. Its chip's (or row's) drawn rect is `chips[kind.index()]`.
+    pub fn drag_new_step(&mut self, kind: StepType, from_menu: bool, d: &mut Drag, tx: &mut Tx) {
         let editor = &self.workflow_editor;
-        let rect = editor.chips.get(chip).copied().unwrap_or_default();
+        let rect = editor.chips.get(kind.index()).copied().unwrap_or_default();
         let view = editor.viewport;
         let at = [rect[0] + d.start_x + d.dx - view[0], rect[1] + d.start_y + d.dy - view[1]];
         // As near on screen at any zoom.
         let into = editor.line_near(editor.camera.world(at), NEAR / editor.camera.zoom);
         match d.phase {
-            Phase::Down => self.workflow_editor.drag = Some(CanvasDrag::New { kind, at, into: None }),
+            Phase::Down => {
+                self.workflow_editor.drag = Some(CanvasDrag::New { kind, at, into: None, from_menu: false });
+            }
             Phase::Move => {
                 tx.instant();
-                self.workflow_editor.drag = Some(CanvasDrag::New { kind, at, into });
+                self.workflow_editor.drag = Some(CanvasDrag::New { kind, at, into, from_menu });
             }
             Phase::Up => {
                 self.workflow_editor.drag = None;
                 let on_chip = d.x >= 0.0 && d.y >= 0.0 && d.x < d.w && d.y < d.h;
+                // A press on a menu row adds the step by its own press, which closes the menu.
+                if from_menu && !(on_chip && !d.cancelled()) {
+                    self.workflow_editor.add_menu = false;
+                }
                 let in_view = at[0] >= 0.0 && at[1] >= 0.0 && at[0] < view[2] && at[1] < view[3];
                 let window = [at[0] + view[0], at[1] + view[1]];
                 // Released on the chip, it's a press, which adds the step itself; on the other
@@ -400,10 +414,43 @@ impl App {
         }
     }
 
-    pub fn palette_chip_drawn(&mut self, chip: usize, rect: [f32; 4]) {
-        if let Some(r) = self.workflow_editor.chips.get_mut(chip) {
+    /// A kind's palette chip, or its row in the "Add a step" menu, was drawn at `rect`.
+    pub fn palette_chip_drawn(&mut self, kind: StepType, rect: [f32; 4]) {
+        if let Some(r) = self.workflow_editor.chips.get_mut(kind.index()) {
             *r = rect;
         }
+    }
+
+    /// The palette was drawn at `rect`: as one "Add a step" chip, or with `wide`, a chip for each
+    /// kind, when the "Add a step" menu has nothing to drop from and closes.
+    pub fn palette_drawn(&mut self, rect: [f32; 4], wide: bool) {
+        let editor = &mut self.workflow_editor;
+        editor.palette = rect;
+        if wide {
+            editor.add_menu = false;
+        }
+    }
+
+    /// The narrow palette's "Add a step" chip opens or closes its menu.
+    pub fn toggle_add_menu(&mut self) {
+        self.workflow_editor.add_menu = !self.workflow_editor.add_menu;
+    }
+
+    /// ↓ on the "Add a step" chip opens its menu. Whether it did.
+    pub fn open_add_menu(&mut self) -> bool {
+        let editor = &mut self.workflow_editor;
+        !std::mem::replace(&mut editor.add_menu, true)
+    }
+
+    pub fn close_add_menu(&mut self) {
+        self.workflow_editor.add_menu = false;
+    }
+
+    /// A row of the "Add a step" menu: the step goes after the last, as a chip's press adds it,
+    /// and the menu closes.
+    pub fn add_step_from_menu(&mut self, kind: StepType) {
+        self.workflow_editor.add_menu = false;
+        self.add_canvas_step(kind);
     }
 
     pub fn zoom_drawn(&mut self, rect: [f32; 4]) {

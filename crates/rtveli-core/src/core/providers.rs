@@ -72,7 +72,7 @@ impl Core {
                 );
                 self.note(key.channel, text);
                 if let Some(run) = run {
-                    self.step_done(run, false, "the plan hit its limit");
+                    self.step_done(run, false, "the plan hit its limit", None);
                 }
             }
         }

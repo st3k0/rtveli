@@ -189,8 +189,11 @@ fn cluster(app: &App, members: &[&Agent], k: &Kit) -> El {
 
 fn workflow_row(app: &App, workflow: &Workflow, k: &Kit) -> El {
     let id = workflow.id;
-    let (marker, line) = match app.core.active_run(id).map(|r| r.status) {
-        Some(RunStatus::AwaitingApproval) => (Some(k.c.warning.fg), tr("Waiting for approval")),
+    let (marker, line) = match app.core.active_run(id).map(|r| (r.status, r.resume_at)) {
+        Some((RunStatus::AwaitingApproval, _)) => (Some(k.c.warning.fg), tr("Waiting for approval")),
+        Some((_, Some(at))) => {
+            (Some(k.c.info.fg), trf("Waiting until {time}", &[("time", &time::until(at, Timestamp::now()))]))
+        }
         Some(_) => (Some(k.c.info.fg), tr("Running")),
         None => {
             let when = match &workflow.spec.schedule {

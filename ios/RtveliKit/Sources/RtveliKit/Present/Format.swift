@@ -58,6 +58,18 @@ public enum Clock {
         calendar.isDate(Date(timestamp: at), inSameDayAs: now) ? time(at) : day(at, now: now, calendar: calendar)
     }
 
+    /// When something is to happen: "09:12" today, "Thu 09:12" another day, in 24 hours, as the
+    /// desktop and the web client say it.
+    public static func upcoming(_ at: Timestamp, now: Date = .now, calendar: Calendar = .current) -> String {
+        let date = Date(timestamp: at)
+        let parts = calendar.dateComponents([.hour, .minute, .weekday], from: date)
+        let time = String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
+        if calendar.isDate(date, inSameDayAs: now) { return time }
+        let weekdays = [tr("Sun"), tr("Mon"), tr("Tue"), tr("Wed"), tr("Thu"), tr("Fri"), tr("Sat")]
+        let weekday = weekdays[((parts.weekday ?? 1) - 1 + 7) % 7]
+        return trf("{weekday} {time}", ["weekday": weekday, "time": time])
+    }
+
     /// The whole of it, for a long press.
     public static func full(_ at: Timestamp) -> String {
         Date(timestamp: at).formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(locale))

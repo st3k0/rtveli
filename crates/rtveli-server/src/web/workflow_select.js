@@ -72,7 +72,7 @@ function flowSelect(C) {
   }
 
   // Copies of the selected steps (never Start), each with an id above any seen, the same kind,
-  // agent and text, just below and right of its original. Links among the copied steps lead to the
+  // agent, text and wait, just below and right of its original. Links among the copied steps lead to the
   // copies; links out of the set lead where the original's did. Nothing leads to the copies, and
   // they become the selection, to be dragged into place: one undo step.
   function duplicate(f) {
@@ -84,7 +84,7 @@ function flowSelect(C) {
       const s = d.steps[n];
       f.lastId = Math.max(f.lastId, ...d.steps.map((x) => x.id)) + 1;
       d.steps.push({ id: f.lastId, serial: f.nextSerial++, at: { x: C.snap(s.at.x + OFFSET), y: C.snap(s.at.y + OFFSET) },
-        type: s.type, agent: s.agent, text: s.text, next: to(s.next), branch: to(s.branch) });
+        type: s.type, agent: s.agent, text: s.text, wait: s.wait && { ...s.wait }, next: to(s.next), branch: to(s.branch) });
     }
     C.select(f, C.pick([...copy.values()]));
     C.changed(f);

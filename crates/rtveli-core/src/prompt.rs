@@ -14,8 +14,10 @@ pub const HISTORY_MESSAGES: usize = 30;
 /// Each replayed message is cut to this many characters.
 const MESSAGE_CHARS: usize = 1_500;
 
-/// What a workflow's Decide step adds to its prompt: the reply's first word picks the way.
-pub const DECIDE_LINE: &str = "Answer with Yes or No first, then why, in a sentence or two.";
+/// What a workflow's Decide step ends its prompt with: the reply's first word picks the way. It
+/// says "English" so an agent told to speak another language still starts with a word Rtveli
+/// reads. The demo agent answers when it sees [`rtveli_agents::scripted::DECIDE_ASK`].
+pub const DECIDE_LINE: &str = "Start your reply with the English word Yes or No, then say why in a sentence or two.";
 
 /// Why the turn starts.
 #[derive(Clone, Copy, Debug)]
@@ -42,6 +44,8 @@ pub enum Branched {
     Rejected { approval: String, note: Option<String> },
     /// Step `step` (counting from 1) didn't finish, for this reason.
     Failed { step: usize, why: String },
+    /// `agent` answered no to a Decide step's `question`, with this reply.
+    Decided { agent: String, question: String, answer: String },
 }
 
 impl Branched {
@@ -55,6 +59,9 @@ impl Branched {
                 format!("You're here because the approval \u{201c}{approval}\u{201d} was rejected, with no note.")
             }
             Branched::Failed { step, why } => format!("You're here because step {step} didn't finish: {why}"),
+            Branched::Decided { agent, question, answer } => {
+                format!("You're here because {agent} answered no to \u{201c}{question}\u{201d}: {answer}")
+            }
         }
     }
 }
@@ -286,11 +293,10 @@ impl Prompt<'_> {
             }
             Trigger::Workflow { workflow, text, branched, decide } => {
                 let because = branched.map(|b| format!("{}\n\n", b.line())).unwrap_or_default();
-                let answer = if decide { format!("\n{DECIDE_LINE}") } else { String::new() };
-                format!(
-                    "The workflow \u{201c}{workflow}\u{201d} asks you to do this:\n{text}\n\n{because}When you are done, \
-                     reply in the channel with what you did.{answer}"
-                )
+                // A Decide step's reply is read for its first word, so it isn't asked what it did.
+                let ending =
+                    if decide { DECIDE_LINE } else { "When you are done, reply in the channel with what you did." };
+                format!("The workflow \u{201c}{workflow}\u{201d} asks you to do this:\n{text}\n\n{because}{ending}")
             }
             Trigger::Plan(text) => text.to_string(),
             Trigger::Resume { reason, decide } => {
@@ -448,6 +454,15 @@ mod tests {
         );
         let failed = Branched::Failed { step: 2, why: "the agent stopped".into() };
         assert_eq!(failed.line(), "You're here because step 2 didn't finish: the agent stopped");
+        let decided = Branched::Decided {
+            agent: "Ada".into(),
+            question: "Are the tests green?".into(),
+            answer: "No. Two tests fail.".into(),
+        };
+        assert_eq!(
+            decided.line(),
+            "You're here because Ada answered no to \u{201c}Are the tests green?\u{201d}: No. Two tests fail."
+        );
 
         let ada = agent(1, "Ada", "");
         let launch = channel(ChannelKind::Group, "launch", "");
@@ -496,9 +511,12 @@ mod tests {
         };
         assert_eq!(
             prompt.render(),
-            "The workflow \u{201c}Release\u{201d} asks you to do this:\nAre the tests green?\n\nWhen you are done, reply \
-             in the channel with what you did.\nAnswer with Yes or No first, then why, in a sentence or two."
+            "The workflow \u{201c}Release\u{201d} asks you to do this:\nAre the tests green?\n\nStart your reply with \
+             the English word Yes or No, then say why in a sentence or two."
         );
+        let resumed = Prompt { trigger: Trigger::Resume { reason: "Rtveli moved you.", decide: true }, ..prompt };
+        assert!(resumed.render().ends_with(&format!("\n{DECIDE_LINE}")), "kept across a fallback");
+        assert!(DECIDE_LINE.starts_with(rtveli_agents::scripted::DECIDE_ASK), "the demo agent knows it");
     }
 
     #[test]

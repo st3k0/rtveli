@@ -40,6 +40,8 @@ pub mod time;
 mod topbar;
 mod workflow_canvas;
 mod workflow_editor;
+mod workflow_kinds;
+mod workflow_palette;
 pub(crate) mod workflow_path;
 mod workflow_run;
 
@@ -320,6 +322,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     overlays.extend(shortcuts::overlays(app, k));
     overlays.extend(context::overlays(app, k));
     overlays.extend(chat::model_overlays(app, k));
+    overlays.extend(workflow_palette::overlays(app, k));
     rune_kit::root(base, overlays)
 }
 

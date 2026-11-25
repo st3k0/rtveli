@@ -662,7 +662,7 @@ impl Core {
                     team.tokens.remove(token);
                 }
                 if let Some(run) = live.run.filter(|_| live.working) {
-                    self.step_done(run, false, "the agent stopped");
+                    self.step_done(run, false, "the agent stopped", None);
                 }
             }
             if let Some(conversation) = self.conversations.get_mut(&key.channel) {
@@ -768,6 +768,7 @@ impl Core {
         self.refresh_branch(key.agent);
         let Some(live) = self.live.get_mut(&key) else { return };
         let (limit, run, stop) = (live.limit.take(), live.run.take(), live.last_stop.take());
+        let turn = super::workflows::StepTurn { agent: key.agent, after: live.seen };
         let planned = std::mem::take(&mut live.planning).then_some((live.proposed, live.tripped, live.seen));
         let carried = live.plan_card.take();
         let attempted = live.attempt_card.take().map(|card| (card, live.seen));
@@ -790,7 +791,7 @@ impl Core {
             let stop = stop.unwrap_or_default();
             let why =
                 if stop == "cancelled" { "it was stopped".to_string() } else { format!("the turn ended with {stop}") };
-            self.step_done(run, stop == "end_turn", &why);
+            self.step_done(run, stop == "end_turn", &why, Some(turn));
         }
         self.start_next(key);
     }
