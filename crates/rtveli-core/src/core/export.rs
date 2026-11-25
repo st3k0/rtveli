@@ -19,7 +19,7 @@ impl Core {
 }
 
 pub(crate) fn chat_markdown(chat: &Channel, messages: &[Message], tz: &jiff::tz::TimeZone, now: Timestamp) -> String {
-    let at = |t: Timestamp| jiff::Timestamp::from_millisecond(t.0).unwrap_or_default().to_zoned(tz.clone());
+    let at = |t: Timestamp| jiff::Timestamp::from_millisecond(t.0).unwrap_or_default().to_zoned_datetime(tz.clone());
     let mut out = String::new();
     let title = match chat.kind {
         ChannelKind::Group => format!("#{}", chat.name()),

@@ -194,7 +194,7 @@ impl App {
                     self.error = Some(e.to_string());
                 }
                 self.highlight = Some(hit.message);
-                tx.scroll_center_in("messages", format!("message-{}", hit.message.0));
+                tx.scroll_center_in("conversation", format!("message-{}", hit.message.0));
             }
         }
     }

@@ -328,7 +328,7 @@ impl App {
             return;
         }
         self.highlight = Some(message);
-        tx.scroll_center_in("messages", format!("message-{}", message.0));
+        tx.scroll_center_in("conversation", format!("message-{}", message.0));
     }
 
     /// Start a reply that quotes `text`.

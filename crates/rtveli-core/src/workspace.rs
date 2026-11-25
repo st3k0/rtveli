@@ -879,7 +879,7 @@ impl Core {
 /// A time as people read it in a time zone: "Mon 9 Nov 09:00".
 pub fn time_in(at: Timestamp, tz: &jiff::tz::TimeZone) -> String {
     jiff::Timestamp::from_millisecond(at.0)
-        .map(|t| t.to_zoned(tz.clone()).strftime("%a %-d %b %H:%M").to_string())
+        .map(|t| t.to_zoned_datetime(tz.clone()).strftime("%a %-d %b %H:%M").to_string())
         .unwrap_or_default()
 }
 

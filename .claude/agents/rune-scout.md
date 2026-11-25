@@ -9,7 +9,7 @@ You find out what Rune can do, from its source, for one question. You never edit
 
 ## Where Rune is
 - Rtveli pins Rune to one commit: the `rev` of `rune` in the root `Cargo.toml`. Its source is at
-  `~/.cargo/git/checkouts/rune-*/<first 7 characters of that rev>/` (now `1ad9cf6`). Never suggest
+  `~/.cargo/git/checkouts/rune-*/<first 7 characters of that rev>/` (now `2a1d6ca`). Never suggest
   moving the pin; say so if the answer needs a newer Rune.
 - `crates/rune/src` (layout, `El` and its handlers in `el/`, input, overlays, shapes, the runtime and
   headless tooling in `tooling/`), `crates/rune-kit/src` (components), `crates/rune-mermaid/src`
