@@ -22,7 +22,7 @@ struct Definition {
     last_step_id: u32,
 }
 
-const RUN_COLUMNS: &str = "id, workflow_id, trigger, status, step, started_at, finished_at, step_id";
+const RUN_COLUMNS: &str = "id, workflow_id, trigger, status, step, started_at, finished_at, step_id, resume_at";
 
 impl Store {
     /// Every workflow, in the order they were created.
@@ -166,6 +166,7 @@ impl Store {
             step_id: StepId::default(),
             started_at: at,
             finished_at: None,
+            resume_at: None,
             path: Vec::new(),
         })
     }
@@ -176,14 +177,16 @@ impl Store {
     pub fn update_run(&mut self, run: &Run) -> Result<()> {
         let tx = self.conn.transaction()?;
         tx.prepare_cached(
-            "UPDATE workflow_runs SET status = ?2, step = ?3, step_id = ?4, finished_at = ?5 WHERE id = ?1",
+            "UPDATE workflow_runs SET status = ?2, step = ?3, step_id = ?4, finished_at = ?5, resume_at = ?6 \
+             WHERE id = ?1",
         )?
         .execute(params![
             run.id.0,
             run.status.as_str(),
             run.step as i64,
             run.step_id.0,
-            run.finished_at.map(|t| t.0)
+            run.finished_at.map(|t| t.0),
+            run.resume_at.map(|t| t.0)
         ])?;
         {
             let mut stmt = tx.prepare_cached(
@@ -301,6 +304,7 @@ struct RunRow {
     started_at: i64,
     finished_at: Option<i64>,
     step_id: u32,
+    resume_at: Option<i64>,
 }
 
 impl RunRow {
@@ -314,6 +318,7 @@ impl RunRow {
             started_at: row.get(5)?,
             finished_at: row.get(6)?,
             step_id: row.get(7)?,
+            resume_at: row.get(8)?,
         })
     }
 
@@ -330,6 +335,7 @@ impl RunRow {
             step_id: StepId(self.step_id),
             started_at: Timestamp(self.started_at),
             finished_at: self.finished_at.map(Timestamp),
+            resume_at: self.resume_at.map(Timestamp),
             path: Vec::new(),
         })
     }

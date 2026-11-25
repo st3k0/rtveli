@@ -1578,6 +1578,371 @@ fn a_restart_keeps_count_of_how_often_each_step_ran() {
     );
 }
 
+// Decide, Wait and Post steps
+
+use rtveli_core::model::{Next, StepId, StepKind, Timestamp, WaitFor};
+
+/// A workflow called "Gate" of these steps, with ids 1, 2, 3… in order.
+fn gate(channel: ChannelId, steps: Vec<StepKind>) -> WorkflowSpec {
+    let steps = steps
+        .into_iter()
+        .enumerate()
+        .map(|(i, kind)| Step { id: StepId(i as u32 + 1), kind, ..Step::approve("") })
+        .collect();
+    WorkflowSpec { name: "Gate".into(), channel, schedule: None, steps, enabled: true, start_at: None }
+}
+
+/// Ada decides `question` (the fake agent replies with what follows `answer `); yes goes on to a
+/// post saying so, no to a post saying not yet.
+fn decided(question: &str) -> (Core, ChannelId, WorkflowId, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let launch = group(&mut core, "launch", &[ada]);
+    let mut spec = gate(
+        launch,
+        vec![
+            StepKind::Decide { agent: ada, question: question.into(), on_no: Some(StepId(3)) },
+            StepKind::Post { text: "Shipping.".into() },
+            StepKind::Post { text: "Not yet.".into() },
+        ],
+    );
+    spec.steps[1].next = Next::End;
+    let flow = create_workflow(&mut core, spec);
+    core.execute(Command::RunWorkflow { workflow: flow }).unwrap();
+    settle(&mut core);
+    (core, launch, flow, dir)
+}
+
+#[test]
+fn a_decide_step_answered_yes_goes_on_by_next() {
+    let (core, launch, flow, _dir) = decided("answer **Yes**, the tests pass.");
+    assert_eq!(status_of(&core, flow), Some(RunStatus::Done));
+    assert_eq!(path_of(core.last_run(flow)), [(1, 1, StepOutcome::Decided { yes: true }), (2, 2, StepOutcome::Done)]);
+    let said = notices(&core, launch);
+    assert!(said.contains(&"Workflow “Gate” goes on to step 2: Ada answered yes.".to_string()), "{said:?}");
+    assert!(said.contains(&"Shipping.".to_string()) && !said.contains(&"Not yet.".to_string()), "{said:?}");
+}
+
+#[test]
+fn a_decide_step_answered_no_goes_to_its_branch() {
+    let (core, launch, flow, _dir) = decided("answer No. Two tests fail.");
+    assert_eq!(status_of(&core, flow), Some(RunStatus::Done));
+    assert_eq!(path_of(core.last_run(flow)), [(1, 1, StepOutcome::Decided { yes: false }), (3, 3, StepOutcome::Done)]);
+    let said = notices(&core, launch);
+    assert!(said.contains(&"Workflow “Gate” goes on to step 3: Ada answered no.".to_string()), "{said:?}");
+    assert!(said.contains(&"Not yet.".to_string()) && !said.contains(&"Shipping.".to_string()), "{said:?}");
+}
+
+#[test]
+fn a_decide_step_answered_no_without_a_branch_stops_the_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let launch = group(&mut core, "launch", &[ada]);
+    let decide = StepKind::Decide { agent: ada, question: "answer n".into(), on_no: None };
+    let flow = create_workflow(&mut core, gate(launch, vec![decide]));
+    core.execute(Command::RunWorkflow { workflow: flow }).unwrap();
+    settle(&mut core);
+    assert_eq!(status_of(&core, flow), Some(RunStatus::Cancelled));
+    assert_eq!(path_of(core.last_run(flow)), [(1, 1, StepOutcome::Decided { yes: false })]);
+    assert_eq!(notices(&core, launch).last().map(String::as_str), Some("Workflow “Gate” stopped: Ada answered no."));
+}
+
+#[test]
+fn a_decide_answer_that_is_not_yes_or_no_fails_the_run() {
+    // The fake agent echoes its prompt, so its reply starts "You said:".
+    let (core, launch, flow, _dir) = decided("Is it ready?");
+    assert_eq!(status_of(&core, flow), Some(RunStatus::Failed), "no is a branch, not where a bad answer goes");
+    let why = "step 1's answer wasn't yes or no".to_string();
+    assert_eq!(path_of(core.last_run(flow)), [(1, 1, StepOutcome::Failed { why })]);
+    assert_eq!(
+        notices(&core, launch).last().map(String::as_str),
+        Some("Workflow “Gate” stopped: step 1's answer wasn't yes or no.")
+    );
+    let ada = core.agents()[0].id;
+    let reply = replies(&core, launch, ada).pop().unwrap_or_default();
+    assert!(
+        reply.ends_with(
+            "Is it ready?\n\nStart your reply with the English word Yes or No, then say why in a sentence or two."
+        ),
+        "{reply}"
+    );
+}
+
+#[test]
+fn a_decide_step_that_falls_back_mid_turn_is_still_asked_and_still_branches() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let limited = |name: &str| AgentSpec {
+        provider: fake(&["--limited"]),
+        fallback: Some(fake(&[])),
+        ..spec(name, dir.path(), "")
+    };
+    let ada = create(&mut core, limited("Ada"));
+    let grace = create(&mut core, limited("Grace"));
+    // Each in a channel of its own, so neither hears the other's step.
+    let (launch, review) = (group(&mut core, "launch", &[ada]), group(&mut core, "review", &[grace]));
+    let decides = |channel, agent, question: &str| {
+        let mut spec = gate(
+            channel,
+            vec![
+                StepKind::Decide { agent, question: question.into(), on_no: Some(StepId(3)) },
+                StepKind::Post { text: "Shipping.".into() },
+                StepKind::Post { text: "Not yet.".into() },
+            ],
+        );
+        spec.steps[1].next = Next::End;
+        spec
+    };
+    // The fake agent echoes the prompt its fallback starts with.
+    let echoed =
+        create_workflow(&mut core, WorkflowSpec { name: "Echoed".into(), ..decides(launch, ada, "Is it ready?") });
+    // It answers from the step, replayed in the history its fallback starts with.
+    let answered = create_workflow(
+        &mut core,
+        WorkflowSpec { name: "Answered".into(), ..decides(review, grace, "Is it ready?\nanswer No, not yet.") },
+    );
+    core.execute(Command::RunWorkflow { workflow: echoed }).unwrap();
+    core.execute(Command::RunWorkflow { workflow: answered }).unwrap();
+    settle(&mut core);
+
+    let resumed = replies(&core, launch, ada).pop().unwrap_or_default();
+    assert!(resumed.contains("Rtveli moved you to"), "the fallback's turn: {resumed}");
+    assert!(
+        resumed.ends_with("\nStart your reply with the English word Yes or No, then say why in a sentence or two."),
+        "{resumed}"
+    );
+    assert_eq!(status_of(&core, echoed), Some(RunStatus::Failed), "and its echo is read as the answer");
+
+    assert_eq!(status_of(&core, answered), Some(RunStatus::Done));
+    let path = [(1, 1, StepOutcome::Decided { yes: false }), (3, 3, StepOutcome::Done)];
+    assert_eq!(path_of(core.last_run(answered)), path);
+    assert!(notices(&core, review).contains(&"Workflow “Answered” goes on to step 3: Grace answered no.".to_string()));
+}
+
+#[test]
+fn a_decide_reads_the_turn_of_the_agent_it_asked_when_the_step_changes_agent_mid_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let grace = create(&mut core, spec("Grace", dir.path(), ""));
+    let launch = group(&mut core, "launch", &[ada, grace]);
+    let decide = |agent| StepKind::Decide { agent, question: "answer Yes, ship it.".into(), on_no: None };
+    let flow = create_workflow(&mut core, gate(launch, vec![decide(ada)]));
+    core.execute(Command::RunWorkflow { workflow: flow }).unwrap();
+    // Ada's turn is under way when the step is given to Grace.
+    let mut edited = core.workflow(flow).unwrap().spec.clone();
+    edited.steps[0].kind = decide(grace);
+    core.execute(Command::UpdateWorkflow { workflow: flow, spec: edited }).unwrap();
+    settle(&mut core);
+    assert_eq!(status_of(&core, flow), Some(RunStatus::Done));
+    assert_eq!(path_of(core.last_run(flow)), [(1, 1, StepOutcome::Decided { yes: true })]);
+    assert!(replies(&core, launch, grace).is_empty(), "Grace was never asked");
+}
+
+#[test]
+fn two_decides_for_one_agent_each_read_only_their_own_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let launch = group(&mut core, "launch", &[ada]);
+    let asks = |name: &str, question: &str| WorkflowSpec {
+        name: name.into(),
+        ..gate(launch, vec![StepKind::Decide { agent: ada, question: question.into(), on_no: None }])
+    };
+    let ship = create_workflow(&mut core, asks("Ship", "answer Yes, ship it."));
+    // The fake agent echoes this one, which is no answer; Ship's yes comes after this step was
+    // posted, but in another turn.
+    let ready = create_workflow(&mut core, asks("Ready", "Is it ready?"));
+    core.execute(Command::RunWorkflow { workflow: ship }).unwrap();
+    core.execute(Command::RunWorkflow { workflow: ready }).unwrap();
+    settle(&mut core);
+    assert_eq!(status_of(&core, ship), Some(RunStatus::Done));
+    assert_eq!(status_of(&core, ready), Some(RunStatus::Failed));
+    let why = "step 1's answer wasn't yes or no".to_string();
+    assert_eq!(path_of(core.last_run(ready)), [(1, 1, StepOutcome::Failed { why })]);
+}
+
+#[test]
+fn a_reply_in_pieces_is_decided_by_its_first_piece_that_says_yes_or_no() {
+    let (core, launch, flow, _dir) = decided("answer Yes, all tests pass.[tool]Tagged v1.2.");
+    let ada = core.agents()[0].id;
+    assert_eq!(replies(&core, launch, ada), ["Yes, all tests pass.", "Tagged v1.2."], "two pieces");
+    assert_eq!(status_of(&core, flow), Some(RunStatus::Done));
+    assert_eq!(path_of(core.last_run(flow)), [(1, 1, StepOutcome::Decided { yes: true }), (2, 2, StepOutcome::Done)]);
+
+    let (core, _launch, flow, _dir) = decided("answer Let me check.[tool]No, two tests fail.");
+    assert_eq!(path_of(core.last_run(flow)), [(1, 1, StepOutcome::Decided { yes: false }), (3, 3, StepOutcome::Done)]);
+}
+
+#[test]
+fn a_no_tells_the_step_it_leads_to_what_was_answered() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let launch = group(&mut core, "launch", &[ada]);
+    let mut spec = gate(
+        launch,
+        vec![
+            StepKind::Decide {
+                agent: ada,
+                question: "Is it ready?\nanswer No.  Two tests fail.".into(),
+                on_no: Some(StepId(3)),
+            },
+            StepKind::Post { text: "Shipping.".into() },
+            StepKind::Ask { agent: ada, text: "Fix them.".into(), on_fail: None },
+        ],
+    );
+    spec.steps[1].next = Next::End;
+    let flow = create_workflow(&mut core, spec);
+    core.execute(Command::RunWorkflow { workflow: flow }).unwrap();
+    settle(&mut core);
+    assert_eq!(status_of(&core, flow), Some(RunStatus::Done));
+    // The fake agent echoes the step's prompt.
+    let fixing = replies(&core, launch, ada).pop().unwrap_or_default();
+    assert!(
+        fixing.ends_with(
+            "asks you to do this:\nFix them.\n\nYou're here because Ada answered no to \u{201c}Is it ready? answer No. \
+             Two tests fail.\u{201d}: No. Two tests fail.\n\nWhen you are done, reply in the channel with what you did."
+        ),
+        "{fixing}"
+    );
+}
+
+/// A run of "Gate": wait as `wait` says, then post "Time's up." Returns the run's resume time.
+fn start_waiting(core: &mut Core, launch: ChannelId, wait: WaitFor) -> (WorkflowId, Timestamp) {
+    let flow = create_workflow(
+        core,
+        gate(launch, vec![StepKind::Wait { wait }, StepKind::Post { text: "Time's up.".into() }]),
+    );
+    core.execute(Command::RunWorkflow { workflow: flow }).unwrap();
+    settle(core);
+    let run = core.active_run(flow).unwrap_or_else(|| panic!("the run didn't wait"));
+    assert_eq!(run.status, RunStatus::Running);
+    assert_eq!(path_of(Some(run)), [(1, 1, StepOutcome::Waiting)]);
+    (flow, run.resume_at.unwrap_or_else(|| panic!("no time to go on")))
+}
+
+fn launch_with_ada(core: &mut Core, dir: &Path) -> ChannelId {
+    let ada = create(core, spec("Ada", dir, ""));
+    group(core, "launch", &[ada])
+}
+
+#[test]
+fn a_wait_for_minutes_goes_on_when_its_time_comes() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let launch = launch_with_ada(&mut core, dir.path());
+    let before = Timestamp::now();
+    let (flow, resume_at) = start_waiting(&mut core, launch, WaitFor::Minutes { minutes: 30 });
+    let half_hour = 30 * 60_000;
+    assert!((before.0 + half_hour..=Timestamp::now().0 + half_hour).contains(&resume_at.0), "{resume_at:?}");
+
+    assert!(!core.resume_waiting_runs(Timestamp(resume_at.0 - 1)), "not a moment early");
+    assert!(!notices(&core, launch).contains(&"Time's up.".to_string()));
+    assert!(core.resume_waiting_runs(resume_at));
+    assert!(!core.resume_waiting_runs(resume_at), "and only once");
+    assert_eq!(status_of(&core, flow), Some(RunStatus::Done));
+    assert_eq!(path_of(core.last_run(flow)), [(1, 1, StepOutcome::Done), (2, 2, StepOutcome::Done)]);
+    assert_eq!(core.last_run(flow).and_then(|r| r.resume_at), None);
+    assert!(notices(&core, launch).contains(&"Time's up.".to_string()));
+}
+
+#[test]
+fn a_wait_until_a_time_goes_on_the_next_time_the_clock_says_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    core.set_time_zone(rtveli_core::TimeZone::UTC);
+    let launch = launch_with_ada(&mut core, dir.path());
+    let before = Timestamp::now();
+    let (flow, resume_at) = start_waiting(&mut core, launch, WaitFor::Until { hour: 9, minute: 15 });
+    const DAY: i64 = 24 * 60 * 60_000;
+    assert_eq!(resume_at.0.rem_euclid(DAY), (9 * 60 + 15) * 60_000, "09:15 UTC");
+    assert!(resume_at.0 > before.0 && resume_at.0 <= before.0 + DAY, "within the next day: {resume_at:?}");
+
+    assert!(!core.resume_waiting_runs(Timestamp(resume_at.0 - 60_000)));
+    assert!(core.resume_waiting_runs(Timestamp(resume_at.0 + 60_000)), "late is fine");
+    assert_eq!(status_of(&core, flow), Some(RunStatus::Done));
+}
+
+#[test]
+fn editing_the_wait_a_run_is_in_times_it_again_from_when_the_step_started() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    core.set_time_zone(rtveli_core::TimeZone::UTC);
+    let launch = launch_with_ada(&mut core, dir.path());
+    let (flow, _) = start_waiting(&mut core, launch, WaitFor::Minutes { minutes: 30 });
+    let started = core.active_run(flow).unwrap().path[0].started_at;
+    let rewait = |core: &mut Core, wait: WaitFor| {
+        let mut edited = core.workflow(flow).unwrap().spec.clone();
+        edited.steps[0].kind = StepKind::Wait { wait };
+        core.execute(Command::UpdateWorkflow { workflow: flow, spec: edited }).unwrap();
+        core.active_run(flow).unwrap().resume_at.unwrap_or_else(|| panic!("no time to go on"))
+    };
+
+    assert_eq!(rewait(&mut core, WaitFor::Minutes { minutes: 2 }), Timestamp(started.0 + 2 * 60_000));
+    const DAY: i64 = 24 * 60 * 60_000;
+    let until = rewait(&mut core, WaitFor::Until { hour: 9, minute: 15 });
+    assert_eq!(until.0.rem_euclid(DAY), (9 * 60 + 15) * 60_000, "09:15 UTC");
+    assert!(until.0 > started.0 && until.0 <= started.0 + DAY, "the first 09:15 after it started: {until:?}");
+
+    let resume_at = rewait(&mut core, WaitFor::Minutes { minutes: 1 });
+    assert_eq!(resume_at, Timestamp(started.0 + 60_000));
+    assert_eq!(path_of(core.active_run(flow)), [(1, 1, StepOutcome::Waiting)], "still the same wait");
+    assert!(core.resume_waiting_runs(resume_at));
+    assert_eq!(status_of(&core, flow), Some(RunStatus::Done));
+}
+
+#[test]
+fn a_waiting_run_keeps_waiting_across_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("rtveli.db");
+    let (launch, flow, resume_at) = {
+        let mut core = open(&db);
+        let launch = launch_with_ada(&mut core, dir.path());
+        let (flow, resume_at) = start_waiting(&mut core, launch, WaitFor::Minutes { minutes: 10 });
+        (launch, flow, resume_at)
+    };
+
+    let mut core = open(&db);
+    let run = core.active_run(flow).unwrap_or_else(|| panic!("the wait was lost"));
+    assert_eq!((run.status, run.resume_at), (RunStatus::Running, Some(resume_at)));
+    assert_eq!(path_of(Some(run)), [(1, 1, StepOutcome::Waiting)]);
+    assert!(core.resume_waiting_runs(resume_at));
+    assert_eq!(status_of(&core, flow), Some(RunStatus::Done));
+    assert!(notices(&core, launch).contains(&"Time's up.".to_string()));
+}
+
+#[test]
+fn a_waiting_run_can_be_stopped() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let launch = launch_with_ada(&mut core, dir.path());
+    let (flow, resume_at) = start_waiting(&mut core, launch, WaitFor::Minutes { minutes: 5 });
+    core.execute(Command::Cancel { channel: launch }).unwrap();
+    assert_eq!(status_of(&core, flow), Some(RunStatus::Cancelled));
+    assert_eq!(path_of(core.last_run(flow)), [(1, 1, StepOutcome::Stopped)]);
+    assert!(!core.resume_waiting_runs(resume_at), "nothing left to go on");
+}
+
+#[test]
+fn a_post_step_posts_its_text_and_goes_on_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let launch = group(&mut core, "launch", &[ada]);
+    let post = StepKind::Post { text: "  @Ada, the release starts at noon.  ".into() };
+    let approve = StepKind::Approve { text: "Start the release?".into(), on_reject: None };
+    let flow = create_workflow(&mut core, gate(launch, vec![post, approve]));
+    core.execute(Command::RunWorkflow { workflow: flow }).unwrap();
+    assert_eq!(status_of(&core, flow), Some(RunStatus::AwaitingApproval), "on to the next step in one go");
+    assert_eq!(path_of(core.active_run(flow)), [(1, 1, StepOutcome::Done), (2, 2, StepOutcome::Waiting)]);
+    assert!(notices(&core, launch).contains(&"@Ada, the release starts at noon.".to_string()));
+    settle(&mut core);
+    assert!(replies(&core, launch, ada).is_empty(), "a mention in a post starts no one");
+}
+
 #[test]
 fn a_run_follows_its_step_through_an_edit() {
     let dir = tempfile::tempdir().unwrap();

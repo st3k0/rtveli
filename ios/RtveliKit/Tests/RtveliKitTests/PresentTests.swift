@@ -344,6 +344,13 @@ private func snapshotFixture() throws -> Snapshot { try decode(Snapshot.self, "s
     #expect(Clock.day(noon - 72 * 60 * minute, now: now, calendar: utc) != "Yesterday")
 }
 
+@Test func aWaitSaysWhenItGoesOnWithTheDayWhenNotToday() {
+    let now = Date(timestamp: noon), soon = noon + 60 * minute, later = noon + 48 * 60 * minute
+    #expect(Clock.upcoming(soon, now: now, calendar: utc) == "13:00")
+    #expect(Clock.upcoming(later, now: now, calendar: utc) == "Thu 12:00")
+    #expect(Clock.upcoming(noon + 49 * 60 * minute + 5 * minute, now: now, calendar: utc) == "Thu 13:05")
+}
+
 @Test func translationsFillPlaceholdersAndPickPluralForms() {
     let russian = I18n.Words(
         id: "ru",

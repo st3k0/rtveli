@@ -301,6 +301,19 @@ in the computer's time zone, computed with `jiff` so daylight-saving changes com
 - **Steps.** `Ask` posts the step in the channel and queues it for the agent as a turn; the step is done
   when that turn ends well. The run id travels with the work, so a step that falls back to another
   provider stays part of its run. `Approve` posts an approval card and waits, as long as it takes.
+  `Decide` is an `Ask` whose prompt ends with `prompt::DECIDE_LINE` ("Start your reply with the
+  English word Yes or No, then say why in a sentence or two.") instead of asking what was done; the
+  line is kept when the work moves to a fallback. When the turn ends, only that turn's replies, from
+  the agent whose session it was, are read, in order: the first piece whose first word, past quotes,
+  markdown and a leading "Answer:", is yes, y, yeah or yep goes on by `next`, and no, n or nope by
+  `on_no`; with neither, the run fails ("step 2's answer wasn't yes or no"). A no tells the step it
+  leads to what was asked and answered (`Branched::Decided`). Its path entry is
+  `StepOutcome::Decided { yes }`. Editing a `Wait` a run is in works `resume_at` out again from when
+  the step started. `Wait` (`WaitFor::Minutes`, 1 to 10080, or
+  `WaitFor::Until` an hour and minute, the next time the computer's clock shows it, as schedules
+  are) keeps the run `Running` with a `resume_at`, and `Core::poll` takes the run on once that has
+  passed. `Post` posts its text in the channel as a notice from the workflow and goes on in the same
+  step; it is never a turn, so an @mention in it starts no one.
   Each step carries an id, unique within its workflow and kept across edits (the core gives one to
   any step sent without it, or with an id an earlier step already has), and an optional position on
   a canvas, for editors.
@@ -309,7 +322,9 @@ in the computer's time zone, computed with `jiff` so daylight-saving changes com
   `next` that only says what the list already does. A step that goes wrong can branch: an `Approve`
   step's `on_reject` and an `Ask` step's `on_fail` name the step to go to when it's rejected, or
   when its turn fails or is stopped; without one, rejecting ends the run as rejected and a failed
-  turn fails it. `WorkflowSpec::validate` checks that every link leads to a step that exists, that
+  turn fails it. A `Decide` step's `on_no` is where a no goes; without one, a no stops the run
+  ("Ada answered no"). The channel says which way a decision went ("goes on to step 3: Ada
+  answered no."). `WorkflowSpec::validate` checks that every link leads to a step that exists, that
   every step can be reached from the first by `next` and branches, and that `next` links alone
   never go round in a circle (the error names the steps in it). A loop through a branch is allowed,
   since a person rejecting or a step failing is what sends the run round; to keep one from running
@@ -363,6 +378,11 @@ in the computer's time zone, computed with `jiff` so daylight-saving changes com
   (`last_step_id`, raised on load to cover the steps, where its runs ended and the steps in their
   paths), and a save that sends
   a removed step's id for a new step gets a fresh one, with its links rewritten.
+  The palette offers the five kinds; on a canvas narrower than 640pt it folds into one **Add a
+  step** menu (`ui/workflow_palette.rs`). What differs between kinds, their card's words (a
+  decision's "Yes" port and "If no" branch) and their fields in the panel, lives in
+  `ui/workflow_kinds.rs` on the desktop and in `web/workflow_kinds.js`, palette included, on the
+  web. A run on a Wait step shows "Waiting until 09:12" on its card, from the run's `resume_at`.
 - **Undo.** Both editors keep a history of whole drafts (at most 100) for the workflow being edited:
   each change to the draft is one step, typing in one field is one step per visit, and arrow moves of
   the selected cards join until the selection changes. The camera, the selection and runs aren't in
@@ -379,10 +399,11 @@ in the computer's time zone, computed with `jiff` so daylight-saving changes com
   with the step's id and number, when it started and finished, and its `StepOutcome` (running,
   waiting, done, approved, rejected with the note, failed with why, stopped). They're stored in
   `workflow_run_steps` (migration 28), written with the run in one transaction, so a branch or a
-  loop is just the next entry; runs from before have an empty path. An edit that removes the step a run is on, or turns it into another kind, stops the run
+  loop is just the next entry; runs from before have an empty path. A run on a `Wait` step keeps
+  when it goes on in `Run.resume_at` (migration 29), so the wait outlasts a restart. An edit that removes the step a run is on, or turns it into another kind, stops the run
   (Cancelled) and says so; so does taking the run's step out of its agent's queue, which isn't a
-  failure and doesn't follow `on_fail`. On start, a run waiting for approval keeps
-  waiting (unless its step is gone or is no longer an approval, when it fails); a run that was
+  failure and doesn't follow `on_fail`. On start, a run waiting for approval or on a
+  `Wait` keeps waiting (unless its step is gone or is no longer that kind, when it fails); a run that was
   mid-step lost its agent's session, so it ends as failed and says why.
 - **History.** `Workspace::workflow_runs` gives a workflow's latest 20 runs, newest first (on a server
   `GET /api/workflows/{id}/runs`, for anyone signed in). The snapshot carries only each workflow's

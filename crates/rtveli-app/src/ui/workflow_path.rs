@@ -1,7 +1,7 @@
 //! A run's path, every step it went through in order: how often the canvas's cards ran, the
 //! lines it took between them, and the panel's step-by-step list.
 
-use rtveli_core::model::{AgentId, Run, RunStep, StepKind, StepOutcome};
+use rtveli_core::model::{AgentId, Run, RunStep, StepKind, StepOutcome, Timestamp};
 use rtveli_i18n::{tr, trf};
 use rune::{El, col, row, spacer, text};
 use rune_kit::Kit;
@@ -34,8 +34,11 @@ impl Path {
             .windows(2)
             .zip(cards.windows(2))
             .filter_map(|(steps, cards)| {
-                // A step that was rejected or failed went on by its branch.
-                let branch = matches!(steps[0].outcome, StepOutcome::Rejected { .. } | StepOutcome::Failed { .. });
+                // A step that was rejected, failed or answered no went on by its branch.
+                let branch = matches!(
+                    steps[0].outcome,
+                    StepOutcome::Rejected { .. } | StepOutcome::Failed { .. } | StepOutcome::Decided { yes: false }
+                );
                 Some((cards[0]?, cards[1]?, branch))
             })
             .collect();
@@ -90,44 +93,64 @@ fn count_chip(count: usize, key: String, k: &Kit) -> El {
         .child(text(word).key(key).font(k.ty.small_medium).color(k.c.text_muted))
 }
 
-/// Who did a step of the run: its agent, or you for an approval. A step taken out of the draft
-/// but still in the saved workflow is named from there; one in neither has nothing to name it by.
-fn who(app: &App, at: Option<usize>, step: &RunStep) -> String {
-    let name = |agent: Option<AgentId>| {
-        agent.and_then(|a| app.core.agent(a)).map_or_else(|| tr("No agent"), |a| a.name().to_string())
-    };
+/// The kind of step the run went through, and its agent: from the draft's card, or for a step
+/// taken out of the draft, from the saved workflow. `None` when it's in neither.
+fn kind_of(app: &App, at: Option<usize>, step: &RunStep) -> Option<(StepType, Option<AgentId>)> {
     if let Some(s) = at.and_then(|i| app.workflow_editor.steps.get(i)) {
-        return match s.kind {
-            StepType::Approve => tr("Your approval"),
-            StepType::Ask => name(s.agent),
-        };
+        return Some((s.kind, s.agent));
     }
-    let saved = app.workflow_editor.workflow.and_then(|id| app.core.workflow(id));
-    match saved.and_then(|w| w.spec.steps.iter().find(|s| s.id == step.step)).map(|s| &s.kind) {
-        Some(StepKind::Approve { .. }) => tr("Your approval"),
-        Some(StepKind::Ask { agent, .. }) => name(Some(*agent)),
+    let saved = app.workflow_editor.workflow.and_then(|id| app.core.workflow(id))?;
+    let step = saved.spec.steps.iter().find(|s| s.id == step.step)?;
+    let kind = match step.kind {
+        StepKind::Ask { .. } => StepType::Ask,
+        StepKind::Decide { .. } => StepType::Decide,
+        StepKind::Approve { .. } => StepType::Approve,
+        StepKind::Wait { .. } => StepType::Wait,
+        StepKind::Post { .. } => StepType::Post,
+    };
+    Some((kind, step.agent()))
+}
+
+/// Who did a step of the run: its agent, you for an approval, or what a Wait or a Post is. One
+/// in neither the draft nor the saved workflow has nothing to name it by.
+fn who(app: &App, kind: Option<(StepType, Option<AgentId>)>) -> String {
+    match kind {
+        Some((StepType::Approve, _)) => tr("Your approval"),
+        Some((StepType::Ask | StepType::Decide, agent)) => {
+            agent.and_then(|a| app.core.agent(a)).map_or_else(|| tr("No agent"), |a| a.name().to_string())
+        }
+        Some((kind @ (StepType::Wait | StepType::Post), _)) => super::workflow_kinds::kind_words(kind).1,
         None => tr("No longer in this workflow"),
     }
 }
 
 /// The colour of what became of the run at a step: the ones that are going on or went wrong
-/// stand out, the rest stay quiet.
-fn outcome_ink(outcome: &StepOutcome, k: &Kit) -> rune::Color {
+/// stand out, the rest stay quiet. A Wait waiting is going on, as a step at work is.
+fn outcome_ink(outcome: &StepOutcome, wait: bool, k: &Kit) -> rune::Color {
     match outcome {
         StepOutcome::Running => k.c.info.fg,
+        StepOutcome::Waiting if wait => k.c.info.fg,
         StepOutcome::Waiting => k.c.warning.fg,
         StepOutcome::Failed { .. } => k.c.danger.fg,
         _ => k.c.text_muted,
     }
 }
 
-/// What became of the run at a step.
-fn outcome_word(outcome: &StepOutcome) -> String {
+/// What became of the run at a step. A Wait says until when while it waits (`until`, the time
+/// the run goes on), and that it waited once done.
+fn outcome_word(outcome: &StepOutcome, wait: bool, until: Option<String>) -> String {
     match outcome {
+        StepOutcome::Waiting if wait => match until {
+            Some(time) => trf("Waiting until {time}", &[("time", &time)]),
+            None => tr("Waiting"),
+        },
+        StepOutcome::Done if wait => tr("Waited"),
         StepOutcome::Running => tr("Working"),
         StepOutcome::Waiting => tr("Waiting for you"),
         StepOutcome::Done => tr("Done"),
         StepOutcome::Approved => tr("Approved"),
+        StepOutcome::Decided { yes: true } => tr("Answered yes"),
+        StepOutcome::Decided { yes: false } => tr("Answered no"),
         StepOutcome::Rejected { note: Some(note) } if !note.trim().is_empty() => {
             trf("Rejected: “{note}”", &[("note", note.trim())])
         }
@@ -145,10 +168,15 @@ pub(super) fn list(app: &App, run: &Run, k: &Kit) -> Option<El> {
         return None;
     }
     let mut list = col().key(format!("workflow-path-{}", run.id.0)).w_full().gap(0.0);
+    let last = run.path.len() - 1;
     for (n, step) in run.path.iter().enumerate() {
         let at = card(app, step);
-        let who = who(app, at, step);
-        let outcome = outcome_word(&step.outcome);
+        let kind = kind_of(app, at, step);
+        let who = who(app, kind);
+        let wait = matches!(kind, Some((StepType::Wait, _)));
+        // Only the step the run is on now can be waiting for its time.
+        let until = run.resume_at.filter(|_| n == last).map(|at| super::time::until(at, Timestamp::now()));
+        let outcome = outcome_word(&step.outcome, wait, until);
         let time = super::time::clock(step.started_at);
         let number = step.number.to_string();
         let key = format!("workflow-path-{}-{n}", run.id.0);
@@ -162,15 +190,10 @@ pub(super) fn list(app: &App, run: &Run, k: &Kit) -> Option<El> {
             )
             .child(spacer())
             .child(text(time.clone()).font(k.ty.small).color(k.c.text_faint));
-        let mut item = col()
-            .key(key)
-            .w_full()
-            .gap(2.0)
-            .px(8.0)
-            .py(6.0)
-            .radius(style::R_ROW)
-            .child(line)
-            .child(text(outcome.clone()).font(k.ty.small).color(outcome_ink(&step.outcome, k)).wrap().w_full());
+        let mut item =
+            col().key(key).w_full().gap(2.0).px(8.0).py(6.0).radius(style::R_ROW).child(line).child(
+                text(outcome.clone()).font(k.ty.small).color(outcome_ink(&step.outcome, wait, k)).wrap().w_full(),
+            );
         if let Some(i) = at {
             let label = trf(
                 "Step {number}, {who}: {outcome}, {time}",
@@ -186,4 +209,22 @@ pub(super) fn list(app: &App, run: &Run, k: &Kit) -> Option<El> {
         list = list.child(item);
     }
     Some(list)
+}
+
+#[cfg(test)]
+mod tests {
+    use rtveli_core::model::StepOutcome;
+
+    use super::outcome_word;
+
+    #[test]
+    fn a_wait_says_until_when_and_then_that_it_waited() {
+        let until = Some("09:12".to_string());
+        assert_eq!(outcome_word(&StepOutcome::Waiting, true, until.clone()), "Waiting until 09:12");
+        assert_eq!(outcome_word(&StepOutcome::Done, true, None), "Waited");
+        assert_eq!(outcome_word(&StepOutcome::Waiting, false, until), "Waiting for you", "an approval");
+        assert_eq!(outcome_word(&StepOutcome::Done, false, None), "Done", "a post, or an agent's step");
+        assert_eq!(outcome_word(&StepOutcome::Decided { yes: true }, false, None), "Answered yes");
+        assert_eq!(outcome_word(&StepOutcome::Decided { yes: false }, false, None), "Answered no");
+    }
 }

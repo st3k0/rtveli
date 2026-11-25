@@ -66,8 +66,8 @@ pub(crate) enum Work {
     /// Another agent handed over a task, in message `id`. `depth` counts handoffs in the chain.
     Handoff { id: MessageId, from: String, task: String, depth: u8 },
     /// A workflow's step for the agent, posted as message `id`; its turn ending moves `run` on.
-    /// `branched` says why, when a branch led to the step.
-    Workflow { id: MessageId, run: RunId, workflow: String, text: String, branched: Option<Branched> },
+    /// `branched` says why, when a branch led to the step; `decide` when it asks yes or no.
+    Workflow { id: MessageId, run: RunId, workflow: String, text: String, branched: Option<Branched>, decide: bool },
     /// Interrupted work starts again on another provider; `reason` tells the agent why. `origin`
     /// is the message the interrupted work answered.
     Resume { reason: String, depth: u8, run: Option<RunId>, origin: Option<MessageId> },
@@ -554,9 +554,11 @@ impl Core {
         let trigger = match work {
             Work::Message { text, from, .. } => Trigger::Message { text, from: from.as_deref() },
             Work::Handoff { from, task, .. } => Trigger::Handoff { from, task },
-            Work::Resume { reason, .. } => Trigger::Resume(reason),
-            Work::Workflow { workflow, text, branched, .. } => {
-                Trigger::Workflow { workflow, text, branched: branched.as_ref() }
+            Work::Resume { reason, run, .. } => {
+                Trigger::Resume { reason, decide: run.is_some_and(|run| self.on_decide_step(run)) }
+            }
+            Work::Workflow { workflow, text, branched, decide, .. } => {
+                Trigger::Workflow { workflow, text, branched: branched.as_ref(), decide: *decide }
             }
             Work::Plan { text, .. } => Trigger::Plan(text),
             Work::Attempt { text, from, .. } => Trigger::Message { text, from: from.as_deref() },
@@ -660,7 +662,7 @@ impl Core {
                     team.tokens.remove(token);
                 }
                 if let Some(run) = live.run.filter(|_| live.working) {
-                    self.step_done(run, false, "the agent stopped");
+                    self.step_done(run, false, "the agent stopped", None);
                 }
             }
             if let Some(conversation) = self.conversations.get_mut(&key.channel) {
@@ -719,6 +721,7 @@ impl Core {
         changed |= self.poll_browse();
         changed |= self.follow_pulls();
         changed |= self.run_due_workflows(rtveli_model::Timestamp::now());
+        changed |= self.resume_waiting_runs(rtveli_model::Timestamp::now());
         changed |= self.recheck_budgets();
         let keys: Vec<SessionKey> = self.live.keys().copied().collect();
         let mut finished = Vec::new();
@@ -765,6 +768,7 @@ impl Core {
         self.refresh_branch(key.agent);
         let Some(live) = self.live.get_mut(&key) else { return };
         let (limit, run, stop) = (live.limit.take(), live.run.take(), live.last_stop.take());
+        let turn = super::workflows::StepTurn { agent: key.agent, after: live.seen };
         let planned = std::mem::take(&mut live.planning).then_some((live.proposed, live.tripped, live.seen));
         let carried = live.plan_card.take();
         let attempted = live.attempt_card.take().map(|card| (card, live.seen));
@@ -787,7 +791,7 @@ impl Core {
             let stop = stop.unwrap_or_default();
             let why =
                 if stop == "cancelled" { "it was stopped".to_string() } else { format!("the turn ended with {stop}") };
-            self.step_done(run, stop == "end_turn", &why);
+            self.step_done(run, stop == "end_turn", &why, Some(turn));
         }
         self.start_next(key);
     }

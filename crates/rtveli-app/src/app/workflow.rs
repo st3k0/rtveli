@@ -1,7 +1,7 @@
 //! The workflow form's state and the actions on workflows and their runs.
 
 use rtveli_core::model::{
-    AgentId, ChannelId, ChannelKind, Point, Run, RunId, Schedule, Step, StepId, StepKind, Weekday, Workflow,
+    AgentId, ChannelId, ChannelKind, Point, Run, RunId, Schedule, Step, StepId, StepKind, WaitFor, Weekday, Workflow,
     WorkflowId, WorkflowSpec,
 };
 use rtveli_core::{Command, Outcome};
@@ -31,9 +31,13 @@ pub struct WorkflowEditor {
     pub start_at: Point,
     pub camera: Camera,
     pub drag: Option<CanvasDrag>,
-    /// Where the canvas and the palette's chips were drawn, in window points.
+    /// Where the canvas, the palette and each kind's chip (or its row in the "Add a step"
+    /// menu) were drawn, in window points.
     pub viewport: [f32; 4],
-    pub chips: [[f32; 4]; 2],
+    pub palette: [f32; 4],
+    pub chips: [[f32; 4]; 5],
+    /// The narrow palette's "Add a step" menu is open.
+    pub add_menu: bool,
     /// The width of the canvas and panel together, as last drawn.
     pub body_width: f32,
     /// The docked panel hidden; the narrow pane's floating panel shown.
@@ -76,21 +80,66 @@ pub struct StepFields {
     pub at: Point,
     /// The step that runs after it; `None` ends the workflow.
     pub next: Option<usize>,
-    /// Where the run goes if an approval is rejected or an agent's step fails; `None` stops it.
+    /// Where the run goes if an approval is rejected, an agent's step fails or its answer is
+    /// no; `None` stops it. Waits and posts have none.
     pub branch: Option<usize>,
     /// Which card it is while the editor is open, for its keys: unlike its index it stays the
     /// same when another step is removed, and unlike `id` a new step has one.
     pub serial: u32,
     pub kind: StepType,
     pub agent: Option<AgentId>,
+    /// What to do, check, ask or post; unused by a Wait.
     pub text: TextEdit,
+    /// A Wait's: until a time of day rather than for some minutes. Both are kept as typed, so
+    /// switching back and forth loses neither.
+    pub until: bool,
+    pub minutes: TextEdit,
+    pub time: TextEdit,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StepType {
     Ask,
+    Decide,
     Approve,
+    Wait,
+    Post,
 }
+
+impl StepType {
+    /// Every kind, in the palette's order.
+    pub const ALL: [StepType; 5] = [StepType::Ask, StepType::Decide, StepType::Approve, StepType::Wait, StepType::Post];
+
+    /// Its place in [`Self::ALL`], which is its chip's in the palette.
+    pub fn index(self) -> usize {
+        Self::ALL.iter().position(|&k| k == self).unwrap_or(0)
+    }
+
+    /// The word its keys use: `palette-{word}`, `palette-add-{word}`.
+    pub fn word(self) -> &'static str {
+        match self {
+            StepType::Ask => "ask",
+            StepType::Decide => "decide",
+            StepType::Approve => "approval",
+            StepType::Wait => "wait",
+            StepType::Post => "post",
+        }
+    }
+
+    /// Whether an agent does it.
+    pub fn has_agent(self) -> bool {
+        matches!(self, StepType::Ask | StepType::Decide)
+    }
+
+    /// Whether it can go elsewhere than its next step: when it fails, is rejected or answered no.
+    pub fn has_branch(self) -> bool {
+        matches!(self, StepType::Ask | StepType::Decide | StepType::Approve)
+    }
+}
+
+/// How long a new Wait waits, and the time a Wait until starts at.
+const MINUTES: &str = "30";
+const TIME: &str = "09:00";
 
 impl StepFields {
     pub(super) fn new(kind: StepType, agent: Option<AgentId>) -> StepFields {
@@ -101,26 +150,67 @@ impl StepFields {
             branch: None,
             serial: 0,
             kind,
-            agent,
+            agent: agent.filter(|_| kind.has_agent()),
             text: TextEdit::new(""),
+            until: false,
+            minutes: TextEdit::new(MINUTES),
+            time: TextEdit::new(TIME),
         }
     }
 
     fn of(step: &Step) -> StepFields {
         let kind = match step.kind {
             StepKind::Ask { .. } => StepType::Ask,
+            StepKind::Decide { .. } => StepType::Decide,
             StepKind::Approve { .. } => StepType::Approve,
+            StepKind::Wait { .. } => StepType::Wait,
+            StepKind::Post { .. } => StepType::Post,
         };
-        let at = step.at.unwrap_or_default();
+        let (until, minutes, time) = match step.kind {
+            StepKind::Wait { wait: WaitFor::Minutes { minutes } } => (false, minutes.to_string(), TIME.to_string()),
+            StepKind::Wait { wait: WaitFor::Until { hour, minute } } => {
+                (true, MINUTES.to_string(), format!("{hour:02}:{minute:02}"))
+            }
+            _ => (false, MINUTES.to_string(), TIME.to_string()),
+        };
         StepFields {
             id: step.id,
-            at,
+            at: step.at.unwrap_or_default(),
             next: None,
             branch: None,
             serial: 0,
             kind,
             agent: step.agent(),
             text: TextEdit::new(step.text()),
+            until,
+            minutes: TextEdit::new(minutes),
+            time: TextEdit::new(time),
+        }
+    }
+
+    /// A copy with the same fields and none of their focus or typing history.
+    pub(super) fn copy(&self) -> StepFields {
+        StepFields {
+            id: self.id,
+            at: self.at,
+            next: self.next,
+            branch: self.branch,
+            serial: self.serial,
+            kind: self.kind,
+            agent: self.agent,
+            text: TextEdit::new(self.text.text.clone()),
+            until: self.until,
+            minutes: TextEdit::new(self.minutes.text.clone()),
+            time: TextEdit::new(self.time.text.clone()),
+        }
+    }
+
+    /// How long a Wait waits, as typed; `None` when it can't be read.
+    pub fn wait(&self) -> Option<WaitFor> {
+        if self.until {
+            parse_time(&self.time.text).map(|(hour, minute)| WaitFor::Until { hour, minute })
+        } else {
+            self.minutes.text.trim().parse().ok().map(|minutes| WaitFor::Minutes { minutes })
         }
     }
 }
@@ -175,8 +265,14 @@ impl WorkflowEditor {
 
     /// Every field in one line, valid or not, to tell whether the form changed since it opened.
     pub(crate) fn print(&self) -> String {
-        let steps: Vec<_> =
-            self.steps.iter().map(|s| (s.kind, s.agent, s.text.text.as_str(), s.at, s.next, s.branch)).collect();
+        let steps: Vec<_> = self
+            .steps
+            .iter()
+            .map(|s| {
+                let wait = (s.until, s.minutes.text.as_str(), s.time.text.as_str());
+                (s.kind, s.agent, s.text.text.as_str(), wait, s.at, s.next, s.branch)
+            })
+            .collect();
         let fields = (&self.name.text, self.channel, self.scheduled, &self.days, &self.time.text, self.paused);
         format!("{:?}", (fields, steps, self.first, self.start_at))
     }
@@ -199,7 +295,10 @@ impl WorkflowEditor {
         if let Some(loose) = self.steps.iter().enumerate().find(|(i, _)| !order.contains(i)).map(|(_, s)| s) {
             let name = match loose.kind {
                 StepType::Ask => loose.agent.and_then(&name_of).unwrap_or_else(|| tr("Ask an agent")),
+                StepType::Decide => loose.agent.and_then(&name_of).unwrap_or_else(|| tr("Let an agent decide")),
                 StepType::Approve => tr("Your approval"),
+                StepType::Wait => tr("Wait"),
+                StepType::Post => tr("Post a message"),
             };
             return Err(trf(
                 "\u{201c}{name}\u{201d} isn't connected to the other steps. Connect it or remove it.",
@@ -215,13 +314,31 @@ impl WorkflowEditor {
                 let step = &self.steps[i];
                 let branch = linked.branch();
                 let text = step.text.text.clone();
+                let number = order.iter().position(|&o| o == i).map_or(0, |p| p + 1);
                 let kind = match (step.kind, step.agent) {
-                    (StepType::Ask, Some(agent)) => StepKind::Ask { agent, text, on_fail: branch },
-                    (StepType::Ask, None) => {
-                        let number = order.iter().position(|&o| o == i).map_or(0, |p| p + 1);
+                    (StepType::Ask | StepType::Decide, None) => {
                         return Err(trf("Choose the agent for step {number}.", &[("number", &number.to_string())]));
                     }
+                    (StepType::Ask, Some(agent)) => StepKind::Ask { agent, text, on_fail: branch },
+                    (StepType::Decide, Some(agent)) => StepKind::Decide { agent, question: text, on_no: branch },
                     (StepType::Approve, _) => StepKind::Approve { text, on_reject: branch },
+                    (StepType::Post, _) => StepKind::Post { text },
+                    // The core checks a wait it can read; one it can't gets the same words.
+                    (StepType::Wait, _) => match step.wait() {
+                        Some(wait) => StepKind::Wait { wait },
+                        None if step.until => {
+                            return Err(trf(
+                                "Step {number} needs a time between 00:00 and 23:59.",
+                                &[("number", &number.to_string())],
+                            ));
+                        }
+                        None => {
+                            return Err(trf(
+                                "Step {number} can wait from 1 minute to 7 days.",
+                                &[("number", &number.to_string())],
+                            ));
+                        }
+                    },
                 };
                 Ok(Step { at: Some(step.at), kind, ..linked })
             })

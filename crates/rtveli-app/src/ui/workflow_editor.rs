@@ -1,10 +1,10 @@
 //! The workflow editor: its steps on a canvas, the panel beside it with the workflow's name,
 //! channel and schedule, and the footer to save, run now, or delete.
 
-use rtveli_core::model::{ChannelKind, Run, RunStatus, RunTrigger, Weekday};
+use rtveli_core::model::{ChannelKind, Run, RunStatus, RunTrigger, Timestamp, Weekday};
 use rtveli_i18n::{mark, tr, trf, trn};
 use rune::{Cx, El, col, el, row, spacer, text};
-use rune_kit::{Button, ButtonVariant, Checkbox, Field, IconButton, IconButtonVariant, Kit, TextArea, TextInput};
+use rune_kit::{Button, ButtonVariant, Checkbox, IconButton, IconButtonVariant, Kit, TextInput};
 
 use super::{form, header_bar, icons, separator, style};
 use crate::app::{App, Node, StepType, WorkflowEditor};
@@ -123,18 +123,20 @@ fn panel(app: &App, k: &Kit) -> El {
 fn step_title(app: &App, step: usize) -> String {
     let editor = &app.workflow_editor;
     let Some(fields) = editor.steps.get(step) else { return String::new() };
-    match (editor.number(step), fields.kind) {
-        (Some(n), StepType::Ask) => trf("Step {number} \u{b7} Ask an agent", &[("number", &n.to_string())]),
-        (Some(n), StepType::Approve) => trf("Step {number} \u{b7} Wait for approval", &[("number", &n.to_string())]),
-        (None, _) => trf("Not connected \u{b7} {name}", &[("name", &step_name(app, step))]),
+    match editor.number(step) {
+        Some(n) => super::workflow_kinds::title(fields.kind, n),
+        None => trf("Not connected \u{b7} {name}", &[("name", &step_name(app, step))]),
     }
 }
 
-/// Who does a step: its agent's name, or "Your approval".
+/// Who does a step: its agent's name, "Your approval", or for a Wait or a Post its kind.
 fn step_name(app: &App, step: usize) -> String {
     match app.workflow_editor.steps.get(step) {
         Some(s) if s.kind == StepType::Approve => tr("Your approval"),
-        Some(s) => s.agent.and_then(|a| app.core.agent(a)).map(|a| a.name().to_string()).unwrap_or_default(),
+        Some(s) if s.kind.has_agent() => {
+            s.agent.and_then(|a| app.core.agent(a)).map(|a| a.name().to_string()).unwrap_or_default()
+        }
+        Some(s) => super::workflow_kinds::kind_words(s.kind).1,
         None => String::new(),
     }
 }
@@ -162,7 +164,7 @@ fn inspector(app: &App, i: usize, k: &Kit) -> El {
         col().key("workflow-inspector").w_full().padding(style::L).gap(style::XL).child(row().child(back)).child(
             text(step_title(app, i)).key("inspector-title").font(k.ty.ui_medium).color(k.c.text_base).wrap().w_full(),
         );
-    if step.kind == StepType::Ask {
+    if step.kind.has_agent() {
         let members: Vec<_> = editor
             .channel
             .and_then(|c| app.core.channel(c))
@@ -187,74 +189,22 @@ fn inspector(app: &App, i: usize, k: &Kit) -> El {
         };
         fields = fields.child(form::group(mark("Agent"), "", agents, k));
     }
-    let (label, placeholder) = match step.kind {
-        StepType::Ask => {
-            (tr("What to do"), tr("What to do. For example: Write this week's report in report.md, from the git log."))
-        }
-        StepType::Approve => {
-            (tr("What to check"), tr("What to check before going on. For example: Read report.md. Publish it?"))
-        }
-    };
-    let area = TextArea::new(&step.text)
-        .placeholder(placeholder)
-        .label(label.clone())
-        .width(None)
-        .rows(4)
-        .on_edit(move |s: &mut App| &mut s.workflow_editor.steps[i].text)
-        .build(k)
-        .key("step-text");
-    fields = fields.child(Field::new().label(label).control(area).build(k));
-    let choice = |key: String, label: String, chosen: bool| {
-        style::list_row(key, label.clone(), chosen, k)
-            .child(text(label).font(k.ty.ui).color(k.c.text_base).truncate().shrink())
-    };
+    fields = fields.child(super::workflow_kinds::field(app, i, k));
     let mut next = col().key("step-next").w_full().gap(2.0).child(
-        choice("step-next-none".into(), tr("Nothing, the workflow ends here"), step.next.is_none())
+        choice("step-next-none".into(), tr("Nothing, the workflow ends here"), step.next.is_none(), k)
             .on_press(move |s: &mut App| s.set_step_next(i, None)),
     );
     for j in (0..editor.steps.len()).filter(|&j| j != i && !editor.would_loop(Node::Step(i), j)) {
         next = next.child(
-            choice(format!("step-next-{}", editor.steps[j].serial), next_label(app, j), step.next == Some(j))
+            choice(format!("step-next-{}", editor.steps[j].serial), next_label(app, j), step.next == Some(j), k)
                 .on_press(move |s: &mut App| s.set_step_next(i, Some(j))),
         );
     }
-    fields = fields.child(form::group(
-        mark("Goes on to"),
-        mark("The step after this one. You can also drag from the dot on its bottom edge."),
-        next,
-        k,
-    ));
-    let mut branch = col().key("step-branch").w_full().gap(2.0).child(
-        choice("step-branch-none".into(), tr("Stop the workflow"), editor.branch_of(i).is_none())
-            .on_press(move |s: &mut App| s.set_step_branch(i, None)),
-    );
-    for j in (0..editor.steps.len()).filter(|&j| j != i) {
-        branch = branch.child(
-            choice(
-                format!("step-branch-{}", editor.steps[j].serial),
-                next_label(app, j),
-                editor.branch_of(i) == Some(j),
-            )
-            .on_press(move |s: &mut App| s.set_step_branch(i, Some(j))),
-        );
+    let (label, help) = super::workflow_kinds::next_words(step.kind);
+    fields = fields.child(form::group(label, help, next, k));
+    if let Some((label, help)) = super::workflow_kinds::branch_words(step.kind) {
+        fields = fields.child(branch_list(app, i, label, help, k));
     }
-    let (label, help) = match step.kind {
-        StepType::Approve => (
-            mark("If rejected, go to"),
-            mark(
-                "Where the workflow goes when you reject this step. You can also drag from the dot on its right \
-                 edge.",
-            ),
-        ),
-        StepType::Ask => (
-            mark("If it fails, go to"),
-            mark(
-                "Where the workflow goes when this step doesn't finish. You can also drag from the dot on its right \
-                 edge.",
-            ),
-        ),
-    };
-    fields = fields.child(form::group(label, help, branch, k));
     let mut actions = row().gap(style::S).flex_wrap();
     if app.core.place().can_manage() {
         actions = actions.child(
@@ -278,6 +228,34 @@ fn inspector(app: &App, i: usize, k: &Kit) -> El {
                 .key("step-remove"),
         ),
     )
+}
+
+/// A choice in one of the inspector's lists of steps.
+fn choice(key: String, label: String, chosen: bool, k: &Kit) -> El {
+    style::list_row(key, label.clone(), chosen, k)
+        .child(text(label).font(k.ty.ui).color(k.c.text_base).truncate().shrink())
+}
+
+/// Where step `i` goes when it's rejected, fails or is answered no: "Stop the workflow", or
+/// any other step.
+fn branch_list(app: &App, i: usize, label: &str, help: &str, k: &Kit) -> El {
+    let editor = &app.workflow_editor;
+    let mut branch = col().key("step-branch").w_full().gap(2.0).child(
+        choice("step-branch-none".into(), tr("Stop the workflow"), editor.branch_of(i).is_none(), k)
+            .on_press(move |s: &mut App| s.set_step_branch(i, None)),
+    );
+    for j in (0..editor.steps.len()).filter(|&j| j != i) {
+        branch = branch.child(
+            choice(
+                format!("step-branch-{}", editor.steps[j].serial),
+                next_label(app, j),
+                editor.branch_of(i) == Some(j),
+                k,
+            )
+            .on_press(move |s: &mut App| s.set_step_branch(i, Some(j))),
+        );
+    }
+    form::group(label, help, branch, k)
 }
 
 /// Several cards selected: how many, and what can be done to them all.
@@ -515,7 +493,10 @@ fn past_runs(app: &App, k: &Kit) -> El {
         let step = (run.step + 1).to_string();
         let step = [("step", step.as_str())];
         let word = match run.status {
-            RunStatus::Running => tr("Running"),
+            RunStatus::Running => match run.resume_at {
+                Some(at) => trf("Waiting until {time}", &[("time", &super::time::until(at, Timestamp::now()))]),
+                None => tr("Running"),
+            },
             RunStatus::AwaitingApproval => trf("Waiting for approval at step {step}", &step),
             RunStatus::Done => tr("Done"),
             RunStatus::Rejected => trf("Rejected at step {step}", &step),
@@ -601,7 +582,10 @@ fn status_line(app: &App, workflow: rtveli_core::model::WorkflowId, k: &Kit) -> 
     }
     if let Some(run) = app.core.last_run(workflow) {
         let state = match run.status {
-            RunStatus::Running => tr("running now"),
+            RunStatus::Running => match run.resume_at {
+                Some(at) => trf("waiting until {time}", &[("time", &super::time::until(at, Timestamp::now()))]),
+                None => tr("running now"),
+            },
             RunStatus::AwaitingApproval => {
                 trf("waiting for your approval (step {step})", &[("step", &(run.step + 1).to_string())])
             }

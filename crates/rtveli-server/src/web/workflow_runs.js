@@ -23,15 +23,16 @@ function flowRuns(C) {
   }
   const ENDS = { failed: "failed", rejected: "rejected", cancelled: "stopped" };
   // What the canvas shows: where a past run picked in the panel ended, or else the live run's step,
-  // working or waiting for you.
+  // working, waiting for you, or waiting until a time ("until").
   function runShown(f) {
     if (f.pastRun) return { run: f.pastRun, card: stepOf(f, f.pastRun), kind: ENDS[f.pastRun.status] ?? null, live: false };
     const r = C.saved(f)?.run;
-    return r ? { run: r, card: stepOf(f, r), kind: r.status === "awaiting_approval" ? "waiting" : "working", live: true } : null;
+    return r ? { run: r, card: stepOf(f, r), kind: r.status === "awaiting_approval" ? "waiting" : r.resume_at ? "until" : "working", live: true } : null;
   }
-  function chipWord(kind) {
+  function chipWord(kind, run) {
     switch (kind) {
       case "working": return tr("Working");
+      case "until": return C.K().waitingWords(run);
       case "waiting": return tr("Waiting for you");
       case "failed": return tr("Failed here");
       case "rejected": return tr("Rejected here");
@@ -40,8 +41,8 @@ function flowRuns(C) {
   }
   // The run's path on the canvas, as the desktop draws it: how many times each card ran, and the
   // lines it went along, `m{from}>{to}` for a main line and `b{from}>{to}` for a branch. As the
-  // desktop's Path::of, how a step ended says which: rejected or failed went on by its branch,
-  // anything else by its main line. Only lines the draft still has are drawn, so one is lit only
+  // desktop's Path::of, how a step ended says which: rejected, failed or answered no went on by its
+  // branch, anything else by its main line. Only lines the draft still has are drawn, so one is lit only
   // when it's the line the run went by and still leads to the next step on the path; another line
   // that leads there now stays unlit. Runs from before paths were kept mark nothing beyond their
   // end step.
@@ -49,15 +50,15 @@ function flowRuns(C) {
   function pathMarks(f, shown) {
     const counts = new Map(), trod = new Set(), path = shown?.run.path ?? [];
     // Every run starts at Start, so its line to the first step on the path is lit too.
-    let before = path.length ? [C.START, "done"] : null;
+    let before = path.length ? [C.START, { type: "done" }] : null;
     for (const e of path) {
       const n = cardOfStep(f, e.step);
       if (n != null) counts.set(n, (counts.get(n) ?? 0) + 1);
       if (before && before[0] != null && n != null) {
-        const byBranch = before[1] === "rejected" || before[1] === "failed";
+        const o = before[1], byBranch = o.type === "rejected" || o.type === "failed" || (o.type === "decided" && !o.yes);
         trod.add(`${byBranch ? "b" : "m"}${before[0]}>${n}`);
       }
-      before = [n, e.outcome.type];
+      before = [n, e.outcome];
     }
     return { counts, trod };
   }
@@ -74,12 +75,16 @@ function flowRuns(C) {
     }
     if (!shown) card.classList.add("run-visited");
   }
-  // What a step's time on the path came to, in words.
-  function outcomeWord(o) {
+  // What a step's time on the path came to, in words: a Wait step waits until a time, then has
+  // waited, in the run `r`.
+  function outcomeWord(o, s, r) {
+    if (s?.type === "wait" && o.type === "waiting") return C.K().waitingWords(r);
+    if (s?.type === "wait" && o.type === "done") return tr("Waited");
     switch (o.type) {
       case "running": return tr("Working");
       case "waiting": return tr("Waiting for you");
       case "done": return tr("Done");
+      case "decided": return o.yes ? tr("Answered yes") : tr("Answered no");
       case "approved": return tr("Approved");
       case "rejected": return o.note ? trf("Rejected: “{note}”", { note: o.note }) : tr("Rejected");
       case "failed": return trf("Failed: {why}", { why: o.why });
@@ -98,14 +103,15 @@ function flowRuns(C) {
     if (!r?.path?.length) return null;
     const saved = C.saved(f);
     return el("ol", { class: "wf-path", id: `workflow-path-${r.id}` }, r.path.map((e, i) => {
-      const n = cardOfStep(f, e.step);
-      const s = n != null ? f.draft.steps[n] : saved?.steps.find((x) => x.id === e.step);
-      const who = !s ? tr("No longer in this workflow") : s.type === "approve" ? tr("Your approval") : s.agent != null ? agentName(s.agent) : tr("No agent");
-      const time = hhmm(e.started_at), how = outcomeWord(e.outcome);
+      const n = cardOfStep(f, e.step), gone = n == null ? saved?.steps.find((x) => x.id === e.step) : null;
+      const s = n != null ? f.draft.steps[n] : gone ? C.K().fromWire(gone) : null;
+      const who = !s ? tr("No longer in this workflow") : C.K().hasAgent(s.type) && s.agent == null ? tr("No agent") : C.stepName(s);
+      const time = hhmm(e.started_at), how = outcomeWord(e.outcome, s, r);
+      const tone = s?.type === "wait" && e.outcome.type === "waiting" ? "info" : OUTCOME_TONES[e.outcome.type] ?? "";
       const label = trf("Step {number}, {who}: {outcome}, {time}", { number: e.number, who, outcome: how, time });
       const parts = [el("span", { class: "wf-path-step", "aria-hidden": "true" }, trf("Step {number} · {name}", { number: e.number, name: who })),
         el("span", { class: "wf-path-time", "aria-hidden": "true" }, time),
-        el("span", { class: `wf-path-how ${OUTCOME_TONES[e.outcome.type] ?? ""}`, "aria-hidden": "true" }, how)];
+        el("span", { class: `wf-path-how ${tone}`, "aria-hidden": "true" }, how)];
       return el("li", {}, n == null ? el("div", { class: "wf-path-row", id: `workflow-path-${r.id}-${i}`, role: "group", "aria-label": label }, ...parts)
         : el("button", { type: "button", class: "wf-path-row", id: `workflow-path-${r.id}-${i}`, "aria-label": label, onclick: () => goTo(f, n) }, ...parts));
     }));
@@ -133,7 +139,7 @@ function flowRuns(C) {
   // chat, an answer goes), the cards are drawn again.
   function overlayKey(f) {
     const s = runShown(f);
-    return s ? JSON.stringify([s.run.id, s.run.status, s.run.step_id, s.card, s.kind, (s.run.path ?? []).map((e) => `${e.step}:${e.outcome.type}`).join(), noting(s) && state.rejecting.text, waiting(s) && answering(s.run.id, s.run.step_id)]) : "";
+    return s ? JSON.stringify([s.run.id, s.run.status, s.run.step_id, s.run.resume_at, s.card, s.kind, (s.run.path ?? []).map((e) => `${e.step}:${e.outcome.type}`).join(), noting(s) && state.rejecting.text, waiting(s) && answering(s.run.id, s.run.step_id)]) : "";
   }
   // Picking a past run in the panel, or letting it go (null).
   function pickRun(f, r) {
@@ -158,12 +164,13 @@ function flowRuns(C) {
   // and every drawing ask again, so the live pill is built only when what it says changes.
   function drawPill(f) {
     const r = f.pastRun, out = r ? null : away(f);
-    const key = out ? `${out.kind}:${out.card}` : "";
+    const key = out ? `${out.kind}:${out.card}:${out.run.resume_at}` : "";
     if (!r && key === f.pillKey) return;
     f.pillKey = r ? null : key;
     f.runPill.hidden = !r && !out;
     if (out) {
-      f.runPill.replaceChildren(el("i", { class: out.kind === "waiting" ? "warn" : "info" }), el("span", {}, chipWord(out.kind)),
+      const dot = out.kind === "until" ? el("span", { class: "wf-pill-clock" }, icon("clock", 12)) : el("i", { class: out.kind === "waiting" ? "warn" : "info" });
+      f.runPill.replaceChildren(dot, el("span", {}, chipWord(out.kind, out.run)),
         el("button", { type: "button", class: "ghost wf-run-go", id: "workflow-run-show", onclick: () => goTo(f, out.card) }, tr("Show")));
       return;
     }
@@ -173,8 +180,10 @@ function flowRuns(C) {
       el("span", {}, r.trigger === "schedule" ? trf("{time} on schedule", { time }) : trf("{time} by hand", { time })),
       el("button", { type: "button", class: "ghost icon", id: "workflow-run-clear", title: clear, "aria-label": clear, onclick: () => pickRun(f, null) }, icon("x", 14)));
   }
-  // The chip: who (the agent working, or you), the word, and a spinner while it works.
+  // The chip: who (the agent working, or you), the word, and a spinner while it works; a clock
+  // while a Wait step waits.
   function runChip(s, kind, word) {
+    if (kind === "until") return el("span", { class: "wf-chip until" }, icon("clock", 12), el("span", {}, word));
     const me = state.data.me;
     const face = kind === "working" && s.agent != null ? agentFace(s.agent, 16) : kind === "waiting" ? avatar("person", me.id, me.name, 16) : null;
     return el("span", { class: `wf-chip ${kind}${face ? " face" : ""}` }, face, el("span", {}, word),

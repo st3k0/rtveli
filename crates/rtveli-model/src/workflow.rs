@@ -7,6 +7,9 @@ use crate::{AgentId, ChannelId, Timestamp};
 /// The longest workflow name we accept.
 pub const MAX_WORKFLOW_NAME_LEN: usize = 60;
 
+/// The longest a Wait step waits for, in minutes: a week.
+pub const MAX_WAIT_MINUTES: u32 = 7 * 24 * 60;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct WorkflowId(pub i64);
@@ -168,6 +171,41 @@ pub enum StepKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         on_reject: Option<StepId>,
     },
+    /// An agent in the channel answers a yes-or-no `question`. "Yes" goes on by the step's `next`,
+    /// "no" to `on_no`, or ends the run. An answer that is neither, or a turn that fails, fails
+    /// the run.
+    Decide {
+        agent: AgentId,
+        question: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        on_no: Option<StepId>,
+    },
+    /// The run waits, then goes on.
+    Wait { wait: WaitFor },
+    /// The workflow posts `text` in its channel and goes on at once. It mentions no one: an
+    /// `@name` in it starts no agent.
+    Post { text: String },
+}
+
+/// How long a Wait step waits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum WaitFor {
+    /// This many minutes, 1 to [`MAX_WAIT_MINUTES`].
+    Minutes { minutes: u32 },
+    /// Until the next time the clock says this, in the computer's local time zone, as schedules
+    /// go by.
+    Until { hour: u8, minute: u8 },
+}
+
+impl WaitFor {
+    /// Whether a person could have meant it: 1 minute to a week, or a real time of day.
+    pub fn is_valid(&self) -> bool {
+        match *self {
+            WaitFor::Minutes { minutes } => (1..=MAX_WAIT_MINUTES).contains(&minutes),
+            WaitFor::Until { hour, minute } => hour <= 23 && minute <= 59,
+        }
+    }
 }
 
 /// Where a run goes after a step. In JSON: absent for the following step, `"end"`, or a step id.
@@ -242,27 +280,31 @@ impl Step {
         Step { id: StepId::default(), at: None, kind, next: Next::Following }
     }
 
-    /// What the step asks for, whatever its kind.
+    /// What the step asks for, asks or posts, whatever its kind; empty for a Wait.
     pub fn text(&self) -> &str {
         match &self.kind {
-            StepKind::Ask { text, .. } | StepKind::Approve { text, .. } => text,
+            StepKind::Ask { text, .. } | StepKind::Approve { text, .. } | StepKind::Post { text } => text,
+            StepKind::Decide { question, .. } => question,
+            StepKind::Wait { .. } => "",
         }
     }
 
-    /// Where the run goes when this step doesn't go well: an approval rejected (`on_reject`) or
-    /// an agent's turn failed (`on_fail`). `None` ends the run.
+    /// Where the run goes other than by `next`: an approval rejected (`on_reject`), an agent's
+    /// turn failed (`on_fail`), or an agent answered no (`on_no`). `None` ends the run.
     pub fn branch(&self) -> Option<StepId> {
         match self.kind {
             StepKind::Ask { on_fail, .. } => on_fail,
             StepKind::Approve { on_reject, .. } => on_reject,
+            StepKind::Decide { on_no, .. } => on_no,
+            StepKind::Wait { .. } | StepKind::Post { .. } => None,
         }
     }
 
     /// The agent the step asks, if it asks one.
     pub fn agent(&self) -> Option<AgentId> {
         match self.kind {
-            StepKind::Ask { agent, .. } => Some(agent),
-            StepKind::Approve { .. } => None,
+            StepKind::Ask { agent, .. } | StepKind::Decide { agent, .. } => Some(agent),
+            StepKind::Approve { .. } | StepKind::Wait { .. } | StepKind::Post { .. } => None,
         }
     }
 }
@@ -281,8 +323,15 @@ impl WorkflowSpec {
             return Err(WorkflowError::NoSteps);
         }
         for (i, step) in self.steps.iter().enumerate() {
-            if step.text().trim().is_empty() {
-                return Err(WorkflowError::StepEmpty(i + 1));
+            let number = i + 1;
+            match step.kind {
+                StepKind::Wait { wait: wait @ WaitFor::Minutes { .. } } if !wait.is_valid() => {
+                    return Err(WorkflowError::WaitInvalid(number));
+                }
+                StepKind::Wait { wait } if !wait.is_valid() => return Err(WorkflowError::WaitTimeInvalid(number)),
+                StepKind::Wait { .. } => {}
+                _ if step.text().trim().is_empty() => return Err(WorkflowError::StepEmpty(number)),
+                _ => {}
             }
         }
         self.validate_paths()?;
@@ -308,8 +357,12 @@ impl WorkflowSpec {
             }
             if gone(step.branch()) {
                 return Err(match step.kind {
-                    StepKind::Ask { .. } => WorkflowError::FailGone(number),
                     StepKind::Approve { .. } => WorkflowError::RejectGone(number),
+                    StepKind::Decide { .. } => WorkflowError::NoGone(number),
+                    // Only those three have a branch; a Wait or a Post never gets here.
+                    StepKind::Ask { .. } | StepKind::Wait { .. } | StepKind::Post { .. } => {
+                        WorkflowError::FailGone(number)
+                    }
                 });
             }
         }
@@ -440,6 +493,12 @@ pub enum WorkflowError {
     RejectGone(usize),
     #[error("If step {0} fails, it goes to a step that was removed.")]
     FailGone(usize),
+    #[error("If the answer to step {0} is no, it goes to a step that was removed.")]
+    NoGone(usize),
+    #[error("Step {0} can wait from 1 minute to 7 days.")]
+    WaitInvalid(usize),
+    #[error("Step {0} needs a time between 00:00 and 23:59.")]
+    WaitTimeInvalid(usize),
     #[error("Nothing leads to step {0}. Connect it to another step or remove it.")]
     Unreachable(usize),
     /// The step numbers in the circle, in the order the run would go round it.
@@ -483,6 +542,9 @@ pub struct Run {
     pub step_id: StepId,
     pub started_at: Timestamp,
     pub finished_at: Option<Timestamp>,
+    /// When a run on a Wait step goes on; `None` when it isn't waiting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume_at: Option<Timestamp>,
     /// Every step the run has gone through, in order, a step once each time it ran. Empty for
     /// runs from before paths were kept.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -506,10 +568,14 @@ pub struct RunStep {
 pub enum StepOutcome {
     /// An agent is working on the step.
     Running,
-    /// An approval is waiting for the user.
+    /// An approval is waiting for the user, or a Wait step for its time.
     Waiting,
-    /// The agent finished the step.
+    /// The agent finished the step, the wait is over, or the message was posted.
     Done,
+    /// The agent answered a Decide step's question.
+    Decided {
+        yes: bool,
+    },
     Approved,
     Rejected {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -638,6 +704,103 @@ mod tests {
     }
 
     #[test]
+    fn decide_wait_and_post_steps_round_trip() {
+        let decide = Step {
+            id: StepId(1),
+            kind: StepKind::Decide { agent: AgentId(7), question: "Ready?".into(), on_no: Some(StepId(3)) },
+            ..Step::approve("")
+        };
+        let minutes = Step {
+            id: StepId(2),
+            kind: StepKind::Wait { wait: WaitFor::Minutes { minutes: 30 } },
+            ..Step::approve("")
+        };
+        let until = Step {
+            id: StepId(3),
+            kind: StepKind::Wait { wait: WaitFor::Until { hour: 9, minute: 5 } },
+            ..Step::approve("")
+        };
+        let post = Step { id: StepId(4), kind: StepKind::Post { text: "Done for today.".into() }, ..Step::approve("") };
+        let steps = vec![decide, minutes, until, post];
+        let json = serde_json::to_string(&steps).unwrap();
+        assert_eq!(
+            json,
+            r#"[{"id":1,"type":"decide","agent":7,"question":"Ready?","on_no":3},{"id":2,"type":"wait","wait":{"type":"minutes","minutes":30}},{"id":3,"type":"wait","wait":{"type":"until","hour":9,"minute":5}},{"id":4,"type":"post","text":"Done for today."}]"#
+        );
+        assert_eq!(serde_json::from_str::<Vec<Step>>(&json).unwrap(), steps);
+        assert_eq!(
+            (steps[0].agent(), steps[0].branch(), steps[0].text()),
+            (Some(AgentId(7)), Some(StepId(3)), "Ready?")
+        );
+        assert_eq!((steps[1].agent(), steps[1].branch(), steps[1].text()), (None, None, ""));
+        assert_eq!((steps[3].agent(), steps[3].branch(), steps[3].text()), (None, None, "Done for today."));
+
+        let decided = StepOutcome::Decided { yes: false };
+        assert_eq!(serde_json::to_string(&decided).unwrap(), r#"{"type":"decided","yes":false}"#);
+        assert!(!decided.is_open());
+    }
+
+    #[test]
+    fn decide_wait_and_post_steps_are_checked() {
+        let decide = |question: &str, on_no| StepKind::Decide { agent: AgentId(1), question: question.into(), on_no };
+        let wait = |wait| Step { kind: StepKind::Wait { wait }, ..Step::approve("") };
+        let minutes = |minutes| wait(WaitFor::Minutes { minutes });
+        let first = Step::ask(AgentId(1), "Write.");
+
+        let mut spec = steps(vec![
+            Step { kind: decide("Ready?", Some(StepId(3))), ..Step::approve("") },
+            minutes(MAX_WAIT_MINUTES),
+            Step { next: Next::End, kind: StepKind::Post { text: "Not yet.".into() }, ..Step::approve("") },
+        ]);
+        spec.steps[1].next = Next::End;
+        assert_eq!(spec.validate(), Ok(()), "step 3 is reached by the answer no");
+
+        let mut gone = spec.clone();
+        gone.steps[0].kind = decide("Ready?", Some(StepId(9)));
+        assert_eq!(gone.validate(), Err(WorkflowError::NoGone(1)));
+        assert_eq!(
+            WorkflowError::NoGone(1).to_string(),
+            "If the answer to step 1 is no, it goes to a step that was removed."
+        );
+        let mut stranded = spec.clone();
+        stranded.steps[0].kind = decide("Ready?", None);
+        assert_eq!(stranded.validate(), Err(WorkflowError::Unreachable(3)));
+        let mut blank = spec.clone();
+        blank.steps[0].kind = decide(" ", Some(StepId(3)));
+        assert_eq!(blank.validate(), Err(WorkflowError::StepEmpty(1)));
+        let mut blank = spec.clone();
+        blank.steps[2].kind = StepKind::Post { text: "\n".into() };
+        assert_eq!(blank.validate(), Err(WorkflowError::StepEmpty(3)));
+
+        for bad in [minutes(0), minutes(MAX_WAIT_MINUTES + 1)] {
+            assert_eq!(steps(vec![first.clone(), bad]).validate(), Err(WorkflowError::WaitInvalid(2)));
+        }
+        assert_eq!(WorkflowError::WaitInvalid(2).to_string(), "Step 2 can wait from 1 minute to 7 days.");
+        assert_eq!(steps(vec![minutes(1)]).validate(), Ok(()));
+        for (hour, minute) in [(24, 0), (9, 60)] {
+            let late = wait(WaitFor::Until { hour, minute });
+            assert_eq!(steps(vec![first.clone(), late]).validate(), Err(WorkflowError::WaitTimeInvalid(2)));
+        }
+        assert_eq!(WorkflowError::WaitTimeInvalid(2).to_string(), "Step 2 needs a time between 00:00 and 23:59.");
+        assert_eq!(steps(vec![wait(WaitFor::Until { hour: 23, minute: 59 })]).validate(), Ok(()));
+    }
+
+    #[test]
+    fn workflows_and_runs_from_before_these_kinds_still_load() {
+        let steps: Vec<Step> =
+            serde_json::from_str(r#"[{"id":1,"type":"ask","agent":1,"text":"Write it.","on_fail":2},{"id":2,"type":"approve","text":"Ship?"}]"#)
+                .unwrap();
+        assert_eq!(steps[0].branch(), Some(StepId(2)));
+        let run: Run = serde_json::from_str(
+            r#"{"id":1,"workflow":1,"trigger":"manual","status":"running","step":0,"step_id":1,"started_at":5,"finished_at":null}"#,
+        )
+        .unwrap();
+        assert_eq!(run.resume_at, None);
+        let json = serde_json::to_string(&run).unwrap();
+        assert!(!json.contains("resume_at"), "left out unless waiting: {json}");
+    }
+
+    #[test]
     fn steps_saved_without_an_id_or_position_still_load() {
         let steps: Vec<Step> =
             serde_json::from_str(r#"[{"type":"ask","agent":1,"text":"Write it."},{"type":"approve","text":"Ship?"}]"#)
@@ -714,6 +877,7 @@ mod tests {
             step_id: StepId(3),
             started_at: Timestamp(0),
             finished_at: None,
+            resume_at: None,
             path: Vec::new(),
         };
         assert_eq!(spec.step_of(&run), Some(2), "by id, whatever the index says");

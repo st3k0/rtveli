@@ -622,6 +622,37 @@ fn runs_from_before_paths_load_with_an_empty_path() {
 }
 
 #[test]
+fn a_waiting_runs_resume_time_is_kept_and_older_runs_are_not_waiting() {
+    use rtveli_model::{RunTrigger, Timestamp};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rtveli.db");
+    {
+        let mut conn = Connection::open(&path).unwrap();
+        migrations::migrate_to(&mut conn, 28).unwrap();
+        conn.execute_batch(
+            r#"INSERT INTO channels (id, kind, name, created_at, updated_at) VALUES (3, 'group', 'launch', 1, 1);
+               INSERT INTO workflows (id, name, channel_id, definition, created_at, updated_at)
+                   VALUES (5, 'Release', 3, '{"schedule":null,"steps":[{"id":1,"type":"approve","text":"Ship?"}],"enabled":true}', 1, 1);
+               INSERT INTO workflow_runs (workflow_id, trigger, status, step, started_at, step_id)
+                   VALUES (5, 'manual', 'awaiting_approval', 0, 2, 1);"#,
+        )
+        .unwrap();
+    }
+    let mut store = Store::open(&path).unwrap();
+    let old = store.active_runs().unwrap();
+    assert_eq!(old.len(), 1);
+    assert_eq!(old[0].resume_at, None, "a run from before waits isn't waiting on one");
+
+    let mut run = store.create_run(rtveli_model::WorkflowId(5), RunTrigger::Manual).unwrap();
+    run.resume_at = Some(Timestamp(1_800_000));
+    store.update_run(&run).unwrap();
+    assert_eq!(store.latest_run(rtveli_model::WorkflowId(5)).unwrap(), Some(run.clone()));
+    run.resume_at = None;
+    store.update_run(&run).unwrap();
+    assert_eq!(store.latest_run(rtveli_model::WorkflowId(5)).unwrap().unwrap().resume_at, None);
+}
+
+#[test]
 fn people_are_found_by_token_and_tokens_can_change() {
     use rtveli_model::Role;
     let store = Store::open_in_memory().unwrap();

@@ -366,6 +366,11 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (run_id, seq)
     ) STRICT;
     "#,
+    // 29: a run on a Wait step goes on at this time (Unix milliseconds), across restarts. NULL:
+    // it isn't waiting.
+    r#"
+    ALTER TABLE workflow_runs ADD COLUMN resume_at INTEGER;
+    "#,
 ];
 
 /// The schema version this build writes.

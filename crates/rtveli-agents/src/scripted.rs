@@ -4,8 +4,8 @@
 //!
 //! Two personas:
 //! - [`Persona::Echo`] for tests: it echoes the prompt, and keywords trigger behaviours
-//!   ("permission", "edit", `write <file> <text>` and `mcp <tool> <json>` lines, `[slow]`, and
-//!   `[crash]` or `[crash:N]` to fall over mid-turn).
+//!   ("permission", "edit", `write <file> <text>`, `mcp <tool> <json>` and `answer <text>` lines,
+//!   `[slow]`, and `[crash]` or `[crash:N]` to fall over mid-turn).
 //! - [`Persona::Demo`] for trying Rtveli without spending a plan: it answers like a teammate
 //!   (fixes a bug, reviews, writes the weekly notes, asks before deploying, hands work on).
 
@@ -16,6 +16,10 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 const SESSION: &str = "scripted-1";
+
+/// How Rtveli's prompt for a workflow's Decide step asks for its answer; the demo persona answers
+/// yes when it sees it. Rtveli's prompt tests check they still agree.
+pub const DECIDE_ASK: &str = "Start your reply with the English word Yes or No";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Persona {
@@ -200,7 +204,8 @@ struct State {
     /// Its own name and its channel mates, learned from the first prompt of the session.
     name: Option<String>,
     others: Vec<String>,
-    /// Demo turns so far, to keep tool call ids unique within the session (as ACP requires).
+    /// Demo turns and answers so far, to keep tool call ids unique within the session (as ACP
+    /// requires).
     turns: usize,
 }
 
@@ -215,6 +220,20 @@ fn echo_turn<W: Write>(
     cwd: &std::path::Path,
     text: &str,
 ) -> io::Result<&'static str> {
+    // `answer <text>`: reply with just that text, as an agent answering a question does. The last
+    // such line is the newest ask's; one indented in the replayed history counts, so work that
+    // starts again answers as it would have.
+    if let Some(answer) = text.lines().rev().find_map(|l| l.trim_start().strip_prefix("answer ")) {
+        // `[tool]` in it: a tool call between the parts, as a reply comes in pieces around them.
+        state.turns += 1;
+        for (i, part) in answer.split("[tool]").enumerate() {
+            if i > 0 {
+                agent.tool(&format!("a{}-{i}", state.turns), "Read notes.txt", "read", "completed", json!([]))?;
+            }
+            agent.say(part)?;
+        }
+        return Ok("end_turn");
+    }
     agent.say("You said: ")?;
     agent.say(text)?;
     if text.contains("edit") {
@@ -322,6 +341,14 @@ fn demo_turn<W: Write>(
     let ask = request.to_lowercase();
     let has = |words: &[&str]| words.iter().any(|w| ask.contains(w));
     let resumed = prompt.contains("Rtveli moved you") && !prompt.contains("handed you a task:");
+
+    // A workflow's Decide step, asked first or again after a fallback: say yes, so the demo's
+    // workflows go on.
+    if prompt.contains(DECIDE_ASK) {
+        agent.tool(&id("y1"), "Read the latest changes", "read", "completed", json!([]))?;
+        agent.type_out("Yes. I checked the latest changes and the tests pass, so it's good to go on.")?;
+        return Ok("end_turn");
+    }
 
     // One of several trying the same thing: each demo agent goes about it its own way.
     if prompt.contains("trying this too, each on their own") {
@@ -684,5 +711,15 @@ mod tests {
         assert!(mentioned.contains("Approved."));
         let other = demo("What's the weather?");
         assert!(other.contains("scripted demo agent"));
+    }
+
+    #[test]
+    fn the_demo_persona_answers_a_decide_step_with_yes() {
+        let prompt = "The workflow \u{201c}Release\u{201d} asks you to do this:\nFix the failing test?\n\n\
+                      Start your reply with the English word Yes or No, then say why in a sentence or two.";
+        let reply = demo(prompt);
+        let text = reply.lines().last().unwrap_or_default();
+        assert!(text.starts_with("Yes. "), "{reply}");
+        assert!(!reply.contains("Edit src/booking.rs"), "it answers rather than fixing: {reply}");
     }
 }

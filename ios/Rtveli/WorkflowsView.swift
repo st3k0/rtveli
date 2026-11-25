@@ -70,7 +70,8 @@ private struct WorkflowLabel: View {
         VStack(alignment: .leading, spacing: 3) {
             Text(workflow.name).font(Theme.strong).lineLimit(1)
             if let run = workflow.run {
-                Text(run.awaitsApproval ? tr("Waiting for approval") : tr("Running"))
+                Text(run.awaitsApproval ? tr("Waiting for approval")
+                    : run.resumeAt.map { trf("Waiting until {time}", ["time": Clock.upcoming($0)]) } ?? tr("Running"))
                     .font(Theme.small).foregroundStyle(run.awaitsApproval ? Theme.warn : Theme.info)
             } else if let schedule = workflow.schedule {
                 Text(schedule.words).font(Theme.small).foregroundStyle(.secondary)

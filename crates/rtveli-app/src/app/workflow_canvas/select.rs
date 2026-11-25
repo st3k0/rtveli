@@ -3,7 +3,6 @@
 //! workflow picks more than one.
 
 use rtveli_core::model::{Point, StepId};
-use rune::TextEdit;
 use rune::{Drag, KeyEvent, Phase, Tx};
 
 use super::{CanvasDrag, Node, STEP_H, STEP_W, Selected, snap};
@@ -139,9 +138,7 @@ impl WorkflowEditor {
                 next: step.next.map(copy_of),
                 branch: step.branch.map(copy_of),
                 serial: self.next_serial,
-                kind: step.kind,
-                agent: step.agent,
-                text: TextEdit::new(step.text.text.clone()),
+                ..step.copy()
             });
             self.next_serial += 1;
         }

@@ -3,7 +3,7 @@
 
 use rtveli_core::model::Run;
 use rtveli_i18n::tr;
-use rune::{El, el, text};
+use rune::{Color, El, el, icon, text};
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit};
 
 use super::workflow_canvas::pill;
@@ -32,16 +32,16 @@ pub(super) fn past(app: &App, run: &Run, k: &Kit) -> El {
         )
 }
 
-/// The run going on now is at a card out of view: its dot, how it stands, and Show to bring the
-/// card into the middle.
-pub(super) fn show(waiting: bool, k: &Kit) -> El {
-    let (color, word) = if waiting { (k.c.warning.fg, tr("Waiting for you")) } else { (k.c.info.fg, tr("Working")) };
+/// The run going on now is at a card out of view: its dot (or a clock while a Wait waits), how
+/// it stands, in `ink`, and Show to bring the card into the middle.
+pub(super) fn show(word: String, ink: Color, clock: bool, k: &Kit) -> El {
+    let mark = if clock { icon(&icons::CLOCK, 12.0).color(ink) } else { el().size(7.0, 7.0).radius(3.5).fill(ink) };
     pill(k)
         .key("workflow-run-where")
         .pl(style::M)
         .pr(2.0)
         .gap(8.0)
-        .child(el().size(7.0, 7.0).radius(3.5).fill(color))
+        .child(mark)
         .child(text(word).font(k.ty.small).color(k.c.text_base))
         .child(
             Button::new(tr("Show"))

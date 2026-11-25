@@ -21,7 +21,7 @@ function flowPointer(C) {
   function down(f, e) {
     if (e.pointerType === "mouse" && e.button !== 0) return;
     // A run's buttons and note, and the pill, are pressed, never selected or dragged with their card.
-    if (e.target.closest(".wf-zoom, .wf-undo, .wf-line-x, .wf-run-act, .wf-run-pill, .wf-select-mode")) return;
+    if (e.target.closest(".wf-zoom, .wf-undo, .wf-line-x, .wf-run-act, .wf-run-pill, .wf-select-mode, .wf-add-menu")) return;
     const q = viewPoint(f, e);
     f.pointers.set(e.pointerId, q);
     // A drag still going (its pointer's up was lost, or a second finger came) goes back first.
@@ -43,7 +43,7 @@ function flowPointer(C) {
     // Select mode, or Shift or ⌘ (Ctrl off a Mac) with a mouse: the press adds to the selection.
     const adding = owner && (f.picking || (!touch && (e.shiftKey || (C.mac ? e.metaKey : e.ctrlKey))));
     if (chip) f.drag = { kind: "new", type: chip.dataset.add, chip, at: q };
-    else if (label) { select(f, { branch: n }); return; }
+    else if (label) { select(f, label.dataset.link === "line" ? { line: n } : { branch: n }); return; }
     else if (port?.dataset.port === "out") f.drag = { kind: "line", from: n, was: nextOf(d, n), to: outPort(d, n) };
     else if (port?.dataset.port === "branch") f.drag = { kind: "branch", from: n, was: branchOf(d, n), to: branchPort(d, n) };
     else if (card && (touch || !owner)) {
@@ -105,6 +105,8 @@ function flowPointer(C) {
       Object.assign(g, { kind: "pan", from: g.cam });
     }
     if (!g.moved && Math.abs(dx) < SLOP && Math.abs(dy) < SLOP) return;
+    // A row of the "Add a step" menu dragged: the menu goes, and the ghost comes.
+    if (g.menu && !g.moved) closeMessageMenu();
     g.moved = true;
     const z = f.cam.z;
     if (g.kind === "pan") {
@@ -150,8 +152,11 @@ function flowPointer(C) {
       setBranch(d, g.from, g.moved && target != null && target !== g.from ? target : g.was);
       if (!g.moved) select(f, { card: g.from });
     } else if (g.kind === "new") {
-      // Released on its chip it's a press; on the other controls or off the canvas, nothing.
-      if (inside(g.chip, e)) addStep(f, g.type);
+      // Released on its chip (or menu row) it's a press; on the other controls or off the canvas,
+      // nothing.
+      const pressed = inside(g.chip, e);
+      if (g.menu && (pressed || g.moved)) closeMessageMenu();
+      if (pressed) addStep(f, g.type);
       else if (g.moved && inside(f.canvas, e) && !inside(f.palette, e) && !inside(f.zoom, e) && !inside(f.undoPill, e)) {
         add(f, newStep(f, g.type, { x: snap(p[0] - STEP_W / 2), y: snap(p[1] - STEP_H / 2) }), g.into ?? last(d));
       }
@@ -160,6 +165,17 @@ function flowPointer(C) {
     }
     changed(f);
     catchUp(f);
+  }
+  // A press on a row of the palette's "Add a step" menu, which floats outside the canvas: the canvas
+  // takes the pointer, so its release adds the step as a chip's does, or its drag brings the ghost.
+  function fromMenu(f, e, type, row) {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    cancelDrag(f);
+    const q = viewPoint(f, e);
+    f.pointers.set(e.pointerId, q);
+    f.drag = { kind: "new", type, chip: row, at: q, q0: q, moved: false, pointer: e.pointerId, touch: e.pointerType === "touch", menu: true };
+    f.canvas.setPointerCapture(e.pointerId);
+    e.preventDefault();
   }
   // A pointer the canvas lost (cancelled, or its capture taken): it's forgotten, so a stale finger
   // never starts a pinch, and its drag goes back.
@@ -194,5 +210,5 @@ function flowPointer(C) {
     }
   }
 
-  return { down, move, up, lost, cancelDrag, wheel };
+  return { down, move, up, lost, cancelDrag, wheel, fromMenu };
 }

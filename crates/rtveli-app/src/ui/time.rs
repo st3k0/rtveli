@@ -64,6 +64,17 @@ pub fn short(at: Timestamp, now: Timestamp) -> String {
     if date(at).is_some() && date(at) == date(now) { clock(at) } else { day(at, now) }
 }
 
+/// When something waiting will go on: "09:12" today, "Thu 09:00" on another day.
+pub fn until(at: Timestamp, now: Timestamp) -> String {
+    match (date(at), date(now)) {
+        (Some(day), Some(today)) if day != today => {
+            let weekday = WEEKDAYS.get(usize::try_from(day.weekday().to_monday_zero_offset()).unwrap_or(0));
+            trf("{weekday} {time}", &[("weekday", &weekday.map(|w| tr(w)).unwrap_or_default()), ("time", &clock(at))])
+        }
+        _ => clock(at),
+    }
+}
+
 /// A day's short name: "Mon".
 pub fn weekday_short(day: Weekday) -> String {
     tr(WEEKDAYS[monday_zero(day)])
@@ -135,5 +146,14 @@ mod tests {
         {
             assert_eq!(schedule(&at(days)), at(days).describe());
         }
+    }
+
+    #[test]
+    fn a_wait_says_just_the_time_today_and_the_weekday_on_another_day() {
+        let now = Timestamp::now();
+        assert_eq!(until(now, now), clock(now));
+        let later = Timestamp(now.0 + 2 * 24 * 60 * 60 * 1000);
+        let words = until(later, now);
+        assert!(words.ends_with(&clock(later)) && words.len() > clock(later).len(), "{words}");
     }
 }

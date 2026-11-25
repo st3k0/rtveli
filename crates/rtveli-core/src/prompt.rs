@@ -14,6 +14,11 @@ pub const HISTORY_MESSAGES: usize = 30;
 /// Each replayed message is cut to this many characters.
 const MESSAGE_CHARS: usize = 1_500;
 
+/// What a workflow's Decide step ends its prompt with: the reply's first word picks the way. It
+/// says "English" so an agent told to speak another language still starts with a word Rtveli
+/// reads. The demo agent answers when it sees [`rtveli_agents::scripted::DECIDE_ASK`].
+pub const DECIDE_LINE: &str = "Start your reply with the English word Yes or No, then say why in a sentence or two.";
+
 /// Why the turn starts.
 #[derive(Clone, Copy, Debug)]
 pub enum Trigger<'a> {
@@ -22,10 +27,12 @@ pub enum Trigger<'a> {
     Message { text: &'a str, from: Option<&'a str> },
     /// Another agent handed it a task.
     Handoff { from: &'a str, task: &'a str },
-    /// Interrupted work starts again (on another provider); the text says why.
-    Resume(&'a str),
-    /// A workflow's step for the agent; `branched` when a branch led to it.
-    Workflow { workflow: &'a str, text: &'a str, branched: Option<&'a Branched> },
+    /// Interrupted work starts again (on another provider); `reason` says why. `decide` when the
+    /// work was a workflow's Decide step, whose answer must still start with yes or no.
+    Resume { reason: &'a str, decide: bool },
+    /// A workflow's step for the agent; `branched` when a branch led to it, `decide` when it asks
+    /// yes or no.
+    Workflow { workflow: &'a str, text: &'a str, branched: Option<&'a Branched>, decide: bool },
     /// Someone answered the agent's plan: carry it out, or change it. The text says which.
     Plan(&'a str),
 }
@@ -37,6 +44,8 @@ pub enum Branched {
     Rejected { approval: String, note: Option<String> },
     /// Step `step` (counting from 1) didn't finish, for this reason.
     Failed { step: usize, why: String },
+    /// `agent` answered no to a Decide step's `question`, with this reply.
+    Decided { agent: String, question: String, answer: String },
 }
 
 impl Branched {
@@ -50,6 +59,9 @@ impl Branched {
                 format!("You're here because the approval \u{201c}{approval}\u{201d} was rejected, with no note.")
             }
             Branched::Failed { step, why } => format!("You're here because step {step} didn't finish: {why}"),
+            Branched::Decided { agent, question, answer } => {
+                format!("You're here because {agent} answered no to \u{201c}{question}\u{201d}: {answer}")
+            }
         }
     }
 }
@@ -279,18 +291,21 @@ impl Prompt<'_> {
                     "{from} handed you a task:\n{task}\n\nWhen you are done, reply in the channel with what you did."
                 )
             }
-            Trigger::Workflow { workflow, text, branched } => {
+            Trigger::Workflow { workflow, text, branched, decide } => {
                 let because = branched.map(|b| format!("{}\n\n", b.line())).unwrap_or_default();
-                format!(
-                    "The workflow \u{201c}{workflow}\u{201d} asks you to do this:\n{text}\n\n{because}When you are done, \
-                     reply in the channel with what you did."
-                )
+                // A Decide step's reply is read for its first word, so it isn't asked what it did.
+                let ending =
+                    if decide { DECIDE_LINE } else { "When you are done, reply in the channel with what you did." };
+                format!("The workflow \u{201c}{workflow}\u{201d} asks you to do this:\n{text}\n\n{because}{ending}")
             }
             Trigger::Plan(text) => text.to_string(),
-            Trigger::Resume(reason) => format!(
-                "{reason}\nCarry on with the task from where the conversation above stops. Check what is already \
-                 done before doing it again."
-            ),
+            Trigger::Resume { reason, decide } => {
+                let answer = if decide { format!("\n{DECIDE_LINE}") } else { String::new() };
+                format!(
+                    "{reason}\nCarry on with the task from where the conversation above stops. Check what is already \
+                     done before doing it again.{answer}"
+                )
+            }
         }
     }
 }
@@ -439,6 +454,15 @@ mod tests {
         );
         let failed = Branched::Failed { step: 2, why: "the agent stopped".into() };
         assert_eq!(failed.line(), "You're here because step 2 didn't finish: the agent stopped");
+        let decided = Branched::Decided {
+            agent: "Ada".into(),
+            question: "Are the tests green?".into(),
+            answer: "No. Two tests fail.".into(),
+        };
+        assert_eq!(
+            decided.line(),
+            "You're here because Ada answered no to \u{201c}Are the tests green?\u{201d}: No. Two tests fail."
+        );
 
         let ada = agent(1, "Ada", "");
         let launch = channel(ChannelKind::Group, "launch", "");
@@ -453,13 +477,46 @@ mod tests {
             memory: &[],
             fresh: false,
             history: &[],
-            trigger: Trigger::Workflow { workflow: "Release", text: "Fix it.", branched: Some(&failed) },
+            trigger: Trigger::Workflow { workflow: "Release", text: "Fix it.", branched: Some(&failed), decide: false },
             folder: None,
         };
         assert!(prompt.render().ends_with(
             "asks you to do this:\nFix it.\n\nYou're here because step 2 didn't finish: the agent stopped\n\nWhen you \
              are done, reply in the channel with what you did."
         ));
+    }
+
+    #[test]
+    fn a_decide_step_asks_for_yes_or_no_first() {
+        let ada = agent(1, "Ada", "");
+        let launch = channel(ChannelKind::Group, "launch", "");
+        let prompt = Prompt {
+            agent: &ada,
+            channel: &launch,
+            others: &[],
+            team_tools: true,
+            browser: false,
+            pages: false,
+            branch: None,
+            memory: &[],
+            fresh: false,
+            history: &[],
+            trigger: Trigger::Workflow {
+                workflow: "Release",
+                text: "Are the tests green?",
+                branched: None,
+                decide: true,
+            },
+            folder: None,
+        };
+        assert_eq!(
+            prompt.render(),
+            "The workflow \u{201c}Release\u{201d} asks you to do this:\nAre the tests green?\n\nStart your reply with \
+             the English word Yes or No, then say why in a sentence or two."
+        );
+        let resumed = Prompt { trigger: Trigger::Resume { reason: "Rtveli moved you.", decide: true }, ..prompt };
+        assert!(resumed.render().ends_with(&format!("\n{DECIDE_LINE}")), "kept across a fallback");
+        assert!(DECIDE_LINE.starts_with(rtveli_agents::scripted::DECIDE_ASK), "the demo agent knows it");
     }
 
     #[test]

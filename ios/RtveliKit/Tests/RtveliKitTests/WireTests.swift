@@ -62,7 +62,7 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
     #expect(snapshot.pageSites == [PageSite(channel: 1, agent: 2, site: "example.com")])
 
     // Workflows and the run that waits.
-    #expect(snapshot.workflows.map(\.name) == ["Release", "Harvest notes"])
+    #expect(snapshot.workflows.map(\.name) == ["Release", "Harvest notes", "Morning check"])
     #expect(snapshot.workflows[0].run?.awaitsApproval == true)
     #expect(snapshot.workflows[1].run == nil)
     #expect(snapshot.isWaiting(run: 5) && !snapshot.isWaiting(run: 4))
@@ -77,6 +77,11 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
     #expect(path[1].outcome.note == "Bump the version." && path[2].outcome.why == "the tests failed")
     #expect(path[0].startedAt == 1762855740000 && path[0].finishedAt == 1762855800000 && path[4].finishedAt == nil)
     #expect(snapshot.workflows[1].lastRun?.path == nil)
+    // A run waiting at a Wait step stays running, with when it goes on; a decision's outcome reads.
+    let waiting = snapshot.workflows[2].run
+    #expect(waiting?.status == "running" && !(waiting?.awaitsApproval ?? true) && waiting?.resumeAt == 1762857960000)
+    #expect(waiting?.path?.map(\.outcome.type) == ["decided", "waiting"])
+    #expect(snapshot.workflows[0].run?.resumeAt == nil)
     #expect(snapshot.skills.map(\.name) == ["review"])
 
     // How much of each provider's plan is used.

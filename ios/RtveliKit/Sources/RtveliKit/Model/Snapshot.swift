@@ -543,6 +543,14 @@ public struct Run: Decodable, Hashable, Sendable {
     /// Every step the run went through, in order; nil for runs from before paths were kept. The
     /// app doesn't show it yet: the desktop and web canvases do.
     public var path: [RunStep]?
+    /// When a run waiting at a Wait step goes on; nil when it isn't waiting. Its status stays
+    /// `running` meanwhile.
+    public var resumeAt: Timestamp?
+
+    enum CodingKeys: String, CodingKey {
+        case id, status, path
+        case resumeAt = "resume_at"
+    }
 
     public var awaitsApproval: Bool { status == "awaiting_approval" }
 }

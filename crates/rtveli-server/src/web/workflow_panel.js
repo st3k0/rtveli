@@ -113,9 +113,7 @@ function flowPanel(C) {
       const s = d.steps[i];
       const step = { id: s.id, at: { x: Math.round(s.at.x), y: Math.round(s.at.y) }, next: s.next == null ? "end" : d.steps[s.next].id };
       const to = C.branchOf(d, i) != null ? d.steps[C.branchOf(d, i)].id : null;
-      if (s.type === "approve") return { ...step, type: "approve", text: s.text, ...(to != null ? { on_reject: to } : {}) };
-      if (s.agent == null) throw new Error(trf("Choose the agent for step {number}.", { number: ord.indexOf(i) + 1 }));
-      return { ...step, type: "ask", agent: s.agent, text: s.text, ...(to != null ? { on_fail: to } : {}) };
+      return C.K().toWire(s, step, to, ord.indexOf(i) + 1);
     });
     return { name: d.name, channel: d.channel, schedule, steps, enabled: !d.paused, start_at: { x: Math.round(d.startAt.x), y: Math.round(d.startAt.y) } };
   }
@@ -211,47 +209,52 @@ function flowPanel(C) {
   const choices = (id, options) => el("div", { class: "wf-choices", id },
     options.map(([key, label, on, pick]) => el("button", { type: "button", class: "wf-choice", id: key, "aria-pressed": String(on), onclick: pick }, el("span", {}, label))));
 
-  // The selected step: who does it, what, where it goes on to, where a rejection or a failure goes.
+  // The selected step: who does it, what (or how long it waits), where it goes on to, and where a
+  // rejection, a failure or a no goes.
   function inspector(f, i, close) {
-    const d = f.draft, s = d.steps[i], owner = editing(), ask = s.type === "ask";
-    const number = C.order(d).indexOf(i) + 1;
-    const title = !number ? trf("Not connected · {name}", { name: C.stepName(s) })
-      : ask ? trf("Step {number} · Ask an agent", { number }) : trf("Step {number} · Wait for approval", { number });
+    const d = f.draft, s = d.steps[i], owner = editing(), K = C.K();
+    const number = C.order(d).indexOf(i) + 1, words = K.panelWords(s.type, number);
+    const title = !number ? trf("Not connected · {name}", { name: C.stepName(s) }) : words.title;
     const back = el("button", { type: "button", class: "ghost", id: "workflow-back", onclick: () => C.select(f, null, false) }, icon("chevron-left", 14), tr("Workflow"));
     const parts = [el("div", { class: "wf-panel-top" }, back, close), el("h3", { id: "inspector-title" }, title)];
     const pick = (fn) => () => { fn(); C.changed(f); };
-    const [branchLabel, branchHelp] = ask
-      ? [tr("If it fails, go to"), tr("Where the workflow goes when this step doesn't finish. You can also drag from the dot on its right edge.")]
-      : [tr("If rejected, go to"), tr("Where the workflow goes when you reject this step. You can also drag from the dot on its right edge.")];
     const next = C.nextOf(d, i), branch = C.branchOf(d, i);
-    const textLabel = ask ? tr("What to do") : tr("What to check");
     if (!owner) {
-      if (ask) parts.push(group(tr("Agent"), el("div", { class: "wf-who" }, s.agent != null ? agentFace(s.agent, 20) : null, el("span", {}, s.agent != null ? agentName(s.agent) : "")), null));
-      parts.push(fact(textLabel, s.text || tr("No instructions yet"), "step-text"),
-        fact(tr("Goes on to"), next == null ? tr("Nothing, the workflow ends here") : stepLabel(d, next), "step-next"),
-        fact(branchLabel, branch == null ? tr("Stop the workflow") : stepLabel(d, branch), "step-branch"));
+      if (K.hasAgent(s.type)) parts.push(group(tr("Agent"), el("div", { class: "wf-who" }, s.agent != null ? agentFace(s.agent, 20) : null, el("span", {}, s.agent != null ? agentName(s.agent) : "")), null));
+      if (s.type === "wait") parts.push(fact(tr("Wait"), K.waitWords(s.wait), "step-wait"));
+      if (words.text) parts.push(fact(words.text[0], s.text || words.text[4], "step-text"));
+      parts.push(fact(words.next[0], next == null ? tr("Nothing, the workflow ends here") : stepLabel(d, next), "step-next"));
+      if (words.branch) parts.push(fact(words.branch[0], branch == null ? tr("Stop the workflow") : stepLabel(d, branch), "step-branch"));
       return parts;
     }
-    if (ask) {
+    if (K.hasAgent(s.type)) {
       const members = channelOf(d.channel)?.members ?? [];
       parts.push(group(tr("Agent"), !members.length ? el("p", { class: "wf-warn" }, tr("This channel has no agents yet."))
         : el("div", { class: "chips", id: "step-agents" }, members.map((id) => el("button", { type: "button", class: "chip", id: `step-agent-${id}`, "aria-pressed": String(s.agent === id),
           onclick: pick(() => { s.agent = id; }) }, agentFace(id, 16), el("span", {}, agentName(id)))))));
     }
-    const text = el("textarea", { id: "step-text", rows: 4, placeholder: ask ? tr("What to do. For example: Write this week's report in report.md, from the git log.")
-      : tr("What to check before going on. For example: Read report.md. Publish it?") });
-    text.value = s.text;
-    text.addEventListener("input", () => { s.text = text.value; C.changed(f, "typing"); });
+    if (s.type === "wait") {
+      const [control, help] = K.waitControl(f, s);
+      parts.push(group(tr("Wait"), control, help));
+    }
+    if (words.text) {
+      const [label, rows, placeholder, help] = words.text;
+      const text = el("textarea", { id: "step-text", rows, placeholder });
+      text.value = s.text;
+      text.addEventListener("input", () => { s.text = text.value; C.changed(f, "typing"); });
+      parts.push(group(label, text, help, "step-text"));
+    }
     const others = d.steps.map((_, j) => j).filter((j) => j !== i);
-    parts.push(group(textLabel, text, null, "step-text"),
-      group(tr("Goes on to"), choices("step-next", [["step-next-none", tr("Nothing, the workflow ends here"), next == null, pick(() => C.setNext(d, i, null))],
-        ...others.filter((j) => C.canConnect(d, i, j)).map((j) => [`step-next-${d.steps[j].serial}`, stepLabel(d, j), next === j, pick(() => C.setNext(d, i, j))])]),
-      tr("The step after this one. You can also drag from the dot on its bottom edge.")),
-      group(branchLabel, choices("step-branch", [["step-branch-none", tr("Stop the workflow"), branch == null, pick(() => C.setBranch(d, i, null))],
-        ...others.map((j) => [`step-branch-${d.steps[j].serial}`, stepLabel(d, j), branch === j, pick(() => C.setBranch(d, i, j))])]), branchHelp),
-      el("div", { class: "wf-actions" },
-        action("step-duplicate", "copy", tr("Duplicate step"), () => C.S().duplicate(f)),
-        action("step-remove", "trash-2", tr("Remove step"), () => { C.removeStep(d, i); C.select(f, null, false); C.changed(f); })));
+    parts.push(group(words.next[0], choices("step-next", [["step-next-none", tr("Nothing, the workflow ends here"), next == null, pick(() => C.setNext(d, i, null))],
+      ...others.filter((j) => C.canConnect(d, i, j)).map((j) => [`step-next-${d.steps[j].serial}`, stepLabel(d, j), next === j, pick(() => C.setNext(d, i, j))])]),
+    words.next[1]));
+    if (words.branch) {
+      parts.push(group(words.branch[0], choices("step-branch", [["step-branch-none", tr("Stop the workflow"), branch == null, pick(() => C.setBranch(d, i, null))],
+        ...others.map((j) => [`step-branch-${d.steps[j].serial}`, stepLabel(d, j), branch === j, pick(() => C.setBranch(d, i, j))])]), words.branch[1]));
+    }
+    parts.push(el("div", { class: "wf-actions" },
+      action("step-duplicate", "copy", tr("Duplicate step"), () => C.S().duplicate(f)),
+      action("step-remove", "trash-2", tr("Remove step"), () => { C.removeStep(d, i); C.select(f, null, false); C.changed(f); })));
     return parts;
   }
   const action = (id, glyph, word, onclick) => el("button", { type: "button", class: "ghost", id, onclick }, icon(glyph, 14), word);
@@ -326,7 +329,7 @@ function flowPanel(C) {
     const focus = document.activeElement, keep = f.live.contains(focus) ? focus.id : null;
     const [word, tone] = RUN_WORDS[r?.status] || [r?.status, ""];
     f.live.hidden = !list;
-    f.live.replaceChildren(...(list ? [el("span", { class: `check-line ${tone}` }, el("i"), el("span", {}, tr(word))), list] : []));
+    f.live.replaceChildren(...(list ? [el("span", { class: `check-line ${tone}` }, el("i"), el("span", {}, r.resume_at ? C.K().waitingWords(r) : tr(word))), list] : []));
     if (keep) document.getElementById(keep)?.focus({ preventScroll: true });
   }
 
@@ -344,7 +347,9 @@ function flowPanel(C) {
       : !runs.list.length ? el("p", { class: "note" }, tr("No runs yet."))
       : el("ul", { class: "run-list", id: "workflow-runs" }, runs.list.slice(0, 20).map((r) => {
         const [word, tone] = RUN_WORDS[r.status] || [r.status, ""];
-        const how = r.status === "done" || r.status === "running" ? tr(word) : trf("{status} at step {step}", { status: tr(word), step: r.step + 1 });
+        // A run on a Wait step is "running" on the wire; it says until when, as the canvas's chip does.
+        const how = r.status === "running" && r.resume_at ? C.K().waitingWords(r)
+          : r.status === "done" || r.status === "running" ? tr(word) : trf("{status} at step {step}", { status: tr(word), step: r.step + 1 });
         const time = startedAt(r.started_at);
         // The start time is never cut: the status beside it is, or goes under it when both don't fit.
         const line = el("span", { class: `check-line ${tone}` }, el("i"), el("span", { class: "wf-run-what" },

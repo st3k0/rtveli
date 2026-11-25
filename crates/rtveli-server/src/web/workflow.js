@@ -4,7 +4,8 @@
 // refreshes and pages, so a refresh never interrupts a drag and leaving never loses an edit.
 // workflow_panel.js draws the page around the canvas, workflow_runs.js the runs shown on it,
 // workflow_pointer.js takes its presses, drags and wheel, workflow_undo.js keeps each draft's
-// undo history, and workflow_select.js acts on several steps at once.
+// undo history, workflow_select.js acts on several steps at once, and workflow_kinds.js knows
+// what differs between the kinds of step.
 // All use app.js's helpers (el, icon, tr…) only inside functions, so the files load in any order.
 "use strict";
 
@@ -20,6 +21,8 @@ const flowCanvas = (() => {
   const ARROW_GAP = 13, PORT = 10, ARROW = [8, 7];
   // Branches leave a step's right edge this far down, beside a chip, and run in a lane to its right.
   const BRANCH_Y = 48, CHIP_GAP = 14, CHIP_H = 20, LANE_GAP = 40, LANE_STEP = 12, CORNER = 16, BRANCH_COLUMN = 352;
+  // A decision's Yes sits on its main line, its top this far below the dot.
+  const YES_Y = 14;
   const DOTS = 32;
   // Arrow keys move a card a grid step, or four with Shift.
   const NUDGE = 16, SHOVE = 64;
@@ -135,9 +138,8 @@ const flowCanvas = (() => {
       return [0, 1].map((k) => w[0] * a[k] + w[1] * c1[k] + w[2] * c2[k] + w[3] * b[k]);
     });
   }
-  const branchWord = (type) => (type === "approve" ? tr("If rejected") : tr("If it fails"));
   // About how wide the branch's chip is, as the desktop reckons it, so lanes fall in the same place.
-  const chipWidth = (type) => branchWord(type).length * 6 + 12;
+  const chipWidth = (type) => (K().branchWord(type) ?? "").length * 6 + 12;
   // The polyline through `corners`, each inner corner rounded by a quadratic curve.
   function rounded(corners) {
     const out = [corners[0]];
@@ -250,9 +252,9 @@ const flowCanvas = (() => {
   function draftOf(w) {
     const index = (id) => { const i = w.steps.findIndex((s) => s.id === id); return i < 0 ? null : i; };
     const steps = w.steps.map((s, i) => ({
-      id: s.id, serial: i, at: s.at ? { x: s.at.x, y: s.at.y } : { x: 0, y: 0 }, type: s.type, agent: s.agent ?? null, text: s.text || "",
+      id: s.id, serial: i, at: s.at ? { x: s.at.x, y: s.at.y } : { x: 0, y: 0 }, ...K().fromWire(s),
       next: s.next == null ? (i + 1 < w.steps.length ? i + 1 : null) : s.next === "end" ? null : index(s.next),
-      branch: index(s.type === "approve" ? s.on_reject : s.on_fail),
+      branch: index(K().branchOfWire(s)),
     }));
     const sch = w.schedule;
     const d = { name: w.name, channel: w.channel, scheduled: Boolean(sch), days: sch ? [...sch.days] : ["monday"],
@@ -269,10 +271,10 @@ const flowCanvas = (() => {
   }
   // Every field in one line, to tell whether the draft changed since it was loaded or saved.
   const print = (d) => JSON.stringify([d.name, d.channel, d.scheduled, d.days, d.time, d.paused,
-    d.steps.map((s) => [s.type, s.agent, s.text, s.at, s.next, s.branch]), d.first, d.startAt]);
+    d.steps.map((s) => [s.type, s.agent, s.text, s.wait, s.at, s.next, s.branch]), d.first, d.startAt]);
   const sourceKey = (w) => JSON.stringify([w.name, w.channel, w.schedule, w.steps, w.enabled, w.start_at]);
   const dirty = (f = state.flow) => Boolean(f?.draft) && print(f.draft) !== f.base;
-  const stepName = (s) => (s.type === "approve" ? tr("Your approval") : s.agent != null ? agentName(s.agent) : tr("Ask an agent"));
+  const stepName = (s) => K().name(s);
 
   // The camera: canvas point p shows at p * z + (x, y) in the canvas.
   const world = (f, q) => [(q[0] - f.cam.x) / f.cam.z, (q[1] - f.cam.y) / f.cam.z];
@@ -315,7 +317,7 @@ const flowCanvas = (() => {
     const f = { id, draft: null, base: "", source: null, stale: false, saving: false, pending: false, error: null, confirmDelete: false,
       cam: { x: 0, y: 0, z: 1, moved: false }, size: [0, 0], selected: null, hover: null, drag: null, pointers: new Map(), pinch: null,
       lastId: 0, loaded: new Set(), mine: false, nextSerial: 0, narrow: false, sheet: false, panelHidden: false, panelOpen: false, frame: 0, panelFor: undefined, quiet: false, back: null,
-      pastRun: null, overlay: "", pillKey: null };
+      pastRun: null, overlay: "", pillKey: null, folded: false };
     build(f);
     return f;
   }
@@ -421,10 +423,7 @@ const flowCanvas = (() => {
     f.head = el("header", { class: "wf-head" });
     f.world = el("div", { class: "wf-world" });
     f.zoomAmount = el("span", { class: "wf-zoom-amount", id: "workflow-zoom-amount" });
-    const add = (type, id, glyph, word) => el("button", { type: "button", class: "wf-pill wf-add", id, "data-add": type,
-      onclick: (e) => { if (e.detail === 0) addStep(f, type); } }, icon(glyph, 14), el("span", {}, word));
-    f.palette = el("div", { class: "wf-palette", id: "workflow-palette" },
-      add("ask", "palette-ask", "bot", tr("Ask an agent")), add("approve", "palette-approval", "shield-check", tr("Wait for approval")), ...S().chip(f));
+    f.palette = el("div", { class: "wf-palette", id: "workflow-palette" }, ...K().palette(f), ...S().chip(f));
     const zoomButton = (id, label, shown, onclick) => el("button", { type: "button", id, title: label, "aria-label": label, onclick }, shown);
     f.zoom = el("div", { class: "wf-pill wf-zoom", id: "workflow-zoom" },
       zoomButton("workflow-zoom-out", tr("Zoom out"), "−", () => zoomBy(f, 1 / ZOOM_STEP)), f.zoomAmount,
@@ -464,6 +463,7 @@ const flowCanvas = (() => {
     const r = f.canvas.getBoundingClientRect();
     if (!r.width || !r.height) return;
     f.size = [r.width, r.height];
+    K().fold(f, r.width);
     if (!f.cam.moved) fit(f);
     else applyCamera(f);
   }
@@ -490,10 +490,7 @@ const flowCanvas = (() => {
     P().drawPanel(f);
     draw(f);
   }
-  function newStep(f, type, at) {
-    const agent = type === "ask" ? channelOf(f.draft.channel)?.members?.[0] ?? null : null;
-    return { at, type, agent, text: "" };
-  }
+  const newStep = (f, type, at) => ({ at, ...K().blank(f, type) });
   // Before a save: the steps new in this draft take ids above any the server or this editor has
   // seen, so they never clash with steps someone else added meanwhile. Links are by place in the
   // draft, so `next`, `on_reject` and `on_fail` follow them into the spec.
@@ -564,7 +561,7 @@ const flowCanvas = (() => {
     }
     if (g?.kind === "new" && g.moved) {
       const [x, y] = world(f, g.at);
-      const ghost = stepCard(f, { type: g.type, agent: null, text: "" }, null, true);
+      const ghost = stepCard(f, { ...K().blank(f, g.type), agent: null }, null, true);
       ghost.classList.add("ghost");
       ghost.style.cssText = `left:${x - STEP_W / 2}px;top:${y - STEP_H / 2}px;width:${STEP_W}px;height:${STEP_H}px`;
       parts.push(ghost);
@@ -621,28 +618,23 @@ const flowCanvas = (() => {
     return layer;
   }
 
-  const kindWords = (type) => (type === "approve" ? ["shield-check", tr("Wait for approval")] : ["bot", tr("Ask an agent")]);
   // A step's card body: its kind and number, who does it, and the first line of what. With a run
   // shown on it, a chip takes the kind's place: the agent working, you being waited for (with
   // Approve and Reject in place of who and what), or where a past run ended.
   function stepCard(f, s, number, ghost, shown) {
-    const [glyph, word] = kindWords(s.type);
+    const [glyph, word] = K().words(s.type);
     const corner = ghost ? null : number ? el("span", { class: "wf-num" }, String(number)) : el("span", { class: "wf-num warn" }, icon("circle-alert", 12));
-    const me = state.data.me;
-    const [face, name] = s.type === "approve" ? [avatar("person", me.id, me.name, 20), tr("You")]
-      : s.agent != null ? [agentFace(s.agent, 20), agentName(s.agent)]
-      : [el("span", { class: "tile wf-face" }, icon("bot", 12)), ghost ? tr("Ask an agent") : tr("No agent yet")];
     const first = s.text.split("\n").map((l) => l.trim()).find(Boolean);
-    const status = shown ? R().chipWord(shown.kind) : null;
-    const label = status && number ? trf("Step {number}, {status}", { number, status: status.toLocaleLowerCase() }) : word;
+    const status = shown ? R().chipWord(shown.kind, shown.run) : null;
+    const label = !status || !number ? word : shown.kind === "until" ? trf("Step {number}, waiting until {time}", { number, time: K().when(shown.run.resume_at) })
+      : trf("Step {number}, {status}", { number, status: status.toLocaleLowerCase() });
     const head = el("div", { class: "wf-card-head" }, ...(shown ? [R().runChip(s, shown.kind, status)] : [icon(glyph, 12), el("span", {}, word)]), corner);
     const card = el("div", { class: "wf-card", role: "button", "aria-label": label }, head);
     if (R().waiting(shown)) {
       card.append(...R().waitingBody(shown, first));
       return card;
     }
-    card.append(el("div", { class: "wf-card-who" }, face, el("span", {}, name)),
-      el("div", { class: `wf-card-what${first ? "" : " empty"}` }, first || tr("No instructions yet")));
+    card.append(...K().cardBody(f, s, ghost));
     return card;
   }
   const port = (kind, x, y, cls) => el("div", { class: `wf-port ${kind}${cls}`, "data-port": kind, style: `left:${x - 12}px;top:${y - 12}px` }, el("i"));
@@ -659,7 +651,7 @@ const flowCanvas = (() => {
         el("div", { class: "wf-start-row" }, el("span", { class: "tile" }, icon("workflow", 16)),
           el("div", { class: "wf-start-words" }, el("div", { class: "wf-card-name" }, tr("Start")), el("div", { class: "wf-card-what" }, trigger(f)))));
     } else {
-      const s = d.steps[n], number = ord.indexOf(n) + 1, linked = branchOf(d, n) != null;
+      const s = d.steps[n], number = ord.indexOf(n) + 1, linked = branchOf(d, n) != null, word = K().branchWord(s.type);
       card = stepCard(f, s, number, false, shown);
       card.id = `workflow-step-${s.serial}`;
       if (!number) card.classList.add("loose");
@@ -668,13 +660,20 @@ const flowCanvas = (() => {
       if (open) card.classList.add("noting");
       const target = linking ? (linking.kind === "line" ? canConnect(d, linking.from, n) : linking.from !== n) : false;
       if (owner) card.append(port("in", w / 2, 0, `${reached(d, n) ? " on" : ""}${target ? " target" : ""}`));
-      if (owner && !open) {
+      if (owner && !open && word) {
         card.append(port("branch", w, BRANCH_Y, linked ? " on" : ""));
-        card.lastChild.id = `workflow-step-${s.serial}-branch`;
+        Object.assign(card.lastChild, { id: `workflow-step-${s.serial}-branch`, title: K().branchPortLabel(s.type) });
+        card.lastChild.setAttribute("aria-label", K().branchPortLabel(s.type));
       }
-      if (owner || linked) {
+      if (word && (owner || linked)) {
         card.append(el("span", { class: `wf-label${linked ? " on" : ""}${f.selected?.branch === n ? " picked" : ""}`, id: `workflow-step-${s.serial}-branch-label`,
-          style: `left:${w + CHIP_GAP}px;top:${BRANCH_Y - CHIP_H / 2}px` }, branchWord(s.type)));
+          style: `left:${w + CHIP_GAP}px;top:${BRANCH_Y - CHIP_H / 2}px` }, word));
+      }
+      // A decision's main line is its Yes, said on the line under its dot.
+      const yes = nextOf(d, n) != null;
+      if (s.type === "decide" && !open && (owner || yes)) {
+        card.append(el("span", { class: `wf-label yes${yes ? " on" : ""}${f.selected?.line === n ? " picked" : ""}`, id: `workflow-step-${s.serial}-next-label`,
+          "data-link": "line", style: `left:${w / 2}px;top:${h + YES_Y}px` }, tr("Yes")));
       }
     }
     if (owner && !open) card.append(port("out", w / 2, h, nextOf(d, n) != null ? " on" : ""));
@@ -776,15 +775,16 @@ const flowCanvas = (() => {
   // (workflow_select.js) use, each made the first time it's needed.
   const C = { START, DAYS, STEP_W, STEP_H, NEAR, MIN_ZOOM, MAX_ZOOM, mac, order, nextOf, branchOf, setNext, setBranch, canConnect, removeStep, stepName, describe, scheduleWords, parseTime, print,
     dirty, saved, load, select, changed, forget, renumber, guard, draw, drawSoon, raiseSerial, place, setPlace, outPort, branchPort, snap, stepAt, linkNear, lineNear,
-    world, setCam, zoomAbout, catchUp, add, addStep, newStep, last, cardsOf, pick, removeSelected,
+    world, setCam, zoomAbout, catchUp, add, addStep, newStep, last, cardsOf, pick, removeSelected, fromMenu: (f, e, type, row) => G().fromMenu(f, e, type, row),
     stepOf: (f, r) => R().stepOf(f, r), pickRun: (f, r) => R().pickRun(f, r), pathList: (f, r) => R().pathList(f, r), drawRuns: (f) => P().drawRuns(f), closePanel: (f) => P().closePanel(f),
-    S: () => S() };
-  let panel = null, runs = null, pointer = null, history = null, choice = null;
+    S: () => S(), K: () => K() };
+  let panel = null, runs = null, pointer = null, history = null, choice = null, kinds = null;
   const P = () => (panel ??= flowPanel(C));
   const R = () => (runs ??= flowRuns(C));
   const G = () => (pointer ??= flowPointer(C));
   const H = () => (history ??= flowUndo(C));
   const S = () => (choice ??= flowSelect(C));
+  const K = () => (kinds ??= flowKinds(C));
 
-  return { show, dirty, leave, scheduleWords };
+  return { show, dirty, leave, scheduleWords, waitingWords: (r) => K().waitingWords(r) };
 })();

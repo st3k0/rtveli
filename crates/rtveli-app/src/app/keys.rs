@@ -84,6 +84,12 @@ impl App {
             || self.model_menu
             || self.menu.is_some()
             || self.agent_editor.picker.is_some()
+            || self.add_step_menu_open()
+    }
+
+    /// Whether the workflow canvas's "Add a step" menu shows.
+    pub fn add_step_menu_open(&self) -> bool {
+        self.pane == Pane::WorkflowEditor && self.workflow_editor.add_menu
     }
 
     /// Put away the details floating over the chat in a narrow window. Whether they were there.
