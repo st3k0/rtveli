@@ -12,12 +12,15 @@
 function flowSelect(C) {
   // Copies go this far right and down from their originals, before snapping.
   const OFFSET = 32;
+  // The smallest zoom select mode goes to on its own, to show the cards under the sheet.
+  const TAP_ZOOM = 0.6;
 
   // A card added to the selection, or taken out of it. In select mode the sheet opens only for two
   // or more, so it doesn't cover the cards still to be tapped.
   function toggle(f, n) {
     const now = C.cardsOf(f.selected), next = C.pick(now.includes(n) ? now.filter((m) => m !== n) : [...now, n]);
     C.select(f, next, !f.picking || Boolean(next?.cards));
+    if (f.picking) requestAnimationFrame(() => clearCovers(f));
   }
 
   // The palette's Select chip, shown on touch screens (workflow.css), and the bar that says what
@@ -35,16 +38,38 @@ function flowSelect(C) {
     f.pickChip.setAttribute("aria-pressed", String(f.picking));
     f.pickChip.lastChild.textContent = f.picking ? tr("Done") : tr("Select");
     f.pickHint.hidden = !f.picking;
-    if (f.picking) requestAnimationFrame(() => clearHint(f));
+    if (f.picking) requestAnimationFrame(() => clearCovers(f));
   }
-  // The bar sits over the canvas: when it would cover a card, move the canvas down just enough.
-  function clearHint(f) {
-    if (f.pickHint.hidden) return;
-    const bar = f.pickHint.getBoundingClientRect();
-    const tops = [...f.root.querySelectorAll(".wf-card")].map((c) => c.getBoundingClientRect())
-      .filter((r) => r.bottom > bar.top && r.left < bar.right && r.right > bar.left).map((r) => r.top);
-    const dy = tops.length ? bar.bottom + 8 - Math.min(...tops) : 0;
-    if (dy > 0) C.setCam(f, f.cam.x, f.cam.y + dy, f.cam.z);
+  // Select mode's bar sits over the top of the canvas, and on a phone the sheet over its bottom
+  // once two steps are picked; neither may hide the cards still to be tapped, and a one-finger drag
+  // draws a box there rather than moving the canvas. So the canvas moves just enough: down from
+  // under the bar, or up from under the sheet; when the cards are taller than the room between
+  // them, it also zooms out, though not below 60%, where cards get too small to tap.
+  function clearCovers(f) {
+    if (!f.picking) return;
+    const cards = [...f.root.querySelectorAll(".wf-card")].map((c) => c.getBoundingClientRect());
+    if (!cards.length) return;
+    const bar = f.pickHint.hidden ? null : f.pickHint.getBoundingClientRect();
+    const canvas = f.canvas.getBoundingClientRect();
+    const top = bar ? bar.bottom + 8 : canvas.top;
+    const underBar = bar ? cards.filter((r) => r.top < top && r.bottom > bar.top && r.left < bar.right && r.right > bar.left) : [];
+    if (underBar.length) {
+      C.setCam(f, f.cam.x, f.cam.y + top - Math.min(...underBar.map((r) => r.top)), f.cam.z);
+      return;
+    }
+    if (!f.sheet || f.panel.hidden) return;
+    const bottom = f.panel.getBoundingClientRect().top - 8;
+    const highest = Math.min(...cards.map((r) => r.top)), lowest = Math.max(...cards.map((r) => r.bottom));
+    if (lowest <= bottom) return;
+    const room = bottom - top, tall = lowest - highest;
+    if (tall <= room) {
+      C.setCam(f, f.cam.x, f.cam.y - (lowest - bottom), f.cam.z);
+      return;
+    }
+    // About the middle across and the highest card's top, which goes just under the bar.
+    const z0 = f.cam.z, z = Math.min(z0, Math.max(TAP_ZOOM, z0 * room / tall));
+    const cx = canvas.width / 2, wx = (cx - f.cam.x) / z0, wy = (highest - canvas.top - f.cam.y) / z0;
+    C.setCam(f, cx - wx * z, top - canvas.top - wy * z, z);
   }
   // ⌘A: every step (Start stays where it is unless picked too).
   function all(f) {
@@ -69,6 +94,7 @@ function flowSelect(C) {
     const now = f.selected;
     f.selected = g.was;
     C.select(f, g.moved ? now : C.pick(g.base));
+    requestAnimationFrame(() => clearCovers(f));
   }
 
   // Copies of the selected steps (never Start), each with an id above any seen, the same kind,
