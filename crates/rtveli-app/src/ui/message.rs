@@ -10,7 +10,7 @@ use rtveli_core::model::{
 use rtveli_i18n::{tr, trf, trn};
 use rune::{El, ScrollSpec, col, el, row, spacer, text, text_input};
 use rune_kit::glyphs::SPARKLE;
-use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit, Markdown};
+use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit, Markdown, ScrollBar};
 
 use super::{avatar, diff, icons, time};
 use crate::app::{AGENT_LINK, App, ApprovalAt, Said};
@@ -1148,7 +1148,8 @@ fn step_details(id: MessageId, call: &ToolCall, indented: bool, k: &Kit) -> El {
             .border(1.0, k.c.border_weak)
             // The padding goes inside what scrolls, or its bottom is cut off.
             .child(col().w_full().px(12.0).py(10.0).child(body))
-            .scroll(ScrollSpec { stick_bottom: true }),
+            .scroll(ScrollSpec { stick_bottom: true })
+            .scroll_bar(k),
     )
 }
 

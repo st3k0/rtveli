@@ -22,7 +22,7 @@ pub fn page(key: &str, title: &str, fields: Vec<El>, k: &Kit) -> El {
         .min_h(0.0)
         .child(header_bar(&format!("{key}-header")).child(style::header_title(tr(title), k)))
         .child(separator(k))
-        .child(super::scrolling(format!("{key}-scroll"), col().w_full().padding(style::PAGE).child(form)))
+        .child(super::scrolling(format!("{key}-scroll"), col().w_full().padding(style::PAGE).child(form), k))
 }
 
 /// One choice among a few, as a pill: chosen, it's lit. Agents to assign, places to work.

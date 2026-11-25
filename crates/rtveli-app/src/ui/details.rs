@@ -22,11 +22,11 @@ pub fn view(app: &App, channel: &Channel, k: &Kit) -> El {
     };
     // No header of its own: the chat's header has the button that shows and hides it, so the
     // pane starts with who or what it's about.
-    col()
-        .key("details")
-        .w_full()
-        .h_full()
-        .child(super::scrolling("details-body", col().w_full().px(L).pt(L).pb(L).gap(XL).children(parts)))
+    col().key("details").w_full().h_full().child(super::scrolling(
+        "details-body",
+        col().w_full().px(L).pt(L).pb(L).gap(XL).children(parts),
+        k,
+    ))
 }
 
 fn agent_parts(app: &App, agent: &Agent, channel: &Channel, k: &Kit) -> Vec<El> {

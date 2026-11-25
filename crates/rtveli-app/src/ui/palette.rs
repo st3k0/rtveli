@@ -5,7 +5,7 @@ use rtveli_core::model::SearchHit;
 use rtveli_i18n::tr;
 use rune::{El, Key, ScrollSpec, Span, col, el, icon, row, text};
 use rune_kit::glyphs::SEARCH;
-use rune_kit::{Kit, TextInput, popover};
+use rune_kit::{Kit, ScrollBar, TextInput, popover};
 
 use super::{avatar, icons};
 use crate::app::{App, Item, Palette, Target};
@@ -39,7 +39,7 @@ pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
         .child(row().w_full().padding(10.0).child(field(palette, k)))
         .child(crate::ui::separator(k))
         // Padded inside what scrolls, so the last item keeps its margin.
-        .child(col().w_full().child(list).scroll(ScrollSpec { stick_bottom: false }).max_h(LIST_HEIGHT))
+        .child(col().w_full().child(list).scroll(ScrollSpec { stick_bottom: false }).max_h(LIST_HEIGHT).scroll_bar(k))
         .modal(true, App::close_palette)
         .modal_click_outside(true);
     vec![

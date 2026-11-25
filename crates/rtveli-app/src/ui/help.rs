@@ -1,8 +1,8 @@
 //! The rail's help menu, and the What's new sheet it opens.
 
 use rtveli_i18n::tr;
-use rune::{El, ScrollSpec, col, el, row, text};
-use rune_kit::{Kit, Markdown, Placement, popover};
+use rune::{El, ScrollSpec, col};
+use rune_kit::{Dialog, Kit, Markdown, Placement, ScrollBar};
 
 use super::{icons, popmenu, style};
 use crate::app::App;
@@ -29,42 +29,25 @@ pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
 /// What changed lately, as a sheet over everything, like the shortcuts.
 fn whats_new(k: &Kit) -> Vec<El> {
     let body = Markdown::new(crate::app::help::WHATS_NEW.to_string()).style(super::markdown_style(k)).build(k);
-    let panel = col()
-        .key("whats-new")
-        .role("dialog")
-        .label(tr("What's new"))
-        .w_full()
-        .max_w(style::DIALOG)
-        .child(
-            row()
-                .w_full()
-                .px(style::L)
-                .py(style::M)
-                .gap(style::S)
-                .center_y()
-                .child(rune::icon(&icons::GIFT, 16.0).color(k.c.icon_accent))
-                .child(text(tr("What's new")).font(k.ty.ui_medium).color(k.c.text_base)),
-        )
-        .child(style::separator(k))
+    let mut layer = Vec::new();
+    Dialog::new("whats-new", tr("What's new"))
+        .open(true)
+        .fit()
+        .width(style::DIALOG)
+        .close_label(tr("Close"))
+        .on_close(App::close_whats_new)
         .child(
             col()
+                .key("whats-new-scroll")
                 .w_full()
-                .child(col().w_full().px(style::L).py(style::M).child(body))
+                // Padded inside what scrolls, so the end keeps its margin.
+                .child(col().w_full().px(style::L).pb(style::L).child(body))
                 .scroll(ScrollSpec { stick_bottom: false })
-                .max_h(520.0),
+                .shrink()
+                .min_h(0.0)
+                .max_h(520.0)
+                .scroll_bar(k),
         )
-        .modal(true, App::close_whats_new)
-        .modal_click_outside(true);
-    vec![
-        el().key("whats-new-scrim").absolute(0.0, 0.0).w_full().h_full().fill(k.alpha(k.c.black, 0.4)).a11y_hidden(),
-        col()
-            .key("whats-new-layer")
-            .absolute(0.0, 0.0)
-            .w_full()
-            .h_full()
-            .padding(style::L)
-            .pt(72.0)
-            .items_center()
-            .child(popover::raised(k, panel, style::R_CARD)),
-    ]
+        .build(k, &mut layer);
+    layer
 }

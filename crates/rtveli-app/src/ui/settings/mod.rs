@@ -102,7 +102,7 @@ pub fn nav(app: &App, k: &Kit) -> El {
                 .child(k.interactive(back))
                 .child(text(tr("Settings")).font(k.ty.ui_medium).color(k.c.text_base).grow(1.0)),
         )
-        .child(super::scrolling("settings-nav-scroll", list))
+        .child(super::scrolling("settings-nav-scroll", list, k))
 }
 
 /// A titled part of a settings page. `title` is translated here: pass a `mark("…")` literal.

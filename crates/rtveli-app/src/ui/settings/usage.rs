@@ -4,7 +4,7 @@
 use rtveli_core::model::{ModelPrice, Share, Spend};
 use rtveli_i18n::{mark, tr, trf};
 use rune::{El, col, el, row, spacer, text};
-use rune_kit::{Button, ButtonVariant, Kit, TextInput};
+use rune_kit::{Button, ButtonVariant, Kit, SegmentedControl, TextInput};
 
 use super::{card, divided, list_card, section};
 use crate::app::{App, Confirm};
@@ -135,15 +135,12 @@ fn budget_form(app: &App, k: &Kit) -> El {
         ));
     }
     let units = [tr("Tokens"), tr("Dollars")];
-    let unit = crate::ui::style::segmented(
-        "budget-unit",
-        tr("Counted in"),
-        &units,
-        Some(usize::from(form.dollars)),
-        false,
-        |s: &mut App, i| s.usage.budget.dollars = i == 1,
-        k,
-    );
+    let unit = SegmentedControl::new(&units, Some(usize::from(form.dollars)))
+        .label(tr("Counted in"))
+        .fit()
+        .on_pick(|s: &mut App, i, _| s.usage.budget.dollars = i == 1)
+        .build(k)
+        .key("budget-unit");
     let amount = TextInput::new(&form.amount)
         .placeholder(if form.dollars { "20" } else { "2M" })
         .width(None)

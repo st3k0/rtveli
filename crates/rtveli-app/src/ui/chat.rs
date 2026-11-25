@@ -5,7 +5,7 @@ use rtveli_core::Usage;
 use rtveli_core::model::{Agent, AgentId, Channel, ChannelKind, PermissionRequest, Timestamp};
 use rtveli_i18n::{tr, trf, trn};
 use rune::{El, ScrollSpec, col, row, spacer, text, text_input};
-use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit};
+use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit, PopupItem, PopupList, ScrollBar};
 
 use super::{avatar, header_bar, message, separator, status_label, style};
 use crate::app::{App, Suggestion};
@@ -169,6 +169,7 @@ fn conversation(app: &App, channel: &Channel, k: &Kit) -> El {
         .on_at_bottom(|s: &mut App, at| s.scrolled(at))
         .grow(1.0)
         .min_h(0.0)
+        .scroll_bar(k)
 }
 
 /// Older messages are there: they come as this row scrolls into view, or on a press.
@@ -705,53 +706,57 @@ pub fn model_overlays(app: &App, k: &Kit) -> Vec<El> {
     super::popmenu::overlays("model-menu", "model-chip", rune_kit::Placement::TopStart, App::close_model_menu, rows, k)
 }
 
-/// After an `@`: the agents and files it could be, the chosen one marked.
+/// After an `@` or a `/`: the agents, files and skills it could be, the chosen one marked. The
+/// list takes no focus: typing, the arrows and Return stay with the message box.
 fn suggestions(app: &App, k: &Kit) -> Option<El> {
     let items = app.suggestions();
     if items.is_empty() {
         return None;
     }
     let chosen = app.suggest.chosen.min(items.len() - 1);
-    let mut list = col()
-        .key("suggestions")
-        .role("listbox")
-        .w_full()
-        .padding(4.0)
-        .gap(1.0)
-        .radius(12.0)
-        .fill(k.c.layer_01)
-        .border(1.0, k.c.border_weak);
-    for (i, item) in items.iter().enumerate() {
-        let (face, label, detail) = match item {
-            Suggestion::Agent(agent, name) => (avatar::agent(app, *agent, 20.0), name.clone(), tr("Agent")),
-            Suggestion::All => {
-                (rune::icon(&super::icons::USERS, 16.0).color(k.c.text_muted), "all".into(), tr("Everyone here"))
+    let rows: Vec<PopupItem> = items
+        .iter()
+        .enumerate()
+        .map(|(i, item)| {
+            let (face, label, detail) = match item {
+                Suggestion::Agent(agent, name) => (avatar::agent(app, *agent, 20.0), name.clone(), tr("Agent")),
+                Suggestion::All => {
+                    (rune::icon(&super::icons::USERS, 16.0).color(k.c.text_muted), "all".into(), tr("Everyone here"))
+                }
+                Suggestion::File(path) => {
+                    (rune::icon(&rune_kit::glyphs::FILE, 14.0).color(k.c.text_muted), path.clone(), tr("File"))
+                }
+                Suggestion::Skill(name, about) => {
+                    let about = if about.is_empty() { tr("Skill") } else { about.clone() };
+                    (rune::icon(&rune_kit::glyphs::SPARKLE, 14.0).color(k.c.text_muted), format!("/{name}"), about)
+                }
+            };
+            PopupItem::new(i.to_string(), label)
+                .description(detail)
+                .leading(row().size(20.0, 20.0).center().child(face).a11y_hidden())
+        })
+        .collect();
+    let list = PopupList::<App>::new("suggest", "")
+        .label(tr("Suggestions"))
+        .items(rows)
+        .active(Some(chosen))
+        .on_active(|s: &mut App, i| s.suggest.chosen = i)
+        .on_choose(|s: &mut App, id: &str, _| {
+            if let Ok(i) = id.parse() {
+                s.accept_suggestion(i);
             }
-            Suggestion::File(path) => {
-                (rune::icon(&rune_kit::glyphs::FILE, 14.0).color(k.c.text_muted), path.clone(), tr("File"))
-            }
-            Suggestion::Skill(name, about) => {
-                let about = if about.is_empty() { tr("Skill") } else { about.clone() };
-                (rune::icon(&rune_kit::glyphs::SPARKLE, 14.0).color(k.c.text_muted), format!("/{name}"), about)
-            }
-        };
-        let line = row()
-            .key(format!("suggest-{i}"))
-            .role("option")
-            .label(label.clone())
+        })
+        .build_list(k);
+    Some(
+        col()
+            .key("suggestions")
             .w_full()
-            .px(8.0)
-            .py(5.0)
-            .gap(8.0)
-            .radius(8.0)
-            .center_y()
-            .child(row().size(20.0, 20.0).center().child(face))
-            .child(text(label).font(k.ty.ui).color(k.c.text_base).truncate().grow(1.0).shrink())
-            .child(text(detail).font(k.ty.small).color(k.c.text_faint))
-            .on_press(move |s: &mut App| s.accept_suggestion(i));
-        list = list.child(if i == chosen { line.fill(super::style::selected(k)) } else { k.interactive(line) });
-    }
-    Some(list)
+            .padding(4.0)
+            .radius(12.0)
+            .fill(k.c.layer_01)
+            .border(1.0, k.c.border_weak)
+            .child(list),
+    )
 }
 
 /// The files attached to the message being written, each with a way to take it off.

@@ -2,7 +2,7 @@
 
 use rtveli_i18n::{mark, tr};
 use rune::{El, el, row};
-use rune_kit::{Kit, Switch};
+use rune_kit::{Kit, SegmentedControl, Switch};
 
 use super::section;
 use crate::app::{Accent, App, TextSize, Theme};
@@ -21,18 +21,15 @@ fn language(app: &App, k: &Kit) -> El {
         Some(id) => rtveli_i18n::LANGUAGES.iter().position(|l| l.id == id).map(|i| i + 1),
     };
     // Each segment as wide as its longest name, so none is cut ("Match the sy…").
-    let picker = style::segmented(
-        "language",
-        tr("Language"),
-        &names,
-        chosen,
-        false,
-        |s: &mut App, i| {
+    let picker = SegmentedControl::new(&names, chosen)
+        .label(tr("Language"))
+        .fit()
+        .on_pick(|s: &mut App, i, _| {
             let language = i.checked_sub(1).and_then(|i| rtveli_i18n::LANGUAGES.get(i)).map(|l| l.id.to_string());
             s.set_language(language);
-        },
-        k,
-    );
+        })
+        .build(k)
+        .key("language");
     let row = style::setting_row(
         "setting-language".into(),
         tr("Language"),
@@ -53,30 +50,24 @@ fn appearance(app: &App, k: &Kit) -> El {
             "setting-theme".into(),
             tr("Theme"),
             tr("System follows your computer's light or dark setting."),
-            style::segmented(
-                "theme",
-                tr("Theme"),
-                &themes,
-                theme,
-                false,
-                |s: &mut App, i| s.set_theme(Theme::ALL[i]),
-                k,
-            ),
+            SegmentedControl::new(&themes, theme)
+                .label(tr("Theme"))
+                .fit()
+                .on_pick(|s: &mut App, i, _| s.set_theme(Theme::ALL[i]))
+                .build(k)
+                .key("theme"),
             k,
         ),
         style::setting_row(
             "setting-text-size".into(),
             tr("Text size"),
             tr("Large makes every word in the window a little bigger."),
-            style::segmented(
-                "text-size",
-                tr("Text size"),
-                &sizes,
-                size,
-                false,
-                |s: &mut App, i| s.set_text_size(TextSize::ALL[i]),
-                k,
-            ),
+            SegmentedControl::new(&sizes, size)
+                .label(tr("Text size"))
+                .fit()
+                .on_pick(|s: &mut App, i, _| s.set_text_size(TextSize::ALL[i]))
+                .build(k)
+                .key("text-size"),
             k,
         ),
         style::setting_row(

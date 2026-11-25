@@ -273,7 +273,7 @@ pub fn strip(app: &App, channel: &Channel, k: &Kit) -> Option<El> {
         }
         let list = if rows > MOST_ROWS {
             // About five rows' worth, then it scrolls.
-            col().w_full().h(MOST_ROWS as f32 * 32.0 + 6.0).child(super::scrolling("team-scroll", list))
+            col().w_full().h(MOST_ROWS as f32 * 32.0 + 6.0).child(super::scrolling("team-scroll", list, k))
         } else {
             list
         };

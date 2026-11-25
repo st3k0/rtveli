@@ -212,7 +212,7 @@ fn a_wait_switches_between_for_and_until_and_says_what_to_fix() {
             "{typed:?} isn't a wait"
         );
     }
-    press(&mut rt, "step-wait-1");
+    press(&mut rt, "step-wait/segment1");
     assert!(visible(&rt, "step-wait-time") && rt.find("step-wait-minutes").is_none(), "Until, a time");
     set(&mut rt, |app| app.workflow_editor.steps[3].time.replace_text("25:00"));
     press(&mut rt, "workflow-save");
@@ -223,7 +223,7 @@ fn a_wait_switches_between_for_and_until_and_says_what_to_fix() {
     assert_eq!(rt.state.workflow_editor.error, None);
     assert_eq!(step(&rt, 3).kind, StepKind::Wait { wait: WaitFor::Until { hour: 7, minute: 30 } });
     // Back to For: the minutes typed before are still there.
-    press(&mut rt, "step-wait-0");
+    press(&mut rt, "step-wait/segment0");
     assert_eq!(rt.state.workflow_editor.steps[3].minutes.text, "a week");
 }
 

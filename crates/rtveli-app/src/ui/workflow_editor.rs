@@ -4,7 +4,7 @@
 use rtveli_core::model::{ChannelKind, Run, RunStatus, RunTrigger, ThreadStatus, Timestamp, Weekday};
 use rtveli_i18n::{mark, tr, trf, trn};
 use rune::{Cx, El, col, el, row, spacer, text};
-use rune_kit::{Button, ButtonVariant, Checkbox, IconButton, IconButtonVariant, Kit, TextInput};
+use rune_kit::{Button, ButtonVariant, Checkbox, IconButton, IconButtonVariant, Kit, SegmentedControl, TextInput};
 
 use super::{form, header_bar, icons, separator, style};
 use crate::app::{App, Node, StepType, WorkflowEditor};
@@ -73,18 +73,18 @@ pub fn view(app: &App, k: &Kit, cx: &Cx<App>) -> El {
 fn panel(app: &App, k: &Kit) -> El {
     let editor = &app.workflow_editor;
     if let Some(step) = editor.selected_step() {
-        return col()
-            .key("workflow-panel")
-            .h_full()
-            .fill(k.c.bg_base)
-            .child(super::scrolling("workflow-panel-scroll", inspector(app, step, k)));
+        return col().key("workflow-panel").h_full().fill(k.c.bg_base).child(super::scrolling(
+            "workflow-panel-scroll",
+            inspector(app, step, k),
+            k,
+        ));
     }
     if editor.group.len() > 1 {
-        return col()
-            .key("workflow-panel")
-            .h_full()
-            .fill(k.c.bg_base)
-            .child(super::scrolling("workflow-panel-scroll", group(app, k)));
+        return col().key("workflow-panel").h_full().fill(k.c.bg_base).child(super::scrolling(
+            "workflow-panel-scroll",
+            group(app, k),
+            k,
+        ));
     }
     let name = TextInput::new(&editor.name)
         .placeholder(tr("Weekly report"))
@@ -116,7 +116,7 @@ fn panel(app: &App, k: &Kit) -> El {
         }
         fields = fields.child(status).child(past_runs(app, k));
     }
-    col().key("workflow-panel").h_full().fill(k.c.bg_base).child(super::scrolling("workflow-panel-scroll", fields))
+    col().key("workflow-panel").h_full().fill(k.c.bg_base).child(super::scrolling("workflow-panel-scroll", fields, k))
 }
 
 /// "Step 2 · Ask an agent", or "Not connected · …" for a step off the chain.
@@ -423,15 +423,12 @@ fn channel_picker(app: &App, k: &Kit) -> El {
 
 fn schedule_fields(app: &App, k: &Kit) -> Vec<El> {
     let editor = &app.workflow_editor;
-    let when = style::segmented(
-        "workflow-when",
-        tr("When"),
-        &[tr("By hand"), tr("On a schedule")],
-        Some(usize::from(editor.scheduled)),
-        false,
-        |s: &mut App, i| s.workflow_editor.scheduled = i == 1,
-        k,
-    );
+    let when = SegmentedControl::new(&[tr("By hand"), tr("On a schedule")], Some(usize::from(editor.scheduled)))
+        .label(tr("When"))
+        .fit()
+        .on_pick(|s: &mut App, i, _| s.workflow_editor.scheduled = i == 1)
+        .build(k)
+        .key("workflow-when");
     let help = mark(
         "Schedules use this computer's time. A run missed by less than a day (asleep, or Rtveli closed) \
          happens when Rtveli is next open.",

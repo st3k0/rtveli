@@ -80,14 +80,11 @@ pub fn view(app: &App, k: &Kit) -> El {
         columns = columns.child(column);
     }
     body = body.child(columns);
-    col()
-        .key("board-pane")
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .child(header)
-        .child(separator(k))
-        .child(super::scrolling("board-scroll", body))
+    col().key("board-pane").w_full().grow(1.0).min_h(0.0).child(header).child(separator(k)).child(super::scrolling(
+        "board-scroll",
+        body,
+        k,
+    ))
 }
 
 fn card(app: &App, task: &Task, k: &Kit) -> El {
