@@ -37,6 +37,16 @@ pub fn workspace_binary(package: &str, bin: &str) -> PathBuf {
     if !cfg!(debug_assertions) {
         build.arg("--release");
     }
+    // Cargo runs a test with its own package's variables set (`CARGO_MANIFEST_DIR` and the rest).
+    // Passed on, they reach the build scripts of this build, and `ring`'s watches
+    // `CARGO_MANIFEST_DIR`: it and everything above it (rustls, ureq, rtveli-agents, the crate
+    // under test) would rebuild here, and again at the next `cargo test`, every time.
+    for (name, _) in std::env::vars_os() {
+        let name = name.to_string_lossy();
+        if is_package_variable(&name) {
+            build.env_remove(name.as_ref());
+        }
+    }
     let output = build.output().unwrap_or_else(|e| panic!("could not run cargo to build {bin}: {e}"));
     assert!(output.status.success(), "building {bin} failed:\n{}", String::from_utf8_lossy(&output.stderr));
     // Test binaries live in target/<profile>/deps; workspace binaries one level up.
@@ -46,4 +56,36 @@ pub fn workspace_binary(package: &str, bin: &str) -> PathBuf {
     assert!(path.exists(), "{bin} not found at {}", path.display());
     built.insert(bin.to_string(), path.clone());
     path
+}
+
+/// A variable Cargo sets for the one package it builds or runs, as opposed to one that configures
+/// Cargo itself (`CARGO`, `CARGO_HOME`, `CARGO_TARGET_DIR`, `CARGO_BUILD_*`…), which stays.
+fn is_package_variable(name: &str) -> bool {
+    matches!(
+        name,
+        "CARGO_MANIFEST_DIR"
+            | "CARGO_MANIFEST_PATH"
+            | "CARGO_MANIFEST_LINKS"
+            | "CARGO_CRATE_NAME"
+            | "CARGO_BIN_NAME"
+            | "CARGO_PRIMARY_PACKAGE"
+            | "CARGO_TARGET_TMPDIR"
+            | "OUT_DIR"
+    ) || name.starts_with("CARGO_PKG_")
+        || name.starts_with("CARGO_BIN_EXE_")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_package_variable;
+
+    #[test]
+    fn only_the_tested_packages_own_variables_are_left_out_of_the_inner_build() {
+        for name in ["CARGO_MANIFEST_DIR", "CARGO_PKG_NAME", "CARGO_BIN_EXE_fake_agent", "OUT_DIR"] {
+            assert!(is_package_variable(name), "{name}");
+        }
+        for name in ["CARGO", "CARGO_HOME", "CARGO_TARGET_DIR", "CARGO_BUILD_JOBS", "RUSTFLAGS", "PATH"] {
+            assert!(!is_package_variable(name), "{name}");
+        }
+    }
 }
