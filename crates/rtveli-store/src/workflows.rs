@@ -1,6 +1,6 @@
 use rtveli_model::{
-    ChannelId, Point, Run, RunId, RunStatus, RunStep, RunTrigger, Schedule, Step, StepId, StepOutcome, Timestamp,
-    Workflow, WorkflowId, WorkflowSpec,
+    ChannelId, Point, Run, RunId, RunStatus, RunStep, RunTrigger, Schedule, Step, StepId, StepOutcome, Thread,
+    Timestamp, Workflow, WorkflowId, WorkflowSpec,
 };
 use rusqlite::{OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
@@ -22,7 +22,8 @@ struct Definition {
     last_step_id: u32,
 }
 
-const RUN_COLUMNS: &str = "id, workflow_id, trigger, status, step, started_at, finished_at, step_id, resume_at";
+const RUN_COLUMNS: &str =
+    "id, workflow_id, trigger, status, step, started_at, finished_at, step_id, resume_at, threads";
 
 impl Store {
     /// Every workflow, in the order they were created.
@@ -168,17 +169,18 @@ impl Store {
             finished_at: None,
             resume_at: None,
             path: Vec::new(),
+            threads: Vec::new(),
         })
     }
 
-    /// Save a run's status, step, end and path, together, so the path never disagrees with the
+    /// Save a run's status, step, threads, end and path, together, so the path never disagrees with the
     /// run. A path only grows, and only its last steps change, but every step is written so one
     /// missed save is caught up by the next.
     pub fn update_run(&mut self, run: &Run) -> Result<()> {
         let tx = self.conn.transaction()?;
         tx.prepare_cached(
-            "UPDATE workflow_runs SET status = ?2, step = ?3, step_id = ?4, finished_at = ?5, resume_at = ?6 \
-             WHERE id = ?1",
+            "UPDATE workflow_runs SET status = ?2, step = ?3, step_id = ?4, finished_at = ?5, resume_at = ?6, \
+             threads = ?7 WHERE id = ?1",
         )?
         .execute(params![
             run.id.0,
@@ -186,15 +188,17 @@ impl Store {
             run.step as i64,
             run.step_id.0,
             run.finished_at.map(|t| t.0),
-            run.resume_at.map(|t| t.0)
+            run.resume_at.map(|t| t.0),
+            (!run.threads.is_empty()).then(|| serde_json::to_string(&run.threads)).transpose()?
         ])?;
         {
             let mut stmt = tx.prepare_cached(
-                "INSERT INTO workflow_run_steps (run_id, seq, step_id, number, started_at, finished_at, outcome)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                "INSERT INTO workflow_run_steps
+                     (run_id, seq, step_id, number, started_at, finished_at, outcome, thread)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
                  ON CONFLICT (run_id, seq) DO UPDATE SET
                      step_id = excluded.step_id, number = excluded.number, started_at = excluded.started_at,
-                     finished_at = excluded.finished_at, outcome = excluded.outcome",
+                     finished_at = excluded.finished_at, outcome = excluded.outcome, thread = excluded.thread",
             )?;
             for (seq, step) in run.path.iter().enumerate() {
                 stmt.execute(params![
@@ -204,7 +208,8 @@ impl Store {
                     step.number as i64,
                     step.started_at.0,
                     step.finished_at.map(|t| t.0),
-                    serde_json::to_string(&step.outcome)?
+                    serde_json::to_string(&step.outcome)?,
+                    step.thread
                 ])?;
             }
         }
@@ -245,7 +250,7 @@ impl Store {
     /// `run` with the steps it went through, in order.
     fn with_path(&self, mut run: Run) -> Result<Run> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT step_id, number, started_at, finished_at, outcome FROM workflow_run_steps
+            "SELECT step_id, number, started_at, finished_at, outcome, thread FROM workflow_run_steps
              WHERE run_id = ?1 ORDER BY seq",
         )?;
         let rows = stmt.query_map([run.id.0], |r| {
@@ -255,11 +260,12 @@ impl Store {
                 r.get::<_, i64>(2)?,
                 r.get::<_, Option<i64>>(3)?,
                 r.get::<_, String>(4)?,
+                r.get::<_, u32>(5)?,
             ))
         })?;
         run.path = rows
             .map(|row| {
-                let (step, number, started_at, finished_at, outcome) = row?;
+                let (step, number, started_at, finished_at, outcome, thread) = row?;
                 Ok(RunStep {
                     step: StepId(step),
                     number: usize::try_from(number).unwrap_or(0),
@@ -268,6 +274,7 @@ impl Store {
                     // An outcome that doesn't decode, from a newer build or a damaged row, is
                     // shown as unknown rather than stopping the workspace opening.
                     outcome: serde_json::from_str::<StepOutcome>(&outcome).unwrap_or(StepOutcome::Unknown),
+                    thread,
                 })
             })
             .collect::<Result<_>>()?;
@@ -305,6 +312,7 @@ struct RunRow {
     finished_at: Option<i64>,
     step_id: u32,
     resume_at: Option<i64>,
+    threads: Option<String>,
 }
 
 impl RunRow {
@@ -319,6 +327,7 @@ impl RunRow {
             finished_at: row.get(6)?,
             step_id: row.get(7)?,
             resume_at: row.get(8)?,
+            threads: row.get(9)?,
         })
     }
 
@@ -337,6 +346,18 @@ impl RunRow {
             finished_at: self.finished_at.map(Timestamp),
             resume_at: self.resume_at.map(Timestamp),
             path: Vec::new(),
+            // NULL for runs saved before steps could run at once: `Run::live_threads` reads them.
+            threads: self.threads.as_deref().map(|t| read_threads(self.id, t)).unwrap_or_default(),
         })
     }
+}
+
+/// A run's threads, or none when the column can't be read (damaged, or holding a thread status
+/// from a newer build): the run then goes by its summary fields, as runs from before threads do,
+/// rather than stopping the workspace opening.
+fn read_threads(run: i64, json: &str) -> Vec<Thread> {
+    serde_json::from_str(json).unwrap_or_else(|e| {
+        tracing::warn!(run, error = %e, "couldn't read a workflow run's threads; going by its summary instead");
+        Vec::new()
+    })
 }

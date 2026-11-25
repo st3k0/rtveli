@@ -355,6 +355,14 @@
               "type": "waiting"
             }
           }
+        ],
+        "threads": [
+          {
+            "id": 0,
+            "step_id": 2,
+            "step": 1,
+            "status": "awaiting_approval"
+          }
         ]
       },
       "last_run": null,
@@ -466,6 +474,111 @@
               "type": "waiting"
             }
           }
+        ],
+        "threads": [
+          {
+            "id": 0,
+            "step_id": 2,
+            "step": 1,
+            "status": "running",
+            "resume_at": 1762857960000
+          }
+        ]
+      },
+      "last_run": null,
+      "next_run_at": null,
+      "schedule_text": null,
+      "next_run_text": null
+    },
+    {
+      "id": 4,
+      "name": "Harvest day",
+      "channel": 1,
+      "schedule": null,
+      "steps": [
+        {
+          "id": 1,
+          "type": "split",
+          "also": [
+            3
+          ]
+        },
+        {
+          "id": 2,
+          "type": "ask",
+          "agent": 1,
+          "text": "Pick the grapes.",
+          "next": 4
+        },
+        {
+          "id": 3,
+          "type": "approve",
+          "text": "Order the crates?"
+        },
+        {
+          "id": 4,
+          "type": "join"
+        },
+        {
+          "id": 5,
+          "type": "post",
+          "text": "The harvest is in."
+        }
+      ],
+      "enabled": true,
+      "run": {
+        "id": 7,
+        "workflow": 4,
+        "trigger": "manual",
+        "status": "running",
+        "step": 1,
+        "step_id": 2,
+        "started_at": 1762856400000,
+        "finished_at": null,
+        "path": [
+          {
+            "step": 1,
+            "number": 1,
+            "started_at": 1762856400000,
+            "finished_at": 1762856400000,
+            "outcome": {
+              "type": "done"
+            }
+          },
+          {
+            "step": 2,
+            "number": 2,
+            "started_at": 1762856400000,
+            "finished_at": null,
+            "outcome": {
+              "type": "running"
+            },
+            "thread": 1
+          },
+          {
+            "step": 3,
+            "number": 3,
+            "started_at": 1762856400000,
+            "finished_at": null,
+            "outcome": {
+              "type": "waiting"
+            },
+            "thread": 2
+          }
+        ],
+        "threads": [
+          {
+            "id": 1,
+            "step_id": 2,
+            "step": 1,
+            "status": "running"
+          },
+          {
+            "id": 2,
+            "step_id": 3,
+            "step": 2,
+            "status": "awaiting_approval"
+          }
         ]
       },
       "last_run": null,
@@ -575,7 +688,17 @@
       "workflow": 1,
       "run": 5,
       "name": "Release",
-      "text": "Ship it?"
+      "text": "Ship it?",
+      "step": 2
+    },
+    {
+      "kind": "approval",
+      "channel": 1,
+      "workflow": 4,
+      "run": 7,
+      "name": "Harvest day",
+      "text": "Order the crates?",
+      "step": 3
     },
     {
       "kind": "held",

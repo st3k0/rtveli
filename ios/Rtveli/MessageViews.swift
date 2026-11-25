@@ -452,7 +452,7 @@ private struct EventView: View {
         case .approval(let workflow, let run, let step, let text, let approved, let note):
             ApprovalCard(
                 workflow: workflow, run: run, step: step, text: text, approved: approved, note: note,
-                waiting: approved == nil && snapshot?.isWaiting(run: run) == true)
+                waiting: approved == nil && snapshot?.isWaiting(run: run, step: step) == true)
         case .error(let text):
             ErrorBox(text: text)
         case .attempts(let text, let attempts, let kept, let by):

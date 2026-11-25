@@ -39,7 +39,7 @@ NAMES = [
     # Activity, replies and phones
     "history", "reply", "smartphone",
     # Workflow steps: waiting and deciding
-    "clock", "split",
+    "clock", "split", "git-fork", "merge",
 ]
 
 ROOT = Path(__file__).resolve().parent.parent

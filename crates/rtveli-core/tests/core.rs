@@ -1531,6 +1531,7 @@ fn a_restart_between_one_step_ending_and_the_next_starting_fails_the_run_on_its_
             started_at: Timestamp(run.started_at.0 - 10),
             finished_at: Some(run.started_at),
             outcome: StepOutcome::Done,
+            thread: 0,
         });
         store.update_run(&run).unwrap();
     }

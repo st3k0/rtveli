@@ -171,8 +171,8 @@ impl Core {
         let Some(gone) = self.queue.lines.get_mut(&key).and_then(|line| line.remove(at)) else {
             return Err(CoreError::NotWaiting);
         };
-        if let Some(run) = gone.work.run() {
-            self.cancel_run(run, "its step was taken out of the queue");
+        if let Some(at) = gone.work.run() {
+            self.cancel_run(at, "its step was taken out of the queue");
         }
         let name = self.agent_ref(key.agent).name;
         let text = format!("Took \u{201c}{}\u{201d} out of {name}'s queue.", Waiting::of(&gone).preview);

@@ -224,7 +224,7 @@ mod tests {
         use std::time::{Duration, Instant};
 
         use rtveli_agents::test_support::{demo_agent, rtveli_mcp};
-        use rtveli_model::{MessageBody, RunStatus};
+        use rtveli_model::{MessageBody, Run, RunStatus};
 
         fn settle(core: &mut Core, until: impl Fn(&Core) -> bool) {
             let start = Instant::now();
@@ -268,7 +268,7 @@ mod tests {
 
         let release = core.workflows().iter().find(|w| w.name() == "Release").map(|w| w.id).unwrap();
         core.execute(Command::RunWorkflow { workflow: release }).unwrap();
-        settle(&mut core, |c| c.active_run(release).is_some_and(|r| r.status == RunStatus::AwaitingApproval));
+        settle(&mut core, |c| c.active_run(release).is_some_and(Run::awaits_approval));
         let run = core.active_run(release).map(|r| r.id).unwrap();
         core.execute(Command::AnswerApproval { run, step: None, approve: true, note: None }).unwrap();
         // The deploy asks first; allow it, as the user would.

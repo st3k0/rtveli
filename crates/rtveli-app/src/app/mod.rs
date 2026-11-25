@@ -9,7 +9,9 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use rtveli_core::model::{AgentId, Channel, ChannelId, ChannelKind, ChannelSpec, MessageId, RunId, RunStatus, StepId};
+use rtveli_core::model::{
+    AgentId, Channel, ChannelId, ChannelKind, ChannelSpec, MessageId, RunId, StepId, ThreadStatus,
+};
 use rtveli_core::{Command, Outcome, Place, Posted, Ticket, Wake, Workspace};
 use rune::TextEdit;
 use rune_kit::shell::PaneState;
@@ -891,21 +893,35 @@ impl App {
         self.activity_folded = !self.activity_folded;
     }
 
-    /// The approval step `run` waits at, as the core tells it: the run's step id, or for a run
-    /// saved before steps had ids, the id of the saved workflow's step at its place. `None` when
-    /// it doesn't wait for an approval.
-    pub fn waiting_step(&self, run: RunId) -> Option<StepId> {
-        let run = self
-            .core
-            .workflows()
+    /// The approval steps `run` waits at, as the core tells it, one per line waiting: each
+    /// thread's step id, or for a run saved before steps had ids, the id of the saved workflow's
+    /// step at its place. Empty when it waits for no approval.
+    pub fn waiting_steps(&self, run: RunId) -> Vec<StepId> {
+        let found = self.core.workflows().iter().filter_map(|w| self.core.active_run(w.id)).find(|r| r.id == run);
+        let Some(run) = found else { return Vec::new() };
+        let spec = self.core.workflow(run.workflow).map(|w| &w.spec);
+        run.live_threads()
             .iter()
-            .filter_map(|w| self.core.active_run(w.id))
-            .find(|r| r.id == run && r.status == RunStatus::AwaitingApproval)?;
-        if run.step_id != StepId::default() {
-            return Some(run.step_id);
+            .filter(|t| t.status == ThreadStatus::AwaitingApproval)
+            .filter_map(|t| match t.step_id {
+                StepId(0) => spec.and_then(|spec| spec.thread_step(t).and_then(|i| spec.steps.get(i))).map(|s| s.id),
+                id => Some(id),
+            })
+            .collect()
+    }
+
+    /// The approval step `run` waits at when only one line waits; `None` when it waits for no
+    /// approval, or for more than one.
+    pub fn waiting_step(&self, run: RunId) -> Option<StepId> {
+        match self.waiting_steps(run)[..] {
+            [one] => Some(one),
+            _ => None,
         }
-        let spec = &self.core.workflow(run.workflow)?.spec;
-        spec.step_of(run).and_then(|i| spec.steps.get(i)).map(|s| s.id)
+    }
+
+    /// Whether `run` waits for an answer to its approval `step`.
+    pub fn waits_at(&self, run: RunId, step: StepId) -> bool {
+        self.waiting_steps(run).contains(&step)
     }
 
     /// The approval a card answers: its run and `step`, or the step the run waits at when the
@@ -926,7 +942,7 @@ impl App {
     fn forget_answered_approvals(&mut self) -> bool {
         let mut forgot = false;
         if let Some(((run, step), _)) = &self.rejecting
-            && self.waiting_step(*run) != Some(*step)
+            && !self.waits_at(*run, *step)
         {
             self.rejecting = None;
             forgot = true;
@@ -934,8 +950,7 @@ impl App {
         if !self.answering.is_empty() {
             let before = self.answering.len();
             let answering = std::mem::take(&mut self.answering);
-            self.answering =
-                answering.into_iter().filter(|(run, step)| self.waiting_step(*run) == Some(*step)).collect();
+            self.answering = answering.into_iter().filter(|(run, step)| self.waits_at(*run, *step)).collect();
             forgot |= self.answering.len() != before;
         }
         forgot

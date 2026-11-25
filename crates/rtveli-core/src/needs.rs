@@ -5,8 +5,8 @@
 //! one page can answer them all without opening each chat.
 
 use rtveli_model::{
-    AgentId, ChannelId, Checks, MessageBody, MessageId, PermissionRequest, PullState, RunId, RunStatus, Step, StepKind,
-    TaskId, TaskStatus, WorkflowId,
+    AgentId, ChannelId, Checks, MessageBody, MessageId, PermissionRequest, PullState, RunId, Step, StepId, StepKind,
+    TaskId, TaskStatus, ThreadStatus, WorkflowId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -63,6 +63,10 @@ pub enum Need {
         name: String,
         /// What the step asks.
         text: String,
+        /// The approval step, which the answer names: lines running at once can wait at more
+        /// than one. `None` for a step saved before steps had ids.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        step: Option<StepId>,
     },
     /// An agent's work waits on a budget ([`Command::ContinueOnce`](crate::Command::ContinueOnce)).
     Held { agent: AgentId, reason: String },
@@ -174,21 +178,23 @@ impl Core {
             }
         }
         for workflow in Core::workflows(self) {
-            let Some(run) = Core::active_run(self, workflow.id).filter(|r| r.status == RunStatus::AwaitingApproval)
-            else {
-                continue;
-            };
-            let text = match workflow.spec.step_of(run).and_then(|i| workflow.spec.steps.get(i)) {
-                Some(Step { kind: StepKind::Approve { text, .. }, .. }) => text.clone(),
-                _ => String::new(),
-            };
-            needs.push(Need::Approval {
-                channel: workflow.spec.channel,
-                workflow: workflow.id,
-                run: run.id,
-                name: workflow.name().to_string(),
-                text,
-            });
+            let Some(run) = Core::active_run(self, workflow.id) else { continue };
+            // Each thread waiting for approval, as lines running at once can be.
+            for thread in run.live_threads().iter().filter(|t| t.status == ThreadStatus::AwaitingApproval) {
+                let step = workflow.spec.thread_step(thread).and_then(|i| workflow.spec.steps.get(i));
+                let text = match step {
+                    Some(Step { kind: StepKind::Approve { text, .. }, .. }) => text.clone(),
+                    _ => String::new(),
+                };
+                needs.push(Need::Approval {
+                    channel: workflow.spec.channel,
+                    workflow: workflow.id,
+                    run: run.id,
+                    name: workflow.name().to_string(),
+                    text,
+                    step: step.map(|s| s.id).filter(|&id| id != StepId::default()),
+                });
+            }
         }
         for agent in Core::agents(self) {
             if let Some(reason) = Core::budget_hold(self, agent.id) {

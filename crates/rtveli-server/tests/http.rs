@@ -157,7 +157,7 @@ fn the_web_client_is_served() {
     let script = http().get(format!("{}/app.js", server.url)).call().unwrap().body_mut().read_to_string().unwrap();
     assert!(script.contains("/api/events"));
     // The workflow canvas, its panel, the runs on it, its pointers, its undo history, its
-    // selection and its kinds of step are files of their own, loaded beside it.
+    // selection, its kinds of step and its steps run at once are files of their own, loaded beside it.
     for (path, inside) in [
         ("/workflow.js", "const flowCanvas"),
         ("/workflow_panel.js", "function renderWorkflow"),
@@ -166,6 +166,7 @@ fn the_web_client_is_served() {
         ("/workflow_undo.js", "function flowUndo"),
         ("/workflow_select.js", "function flowSelect"),
         ("/workflow_kinds.js", "function flowKinds"),
+        ("/workflow_split.js", "function flowSplit"),
     ] {
         assert!(page.contains(path), "the page doesn't load {path}");
         let script = http().get(format!("{}{path}", server.url)).call().unwrap().body_mut().read_to_string().unwrap();

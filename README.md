@@ -304,7 +304,7 @@ cargo run -p rtveli-app
   message** posts a note in the channel and goes straight on; mentioning an agent there doesn't
   start it. In the desktop app you build a workflow on a canvas, where its steps are cards flowing
   down from **Start**. Drag a kind from the palette (**Ask an agent**, **Let an agent decide**,
-  **Wait for approval**, **Wait** or **Post a message**) onto the canvas (dropped on a line, it goes
+  **Wait for approval**, **Wait**, **Post a message** or **Run at once**) onto the canvas (dropped on a line, it goes
   there), or press one to add it after the last step; on a narrow canvas they're in one **Add a
   step** menu. Drag a card, or **Start**, to move it: it snaps
   to a grid, or lands just where you drop it with Option held. Drag from the dot
@@ -317,7 +317,13 @@ cargo run -p rtveli-app
   (otherwise **Stop the workflow**), and the run goes there instead of stopping. Branches are drawn
   dashed. The step a branch leads to can sit off the chain, with its own line leading back into it:
   if you reject the draft, back to Rusa to change it. A step runs at most 5 times in one run, so a
-  loop can't go on forever; the run stops there and says so. Press **Reject** on a workflow's
+  loop can't go on forever; the run stops there and says so. **Run at once** adds two cards: one
+  that splits the workflow into two lines (up to four, with **Add a chain** in the panel), and
+  **Wait for all**, where they meet. Put steps on each line and they run at the same time: Dato
+  reviews while Eka writes the notes, and the workflow goes on from **Wait for all** once every line
+  has arrived. If a line fails, or is rejected with nowhere to go, the whole run stops, and so do the
+  steps still running on the other lines; a line that reaches the end of the workflow finishes the
+  run. A Run at once can't be put inside another one yet. Press **Reject** on a workflow's
   approval (in the chat, in Waiting on you, on the web or on the phone) and Rtveli asks **What
   should change? (optional)**: your note shows on the card, and the step the run goes to next
   hears it. Editing a workflow while it runs is fine, but removing or changing the step a run is on
@@ -338,7 +344,9 @@ cargo run -p rtveli-app
   happens when Rtveli is next open, and older ones are skipped. While a workflow runs, the step it's
   on stands out on the canvas: **Working** with the agent's face, **Waiting until 09:12** on a Wait
   step, or **Waiting for you** with **Approve** and **Reject** on the card (Reject asks **What should change? (optional)** there, as in
-  the chat). The panel's **Past runs** lists the last 20: when each started, by hand or on
+  the chat). With lines running at once, each line's step stands out, so two approvals can wait at
+  once, each answered on its own card (or in the chat, or on the phone), and **Wait for all** says
+  how many lines are there, **1 of 2 here**. The panel's **Past runs** lists the last 20: when each started, by hand or on
   schedule, and how it ended. Press
   one and the canvas marks the step where it ended, **Failed here**, **Rejected here** or **Stopped
   here**; a finished run marks none, and its row says when it finished. A pill on the canvas says
@@ -347,7 +355,8 @@ cargo run -p rtveli-app
   **Start** on are highlighted, and a step that ran more than once says how often, **2×**. Under the
   picked run, or under the live one, the panel lists its steps in order: each step's number, its
   agent or **Your approval**, when it started and how it went (**Done**, **Approved**, **Rejected**
-  with your note, **Answered yes**, **Answered no**, **Waited**, **Failed** with why, **Stopped**); press one to see that step on the canvas. Runs
+  with your note, **Answered yes**, **Answered no**, **Waited**, **Failed** with why, **Stopped**),
+  a step on a line running at once with its line's letter, **Step 3B**; press one to see that step on the canvas. Runs
   from before Rtveli kept this show only where they ended, and if that step has since been removed,
   the panel says so. On a server, owners make, edit, pause and delete workflows
   in the web client too, on the same canvas, with **Save** and **Cancel** at the foot of the page.

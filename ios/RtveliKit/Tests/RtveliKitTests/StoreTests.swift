@@ -434,8 +434,11 @@ private func until(_ done: @MainActor () -> Bool) async {
     await until { store.snapshot?.channel(4) == nil }
 
     server.change { $0.outcome = .channelCreated(4) }
+    // Opening chat 1 marks it read from a task nobody waits for, so that command may land after the
+    // fork's: look for the fork among what was sent from here on, not at the very end.
+    let before = server.commands.count
     await store.fork(1, from: 117)
-    #expect(server.commands.last == .forkChannel(channel: 1, message: 117))
+    #expect(server.commands.dropFirst(before).contains(.forkChannel(channel: 1, message: 117)))
     #expect(store.selected == 1, "not there yet")
     server.change { $0.snapshot.channels.append(kept) }
     server.signal()

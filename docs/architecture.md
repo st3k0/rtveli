@@ -313,7 +313,9 @@ in the computer's time zone, computed with `jiff` so daylight-saving changes com
   `WaitFor::Until` an hour and minute, the next time the computer's clock shows it, as schedules
   are) keeps the run `Running` with a `resume_at`, and `Core::poll` takes the run on once that has
   passed. `Post` posts its text in the channel as a notice from the workflow and goes on in the same
-  step; it is never a turn, so an @mention in it starts no one.
+  step; it is never a turn, so an @mention in it starts no one. `Split { also }` ("Run at once")
+  starts two to four lines at once: its `next` is line A's first step and `also` the others'.
+  `Join` ("Wait for all") is where they meet; its `next` goes on once every line has arrived.
   Each step carries an id, unique within its workflow and kept across edits (the core gives one to
   any step sent without it, or with an id an earlier step already has), and an optional position on
   a canvas, for editors.
@@ -333,7 +335,24 @@ in the computer's time zone, computed with `jiff` so daylight-saving changes com
   (`MAX_STEP_RUNS`, "step 1 ran 5 times in this run"). When a branch is taken the channel gets a
   line saying where the run went and why, and the agent's prompt for the step it lands on starts
   with why it's there (`prompt::Branched`): which approval was rejected and the note, or which step
-  didn't finish and why.
+  didn't finish and why. A Split's lines are checked too: two to four of them, starting at
+  different steps and sharing none; every step on them reaches the same `Join` or stops the run,
+  with no link out of the lines or into them from elsewhere (loops stay on one line); each `Join`
+  belongs to one Split; and a Split can't sit inside another's lines yet ("A Run at once can't be
+  inside another one yet."). `put_in_order` puts the Split first, then each line in turn, then the
+  Join and what follows it.
+- **Running at once** (`core/workflow_runs.rs`). A run is on one `Thread` (id 0) until a Split
+  starts one per line (ids 1 to 4, shown as the letters A to D). Each thread is `running`,
+  `awaiting_approval` or `arrived` (at its Join) and goes its own way; two steps for the same agent
+  just queue for it. The work for a step names the step, so the turn ending finds its thread, and a
+  Wait's `resume_at` is per thread. When every line has arrived at the Join, one thread, 0, goes on.
+  A line that fails, is rejected or answers no with no branch, or reaches the end ends the whole run;
+  the other lines' queued work is taken back, their open steps are closed as Stopped, and the note
+  adds "The steps running at once with it stopped too." Each waiting approval is its own need
+  (`Need::Approval.step`), and `AnswerApproval.step` says which line it answers; with no step and
+  more than one waiting, it's refused ("Say which approval: this run waits at more than one.").
+  The loop guard counts per run; an edit that removes or changes the step any thread is on stops
+  the run.
 - **Rejecting with a note.** `Command::AnswerApproval` carries an optional `note`, kept only with a
   rejection (a note sent with an approval is dropped). The core trims it, keeps it on the approval card (`MessageBody::Approval`'s `note`, which every client shows on the
   answered card), and passes it to the step a rejection leads to. The command also names the step it
@@ -378,11 +397,15 @@ in the computer's time zone, computed with `jiff` so daylight-saving changes com
   (`last_step_id`, raised on load to cover the steps, where its runs ended and the steps in their
   paths), and a save that sends
   a removed step's id for a new step gets a fresh one, with its links rewritten.
-  The palette offers the five kinds; on a canvas narrower than 640pt it folds into one **Add a
+  The palette offers the six kinds (adding **Run at once** adds its Split and its Join, joined by
+  two lines, and removing either removes both); on a canvas narrower than 640pt it folds into one **Add a
   step** menu (`ui/workflow_palette.rs`). What differs between kinds, their card's words (a
   decision's "Yes" port and "If no" branch) and their fields in the panel, lives in
   `ui/workflow_kinds.rs` on the desktop and in `web/workflow_kinds.js`, palette included, on the
-  web. A run on a Wait step shows "Waiting until 09:12" on its card, from the run's `resume_at`.
+  web, and a Split's lines and its inspector in `ui/workflow_split.rs` and `web/workflow_split.js`.
+  A run on a Wait step shows "Waiting until 09:12" on its card, from its thread's `resume_at`; a
+  live run marks every thread's card (`ui/workflow_live.rs`), a Join with its arrived lines ("1 of
+  2 here"), and the step list adds the line's letter to a step on one ("Step 3B").
 - **Undo.** Both editors keep a history of whole drafts (at most 100) for the workflow being edited:
   each change to the draft is one step, typing in one field is one step per visit, and arrow moves of
   the selected cards join until the selection changes. The camera, the selection and runs aren't in
@@ -400,11 +423,15 @@ in the computer's time zone, computed with `jiff` so daylight-saving changes com
   waiting, done, approved, rejected with the note, failed with why, stopped). They're stored in
   `workflow_run_steps` (migration 28), written with the run in one transaction, so a branch or a
   loop is just the next entry; runs from before have an empty path. A run on a `Wait` step keeps
-  when it goes on in `Run.resume_at` (migration 29), so the wait outlasts a restart. An edit that removes the step a run is on, or turns it into another kind, stops the run
+  when it goes on in `Run.resume_at` (migration 29), so the wait outlasts a restart. Its threads are
+  in `Run.threads`, stored as JSON in `workflow_runs.threads`, and each path entry names its thread
+  (`RunStep.thread`, both migration 30); `step`, `step_id`, `status` and `resume_at` sum them up for
+  clients that show one place: the first line still going, and awaiting approval only when every
+  line still going does. An edit that removes the step a run is on, or turns it into another kind, stops the run
   (Cancelled) and says so; so does taking the run's step out of its agent's queue, which isn't a
   failure and doesn't follow `on_fail`. On start, a run waiting for approval or on a
   `Wait` keeps waiting (unless its step is gone or is no longer that kind, when it fails); a run that was
-  mid-step lost its agent's session, so it ends as failed and says why.
+  mid-step, on any of its lines, lost its agent's session, so it ends as failed and says why.
 - **History.** `Workspace::workflow_runs` gives a workflow's latest 20 runs, newest first (on a server
   `GET /api/workflows/{id}/runs`, for anyone signed in). The snapshot carries only each workflow's
   latest run, so a client reads the list when it opens a workflow and again when that latest run

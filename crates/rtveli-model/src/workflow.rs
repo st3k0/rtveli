@@ -2,7 +2,15 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{AgentId, ChannelId, Timestamp};
+use crate::{AgentId, ChannelId};
+
+mod run;
+mod split;
+mod validate;
+
+pub use run::{Run, RunStatus, RunStep, RunTrigger, StepOutcome, Thread, ThreadStatus};
+pub use split::{MAX_LINES, line_letter};
+pub use validate::WorkflowError;
 
 /// The longest workflow name we accept.
 pub const MAX_WORKFLOW_NAME_LEN: usize = 60;
@@ -185,6 +193,12 @@ pub enum StepKind {
     /// The workflow posts `text` in its channel and goes on at once. It mentions no one: an
     /// `@name` in it starts no agent.
     Post { text: String },
+    /// "Run at once": the run splits into two to four lines that run at the same time. The
+    /// step's `next` starts the first line, and `also` the others, in order.
+    Split { also: Vec<StepId> },
+    /// "Wait for all": where the lines of one Split meet. The run goes on by its `next` once
+    /// every line has arrived.
+    Join {},
 }
 
 /// How long a Wait step waits.
@@ -280,12 +294,21 @@ impl Step {
         Step { id: StepId::default(), at: None, kind, next: Next::Following }
     }
 
-    /// What the step asks for, asks or posts, whatever its kind; empty for a Wait.
+    /// What the step asks for, asks or posts, whatever its kind; empty for a Wait, a Split or a
+    /// Join.
     pub fn text(&self) -> &str {
         match &self.kind {
             StepKind::Ask { text, .. } | StepKind::Approve { text, .. } | StepKind::Post { text } => text,
             StepKind::Decide { question, .. } => question,
-            StepKind::Wait { .. } => "",
+            StepKind::Wait { .. } | StepKind::Split { .. } | StepKind::Join {} => "",
+        }
+    }
+
+    /// The first steps of a Split's lines after the first (its `next`); empty for other kinds.
+    pub fn also(&self) -> &[StepId] {
+        match &self.kind {
+            StepKind::Split { also } => also,
+            _ => &[],
         }
     }
 
@@ -296,7 +319,7 @@ impl Step {
             StepKind::Ask { on_fail, .. } => on_fail,
             StepKind::Approve { on_reject, .. } => on_reject,
             StepKind::Decide { on_no, .. } => on_no,
-            StepKind::Wait { .. } | StepKind::Post { .. } => None,
+            StepKind::Wait { .. } | StepKind::Post { .. } | StepKind::Split { .. } | StepKind::Join {} => None,
         }
     }
 
@@ -304,98 +327,16 @@ impl Step {
     pub fn agent(&self) -> Option<AgentId> {
         match self.kind {
             StepKind::Ask { agent, .. } | StepKind::Decide { agent, .. } => Some(agent),
-            StepKind::Approve { .. } | StepKind::Wait { .. } | StepKind::Post { .. } => None,
+            StepKind::Approve { .. }
+            | StepKind::Wait { .. }
+            | StepKind::Post { .. }
+            | StepKind::Split { .. }
+            | StepKind::Join {} => None,
         }
     }
 }
 
 impl WorkflowSpec {
-    /// Check the fields a user typed. Whether the agents are in the channel is the core's job.
-    pub fn validate(&self) -> Result<(), WorkflowError> {
-        let name = self.name.trim();
-        if name.is_empty() {
-            return Err(WorkflowError::NameEmpty);
-        }
-        if name.chars().count() > MAX_WORKFLOW_NAME_LEN {
-            return Err(WorkflowError::NameTooLong);
-        }
-        if self.steps.is_empty() {
-            return Err(WorkflowError::NoSteps);
-        }
-        for (i, step) in self.steps.iter().enumerate() {
-            let number = i + 1;
-            match step.kind {
-                StepKind::Wait { wait: wait @ WaitFor::Minutes { .. } } if !wait.is_valid() => {
-                    return Err(WorkflowError::WaitInvalid(number));
-                }
-                StepKind::Wait { wait } if !wait.is_valid() => return Err(WorkflowError::WaitTimeInvalid(number)),
-                StepKind::Wait { .. } => {}
-                _ if step.text().trim().is_empty() => return Err(WorkflowError::StepEmpty(number)),
-                _ => {}
-            }
-        }
-        self.validate_paths()?;
-        if let Some(schedule) = &self.schedule
-            && (schedule.hour > 23 || schedule.minute > 59)
-        {
-            return Err(WorkflowError::TimeInvalid);
-        }
-        Ok(())
-    }
-
-    /// Every link leads to a step that exists, every step can be reached from the first, and
-    /// `next` links alone never go round in a circle (a loop through a branch is fine: someone
-    /// rejecting, or a step failing, is what sends the run round).
-    fn validate_paths(&self) -> Result<(), WorkflowError> {
-        let gone = |id: Option<StepId>| id.is_some_and(|id| self.step_index(id).is_none());
-        for (i, step) in self.steps.iter().enumerate() {
-            let number = i + 1;
-            if let Next::Step(id) = step.next
-                && gone(Some(id))
-            {
-                return Err(WorkflowError::NextGone(number));
-            }
-            if gone(step.branch()) {
-                return Err(match step.kind {
-                    StepKind::Approve { .. } => WorkflowError::RejectGone(number),
-                    StepKind::Decide { .. } => WorkflowError::NoGone(number),
-                    // Only those three have a branch; a Wait or a Post never gets here.
-                    StepKind::Ask { .. } | StepKind::Wait { .. } | StepKind::Post { .. } => {
-                        WorkflowError::FailGone(number)
-                    }
-                });
-            }
-        }
-        let mut reached = vec![false; self.steps.len()];
-        let mut to_visit = vec![0];
-        while let Some(i) = to_visit.pop() {
-            if std::mem::replace(&mut reached[i], true) {
-                continue;
-            }
-            let branch = self.steps[i].branch().and_then(|id| self.step_index(id));
-            to_visit.extend(self.next_of(i).into_iter().chain(branch));
-        }
-        if let Some(i) = reached.iter().position(|&r| !r) {
-            return Err(WorkflowError::Unreachable(i + 1));
-        }
-        for start in 0..self.steps.len() {
-            let mut circle = vec![start + 1];
-            let mut at = start;
-            while let Some(next) = self.next_of(at) {
-                if next == start {
-                    return Err(WorkflowError::Circle(circle));
-                }
-                if circle.len() > self.steps.len() {
-                    // Round a circle that `start` isn't on; a later start finds it.
-                    break;
-                }
-                circle.push(next + 1);
-                at = next;
-            }
-        }
-        Ok(())
-    }
-
     /// Where the step with this id is in the list. Id 0 names no step: it's a step not yet saved.
     pub fn step_index(&self, id: StepId) -> Option<usize> {
         if id == StepId::default() {
@@ -414,34 +355,30 @@ impl WorkflowSpec {
     }
 
     /// The step `run` is on, found by its id (by its place in the list for runs saved before
-    /// steps had ids); `None` if it was removed.
+    /// steps had ids); `None` if it was removed. For a run with lines running at once, the first
+    /// live line's step: [`Self::thread_step`] finds each one's.
     pub fn step_of(&self, run: &Run) -> Option<usize> {
-        if run.step_id == StepId::default() {
-            (run.step < self.steps.len()).then_some(run.step)
-        } else {
-            self.step_index(run.step_id)
-        }
+        self.place_of(run.step_id, run.step)
+    }
+
+    /// The step a thread of a run is on, as [`Self::step_of`] finds a run's.
+    pub fn thread_step(&self, thread: &Thread) -> Option<usize> {
+        self.place_of(thread.step_id, thread.step)
+    }
+
+    fn place_of(&self, id: StepId, index: usize) -> Option<usize> {
+        if id == StepId::default() { (index < self.steps.len()).then_some(index) } else { self.step_index(id) }
     }
 
     /// The steps something reaches from the first, in the order every client numbers them: the
     /// chain the first step's `next` links make, then each step only a branch reaches, by its
     /// source's place in this order, followed by the steps it goes on to. As places in the list.
+    /// A Run at once comes as the Split, each of its lines in order (each line's own branches
+    /// with it), then its Join, then what follows.
     pub fn numbered(&self) -> Vec<usize> {
         let mut placed = vec![false; self.steps.len()];
         let mut order = Vec::new();
-        let mut follow = |from: Option<usize>, order: &mut Vec<usize>| {
-            let mut at = from;
-            while let Some(i) = at.filter(|&i| !std::mem::replace(&mut placed[i], true)) {
-                order.push(i);
-                at = self.next_of(i);
-            }
-        };
-        follow((!self.steps.is_empty()).then_some(0), &mut order);
-        let mut k = 0;
-        while k < order.len() {
-            follow(self.steps[order[k]].branch().and_then(|id| self.step_index(id)), &mut order);
-            k += 1;
-        }
+        self.place_block((!self.steps.is_empty()).then_some(0), None, &mut placed, &mut order);
         order
     }
 
@@ -475,181 +412,10 @@ impl WorkflowSpec {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum WorkflowError {
-    #[error("Give the workflow a name.")]
-    NameEmpty,
-    #[error("Keep the name to {MAX_WORKFLOW_NAME_LEN} characters or fewer.")]
-    NameTooLong,
-    #[error("Add at least one step.")]
-    NoSteps,
-    #[error("Step {0} needs some text.")]
-    StepEmpty(usize),
-    #[error("Choose a time between 00:00 and 23:59.")]
-    TimeInvalid,
-    #[error("Step {0} goes on to a step that was removed.")]
-    NextGone(usize),
-    #[error("If step {0} is rejected, it goes to a step that was removed.")]
-    RejectGone(usize),
-    #[error("If step {0} fails, it goes to a step that was removed.")]
-    FailGone(usize),
-    #[error("If the answer to step {0} is no, it goes to a step that was removed.")]
-    NoGone(usize),
-    #[error("Step {0} can wait from 1 minute to 7 days.")]
-    WaitInvalid(usize),
-    #[error("Step {0} needs a time between 00:00 and 23:59.")]
-    WaitTimeInvalid(usize),
-    #[error("Nothing leads to step {0}. Connect it to another step or remove it.")]
-    Unreachable(usize),
-    /// The step numbers in the circle, in the order the run would go round it.
-    #[error("{}", circle_text(.0))]
-    Circle(Vec<usize>),
-}
-
-fn circle_text(steps: &[usize]) -> String {
-    match steps {
-        [one] => format!("Step {one} goes on to itself, so the workflow would never end. Have it go on elsewhere."),
-        _ => format!(
-            "Steps {} go on to each other in a circle, so the workflow would never end. Have one of them go on \
-             elsewhere.",
-            number_list(steps)
-        ),
-    }
-}
-
-/// "2, 3 and 4".
-fn number_list(numbers: &[usize]) -> String {
-    let words: Vec<String> = numbers.iter().map(usize::to_string).collect();
-    match words.split_last() {
-        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
-        _ => words.concat(),
-    }
-}
-
-/// One run of a workflow.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Run {
-    pub id: RunId,
-    pub workflow: WorkflowId,
-    pub trigger: RunTrigger,
-    pub status: RunStatus,
-    /// Where the step running or waiting now (or the last one, once the run is over) is in the
-    /// list, for showing "at step 2".
-    pub step: usize,
-    /// That step's id, which the run follows when the workflow is edited. 0 for runs saved before
-    /// steps had ids: they go by `step`.
-    #[serde(default)]
-    pub step_id: StepId,
-    pub started_at: Timestamp,
-    pub finished_at: Option<Timestamp>,
-    /// When a run on a Wait step goes on; `None` when it isn't waiting.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub resume_at: Option<Timestamp>,
-    /// Every step the run has gone through, in order, a step once each time it ran. Empty for
-    /// runs from before paths were kept.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub path: Vec<RunStep>,
-}
-
-/// One time a run went through a step.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RunStep {
-    pub step: StepId,
-    /// The step's place in the list when it ran, from 1, so "step 3" stays true after edits.
-    pub number: usize,
-    pub started_at: Timestamp,
-    pub finished_at: Option<Timestamp>,
-    pub outcome: StepOutcome,
-}
-
-/// How a run's time on one step went.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum StepOutcome {
-    /// An agent is working on the step.
-    Running,
-    /// An approval is waiting for the user, or a Wait step for its time.
-    Waiting,
-    /// The agent finished the step, the wait is over, or the message was posted.
-    Done,
-    /// The agent answered a Decide step's question.
-    Decided {
-        yes: bool,
-    },
-    Approved,
-    Rejected {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        note: Option<String>,
-    },
-    Failed {
-        why: String,
-    },
-    /// The run was stopped, or the step was removed or changed, while it was on the step.
-    Stopped,
-    /// An outcome this build doesn't know, from a newer one, so a path from a newer build still
-    /// loads rather than stopping the workspace opening.
-    #[serde(other)]
-    Unknown,
-}
-
-impl StepOutcome {
-    /// Whether the step is still going: an agent working on it, or an approval waiting.
-    pub fn is_open(&self) -> bool {
-        matches!(self, StepOutcome::Running | StepOutcome::Waiting)
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RunTrigger {
-    Schedule,
-    Manual,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RunStatus {
-    Running,
-    AwaitingApproval,
-    Done,
-    Rejected,
-    Failed,
-    Cancelled,
-}
-
-impl RunStatus {
-    pub fn is_active(self) -> bool {
-        matches!(self, RunStatus::Running | RunStatus::AwaitingApproval)
-    }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            RunStatus::Running => "running",
-            RunStatus::AwaitingApproval => "awaiting_approval",
-            RunStatus::Done => "done",
-            RunStatus::Rejected => "rejected",
-            RunStatus::Failed => "failed",
-            RunStatus::Cancelled => "cancelled",
-        }
-    }
-
-    pub fn parse(s: &str) -> Option<RunStatus> {
-        [
-            RunStatus::Running,
-            RunStatus::AwaitingApproval,
-            RunStatus::Done,
-            RunStatus::Rejected,
-            RunStatus::Failed,
-            RunStatus::Cancelled,
-        ]
-        .into_iter()
-        .find(|status| status.as_str() == s)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Timestamp;
 
     fn weekly(days: &[Weekday], hour: u8, minute: u8) -> Schedule {
         Schedule { days: days.to_vec(), hour, minute }
@@ -879,6 +645,7 @@ mod tests {
             finished_at: None,
             resume_at: None,
             path: Vec::new(),
+            threads: Vec::new(),
         };
         assert_eq!(spec.step_of(&run), Some(2), "by id, whatever the index says");
         assert_eq!(spec.step_of(&Run { step_id: StepId(9), ..run.clone() }), None, "removed");

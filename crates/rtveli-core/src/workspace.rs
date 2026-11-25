@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use rtveli_model::{
     Agent, AgentId, Author, Channel, ChannelId, ChannelKind, Message, MessageBody, MessageId, ModelOption,
-    PermissionRequest, Person, Provider, ProviderKind, Run, RunStatus, Timestamp, Workflow, WorkflowId,
+    PermissionRequest, Person, Provider, ProviderKind, Run, Timestamp, Workflow, WorkflowId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -828,10 +828,9 @@ impl Core {
             .collect();
         let streaming =
             Core::messages(self, id).iter().map(|m| m.id).filter(|&m| Core::is_streaming(self, id, m)).collect();
-        let approval_waits = Core::workflows(self).iter().any(|w| {
-            w.spec.channel == id
-                && Core::active_run(self, w.id).is_some_and(|r| r.status == RunStatus::AwaitingApproval)
-        });
+        let approval_waits = Core::workflows(self)
+            .iter()
+            .any(|w| w.spec.channel == id && Core::active_run(self, w.id).is_some_and(Run::awaits_approval));
         let plan_waits = Core::messages(self, id)
             .iter()
             .any(|m| matches!(m.body, MessageBody::Plan { state: rtveli_model::PlanState::Proposed, .. }));

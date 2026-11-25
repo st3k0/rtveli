@@ -18,6 +18,7 @@ use crate::{poll, scenes, ui};
 
 mod canvas_multi;
 mod run_path;
+mod split;
 mod workflow_kinds;
 
 const SIZE: (f32, f32) = (1240.0, 760.0);
@@ -784,13 +785,13 @@ fn escape_or_cancel_puts_approve_and_reject_back() {
 fn rejecting_from_waiting_on_you_sends_the_note() {
     use rtveli_core::Need;
     let mut rt = preview(scenes::needs);
-    let Some((channel, run)) = rt.state.core.needs().into_iter().find_map(|n| match n {
-        Need::Approval { channel, run, .. } => Some((channel, run)),
+    let Some((channel, run, step)) = rt.state.core.needs().into_iter().find_map(|n| match n {
+        Need::Approval { channel, run, step: Some(step), .. } => Some((channel, run, step)),
         _ => None,
     }) else {
         panic!("the scene waits on an approval")
     };
-    let need = format!("need-approval-{}", run.0);
+    let need = format!("need-approval-{}-{}", run.0, step.0);
     press(&mut rt, &format!("{need}-reject"));
     assert_on_screen(
         &rt,
@@ -848,7 +849,7 @@ fn every_approval_card_names_the_step_it_answers() {
         panic!("the scene waits on an approval")
     };
     let step = waiting_at(&rt, workflow);
-    press(&mut rt, &format!("need-approval-{}-reject", run.0));
+    press(&mut rt, &format!("need-approval-{}-{}-reject", run.0, step.0));
     assert_eq!(rt.state.rejecting.as_ref().map(|(at, _)| *at), Some((run, step)), "Waiting on you");
 
     let mut rt = preview(scenes::approval);
@@ -2335,8 +2336,9 @@ fn what_waits_on_you_is_answered_from_one_page() {
                 });
                 assert!(answered, "the option pressed is the answer");
             }
-            Need::Approval { workflow, run, .. } => {
-                press(&mut rt, &format!("need-approval-{}-approve", run.0));
+            Need::Approval { workflow, run, step, .. } => {
+                let step = step.map(|s| format!("-{}", s.0)).unwrap_or_default();
+                press(&mut rt, &format!("need-approval-{}{step}-approve", run.0));
                 let status = rt.state.core.active_run(*workflow).map(|r| r.status);
                 assert_eq!(status, Some(RunStatus::Running), "approved: on to the next step");
             }

@@ -13,14 +13,17 @@ function flowKinds(C) {
     ["approve", "approval", "shield-check", mark("Wait for approval")],
     ["wait", "wait", "clock", mark("Wait")],
     ["post", "post", "message-square", mark("Post a message")],
+    ["split", "split", "git-fork", mark("Run at once")],
   ];
+  // Not in the palette: "Run at once" brings its own (workflow_split.js).
+  const JOIN = ["join", "join", "merge", mark("Wait for all")];
   // The palette shows every kind while its row fits on one line, as the desktop's does; below, one
   // chip with a menu. ROW_MIN stands in for the row's width (with the canvas's margins) until its
   // chips have been laid out. The run's pill drops under the palette when the canvas is less than
   // PILL_ROOM wider than the row (below PILL_MENU with the menu).
   const ROW_MIN = 680, PILL_ROOM = 200, PILL_MENU = 480;
   const MAX_MINUTES = 10080;
-  const kindOf = (type) => KINDS.find(([t]) => t === type) ?? KINDS[0];
+  const kindOf = (type) => (type === "join" ? JOIN : KINDS.find(([t]) => t === type) ?? KINDS[0]);
   // The icon and name in a card's head.
   const words = (type) => { const k = kindOf(type); return [k[2], tr(k[3])]; };
   const hasAgent = (type) => type === "ask" || type === "decide";
@@ -50,13 +53,20 @@ function flowKinds(C) {
   const fromWire = (s) => ({ type: s.type, agent: s.agent ?? null, text: (s.type === "decide" ? s.question : s.text) || "", wait: s.type === "wait" ? waitDraft(s.wait) : null });
   // The id a saved step's branch leads to.
   const branchOfWire = (s) => (s.type === "approve" ? s.on_reject : s.type === "decide" ? s.on_no : s.type === "ask" ? s.on_fail : null);
-  // A new step of a kind: an agent's first gets the channel's first agent.
-  const blank = (f, type) => ({ type, agent: hasAgent(type) ? channelOf(f.draft.channel)?.members?.[0] ?? null : null, text: "", wait: type === "wait" ? waitDraft(null) : null });
+  // A new step of a kind: an agent's first gets the channel's first agent; a Run at once two lines.
+  const blank = (f, type) => ({ type, agent: hasAgent(type) ? channelOf(f.draft.channel)?.members?.[0] ?? null : null, text: "", wait: type === "wait" ? waitDraft(null) : null,
+    ...(type === "split" ? { also: [null] } : {}) });
   const minutesOf = (w) => { const m = /^\s*(\d+)\s*$/.exec(w.minutes); return m ? Number(m[1]) : null; };
-  // The spec's step from the draft's: `step` has its id, place and next, `to` the id its branch
-  // leads to. Throws what to fix first, for step `number`; the core says the rest.
+  // The spec's step from the draft's: `step` has its id, place and next (and a Run at once's
+  // `also`, null for a line that leads nowhere), `to` the id its branch leads to. Throws what to
+  // fix first, for step `number`; the core says the rest.
   function toWire(s, step, to, number) {
     const branch = (key) => (to != null ? { [key]: to } : {});
+    if (s.type === "join") return { ...step, type: "join" };
+    if (s.type === "split") {
+      if (step.next === "end" || step.also.includes(null)) throw new Error(trf("A line from step {number} never reaches Wait for all.", { number }));
+      return { ...step, type: "split" };
+    }
     if (s.type === "approve") return { ...step, type: "approve", text: s.text, ...branch("on_reject") };
     if (s.type === "post") return { ...step, type: "post", text: s.text };
     if (s.type === "wait") {
@@ -108,6 +118,8 @@ function flowKinds(C) {
     const who = (face, words) => el("div", { class: "wf-card-who" }, face, el("span", {}, words));
     const what = (text, empty) => el("div", { class: `wf-card-what${text ? "" : " empty"}` }, text || empty);
     if (s.type === "wait") return [who(tile("clock"), waitWords(s.wait)), what(null, tr("Goes on by itself"))];
+    if (s.type === "split") return [who(tile("git-fork"), C.X().linesWord(1 + s.also.length))];
+    if (s.type === "join") return [what(tr("Goes on once every line has arrived."))];
     if (s.type === "post") {
       const channel = channelOf(f.draft.channel);
       return [who(tile("message-square"), channel ? `#${channel.name}` : tr("No channel yet")), what(first, tr("No message yet"))];
@@ -135,6 +147,8 @@ function flowKinds(C) {
         next: [tr("If yes, go to"), tr("Where the workflow goes when the answer is yes. You can also drag from the dot on its bottom edge.")],
         branch: [tr("If no, go to"), tr("Where the workflow goes when the answer is no. You can also drag from the dot on its right edge.")] };
       case "wait": return { title: trf("Step {number} · Wait", { number }), text: null, next: goesOn, branch: null };
+      case "split": return { title: trf("Step {number} · Run at once", { number }), text: null, next: null, branch: null };
+      case "join": return { title: trf("Step {number} · Wait for all", { number }), text: null, next: goesOn, branch: null };
       case "post": return { title: trf("Step {number} · Post a message", { number }),
         text: [tr("Message"), 4, tr("What to post. For example: This week's notes are in notes.md."),
           tr("Posted in the channel as a note from the workflow. Mentioning an agent here doesn't start it: use Ask an agent for that."), tr("No message yet")],
@@ -185,7 +199,7 @@ function flowKinds(C) {
     const r = f.addChip.getBoundingClientRect();
     openMenu(KINDS.map(([type, , glyph, word]) => [glyph, tr(word), () => {
       C.addStep(f, type);
-      f.world.querySelector(`[data-card="${f.draft.steps.length - 1}"]`)?.focus({ preventScroll: true });
+      f.world.querySelector(`[data-card="${f.selected?.card}"]`)?.focus({ preventScroll: true });
     }]), r.left, r.bottom + 4);
     const menu = messageMenu;
     menu.id = "palette-add-menu";

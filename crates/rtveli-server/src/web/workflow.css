@@ -52,6 +52,17 @@
 .wf-choice span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wf-choice:hover { background: var(--hover); filter: none; }
 .wf-choice[aria-pressed="true"] { background: var(--selected); font-weight: 500; }
+/* A Run at once's lines in its inspector: each line's letter and first step, with its X. */
+.wf-split-lines { list-style: none; margin: 0 0 var(--s); padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.wf-split-line { display: flex; align-items: center; gap: var(--s); min-height: 32px; padding: 0 0 0 var(--s); border-radius: var(--r-row); background: var(--tone); }
+.wf-split-letter {
+  flex: none; width: 20px; height: 20px; border-radius: 6px; display: flex; align-items: center; justify-content: center;
+  background: var(--bg); border: 1px solid var(--border); color: var(--muted); font: 600 var(--small) var(--sans);
+}
+.wf-split-to { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wf-split-to.faint { color: var(--faint); }
+.wf-split-line button { flex: none; }
+.wf-panel .wf-join-help { margin: calc(var(--s) - var(--xl)) 0 0; }
 .wf-canvas {
   flex: 1; min-width: 0; position: relative; overflow: hidden; container: wf-canvas / inline-size; outline: none; touch-action: none; user-select: none; -webkit-user-select: none;
   background-color: var(--bg); --dot-step: 32px; --dot-r: 0.75px;
@@ -171,6 +182,8 @@
    picked in the panel marks where it ended. */
 .wf-card.run-working, .wf-card.run-until, .wf-card.run-waiting, .wf-card.run-failed, .wf-card.run-rejected, .wf-card.run-stopped { outline: 2px solid var(--muted); outline-offset: 3px; }
 .wf-card.run-working, .wf-card.run-until { outline-color: var(--info); }
+/* A Wait for all some lines have arrived at, waiting for the rest. */
+.wf-card.run-arrived { outline: 2px dashed var(--info); outline-offset: 3px; }
 .wf-card.run-waiting { outline-color: var(--warn); }
 .wf-card.run-failed { outline-color: var(--bad); }
 /* The other cards on the run's path: a thin ring, and how many times when more than once. */
@@ -182,7 +195,7 @@
 }
 .wf-chip.face { padding-left: 2px; }
 .wf-chip.working { background: var(--info-bg); color: var(--info); }
-.wf-chip.until { background: var(--info-bg); color: var(--info); box-shadow: inset 0 0 0 1px var(--info); }
+.wf-chip.until, .wf-chip.arrived { background: var(--info-bg); color: var(--info); box-shadow: inset 0 0 0 1px var(--info); }
 .wf-chip.waiting { background: var(--warn-bg); color: var(--warn); }
 .wf-chip.failed { background: var(--bad-bg); color: var(--bad); }
 .wf-chip.rejected, .wf-chip.stopped { background: var(--bubble); color: var(--muted); }

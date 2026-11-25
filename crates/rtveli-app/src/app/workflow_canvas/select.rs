@@ -100,16 +100,19 @@ impl WorkflowEditor {
     }
 
     /// Take the selected steps away, each as removing one does: the cards before it go on to the
-    /// one after, and branches to it stop the workflow. Start stays. False when no step is
-    /// selected.
+    /// one after, and branches to it stop the workflow. A Run at once and its Wait for all go
+    /// together. Start stays. False when no step is selected.
     pub(super) fn remove_picked(&mut self) -> bool {
-        let steps = self.picked_steps();
+        let mut steps = self.picked_steps();
         if steps.is_empty() {
             return false;
         }
+        steps.extend(steps.clone().into_iter().filter_map(|i| self.partner(i)));
+        steps.sort_unstable();
+        steps.dedup();
         // From the last, so the indices still to go stay where they are.
         for &i in steps.iter().rev() {
-            self.remove_step(i);
+            self.remove_one(i);
         }
         self.select(None);
         true
@@ -137,6 +140,7 @@ impl WorkflowEditor {
                 at,
                 next: step.next.map(copy_of),
                 branch: step.branch.map(copy_of),
+                also: step.also.iter().map(|to| to.map(copy_of)).collect(),
                 serial: self.next_serial,
                 ..step.copy()
             });

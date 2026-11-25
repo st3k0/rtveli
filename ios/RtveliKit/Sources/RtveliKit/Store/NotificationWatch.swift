@@ -13,7 +13,8 @@ public struct Alert: Equatable, Sendable {
 public struct NotificationWatch: Sendable {
     private var primed = false
     private var asked: Set<String> = []
-    private var approvals: Set<RunID> = []
+    /// Each approval waiting, by run and step: lines running at once can wait at more than one.
+    private var approvals: Set<String> = []
     private var unread: [ChannelID: Int] = [:]
     private var pending: Set<ChannelID> = []
 
@@ -74,17 +75,22 @@ public struct NotificationWatch: Sendable {
                 alerts.append(Alert(channel: channel.id, title: title, body: channel.preview?.text ?? ""))
             }
         }
-        var waiting: Set<RunID> = []
+        var waiting: Set<String> = []
         for workflow in snapshot.workflows {
-            guard let run = workflow.run, run.awaitsApproval else { continue }
-            if !approvals.contains(run.id) {
-                let body =
-                    snapshot.channel(workflow.channel).map { trf("Approve or reject it in #{channel}.", ["channel": $0.name]) }
-                    ?? tr("Approve or reject it.")
-                alerts.append(
-                    Alert(channel: workflow.channel, title: trf("{name} needs your approval", ["name": workflow.name]), body: body))
+            guard let run = workflow.run else { continue }
+            // A run from an older server, waiting, says no step: it's one approval.
+            let steps: [StepID?] = run.approvalSteps.isEmpty && run.awaitsApproval ? [nil] : run.approvalSteps
+            for step in steps {
+                let key = "\(run.id):\(step.map(String.init) ?? "")"
+                if !approvals.contains(key) {
+                    let body =
+                        snapshot.channel(workflow.channel).map { trf("Approve or reject it in #{channel}.", ["channel": $0.name]) }
+                        ?? tr("Approve or reject it.")
+                    alerts.append(
+                        Alert(channel: workflow.channel, title: trf("{name} needs your approval", ["name": workflow.name]), body: body))
+                }
+                waiting.insert(key)
             }
-            waiting.insert(run.id)
         }
         asked = asking
         approvals = waiting

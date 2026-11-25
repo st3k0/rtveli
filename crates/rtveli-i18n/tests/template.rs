@@ -152,6 +152,7 @@ fn template() -> BTreeMap<String, Value> {
         "workflow_undo.js",
         "workflow_select.js",
         "workflow_kinds.js",
+        "workflow_split.js",
     ] {
         files.push(root.join("crates/rtveli-server/src/web").join(script));
     }

@@ -1,6 +1,7 @@
-//! Scenes with every kind of workflow step: asking, deciding, approving, waiting and posting.
+//! Scenes with every kind of workflow step: asking, deciding, approving, waiting, posting, and
+//! running steps at once.
 
-use rtveli_core::model::{Step, StepId, StepKind, WaitFor, WorkflowId, WorkflowSpec};
+use rtveli_core::model::{Next, Step, StepId, StepKind, WaitFor, WorkflowId, WorkflowSpec};
 use rtveli_core::{Command, Outcome, SessionEvent};
 
 use super::{agent_named, event, harvest_with_notes, turn};
@@ -81,6 +82,58 @@ fn nightly(app: &mut App) -> WorkflowId {
         panic!("preview workflow")
     };
     id
+}
+
+/// Release day in #harvest, two lines at once: Dato reviews the changes and you approve them,
+/// while Rusa writes the notes; once both are done it posts that v3.1.0 is out.
+pub fn workflow_split(app: &mut App) {
+    let workflow = release_day(app);
+    app.edit_workflow(workflow);
+}
+
+/// Release day running on both lines: Dato reviewed and the approval waits for you on the first,
+/// while Rusa is still writing the notes on the second.
+pub fn workflow_split_live(app: &mut App) {
+    let workflow = release_day(app);
+    let Some(harvest) = app.core.workflow(workflow).map(|w| w.spec.channel) else { panic!("preview workflow") };
+    let (Some(rusa), Some(dato)) = (agent_named(app, "Rusa"), agent_named(app, "Dato")) else { panic!("preview team") };
+    for agent in [rusa, dato] {
+        event(app, agent, harvest, SessionEvent::Ready { session_id: "preview".into(), resumed: false });
+    }
+    if let Err(e) = app.core.execute(Command::RunWorkflow { workflow }) {
+        panic!("preview run: {e}");
+    }
+    turn(app, dato, harvest, "The changes look right. Two small fixes are in.");
+    app.poll();
+    app.edit_workflow(workflow);
+}
+
+/// The Release day workflow: a Run at once whose first line asks Dato to review and you to
+/// approve, and whose second asks Rusa for the notes; they meet, then a message is posted.
+fn release_day(app: &mut App) -> WorkflowId {
+    let (harvest, rusa) = harvest_with_notes(app);
+    let Some(dato) = agent_named(app, "Dato") else { panic!("preview team has Dato") };
+    let step = |id, kind| Step { id: StepId(id), kind, ..Step::approve("") };
+    let steps = vec![
+        step(1, StepKind::Split { also: vec![StepId(4)] }),
+        Step { id: StepId(2), ..Step::ask(dato, "Review today's changes.") },
+        Step { id: StepId(3), next: Next::Step(StepId(5)), ..Step::approve("Ship v3.1.0 to production?") },
+        Step { id: StepId(4), ..Step::ask(rusa, "Write this week's release notes in notes.md.") },
+        step(5, StepKind::Join {}),
+        step(6, StepKind::Post { text: "v3.1.0 is out. The notes are in `notes.md`.".into() }),
+    ];
+    let spec = WorkflowSpec {
+        name: "Release day".into(),
+        channel: harvest,
+        schedule: None,
+        steps,
+        enabled: true,
+        start_at: None,
+    };
+    match app.core.execute(Command::CreateWorkflow { spec }) {
+        Ok(Outcome::WorkflowCreated(id)) => id,
+        other => panic!("preview workflow: {other:?}"),
+    }
 }
 
 /// `name` says `reply` in #harvest and ends its turn, as a test's agent does.

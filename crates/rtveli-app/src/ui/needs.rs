@@ -4,7 +4,9 @@
 //! chat by chat.
 
 use rtveli_core::Need;
-use rtveli_core::model::{AgentId, ChannelId, ChannelKind, MessageId, PermissionRequest, RunId, TaskId, TaskStatus};
+use rtveli_core::model::{
+    AgentId, ChannelId, ChannelKind, MessageId, PermissionRequest, RunId, StepId, TaskId, TaskStatus,
+};
 use rtveli_i18n::{tr, trf, trn};
 use rune::{El, col, icon, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, Kit, Markdown, TextInput};
@@ -63,7 +65,7 @@ fn card(app: &App, need: &Need, k: &Kit) -> El {
         Need::Question { channel, agent, message, text, options } => {
             question(app, *channel, *agent, *message, text, options, k)
         }
-        Need::Approval { channel, run, name, text, .. } => approval(app, *channel, *run, name, text, k),
+        Need::Approval { channel, run, name, text, step, .. } => approval(app, *channel, (*run, *step), name, text, k),
         Need::Plan { channel, agent, message, text, steps } => plan(app, *channel, *agent, *message, text, steps, k),
         Need::Browser { channel, agent, text } => in_browser(app, *channel, *agent, text, k),
         Need::PageSite { channel, agent, site } => page_site(app, *channel, *agent, site, k),
@@ -315,15 +317,27 @@ fn question(
     outer.child(body.child(answer))
 }
 
-fn approval(app: &App, channel: ChannelId, run: RunId, workflow: &str, asks: &str, k: &Kit) -> El {
-    let key = format!("need-approval-{}", run.0);
+/// A workflow's approval waiting for you, at `step` of `run`. Lines running at once can each wait
+/// at one, so one run can have several: each keyed and answered by its own step.
+fn approval(
+    app: &App,
+    channel: ChannelId,
+    (run, step): (RunId, Option<StepId>),
+    workflow: &str,
+    asks: &str,
+    k: &Kit,
+) -> El {
+    let key = match step {
+        Some(step) => format!("need-approval-{}-{}", run.0, step.0),
+        None => format!("need-approval-{}", run.0),
+    };
     let (outer, mut body) =
         frame(app, &key, None, trf("{workflow} asks you", &[("workflow", workflow)]), place_of(app, channel), k);
     if !asks.is_empty() {
         body = body.child(Markdown::new(asks.to_string()).style(super::markdown_style(k)).selectable(true).build(k));
     }
-    // The step the run waits at: a need is always the approval waiting now.
-    let at = app.approval_at(run, None);
+    // The step the run waits at: a need is always an approval waiting now.
+    let at = app.approval_at(run, step);
     if app.is_rejecting(at) {
         let keys = [
             format!("{key}-reject-note"),

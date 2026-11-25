@@ -115,7 +115,7 @@ fn a_new_step_never_takes_the_id_of_one_removed() {
     }
     e.last_id = 3;
     e.remove_step(2);
-    e.add(StepFields::new(StepType::Approve, None), Node::Step(1));
+    e.add(StepFields::new(StepType::Approve, None), (Node::Step(1), 0));
     assert_eq!(e.steps[2].id, StepId(4));
 }
 

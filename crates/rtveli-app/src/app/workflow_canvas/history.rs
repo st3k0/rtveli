@@ -35,6 +35,7 @@ struct StepDraft {
     at: Point,
     next: Option<usize>,
     branch: Option<usize>,
+    also: Vec<Option<usize>>,
     serial: u32,
     kind: StepType,
     agent: Option<AgentId>,
@@ -126,6 +127,7 @@ impl WorkflowEditor {
                     at: s.at,
                     next: s.next,
                     branch: s.branch,
+                    also: s.also.clone(),
                     serial: s.serial,
                     kind: s.kind,
                     agent: s.agent,
@@ -157,6 +159,7 @@ impl WorkflowEditor {
                     && s.at == d.at
                     && s.next == d.next
                     && s.branch == d.branch
+                    && s.also == d.also
                     && s.serial == d.serial
                     && s.kind == d.kind
                     && s.agent == d.agent
@@ -334,6 +337,7 @@ impl WorkflowEditor {
                 Selected::Line(Node::Start) => Kept::Line(None),
                 Selected::Line(Node::Step(i)) => Kept::Line(Some(serial(i, &self.steps)?)),
                 Selected::Branch(i) => Kept::Branch(serial(i, &self.steps)?),
+                Selected::Also(i, line) => Kept::Also(serial(i, &self.steps)?, line),
             })
         });
         self.history.seen = Some(draft.clone());
@@ -375,6 +379,7 @@ impl WorkflowEditor {
                     at: d.at,
                     next: d.next,
                     branch: d.branch,
+                    also: d.also,
                     serial: d.serial,
                     kind: d.kind,
                     agent: d.agent,
@@ -394,6 +399,9 @@ impl WorkflowEditor {
             Some(Kept::Card(card)) => node(card).map(Selected::Card),
             Some(Kept::Line(from)) => node(from).filter(|&n| self.next_of(n).is_some()).map(Selected::Line),
             Some(Kept::Branch(from)) => index(from).filter(|&i| self.branch_of(i).is_some()).map(Selected::Branch),
+            Some(Kept::Also(from, line)) => {
+                index(from).filter(|&i| self.line_to(Node::Step(i), line).is_some()).map(|i| Selected::Also(i, line))
+            }
             None => None,
         };
         // Steps the draft doesn't have go from the selection; one left is selected alone.
@@ -416,6 +424,7 @@ enum Kept {
     Card(Option<u32>),
     Line(Option<u32>),
     Branch(u32),
+    Also(u32, usize),
 }
 
 /// The text field that is all that changed from `old` to `new`, if that's what happened.

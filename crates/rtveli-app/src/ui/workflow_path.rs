@@ -1,7 +1,7 @@
 //! A run's path, every step it went through in order: how often the canvas's cards ran, the
 //! lines it took between them, and the panel's step-by-step list.
 
-use rtveli_core::model::{AgentId, Run, RunStep, StepKind, StepOutcome, Timestamp};
+use rtveli_core::model::{AgentId, Run, RunStep, StepKind, StepOutcome, ThreadStatus, Timestamp, line_letter};
 use rtveli_i18n::{tr, trf};
 use rune::{El, col, row, spacer, text};
 use rune_kit::Kit;
@@ -29,19 +29,27 @@ impl Path {
         for &i in cards.iter().flatten() {
             visits[i] += 1;
         }
-        let taken = run
-            .path
-            .windows(2)
-            .zip(cards.windows(2))
-            .filter_map(|(steps, cards)| {
-                // A step that was rejected, failed or answered no went on by its branch.
-                let branch = matches!(
-                    steps[0].outcome,
-                    StepOutcome::Rejected { .. } | StepOutcome::Failed { .. } | StepOutcome::Decided { yes: false }
-                );
-                Some((cards[0]?, cards[1]?, branch))
-            })
-            .collect();
+        let mut taken = Vec::new();
+        for (to, from) in came_from(&run.path) {
+            // A step that was rejected, failed or answered no went on by its branch.
+            let branch = matches!(
+                run.path[from].outcome,
+                StepOutcome::Rejected { .. } | StepOutcome::Failed { .. } | StepOutcome::Decided { yes: false }
+            );
+            if let (Some(a), Some(b)) = (cards[from], cards[to]) {
+                taken.push((a, b, branch));
+            }
+        }
+        // A line at its Wait for all, waiting for the others, went there though arriving adds no
+        // entry: light the line from its last step.
+        if run.status.is_active() {
+            for thread in run.threads.iter().filter(|t| t.status == ThreadStatus::Arrived) {
+                let join = app.workflow_editor.steps.iter().position(|s| s.id == thread.step_id);
+                if let (Some(a), Some(b)) = (last_on(&run.path, thread.id).and_then(|p| cards[p]), join) {
+                    taken.push((a, b, false));
+                }
+            }
+        }
         Path { visits, taken, first: cards.first().copied().flatten() }
     }
 
@@ -62,6 +70,39 @@ impl Path {
     pub(crate) fn took(&self, from: usize, to: usize, branch: bool) -> bool {
         self.taken.contains(&(from, to, branch))
     }
+}
+
+/// Where each entry of a path came from, as (entry, the entry before it), by place in the path.
+/// Entries are in time order, so lines running at once interleave: an entry on a line comes from
+/// the line's last one, or the Run at once that started the line; the Wait for all they meet at
+/// comes from every line's last; any other comes from the one before it outside the lines.
+fn came_from(path: &[RunStep]) -> Vec<(usize, usize)> {
+    // The last entry of each thread so far.
+    let mut last: Vec<(u32, usize)> = Vec::new();
+    let mut out = Vec::new();
+    for (p, step) in path.iter().enumerate() {
+        let of = |thread: u32| last.iter().find(|(t, _)| *t == thread).map(|&(_, q)| q);
+        let from: Vec<usize> = if step.thread == 0 {
+            let lines: Vec<usize> = last.iter().filter(|(t, _)| *t > 0).map(|&(_, q)| q).collect();
+            if lines.is_empty() { of(0).into_iter().collect() } else { lines }
+        } else {
+            of(step.thread).or_else(|| of(0)).into_iter().collect()
+        };
+        out.extend(from.into_iter().map(|q| (p, q)));
+        if step.thread == 0 {
+            last.clear();
+        }
+        last.retain(|(t, _)| *t != step.thread);
+        last.push((step.thread, p));
+    }
+    out
+}
+
+/// The place in the path of the last entry on `thread` since its Run at once began, or of the Run
+/// at once itself for a line that has no steps yet.
+fn last_on(path: &[RunStep], thread: u32) -> Option<usize> {
+    let split = path.iter().rposition(|s| s.thread == 0);
+    path.iter().rposition(|s| s.thread == thread).filter(|&p| split.is_none_or(|q| p > q)).or(split)
 }
 
 /// The draft's card for a step the run went through; `None` once it's been removed.
@@ -107,6 +148,8 @@ fn kind_of(app: &App, at: Option<usize>, step: &RunStep) -> Option<(StepType, Op
         StepKind::Approve { .. } => StepType::Approve,
         StepKind::Wait { .. } => StepType::Wait,
         StepKind::Post { .. } => StepType::Post,
+        StepKind::Split { .. } => StepType::Split,
+        StepKind::Join {} => StepType::Join,
     };
     Some((kind, step.agent()))
 }
@@ -119,7 +162,9 @@ fn who(app: &App, kind: Option<(StepType, Option<AgentId>)>) -> String {
         Some((StepType::Ask | StepType::Decide, agent)) => {
             agent.and_then(|a| app.core.agent(a)).map_or_else(|| tr("No agent"), |a| a.name().to_string())
         }
-        Some((kind @ (StepType::Wait | StepType::Post), _)) => super::workflow_kinds::kind_words(kind).1,
+        Some((kind @ (StepType::Wait | StepType::Post | StepType::Split | StepType::Join), _)) => {
+            super::workflow_kinds::kind_words(kind).1
+        }
         None => tr("No longer in this workflow"),
     }
 }
@@ -162,6 +207,7 @@ fn outcome_word(outcome: &StepOutcome, wait: bool, until: Option<String>) -> Str
 }
 
 /// The run's steps, one row each: "Step 2 · Dato" and when it started, then what became of it.
+/// A step on a line running at once has the line's letter after its number: "Step 3B · Eka".
 /// Pressing one selects its card. Nothing for a run from before paths were kept.
 pub(super) fn list(app: &App, run: &Run, k: &Kit) -> Option<El> {
     if run.path.is_empty() {
@@ -169,16 +215,22 @@ pub(super) fn list(app: &App, run: &Run, k: &Kit) -> Option<El> {
     }
     let mut list = col().key(format!("workflow-path-{}", run.id.0)).w_full().gap(0.0);
     let last = run.path.len() - 1;
+    let threads = run.live_threads();
     for (n, step) in run.path.iter().enumerate() {
         let at = card(app, step);
         let kind = kind_of(app, at, step);
         let who = who(app, kind);
         let wait = matches!(kind, Some((StepType::Wait, _)));
-        // Only the step the run is on now can be waiting for its time.
-        let until = run.resume_at.filter(|_| n == last).map(|at| super::time::until(at, Timestamp::now()));
+        // Only a step a line is on now can be waiting for its time.
+        let until = match threads.iter().find(|t| t.id == step.thread && t.step_id == step.step) {
+            Some(thread) => thread.resume_at.filter(|_| step.outcome.is_open()),
+            None => run.resume_at.filter(|_| n == last && run.threads.is_empty()),
+        };
+        let until = until.map(|at| super::time::until(at, Timestamp::now()));
         let outcome = outcome_word(&step.outcome, wait, until);
         let time = super::time::clock(step.started_at);
-        let number = step.number.to_string();
+        let letter = line_letter(step.thread).map(String::from).unwrap_or_default();
+        let number = format!("{}{letter}", step.number);
         let key = format!("workflow-path-{}-{n}", run.id.0);
         let title = trf("Step {number} · {who}", &[("number", &number), ("who", &who)]);
         let line = row()

@@ -9,7 +9,7 @@
 "use strict";
 
 function flowPointer(C) {
-  const { STEP_W, STEP_H, NEAR, MIN_ZOOM, MAX_ZOOM, place, setPlace, nextOf, branchOf, setNext, setBranch, outPort, branchPort, snap, stepAt, canConnect,
+  const { STEP_W, STEP_H, NEAR, MIN_ZOOM, MAX_ZOOM, place, setPlace, outOf, branchOf, setOut, setBranch, outPort, branchPort, snap, stepAt, canConnect,
     linkNear, lineNear, world, setCam, zoomAbout, select, changed, draw, drawSoon, catchUp, add, addStep, newStep, last, cardsOf } = C;
   // How near (on screen) a line is hovered, or picked with a finger.
   const LINE_HIT = 8, TOUCH_HIT = 12;
@@ -43,8 +43,17 @@ function flowPointer(C) {
     // Select mode, or Shift or ⌘ (Ctrl off a Mac) with a mouse: the press adds to the selection.
     const adding = owner && (f.picking || (!touch && (e.shiftKey || (C.mac ? e.metaKey : e.ctrlKey))));
     if (chip) f.drag = { kind: "new", type: chip.dataset.add, chip, at: q };
-    else if (label) { select(f, label.dataset.link === "line" ? { line: n } : { branch: n }); return; }
-    else if (port?.dataset.port === "out") f.drag = { kind: "line", from: n, was: nextOf(d, n), to: outPort(d, n) };
+    else if (label) {
+      // A Run at once's letters pick their own line.
+      const k = Number(label.dataset.k ?? 0);
+      select(f, label.dataset.link === "line" ? (k ? { line: n, port: k } : { line: n }) : { branch: n });
+      return;
+    }
+    else if (port?.dataset.port === "out") {
+      // A Run at once has a dot per line; the others one.
+      const k = Number(port.dataset.k ?? 0);
+      f.drag = { kind: "line", from: n, port: k, was: outOf(d, n, k), to: outPort(d, n, k) };
+    }
     else if (port?.dataset.port === "branch") f.drag = { kind: "branch", from: n, was: branchOf(d, n), to: branchPort(d, n) };
     else if (card && (touch || !owner)) {
       // A finger holds a card to pick it up, and pans if it moves first; a member's press only picks.
@@ -116,7 +125,7 @@ function flowPointer(C) {
     }
     if (g.kind === "box") { C.S().drawBox(f, g, q); return; }
     if (g.kind === "card") for (const [m, from] of group(g)) setPlace(d, m, { x: from.x + dx / z, y: from.y + dy / z });
-    else if (g.kind === "line") { setNext(d, g.from, null); g.to = world(f, q); }
+    else if (g.kind === "line") { setOut(d, g.from, g.port, null); g.to = world(f, q); }
     else if (g.kind === "branch") { setBranch(d, g.from, null); g.to = world(f, q); }
     else if (g.kind === "new") { g.at = q; g.into = lineNear(d, world(f, q), NEAR / z); }
     drawSoon(f);
@@ -145,7 +154,7 @@ function flowPointer(C) {
     else if (g.kind === "box") C.S().endBox(f, g);
     else if (g.kind === "line") {
       const target = stepAt(d, p);
-      setNext(d, g.from, g.moved && target != null && canConnect(d, g.from, target) ? target : g.was);
+      setOut(d, g.from, g.port, g.moved && target != null && canConnect(d, g.from, target) ? target : g.was);
       if (!g.moved) select(f, { card: g.from });
     } else if (g.kind === "branch") {
       const target = stepAt(d, p);
@@ -158,7 +167,7 @@ function flowPointer(C) {
       if (g.menu && (pressed || g.moved)) closeMessageMenu();
       if (pressed) addStep(f, g.type);
       else if (g.moved && inside(f.canvas, e) && !inside(f.palette, e) && !inside(f.zoom, e) && !inside(f.undoPill, e)) {
-        add(f, newStep(f, g.type, { x: snap(p[0] - STEP_W / 2), y: snap(p[1] - STEP_H / 2) }), g.into ?? last(d));
+        add(f, newStep(f, g.type, { x: snap(p[0] - STEP_W / 2), y: snap(p[1] - STEP_H / 2) }), g.into?.from ?? last(d), g.into?.port ?? 0);
       }
     } else if (g.kind === "pan" && !g.moved) {
       select(f, isOwner() ? linkNear(d, p, (g.touch ? TOUCH_HIT : LINE_HIT) / f.cam.z) : null);
@@ -193,7 +202,7 @@ function flowPointer(C) {
     const d = f.draft;
     if (g.kind === "card") for (const [m, from] of group(g)) setPlace(d, m, from);
     else if (g.kind === "box") { f.box.hidden = true; f.selected = g.was; }
-    else if (g.kind === "line") setNext(d, g.from, g.was);
+    else if (g.kind === "line") setOut(d, g.from, g.port, g.was);
     else if (g.kind === "branch") setBranch(d, g.from, g.was);
     else if (g.kind === "pan") setCam(f, g.from[0], g.from[1], f.cam.z);
     changed(f);

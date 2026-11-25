@@ -371,6 +371,13 @@ const MIGRATIONS: &[&str] = &[
     r#"
     ALTER TABLE workflow_runs ADD COLUMN resume_at INTEGER;
     "#,
+    // 30: steps that run at once. A run is on one thread, or one per line: JSON
+    // Vec<rtveli_model::Thread>, which nothing queries; NULL for runs from before, which are on
+    // one thread their step, status and resume_at describe. Each path step names its thread.
+    r#"
+    ALTER TABLE workflow_runs ADD COLUMN threads TEXT;
+    ALTER TABLE workflow_run_steps ADD COLUMN thread INTEGER NOT NULL DEFAULT 0;
+    "#,
 ];
 
 /// The schema version this build writes.

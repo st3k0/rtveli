@@ -107,7 +107,7 @@ fn the_add_a_step_menu_works_from_the_keyboard() {
     key(&mut rt, Key::Down, false);
     assert_eq!(focused(&rt).as_deref(), Some("palette-add-decide"));
     key(&mut rt, Key::End, false);
-    assert_eq!(focused(&rt).as_deref(), Some("palette-add-post"));
+    assert_eq!(focused(&rt).as_deref(), Some("palette-add-split"));
     key(&mut rt, Key::Escape, false);
     assert!(!visible(&rt, "palette-add-menu"), "Escape closes it");
     assert_eq!(focused(&rt).as_deref(), Some("palette-add"), "and gives focus back to the chip");
@@ -301,8 +301,8 @@ fn a_waiting_run_says_until_when_in_the_sidebar_and_past_runs() {
 #[test]
 fn the_palette_folds_before_its_chips_run_out_of_room() {
     let (mut wide, mut narrow) = (false, false);
-    // Canvases from 632 to 690 points wide, across where the chips stop fitting in English.
-    for window in (1290..1350).step_by(4) {
+    // Canvases across where the chips stop fitting in English.
+    for window in (1380..1500).step_by(4) {
         let mut app = App::new(rtveli_core::Core::in_memory(std::sync::Arc::new(|| {})).unwrap());
         scenes::workflow_kinds(&mut app);
         let mut rt = Runtime::new(app, crate::ui::view, (window as f32, 760.0), rune::Env::new(true, 2.0));

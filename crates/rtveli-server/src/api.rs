@@ -74,6 +74,10 @@ pub fn router_with(engine: Engine, rates: crate::limits::Rates) -> Router {
             "/workflow_kinds.js",
             get(|| async { file("text/javascript; charset=utf-8", include_str!("web/workflow_kinds.js")) }),
         )
+        .route(
+            "/workflow_split.js",
+            get(|| async { file("text/javascript; charset=utf-8", include_str!("web/workflow_split.js")) }),
+        )
         .route("/icons.js", get(|| async { file("text/javascript; charset=utf-8", include_str!("web/icons.js")) }))
         .route("/style.css", get(|| async { file("text/css; charset=utf-8", include_str!("web/style.css")) }))
         .route("/workflow.css", get(|| async { file("text/css; charset=utf-8", include_str!("web/workflow.css")) }))
