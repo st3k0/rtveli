@@ -1498,6 +1498,20 @@ fn a_pane_edge_steps_from_the_keyboard_and_a_screen_reader() {
     key(&mut rt, rune::Key::Right, false);
     key(&mut rt, rune::Key::Right, false);
     assert_eq!(rt.state.left.width(), 308.0, "Right widens it");
+
+    // The details sit to the right of their edge: the arrows move the edge, so Left widens them,
+    // while a screen reader's increment still means wider.
+    let start = rt.state.right.width();
+    assert!(rt.accessibility_action("right-grip", Action::Focus, None));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(focused(&rt).as_deref(), Some("right-grip"));
+    key(&mut rt, rune::Key::Left, false);
+    assert_eq!(rt.state.right.width(), start + 8.0, "Left moves the edge left, widening the details");
+    key(&mut rt, rune::Key::Right, false);
+    assert_eq!(rt.state.right.width(), start, "Right moves it back");
+    assert!(rt.accessibility_action("right-grip", Action::Increment, None));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.right.width(), start + 8.0, "an increment widens the details");
 }
 
 /// The chat list is one Tab stop: the arrows, Home, End and a name's first letter move along it
@@ -2847,6 +2861,20 @@ fn the_language_list_picks_a_language() {
     press(&mut rt, "option0");
     assert_eq!(rt.state.prefs.language, None, "back to the system's");
     rtveli_i18n::use_language(&rtveli_i18n::LANGUAGES[0]);
+}
+
+/// A shortcut that leaves Settings while the language list is open takes the list with it: nothing
+/// is left covering the window, and Settings opens again with the list closed.
+#[test]
+fn leaving_settings_takes_the_language_list_away() {
+    let mut rt = preview(scenes::settings);
+    press(&mut rt, "language-trigger");
+    assert!(rt.state.covered(), "the open list covers the window");
+    key(&mut rt, rune::Key::Command('1'), true);
+    assert_ne!(rt.state.pane, crate::app::Pane::Settings, "⌘1 opens the first chat");
+    assert!(!rt.state.covered() && !rt.state.page_covered(), "no list is left over the window");
+    set(&mut rt, |app| app.open_settings());
+    assert!(rt.find("language-content").is_none(), "Settings opens with the list closed");
 }
 
 /// Settings → General picks the accent, which colours the window's buttons at once and is kept

@@ -18,8 +18,8 @@ pub fn view(app: &App, k: &Kit) -> Vec<El> {
 /// The language list, open over the page.
 pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
     let mut layer = Vec::new();
-    if app.language_menu {
-        let _ = language_select(app).build(k, &mut layer);
+    if app.language_list_open() {
+        let _ = language_select(app).build(&style::raised(k), &mut layer);
     }
     layer
 }

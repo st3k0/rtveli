@@ -119,11 +119,18 @@ pub fn menu_trigger(key: &str, open: bool, button: El, k: &Kit) -> El {
 /// menu over the rail or the list would show only by its shadow in the dark. Menus take the
 /// card's colour and a hairline instead, like the other raised surfaces.
 pub fn menu_layer(menu: Menu, k: &Kit) -> Vec<El> {
+    let mut layer = Vec::new();
+    let _ = menu.inner_border(1.0).build(&raised(k), &mut layer);
+    layer
+}
+
+/// The kit a list over the window is built with. The kit fills menus and lists with `layer_01`,
+/// which here is the window's own colour, so over the rail or a card in dark mode one shows only
+/// as a shadow; they take the raised surface instead.
+pub fn raised(k: &Kit) -> Kit {
     let mut raised = k.clone();
     raised.c.layer_01 = raised.c.surface_raised;
-    let mut layer = Vec::new();
-    let _ = menu.inner_border(1.0).build(&raised, &mut layer);
-    layer
+    raised
 }
 
 /// A line across, between rows or under a header.

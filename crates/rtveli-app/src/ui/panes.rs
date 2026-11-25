@@ -80,7 +80,11 @@ fn grip(
     k: &Kit,
 ) -> El {
     let sign = if leading { 1.0 } else { -1.0 };
+    // A pane on the right widens as its edge moves left, so its edge runs from the right, as a
+    // right-to-left slider does: Left widens it, and a screen reader's increment still does.
+    let flow = if leading { rune::Direction::Ltr } else { rune::Direction::Rtl };
     el().key(format!("{key}-grip"))
+        .dir(flow)
         .role("separator")
         .label(name)
         .range_value(f64::from(state.width()), f64::from(state.min_width()), f64::from(state.max_width()))

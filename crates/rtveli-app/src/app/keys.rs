@@ -81,7 +81,7 @@ impl App {
             || self.workspace_menu
             || self.details_menu
             || self.help_menu
-            || self.language_menu
+            || self.language_list_open()
             || self.model_menu
             || self.menu.is_some()
             || self.agent_editor.picker.is_some()
@@ -118,7 +118,8 @@ impl App {
             self.whats_new = false;
             return true;
         }
-        if self.create_menu || self.workspace_menu || self.details_menu || self.help_menu {
+        if self.create_menu || self.workspace_menu || self.details_menu || self.help_menu || self.language_list_open() {
+            self.language_menu = false;
             self.create_menu = false;
             self.workspace_menu = false;
             self.details_menu = false;

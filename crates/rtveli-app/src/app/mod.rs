@@ -747,6 +747,12 @@ impl App {
         self.language_menu = false;
     }
 
+    /// The language list shows only on Settings' General part. A shortcut can leave the page with
+    /// it open (keys reach the window under a list), so leaving takes it away with the page.
+    pub fn language_list_open(&self) -> bool {
+        self.language_menu && self.pane == Pane::Settings
+    }
+
     /// A language picked from the list in Settings, which closes.
     pub fn choose_language(&mut self, language: Option<String>) {
         self.language_menu = false;
@@ -814,6 +820,7 @@ impl App {
     /// Show a part of Settings. Addresses shown once go with the part they were made in.
     pub fn choose_settings_tab(&mut self, tab: SettingsTab) {
         self.settings_tab = tab;
+        self.language_menu = false;
         self.look_at_browse(tab);
         self.confirming = None;
         self.reset_secrets();

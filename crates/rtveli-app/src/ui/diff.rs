@@ -97,18 +97,15 @@ impl DiffLines {
 }
 
 /// The hunks of a unified diff. The kit reads hunks only under a file header (`---`/`+++` or
-/// `diff --git`), and Codex and a branch's changes send the hunks alone, so those get one.
+/// `diff --git`), and Codex and a branch's changes send the hunks alone, so those get one. It's
+/// decided by what comes before the first hunk, not by trying without: a headerless hunk's own
+/// `-- …` and `++ …` lines would otherwise read as a header and drop the hunks before them.
 fn patch_hunks(patch: &str) -> Vec<Hunk> {
     let read = |patch: &str| diff::parse(patch).into_iter().flat_map(|file| file.hunks).collect::<Vec<_>>();
-    let hunks = read(patch);
-    if !hunks.is_empty() {
-        return hunks;
-    }
     let first = patch.match_indices("@@ ").map(|(at, _)| at).find(|&at| at == 0 || patch[..at].ends_with('\n'));
-    match first {
-        Some(at) => read(&format!("--- a/file\n+++ b/file\n{}", &patch[at..])),
-        None => Vec::new(),
-    }
+    let Some(at) = first else { return read(patch) };
+    let headed = patch[..at].lines().any(|line| line.starts_with("--- ") || line.starts_with("diff --git "));
+    if headed { read(patch) } else { read(&format!("--- a/file\n+++ b/file\n{}", &patch[at..])) }
 }
 
 /// A hunk's lines with their word changes and syntax colours.
@@ -364,6 +361,25 @@ mod tests {
                 (LineKind::Context, "⋯"),
                 (LineKind::Removed, "-- old rule"),
                 (LineKind::Added, "++ new rule"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_bare_hunks_dashed_lines_are_not_taken_for_a_header() {
+        // `--- old` and `+++ new` followed by another hunk look like a file header to the kit.
+        let patch = "@@ -1,2 +1,2 @@\n x\n--- old\n+++ new\n@@ -9 +9 @@\n-a\n+b\n";
+        let diff = DiffLines::of(&FileEdit::patch("/w/notes.txt", patch));
+        assert_eq!((diff.added, diff.removed), (2, 2));
+        assert_eq!(
+            plain(&diff),
+            [
+                (LineKind::Context, "x"),
+                (LineKind::Removed, "-- old"),
+                (LineKind::Added, "++ new"),
+                (LineKind::Context, "⋯"),
+                (LineKind::Removed, "a"),
+                (LineKind::Added, "b"),
             ]
         );
     }
