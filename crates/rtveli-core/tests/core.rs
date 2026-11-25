@@ -1121,6 +1121,28 @@ fn a_rejected_approval_ends_the_run() {
 }
 
 #[test]
+fn a_rejection_names_the_teammate_who_answered() {
+    use rtveli_core::model::{Author, Role};
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let launch = group(&mut core, "launch", &[ada]);
+    let report = create_workflow(&mut core, report_workflow(launch, ada, None));
+    let (nino, _) = core.invite("Nino", Role::Member).unwrap();
+    let Ok(Outcome::RunStarted(run)) = core.execute(Command::RunWorkflow { workflow: report }) else { panic!("run") };
+    settle(&mut core);
+    let answer = Command::AnswerApproval { run, step: None, approve: false, note: None };
+    core.execute_as(Author::Person(nino.as_ref()), answer).unwrap();
+    settle(&mut core);
+    assert!(
+        notices(&core, launch)
+            .contains(&"Workflow \u{201c}Weekly report\u{201d} stopped: Nino rejected step 2.".into()),
+        "{:?}",
+        notices(&core, launch)
+    );
+}
+
+#[test]
 fn a_schedule_starts_the_run_once_and_an_approval_waits_across_a_restart() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("rtveli.db");

@@ -449,10 +449,11 @@ impl Core {
                         self.note(
                             flow.spec.channel,
                             format!(
-                                "Workflow \u{201c}{}\u{201d} {} step {}: you rejected step {}.",
+                                "Workflow \u{201c}{}\u{201d} {} step {}: {} rejected step {}.",
                                 flow.name(),
                                 direction(index, target),
                                 target + 1,
+                                self.answerer(),
                                 index + 1
                             ),
                         );
@@ -464,6 +465,15 @@ impl Core {
         }
         self.flush();
         Ok(())
+    }
+
+    /// Who answered an approval, as a run's notices name them: a person on a shared workspace by
+    /// name, since everyone there reads the notice, and "you" at this computer.
+    fn answerer(&self) -> String {
+        match &self.actor {
+            Author::Person(person) => person.name.clone(),
+            _ => "you".into(),
+        }
     }
 
     /// The id of the step `thread` of `run` is on; for runs saved before steps had ids, the id
@@ -545,7 +555,9 @@ impl Core {
             let mut text = match status {
                 RunStatus::Done if others => format!("Workflow \u{201c}{name}\u{201d} finished at step {number}."),
                 RunStatus::Done => format!("Workflow \u{201c}{name}\u{201d} finished."),
-                RunStatus::Rejected => format!("Workflow \u{201c}{name}\u{201d} stopped: you rejected step {number}."),
+                RunStatus::Rejected => {
+                    format!("Workflow \u{201c}{name}\u{201d} stopped: {} rejected step {number}.", self.answerer())
+                }
                 RunStatus::Cancelled if why.is_empty() => format!("Workflow \u{201c}{name}\u{201d} was stopped."),
                 _ => format!("Workflow \u{201c}{name}\u{201d} stopped: {why}."),
             };
