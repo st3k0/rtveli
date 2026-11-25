@@ -468,6 +468,13 @@ const flowCanvas = (() => {
     const watch = new ResizeObserver(() => resized(f));
     watch.observe(f.root);
     watch.observe(f.canvas);
+    // The row's chips change width when a font arrives late, the language changes, or Select shows
+    // with the first touch: whether the row fits is measured again then. On the next frame, since
+    // folding resizes the chips this observer is reporting.
+    const chips = new ResizeObserver(() => requestAnimationFrame(() => K().fold(f, f.size[0])));
+    for (const chip of f.palette.querySelectorAll(":scope > .wf-pill:not(.wf-add-menu)")) chips.observe(chip);
+    // Folded, the chips are hidden and report nothing; a font that arrives then is caught here.
+    document.fonts?.addEventListener("loadingdone", () => { if (f.root.isConnected) K().fold(f, f.size[0]); });
   }
   function resized(f) {
     if (!f.root.isConnected) return;

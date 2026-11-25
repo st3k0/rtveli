@@ -50,8 +50,17 @@ async function api(path, options = {}) {
     if (token === state.token) signOut(body.error || tr("Please sign in again."));
     throw new Error(body.error || tr("unauthorized"));
   }
-  if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
+  if (!response.ok) throw new Error(body.error ? serverWords(body.error) : `HTTP ${response.status}`);
   return body;
+}
+// The server says why it refused in English. Where the same words are translated (the desktop
+// says them too, keyed by their English with a step's number as {number}), say them in the
+// person's language.
+function serverWords(text) {
+  if (said(text)) return tr(text);
+  const number = text.match(/\d+/)?.[0];
+  const key = number && text.replace(number, "{number}");
+  return key && said(key) ? trf(key, { number }) : text;
 }
 
 async function run(command) {
@@ -2809,7 +2818,7 @@ async function attachFiles(list) {
         method: "POST", headers: { "Authorization": `Bearer ${state.token}`, "Content-Type": "application/octet-stream" }, body: file,
       });
       const body = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
+      if (!response.ok) throw new Error(body.error ? serverWords(body.error) : `HTTP ${response.status}`);
       if (composing === channel) state.attaching.push(body);
       else if (channelOf(channel)) {
         const draft = drafts.get(channel) || { text: "", replying: null, attaching: [] };
