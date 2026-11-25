@@ -85,7 +85,8 @@ cargo run -p rtveli-app
   (what it runs on, its folder, its context and each plan window as a bar), its branch, tasks,
   memory and permission rules; for a channel, its members with what each is on, tasks and
   workflows. The button at the right of the chat's header shows and hides them. Drag a pane's edge
-  to resize it. In a narrow window the details float over the chat, under its header.
+  to resize it, or Tab to it and use the arrow keys. In the list, the arrow keys, Home, End and a
+  name's first letters move through the chats, and Return opens one. In a narrow window the details float over the chat, under its header.
 - **A browser beside the chat.** The globe at the top right (⌥⌘B) opens web pages in a panel on
   the right, in tabs, with back, forward, reload and an address bar: watch the app an agent is
   building at `localhost:5173` while you talk to it. A link in a chat opens there, and so does an
@@ -103,7 +104,8 @@ cargo run -p rtveli-app
   above it (press that to go back there); in a channel, a reply that names no one goes to the agent
   it answers, who hears the quote first. Each step an agent took opens to the
   command it ran and what it printed; a failed one opens by itself. Links open, `@Name` opens that
-  agent's chat, code blocks have Copy, a diff folds, shows all its lines, and its file opens. Escape
+  agent's chat, code blocks have Copy, a diff colours its code and marks the words that changed,
+  folds, shows all its lines, and its file opens. Escape
   stops the agents, Up brings back your last message, a pasted image or file is attached, and a
   button takes you back to the latest message when you've scrolled up.
 - **Fork a chat.** **Fork from here** on any message (owners) makes a new chat with the same agents
