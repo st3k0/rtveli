@@ -124,6 +124,36 @@ pub fn router_with(engine: Engine, rates: crate::limits::Rates) -> Router {
         .route("/api/events", get(events))
         .with_state(engine)
         .layer(axum::middleware::from_fn(move |request, next| crate::limits::limit(limits.clone(), request, next)))
+        // Outermost, so refusals from the limits carry the headers too.
+        .layer(axum::middleware::map_response(guard))
+}
+
+/// What every answer tells the browser, so another site can't run the web client in a frame
+/// (and trick someone into pressing its buttons) or slip a script into it, and the server's
+/// address isn't sent along to the pages people open from it.
+///
+/// The page runs only its own two scripts and talks only to this server (`connect-src 'self'`
+/// covers the events socket). Styles allow inline attributes because `el()` sets avatars'
+/// sizes and colours that way. Pictures come from this server, the attachments the client
+/// fetched (`blob:`) and the stylesheet's own drawings (`data:`).
+/// HSTS is left to the HTTPS proxy in front: over plain HTTP browsers ignore it.
+const SECURITY_HEADERS: [(header::HeaderName, &str); 4] = [
+    (
+        header::CONTENT_SECURITY_POLICY,
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; \
+         connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+    ),
+    (header::X_FRAME_OPTIONS, "DENY"),
+    (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+    (header::REFERRER_POLICY, "no-referrer"),
+];
+
+async fn guard(mut response: Response) -> Response {
+    let headers = response.headers_mut();
+    for (name, value) in SECURITY_HEADERS {
+        headers.entry(name).or_insert(header::HeaderValue::from_static(value));
+    }
+    response
 }
 
 /// The router for a workspace shared from someone's own computer: the same API, for devices on

@@ -484,7 +484,8 @@ client of it like the window.
   command and folder run on the server: whoever can make an agent can run any program there.
 - **The web client** (`src/web`) is three files compiled into the binary: no build step, no
   framework. It builds the page with DOM calls, never `innerHTML`, so nothing an agent writes is ever
-  markup. It draws the same things as the window: streaming text, tool calls with diffs, handoffs,
+  markup. Every answer carries a Content Security Policy as a second line of defence (only the
+  server's own scripts run, no frames from other sites), so the page has no inline scripts. It draws the same things as the window: streaming text, tool calls with diffs, handoffs,
   permission and approval cards.
 - **The server's tests** run it over real HTTP with the demo team: two people and three scripted
   agents in one channel, with a handoff. `rtveli_server::test_support::demo_server()` (feature

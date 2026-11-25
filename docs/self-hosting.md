@@ -60,6 +60,11 @@ rtveli.example.com {
 nginx works too; pass WebSocket upgrades for `/api/events`. Set `--public-url` to the HTTPS address
 so the links Rtveli prints point there.
 
+Rtveli sends its own security headers: a Content Security Policy that lets the web client run only
+its own scripts and refuses to be shown in another site's frame, and `Referrer-Policy: no-referrer`.
+Let the proxy pass them through. HSTS (`Strict-Transport-Security`) is the proxy's to add, since
+only it speaks HTTPS; Caddy leaves it out unless you add it with `header`.
+
 ## Rate limits
 
 Each person's token gets 2,400 API requests a minute, in bursts of up to 200: far more than a busy
