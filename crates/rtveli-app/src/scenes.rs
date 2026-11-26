@@ -798,7 +798,7 @@ pub fn activity(app: &mut App) {
     app.open_settings_tab(crate::app::SettingsTab::Activity);
 }
 
-/// Settings → Usage after a month of the team's work, Dato's model priced.
+/// Usage after a month of the team's work, Dato's model priced.
 pub fn usage(app: &mut App) {
     team(app);
     let price = ModelPrice { model: "gpt-6-luna".into(), input: 1.25, output: 10.0, cached: Some(0.125) };
@@ -836,7 +836,7 @@ pub fn usage(app: &mut App) {
             panic!("preview budget: {e}");
         }
     }
-    app.open_settings_tab(crate::app::SettingsTab::Usage);
+    app.open_usage();
 }
 
 fn agent_named(app: &App, name: &str) -> Option<AgentId> {

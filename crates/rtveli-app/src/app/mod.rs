@@ -91,6 +91,8 @@ pub enum Pane {
     Needs,
     /// Apps, agents and skills to add.
     Market,
+    /// What agents spent, the budgets that cap it, and models' prices.
+    Usage,
 }
 
 /// The part of Settings shown.
@@ -102,8 +104,6 @@ pub enum SettingsTab {
     /// This computer or a server: connect and disconnect.
     Workspace,
     Providers,
-    /// What agents spent, and models' prices.
-    Usage,
     Skills,
     Memory,
     Permissions,
@@ -115,11 +115,10 @@ pub enum SettingsTab {
 }
 
 impl SettingsTab {
-    pub const ALL: [SettingsTab; 10] = [
+    pub const ALL: [SettingsTab; 9] = [
         SettingsTab::General,
         SettingsTab::Workspace,
         SettingsTab::Providers,
-        SettingsTab::Usage,
         SettingsTab::Skills,
         SettingsTab::Memory,
         SettingsTab::Permissions,
@@ -133,7 +132,6 @@ impl SettingsTab {
             SettingsTab::General => mark("General"),
             SettingsTab::Workspace => mark("Workspace"),
             SettingsTab::Providers => mark("Providers"),
-            SettingsTab::Usage => mark("Usage"),
             SettingsTab::Skills => mark("Skills"),
             SettingsTab::Memory => mark("Team memory"),
             SettingsTab::Permissions => mark("Permissions"),
@@ -149,7 +147,6 @@ impl SettingsTab {
             SettingsTab::General => "general",
             SettingsTab::Workspace => "workspace",
             SettingsTab::Providers => "providers",
-            SettingsTab::Usage => "usage",
             SettingsTab::Skills => "skills",
             SettingsTab::Memory => "memory",
             SettingsTab::Permissions => "permissions",
@@ -199,7 +196,7 @@ pub struct App {
     pub hooks: Hooks,
     /// This computer's workspace, shared with phones: the pairing form, and what serves them.
     pub phones: Phones,
-    /// Settings → Usage: the report, fetched when it opens, and the price form.
+    /// Usage: the report, fetched when it opens, and the price and budget forms.
     pub usage: UsageView,
     pub activity: ActivityView,
     pub backup: BackupView,
@@ -678,7 +675,7 @@ impl App {
         self.section = section;
         if section == Section::Tasks {
             self.pane = Pane::Board;
-        } else if matches!(self.pane, Pane::Board | Pane::Needs | Pane::Market) {
+        } else if matches!(self.pane, Pane::Board | Pane::Needs | Pane::Market | Pane::Usage) {
             self.close_editor();
         }
     }
@@ -826,9 +823,6 @@ impl App {
         self.reset_secrets();
         if tab == SettingsTab::Workspace {
             self.find_phone_address();
-        }
-        if tab == SettingsTab::Usage {
-            self.load_usage();
         }
         if tab == SettingsTab::Activity && self.core.place().can_manage() {
             self.load_activity();

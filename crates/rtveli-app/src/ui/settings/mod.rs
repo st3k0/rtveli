@@ -7,7 +7,6 @@ mod activity;
 mod general;
 mod people;
 mod phones;
-mod usage;
 
 use rtveli_core::Place;
 use rtveli_core::model::ProviderKind;
@@ -28,7 +27,6 @@ pub fn view(app: &App, k: &Kit) -> El {
             Place::Server { .. } => vec![workspace(app, k), people::people(app, k)],
         },
         SettingsTab::Providers => vec![providers(app, k), browser(app, k)],
-        SettingsTab::Usage => usage::view(app, k),
         SettingsTab::Skills => vec![section(mark("Skills"), card(k).child(super::skills::view(app, k)), k)],
         SettingsTab::Memory => {
             vec![section(mark("What every agent knows"), card(k).child(super::memory::view(app, None, k)), k)]
@@ -72,7 +70,6 @@ pub fn nav(app: &App, k: &Kit) -> El {
             SettingsTab::General => &icons::PALETTE,
             SettingsTab::Workspace => &icons::SERVER,
             SettingsTab::Providers => &icons::PLUG,
-            SettingsTab::Usage => &icons::CHART_COLUMN,
             SettingsTab::Skills => &icons::SPARKLES,
             SettingsTab::Memory => &icons::BRAIN,
             SettingsTab::Permissions => &icons::SHIELD_CHECK,

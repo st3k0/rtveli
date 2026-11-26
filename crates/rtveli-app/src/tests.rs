@@ -3834,7 +3834,7 @@ fn an_agent_that_stopped_twice_is_restarted_from_the_chat() {
     assert!(rt.find(&stopped).is_none(), "and it's going again");
 }
 
-/// A turn shows what it spent; Settings → Usage adds it up, and pricing the model there makes
+/// A turn shows what it spent; Usage adds it up, and pricing the model there makes
 /// the next turn cost money.
 #[test]
 fn usage_shows_what_turns_spent_and_prices_make_it_money() {
@@ -3859,8 +3859,8 @@ fn usage_shows_what_turns_spent_and_prices_make_it_money() {
     let spent = format!("spent-{}", first.0);
     assert!(rt.find(&spent).is_some(), "the turn says what it spent");
 
-    press(&mut rt, "rail-settings");
-    press(&mut rt, "settings-tab-usage");
+    press(&mut rt, "rail-usage");
+    assert!(rt.find("left").is_none(), "Usage takes the list's place, as the Marketplace does");
     assert_on_screen(
         &rt,
         &["usage-total-label", "usage-days", "usage-day-29", "usage-model-custom-default", "price-form"],
@@ -3887,7 +3887,7 @@ fn usage_shows_what_turns_spent_and_prices_make_it_money() {
     assert_eq!(last.cost_micros, Some(3_000 + 600 + 4_500), "1,000 fresh and 200 cached at $3, 300 at $15");
 }
 
-/// A budget set in Settings → Usage holds the agent's next turn once it's reached; the chat says
+/// A budget set in Usage holds the agent's next turn once it's reached; the chat says
 /// so, and "Continue once" lets one more through.
 #[test]
 fn a_budget_holds_work_and_continue_once_lets_one_turn_through() {
@@ -3898,8 +3898,7 @@ fn a_budget_holds_work_and_continue_once_lets_one_turn_through() {
     let Ok(Outcome::AgentCreated(rusa)) = app.core.execute(Command::CreateAgent { spec }) else { panic!("no agent") };
     let mut rt = runtime(app);
 
-    press(&mut rt, "rail-settings");
-    press(&mut rt, "settings-tab-usage");
+    press(&mut rt, "rail-usage");
     assert_on_screen(&rt, &["budgets", "budget-form", "budget-scope-workspace"]);
     press(&mut rt, &format!("budget-scope-{}", rusa.0));
     set(&mut rt, |app| app.usage.budget.amount = TextEdit::new("lots"));
@@ -3940,8 +3939,7 @@ fn a_budget_holds_work_and_continue_once_lets_one_turn_through() {
     assert!(rt.find(&held).is_none(), "nothing waits now");
 
     // Removed, nothing holds it.
-    press(&mut rt, "rail-settings");
-    press(&mut rt, "settings-tab-usage");
+    press(&mut rt, "rail-usage");
     press(&mut rt, &format!("budget-remove-{}", rusa.0));
     assert_eq!(rt.state.usage.report.as_ref().unwrap().budgets.len(), 1, "the first press only asks");
     press(&mut rt, &format!("budget-remove-{}", rusa.0));

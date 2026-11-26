@@ -136,6 +136,7 @@ function translatePage() {
   set($("rail-chats"), tr("Chats"), "title", "aria-label");
   set($("rail-tasks"), tr("Tasks"), "title", "aria-label");
   set($("rail-workflows"), tr("Workflows"), "title", "aria-label");
+  set($("rail-usage"), tr("Usage"), "title", "aria-label");
   set($("rail-market"), tr("Marketplace"), "title", "aria-label");
   set($("rail-settings"), tr("Settings"), "title", "aria-label");
   set($("sidebar"), tr("Chats and workflows"), "aria-label");
@@ -528,6 +529,7 @@ function render() {
   else if (state.page === "workflow") renderWorkflow(data);
   else if (state.page === "board") renderBoard(data);
   else if (state.page === "market") renderMarket(data);
+  else if (state.page === "usage") renderUsage();
   else renderChannel(data, state.view);
 }
 
@@ -565,10 +567,12 @@ function renderRail(data) {
     button.replaceChildren(...[icon(RAIL_ICONS[section], 21), badge].filter(Boolean));
     button.title = tr(SECTION_TITLES[section]);
     button.setAttribute("aria-label", tr(SECTION_TITLES[section]));
-    button.setAttribute("aria-current", String(!["settings", "market"].includes(state.page) && state.section === section));
+    button.setAttribute("aria-current", String(!["settings", "market", "usage"].includes(state.page) && state.section === section));
   }
   $("rail-settings").replaceChildren(icon(RAIL_ICONS.settings, 21));
   $("rail-settings").setAttribute("aria-current", String(state.page === "settings"));
+  $("rail-usage").replaceChildren(icon("chart-column", 21));
+  $("rail-usage").setAttribute("aria-current", String(state.page === "usage"));
   $("rail-market").replaceChildren(icon("store", 21));
   $("rail-market").setAttribute("aria-current", String(state.page === "market"));
   $("rail-help").replaceChildren(icon("circle-help", 21));
@@ -645,13 +649,13 @@ function rowButton(current, onclick, face, name, tag, when, line, marker, unread
 
 // Settings' parts, in the list's place while Settings is open.
 const SETTINGS_TABS = [
-  ["general", mark("General"), "palette"], ["workspace", mark("Workspace"), "server"], ["providers", mark("Providers"), "plug"], ["usage", mark("Usage"), "chart-column"],
+  ["general", mark("General"), "palette"], ["workspace", mark("Workspace"), "server"], ["providers", mark("Providers"), "plug"],
   ["skills", mark("Skills"), "sparkles"], ["memory", mark("Team memory"), "brain"], ["permissions", mark("Permissions"), "shield-check"],
   ["webhooks", mark("Webhooks"), "webhook"], ["activity", mark("Activity"), "history"], ["about", mark("About"), "info"],
 ];
 const settingsTabs = () => SETTINGS_TABS.filter(([id]) => !["webhooks", "activity"].includes(id) || isOwner());
 // Parts that read from the server when they open.
-const loadTab = (id) => (id === "usage" ? loadUsage() : id === "activity" ? loadActivity() : null);
+const loadTab = (id) => (id === "activity" ? loadActivity() : null);
 const settingsTab = () => (settingsTabs().some(([id]) => id === state.settingsTab) ? state.settingsTab : "general");
 
 function renderSidebar(data) {
@@ -1071,14 +1075,25 @@ function activityParts() {
     card(...rows))];
 }
 
-// Settings → Usage: the last 30 days, fetched when the part opens.
+// Usage, from the rail: the last 30 days, fetched each time the page opens.
+function openUsage() {
+  state.page = "usage";
+  loadUsage();
+  render();
+}
+$("rail-usage").addEventListener("click", () => openUsage());
+
 async function loadUsage() {
   try {
     state.usage = await api("/api/usage");
   } catch (e) {
     state.usage = { error: e.message };
   }
-  if (state.page === "settings") render();
+  if (state.page === "usage") render();
+}
+
+function renderUsage() {
+  $("page").replaceChildren(el("h2", {}, tr("Usage")), ...usageParts());
 }
 
 function usageParts() {
@@ -1109,12 +1124,15 @@ function usageParts() {
       empty ? null : el("div", { class: "settings-row usage-chart" }, bars),
       empty ? null : el("div", { class: "settings-row note usage-ends" }, el("span", {}, report.days[0]?.day), el("span", {}, tr("Today"))),
       el("div", { class: "settings-row note" }, tr("Agents on Claude Code, Codex and the other programs spend from their plans, so they count tokens; price a model below to count money too. Ollama runs on the server, free.")))),
-    section(mark("Budgets"), budgetsCard(report.budgets || []),
-      isOwner() ? card(el("div", { class: "settings-row" }, el("button", { id: "budget-new", onclick: () => budgetDialog() }, tr("Set a budget…")))) : null),
-    report.agents.length ? section(mark("By agent"), shares(report.agents)) : null,
-    report.channels.length ? section(mark("By channel"), shares(report.channels)) : null,
-    section(mark("By model"), card(...(modelRows.length ? modelRows : [el("div", { class: "settings-row note" }, tr("No models used yet."))])),
-      isOwner() ? card(el("div", { class: "settings-row" }, el("button", { id: "price-new", onclick: () => priceDialog("", null) }, tr("Price a model…")))) : null),
+    // The lists in pairs, side by side where there's room for two, as the desktop lays them out.
+    report.agents.length ? el("div", { class: "usage-pair" },
+      section(mark("By agent"), shares(report.agents)),
+      section(mark("By channel"), shares(report.channels))) : null,
+    el("div", { class: "usage-pair" },
+      section(mark("Budgets"), budgetsCard(report.budgets || []),
+        isOwner() ? card(el("div", { class: "settings-row" }, el("button", { id: "budget-new", onclick: () => budgetDialog() }, tr("Set a budget…")))) : null),
+      section(mark("By model"), card(...(modelRows.length ? modelRows : [el("div", { class: "settings-row note" }, tr("No models used yet."))])),
+        isOwner() ? card(el("div", { class: "settings-row" }, el("button", { id: "price-new", onclick: () => priceDialog("", null) }, tr("Price a model…")))) : null)),
   ].filter(Boolean);
 }
 
@@ -1347,7 +1365,6 @@ function renderSettings(data) {
       section(mark("People"), card(...people, isOwner() ? el("div", { class: "settings-row" }, el("button", { onclick: invite }, tr("Invite a teammate"))) : null)),
     ],
     providers: () => [section(mark("Providers"), card(...providers)), section(mark("Browser"), card(browserRow(data)))],
-    usage: () => usageParts(),
     skills: () => [section(mark("Skills"), card(...skills(data)))],
     memory: () => [section(mark("What every agent knows"), card(...memories(data)))],
     permissions: () => [section(mark("Permission rules"), card(...rules(data)))],
@@ -1639,8 +1656,8 @@ window.addEventListener("resize", () => { if (!narrow()) floating = false; if (s
 
 function renderPanes(data) {
   // The board takes the list's place; it has room for every column then.
-  // The board and the Marketplace take the list's place, and the whole width of the page.
-  const wide = ["board", "market"].includes(state.page);
+  // The board, the Marketplace and Usage take the list's place, and the whole width of the page.
+  const wide = ["board", "market", "usage"].includes(state.page);
   // On a phone the workflow canvas takes the whole screen; its Back shows the list again.
   const phoneCanvas = state.page === "workflow" && window.innerWidth <= 720;
   $("sidebar").hidden = !panes.left || wide || phoneCanvas;

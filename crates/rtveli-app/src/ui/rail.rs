@@ -1,6 +1,6 @@
 //! The rail down the window's left edge, under the top bar: + to make something, the sections
 //! the list beside it shows (chats, agents, tasks, workflows), the providers the agents run on
-//! with how much of each plan is used, and settings.
+//! with how much of each plan is used, what the team spent, and settings.
 
 use rtveli_core::Status;
 use rtveli_core::model::ProviderKind;
@@ -33,10 +33,20 @@ pub fn view(app: &App, k: &Kit) -> El {
     for kind in providers_in_use(app) {
         rail = rail.child(provider(app, kind, k));
     }
-    // The foot of the rail: what's added to the workspace, how it's set up, help, and whose it is.
+    // The foot of the rail: what the team spent, what's added to the workspace, how it's set up,
+    // help, and whose it is.
     let settings = app.pane == Pane::Settings;
     let market = app.pane == Pane::Market;
+    let usage = app.pane == Pane::Usage;
     rail.child(el().w(24.0).h(1.0).my(4.0).fill(k.c.border_weak))
+        .child(button(
+            "rail-usage",
+            &tr("Usage"),
+            icon(&icons::CHART_COLUMN, 20.0).color(if usage { k.c.text_base } else { k.c.text_muted }),
+            usage,
+            App::open_usage,
+            k,
+        ))
         .child(button(
             "rail-market",
             &tr("Marketplace"),
@@ -132,7 +142,8 @@ fn needs_button(app: &App, k: &Kit) -> El {
 
 /// A section of the list, with a dot when something there needs you or is under way.
 fn section_button(app: &App, section: Section, glyph: &'static Icon, label: &str, k: &Kit) -> El {
-    let chosen = app.section == section && !matches!(app.pane, Pane::Settings | Pane::Needs | Pane::Market);
+    let chosen =
+        app.section == section && !matches!(app.pane, Pane::Settings | Pane::Needs | Pane::Market | Pane::Usage);
     let color = if chosen { k.c.text_base } else { k.c.text_muted };
     let mut face = el().size(20.0, 20.0).child(icon(glyph, 20.0).color(color).absolute(0.0, 0.0));
     let unread: usize = match section {

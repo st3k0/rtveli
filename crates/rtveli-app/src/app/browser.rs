@@ -392,7 +392,7 @@ impl App {
 
     /// Whether the panel shows: open, and the window wide enough for it beside the main pane.
     pub fn browser_fits(&self) -> bool {
-        self.browser.open && !matches!(self.pane, super::Pane::Market | super::Pane::Board)
+        self.browser.open && !matches!(self.pane, super::Pane::Market | super::Pane::Board | super::Pane::Usage)
     }
 }
 
