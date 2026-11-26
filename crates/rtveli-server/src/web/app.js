@@ -1124,12 +1124,15 @@ function usageParts() {
       empty ? null : el("div", { class: "settings-row usage-chart" }, bars),
       empty ? null : el("div", { class: "settings-row note usage-ends" }, el("span", {}, report.days[0]?.day), el("span", {}, tr("Today"))),
       el("div", { class: "settings-row note" }, tr("Agents on Claude Code, Codex and the other programs spend from their plans, so they count tokens; price a model below to count money too. Ollama runs on the server, free.")))),
-    section(mark("Budgets"), budgetsCard(report.budgets || []),
-      isOwner() ? card(el("div", { class: "settings-row" }, el("button", { id: "budget-new", onclick: () => budgetDialog() }, tr("Set a budget…")))) : null),
-    report.agents.length ? section(mark("By agent"), shares(report.agents)) : null,
-    report.channels.length ? section(mark("By channel"), shares(report.channels)) : null,
-    section(mark("By model"), card(...(modelRows.length ? modelRows : [el("div", { class: "settings-row note" }, tr("No models used yet."))])),
-      isOwner() ? card(el("div", { class: "settings-row" }, el("button", { id: "price-new", onclick: () => priceDialog("", null) }, tr("Price a model…")))) : null),
+    // The lists in pairs, side by side where there's room for two, as the desktop lays them out.
+    report.agents.length ? el("div", { class: "usage-pair" },
+      section(mark("By agent"), shares(report.agents)),
+      section(mark("By channel"), shares(report.channels))) : null,
+    el("div", { class: "usage-pair" },
+      section(mark("Budgets"), budgetsCard(report.budgets || []),
+        isOwner() ? card(el("div", { class: "settings-row" }, el("button", { id: "budget-new", onclick: () => budgetDialog() }, tr("Set a budget…")))) : null),
+      section(mark("By model"), card(...(modelRows.length ? modelRows : [el("div", { class: "settings-row note" }, tr("No models used yet."))])),
+        isOwner() ? card(el("div", { class: "settings-row" }, el("button", { id: "price-new", onclick: () => priceDialog("", null) }, tr("Price a model…")))) : null)),
   ].filter(Boolean);
 }
 
@@ -1653,8 +1656,8 @@ window.addEventListener("resize", () => { if (!narrow()) floating = false; if (s
 
 function renderPanes(data) {
   // The board takes the list's place; it has room for every column then.
-  // The board and the Marketplace take the list's place, and the whole width of the page.
-  const wide = ["board", "market"].includes(state.page);
+  // The board, the Marketplace and Usage take the list's place, and the whole width of the page.
+  const wide = ["board", "market", "usage"].includes(state.page);
   // On a phone the workflow canvas takes the whole screen; its Back shows the list again.
   const phoneCanvas = state.page === "workflow" && window.innerWidth <= 720;
   $("sidebar").hidden = !panes.left || wide || phoneCanvas;

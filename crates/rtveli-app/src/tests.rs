@@ -3860,6 +3860,7 @@ fn usage_shows_what_turns_spent_and_prices_make_it_money() {
     assert!(rt.find(&spent).is_some(), "the turn says what it spent");
 
     press(&mut rt, "rail-usage");
+    assert!(rt.find("left").is_none(), "Usage takes the list's place, as the Marketplace does");
     assert_on_screen(
         &rt,
         &["usage-total-label", "usage-days", "usage-day-29", "usage-model-custom-default", "price-form"],

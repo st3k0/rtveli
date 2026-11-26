@@ -3,34 +3,76 @@
 
 use rtveli_core::model::{ModelPrice, Share, Spend};
 use rtveli_i18n::{mark, tr, trf};
-use rune::{El, col, el, row, spacer, text};
+use rune::{El, col, el, icon, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, Kit, SegmentedControl, TextInput};
 
 use super::settings::{card, divided, list_card, section};
 use crate::app::{App, Confirm};
-use crate::ui::form;
-use crate::ui::style;
+use crate::ui::{form, icons, style};
 
 /// The tallest a day's bar grows.
 const CHART_HEIGHT: f32 = 96.0;
 
+/// A page across the whole window, as the Marketplace is: the chart along the top, then the
+/// lists in pairs side by side where there's room for two.
 pub fn view(app: &App, k: &Kit) -> El {
-    form::page("usage-page", mark("Usage"), parts(app, k), k)
+    col()
+        .key("usage-page")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .child(
+            style::header_bar("usage-page-header")
+                .child(icon(&icons::CHART_COLUMN, 16.0).color(k.c.icon_muted))
+                .child(style::header_title(tr("Usage"), k)),
+        )
+        .child(style::separator(k))
+        .child(super::scrolling("usage-page-scroll", parts(app, k), k))
 }
 
-fn parts(app: &App, k: &Kit) -> Vec<El> {
+fn parts(app: &App, k: &Kit) -> El {
+    let page = col().w_full().padding(style::PAGE).gap(style::PAGE);
     let Some(report) = &app.usage.report else {
         let message = app.usage.error.clone().unwrap_or_else(|| tr("Loading…"));
-        return vec![section(mark("Usage"), card(k).child(text(message).font(k.ty.small).color(k.c.text_muted)), k)];
+        return page.child(section(
+            mark("Usage"),
+            card(k).child(text(message).font(k.ty.small).color(k.c.text_muted)),
+            k,
+        ));
     };
-    let mut parts = vec![last_days(app, k)];
+    let wide = two_fit(app.width);
+    let mut page = page.child(last_days(app, k));
     if !report.agents.is_empty() {
-        parts.push(section(mark("By agent"), shares("usage-agent", &report.agents, k), k));
-        parts.push(section(mark("By channel"), shares("usage-channel", &report.channels, k), k));
+        page = page.child(pair(
+            section(mark("By agent"), shares("usage-agent", &report.agents, k), k),
+            section(mark("By channel"), shares("usage-channel", &report.channels, k), k),
+            wide,
+        ));
     }
-    parts.push(budgets(app, k));
-    parts.push(models(app, k));
-    parts
+    page.child(pair(budgets(app, k), models(app, k), wide))
+}
+
+/// The narrowest a list on the page reads well.
+const COLUMN: f32 = 420.0;
+
+/// Whether two lists fit side by side in a window `width` wide: the rail, the card's edges and
+/// the page's padding taken off.
+fn two_fit(width: f32) -> bool {
+    width - 56.0 - 8.0 - 2.0 * style::PAGE >= 2.0 * COLUMN + style::PAGE
+}
+
+/// Two parts side by side, each as wide as the other, or one above the other.
+fn pair(a: El, b: El, wide: bool) -> El {
+    if wide {
+        row()
+            .w_full()
+            .gap(style::PAGE)
+            .items_start()
+            .child(a.w(0.0).grow(1.0).min_w(0.0))
+            .child(b.w(0.0).grow(1.0).min_w(0.0))
+    } else {
+        col().w_full().gap(style::PAGE).child(a).child(b)
+    }
 }
 
 /// The caps: each with this period's spending against it, and (owners) a form for one.

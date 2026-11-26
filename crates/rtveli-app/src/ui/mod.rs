@@ -295,8 +295,9 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     // height (all that's left) never runs past the window.
     let mut panes =
         row().key("panes").w_full().grow(1.0).min_h(0.0).pr(CARD_GAP).pb(CARD_GAP).child(rail::view(app, k));
-    // The board and the Marketplace take the list's place: they have room for every column then.
-    if app.left.is_open() && !matches!(app.pane, Pane::Board | Pane::Market) {
+    // The board, the Marketplace and Usage take the list's place: they have room for every column
+    // then.
+    if app.left.is_open() && !matches!(app.pane, Pane::Board | Pane::Market | Pane::Usage) {
         let list = if app.pane == Pane::Settings { settings::nav(app, k) } else { sidebar::view(app, k) };
         // With Transparency on the list has a tint of its own, so it's a card as the chat is:
         // rounded, edged, and kept the chat's gap from it (the row keeps the bottom one).
