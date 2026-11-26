@@ -62,6 +62,12 @@ accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "2a1
 
 [profile.dev.package."*"]
 debug = false
+# Dependencies (Rune, wgpu, the text engine) optimised even in debug and test builds: the desktop
+# app's tests lay out and draw real screens, and unoptimised Rune made them CPU-bound. On CI they
+# took 370 s at opt-level 0 and 56 s at 2; locally 37 s and about half that. Our own crates stay
+# unoptimised, so they still build fast. The cost is a longer first build of the dependencies,
+# which CI caches until Cargo.lock changes.
+opt-level = 2
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

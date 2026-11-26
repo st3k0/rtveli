@@ -22,7 +22,8 @@ jobs:
     # were dropped without starting. The tests run the window headless and the code builds the
     # same on both; the Mac-only parts are `cfg!` checks that compile everywhere.
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # A build with no cache (after Cargo.lock changes) takes about 15 minutes before the tests.
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
       # Rune's Linux keyboard handling links libxkbcommon.
