@@ -78,8 +78,9 @@ private struct WorkflowLabel: View {
                 Text(run.awaitsApproval ? tr("Waiting for approval")
                     : run.resumeAt.map { trf("Waiting until {time}", ["time": Clock.upcoming($0)]) } ?? tr("Running"))
                     .font(Theme.small).foregroundStyle(run.awaitsApproval ? Theme.warn : Theme.info)
-                // Only a start from GitHub, a webhook or some other way says more than the row does.
-                if run.trigger != "manual", run.trigger != "schedule", let started = run.startedWords {
+                // Only a start from GitHub, a webhook, a later step or some other way says more than
+                // the row does.
+                if run.trigger != "schedule", run.trigger != "manual" || run.fromStep != nil, let started = run.startedWords {
                     Text(started).font(Theme.small).foregroundStyle(.secondary).lineLimit(1)
                 }
             } else if let problem = workflow.problemWords {

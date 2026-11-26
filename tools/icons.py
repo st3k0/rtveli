@@ -44,6 +44,8 @@ NAMES = [
     "corner-down-right", "message-circle-question",
     # Pinned chats
     "pin", "pin-off",
+    # Workflow files and running from a step
+    "download", "upload", "play",
 ]
 
 ROOT = Path(__file__).resolve().parent.parent

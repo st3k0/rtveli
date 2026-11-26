@@ -37,6 +37,18 @@ pub fn workflow_github_problem(app: &mut App) {
     app.select_card(Node::Start);
 }
 
+/// Triage started by hand at its approval, step 2: the run says where it started, and that the
+/// approval's `{{trigger.number}}` is empty.
+pub fn workflow_run_from(app: &mut App) {
+    let workflow = triage(app, Some(WatchProblem::SignedOut));
+    let from_step = app.core.workflow(workflow).and_then(|w| w.spec.steps.get(1)).map(|s| s.id);
+    if let Err(e) = app.core.execute(Command::RunWorkflow { workflow, from_step }) {
+        panic!("preview run: {e}");
+    }
+    app.poll();
+    app.edit_workflow(workflow);
+}
+
 /// Triage's first step selected, with its Insert field menu open.
 pub fn workflow_fields(app: &mut App) {
     let workflow = triage(app, Some(WatchProblem::SignedOut));

@@ -30,6 +30,7 @@ pub struct Draft {
     steps: Vec<StepDraft>,
     first: Option<usize>,
     start_at: Point,
+    started: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -46,6 +47,7 @@ struct StepDraft {
     until: bool,
     minutes: String,
     time: String,
+    slot: Option<String>,
 }
 
 impl StepDraft {
@@ -143,10 +145,12 @@ impl WorkflowEditor {
                     until: s.until,
                     minutes: s.minutes.text.clone(),
                     time: s.time.text.clone(),
+                    slot: s.slot.clone(),
                 })
                 .collect(),
             first: self.first,
             start_at: self.start_at,
+            started: self.started,
         }
     }
 
@@ -164,6 +168,7 @@ impl WorkflowEditor {
             && self.paused == seen.paused
             && self.first == seen.first
             && self.start_at == seen.start_at
+            && self.started == seen.started
             && self.steps.len() == seen.steps.len()
             && self.steps.iter().zip(&seen.steps).all(|(s, d)| {
                 s.id == d.id
@@ -178,6 +183,7 @@ impl WorkflowEditor {
                     && s.until == d.until
                     && s.minutes.text == d.minutes
                     && s.time.text == d.time
+                    && s.slot == d.slot
             })
     }
 
@@ -378,6 +384,13 @@ impl WorkflowEditor {
         self.paused = draft.paused;
         self.first = draft.first;
         self.start_at = draft.start_at;
+        self.started = draft.started;
+        // Back at the chooser, nothing of the template or file it took back is left.
+        if !self.started {
+            self.notice = None;
+            self.origin = None;
+            self.hand_picks.clear();
+        }
         let mut old = std::mem::take(&mut self.steps);
         // A field kept, so it keeps its focus and its own undo, with the draft's words.
         let keep = |edit: Option<TextEdit>, words: String| match edit {
@@ -411,6 +424,7 @@ impl WorkflowEditor {
                     until: d.until,
                     minutes: keep(minutes, d.minutes),
                     time: keep(time, d.time),
+                    slot: d.slot,
                 }
             })
             .collect();

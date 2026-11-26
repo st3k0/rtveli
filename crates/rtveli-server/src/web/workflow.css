@@ -311,3 +311,37 @@ button.wf-path-row:hover { background: var(--hover); filter: none; }
 /* What started a run, first in its step list; GitHub's opens the issue or pull request. */
 a.wf-path-row { text-decoration: none; }
 a.wf-path-row:hover { background: var(--hover); }
+/* A new workflow's chooser (workflow_tools.js), over the canvas until a card is picked: a column
+   in the middle, its cards two across, or one when the canvas is narrow. */
+.wf-starter {
+  position: absolute; inset: 0; z-index: 6; overflow-y: auto; background: var(--bg); display: flex; justify-content: center;
+  padding: var(--l); user-select: text; -webkit-user-select: text; touch-action: auto;
+}
+.wf-starter[hidden] { display: none; }
+.wf-palette.covered { display: none; }
+.wf-starter-column { width: 100%; max-width: 640px; display: flex; flex-direction: column; gap: var(--m); margin: auto 0; }
+.wf-starter-lead { margin: 0; color: var(--muted); font: var(--small) var(--sans); }
+.wf-templates { display: grid; grid-template-columns: 1fr 1fr; gap: var(--m); }
+@container wf-canvas (max-width: 560px) { .wf-templates { grid-template-columns: 1fr; } }
+.wf-template {
+  display: flex; align-items: flex-start; gap: var(--m); padding: var(--m); text-align: left; border-radius: var(--r-card);
+  background: var(--tone); border: 1px solid var(--border); box-shadow: none; color: var(--ink); font: var(--text) var(--sans);
+}
+.wf-template:hover { background: var(--hover); filter: none; }
+.wf-template:focus-visible { border-color: var(--accent-ink); box-shadow: inset 0 0 0 1px var(--accent-ink); outline: none; }
+.wf-template-words { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.wf-template-title { font-weight: 500; }
+.wf-template-line {
+  color: var(--muted); font: var(--small) var(--sans); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.wf-template-start { color: var(--faint); font: var(--small) var(--sans); }
+.wf-import { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.wf-import button { display: inline-flex; align-items: center; gap: 6px; }
+.wf-import-error { margin: 0; color: var(--bad); font: var(--small) var(--sans); overflow-wrap: anywhere; }
+/* The Agents group: each role a template or a file names, with the channel's agents to pick. */
+.wf-match { display: flex; flex-direction: column; gap: var(--m); }
+.wf-match-row { display: flex; flex-direction: column; gap: 6px; }
+.wf-match-name { font-weight: 500; }
+.wf-field .help.warn { color: var(--warn); margin: 0; }
+.wf-card.unfilled { border-color: var(--warn-border); }
+.wf-status { min-width: 0; text-align: right; }

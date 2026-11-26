@@ -62,7 +62,8 @@ cargo run -p rtveli-app
   the workspace's settings, connecting to a server, copying its address or going back to this
   computer.
 - **Right-click menus.** A chat in the list (open it, mark it read, pin it, edit or export it), an
-  agent (its chat, pinning its chat, editing it, pausing it, its changes), a workflow (run it now, edit it), a task (its
+  agent (its chat, pinning its chat, editing it, pausing it, its changes), a workflow (run it now, edit it, export it), a step's card in the workflow editor (run from it,
+  duplicate it, remove it), a task (its
   chat, editing it, moving it along the board), a provider on the rail (check its sign-in, list
   its models, its settings) and a changed file (open it, copy its path) each have a menu, in both
   clients, besides a message's own. On an iPhone or iPad, hold a chat, an agent or a workflow for
@@ -347,7 +348,26 @@ cargo run -p rtveli-app
   until a time of day, then goes on by itself, even if Rtveli was closed in between. **Post a
   message** posts a note in the channel and goes straight on; mentioning an agent there doesn't
   start it. In the desktop app you build a workflow on a canvas, where its steps are cards flowing
-  down from **Start**. Drag a kind from the palette (**Ask an agent**, **Let an agent decide**,
+  down from **Start**. A new workflow first asks how to begin, over the canvas: **Blank**, one of
+  four templates, or **Import a file…**. **Weekly notes** starts on Mondays at 09:00, **Answer new
+  issues** on new GitHub issues and **Review each pull request** on new pull requests (fill in the
+  repository in the **Start** panel), and **Release** by hand. A template's steps name roles
+  (Writer, Reviewer, Developer), and the **Agents** group in the panel says which of the channel's
+  agents does each: the one with that name, or the channel's only agent, and otherwise you choose.
+  Choose another channel and it matches again, keeping the ones you picked; **Save** asks for any
+  role still empty, and **Undo** brings the chooser back. **Export…** in the editor's header, or in
+  a workflow's right-click menu, saves the workflow as `<name>.rtveli-workflow.json` to share. It
+  saves the saved version, and says so when you have changes you haven't saved. The file names
+  agents rather than pointing at yours, and keeps how it starts (a webhook without its address),
+  the steps, their links and where they sit; not the channel or whether it's paused. **Import a
+  file…**, or **Import a workflow…** in the palette, opens such a file in the editor, matching its
+  agents as a template's are. An imported workflow starts paused: **Imported workflows start
+  paused. Check the steps, then untick this to let it start by itself.** A file Rtveli can't use
+  says why (**This isn't a Rtveli workflow file.**, **This workflow was saved by a newer Rtveli.
+  Update Rtveli to import it.**, **This workflow file is damaged: …**, or that it's over 256 KB or 200
+  steps; a Run at once inside another counts as damaged, and cards placed far out are brought in),
+  and one that starts in a way this version doesn't know comes in as **By hand**, and says so.
+  Drag a kind from the palette (**Ask an agent**, **Let an agent decide**,
   **Wait for approval**, **Wait**, **Post a message** or **Run at once**) onto the canvas (dropped on a line, it goes
   there), or press one to add it after the last step; on a narrow canvas they're in one **Add a
   step** menu. Drag a card, or **Start**, to move it: it snaps
@@ -428,21 +448,28 @@ cargo run -p rtveli-app
   step, or **Waiting for you** with **Approve** and **Reject** on the card (Reject asks **What should change? (optional)** there, as in
   the chat). With lines running at once, each line's step stands out, so two approvals can wait at
   once, each answered on its own card (or in the chat, or on the phone), and **Wait for all** says
-  how many lines are there, **1 of 2 here**. The panel's **Past runs** lists the last 20: when each started, by hand, on
-  schedule, from GitHub or from a webhook, and how it ended. Press
+  how many lines are there, **1 of 2 here**. The panel's **Past runs** lists the last 20: when each started, by hand (**14:02 by hand,
+  from step 3** for one started part-way), on schedule, from GitHub or from a webhook, and how it
+  ended. Press
   one and the canvas marks the step where it ended, **Failed here**, **Rejected here** or **Stopped
   here**; a finished run marks none, and its row says when it finished. A pill on the canvas says
   which run it shows, and its X stops showing it. A run keeps every step it goes through, so the
   canvas shows the way it went: each step it passed through has an outline, the lines it took from
   **Start** on are highlighted, and a step that ran more than once says how often, **2×**. Under the
   picked run, or under the live one, the panel lists its steps in order, after what started it (**Started by GitHub: #42 Fix the
-  booking time**, which opens the issue, or **Started by a webhook**, **Started by hand**, **Started
+  booking time**, which opens the issue, or **Started by a webhook**, **Started by hand**, **Started at step 3 by hand**, **Started
   on schedule**): each step's number, its
   agent or **Your approval**, when it started and how it went (**Done**, **Approved**, **Rejected**
   with your note, **Answered yes**, **Answered no**, **Waited**, **Failed** with why, **Stopped**),
   a step on a line running at once with its line's letter, **Step 3B**; press one to see that step on the canvas. Runs
   from before Rtveli kept this show only where they ended, and if that step has since been removed,
-  the panel says so. On a server, owners make, edit, pause and delete workflows
+  the panel says so. **Run from this step**, in a step's panel or its card's right-click menu,
+  starts a run there instead of at **Start**, saving first if you have changes. It isn't offered on
+  **Wait for all** or on a step nothing leads to, and can't start while a run is going. From a step
+  on one line of a **Run at once**, only that line runs, then the workflow goes on from **Wait for
+  all**. What started it is you, so its trigger fields are empty, and its step list says so when a
+  step reads one (**Trigger fields such as {{trigger.title}} are empty in this run.**). On a
+  server, owners make, edit, pause and delete workflows
   in the web client too, on the same canvas, with **Save** and **Cancel** at the foot of the page.
   On a touch screen, hold a card to pick it up; one finger moves the canvas and two fingers zoom. A
   tap selects one step; to select several, press **Select**, then tap steps or drag on empty space
@@ -451,6 +478,8 @@ cargo run -p rtveli-app
   bottom. Members see the same canvas without changing it, answer an approval from its card, and anyone
   presses **Run now**. Changes
   you haven't saved wait while you look elsewhere, and the page warns you before you leave with them.
+  Templates, files and **Run from this step** are in both clients; the phone shows a run started
+  part-way (**Started at step 3 by hand**) but has none of them.
 
 Data lives in `~/Library/Application Support/run.rtveli.Rtveli` on macOS (`~/.local/share/rtveli` on Linux).
 `RTVELI_DATA_DIR=/some/folder` uses another place. New agents work in `~/Rtveli/<name>` unless you choose

@@ -570,8 +570,8 @@ impl Core {
                 self.renew_workflow_hook(workflow).map(|token| Outcome::WorkflowHook { workflow, token })
             }
             Command::CheckGitHub { workflow } => self.check_github_now(workflow).map(done),
-            Command::RunWorkflow { workflow } => {
-                let run = self.start_run(workflow, RunTrigger::Manual, None);
+            Command::RunWorkflow { workflow, from_step } => {
+                let run = self.start_run(workflow, RunTrigger::Manual, None, from_step);
                 self.flush();
                 run.map(Outcome::RunStarted)
             }

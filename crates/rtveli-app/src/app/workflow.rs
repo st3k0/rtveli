@@ -4,6 +4,7 @@ use rtveli_core::model::{
     AgentId, ChannelId, ChannelKind, GitHubEvent, Point, Run, RunId, Schedule, Step, StepId, StepKind, Thread, Trigger,
     WaitFor, Weekday, Workflow, WorkflowId, WorkflowSpec,
 };
+use rtveli_core::workflow_file::Origin;
 use rtveli_core::{Command, Outcome};
 use rtveli_i18n::{tr, trf};
 use rune::TextEdit;
@@ -123,6 +124,19 @@ pub struct WorkflowEditor {
     pub selected_run: Option<RunId>,
     /// Undo and redo; a new editor starts with none.
     pub history: History,
+    /// A new workflow's start chooser is done with: Blank, a template or a file was chosen. Undo
+    /// puts it back.
+    pub started: bool,
+    /// Where a new workflow's steps came from, when a template or a file filled them: which
+    /// words its Agents group and Paused use.
+    pub origin: Option<Origin>,
+    /// The slots ([`StepFields::slot`]) someone picked an agent for in the Agents group: a new
+    /// channel keeps those picks when it has the agent.
+    pub hand_picks: Vec<String>,
+    /// Why the last file couldn't be imported, under Import a file.
+    pub import_error: Option<String>,
+    /// What an export or an import just did, in the footer: "Saved to notes.rtveli-workflow.json."
+    pub notice: Option<String>,
 }
 
 /// One step's fields.
@@ -152,6 +166,10 @@ pub struct StepFields {
     pub until: bool,
     pub minutes: TextEdit,
     pub time: TextEdit,
+    /// The agent a template or an imported file names for it (a role like "Writer", or the
+    /// agent's name where the file came from), while the workflow is new: one pick in the Agents
+    /// group fills every step naming it.
+    pub slot: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -225,6 +243,7 @@ impl StepFields {
             until: false,
             minutes: TextEdit::new(MINUTES),
             time: TextEdit::new(TIME),
+            slot: None,
         }
     }
 
@@ -258,6 +277,7 @@ impl StepFields {
             until,
             minutes: TextEdit::new(minutes),
             time: TextEdit::new(time),
+            slot: None,
         }
     }
 
@@ -276,6 +296,7 @@ impl StepFields {
             until: self.until,
             minutes: TextEdit::new(self.minutes.text.clone()),
             time: TextEdit::new(self.time.text.clone()),
+            slot: self.slot.clone(),
         }
     }
 
@@ -303,7 +324,12 @@ impl WorkflowEditor {
     }
 
     fn for_workflow(workflow: &Workflow) -> WorkflowEditor {
-        let spec = &workflow.spec;
+        WorkflowEditor { workflow: Some(workflow.id), ..WorkflowEditor::of_spec(&workflow.spec) }
+    }
+
+    /// The fields for `spec`, as a workflow not saved yet: what [`Self::for_workflow`] opens, and
+    /// what a template or a file fills a new workflow with.
+    pub(super) fn of_spec(spec: &WorkflowSpec) -> WorkflowEditor {
         let (days, time) = match spec.schedule() {
             Some(s) => (s.days.clone(), format!("{:02}:{:02}", s.hour, s.minute)),
             None => (vec![Weekday::Monday], "09:00".to_string()),
@@ -323,7 +349,6 @@ impl WorkflowEditor {
             step.serial = i as u32;
         }
         let mut editor = WorkflowEditor {
-            workflow: Some(workflow.id),
             name: focused(&spec.name),
             channel: Some(spec.channel),
             when: When::of(spec.trigger.as_ref()),
@@ -405,6 +430,10 @@ impl WorkflowEditor {
                 let text = step.text.text.clone();
                 let number = order.iter().position(|&o| o == i).map_or(0, |p| p + 1);
                 let kind = match (step.kind, step.agent) {
+                    (StepType::Ask | StepType::Decide, None) if step.slot.is_some() => {
+                        let slot = step.slot.clone().unwrap_or_default();
+                        return Err(trf("Choose an agent for \u{201c}{slot}\u{201d}.", &[("slot", &slot)]));
+                    }
                     (StepType::Ask | StepType::Decide, None) => {
                         return Err(trf("Choose the agent for step {number}.", &[("number", &number.to_string())]));
                     }
@@ -621,13 +650,16 @@ impl App {
     pub fn set_workflow_channel(&mut self, channel: ChannelId) {
         let editor = &mut self.workflow_editor;
         editor.channel = Some(channel);
-        // Agents from another channel can't do steps here.
+        // Agents from another channel can't do steps here. A new workflow's slots are matched
+        // again as a whole, keeping the picks made by hand.
         let members = self.core.channel(channel).map(|c| c.spec.members.clone()).unwrap_or_default();
-        for step in &mut editor.steps {
+        let new = editor.workflow.is_none();
+        for step in editor.steps.iter_mut().filter(|s| !(new && s.slot.is_some())) {
             if step.agent.is_some_and(|a| !members.contains(&a)) {
                 step.agent = members.first().copied();
             }
         }
+        self.match_slots();
     }
 
     pub fn toggle_day(&mut self, day: Weekday) {
@@ -694,12 +726,26 @@ impl App {
 
     /// Save the form, then start the workflow and show its channel.
     pub fn run_workflow(&mut self) {
+        self.run_saved(None);
+    }
+
+    /// Save the form, then start the workflow at the step with `serial`, or at its first, and
+    /// show its channel.
+    pub(super) fn run_saved(&mut self, serial: Option<u32>) {
         self.save_workflow();
         if self.workflow_editor.error.is_some() {
             return;
         }
         let Some(workflow) = self.workflow_editor.workflow else { return };
-        match self.core.execute(Command::RunWorkflow { workflow }) {
+        // Saving gave new steps their ids: the step's is read after it.
+        let from_step = match serial {
+            Some(serial) => match self.workflow_editor.steps.iter().find(|s| s.serial == serial) {
+                Some(step) => Some(step.id),
+                None => return,
+            },
+            None => None,
+        };
+        match self.core.execute(Command::RunWorkflow { workflow, from_step }) {
             Ok(_) => {
                 if let Some(channel) = self.core.workflow(workflow).map(|w| w.spec.channel) {
                     self.open_channel(channel);

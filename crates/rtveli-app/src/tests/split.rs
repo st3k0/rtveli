@@ -206,7 +206,8 @@ fn two_lines_approvals_wait_on_you_as_two_cards() {
     spec.steps[1].kind = StepKind::Approve { text: "Review today's changes?".into(), on_reject: None };
     spec.steps[3].kind = StepKind::Approve { text: "Publish the notes?".into(), on_reject: None };
     set(&mut rt, |app| {
-        for command in [Command::UpdateWorkflow { workflow, spec }, Command::RunWorkflow { workflow }] {
+        for command in [Command::UpdateWorkflow { workflow, spec }, Command::RunWorkflow { workflow, from_step: None }]
+        {
             if let Err(e) = app.core.execute(command) {
                 panic!("{e}");
             }

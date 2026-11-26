@@ -101,9 +101,15 @@ function flowSelect(C) {
   // agent, text and wait, just below and right of its original. Links among the copied steps lead to the
   // copies; links out of the set lead where the original's did. Nothing leads to the copies, and
   // they become the selection, to be dragged into place: one undo step.
+  // A Run at once or a Wait for all selected without its partner: a copy of one alone could never
+  // be saved, so the selection isn't duplicated, as on the desktop. A selected pair copies as both.
+  function lone(f) {
+    const d = f.draft, from = C.cardsOf(f.selected).filter((n) => n >= 0 && d.steps[n]);
+    return from.some((n) => (d.steps[n].type === "split" || d.steps[n].type === "join") && !from.includes(C.X().partner(d, n)));
+  }
   function duplicate(f) {
     const d = f.draft, from = C.cardsOf(f.selected).filter((n) => n >= 0 && d.steps[n]);
-    if (!from.length || !isOwner()) return false;
+    if (!from.length || !isOwner() || lone(f)) return false;
     const copy = new Map(from.map((n, k) => [n, d.steps.length + k]));
     const to = (n) => (n != null && copy.has(n) ? copy.get(n) : n);
     for (const n of from) {
@@ -135,5 +141,5 @@ function flowSelect(C) {
     return true;
   }
 
-  return { toggle, all, drawBox, endBox, duplicate, key, chip, mode };
+  return { toggle, all, drawBox, endBox, duplicate, lone, key, chip, mode };
 }

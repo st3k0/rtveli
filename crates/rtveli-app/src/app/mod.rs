@@ -47,8 +47,10 @@ mod spend;
 mod steer;
 mod suggest;
 mod tasks;
+mod templates;
 mod workflow;
 pub mod workflow_canvas;
+mod workflow_tools;
 
 pub use activity::ActivityView;
 pub use agent::{AgentEditor, Picker, ProviderFields, Which, hint, short_label};
@@ -75,6 +77,7 @@ pub use steer::Steering;
 use suggest::Suggest;
 pub use suggest::Suggestion;
 pub use tasks::{Import, TaskForm};
+pub use templates::templates as offered_templates;
 pub use workflow::{StepFields, StepType, WORKFLOW_HOOK_COPIED, When, WorkflowEditor};
 pub use workflow_canvas::{CanvasDrag, Node, Selected};
 

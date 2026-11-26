@@ -142,7 +142,9 @@ fn a_workflow_waits_at_its_approval_step() {
     let Outcome::WorkflowCreated(workflow) = core.execute(Command::CreateWorkflow { spec }).unwrap() else {
         panic!("workflow")
     };
-    let Outcome::RunStarted(run) = core.execute(Command::RunWorkflow { workflow }).unwrap() else { panic!("run") };
+    let Outcome::RunStarted(run) = core.execute(Command::RunWorkflow { workflow, from_step: None }).unwrap() else {
+        panic!("run")
+    };
     assert_eq!(core.needs(), [], "the first step is the agent's");
     settle(&mut core);
     assert_eq!(

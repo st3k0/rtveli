@@ -471,6 +471,7 @@ mod tests {
             path: Vec::new(),
             threads,
             event: None,
+            from_step: None,
         }
     }
 

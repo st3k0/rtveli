@@ -271,7 +271,7 @@ mod tests {
         assert!(said(&core, dato).contains("Approved."));
 
         let release = core.workflows().iter().find(|w| w.name() == "Release").map(|w| w.id).unwrap();
-        core.execute(Command::RunWorkflow { workflow: release }).unwrap();
+        core.execute(Command::RunWorkflow { workflow: release, from_step: None }).unwrap();
         settle(&mut core, |c| c.active_run(release).is_some_and(Run::awaits_approval));
         let run = core.active_run(release).map(|r| r.id).unwrap();
         core.execute(Command::AnswerApproval { run, step: None, approve: true, note: None }).unwrap();

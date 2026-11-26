@@ -5,7 +5,8 @@
 // workflow_panel.js draws the page around the canvas, workflow_runs.js the runs shown on it,
 // workflow_pointer.js takes its presses, drags and wheel, workflow_undo.js keeps each draft's
 // undo history, workflow_select.js acts on several steps at once, workflow_kinds.js knows what
-// differs between the kinds of step, and workflow_split.js runs steps at once.
+// differs between the kinds of step, workflow_split.js runs steps at once, and workflow_tools.js
+// holds the chooser a new workflow starts with, Export, and Run from this step.
 // All use app.js's helpers (el, icon, tr…) only inside functions, so the files load in any order.
 "use strict";
 
@@ -333,7 +334,7 @@ const flowCanvas = (() => {
     const f = { id, draft: null, base: "", source: null, stale: false, saving: false, pending: false, error: null, confirmDelete: false,
       cam: { x: 0, y: 0, z: 1, moved: false }, size: [0, 0], selected: null, hover: null, drag: null, pointers: new Map(), pinch: null,
       lastId: 0, loaded: new Set(), mine: false, nextSerial: 0, narrow: false, sheet: false, panelHidden: false, panelOpen: false, frame: 0, panelFor: undefined, quiet: false, back: null,
-      pastRun: null, overlay: "", pillKey: null, folded: false };
+      pastRun: null, overlay: "", pillKey: null, folded: false, status: null, importError: null, starterKey: null };
     build(f);
     return f;
   }
@@ -344,7 +345,7 @@ const flowCanvas = (() => {
     const start = cardsOf(f.selected).includes(START) ? [START] : [];
     f.draft = w ? draftOf(w) : draftNew();
     f.base = print(f.draft);
-    Object.assign(f, { source: w ? sourceKey(w) : null, stale: false, mine: false, error: null, drag: null, hover: null });
+    Object.assign(f, { source: w ? sourceKey(w) : null, stale: false, mine: false, error: null, status: null, drag: null, hover: null });
     f.loaded = new Set(w ? w.steps.map((s) => s.id) : []);
     f.lastId = Math.max(f.lastId, ...f.draft.steps.map((s) => s.id));
     raiseSerial(f);
@@ -423,8 +424,9 @@ const flowCanvas = (() => {
     p.drawHead(f);
     p.drawFoot(f);
     p.drawRuns(f);
-    // A new workflow starts at its name.
-    if (fresh && f.id == null && !f.draft.name) $("workflow-name")?.focus({ preventScroll: true });
+    // A new workflow starts at the chooser's first card, or at its name once begun.
+    if (fresh && U().starting(f)) f.starter.querySelector(".wf-template")?.focus({ preventScroll: true });
+    else if (fresh && f.id == null && !f.draft.name) $("workflow-name")?.focus({ preventScroll: true });
   }
   // A server change that waited for a drag or a save to end.
   function catchUp(f) {
@@ -448,8 +450,12 @@ const flowCanvas = (() => {
     f.panel = el("aside", { class: "wf-panel", id: "workflow-panel" });
     // Tab goes through the palette, then the cards in order, then the zoom, Undo and Redo.
     f.box = el("div", { class: "wf-box", id: "workflow-box", hidden: true });
+    // A new workflow's chooser, over the canvas until a card is picked (workflow_tools.js).
+    f.starter = el("div", { class: "wf-starter", id: "workflow-starter", hidden: true });
+    // Its presses, wheel and touches are its own, not the canvas's pans and drags.
+    for (const kind of ["pointerdown", "pointermove", "pointerup", "wheel"]) f.starter.addEventListener(kind, (e) => e.stopPropagation());
     f.canvas = el("div", { class: "wf-canvas", id: "workflow-canvas", tabindex: "-1" }, f.palette, f.world, f.box,
-      el("div", { class: "wf-corner" }, f.zoom, H().build(f)), f.runPill);
+      el("div", { class: "wf-corner" }, f.zoom, H().build(f)), f.runPill, f.starter);
     f.foot = el("footer", { class: "wf-foot" });
     f.root = el("div", { class: "wf" }, f.head, el("div", { class: "wf-body" }, f.canvas, f.panel), f.foot);
     f.canvas.addEventListener("pointerdown", (e) => G().down(f, e));
@@ -494,6 +500,7 @@ const flowCanvas = (() => {
   // the footer's Cancel and Save, and the header's name.
   function changed(f, key = null) {
     f.error = null;
+    f.status = null;
     H().note(f, key);
     H().drawPill(f);
     draw(f);
@@ -603,6 +610,7 @@ const flowCanvas = (() => {
     }
     f.canvas.classList.toggle("linking", Boolean(g && (g.kind === "line" || g.kind === "branch")));
     R().drawPill(f);
+    U().drawStarter(f);
   }
 
   const SVG = (tag, attrs) => { const node = document.createElementNS(SVG_NS, tag); for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v); return node; };
@@ -676,6 +684,8 @@ const flowCanvas = (() => {
       card = stepCard(f, s, number, false, shown);
       card.id = `workflow-step-${s.serial}`;
       if (!number) card.classList.add("loose");
+      if (U().unfilled(d, s)) card.classList.add("unfilled");
+      if (owner) card.addEventListener("contextmenu", (e) => U().stepMenu(f, n, e));
       if (shown) card.classList.add(`run-${shown.kind}`);
       R().markVisit(f, n, card, shown);
       if (open) card.classList.add("noting");
@@ -750,7 +760,7 @@ const flowCanvas = (() => {
     }
     if (typing(at) || !f.canvas.contains(at) || e.metaKey || e.ctrlKey || e.altKey) return;
     // The pill's button, and anything else on a card, take their own keys.
-    if ((f.world.contains(at) && !at.matches("[data-card]")) || f.runPill.contains(at)) return;
+    if ((f.world.contains(at) && !at.matches("[data-card]")) || f.runPill.contains(at) || f.starter.contains(at)) return;
     const focused = f.world.contains(at) ? at.closest("[data-card]") : null;
     const owner = isOwner();
     if (e.key === "Enter" && focused) {
@@ -793,10 +803,10 @@ const flowCanvas = (() => {
   // (workflow_select.js) use, each made the first time it's needed.
   const C = { START, DAYS, STEP_W, STEP_H, PITCH, NEAR, MIN_ZOOM, MAX_ZOOM, mac, order, nextOf, branchOf, setNext, setBranch, outs, outOf, setOut, canConnect, removeStep, removeSteps, stepName, describe, scheduleWords, triggerOf, parseTime, pad, print,
     dirty, saved, load, select, changed, forget, renumber, guard, draw, drawSoon, raiseSerial, place, setPlace, outPort, branchPort, snap, stepAt, linkNear, lineNear,
-    world, setCam, zoomAbout, catchUp, add, addStep, newStep, last, cardsOf, pick, removeSelected, fromMenu: (f, e, type, row) => G().fromMenu(f, e, type, row),
+    world, setCam, zoomAbout, catchUp, add, addStep, newStep, last, cardsOf, pick, removeSelected, draftOf, fit, fromMenu: (f, e, type, row) => G().fromMenu(f, e, type, row),
     stepOf: (f, r) => R().stepOf(f, r), pickRun: (f, r) => R().pickRun(f, r), pathList: (f, r) => R().pathList(f, r), drawRuns: (f) => P().drawRuns(f), closePanel: (f) => P().closePanel(f),
-    S: () => S(), K: () => K(), X: () => X(), T: () => T(), R: () => R() };
-  let panel = null, runs = null, pointer = null, history = null, choice = null, kinds = null, split = null, start = null;
+    S: () => S(), K: () => K(), X: () => X(), T: () => T(), R: () => R(), P: () => P(), U: () => U() };
+  let panel = null, runs = null, pointer = null, history = null, choice = null, kinds = null, split = null, start = null, tools = null;
   const P = () => (panel ??= flowPanel(C));
   const R = () => (runs ??= flowRuns(C));
   const G = () => (pointer ??= flowPointer(C));
@@ -805,6 +815,7 @@ const flowCanvas = (() => {
   const K = () => (kinds ??= flowKinds(C));
   const X = () => (split ??= flowSplit(C));
   const T = () => (start ??= flowStart(C));
+  const U = () => (tools ??= flowTools(C));
 
-  return { show, dirty, leave, scheduleWords, triggerOf, startWords: (t) => T().startWords(t), problemWords: (w) => T().problemWords(w), waitingWords: (r) => K().waitingWords(r) };
+  return { show, dirty, leave, exportFile: (w) => U().exportFile(w), importNew: () => U().importNew(), scheduleWords, triggerOf, startWords: (t) => T().startWords(t), problemWords: (w) => T().problemWords(w), waitingWords: (r) => K().waitingWords(r) };
 })();

@@ -2,7 +2,8 @@
 //! lines it took between them, and the panel's step-by-step list.
 
 use rtveli_core::model::{
-    AgentId, Run, RunStep, RunTrigger, StepKind, StepOutcome, ThreadStatus, Timestamp, field_names, line_letter,
+    AgentId, Run, RunStep, RunTrigger, StepId, StepKind, StepOutcome, ThreadStatus, Timestamp, Trigger, field_names,
+    line_letter,
 };
 use rtveli_i18n::{tr, trf};
 use rune::{El, col, row, spacer, text};
@@ -208,11 +209,43 @@ fn outcome_word(outcome: &StepOutcome, wait: bool, until: Option<String>) -> Str
     }
 }
 
+/// The number of the step a run was started at by hand, when it wasn't the first: as it was
+/// numbered then, else as the draft numbers it now.
+pub(super) fn start_number(app: &App, run: &Run) -> Option<usize> {
+    let step = run.from_step?;
+    run.path.first().map(|s| s.number).or_else(|| {
+        app.workflow_editor.steps.iter().position(|s| s.id == step).and_then(|i| app.workflow_editor.number(i))
+    })
+}
+
+/// The first `{{trigger.…}}` field a step from `from` on reads, going every way the steps lead.
+fn reached_field(app: &App, from: StepId) -> Option<String> {
+    let editor = &app.workflow_editor;
+    let mut todo: Vec<usize> = editor.steps.iter().position(|s| s.id == from).into_iter().collect();
+    let mut seen = Vec::new();
+    while let Some(i) = todo.pop() {
+        if seen.contains(&i) {
+            continue;
+        }
+        seen.push(i);
+        let step = &editor.steps[i];
+        if let Some(name) = field_names(&step.text.text).into_iter().find(|n| n.starts_with("trigger.")) {
+            return Some(name);
+        }
+        todo.extend(step.next.into_iter().chain(step.branch).chain(step.also.iter().flatten().copied()));
+    }
+    None
+}
+
 /// The row before a run's steps: what started it, and when. Pressing one started by GitHub opens
 /// the issue or pull request.
 fn start_row(app: &App, run: &Run, k: &Kit) -> El {
     let summary = run.event.as_ref().map(|e| e.summary.trim()).unwrap_or_default();
+    let from = start_number(app, run).filter(|_| run.trigger == RunTrigger::Manual);
     let title = match run.trigger {
+        RunTrigger::Manual if from.is_some() => {
+            trf("Started at step {number} by hand", &[("number", &from.map(|n| n.to_string()).unwrap_or_default())])
+        }
         RunTrigger::GitHub if summary.is_empty() => tr("Started by GitHub"),
         RunTrigger::GitHub => trf("Started by GitHub: {summary}", &[("summary", summary)]),
         RunTrigger::Webhook if summary.is_empty() => tr("Started by a webhook"),
@@ -240,12 +273,29 @@ fn start_row(app: &App, run: &Run, k: &Kit) -> El {
         .child(words.truncate().shrink())
         .child(spacer())
         .child(text(time.clone()).font(k.ty.small).color(k.c.text_faint));
-    let mut item = col().key(key).w_full().gap(2.0).px(8.0).py(6.0).radius(style::R_ROW).child(line);
+    let mut item = col().key(key.clone()).w_full().gap(2.0).px(8.0).py(6.0).radius(style::R_ROW).child(line);
     // A run by hand of steps that read a trigger's fields had none to read.
     let reads_fields = || {
         app.workflow_editor.steps.iter().any(|s| field_names(&s.text.text).iter().any(|n| n.starts_with("trigger.")))
     };
-    if run.trigger == RunTrigger::Manual && reads_fields() {
+    // Started part-way into a workflow GitHub or a webhook starts: what its steps read from them
+    // is empty.
+    let started_by = app.core.workflow(run.workflow).and_then(|w| w.spec.trigger.as_ref());
+    let empty_field = run
+        .from_step
+        .filter(|_| from.is_some() && matches!(started_by, Some(Trigger::GitHub { .. } | Trigger::Webhook {})))
+        .and_then(|step| reached_field(app, step));
+    if let Some(field) = empty_field {
+        let field = format!("{{{{{field}}}}}");
+        item = item.child(
+            text(trf("Trigger fields such as {field} are empty in this run.", &[("field", &field)]))
+                .key(format!("{key}-note"))
+                .font(k.ty.small)
+                .color(k.c.text_muted)
+                .wrap()
+                .w_full(),
+        );
+    } else if run.trigger == RunTrigger::Manual && reads_fields() {
         item = item.child(
             text(tr("Run by hand: its trigger fields were empty."))
                 .font(k.ty.small)

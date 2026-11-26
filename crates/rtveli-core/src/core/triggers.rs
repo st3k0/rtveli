@@ -330,7 +330,7 @@ impl Core {
             IgnoreReason::RunGoing
         } else {
             // Started by Rtveli itself: no person asked.
-            let run = self.acting_as(Author::System, |core| core.start_run(workflow, trigger, Some(event)));
+            let run = self.acting_as(Author::System, |core| core.start_run(workflow, trigger, Some(event), None));
             self.flush();
             return match run {
                 Ok(run) => Ok(DeliveryOutcome::Started { run }),

@@ -6,7 +6,7 @@ use rtveli_core::model::{Point, StepId};
 use rune::{Drag, KeyEvent, Phase, Tx};
 
 use super::{CanvasDrag, Node, STEP_H, STEP_W, Selected, snap};
-use crate::app::workflow::{StepFields, WorkflowEditor};
+use crate::app::workflow::{StepFields, StepType, WorkflowEditor};
 use crate::app::{App, Pane};
 
 /// How far a copy sits from the step it copies, right and down.
@@ -121,10 +121,12 @@ impl WorkflowEditor {
     /// Copy the selected steps (never Start), a little right of and below them, with fresh ids
     /// above any seen. Links between them go to the copies; a link out of them goes where the
     /// original's does, so a copy goes on as its original does. Nothing leads to the copies, and
-    /// they become the selection, to be dragged into place. False when no step is selected.
+    /// they become the selection, to be dragged into place. False when no step is selected, or
+    /// when a Run at once or a Wait for all is selected without its partner: a lone copy of one
+    /// could never be connected.
     pub(super) fn duplicate_picked(&mut self) -> bool {
         let originals = self.picked_steps();
-        if originals.is_empty() {
+        if originals.is_empty() || originals.iter().any(|&i| self.alone_of_pair(i, &originals)) {
             return false;
         }
         let first = self.steps.len();
@@ -150,6 +152,12 @@ impl WorkflowEditor {
         self.steps.extend(copies);
         self.set_cards((first..self.steps.len()).map(Node::Step).collect());
         true
+    }
+
+    /// Whether step `i` is a Run at once or a Wait for all whose partner isn't among `picked`.
+    pub fn alone_of_pair(&self, i: usize, picked: &[usize]) -> bool {
+        let paired = self.steps.get(i).is_some_and(|s| matches!(s.kind, StepType::Split | StepType::Join));
+        paired && self.partner(i).is_none_or(|p| !picked.contains(&p))
     }
 
     /// The box being drawn, in viewport points: its corner and size.

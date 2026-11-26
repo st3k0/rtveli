@@ -374,7 +374,28 @@
           }
         ]
       },
-      "last_run": null,
+      "last_run": {
+        "id": 3,
+        "workflow": 1,
+        "trigger": "manual",
+        "status": "done",
+        "step": 2,
+        "step_id": 3,
+        "started_at": 1762855320000,
+        "finished_at": 1762855380000,
+        "path": [
+          {
+            "step": 3,
+            "number": 3,
+            "started_at": 1762855320000,
+            "finished_at": 1762855380000,
+            "outcome": {
+              "type": "done"
+            }
+          }
+        ],
+        "from_step": 3
+      },
       "next_run_at": null,
       "schedule_text": null,
       "next_run_text": null,

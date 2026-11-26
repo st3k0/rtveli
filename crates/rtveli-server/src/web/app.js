@@ -791,6 +791,8 @@ function agentMenu(a) {
 function workflowMenu(w) {
   const items = isOwner() ? [["workflow", tr("Run now"), () => run({ command: "run_workflow", workflow: w.id })]] : [];
   items.push(["pencil", isOwner() ? tr("Edit workflow…") : tr("Open"), () => openWorkflow(w.id)]);
+  // The server lets owners download it, as everything about making workflows.
+  if (isOwner()) items.push(["download", tr("Export…"), () => flowCanvas.exportFile(w), "workflow-menu-export"]);
   return items;
 }
 const TASK_STATUSES = [["todo", mark("To do")], ["doing", mark("Doing")], ["review", mark("Review")], ["done", mark("Done")]];
@@ -2263,13 +2265,13 @@ async function send(text) {
 }
 
 let messageMenu = null;
-// A menu at a point: items are [icon, label, action] (icon may be null), or null for a line. The
-// desktop app has the same menus (`ui/context.rs`).
+// A menu at a point: items are [icon, label, action, id?] (icon may be null), or null for a line.
+// The desktop app has the same menus (`ui/context.rs`), whose keys are the ids.
 function openMenu(items, x, y) {
   closeMessageMenu();
   messageMenu = el("div", { class: "message-menu", role: "menu", style: `left:${x}px;top:${y}px` },
     items.map((item) => item == null ? el("div", { class: "menu-line", role: "separator" })
-      : el("button", { type: "button", role: "menuitem", onclick: () => { closeMessageMenu(); item[2](); } }, item[0] ? icon(item[0], 15) : el("span", { class: "menu-gap" }), item[1])));
+      : el("button", { type: "button", role: "menuitem", id: item[3], onclick: () => { closeMessageMenu(); item[2](); } }, item[0] ? icon(item[0], 15) : el("span", { class: "menu-gap" }), item[1])));
   document.body.append(messageMenu);
   // Kept inside the window.
   const box = messageMenu.getBoundingClientRect();
@@ -3481,6 +3483,7 @@ function paletteItems() {
   const actions = [
     [tr("New agent"), owner, () => $("new-agent").click(), "bot"],
     [tr("New channel"), owner, () => $("new-channel").click(), "hash"],
+    [tr("Import a workflow…"), owner, () => flowCanvas.importNew(), "upload"],
     [tr("Settings"), true, openSettings, "settings"],
     [panes.left ? tr("Hide the list") : tr("Show the list"), true, () => togglePane("left"), "panel-left"],
     [rightShown() ? tr("Hide details") : tr("Show details"), true, () => togglePane("right"), "panel-right"],

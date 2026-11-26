@@ -20,6 +20,7 @@ pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
         MenuTarget::Chat(channel) => chat_items(app, *channel, manage),
         MenuTarget::Agent(agent) => agent_items(app, *agent, manage),
         MenuTarget::Workflow(workflow) => workflow_items(*workflow, manage),
+        MenuTarget::WorkflowStep(serial) => step_items(app, *serial),
         MenuTarget::Task(task) => task_items(app, *task),
         MenuTarget::Provider(kind) => provider_items(*kind, manage),
         MenuTarget::File(path) => file_items(path),
@@ -117,6 +118,52 @@ fn workflow_items(workflow: WorkflowId, manage: bool) -> Vec<MenuItem> {
         move |s: &mut App| {
             s.close_menu();
             s.edit_workflow(workflow);
+        },
+    ));
+    // Owners only, as the server's download is.
+    if manage {
+        items.push(
+            MenuItem::new(tr("Export…"))
+                .key("workflow-menu-export")
+                .icon(&icons::DOWNLOAD)
+                .on_select_tx(move |s: &mut App, tx| s.export_workflow(workflow, tx)),
+        );
+    }
+    items
+}
+
+/// A step's card in the open workflow, for an owner (only owners get its menu): run from it, when
+/// it can run now (the step panel says why when it can't), duplicate it, or remove it. A Run at
+/// once or a Wait for all isn't duplicated alone: a copy without its partner can't be connected.
+fn step_items(app: &App, serial: u32) -> Vec<MenuItem> {
+    let Some(step) = app.workflow_editor.steps.iter().position(|s| s.serial == serial) else { return Vec::new() };
+    let index = move |s: &App| s.workflow_editor.steps.iter().position(|st| st.serial == serial);
+    let mut items = Vec::new();
+    if app.offers_run_from(step) && app.run_from_why().is_none() {
+        items.push(MenuItem::new(tr("Run from this step")).key("workflow-step-menu-run").icon(&icons::PLAY).on_select(
+            move |s: &mut App| {
+                if let Some(i) = index(s) {
+                    s.run_from_step(i);
+                }
+            },
+        ));
+    }
+    if !app.workflow_editor.alone_of_pair(step, &[step]) {
+        items.push(
+            MenuItem::new(tr("Duplicate step")).key("workflow-step-menu-duplicate").icon(&icons::COPY).on_select(
+                |s: &mut App| {
+                    s.close_menu();
+                    s.duplicate_steps();
+                },
+            ),
+        );
+    }
+    items.push(MenuItem::new(tr("Remove step")).key("workflow-step-menu-remove").icon(&icons::TRASH_2).on_select(
+        move |s: &mut App| {
+            s.close_menu();
+            if let Some(i) = index(s) {
+                s.remove_canvas_step(i);
+            }
         },
     ));
     items

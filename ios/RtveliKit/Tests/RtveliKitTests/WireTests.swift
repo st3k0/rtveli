@@ -85,6 +85,9 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
     #expect(snapshot.workflows[3].run?.trigger == "github" && event?.kind == "github" && event?.summary == "#42 Pick the north rows")
     #expect(event?.fields["url"] == "https://github.com/st3k0/harvest/issues/42")
     #expect(snapshot.workflows[1].lastRun?.status == "done")
+    // A run started by hand at a later step says which; one from the first step doesn't.
+    #expect(snapshot.workflows[0].lastRun?.fromStep == 3 && snapshot.workflows[0].lastRun?.path?.first?.number == 3)
+    #expect(snapshot.workflows[1].lastRun?.fromStep == nil)
     // The live run's path, step by step; a run from before paths has none.
     let path = snapshot.workflows[0].run?.path ?? []
     #expect(path.map(\.step) == [1, 2, 1, 3, 2] && path.map(\.number) == [1, 2, 1, 3, 2])
@@ -279,6 +282,7 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
         .continueOnce(agent: 3),
         .stopAll,
         .runWorkflow(workflow: 2),
+        .runWorkflow(workflow: 1, fromStep: 3),
         .createAgent(
             spec: AgentSpec(
                 name: "Fixer", instructions: "You fix bugs and keep the tests green.", provider: .object(["kind": "claude_code"]),

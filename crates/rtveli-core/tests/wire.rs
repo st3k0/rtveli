@@ -416,8 +416,24 @@ fn snapshot() -> Snapshot {
                     ],
                     threads: vec![thread(0, 2, ThreadStatus::AwaitingApproval, None)],
                     event: None,
+                    from_step: None,
                 }),
-                last_run: None,
+                // Started by hand at step 3, after the tests were fixed by hand.
+                last_run: Some(Run {
+                    id: RunId(3),
+                    workflow: WorkflowId(1),
+                    trigger: RunTrigger::Manual,
+                    status: RunStatus::Done,
+                    step: 2,
+                    step_id: StepId(3),
+                    started_at: at(2),
+                    finished_at: Some(at(3)),
+                    resume_at: None,
+                    path: vec![run_step(3, 3, 2, Some(3), StepOutcome::Done)],
+                    threads: Vec::new(),
+                    event: None,
+                    from_step: Some(StepId(3)),
+                }),
                 next_run_at: None,
                 schedule_text: None,
                 next_run_text: None,
@@ -441,6 +457,7 @@ fn snapshot() -> Snapshot {
                     path: Vec::new(),
                     threads: Vec::new(),
                     event: None,
+                    from_step: None,
                 }),
                 next_run_at: Some(at(7 * 24 * 60)),
                 schedule_text: Some("Mondays at 09:00".into()),
@@ -474,6 +491,7 @@ fn snapshot() -> Snapshot {
                             .map(|(k, v)| (k.to_string(), v.to_string()))
                             .collect(),
                     }),
+                    from_step: None,
                 }),
                 last_run: None,
                 next_run_at: None,
@@ -532,6 +550,7 @@ fn snapshot() -> Snapshot {
                         .map(|(k, v)| (k.to_string(), v.to_string()))
                         .collect(),
                     }),
+                    from_step: None,
                 }),
                 last_run: None,
                 next_run_at: None,
@@ -981,7 +1000,8 @@ fn commands() -> Vec<Command> {
         Command::RestartAgent { agent: EKA, channel: ChannelId(4) },
         Command::ContinueOnce { agent: EKA },
         Command::StopAll,
-        Command::RunWorkflow { workflow: WorkflowId(2) },
+        Command::RunWorkflow { workflow: WorkflowId(2), from_step: None },
+        Command::RunWorkflow { workflow: WorkflowId(1), from_step: Some(StepId(3)) },
         // The Marketplace's: an agent made from a ready-made one, an app added to an agent, a skill.
         Command::CreateAgent {
             spec: AgentSpec {

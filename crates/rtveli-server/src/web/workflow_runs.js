@@ -123,9 +123,14 @@ function flowRuns(C) {
       default: return "—";
     }
   }
+  // The number of the step a run by hand was started at, when someone started it at a later step:
+  // the first on its path. Null for any other run.
+  const fromNumber = (r) => (r.trigger === "manual" && r.from_step != null ? r.path?.[0]?.number ?? null : null);
   // When a run started and how: "Mon 09:00 on schedule", "14:02 by hand", "14:02 from GitHub",
-  // as the desktop's run_when; `time` is the start, already in words.
+  // "14:02 by hand, from step 3", as the desktop's run_when; `time` is the start, already in words.
   function runWhen(r, time) {
+    const from = fromNumber(r);
+    if (from) return trf("{time} by hand, from step {number}", { time, number: from });
     switch (r.trigger) {
       case "schedule": return trf("{time} on schedule", { time });
       case "github": return trf("{time} from GitHub", { time });
@@ -134,19 +139,37 @@ function flowRuns(C) {
       default: return trf("{time} some other way", { time });
     }
   }
+  // The first `{{trigger.…}}` field a step from card `n` on reads, following every way on.
+  function fieldAhead(f, n) {
+    const d = f.draft, seen = new Set(), queue = n == null ? [] : [n];
+    while (queue.length) {
+      const i = queue.shift();
+      if (i == null || seen.has(i) || !d.steps[i]) continue;
+      seen.add(i);
+      const field = C.T().fieldNames(d.steps[i].text || "").find((x) => x.startsWith("trigger."));
+      if (field) return `{{${field}}}`;
+      queue.push(d.steps[i].next, C.branchOf(d, i), ...(d.steps[i].also ?? []));
+    }
+    return null;
+  }
   // What started the run, first in its step list: GitHub's issue or pull request (pressed, it
-  // opens it), a webhook's title, by hand or on schedule, with the time it started. A run by hand
-  // of a workflow whose steps read trigger fields says they were empty.
+  // opens it), a webhook's title, by hand, at a later step by hand, or on schedule, with the time
+  // it started. A run by hand of a workflow whose steps read trigger fields says they were empty;
+  // one started at a step of a workflow that starts from GitHub or a webhook names the first field
+  // a step ahead of it reads.
   function startedRow(f, r) {
-    const summary = r.event?.summary || "";
-    const words = r.trigger === "github" ? (summary ? trf("Started by GitHub: {summary}", { summary }) : tr("Started by GitHub"))
+    const summary = r.event?.summary || "", from = fromNumber(r);
+    const words = from ? trf("Started at step {number} by hand", { number: from }) : r.trigger === "github" ? (summary ? trf("Started by GitHub: {summary}", { summary }) : tr("Started by GitHub"))
       : r.trigger === "webhook" ? (summary ? trf("Started by a webhook: {summary}", { summary }) : tr("Started by a webhook"))
       : r.trigger === "schedule" ? tr("Started on schedule") : r.trigger === "manual" ? tr("Started by hand") : tr("Started some other way");
     const time = hhmm(r.started_at), url = r.trigger === "github" ? r.event?.fields?.url : null;
-    const empty = r.trigger === "manual" && (C.saved(f)?.steps ?? []).some((s) => C.T().fieldNames(s.text || s.question || "").some((n) => n.startsWith("trigger.")));
-    const parts = [el("span", { class: "wf-path-step" }, words), el("span", { class: "wf-path-time" }, time),
-      empty ? el("span", { class: "wf-path-how" }, tr("Run by hand: its trigger fields were empty.")) : null];
     const id = `workflow-path-${r.id}-start`;
+    const starts = ["github", "webhook"].includes(C.triggerOf(C.saved(f))?.type);
+    const ahead = from && starts ? fieldAhead(f, stepOf(f, { step_id: r.from_step })) : null;
+    const empty = !ahead && r.trigger === "manual" && (C.saved(f)?.steps ?? []).some((s) => C.T().fieldNames(s.text || s.question || "").some((n) => n.startsWith("trigger.")));
+    const parts = [el("span", { class: "wf-path-step" }, words), el("span", { class: "wf-path-time" }, time),
+      ahead ? el("span", { class: "wf-path-how", id: `${id}-note` }, trf("Trigger fields such as {field} are empty in this run.", { field: ahead }))
+        : empty ? el("span", { class: "wf-path-how" }, tr("Run by hand: its trigger fields were empty.")) : null];
     // Only a web address is opened.
     return el("li", { id }, url && /^https:\/\//.test(url)
       ? el("a", { class: "wf-path-row wf-path-start", id: `${id}-link`, href: url, target: "_blank", rel: "noopener noreferrer" }, ...parts)

@@ -2,12 +2,13 @@
 //! channel and how it starts, and the footer to save, run now, or delete.
 
 use rtveli_core::model::{ChannelKind, Run, RunStatus, RunTrigger, ThreadStatus, Timestamp};
+use rtveli_core::workflow_file::Origin;
 use rtveli_i18n::{mark, tr, trf, trn};
 use rune::{Cx, El, col, el, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, Checkbox, IconButton, IconButtonVariant, Kit, TextInput};
 
 use super::{form, header_bar, icons, separator, style};
-use crate::app::{App, Node, StepType, WorkflowEditor};
+use crate::app::{App, Node, StepType, When, WorkflowEditor};
 
 /// The docked panel's width.
 const PANEL: f32 = 320.0;
@@ -16,7 +17,21 @@ pub fn view(app: &App, k: &Kit, cx: &Cx<App>) -> El {
     let editor = &app.workflow_editor;
     let editing = editor.workflow.and_then(|id| app.core.workflow(id));
     let title = editing.map_or_else(|| mark("New workflow").to_string(), |w| trf("Edit {name}", &[("name", w.name())]));
-    let header = header_bar("workflow-editor-header").child(style::header_title(tr(&title), k)).child(spacer()).child(
+    let mut header = header_bar("workflow-editor-header").child(style::header_title(tr(&title), k)).child(spacer());
+    // Owners only, as the server's download is. An icon: the footer already has Delete, Run now
+    // and Save.
+    if editing.is_some() && app.core.place().can_manage() {
+        header = header.child(
+            IconButton::new(&icons::DOWNLOAD)
+                .variant(IconButtonVariant::GhostMuted)
+                .label(tr("Export…"))
+                .help(tr("Export…"))
+                .on_press_tx(App::export_open_workflow)
+                .build(k)
+                .key("workflow-export"),
+        );
+    }
+    let header = header.child(
         IconButton::new(&icons::PANEL_RIGHT)
             .variant(IconButtonVariant::GhostMuted)
             .label(tr("Show or hide the panel"))
@@ -102,14 +117,24 @@ fn panel(app: &App, k: &Kit) -> El {
     let mut fields = col().w_full().padding(style::L).gap(style::XL);
     fields = fields.child(form::field(mark("Name"), mark("What the workflow does, in a few words."), name, k));
     fields = fields.child(channel_picker(app, k));
+    if let Some(agents) = super::workflow_starter::agents(app, k) {
+        fields = fields.child(agents);
+    }
     fields = fields.child(super::workflow_start::summary(app, k));
+    // An imported workflow starts paused, and says why while it would start by itself.
+    let imported = editor.workflow.is_none() && editor.origin == Some(Origin::Import) && editor.when != When::Hand;
+    let paused_help = if imported {
+        tr("Imported workflows start paused. Check the steps, then untick this to let it start by itself.")
+    } else {
+        tr("A paused workflow keeps how it starts but doesn't start by itself. Run now still works.")
+    };
     fields = fields.child(form::described(
         Checkbox::new(editor.paused)
             .label(tr("Paused"))
             .on_toggle(|s: &mut App| s.workflow_editor.paused = !s.workflow_editor.paused)
             .build(k)
             .key("workflow-paused"),
-        &tr("A paused workflow keeps how it starts but doesn't start by itself. Run now still works."),
+        &paused_help,
         k,
     ));
     if let Some(id) = editor.workflow {
@@ -216,10 +241,24 @@ fn inspector(app: &App, i: usize, k: &Kit) -> El {
     fields.child(step_actions(app, i, k))
 }
 
-/// Duplicating the step, for someone who may, and removing it.
+/// Running from the step and duplicating it, for someone who may, and removing it. Run from this
+/// step stays while it can't run, and says why under the row.
 fn step_actions(app: &App, i: usize, k: &Kit) -> El {
     let mut actions = row().gap(style::S).flex_wrap();
-    if app.core.place().can_manage() {
+    let why = if app.offers_run_from(i) { app.run_from_why() } else { None };
+    if app.offers_run_from(i) {
+        actions = actions.child(
+            Button::new(tr("Run from this step"))
+                .variant(ButtonVariant::Neutral)
+                .icon(&icons::PLAY)
+                .disabled(why.is_some())
+                .on_press(move |s: &mut App| s.run_from_step(i))
+                .build(k)
+                .key("step-run-from"),
+        );
+    }
+    // A Run at once or a Wait for all alone makes a copy that could never be connected.
+    if app.core.place().can_manage() && !app.workflow_editor.alone_of_pair(i, &[i]) {
         actions = actions.child(
             Button::new(tr("Duplicate step"))
                 .variant(ButtonVariant::GhostMuted)
@@ -231,14 +270,20 @@ fn step_actions(app: &App, i: usize, k: &Kit) -> El {
                 .key("step-duplicate"),
         );
     }
-    actions.child(
+    let actions = actions.child(
         Button::new(tr("Remove step"))
             .variant(ButtonVariant::GhostMuted)
             .icon(&icons::TRASH_2)
             .on_press(move |s: &mut App| s.remove_canvas_step(i))
             .build(k)
             .key("step-remove"),
-    )
+    );
+    let Some(why) = why else { return actions };
+    col()
+        .w_full()
+        .gap(style::S)
+        .child(actions)
+        .child(text(why).key("step-run-from-why").font(k.ty.small).color(k.c.text_muted).wrap().w_full())
 }
 
 /// A choice in one of the inspector's lists of steps.
@@ -373,6 +418,9 @@ fn footer(app: &App, narrow: bool, k: &Kit) -> El {
     if let Some(error) = &editor.error {
         bar =
             bar.child(text(error.clone()).key("workflow-error").font(k.ty.small).color(k.c.danger.fg).wrap().shrink());
+    } else if let Some(notice) = &editor.notice {
+        bar = bar
+            .child(text(notice.clone()).key("workflow-notice").font(k.ty.small).color(k.c.text_muted).wrap().shrink());
     }
     bar = bar.child(
         Button::new(tr("Run now"))
@@ -439,6 +487,10 @@ pub(super) fn run_color(status: RunStatus, k: &Kit) -> rune::Color {
 /// When a run started and how: "Mon 09:00 on schedule", "14:02 by hand".
 pub(super) fn run_when(app: &App, run: &Run) -> String {
     let time = app.core.local_time(run.started_at);
+    let from = super::workflow_path::start_number(app, run);
+    if let (RunTrigger::Manual, Some(n)) = (run.trigger, from) {
+        return trf("{time} by hand, from step {number}", &[("time", &time), ("number", &n.to_string())]);
+    }
     match run.trigger {
         RunTrigger::Schedule => trf("{time} on schedule", &[("time", &time)]),
         RunTrigger::Manual => trf("{time} by hand", &[("time", &time)]),

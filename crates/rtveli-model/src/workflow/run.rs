@@ -38,6 +38,10 @@ pub struct Run {
     /// (`{{trigger.title}}`). `None` for a run by hand or on schedule.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub event: Option<TriggerEvent>,
+    /// The step a run started by hand at, when someone started it there rather than at the
+    /// first. Its number then is the first step in `path`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_step: Option<StepId>,
 }
 
 /// One line of a run: where it is and what it waits for.
