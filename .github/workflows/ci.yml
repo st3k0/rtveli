@@ -22,7 +22,7 @@ jobs:
     # were dropped without starting. The tests run the window headless and the code builds the
     # same on both; the Mac-only parts are `cfg!` checks that compile everywhere.
     runs-on: ubuntu-latest
-    # A build with no cache (after Cargo.lock changes) takes about 15 minutes before the tests.
+    # A build with no cache (after Cargo.lock or Cargo.toml changes) takes about 15 minutes before the tests.
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
@@ -31,6 +31,12 @@ jobs:
       # rust-toolchain.toml picks the toolchain and its components.
       - run: rustup show active-toolchain
       - uses: Swatinem/rust-cache@v2
+        with:
+          # rust-cache keys on the dependencies and Cargo.lock, not on [profile]. Without this, a
+          # profile change restores a cache built the old way as a full match: everything is
+          # rebuilt, and a full match is never saved again, so every run rebuilds until the lock
+          # file changes.
+          key: ${{ hashFiles('Cargo.toml') }}
       - run: cargo fmt --check
       - run: cargo clippy --all-targets
       - run: cargo test
