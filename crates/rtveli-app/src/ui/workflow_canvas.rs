@@ -127,7 +127,7 @@ pub fn view(app: &App, k: &Kit, cx: &Cx<App>) -> El {
         .grow(1.0)
         .h_full()
         .min_w(0.0)
-        .fill(k.c.bg_base)
+        .fill(super::style::page_fill(k))
         .clip_rounded(0.0)
         // It owns its keys: a click anywhere on it focuses it, and a text field's keys never
         // reach it, so Delete in a field edits the field.
@@ -352,7 +352,7 @@ fn line_remove(k: &Kit) -> El {
             .focusable(true)
             .size(20.0, 20.0)
             .radius(10.0)
-            .fill(k.c.bg_base)
+            .fill(k.c.surface_raised)
             .border(1.0, k.c.border_weak)
             .center()
             .hover(k.c.text_base.alpha(0.06))
@@ -547,7 +547,7 @@ fn out_port(editor: &WorkflowEditor, node: Node, line: usize, k: &Kit) -> El {
     } else {
         k.c.border_base
     };
-    let fill = if connected { k.c.text_faint } else { k.c.bg_base };
+    let fill = if connected { k.c.text_faint } else { k.c.surface_raised };
     let label = split::port_label(editor, node, line).unwrap_or_else(|| tr("Connect to the next step"));
     port(key, editor.out_port_at(node, line), PORT, fill, edge)
         .role("button")
@@ -556,7 +556,7 @@ fn out_port(editor: &WorkflowEditor, node: Node, line: usize, k: &Kit) -> El {
 }
 
 fn in_port(editor: &WorkflowEditor, step: usize, k: &Kit) -> El {
-    let fill = if editor.reached(step) { k.c.text_faint } else { k.c.bg_base };
+    let fill = if editor.reached(step) { k.c.text_faint } else { k.c.surface_raised };
     let key = format!("workflow-step-{}-in", serial(editor, step));
     let target = match editor.drag {
         Some(CanvasDrag::Line { from, .. }) => Some(editor.can_connect(from, step)),
@@ -564,7 +564,7 @@ fn in_port(editor: &WorkflowEditor, step: usize, k: &Kit) -> El {
         _ => None,
     };
     match target {
-        Some(true) => port(key, editor.in_port(step), 14.0, k.c.bg_base, k.c.border_focus),
+        Some(true) => port(key, editor.in_port(step), 14.0, k.c.surface_raised, k.c.border_focus),
         Some(false) => port(key, editor.in_port(step), PORT, fill, k.c.text_faint),
         None if editor.hover_card == Some(Node::Step(step)) => {
             port(key, editor.in_port(step), PORT, fill, k.c.border_strong)
@@ -579,7 +579,7 @@ fn branch_port(editor: &WorkflowEditor, step: usize, k: &Kit) -> El {
     let Some(fields) = editor.steps.get(step).filter(|s| s.kind.has_branch()) else { return el() };
     let connected = editor.branch_of(step).is_some();
     let edge = if editor.hover_card == Some(Node::Step(step)) { k.c.warning.fg } else { k.c.warning.border };
-    let fill = if connected { k.c.warning.fg } else { k.c.bg_base };
+    let fill = if connected { k.c.warning.fg } else { k.c.surface_raised };
     let label = kinds::branch_port_label(fields.kind);
     port(format!("workflow-step-{}-branch", fields.serial), editor.branch_port(step), PORT, fill, edge)
         .role("button")
@@ -608,7 +608,7 @@ fn branch_chip(editor: &WorkflowEditor, step: usize, k: &Kit) -> Option<El> {
         .h(CHIP_H)
         .px(6.0)
         .radius(CHIP_H / 2.0)
-        .fill(k.c.bg_base)
+        .fill(k.c.surface_raised)
         .border(1.0, edge)
         .center_y()
         .child(text(branch_word(fields.kind)).font(k.ty.small).color(k.c.warning.fg));
@@ -622,7 +622,7 @@ fn serial(editor: &WorkflowEditor, step: usize) -> u32 {
 
 /// The palette's look: a small pill floating over the canvas.
 pub(super) fn pill(k: &Kit) -> El {
-    style::lift(row().h(32.0).radius(style::R_ROW).fill(k.c.bg_base).border(1.0, k.c.border_weak).center_y())
+    style::lift(row().h(32.0).radius(style::R_ROW).fill(k.c.surface_raised).border(1.0, k.c.border_weak).center_y())
 }
 
 /// A button in the zoom and undo pills.

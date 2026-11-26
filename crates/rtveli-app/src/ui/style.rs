@@ -56,11 +56,72 @@ pub const DIALOG: f32 = 560.0;
 /// labels, so this fits the longest of ours.
 pub const MENU: f32 = 220.0;
 
+/// Whether the window shows the desktop behind it: Transparency is on, and the window is a Mac's,
+/// the only one that can.
+pub fn see_through(app: &App) -> bool {
+    app.prefs.transparent && cfg!(target_os = "macos")
+}
+
+/// Whether the window is drawn see-through: the kit was built for Transparency
+/// ([`super::window_kit`]), which makes the window's own colour a tint.
+pub fn clear(k: &Kit) -> bool {
+    k.c.page.a < 1.0
+}
+
+/// The kit for a sheet over the window (a dialog), which must hide what's under it: `k` as it is
+/// without Transparency.
+pub fn solid(k: &Kit) -> Kit {
+    let mut kit = k.clone();
+    if clear(k) {
+        let opaque = &super::kit(k.dark, crate::app::TextSize::Default, crate::app::Accent::default()).c;
+        kit.c.page = opaque.page;
+        kit.c.bg_base = opaque.bg_base;
+        kit.c.layer_01 = opaque.layer_01;
+        kit.c.bg_button_neutral = opaque.bg_button_neutral;
+    }
+    kit
+}
+
+/// A pane docked beside the chat inside its card (the details, the browser, a workflow's panel):
+/// the card, or with Transparency on a shade darker than the chat, as the list is, so the two
+/// frame it.
+pub fn side_fill(k: &Kit) -> Color {
+    if clear(k) { shade(k).alpha(if k.dark { 0.45 } else { 0.5 }) } else { k.c.bg_base }
+}
+
+/// The list beside the rail: on the window's colour, or with Transparency on a shade darker,
+/// as the details are.
+pub fn list_fill(k: &Kit) -> Color {
+    if clear(k) { shade(k).alpha(if k.dark { 0.4 } else { 0.45 }) } else { Color::TRANSPARENT }
+}
+
+/// What darkens the sides with Transparency on: the window's own grey in the dark, and in the
+/// light a neutral grey a step under it, since the window's near-white over the desktop only
+/// paled it.
+pub fn shade(k: &Kit) -> Color {
+    if k.dark { k.c.bg_deep } else { rune::oklch(0.9, 0.006, 300.0) }
+}
+
+/// A page's own background inside the card (the workflow canvas): nothing with Transparency on,
+/// so the card's tint is the one that shows, rather than the card's colour painted over it again.
+pub fn page_fill(k: &Kit) -> Color {
+    if clear(k) { Color::TRANSPARENT } else { k.c.bg_base }
+}
+
 /// The background with a little of the text colour in it: a fill that shows on the background in
 /// light and dark alike. Views use the named fills below rather than an amount of their own.
+/// With Transparency on it's the text colour as a wash, so what's under it still shows through.
 pub fn tone(k: &Kit, amount: f32) -> Color {
-    mix(k.c.bg_base, k.c.text_base, amount)
+    if clear(k) {
+        k.c.text_base.alpha(amount * if k.dark { WASH } else { 1.0 })
+    } else {
+        mix(k.c.bg_base, k.c.text_base, amount)
+    }
 }
+
+/// How much stronger a [`tone`]'s wash is than its amount, so a wash over the tinted desktop shows
+/// about as much as the solid mix does over the card.
+const WASH: f32 = 1.5;
 
 /// `t` of the way from `a` to `b` in Oklab, as the web client's `color-mix(in oklab, …)` does.
 /// `Color::mix` goes straight in linear light, where 4% of white over a dark card is a big step
@@ -145,7 +206,7 @@ pub fn on_float(k: &Kit) -> Kit {
 /// dark a shadow hardly shows, so it's a step lighter than the card, as the system's own dark
 /// menus are: over the chat or a form it would otherwise have no edge but its hairline.
 fn floating_fill(k: &Kit) -> Color {
-    if k.dark { tone(k, 0.06) } else { k.c.surface_raised }
+    if k.dark { mix(k.c.surface_raised, k.c.text_base, 0.06) } else { k.c.surface_raised }
 }
 
 /// The kit to build the kit's own floating lists (menus, a `Select`'s options) with, so they take
@@ -417,7 +478,7 @@ pub fn toggle_chip(
 
 /// What a chip or pick that's on is filled with: a little of the accent.
 pub fn chosen(k: &Kit) -> Color {
-    mix(k.c.bg_base, k.c.bg_accent, 0.16)
+    if clear(k) { k.c.bg_accent.alpha(0.16 * WASH) } else { mix(k.c.bg_base, k.c.bg_accent, 0.16) }
 }
 
 /// An icon on a rounded square, standing in for a face: a channel's `#`, a workflow, a program.

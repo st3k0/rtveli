@@ -115,7 +115,7 @@ fn appearance(app: &App, k: &Kit) -> El {
         rows.push(style::setting_row(
             "setting-transparency".into(),
             tr("Transparency"),
-            tr("Show your desktop, blurred, behind the rail and the list."),
+            tr("Show your desktop, blurred, behind the window."),
             Switch::new(on)
                 .on_toggle(move |s: &mut App| s.set_transparent(!on))
                 .build(k)

@@ -266,7 +266,8 @@ cargo run -p rtveli-app
 - **Colours.** Grape, the logo's violet, is the accent, over greys with a trace of the same hue.
   Settings → General → **Accent** picks another (wine, vine, amber, sky or graphite) in all three
   clients, kept on each device. On a Mac, **Transparency** shows the desktop, blurred, behind the
-  top bar, the rail and the list; the chat's card stays solid.
+  whole window: the chat a shade lighter, the list and the details a shade darker around it, and
+  menus and dialogs solid.
 - **Languages.** Settings → General → Language: the system's (or the browser's), or one chosen.
   Rtveli is in English for now; every screen's words are ready to translate (counts too, in each
   language's own plural forms), and adding a language is one JSON file

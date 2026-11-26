@@ -64,7 +64,7 @@ pub(super) fn line_chips(editor: &WorkflowEditor, i: usize, k: &Kit) -> Vec<El> 
                 .absolute(x - CHIP_H / 2.0, y + CHIP_GAP)
                 .size(CHIP_H, CHIP_H)
                 .radius(CHIP_H / 2.0)
-                .fill(k.c.bg_base)
+                .fill(k.c.surface_raised)
                 .border(1.0, k.c.border_weak)
                 .center()
                 .child(text(letter.to_string()).font(k.ty.small_medium).color(k.c.text_muted));

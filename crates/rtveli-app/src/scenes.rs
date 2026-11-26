@@ -108,6 +108,8 @@ pub const SCENES: &[Scene] = &[
     ("people", people),
     ("phones", phones),
     ("light", light),
+    ("see-through", see_through),
+    ("see-through-light", see_through_light),
     ("channel-editor", channel_editor),
     ("workflow", workflow),
     ("workflow-new", workflow_new),
@@ -644,6 +646,20 @@ pub fn light(app: &mut App) {
     team(app);
     app.prefs.theme = crate::app::Theme::Light;
     app.prefs.text_size = crate::app::TextSize::Large;
+}
+
+/// The chat with Transparency on: the window, the list and the details tinted over the desktop,
+/// the chat lighter between them. Headless, nothing is behind the window, so the tints show as
+/// they are.
+pub fn see_through(app: &mut App) {
+    chat(app);
+    app.prefs.transparent = true;
+}
+
+/// The same in the light.
+pub fn see_through_light(app: &mut App) {
+    see_through(app);
+    app.prefs.theme = crate::app::Theme::Light;
 }
 
 /// #harvest is led by Rusa: a message that mentions nobody goes to her, and her plan shows under

@@ -48,6 +48,8 @@ pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
 
 /// What changed lately, as a sheet over everything, like the shortcuts.
 fn whats_new(k: &Kit) -> Vec<El> {
+    // A sheet over the window: solid, whatever its Transparency.
+    let k = &style::solid(k);
     let body = Markdown::new(crate::app::help::WHATS_NEW.to_string()).style(super::markdown_style(k)).build(k);
     let mut layer = Vec::new();
     Dialog::new("whats-new", tr("What's new"))
