@@ -2919,6 +2919,43 @@ fn the_accent_and_transparency_are_chosen_and_kept() {
     }
 }
 
+/// With Transparency on, the chat's card, the details and the list all let the desktop through,
+/// the list and the details darker than the chat; a dialog over the window stays solid.
+#[test]
+fn transparency_shows_the_desktop_through_the_chat_and_its_panes() {
+    if !cfg!(target_os = "macos") {
+        return;
+    }
+    let mut rt = preview(scenes::chat);
+    for dark in [false, true] {
+        rt.state.prefs.transparent = true;
+        let k = ui::window_kit(&rt.state, dark);
+        assert!(ui::style::clear(k));
+        for (what, fill) in [
+            ("the window", k.c.page),
+            ("the card", k.c.bg_base),
+            ("the list", ui::style::list_fill(k)),
+            ("the details", ui::style::side_fill(k)),
+            ("a block on the card", ui::style::subtle(k)),
+        ] {
+            assert!(fill.a < 1.0, "{what} lets the desktop through (dark: {dark})");
+        }
+        let lightness = |c: rune::Color| c.to_oklab()[0];
+        assert!(
+            lightness(k.c.bg_base) > lightness(ui::style::side_fill(k)),
+            "the details are tinted darker than the chat"
+        );
+        assert!(lightness(k.c.bg_base) > lightness(ui::style::list_fill(k)), "the list is tinted darker than the chat");
+        let sheet = ui::style::solid(k);
+        assert!(
+            !ui::style::clear(&sheet) && sheet.c.bg_base.a == 1.0 && sheet.c.layer_01.a == 1.0,
+            "a dialog is solid"
+        );
+        rt.state.prefs.transparent = false;
+        assert!(!ui::style::clear(ui::window_kit(&rt.state, dark)), "off, the window is opaque");
+    }
+}
+
 /// The window's own keys: the shortcut sheet, ⌘1–⌘9 down the list, ⌘N, ⌘F, and Esc back to the
 /// chat from a page.
 #[test]

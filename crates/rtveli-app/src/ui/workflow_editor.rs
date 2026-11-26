@@ -44,7 +44,8 @@ pub fn view(app: &App, k: &Kit, cx: &Cx<App>) -> El {
             .on_press(App::close_workflow_panel)
             .build(k)
             .key("workflow-panel-close");
-        let panel = panel(app, k).w(width).radius(style::R_CARD).border(1.0, k.c.border_weak);
+        // Over the canvas, so solid whatever the window's Transparency.
+        let panel = panel(app, k).fill(k.c.surface_raised).w(width).radius(style::R_CARD).border(1.0, k.c.border_weak);
         let floating = el()
             .pin(None, Some(style::S), Some(style::S), Some(style::S))
             .w(width)
@@ -53,7 +54,9 @@ pub fn view(app: &App, k: &Kit, cx: &Cx<App>) -> El {
         // Over the canvas's palette and zoom controls, which are raised over the cards.
         body = body.child(style::float(floating).raise());
     } else if !narrow && !editor.panel_hidden {
-        body = body.child(el().w(1.0).h_full().fill(k.c.border_weak)).child(panel(app, k).w(PANEL));
+        body = body
+            .child(el().w(1.0).h_full().fill(k.c.border_weak))
+            .child(panel(app, k).fill(style::side_fill(k)).w(PANEL));
     }
     col()
         .key("workflow-editor")
@@ -69,22 +72,18 @@ pub fn view(app: &App, k: &Kit, cx: &Cx<App>) -> El {
 }
 
 /// The side panel: the selected step, or the workflow's name, channel and schedule, then its
-/// runs.
+/// runs. Its fill is up to where it sits: docked beside the canvas, or floating over it.
 fn panel(app: &App, k: &Kit) -> El {
     let editor = &app.workflow_editor;
     if let Some(step) = editor.selected_step() {
-        return col().key("workflow-panel").h_full().fill(k.c.bg_base).child(super::scrolling(
+        return col().key("workflow-panel").h_full().child(super::scrolling(
             "workflow-panel-scroll",
             inspector(app, step, k),
             k,
         ));
     }
     if editor.group.len() > 1 {
-        return col().key("workflow-panel").h_full().fill(k.c.bg_base).child(super::scrolling(
-            "workflow-panel-scroll",
-            group(app, k),
-            k,
-        ));
+        return col().key("workflow-panel").h_full().child(super::scrolling("workflow-panel-scroll", group(app, k), k));
     }
     let name = TextInput::new(&editor.name)
         .placeholder(tr("Weekly report"))
@@ -116,7 +115,7 @@ fn panel(app: &App, k: &Kit) -> El {
         }
         fields = fields.child(status).child(past_runs(app, k));
     }
-    col().key("workflow-panel").h_full().fill(k.c.bg_base).child(super::scrolling("workflow-panel-scroll", fields, k))
+    col().key("workflow-panel").h_full().child(super::scrolling("workflow-panel-scroll", fields, k))
 }
 
 /// "Step 2 · Ask an agent", or "Not connected · …" for a step off the chain.

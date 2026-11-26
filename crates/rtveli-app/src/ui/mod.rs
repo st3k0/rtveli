@@ -58,19 +58,58 @@ pub use style::{dot, header_bar, separator};
 
 /// The kit for an appearance, text size and accent, built once for each.
 pub fn kit(dark: bool, size: TextSize, accent: Accent) -> &'static Kit {
-    const KINDS: usize = 2 * 2 * Accent::ALL.len();
+    look(dark, size, accent, false)
+}
+
+/// The kit the window is drawn with: [`kit`] for the person's choices, see-through when
+/// Transparency is on ([`style::see_through`]).
+pub fn window_kit(app: &App, dark: bool) -> &'static Kit {
+    look(dark, app.prefs.text_size, app.prefs.accent, style::see_through(app))
+}
+
+fn look(dark: bool, size: TextSize, accent: Accent, clear: bool) -> &'static Kit {
+    const KINDS: usize = 2 * 2 * 2 * Accent::ALL.len();
     static KITS: [OnceLock<Kit>; KINDS] = [const { OnceLock::new() }; KINDS];
     let large = size == TextSize::Large;
-    let index = (usize::from(dark) * 2 + usize::from(large)) * Accent::ALL.len() + accent.index();
+    let index =
+        ((usize::from(clear) * 2 + usize::from(dark)) * 2 + usize::from(large)) * Accent::ALL.len() + accent.index();
     KITS[index].get_or_init(|| {
         let mut kit = Kit::neutral(dark);
         retone(&mut kit, dark, accent);
+        if clear {
+            see_through(&mut kit);
+        }
         kit.ty = tidy(kit.ty);
         if large {
             kit.ty = larger(kit.ty);
         }
         kit
     })
+}
+
+/// Transparency's tints. The window's colour (`page`) turns to a tint over the blurred desktop,
+/// which is also how [`style::clear`] knows the window is see-through. The card (`bg_base`, and
+/// the kit's fields and controls drawn on it) only lightens that tint, rather than covering it,
+/// and neutral buttons and the fills measured from the card ([`style::tone`]) are washes too, as
+/// is the kit's sunken layer (`layer_01`: the board's cards, code blocks, a segmented control's
+/// track). What must hide what's under it (anything floating over the window, the workflow
+/// canvas's ports and chips) is drawn on `surface_raised`, which stays the solid card, or with
+/// [`style::solid`].
+fn see_through(kit: &mut Kit) {
+    let dark = kit.dark;
+    let shade = style::shade(kit);
+    let c = &mut kit.c;
+    c.page = c.bg_deep.alpha(if dark { 0.64 } else { 0.56 });
+    c.bg_base = Color::WHITE.alpha(if dark { 0.05 } else { 0.26 });
+    c.layer_01 = shade.alpha(if dark { 0.45 } else { 0.4 });
+    c.bg_button_neutral = Color::WHITE.alpha(if dark { 0.07 } else { 0.55 });
+    // The light greys of the edges are solid, and vanish on a grey tint over the desktop; a
+    // little of black shows on any of it. The dark's edges are washes already.
+    if !dark {
+        c.border_weak = Color::BLACK.alpha(0.08);
+        c.border_muted = Color::BLACK.alpha(0.08);
+        c.border_strong = Color::BLACK.alpha(0.13);
+    }
 }
 
 /// Two levels and no more: the window (rail, list, top bar) on `bg_deep`, and the chat card
@@ -93,6 +132,11 @@ fn retone(kit: &mut Kit, dark: bool, accent: Accent) {
     // A neutral button on a card (or on a card's subtle fill) needs a face of its own in the dark:
     // the card's colour with only a hairline made "Edit agent" and "Remember" look like labels.
     c.bg_button_neutral = if dark { oklch(0.29, 0.008, 300.0) } else { card };
+    // A switch that's off is drawn on `layer_04`, which the neutral light kit makes white: its
+    // white knob on that showed no track at all. A grey as the system's own.
+    if !dark {
+        c.layer_04 = oklch(0.88, 0.005, 300.0);
+    }
     if dark {
         c.border_weak = Color::WHITE.alpha(0.08);
         c.border_muted = Color::WHITE.alpha(0.08);
@@ -237,10 +281,13 @@ fn larger(mut ty: rune_kit::Type) -> rune_kit::Type {
 }
 
 pub fn view(app: &App, cx: &mut Cx<App>) -> El {
-    let k = kit(app.prefs.theme.is_dark(cx.system_dark()), app.prefs.text_size, app.prefs.accent);
+    let dark = app.prefs.theme.is_dark(cx.system_dark());
+    let k = window_kit(app, dark);
     // Tooltips (every `.help`) in the kit's look and theme, rather than the system's: they match
-    // the menus beside them, follow the app's light or dark, and show on keyboard focus too.
-    cx.help_look(rune_kit::TooltipStyle::from_kit(k, rune_kit::TooltipAppearance::Compact).help_look());
+    // the menus beside them, follow the app's light or dark, and show on keyboard focus too. Solid,
+    // as the menus are, whatever the window's Transparency.
+    let solid = kit(dark, app.prefs.text_size, app.prefs.accent);
+    cx.help_look(rune_kit::TooltipStyle::from_kit(solid, rune_kit::TooltipAppearance::Compact).help_look());
     // The window: the top bar across it, then the rail and the list on the window's colour, and
     // the chat (with its details) raised on a card.
     // The card keeps a gap to the window's right and bottom edges: padding here, so its own
@@ -250,6 +297,20 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     // The board and the Marketplace take the list's place: they have room for every column then.
     if app.left.is_open() && !matches!(app.pane, Pane::Board | Pane::Market) {
         let list = if app.pane == Pane::Settings { settings::nav(app, k) } else { sidebar::view(app, k) };
+        // With Transparency on the list has a tint of its own, so it's a card as the chat is:
+        // rounded, edged, and kept the chat's gap from it (the row keeps the bottom one).
+        let list = if style::clear(k) {
+            let card = list
+                .grow(1.0)
+                .min_h(0.0)
+                .radius(CARD_RADIUS)
+                .clip_rounded(CARD_RADIUS)
+                .fill(style::list_fill(k))
+                .border(1.0, k.c.border_weak);
+            col().w_full().h_full().pr(CARD_GAP).child(card)
+        } else {
+            list
+        };
         panes = panes.child(panes::docked(
             "left",
             tr("Width of the list"),
@@ -261,7 +322,9 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
         ));
     }
     let details = match (app.pane, app.selected_channel()) {
-        (Pane::Chat, Some(channel)) if app.right_shown() => Some(details::view(app, channel, k)),
+        (Pane::Chat, Some(channel)) if app.right_shown() => {
+            Some(details::view(app, channel, k).fill(style::side_fill(k)))
+        }
         _ => None,
     };
     let main = main_pane(app, k, cx);
@@ -286,7 +349,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
                     .key("right")
                     .pin(None, Some(style::HEADER), Some(0.0), Some(0.0))
                     .w(app.right.width())
-                    .fill(k.c.bg_base)
+                    .fill(k.c.surface_raised)
                     .border(1.0, k.c.border_weak)
                     .child(details);
                 row().w_full().grow(1.0).min_h(0.0).child(col().grow(1.0).min_w(0.0).h_full().child(main).child(float))
@@ -315,13 +378,10 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
         .child(inside);
     let base = col().key("root").w_full().h_full();
     // With Transparency on, the window's colour turns to the desktop blurred behind it, tinted so
-    // words stay readable; the chat's card stays solid. Where the system can't (headless renders,
-    // other platforms), Rune draws the tint as it is.
-    let base = if app.prefs.transparent && cfg!(target_os = "macos") {
-        base.system_material(rune::SystemMaterial::Popover).fill(k.c.bg_deep.alpha(if k.dark { 0.55 } else { 0.6 }))
-    } else {
-        base.fill(k.c.bg_deep)
-    };
+    // words stay readable, and the card and its panes tint it too, rather than covering it. Where
+    // the system can't blur (headless renders), Rune draws the tints as they are.
+    let base = if style::clear(k) { base.system_material(rune::SystemMaterial::Popover) } else { base };
+    let base = base.fill(k.c.page);
     let base = base
         .on_layout(|s: &mut App, [_, _, width, _]| s.window_resized(width))
         .child(topbar::view(app, k))

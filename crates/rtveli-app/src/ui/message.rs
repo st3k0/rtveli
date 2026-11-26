@@ -1159,7 +1159,7 @@ fn agent_text(app: &App, channel: &Channel, id: MessageId, said: &str, k: &Kit) 
     let agents: Vec<(String, AgentId)> = app.core.agents().iter().map(|a| (a.name().to_string(), a.id)).collect();
     let copied = app.copied.clone();
     // The same kit, for building the code blocks' buttons later.
-    let kit = super::kit(k.dark, app.prefs.text_size, app.prefs.accent);
+    let kit = super::window_kit(app, k.dark);
     Markdown::new(link_addresses(&link_mentions(said, &agents)))
         .style(super::markdown_style(k))
         .streaming(app.core.is_streaming(channel.id, id))

@@ -123,7 +123,7 @@ pub(super) fn yes_chip(editor: &WorkflowEditor, step: usize, k: &Kit) -> Option<
         .w(width)
         .h(CHIP_H)
         .radius(CHIP_H / 2.0)
-        .fill(k.c.bg_base)
+        .fill(k.c.surface_raised)
         .border(1.0, k.c.border_weak)
         .center()
         .child(text(word).font(k.ty.small).color(k.c.text_muted));

@@ -15,7 +15,7 @@ pub fn view(app: &App, k: &Kit) -> El {
         .key("browser")
         .w_full()
         .h_full()
-        .fill(k.c.bg_base)
+        .fill(super::style::side_fill(k))
         .child(tabs(app, k))
         .child(toolbar(app, k))
         .child(separator(k))
