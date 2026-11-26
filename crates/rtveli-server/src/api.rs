@@ -78,6 +78,10 @@ pub fn router_with(engine: Engine, rates: crate::limits::Rates) -> Router {
             "/workflow_split.js",
             get(|| async { file("text/javascript; charset=utf-8", include_str!("web/workflow_split.js")) }),
         )
+        .route(
+            "/workflow_start.js",
+            get(|| async { file("text/javascript; charset=utf-8", include_str!("web/workflow_start.js")) }),
+        )
         .route("/icons.js", get(|| async { file("text/javascript; charset=utf-8", include_str!("web/icons.js")) }))
         .route("/style.css", get(|| async { file("text/css; charset=utf-8", include_str!("web/style.css")) }))
         .route("/workflow.css", get(|| async { file("text/css; charset=utf-8", include_str!("web/workflow.css")) }))
@@ -109,6 +113,11 @@ pub fn router_with(engine: Engine, rates: crate::limits::Rates) -> Router {
         .route("/api/workflows/{id}/runs", get(workflow_runs))
         .route("/api/activity", get(activity))
         .route("/api/hooks/{token}", post(hook))
+        .route(
+            "/api/workflows/{id}/hook/{token}",
+            // Room to say a delivery over the limit was too big, rather than only refusing it.
+            post(workflow_hook).layer(axum::extract::DefaultBodyLimit::max(2 * rtveli_core::model::MAX_DELIVERY_BYTES)),
+        )
         .route("/api/channels/{id}/files", get(files))
         .route(
             "/api/attachments",
@@ -404,6 +413,11 @@ async fn hook(
     Path(token): Path<String>,
     Json(payload): Json<Value>,
 ) -> Result<Response, ApiError> {
+    // A wrong address changes nothing, so it mustn't make every client fetch again.
+    let asked = token.clone();
+    if !engine.read(move |core| core.knows_hook(&asked)).await.map_err(|_| gone())? {
+        return Err(ApiError(StatusCode::NOT_FOUND, "No webhook has that address.".into()));
+    }
     let made = engine.change(move |core| core.hook_task(&token, &payload)).await.map_err(|_| gone())?;
     match made {
         Ok(Some(task)) => Ok((StatusCode::CREATED, Json(json!({ "ok": true, "task": task }))).into_response()),
@@ -413,6 +427,54 @@ async fn hook(
             Err(ApiError(StatusCode::NOT_FOUND, "No webhook has that address.".into()))
         }
         Err(e) => Err(ApiError(StatusCode::BAD_REQUEST, e.to_string())),
+    }
+}
+
+/// A workflow's webhook: whoever has its address may post. JSON starts a run with the fields
+/// it brings; anything else, or a delivery while the workflow is paused or running, is answered
+/// and kept as ignored, with why. A desktop app sharing its core with phones doesn't take them:
+/// it has no address the internet reaches, and only devices nearby may connect to it.
+async fn workflow_hook(
+    State(engine): State<Engine>,
+    Path((id, token)): Path<(i64, String)>,
+    headers: axum::http::HeaderMap,
+    body: axum::body::Bytes,
+) -> Result<Response, ApiError> {
+    if engine.is_hosted() {
+        return Err(ApiError(
+            StatusCode::NOT_FOUND,
+            "Workflow webhooks work on a server: this computer doesn't take them.".into(),
+        ));
+    }
+    let github_event = headers.get("x-github-event").and_then(|v| v.to_str().ok()).map(String::from);
+    let workflow = rtveli_core::model::WorkflowId(id);
+    // A wrong address changes nothing, so it mustn't make every client fetch again.
+    let asked = token.clone();
+    if !engine.read(move |core| core.knows_workflow_hook(workflow, &asked)).await.map_err(|_| gone())? {
+        return Err(ApiError(StatusCode::NOT_FOUND, "No workflow has that address.".into()));
+    }
+    let delivered = engine
+        .change(move |core| {
+            let post = rtveli_core::HookPost { github_event: github_event.as_deref(), body: &body };
+            core.workflow_hook(workflow, &token, post)
+        })
+        .await
+        .map_err(|_| gone())?;
+    match delivered.map(|d| d.outcome) {
+        Ok(rtveli_core::model::DeliveryOutcome::Started { run }) => {
+            Ok((StatusCode::CREATED, Json(json!({ "ok": true, "run": run }))).into_response())
+        }
+        Ok(rtveli_core::model::DeliveryOutcome::Ignored { reason }) => {
+            Ok((StatusCode::ACCEPTED, Json(json!({ "ok": true, "run": null, "ignored": reason.describe() })))
+                .into_response())
+        }
+        Ok(rtveli_core::model::DeliveryOutcome::Unknown) => {
+            Ok((StatusCode::ACCEPTED, Json(json!({ "ok": true, "run": null }))).into_response())
+        }
+        Err(rtveli_core::CoreError::NoSuchWorkflowHook) => {
+            Err(ApiError(StatusCode::NOT_FOUND, "No workflow has that address.".into()))
+        }
+        Err(e) => Err(ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
     }
 }
 

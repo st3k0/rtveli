@@ -269,3 +269,45 @@ button.wf-path-row:hover { background: var(--hover); filter: none; }
   /* A run's buttons on a card: 32px to press, around the same 24px face. */
   .wf-run-act button::after { content: ""; position: absolute; inset: -4px; }
 }
+/* The Start panel (workflow_start.js): how the workflow starts, its fields, GitHub's status, the
+   webhook's address and the latest deliveries. */
+.wf-start-panel { display: flex; flex-direction: column; gap: var(--xl); }
+.wf-field label.wf-radio { display: flex; gap: 8px; margin: 0; font: var(--text) var(--sans); cursor: pointer; min-height: 32px; padding: 6px var(--s); }
+.wf-radio input { width: auto; flex: none; margin: 0; padding: 0; border: none; }
+/* GitHub's two events share the panel's width, each wrapping onto a second line if it must. */
+#workflow-github-event { display: flex; height: auto; min-height: 30px; }
+#workflow-github-event button { flex: 1; padding: 4px var(--s); line-height: 1.25; }
+.wf-radio span { white-space: normal; overflow: visible; }
+.wf-radio-note { display: block; color: var(--muted); font: var(--small) var(--sans); }
+.wf-field label.wf-radio.off { cursor: default; color: var(--muted); }
+.wf-field label.wf-radio:has(input:checked) { background: var(--selected); font-weight: 500; }
+.wf-radio:has(input:focus-visible) { outline: 2px solid var(--accent, var(--info)); outline-offset: -2px; }
+.wf-start-summary { gap: var(--s); background: var(--tone); }
+.wf-start-summary .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wf-start-summary svg { flex: none; color: var(--muted); }
+.wf-card-what.warn { color: var(--warn); }
+.wf-status { margin: 0; color: var(--muted); font: var(--small) var(--sans); overflow-wrap: anywhere; }
+.wf-status.warn { color: var(--warn); }
+.wf-field .check-line { margin-top: 0; }
+.wf-retry { margin: 4px 0 0 -8px; font: 500 var(--small) var(--sans); }
+.wf-hook-made { padding: var(--m); border: 1px solid var(--border); border-radius: var(--r-card); background: var(--tone); display: flex; flex-direction: column; gap: var(--s); }
+.wf-hook-made .note { margin: 0; }
+.wf-hook-row { display: flex; align-items: center; gap: var(--s); min-width: 0; }
+.wf-hook-address { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--mono) var(--mono-family); }
+.wf-hook-address.faint { color: var(--muted); }
+.wf-hook-row button { flex: none; }
+.wf-hook-ask { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s); margin-top: var(--s); }
+/* Insert field, under a step's text, its menu, and the note on fields that will be empty. */
+.wf-field .wf-insert { display: inline-flex; margin: 4px 0 0 -8px; font: 500 var(--small) var(--sans); }
+.wf-fields-note { overflow-wrap: anywhere; }
+.wf-field .wf-fields-note.warn { color: var(--warn); }
+.wf-fields-note[hidden] { display: none; }
+.wf-fields-menu { min-width: 260px; max-width: min(360px, calc(100vw - 8px)); max-height: 50vh; overflow-y: auto; }
+.wf-fields-menu button { gap: var(--m); }
+.wf-fields-menu .grow { flex: 1; min-width: 0; }
+.wf-token { flex: none; color: var(--muted); font: var(--small) var(--mono-family); }
+.menu-head { padding: 6px 10px 2px; color: var(--muted); font: 600 var(--small) var(--sans); }
+.menu-note { margin: 4px 10px 6px; color: var(--muted); font: var(--small) var(--sans); }
+/* What started a run, first in its step list; GitHub's opens the issue or pull request. */
+a.wf-path-row { text-decoration: none; }
+a.wf-path-row:hover { background: var(--hover); }

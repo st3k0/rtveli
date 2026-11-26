@@ -20,6 +20,9 @@ use rtveli_core::model::{
     Swatch, TaskId, Thread, ThreadStatus, Timestamp, Tokens, ToolCall, ToolStatus, UsageReport, UsageWindow, WaitFor,
     Weekday, Workflow, WorkflowId, WorkflowSpec,
 };
+use rtveli_core::model::{
+    Delivery, DeliveryOutcome, GitHubEvent, GitHubWatch, IgnoreReason, Trigger, TriggerEvent, WatchProblem,
+};
 use rtveli_core::{
     AgentState, Asking, BranchState, ChannelMessages, ChannelState, Command, EarlierMessages, Need, Outcome, Preview,
     ProviderModels, ProviderUsage, SessionState, Snapshot, Status, Usage, WorkflowState,
@@ -228,7 +231,7 @@ fn snapshot() -> Snapshot {
         spec: WorkflowSpec {
             name: "Release".into(),
             channel: LAUNCH,
-            schedule: None,
+            trigger: None,
             steps: vec![
                 Step {
                     id: StepId(1),
@@ -262,7 +265,7 @@ fn snapshot() -> Snapshot {
         spec: WorkflowSpec {
             name: "Harvest notes".into(),
             channel: LAUNCH,
-            schedule: Some(Schedule { days: vec![Weekday::Monday], hour: 9, minute: 0 }),
+            trigger: Some(Trigger::Schedule(Schedule { days: vec![Weekday::Monday], hour: 9, minute: 0 })),
             steps: vec![Step { id: StepId(1), ..Step::ask(EKA, "Write the harvest notes.") }],
             enabled: true,
             start_at: None,
@@ -274,7 +277,7 @@ fn snapshot() -> Snapshot {
         spec: WorkflowSpec {
             name: "Morning check".into(),
             channel: LAUNCH,
-            schedule: None,
+            trigger: Some(Trigger::Webhook {}),
             steps: vec![
                 Step {
                     id: StepId(1),
@@ -315,7 +318,11 @@ fn snapshot() -> Snapshot {
         spec: WorkflowSpec {
             name: "Harvest day".into(),
             channel: LAUNCH,
-            schedule: None,
+            trigger: Some(Trigger::GitHub {
+                repo: "st3k0/harvest".into(),
+                event: GitHubEvent::IssueOpened,
+                label: Some("harvest".into()),
+            }),
             steps: vec![
                 Step {
                     id: StepId(1),
@@ -408,11 +415,14 @@ fn snapshot() -> Snapshot {
                         run_step(2, 2, 13, None, StepOutcome::Waiting),
                     ],
                     threads: vec![thread(0, 2, ThreadStatus::AwaitingApproval, None)],
+                    event: None,
                 }),
                 last_run: None,
                 next_run_at: None,
                 schedule_text: None,
                 next_run_text: None,
+                deliveries: Vec::new(),
+                github: None,
             },
             WorkflowState {
                 workflow: report,
@@ -430,10 +440,13 @@ fn snapshot() -> Snapshot {
                     // A run from before paths were kept.
                     path: Vec::new(),
                     threads: Vec::new(),
+                    event: None,
                 }),
                 next_run_at: Some(at(7 * 24 * 60)),
                 schedule_text: Some("Mondays at 09:00".into()),
                 next_run_text: Some("Mon 17 Nov 09:00".into()),
+                deliveries: Vec::new(),
+                github: None,
             },
             WorkflowState {
                 workflow: check,
@@ -441,7 +454,7 @@ fn snapshot() -> Snapshot {
                 run: Some(Run {
                     id: RunId(6),
                     workflow: WorkflowId(3),
-                    trigger: RunTrigger::Manual,
+                    trigger: RunTrigger::Webhook,
                     status: RunStatus::Running,
                     step: 1,
                     step_id: StepId(2),
@@ -453,18 +466,41 @@ fn snapshot() -> Snapshot {
                         run_step(2, 2, 16, None, StepOutcome::Waiting),
                     ],
                     threads: vec![thread(0, 2, ThreadStatus::Running, Some(at(46)))],
+                    event: Some(TriggerEvent {
+                        kind: RunTrigger::Webhook,
+                        summary: "Frost tonight".into(),
+                        fields: [("title", "Frost tonight"), ("low", "-2")]
+                            .into_iter()
+                            .map(|(k, v)| (k.to_string(), v.to_string()))
+                            .collect(),
+                    }),
                 }),
                 last_run: None,
                 next_run_at: None,
                 schedule_text: None,
                 next_run_text: None,
+                deliveries: vec![
+                    Delivery {
+                        at: at(14),
+                        outcome: DeliveryOutcome::Started { run: RunId(6) },
+                        summary: "Frost tonight".into(),
+                        keys: vec!["low".into(), "title".into()],
+                    },
+                    Delivery {
+                        at: at(2),
+                        outcome: DeliveryOutcome::Ignored { reason: IgnoreReason::NotJson },
+                        summary: String::new(),
+                        keys: Vec::new(),
+                    },
+                ],
+                github: None,
             },
             WorkflowState {
                 workflow: harvest_day,
                 run: Some(Run {
                     id: RunId(7),
                     workflow: WorkflowId(4),
-                    trigger: RunTrigger::Manual,
+                    trigger: RunTrigger::GitHub,
                     status: RunStatus::Running,
                     step: 1,
                     step_id: StepId(2),
@@ -480,11 +516,42 @@ fn snapshot() -> Snapshot {
                         thread(1, 2, ThreadStatus::Running, None),
                         thread(2, 3, ThreadStatus::AwaitingApproval, None),
                     ],
+                    event: Some(TriggerEvent {
+                        kind: RunTrigger::GitHub,
+                        summary: "#42 Pick the north rows".into(),
+                        fields: [
+                            ("author", "nino"),
+                            ("body", "They're ready."),
+                            ("labels", "harvest"),
+                            ("number", "42"),
+                            ("repo", "st3k0/harvest"),
+                            ("title", "Pick the north rows"),
+                            ("url", "https://github.com/st3k0/harvest/issues/42"),
+                        ]
+                        .into_iter()
+                        .map(|(k, v)| (k.to_string(), v.to_string()))
+                        .collect(),
+                    }),
                 }),
                 last_run: None,
                 next_run_at: None,
                 schedule_text: None,
                 next_run_text: None,
+                deliveries: vec![
+                    Delivery {
+                        at: at(20),
+                        outcome: DeliveryOutcome::Started { run: RunId(7) },
+                        summary: "#42 Pick the north rows".into(),
+                        keys: Vec::new(),
+                    },
+                    Delivery {
+                        at: at(19),
+                        outcome: DeliveryOutcome::Ignored { reason: IgnoreReason::NoLabel { label: "harvest".into() } },
+                        summary: "#41 Typo on the label".into(),
+                        keys: Vec::new(),
+                    },
+                ],
+                github: Some(GitHubWatch { checked_at: Some(at(20)), problem: Some(WatchProblem::SignedOut) }),
             },
         ],
         models: vec![ProviderModels {
@@ -1020,6 +1087,7 @@ fn outcomes() -> Vec<Outcome> {
         Outcome::AgentCreated(AgentId(7)),
         Outcome::ChannelCreated(ChannelId(8)),
         Outcome::WorkflowCreated(WorkflowId(3)),
+        Outcome::WorkflowHook { workflow: WorkflowId(3), token: "9c2e".into() },
         Outcome::RunStarted(RunId(6)),
         Outcome::TaskCreated(TaskId(11)),
         Outcome::HookCreated { hook: HookId(2), token: "4f1d".into() },
@@ -1033,6 +1101,7 @@ fn outcomes() -> Vec<Outcome> {
             | Outcome::AgentCreated(_)
             | Outcome::ChannelCreated(_)
             | Outcome::WorkflowCreated(_)
+            | Outcome::WorkflowHook { .. }
             | Outcome::RunStarted(_)
             | Outcome::TaskCreated(_)
             | Outcome::HookCreated { .. }

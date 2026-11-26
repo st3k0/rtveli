@@ -46,15 +46,16 @@ function flowPanel(C) {
   function drawHead(f) {
     const w = C.saved(f), d = f.draft;
     const channel = channelOf(d.channel);
-    const timing = !w ? (d.scheduled ? C.describe(d.days, d.time) : tr("By hand")) : !w.enabled ? tr("Paused")
-      : w.schedule ? (w.next_run_text ? trf("{schedule} · next {when}", { schedule: C.scheduleWords(w.schedule), when: w.next_run_text }) : C.scheduleWords(w.schedule)) : tr("By hand");
+    const t = w ? C.triggerOf(w) : C.T().draftTrigger(d), words = C.T().startWords(t);
+    const timing = w && !w.enabled ? tr("Paused")
+      : t?.type === "schedule" && w?.next_run_text ? trf("{schedule} · next {when}", { schedule: words, when: w.next_run_text }) : words;
     const name = d.name.trim() || (editing() ? "" : w?.name);
     f.head.replaceChildren(...[
       el("button", { type: "button", class: "ghost icon wf-back", id: "workflow-list", title: tr("Back to the list"), "aria-label": tr("Back to the list"), onclick: () => { state.page = null; render(); } }, icon("chevron-left", 18)),
       el("span", { class: "tile" }, icon("workflow", 16)),
       el("div", { class: "wf-titles" },
         el("h2", { class: name ? null : "faint" }, name || w?.name || tr("New workflow")),
-        el("span", { class: "note", id: "workflow-when" }, channel ? `#${channel.name} · ${timing}` : timing)),
+        el("span", { class: "note", id: "workflow-timing" }, channel ? `#${channel.name} · ${timing}` : timing)),
       // On a phone it's the icon alone, so the name keeps its room.
       w ? el("button", { type: "button", class: "ghost wf-open", id: "workflow-open-channel", title: tr("Open channel"), "aria-label": tr("Open channel"), onclick: () => openChannel(w.channel) },
         icon("message-square", 16), el("span", {}, tr("Open channel"))) : null,
@@ -98,13 +99,7 @@ function flowPanel(C) {
   // goes first and every `next` is written out; the core puts the steps in order.
   function specOf(d) {
     if (d.channel == null) throw new Error(tr("Choose the channel it runs in."));
-    let schedule = null;
-    if (d.scheduled) {
-      const time = C.parseTime(d.time);
-      if (!time) throw new Error(tr("Enter the time like 09:00."));
-      if (!d.days.length) throw new Error(tr("Choose at least one day."));
-      schedule = { days: C.DAYS.filter((x) => d.days.includes(x)), hour: time[0], minute: time[1] };
-    }
+    const trigger = C.T().triggerSpec(d);
     const ord = C.order(d);
     const loose = d.steps.find((_, i) => !ord.includes(i));
     if (loose) throw new Error(trf("“{name}” isn't connected to the other steps. Connect it or remove it.", { name: C.stepName(loose) }));
@@ -116,7 +111,7 @@ function flowPanel(C) {
       const to = C.branchOf(d, i) != null ? d.steps[C.branchOf(d, i)].id : null;
       return C.K().toWire(s, step, to, ord.indexOf(i) + 1);
     });
-    return { name: d.name, channel: d.channel, schedule, steps, enabled: !d.paused, start_at: { x: Math.round(d.startAt.x), y: Math.round(d.startAt.y) } };
+    return { name: d.name, channel: d.channel, trigger, steps, enabled: !d.paused, start_at: { x: Math.round(d.startAt.x), y: Math.round(d.startAt.y) } };
   }
 
   // Cancel drops the changes and keeps the page; on a new workflow it goes back where you were.
@@ -151,7 +146,11 @@ function flowPanel(C) {
     try {
       const command = f.id != null ? { command: "update_workflow", workflow: f.id, spec } : { command: "create_workflow", spec };
       const answer = await api("/api/command", { method: "POST", body: JSON.stringify(command) });
-      const created = answer.outcome?.WorkflowCreated;
+      // A workflow that starts from its webhook comes back with its address, shown once.
+      const hook = answer.outcome?.WorkflowHook;
+      const created = answer.outcome?.WorkflowCreated ?? (f.id == null ? hook?.workflow : null);
+      f.hook = hook ? { workflow: hook.workflow, token: hook.token, copied: false } : null;
+      f.renewing = false;
       if (created != null) {
         C.forget(f);
         f.id = created;
@@ -184,19 +183,19 @@ function flowPanel(C) {
     }
   }
 
-  // The panel: the selected step's inspector, the several selected cards', or the workflow's
-  // fields. Drawn again after every change, except while one of its own text fields is being typed
-  // in, which would lose the caret.
+  // The panel: the selected step's inspector, the several selected cards', Start's, or the
+  // workflow's fields. Drawn again after every change, except while one of its own text fields is
+  // being typed in, which would lose the caret.
   function drawPanel(f) {
     const many = C.cardsOf(f.selected).length > 1 ? "many" : null;
-    const step = many ?? (f.selected?.card >= 0 && f.draft.steps[f.selected.card] ? f.selected.card : null);
+    const step = many ?? (f.selected?.card === C.START ? "start" : f.selected?.card >= 0 && f.draft.steps[f.selected.card] ? f.selected.card : null);
     const focus = document.activeElement, inside = f.panel.contains(focus);
     if (inside && typing(focus) && f.panelFor === step) return;
     const keep = inside ? focus.id : null, same = f.panelFor === step, top = f.panel.scrollTop;
     f.panelFor = step;
     const close = f.narrow ? el("button", { type: "button", class: "ghost icon wf-panel-close", id: "workflow-panel-close", title: tr("Close"), "aria-label": tr("Close"),
       onclick: () => { C.select(f, null, false); closePanel(f); } }, icon("x", 16)) : null;
-    f.panel.replaceChildren(...(many ? several(f, close) : step != null ? inspector(f, step, close) : fields(f, close)));
+    f.panel.replaceChildren(...(many ? several(f, close) : step === "start" ? C.T().panel(f, close, group) : step != null ? inspector(f, step, close) : fields(f, close)));
     if (same) f.panel.scrollTop = top;
     if (keep) document.getElementById(keep)?.focus({ preventScroll: true });
     drawRuns(f);
@@ -245,8 +244,15 @@ function flowPanel(C) {
       const [label, rows, placeholder, help] = words.text;
       const text = el("textarea", { id: "step-text", rows, placeholder });
       text.value = s.text;
-      text.addEventListener("input", () => { s.text = text.value; C.changed(f, "typing"); });
-      parts.push(group(label, text, help, "step-text"));
+      let note = C.T().fieldsNote(f, s.text);
+      text.addEventListener("input", () => {
+        s.text = text.value;
+        C.changed(f, "typing");
+        const next = C.T().fieldsNote(f, s.text);
+        note.replaceWith(next);
+        note = next;
+      });
+      parts.push(el("div", { class: "wf-field" }, el("label", { for: "step-text" }, label), text, C.T().insertButton(f, text), note, help ? el("p", { class: "help" }, help) : null));
     }
     const others = d.steps.map((_, j) => j).filter((j) => j !== i);
     if (words.next) {
@@ -291,11 +297,11 @@ function flowPanel(C) {
     paused.checked = d.paused;
     paused.addEventListener("change", () => { d.paused = paused.checked; C.changed(f); });
     const pausedField = el("div", { class: "wf-field" }, el("label", { class: "check" }, paused, " ", tr("Paused")),
-      el("p", { class: "help" }, tr("A paused workflow keeps its schedule but doesn't run on it.")));
+      el("p", { class: "help" }, tr("A paused workflow keeps how it starts but doesn't start by itself. Run now still works.")));
     if (!owner) {
       const channel = channelOf(d.channel);
       return [top, f.live, fact(tr("Channel"), channel ? `#${channel.name}` : "", "workflow-channel"),
-        fact(tr("When"), C.scheduleWords(w?.schedule) || tr("By hand"), "workflow-when-text"), pausedField, runs].filter(Boolean);
+        C.T().summary(f), pausedField, runs].filter(Boolean);
     }
     const name = el("input", { id: "workflow-name", placeholder: tr("Weekly report"), autocomplete: "off" });
     name.value = d.name;
@@ -311,21 +317,10 @@ function flowPanel(C) {
     const channels = !groups.length ? el("p", { class: "wf-warn", id: "workflow-channel" }, tr("Create a channel first: workflows run in one, with its agents."))
       : el("div", { class: "chips", id: "workflow-channel" }, groups.map((c) => el("button", { type: "button", class: "chip", id: `workflow-channel-${c.id}`,
         "aria-pressed": String(d.channel === c.id), onclick: () => pickChannel(c.id) }, el("span", {}, `#${c.name}`))));
-    const scheduled = el("input", { id: "workflow-scheduled", type: "checkbox" });
-    scheduled.checked = d.scheduled;
-    const DAY_NAMES = { monday: tr("Mon"), tuesday: tr("Tue"), wednesday: tr("Wed"), thursday: tr("Thu"), friday: tr("Fri"), saturday: tr("Sat"), sunday: tr("Sun") };
-    const dayRow = el("div", { class: "day-row" }, C.DAYS.map((x) => el("button", { type: "button", class: "weekday", id: `workflow-day-${x.slice(0, 3)}`, "aria-pressed": String(d.days.includes(x)),
-      onclick: () => { d.days = d.days.includes(x) ? d.days.filter((y) => y !== x) : C.DAYS.filter((y) => y === x || d.days.includes(y)); C.changed(f); } }, DAY_NAMES[x])));
-    const time = el("input", { id: "workflow-time", type: "time", value: d.time });
-    time.addEventListener("input", () => { d.time = time.value; C.changed(f, "typing"); });
-    const when = el("div", { class: "wf-when" }, el("label", {}, tr("Days")), dayRow, group(tr("Time"), time, tr("In the server's time zone."), "workflow-time"));
-    when.hidden = !d.scheduled;
-    scheduled.addEventListener("change", () => { d.scheduled = scheduled.checked; when.hidden = !d.scheduled; C.changed(f); });
     return [top, f.live,
       group(tr("Name"), name, tr("What it does, in a few words."), "workflow-name"),
       group(tr("Channel"), channels, tr("Its steps are posted, and its agents work, here.")),
-      el("div", { class: "wf-field" }, el("label", { class: "check" }, scheduled, " ", tr("Run on a schedule")), el("p", { class: "help" }, tr("Otherwise it runs when someone presses Run now.")), when),
-      pausedField, runs].filter(Boolean);
+      C.T().summary(f), pausedField, runs].filter(Boolean);
   }
 
   // The run going on now, at the top of the panel as the desktop's is under its status line: how
@@ -346,6 +341,7 @@ function flowPanel(C) {
   // picked, as the canvas shows it already. Under the picked run, the steps it went through.
   function drawRuns(f) {
     drawLive(f);
+    C.T().drawLive(f);
     if (!f.runs || f.id == null || !f.runs.isConnected) return;
     const runs = state.runs?.workflow === f.id ? state.runs : { list: null, error: null };
     const live = C.saved(f)?.run?.id;
@@ -361,7 +357,7 @@ function flowPanel(C) {
         const time = startedAt(r.started_at);
         // The start time is never cut: the status beside it is, or goes under it when both don't fit.
         const line = el("span", { class: `check-line ${tone}` }, el("i"), el("span", { class: "wf-run-what" },
-          el("span", { class: "wf-run-time" }, r.trigger === "schedule" ? trf("{time} on schedule", { time }) : trf("{time} by hand", { time })),
+          el("span", { class: "wf-run-time" }, C.R().runWhen(r, time)),
           el("span", { class: "note wf-run-status" }, `${how}${r.finished_at ? ` · ${took(r.finished_at - r.started_at)}` : ""}`)));
         if (r.id === live || r.status === "running" || r.status === "awaiting_approval") {
           return el("li", {}, el("div", { class: "wf-run-row", id: `workflow-run-${r.id}` }, line));

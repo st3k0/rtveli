@@ -56,7 +56,13 @@ pub fn view(app: &App, k: &Kit) -> El {
         Section::Workflows => {
             let rows =
                 app.core.workflows().iter().filter(|w| matches(&[w.name()])).map(|w| workflow_row(app, w, k)).collect();
-            (tr("Workflows"), rows, tr("Workflows run steps for agents, by hand or on a schedule."))
+            (
+                tr("Workflows"),
+                rows,
+                tr(
+                    "Workflows run steps for agents: by hand, on a schedule, or when something happens on GitHub or calls their webhook.",
+                ),
+            )
         }
     };
     // One Tab stop: the arrows, Home and End and typing a name move along it, and Return or Space
@@ -224,14 +230,11 @@ fn workflow_row(app: &App, workflow: &Workflow, k: &Kit) -> El {
             (Some(k.c.info.fg), trf("Waiting until {time}", &[("time", &time::until(at, Timestamp::now()))]))
         }
         Some(_) => (Some(k.c.info.fg), tr("Running")),
-        None => {
-            let when = match &workflow.spec.schedule {
-                Some(_) if !workflow.spec.enabled => tr("Paused"),
-                Some(schedule) => time::schedule(schedule),
-                None => tr("By hand"),
-            };
-            (None, when)
-        }
+        None if workflow.spec.trigger.is_some() && !workflow.spec.enabled => (None, tr("Paused")),
+        None => match super::workflow_start::start_problem(app, workflow) {
+            Some(problem) => (Some(k.c.warning.fg), problem),
+            None => (None, super::workflow_start::start_words(workflow.spec.trigger.as_ref())),
+        },
     };
     let selected = app.pane == Pane::WorkflowEditor && app.workflow_editor.workflow == Some(id);
     base_row(format!("workflow-{}", id.0), workflow.name(), selected, k)

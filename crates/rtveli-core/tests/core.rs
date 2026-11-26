@@ -1097,7 +1097,7 @@ fn report_workflow(channel: ChannelId, ada: AgentId, schedule: Option<Schedule>)
     WorkflowSpec {
         name: "Weekly report".into(),
         channel,
-        schedule,
+        trigger: schedule.map(rtveli_core::model::Trigger::Schedule),
         steps: vec![
             Step::ask(ada, "Write this week's report."),
             Step::approve("Publish the report?"),
@@ -1594,7 +1594,7 @@ fn a_restart_between_one_step_ending_and_the_next_starting_fails_the_run_on_its_
     // as started: the run still on step 1, its path's last step closed.
     {
         let mut store = rtveli_store::Store::open(&db).unwrap();
-        let mut run = store.create_run(report, RunTrigger::Manual).unwrap();
+        let mut run = store.create_run(report, RunTrigger::Manual, None).unwrap();
         run.step_id = first;
         run.path.push(RunStep {
             step: first,
@@ -1661,7 +1661,7 @@ fn gate(channel: ChannelId, steps: Vec<StepKind>) -> WorkflowSpec {
         .enumerate()
         .map(|(i, kind)| Step { id: StepId(i as u32 + 1), kind, ..Step::approve("") })
         .collect();
-    WorkflowSpec { name: "Gate".into(), channel, schedule: None, steps, enabled: true, start_at: None }
+    WorkflowSpec { name: "Gate".into(), channel, trigger: None, steps, enabled: true, start_at: None }
 }
 
 /// Ada decides `question` (the fake agent replies with what follows `answer `); yes goes on to a
@@ -2191,7 +2191,7 @@ fn a_step_id_a_past_run_ended_at_is_never_handed_out_again() {
     // A run that ended on step 5, from before the workflow kept its highest id.
     {
         let mut store = rtveli_store::Store::open(&db).unwrap();
-        let mut run = store.create_run(report, RunTrigger::Manual).unwrap();
+        let mut run = store.create_run(report, RunTrigger::Manual, None).unwrap();
         run.status = RunStatus::Done;
         run.step_id = StepId(5);
         store.update_run(&run).unwrap();
@@ -3832,7 +3832,7 @@ fn a_workflows_step_cant_be_steered() {
         WorkflowSpec {
             name: "Check".into(),
             channel: launch,
-            schedule: None,
+            trigger: None,
             steps: vec![Step::ask(ada, "Look, with permission please.")],
             enabled: true,
             start_at: None,

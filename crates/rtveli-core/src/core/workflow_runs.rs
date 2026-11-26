@@ -99,7 +99,7 @@ impl Core {
             // These close at once, stored with what comes next, like any step that closes.
             StepKind::Post { ref text } => {
                 self.change_run(run_id, to_step);
-                let body = MessageBody::Notice { text: text.clone() };
+                let body = MessageBody::Notice { text: self.filled(&run, text) };
                 if self.post(channel, Author::System, body).is_none() {
                     return self.finish_from(run_id, thread, RunStatus::Failed, "its message could not be saved");
                 }
@@ -121,7 +121,12 @@ impl Core {
         self.update_run(run_id, to_step);
         let decide = matches!(step.kind, StepKind::Decide { .. });
         let status = match step.kind {
-            StepKind::Ask { agent, text, .. } | StepKind::Decide { agent, question: text, .. } => {
+            StepKind::Ask { agent, text: written, .. } | StepKind::Decide { agent, question: written, .. } => {
+                // The channel shows the fields as they are; the agent gets them quoted.
+                let text = self.filled(&run, &written);
+                let (asked, quoted) = self.filled_for_agent(&run, &written);
+                let quoted = quoted || branched.as_ref().is_some_and(|b| b.line().contains('⟦'));
+                let asked = if quoted { format!("{asked}\n\n{}", crate::prompt::QUOTED_LINE) } else { asked };
                 let Some(name) = self.agent(agent).map(|a| a.name().to_string()) else {
                     let why = format!("step {number}'s agent was deleted");
                     return self.finish_from(run_id, thread, RunStatus::Failed, &why);
@@ -141,7 +146,7 @@ impl Core {
                 };
                 let key = SessionKey { agent, channel };
                 let at = RunAt { run: run_id, step: step.id };
-                let work = Work::Workflow { id, at, workflow: flow.name().to_string(), text, branched, decide };
+                let work = Work::Workflow { id, at, workflow: flow.name().to_string(), text: asked, branched, decide };
                 self.queue.push_back(key, work);
                 self.start_next(key);
                 ThreadStatus::Running
@@ -151,7 +156,7 @@ impl Core {
                     workflow: flow.name().to_string(),
                     run: run_id,
                     step: (step.id != StepId::default()).then_some(step.id),
-                    text,
+                    text: self.filled(&run, &text),
                     approved: None,
                     note: None,
                 };
@@ -179,6 +184,19 @@ impl Core {
                 t.status = status;
             }
         });
+    }
+
+    /// A step's text as the run sends it: `{{trigger.<name>}}` filled with the field that started
+    /// the run (empty when it has none, or started by hand) and `{{run.started}}` with when it
+    /// started, in the computer's time.
+    pub(super) fn filled(&self, run: &Run, text: &str) -> String {
+        rtveli_model::fill_fields(text, run.event.as_ref(), &self.local_time(run.started_at))
+    }
+
+    /// A step's text as an agent reads it: [`Self::filled`], with each trigger field quoted
+    /// between ⟦ and ⟧, and whether any was.
+    fn filled_for_agent(&self, run: &Run, text: &str) -> (String, bool) {
+        rtveli_model::fill_fields_quoted(text, run.event.as_ref(), &self.local_time(run.started_at))
     }
 
     /// The Split at `index` is done: `thread` makes way for one thread per line, all in place
@@ -369,9 +387,13 @@ impl Core {
             );
         }
         // The step a "no" leads to is told what was asked and why not.
+        let question = match self.runs.iter().find(|r| r.id == run_id) {
+            Some(run) => self.filled_for_agent(run, question).0,
+            None => question.to_string(),
+        };
         let branched = (!yes).then(|| Branched::Decided {
             agent: name,
-            question: one_line(question, usize::MAX),
+            question: one_line(&question, usize::MAX),
             answer: one_line(&reply, ANSWER_CHARS),
         });
         self.advance(run_id, thread, target, branched);
@@ -458,7 +480,11 @@ impl Core {
                             ),
                         );
                     }
-                    let branched = Branched::Rejected { approval: step.text().to_string(), note };
+                    let approval = match self.runs.iter().find(|r| r.id == run_id) {
+                        Some(run) => self.filled_for_agent(run, step.text()).0,
+                        None => step.text().to_string(),
+                    };
+                    let branched = Branched::Rejected { approval, note };
                     self.advance(run_id, thread, target, Some(branched));
                 }
             }

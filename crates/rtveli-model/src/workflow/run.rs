@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{RunId, StepId, WorkflowId};
+use super::{RunId, StepId, TriggerEvent, WorkflowId};
 use crate::Timestamp;
 
 /// One run of a workflow.
@@ -34,6 +34,10 @@ pub struct Run {
     /// reads those as one thread.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub threads: Vec<Thread>,
+    /// What started a run from GitHub or a webhook: a summary and the fields its steps read
+    /// (`{{trigger.title}}`). `None` for a run by hand or on schedule.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event: Option<TriggerEvent>,
 }
 
 /// One line of a run: where it is and what it waits for.
@@ -153,11 +157,20 @@ impl StepOutcome {
     }
 }
 
+/// How a run started.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RunTrigger {
     Schedule,
     Manual,
+    /// A new issue or pull request its GitHub trigger saw.
+    #[serde(rename = "github")]
+    GitHub,
+    /// A delivery to its webhook.
+    Webhook,
+    /// A way of starting from a newer build, shown plainly.
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

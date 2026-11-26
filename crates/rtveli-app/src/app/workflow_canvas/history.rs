@@ -9,7 +9,7 @@ use rtveli_core::model::{AgentId, ChannelId, Point, StepId, Weekday};
 use rune::{KeyEvent, TextEdit};
 
 use super::{Node, Selected};
-use crate::app::workflow::{StepFields, StepType, WorkflowEditor};
+use crate::app::workflow::{StepFields, StepType, When, WorkflowEditor};
 use crate::app::{App, Pane};
 
 /// How many steps back undo goes.
@@ -20,9 +20,12 @@ const DEPTH: usize = 100;
 pub struct Draft {
     name: String,
     channel: Option<ChannelId>,
-    scheduled: bool,
+    when: When,
     days: Vec<Weekday>,
     time: String,
+    repo: String,
+    label: String,
+    pull_requests: bool,
     paused: bool,
     steps: Vec<StepDraft>,
     first: Option<usize>,
@@ -62,6 +65,8 @@ impl StepDraft {
 enum Field {
     Name,
     Time,
+    Repo,
+    Label,
     Text(u32),
     Minutes(u32),
     Until(u32),
@@ -115,9 +120,12 @@ impl WorkflowEditor {
         Draft {
             name: self.name.text.clone(),
             channel: self.channel,
-            scheduled: self.scheduled,
+            when: self.when,
             days: self.days.clone(),
             time: self.time.text.clone(),
+            repo: self.repo.text.clone(),
+            label: self.label.text.clone(),
+            pull_requests: self.pull_requests,
             paused: self.paused,
             steps: self
                 .steps
@@ -147,9 +155,12 @@ impl WorkflowEditor {
     fn is(&self, seen: &Draft) -> bool {
         self.name.text == seen.name
             && self.channel == seen.channel
-            && self.scheduled == seen.scheduled
+            && self.when == seen.when
             && self.days == seen.days
             && self.time.text == seen.time
+            && self.repo.text == seen.repo
+            && self.label.text == seen.label
+            && self.pull_requests == seen.pull_requests
             && self.paused == seen.paused
             && self.first == seen.first
             && self.start_at == seen.start_at
@@ -176,6 +187,12 @@ impl WorkflowEditor {
         }
         if self.time.focused {
             return Some(Field::Time);
+        }
+        if self.repo.focused {
+            return Some(Field::Repo);
+        }
+        if self.label.focused {
+            return Some(Field::Label);
         }
         self.steps
             .iter()
@@ -348,8 +365,15 @@ impl WorkflowEditor {
         if self.time.text != draft.time {
             self.time.replace_text(draft.time);
         }
+        if self.repo.text != draft.repo {
+            self.repo.replace_text(draft.repo);
+        }
+        if self.label.text != draft.label {
+            self.label.replace_text(draft.label);
+        }
+        self.pull_requests = draft.pull_requests;
         self.channel = draft.channel;
-        self.scheduled = draft.scheduled;
+        self.when = draft.when;
         self.days = draft.days;
         self.paused = draft.paused;
         self.first = draft.first;
@@ -438,6 +462,16 @@ fn typed(old: &Draft, new: &Draft) -> Option<Field> {
         let mut probe = old.clone();
         probe.time.clone_from(&new.time);
         return (probe == *new).then_some(Field::Time);
+    }
+    if old.repo != new.repo {
+        let mut probe = old.clone();
+        probe.repo.clone_from(&new.repo);
+        return (probe == *new).then_some(Field::Repo);
+    }
+    if old.label != new.label {
+        let mut probe = old.clone();
+        probe.label.clone_from(&new.label);
+        return (probe == *new).then_some(Field::Label);
     }
     if old.steps.len() != new.steps.len() {
         return None;

@@ -10,6 +10,12 @@
     "WorkflowCreated": 3
   },
   {
+    "WorkflowHook": {
+      "workflow": 3,
+      "token": "9c2e"
+    }
+  },
+  {
     "RunStarted": 6
   },
   {

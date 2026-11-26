@@ -19,6 +19,7 @@ use crate::{poll, scenes, ui};
 mod canvas_multi;
 mod run_path;
 mod split;
+mod triggers;
 mod workflow_kinds;
 
 const SIZE: (f32, f32) = (1240.0, 760.0);
@@ -115,9 +116,7 @@ fn the_workflow_scenes_lay_out_their_parts() {
         &[
             "workflow-name",
             "workflow-channel",
-            "workflow-when",
-            "workflow-day-mon",
-            "workflow-time",
+            "workflow-start-summary",
             "workflow-start",
             "workflow-step-0",
             "workflow-step-1-out",
@@ -815,7 +814,7 @@ fn two_approvals(rt: &mut Runtime<App>) -> (rtveli_core::model::WorkflowId, rtve
     let spec = WorkflowSpec {
         name: "Two checks".into(),
         channel,
-        schedule: None,
+        trigger: None,
         steps: vec![Step::approve("Is the menu right?"), Step::approve("Are the prices right?")],
         enabled: true,
         start_at: None,
@@ -1127,6 +1126,8 @@ fn a_workflows_past_runs_show_and_follow_the_latest() {
 fn the_workflow_form_checks_the_time_and_saves_a_schedule() {
     use rtveli_core::model::Weekday;
     let mut rt = preview(scenes::workflow);
+    press(&mut rt, "workflow-start-summary");
+    assert_on_screen(&rt, &["workflow-start-panel", "workflow-when-schedule", "workflow-day-mon", "workflow-time"]);
     set(&mut rt, |app| app.workflow_editor.time = TextEdit::new("9 am"));
     press(&mut rt, "workflow-save");
     assert_eq!(rt.state.workflow_editor.error.as_deref(), Some("Enter the time like 09:00."));
@@ -1134,7 +1135,7 @@ fn the_workflow_form_checks_the_time_and_saves_a_schedule() {
     press(&mut rt, "workflow-day-fri");
     press(&mut rt, "workflow-save");
     assert_eq!(rt.state.workflow_editor.error, None);
-    let schedule = rt.state.core.workflows()[0].spec.schedule.clone().unwrap_or_else(|| panic!("no schedule"));
+    let schedule = rt.state.core.workflows()[0].spec.schedule().cloned().unwrap_or_else(|| panic!("no schedule"));
     assert_eq!((schedule.days, schedule.hour, schedule.minute), (vec![Weekday::Monday, Weekday::Friday], 8, 30));
 }
 
@@ -2902,8 +2903,8 @@ fn the_main_screens_go_through_translation() {
     assert_eq!(rtveli_i18n::tr("General"), "General", "English again");
 }
 
-/// When a workflow runs is said in the person's words, in the sidebar and on Start alike, not in
-/// the English the core keeps for logs.
+/// When a workflow runs is said in the person's words, in the sidebar, on Start and in the panel
+/// alike, not in the English the core keeps for logs.
 #[test]
 fn a_schedule_is_said_in_the_persons_words() {
     rtveli_i18n::use_marked();
@@ -2911,7 +2912,7 @@ fn a_schedule_is_said_in_the_persons_words() {
     let texts: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
     let said = texts.iter().filter(|t| *t == "\u{27e6}Mondays at 09:00\u{27e7}").count();
     rtveli_i18n::use_language(&rtveli_i18n::LANGUAGES[0]);
-    assert_eq!(said, 2, "the sidebar's row and Start: {texts:?}");
+    assert_eq!(said, 3, "the sidebar's row, Start and the panel's When: {texts:?}");
     assert!(!texts.iter().any(|t| t == "Mondays at 09:00"), "{texts:?}");
 }
 
@@ -3703,12 +3704,13 @@ fn every_scroller_reaches_its_end() {
     /// The least room left under the last thing, scrolled to the end.
     const MARGIN: f32 = 6.0;
     // An open popover holds the wheel, as it should: the model picker's, the palette's, the
-    // shortcut sheet's, the workflow canvas's "Add a step" menu, and every open menu's.
+    // shortcut sheet's, the workflow canvas's "Add a step" menu, a step's Insert field menu, and
+    // every open menu's.
     type Case = (String, Box<dyn Fn(&mut App)>);
     let mut cases: Vec<Case> = scenes::SCENES
         .iter()
         .filter(|(name, _)| {
-            !matches!(*name, "model-picker" | "palette" | "shortcuts" | "workflow-kinds-narrow")
+            !matches!(*name, "model-picker" | "palette" | "shortcuts" | "workflow-kinds-narrow" | "workflow-fields")
                 && !name.ends_with("-menu")
         })
         .map(|&(name, scene)| (name.to_string(), Box::new(scene) as Box<dyn Fn(&mut App)>))
@@ -4878,9 +4880,11 @@ fn every_choice_in_the_panel_undoes_and_redoes() {
     undoes_and_redoes(&mut rt, "a branch picked", |rt| press(rt, "step-branch-1"));
     press(&mut rt, "workflow-back");
     undoes_and_redoes(&mut rt, "a channel", |rt| press(rt, &format!("workflow-channel-{}", cellar.0)));
-    undoes_and_redoes(&mut rt, "a day", |rt| press(rt, "workflow-day-tue"));
-    undoes_and_redoes(&mut rt, "when", |rt| press(rt, "workflow-when/segment0"));
     undoes_and_redoes(&mut rt, "paused", |rt| press(rt, "workflow-paused"));
+    press(&mut rt, "workflow-start-summary");
+    undoes_and_redoes(&mut rt, "a day", |rt| press(rt, "workflow-day-tue"));
+    undoes_and_redoes(&mut rt, "when", |rt| press(rt, "workflow-when-github"));
+    undoes_and_redoes(&mut rt, "pull requests", |rt| press(rt, "workflow-github-event-pr"));
 }
 
 #[test]
@@ -4891,8 +4895,10 @@ fn typing_is_one_step_a_field_and_arrow_moves_one_a_card() {
     type_text(&mut rt, "A");
     type_text(&mut rt, "B");
     let typed = rt.state.workflow_editor.name.text.clone();
+    press(&mut rt, "workflow-start-summary");
     press(&mut rt, "workflow-time");
     type_text(&mut rt, "1");
+    press(&mut rt, "workflow-back");
     press(&mut rt, "workflow-name");
     type_text(&mut rt, "C");
     assert_eq!(steps_back(&mut rt), 3, "a step for each visit to a field");
@@ -5283,7 +5289,7 @@ fn steer_is_off_during_a_workflow_step() {
     let spec = WorkflowSpec {
         name: "Check".into(),
         channel: launch,
-        schedule: None,
+        trigger: None,
         steps: vec![Step::ask(ada, "Look, with permission please.")],
         enabled: true,
         start_at: None,

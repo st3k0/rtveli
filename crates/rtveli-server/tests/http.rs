@@ -571,6 +571,109 @@ fn a_webhook_takes_tasks_from_anyone_with_its_address() {
     );
 }
 
+/// POST `body` to `path` on `url`, with headers; the status and the answer.
+fn post_raw(url: &str, path: &str, headers: &[(&str, &str)], body: &str) -> (u16, Value) {
+    let mut request = http().post(format!("{url}{path}"));
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    let mut response = request.send(body).unwrap();
+    (response.status().as_u16(), response.body_mut().read_json().unwrap_or(Value::Null))
+}
+
+#[test]
+fn a_workflows_webhook_starts_runs_for_anyone_with_its_address_and_keeps_what_it_ignored() {
+    let server = server();
+    let (_, state) = server.get(&server.owner, "/api/state");
+    let harvest = ids(&state, "channels", "harvest");
+    let spec = json!({ "name": "Frost watch", "channel": harvest, "trigger": { "type": "webhook" },
+        "steps": [{ "type": "approve", "text": "Cover the {{trigger.field}} rows?" }], "enabled": true });
+    let create = json!({ "command": "create_workflow", "spec": spec });
+    assert_eq!(server.command(&server.lela, create.clone()).0, 403, "members don't make workflows");
+    let (status, made) = server.command(&server.owner, create);
+    assert_eq!(status, 200, "{made}");
+    let workflow = made["outcome"]["WorkflowHook"]["workflow"].as_i64().unwrap();
+    let token = made["outcome"]["WorkflowHook"]["token"].as_str().unwrap().to_string();
+    let path = format!("/api/workflows/{workflow}/hook/{token}");
+    let json_type = [("Content-Type", "application/json")];
+
+    let (status, answer) = post_raw(&server.url, &path, &json_type, r#"{"field": "north", "low": -2}"#);
+    assert_eq!((status, answer["ok"].clone()), (201, json!(true)), "{answer}");
+    let (status, answer) = post_raw(&server.url, &path, &json_type, r#"{"field": "south"}"#);
+    assert_eq!((status, answer["ignored"].as_str()), (202, Some("a run was already going")));
+    let (status, answer) = post_raw(&server.url, &path, &[], "field=south");
+    assert_eq!((status, answer["ignored"].as_str()), (202, Some("not JSON")));
+    let ping = [("Content-Type", "application/json"), ("X-GitHub-Event", "ping")];
+    let (status, answer) = post_raw(&server.url, &path, &ping, r#"{"zen": "Keep it simple."}"#);
+    assert_eq!((status, answer["ignored"].as_str()), (202, Some("GitHub's test ping")));
+    assert_eq!(post_raw(&server.url, &format!("/api/workflows/{workflow}/hook/nope"), &json_type, "{}").0, 404);
+
+    let (_, state) = server.get(&server.lela, "/api/state");
+    let flow = state["workflows"].as_array().unwrap().iter().find(|w| w["id"] == workflow).unwrap();
+    assert_eq!(flow["run"]["trigger"], "webhook");
+    assert_eq!(flow["run"]["event"]["fields"]["field"], "north");
+    let reasons: Vec<&Value> = flow["deliveries"].as_array().unwrap().iter().map(|d| &d["outcome"]["type"]).collect();
+    assert_eq!(reasons, [&json!("ignored"), &json!("ignored"), &json!("ignored"), &json!("started")]);
+    assert!(!state.to_string().contains(&token), "the address is never in the state");
+
+    let renew = json!({ "command": "renew_workflow_hook", "workflow": workflow });
+    assert_eq!(server.command(&server.lela, renew.clone()).0, 403, "members don't see or make addresses");
+    let (_, renewed) = server.command(&server.owner, renew);
+    let new = renewed["outcome"]["WorkflowHook"]["token"].as_str().unwrap();
+    assert_eq!(post_raw(&server.url, &path, &json_type, "{}").0, 404, "the old address stopped working");
+    assert_eq!(post_raw(&server.url, &format!("/api/workflows/{workflow}/hook/{new}"), &json_type, "{}").0, 202);
+}
+
+#[test]
+fn a_wrong_webhook_address_doesnt_make_clients_fetch_again() {
+    let engine = Engine::start(|wake| Core::in_memory(wake).map_err(|e| e.to_string())).unwrap();
+    let mut versions = engine.subscribe();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let serving = rtveli_server::serve(listener, rtveli_server::api::router(engine)).unwrap();
+    let url = format!("http://{}", serving.address());
+    let json_type = [("Content-Type", "application/json")];
+    assert_eq!(post_raw(&url, "/api/workflows/1/hook/nope", &json_type, "{}").0, 404);
+    assert_eq!(post_raw(&url, "/api/hooks/nope", &json_type, r#"{"title": "x"}"#).0, 404);
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    assert_eq!(runtime.block_on(next(&mut versions)), None, "nothing changed, so clients aren't told");
+}
+
+#[test]
+fn a_desktop_sharing_its_core_with_phones_takes_no_workflow_webhooks() {
+    let mut core = Core::in_memory(std::sync::Arc::new(|| {})).unwrap();
+    let spec =
+        rtveli_core::model::ChannelSpec { name: "ops".into(), topic: String::new(), members: Vec::new(), lead: None };
+    let Ok(rtveli_core::Outcome::ChannelCreated(ops)) = core.execute(Command::CreateChannel { spec }) else {
+        panic!("channel")
+    };
+    let spec = rtveli_core::model::WorkflowSpec {
+        name: "Frost watch".into(),
+        channel: ops,
+        trigger: Some(rtveli_core::model::Trigger::Webhook {}),
+        steps: vec![rtveli_core::model::Step::approve("Cover the rows?")],
+        enabled: true,
+        start_at: None,
+    };
+    let Ok(rtveli_core::Outcome::WorkflowHook { workflow, token }) = core.execute(Command::CreateWorkflow { spec })
+    else {
+        panic!("workflow")
+    };
+    let (woken, wakes) = std::sync::mpsc::channel();
+    let (engine, mut host) = Engine::hosted(std::sync::Arc::new(move || {
+        let _ = woken.send(());
+    }));
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let app = rtveli_server::api::router_nearby(engine, rtveli_server::limits::Rates::default());
+    let serving = rtveli_server::serve(listener, app).unwrap();
+    let url = format!("http://{}", serving.address());
+    let path = format!("/api/workflows/{}/hook/{token}", workflow.0);
+    let request = std::thread::spawn(move || post_raw(&url, &path, &[("Content-Type", "application/json")], "{}"));
+    let ((status, answer), _) = answer(&mut host, &mut core, &wakes, request);
+    assert_eq!(status, 404, "{answer}");
+    assert_eq!(answer["error"], "Workflow webhooks work on a server: this computer doesn't take them.");
+    assert!(core.deliveries(workflow).is_empty() && core.last_run(workflow).is_none(), "nothing reached the core");
+}
+
 #[test]
 fn earlier_messages_come_in_pages_for_anyone_signed_in() {
     let server = server();

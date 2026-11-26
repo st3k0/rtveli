@@ -274,6 +274,16 @@ pub trait Workspace {
     fn last_run(&self, workflow: WorkflowId) -> Option<&Run>;
     /// When the schedule next starts the workflow (`None`: no schedule, or paused).
     fn next_run_at(&self, workflow: WorkflowId) -> Option<Timestamp>;
+    /// The workflow's latest deliveries to its webhook, or items its GitHub trigger saw, newest
+    /// first: whether each started a run, or why not.
+    fn deliveries(&self, _workflow: WorkflowId) -> &[rtveli_model::Delivery] {
+        &[]
+    }
+    /// How the workflow's GitHub trigger's checks stand: when it last heard, and what went wrong
+    /// (`gh` missing or signed out). `None` without a GitHub trigger.
+    fn github_watch(&self, _workflow: WorkflowId) -> Option<&rtveli_model::GitHubWatch> {
+        None
+    }
     /// A time as the user reads it: "Mon 9 Nov 09:00".
     fn local_time(&self, at: Timestamp) -> String;
 
@@ -503,6 +513,12 @@ impl Workspace for Core {
     fn next_run_at(&self, workflow: WorkflowId) -> Option<Timestamp> {
         Core::next_run_at(self, workflow)
     }
+    fn deliveries(&self, workflow: WorkflowId) -> &[rtveli_model::Delivery] {
+        Core::deliveries(self, workflow)
+    }
+    fn github_watch(&self, workflow: WorkflowId) -> Option<&rtveli_model::GitHubWatch> {
+        Core::github_watch(self, workflow)
+    }
     fn local_time(&self, at: Timestamp) -> String {
         Core::local_time(self, at)
     }
@@ -693,6 +709,12 @@ pub struct WorkflowState {
     pub schedule_text: Option<String>,
     /// The next run in the server's time zone: "Mon 9 Nov 09:00".
     pub next_run_text: Option<String>,
+    /// Its latest deliveries to its webhook, or items its GitHub trigger saw, newest first.
+    #[serde(default)]
+    pub deliveries: Vec<rtveli_model::Delivery>,
+    /// How its GitHub trigger's checks stand; absent without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub github: Option<rtveli_model::GitHubWatch>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -791,7 +813,9 @@ impl Core {
                     run: Core::active_run(self, workflow.id).cloned(),
                     last_run: Core::last_run(self, workflow.id).cloned(),
                     next_run_at,
-                    schedule_text: workflow.spec.schedule.as_ref().map(|s| s.describe()),
+                    schedule_text: workflow.spec.schedule().map(|s| s.describe()),
+                    deliveries: Core::deliveries(self, workflow.id).to_vec(),
+                    github: Core::github_watch(self, workflow.id).cloned(),
                     next_run_text: next_run_at.map(|t| Core::local_time(self, t)),
                     workflow: workflow.clone(),
                 }

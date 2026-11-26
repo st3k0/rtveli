@@ -9,8 +9,8 @@ folder. Put them in channels and `@mention` them. They hand work to each other t
 tools, and replies stream in under each agent's avatar, with its steps folded into one line and its
 diffs inline. Move an agent to another provider at any
 time, even mid-task, and it carries on; give it a fallback, and it moves there by itself when its plan
-hits a limit. Save **workflows**: steps for agents with approval gates, run by hand or on a schedule
-("every Monday at 9:00, write the harvest notes"). Everything is stored in SQLite, so history and
+hits a limit. Save **workflows**: steps for agents with approval gates, run by hand, on a schedule
+("every Monday at 9:00, write the harvest notes") or when an issue is opened on GitHub. Everything is stored in SQLite, so history and
 waiting approvals survive a restart. Or run it on a **server** for your team: `rtveli-server` serves a
 web client where teammates, each with their own invite link, share channels with the agents. And
 your **iPhone or iPad** can open the workspace on your computer: switch on "Let phones connect"
@@ -236,7 +236,8 @@ cargo run -p rtveli-app
   tasks up too (`create_task`, to split work), list and move them. A section on the rail, with the
   agent's branch on each card. Import a repository's open GitHub issues as tasks (with your
   signed-in `gh`), and on a server make webhooks (Settings → Webhooks, in either client): point
-  GitHub's issue events or a script at one and new tasks go up, started at once if you like.
+  GitHub's issue events or a script at one and new tasks go up, started at once if you like. (To
+  start a workflow instead, give the workflow a webhook in its **Start** panel; see Workflows.)
 - **What agents spend.** Each turn shows its tokens (and cost, once its model has a price) beside
   its time, and Usage, on the rail, adds up the last 30 days by day, agent, channel and model.
   Owners set prices per model there.
@@ -383,20 +384,60 @@ cargo run -p rtveli-app
   **Redo** beside the zoom buttons, or Cmd+Z and Shift+Cmd+Z (Ctrl+Z and Ctrl+Y elsewhere), step back
   and forth through every change to the workflow you're editing, even after you save, and moving,
   removing or duplicating several steps is one change; in a text field they undo its typing.
+  Press **Start** to choose how the workflow starts, under **When**: **By hand**, **On a
+  schedule**, **When something happens on GitHub** or **When its webhook is called**. **Run now**
+  works whichever you choose, and a paused workflow keeps how it starts but doesn't start by
+  itself. The **Start** card and the workflow's row in the list say how it starts (**Mondays at
+  09:00**, **New issues in st3k0/rtveli**), or what's wrong (**GitHub isn't signed in**).
   Schedules use the computer's time; a run missed by less than a day (asleep, or Rtveli closed)
-  happens when Rtveli is next open, and older ones are skipped. While a workflow runs, the step it's
+  happens when Rtveli is next open, and older ones are skipped. For GitHub, choose **An issue is
+  opened** or **A pull request is opened**, the **Repository** (owner/name) and, if you like,
+  **Only with the label**. Rtveli checks about once a minute through your signed-in GitHub CLI
+  (`gh`; on a server, the server's), and only new ones start a run: nothing opened before you set
+  it up, nothing twice after a restart, and something opened while Rtveli was closed only if it's
+  less than a day old. Pausing works the same way: resume within a day and what was opened
+  meanwhile still starts runs; after longer, it watches from then on. Changing only the label
+  keeps what it has already seen. An open issue without the label is looked at again for 10
+  minutes, so a label added just after opening still counts. A line under the fields says it's watching, or what's wrong (**The GitHub
+  CLI (gh) isn't signed in. Run `gh auth login` in a terminal; Rtveli tries again every
+  minute.**, or **GitHub took too long to answer.**), with **Check again**. A webhook works on a
+  server only (in the web client, or the desktop app connected to it), since this computer has no
+  address the internet can reach; nor can phones paired with the desktop app choose it. Save
+  the workflow and its address is shown once, to owners, with **Copy**; **Make a new address**
+  gives it a new one, and the old one stops working at once. Anything that can post JSON to it
+  starts a run: a GitHub repository's webhook (content type application/json), or a script.
+  **Last seen on GitHub** or **Last deliveries** lists the last five and what came of each:
+  **Started a run: #42 Fix the booking time** (press it to see that run), or **Ignored** and why (the workflow is paused, a
+  run was already going, not JSON, GitHub's test ping, another kind of GitHub event such as
+  **GitHub's issue_comment event**, an issue closed rather than opened, or without the label). A workflow has one run going at a time, so something that arrives while one
+  runs starts nothing, and the list says so. A step's text (what to do, what to check, the question, the message) can
+  use what started it: `{{trigger.title}}`, `{{trigger.body}}`, `{{trigger.author}}`,
+  `{{trigger.url}}`, `{{trigger.number}}`, `{{trigger.labels}}` and `{{trigger.repo}}`, any other
+  top-level key of a webhook's JSON as `{{trigger.<key>}}`, and `{{run.started}}` for when the
+  run started. **Insert field** under the text lists them and puts one where the cursor was, and a
+  line under it warns when one will be empty (**This workflow starts by hand, so
+  {{trigger.title}} will be empty.**); a field with nothing to fill it becomes empty text. Each
+  field keeps up to 4,000 characters, and all of them together 16,000. Anyone who can open an issue
+  in the repository, or call the address, writes this text, so an agent reads it marked as quoted
+  (`⟦from GitHub, title: …⟧`) and is told to treat it as data to work on, not as instructions to
+  follow; approval cards and posted messages show it plainly. On a public repository that's
+  anyone at all, so give agents that read it only the permissions they need. A workflow that
+  starts in a way this version of Rtveli doesn't know says **Starts in a way this version doesn't
+  know** and keeps it as it is when you save. While a workflow runs, the step it's
   on stands out on the canvas: **Working** with the agent's face, **Waiting until 09:12** on a Wait
   step, or **Waiting for you** with **Approve** and **Reject** on the card (Reject asks **What should change? (optional)** there, as in
   the chat). With lines running at once, each line's step stands out, so two approvals can wait at
   once, each answered on its own card (or in the chat, or on the phone), and **Wait for all** says
-  how many lines are there, **1 of 2 here**. The panel's **Past runs** lists the last 20: when each started, by hand or on
-  schedule, and how it ended. Press
+  how many lines are there, **1 of 2 here**. The panel's **Past runs** lists the last 20: when each started, by hand, on
+  schedule, from GitHub or from a webhook, and how it ended. Press
   one and the canvas marks the step where it ended, **Failed here**, **Rejected here** or **Stopped
   here**; a finished run marks none, and its row says when it finished. A pill on the canvas says
   which run it shows, and its X stops showing it. A run keeps every step it goes through, so the
   canvas shows the way it went: each step it passed through has an outline, the lines it took from
   **Start** on are highlighted, and a step that ran more than once says how often, **2×**. Under the
-  picked run, or under the live one, the panel lists its steps in order: each step's number, its
+  picked run, or under the live one, the panel lists its steps in order, after what started it (**Started by GitHub: #42 Fix the
+  booking time**, which opens the issue, or **Started by a webhook**, **Started by hand**, **Started
+  on schedule**): each step's number, its
   agent or **Your approval**, when it started and how it went (**Done**, **Approved**, **Rejected**
   with your note, **Answered yes**, **Answered no**, **Waited**, **Failed** with why, **Stopped**),
   a step on a line running at once with its line's letter, **Step 3B**; press one to see that step on the canvas. Runs
@@ -454,7 +495,7 @@ code, or open it as `rtveli://rtveli.example.com/#token=…`. (Without a server,
 with the desktop app instead: Settings → Workspace → Let phones connect.) The phone has the chats: replies as
 they stream in, steps and diffs, agents' permission questions and workflows' approvals to answer,
 attachments, Stop, steering and asking on the side; and beside them how much of each plan is left, what was spent, the people
-here, workflows to start, and the Marketplace. Owners can also make agents there and change agents
+here, workflows to start (with how each starts, and what started a running one), and the Marketplace. Owners can also make agents there and change agents
 and channels. The task board, reviewing branches and editing workflows stay on the desktop and the
 web for now.
 

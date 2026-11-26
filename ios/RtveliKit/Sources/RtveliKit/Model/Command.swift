@@ -246,6 +246,9 @@ public enum Outcome: Decodable, Equatable, Sendable {
     case channelCreated(ChannelID)
     /// The message was posted and went to these agents (none: it only sits in the channel).
     case sent(to: [AgentID])
+    /// A workflow's webhook address was made; its token, in `/api/workflows/{workflow}/hook/{token}`,
+    /// is shown once.
+    case workflowHook(workflow: WorkflowID, token: String)
     /// One this app has no use for (or doesn't know yet), by its name.
     case other(String)
 
@@ -258,6 +261,11 @@ public enum Outcome: Decodable, Equatable, Sendable {
 
     private struct Sent: Decodable {
         var to: [AgentID]
+    }
+
+    private struct Hook: Decodable {
+        var workflow: WorkflowID
+        var token: String
     }
 
     public init(from decoder: Decoder) throws {
@@ -274,6 +282,8 @@ public enum Outcome: Decodable, Equatable, Sendable {
             self = .sent(to: sent.to)
         } else if name.stringValue == "ChannelCreated", let id = try? c.decode(ChannelID.self, forKey: name) {
             self = .channelCreated(id)
+        } else if name.stringValue == "WorkflowHook", let hook = try? c.decode(Hook.self, forKey: name) {
+            self = .workflowHook(workflow: hook.workflow, token: hook.token)
         } else {
             self = .other(name.stringValue)
         }

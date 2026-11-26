@@ -391,6 +391,32 @@ const MIGRATIONS: &[&str] = &[
         DELETE FROM pins WHERE reader = old.id;
     END;
     "#,
+    // 32: what starts workflows besides schedules. A webhook trigger's secret address (its token's
+    // hash kept); where a GitHub trigger's watching starts from (Unix milliseconds), the highest
+    // issue or pull request number it has seen, and when its workflow was paused; each workflow's latest deliveries (JSON
+    // rtveli_model::Delivery, which nothing queries); and what started a run from one (JSON
+    // rtveli_model::TriggerEvent). Those runs keep 'manual' in workflow_runs.trigger, whose CHECK
+    // can't change without rebuilding the table and its steps: the event's kind says which.
+    r#"
+    CREATE TABLE workflow_hooks (
+        workflow_id INTEGER PRIMARY KEY REFERENCES workflows(id) ON DELETE CASCADE,
+        token_hash  TEXT    NOT NULL UNIQUE,
+        created_at  INTEGER NOT NULL
+    ) STRICT;
+    CREATE TABLE workflow_watches (
+        workflow_id INTEGER PRIMARY KEY REFERENCES workflows(id) ON DELETE CASCADE,
+        since       INTEGER NOT NULL,
+        seen_up_to  INTEGER,
+        paused_at   INTEGER                   -- while its workflow is paused: since when
+    ) STRICT;
+    CREATE TABLE workflow_deliveries (
+        id          INTEGER PRIMARY KEY,
+        workflow_id INTEGER NOT NULL REFERENCES workflows(id) ON DELETE CASCADE,
+        delivery    TEXT    NOT NULL
+    ) STRICT;
+    CREATE INDEX workflow_deliveries_by_workflow ON workflow_deliveries(workflow_id, id);
+    ALTER TABLE workflow_runs ADD COLUMN event TEXT;
+    "#,
 ];
 
 /// The schema version this build writes.

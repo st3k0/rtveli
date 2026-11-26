@@ -75,7 +75,7 @@ pub use steer::Steering;
 use suggest::Suggest;
 pub use suggest::Suggestion;
 pub use tasks::{Import, TaskForm};
-pub use workflow::{StepFields, StepType, WorkflowEditor, parse_time};
+pub use workflow::{StepFields, StepType, WORKFLOW_HOOK_COPIED, When, WorkflowEditor};
 pub use workflow_canvas::{CanvasDrag, Node, Selected};
 
 /// What the main pane shows.

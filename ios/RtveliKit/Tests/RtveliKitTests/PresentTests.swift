@@ -506,3 +506,60 @@ private func snapshotFixture() throws -> Snapshot { try decode(Snapshot.self, "s
     #expect(statusWord(Status.working) == "working")
     #expect(statusWord(Status(rawValue: "Napping")) == "napping")
 }
+
+@Test func startWordsAreTheWebsKeys() {
+    let english = I18n.Words()
+    #expect(Trigger.schedule(Schedule(days: ["monday"], hour: 9, minute: 0)).words(english.say) == "Mondays at 09:00")
+    #expect(Trigger.github(repo: "st3k0/rtveli", event: "issue_opened", label: nil).words(english.say) == "New issues in st3k0/rtveli")
+    #expect(Trigger.github(repo: "st3k0/rtveli", event: "pull_request_opened", label: "bug").words(english.say)
+        == "New pull requests labelled bug in st3k0/rtveli")
+    #expect(Trigger.webhook.words(english.say) == "When its webhook is called")
+
+    let test = I18n.Words(id: "xx", json: Data(#"{"New issues in {repo}": "Issues: {repo}"}"#.utf8))
+    #expect(Trigger.github(repo: "a/b", event: "issue_opened", label: "").words(test.say) == "Issues: a/b")
+}
+
+@Test func aGitHubTriggersProblemIsShortAndPausedHidesIt() {
+    let english = I18n.Words()
+    let github = Trigger.github(repo: "st3k0/rtveli", event: "issue_opened", label: nil)
+    var workflow = WorkflowState(id: 1, name: "Triage", channel: 1, trigger: github, github: GitHubWatch(problem: WatchProblem(type: "signed_out")))
+    #expect(workflow.problemWords(english.say) == "GitHub isn't signed in")
+    workflow.github = GitHubWatch(problem: WatchProblem(type: "repo_not_found"))
+    #expect(workflow.problemWords(english.say) == "Can't find st3k0/rtveli")
+    workflow.github = GitHubWatch(problem: WatchProblem(type: "failed", why: "HTTP 502"))
+    #expect(workflow.problemWords(english.say) == nil, "tried again within the minute: not a lasting problem")
+    workflow.github = GitHubWatch(problem: WatchProblem(type: "signed_out"))
+    workflow.enabled = false
+    #expect(workflow.problemWords(english.say) == nil)
+}
+
+@Test func aRunSaysWhatStartedIt() {
+    let english = I18n.Words()
+    let github = Run(id: 7, status: "running", trigger: "github",
+                     event: TriggerEvent(kind: "github", summary: "#42 Pick the north rows", fields: ["url": "https://github.com/st3k0/harvest/issues/42"]))
+    #expect(github.startedWords(english.say) == "Started by GitHub: #42 Pick the north rows")
+    #expect(github.startedLink?.absoluteString == "https://github.com/st3k0/harvest/issues/42")
+    #expect(Run(id: 6, status: "running", trigger: "webhook", event: TriggerEvent(kind: "webhook")).startedWords(english.say) == "Started by a webhook")
+    #expect(Run(id: 5, status: "done", trigger: "schedule").startedWords(english.say) == "Started on schedule")
+    #expect(Run(id: 4, status: "done", trigger: "manual").startedLink == nil)
+    #expect(Run(id: 3, status: "done").startedWords(english.say) == nil, "an older server doesn't say")
+    let elsewhere = Run(id: 8, status: "done", trigger: "github", event: TriggerEvent(kind: "github", fields: ["url": "javascript:alert(1)"]))
+    #expect(elsewhere.startedLink == nil)
+}
+
+@Test func whatThisVersionDoesNotKnowStillReads() throws {
+    let english = I18n.Words()
+    let json = #"""
+        {"id": 9, "name": "Later", "channel": 1, "enabled": true, "trigger": {"type": "unknown"},
+         "run": {"id": 3, "status": "running", "trigger": "unknown"},
+         "deliveries": [{"at": 1, "outcome": {"type": "ignored", "reason": {"type": "other_event", "event": "push"}}},
+                        {"at": 2, "outcome": {"type": "teleported"}}],
+         "github": {"problem": {"type": "timed_out"}}}
+        """#
+    let workflow = try JSONDecoder().decode(WorkflowState.self, from: Data(json.utf8))
+    #expect(workflow.trigger == .other("unknown"))
+    #expect(workflow.trigger?.words(english.say) == "Starts in a way this version doesn't know")
+    #expect(workflow.run?.startedWords(english.say) == "Started some other way")
+    #expect(workflow.deliveries.map(\.outcome) == [.ignored(IgnoreReason(type: "other_event", event: "push")), .other("teleported")])
+    #expect(workflow.github?.problem?.type == "timed_out" && workflow.problemWords(english.say) == nil)
+}

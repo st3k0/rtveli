@@ -25,6 +25,8 @@ mod skills;
 mod spend;
 pub use spend::UsageRecord;
 mod tasks;
+mod triggers;
+pub use triggers::WatchMark;
 mod workflows;
 
 use std::path::Path;

@@ -1,4 +1,5 @@
-//! Workflows: saved steps that run in a channel, by hand or on a schedule, with approval gates.
+//! Workflows: saved steps that run in a channel, by hand, on a schedule or from a trigger
+//! ([`super::triggers`]), with approval gates.
 //!
 //! A run starts at the first step and goes on by each step's `next`. An `Ask` step posts the step
 //! in the channel and queues it for the agent; the step is done when that turn ends well (a failed
@@ -21,7 +22,7 @@
 
 use rtveli_model::{
     Author, ChannelId, MessageBody, Next, Run, RunId, RunStatus, RunTrigger, Step, StepId, StepKind, Thread,
-    ThreadStatus, Timestamp, Workflow, WorkflowId, WorkflowSpec,
+    ThreadStatus, Timestamp, Trigger, TriggerEvent, Workflow, WorkflowId, WorkflowSpec,
 };
 use rtveli_store::StoreError;
 
@@ -64,7 +65,7 @@ impl Core {
     pub fn next_run_at(&self, workflow: WorkflowId) -> Option<Timestamp> {
         let workflow = self.workflow(workflow).filter(|w| w.spec.enabled)?;
         let since = self.store.last_fired(workflow.id).ok().flatten().unwrap_or_else(Timestamp::now);
-        schedule::next_after(workflow.spec.schedule.as_ref()?, since.max(Timestamp::now()), &self.tz)
+        schedule::next_after(workflow.spec.schedule()?, since.max(Timestamp::now()), &self.tz)
     }
 
     /// A time as the user reads it, in the schedules' time zone: "Mon 9 Nov 09:00".
@@ -74,24 +75,37 @@ impl Core {
 
     // Changing
 
-    pub(super) fn create_workflow(&mut self, spec: &WorkflowSpec) -> Result<WorkflowId, CoreError> {
-        let spec = self.checked_workflow(spec, &[], 0)?;
+    /// Save a new workflow. Returns it, and the token of its webhook address if it starts from
+    /// one (shown once).
+    pub(super) fn create_workflow(&mut self, spec: &WorkflowSpec) -> Result<(WorkflowId, Option<String>), CoreError> {
+        let mut spec = self.checked_workflow(spec, &[], 0)?;
+        if spec.trigger == Some(Trigger::Unknown) {
+            spec.trigger = None;
+        }
         let workflow = self.store.create_workflow(&spec)?;
         // Nothing is due from before it existed.
         self.store.set_last_fired(workflow.id, Timestamp::now())?;
         tracing::info!(workflow = %workflow.id, name = workflow.name(), "workflow created");
         let id = workflow.id;
         self.workflows.push(workflow);
-        Ok(id)
+        let token = self.trigger_changed(id, None, Some(&spec))?;
+        Ok((id, token))
     }
 
-    pub(super) fn update_workflow(&mut self, id: WorkflowId, spec: &WorkflowSpec) -> Result<(), CoreError> {
+    /// Save a workflow's changes. Returns the token of a webhook address made because it now
+    /// starts from one (shown once).
+    pub(super) fn update_workflow(&mut self, id: WorkflowId, spec: &WorkflowSpec) -> Result<Option<String>, CoreError> {
         let before = self.workflow(id).ok_or(StoreError::NoSuchWorkflow(id))?.spec.clone();
         // A new step never takes the id of a step removed since, which a run may still name.
         let last_id = self.store.last_step_id(id)?;
-        let spec = self.checked_workflow(spec, &before.steps, last_id)?;
+        let mut spec = self.checked_workflow(spec, &before.steps, last_id)?;
+        if spec.trigger == Some(Trigger::Unknown) {
+            // A client that doesn't know the trigger keeps it as it is, unless it's a schedule,
+            // which every client shows: sending none then means none.
+            spec.trigger = before.trigger.clone().filter(|t| t.schedule().is_none());
+        }
         let updated = self.store.update_workflow(id, &spec)?;
-        if before.schedule != spec.schedule || (!before.enabled && spec.enabled) {
+        if before.schedule() != spec.schedule() || (!before.enabled && spec.enabled) {
             // A new or resumed schedule starts from now, not from times already past.
             self.store.set_last_fired(id, Timestamp::now())?;
         }
@@ -99,10 +113,17 @@ impl Core {
         if let Some(workflow) = self.workflows.iter_mut().find(|w| w.id == id) {
             *workflow = updated;
         }
-        // An active run keeps its threads' steps, which may now sit elsewhere in the list. If one
-        // is gone, or no longer the kind its thread is doing (an approval it waits on is now an
-        // ask), the run can't go on.
-        let Some(run) = self.runs.iter().find(|r| r.workflow == id).cloned() else { return Ok(()) };
+        let token = self.trigger_changed(id, Some(&before), Some(&after))?;
+        self.carry_runs_over(id, &before, &after);
+        Ok(token)
+    }
+
+    /// An active run keeps its threads' steps, which may now sit elsewhere in the list. If one
+    /// is gone, or no longer the kind its thread is doing (an approval it waits on is now an
+    /// ask), the run can't go on.
+    fn carry_runs_over(&mut self, id: WorkflowId, before: &WorkflowSpec, after: &WorkflowSpec) {
+        let (before, after) = (before.clone(), after.clone());
+        let Some(run) = self.runs.iter().find(|r| r.workflow == id).cloned() else { return };
         let kind =
             |spec: &WorkflowSpec, t: &Thread| spec.thread_step(t).map(|i| std::mem::discriminant(&spec.steps[i].kind));
         let wait = |spec: &WorkflowSpec, t: &Thread| match spec.thread_step(t).map(|i| &spec.steps[i].kind) {
@@ -113,11 +134,11 @@ impl Core {
         for thread in &run.threads {
             let Some(index) = after.thread_step(thread) else {
                 self.finish_from(run.id, thread.id, RunStatus::Cancelled, "the step it was on was removed");
-                return Ok(());
+                return;
             };
             if kind(&before, thread) != kind(&after, thread) {
                 self.finish_from(run.id, thread.id, RunStatus::Cancelled, "the step it was on was changed");
-                return Ok(());
+                return;
             }
             // A wait it is in the middle of now counts from when the step started; a time
             // already past goes on at the next poll.
@@ -134,7 +155,7 @@ impl Core {
         }
         if lines_changed(&before, &after, &run) {
             self.finish(run.id, RunStatus::Cancelled, "the steps it was running at once were changed");
-            return Ok(());
+            return;
         }
         if !moved.is_empty() {
             self.update_run(run.id, |run| {
@@ -146,16 +167,17 @@ impl Core {
                 }
             });
         }
-        Ok(())
     }
 
     pub(super) fn delete_workflow(&mut self, id: WorkflowId) -> Result<(), CoreError> {
         if let Some(run) = self.active_run(id).map(|r| r.id) {
             self.finish(run, RunStatus::Cancelled, "the workflow was deleted");
         }
+        let before = self.workflow(id).map(|w| w.spec.clone());
         self.store.delete_workflow(id)?;
         self.workflows.retain(|w| w.id != id);
         self.last_runs.remove(&id);
+        self.trigger_changed(id, before.as_ref(), None)?;
         Ok(())
     }
 
@@ -178,9 +200,16 @@ impl Core {
         let last_id = renumber_reused_ids(&mut spec.steps, saved, last_id);
         give_step_ids(&mut spec.steps, last_id);
         spec.put_in_order();
-        if let Some(schedule) = &mut spec.schedule {
-            schedule.days.sort();
-            schedule.days.dedup();
+        match &mut spec.trigger {
+            Some(Trigger::Schedule(schedule)) => {
+                schedule.days.sort();
+                schedule.days.dedup();
+            }
+            Some(Trigger::GitHub { repo, label, .. }) => {
+                *repo = repo.trim().trim_end_matches('/').to_string();
+                *label = label.as_deref().map(str::trim).filter(|l| !l.is_empty()).map(String::from);
+            }
+            Some(Trigger::Webhook {} | Trigger::Unknown) | None => {}
         }
         spec.validate()?;
         let channel = self.channel(spec.channel).ok_or(StoreError::NoSuchChannel(spec.channel))?;
@@ -195,16 +224,28 @@ impl Core {
         Ok(spec)
     }
 
-    /// Start a run now. One run per workflow at a time.
-    pub(super) fn start_run(&mut self, workflow: WorkflowId, trigger: RunTrigger) -> Result<RunId, CoreError> {
+    /// Start a run now, with what started it from its trigger, if that did. One run per
+    /// workflow at a time.
+    pub(super) fn start_run(
+        &mut self,
+        workflow: WorkflowId,
+        trigger: RunTrigger,
+        event: Option<TriggerEvent>,
+    ) -> Result<RunId, CoreError> {
         let flow = self.workflow(workflow).cloned().ok_or(StoreError::NoSuchWorkflow(workflow))?;
         if self.active_run(workflow).is_some() {
             return Err(CoreError::WorkflowBusy { name: flow.name().to_string() });
         }
-        let run = self.store.create_run(workflow, trigger)?;
-        let how = match trigger {
-            RunTrigger::Schedule => "on schedule",
-            RunTrigger::Manual => "by hand",
+        let run = self.store.create_run(workflow, trigger, event.as_ref())?;
+        let summary = event.as_ref().map(|e| e.summary.as_str()).filter(|s| !s.is_empty());
+        let how = match (trigger, summary) {
+            (RunTrigger::Schedule, _) => "on schedule".to_string(),
+            (RunTrigger::Manual, _) => "by hand".to_string(),
+            (RunTrigger::GitHub, Some(summary)) => format!("by GitHub: {summary}"),
+            (RunTrigger::GitHub, None) => "by GitHub".to_string(),
+            (RunTrigger::Webhook, Some(summary)) => format!("by a webhook: {summary}"),
+            (RunTrigger::Webhook, None) => "by a webhook".to_string(),
+            (RunTrigger::Unknown, _) => "by a way this version doesn't know".to_string(),
         };
         tracing::info!(workflow = %workflow, run = %run.id, how, "workflow run started");
         self.note(flow.spec.channel, format!("Workflow \u{201c}{}\u{201d} started {how}.", flow.name()));
@@ -236,9 +277,9 @@ impl Core {
     pub fn run_due_workflows(&mut self, now: Timestamp) -> bool {
         let mut started = false;
         let scheduled: Vec<Workflow> =
-            self.workflows.iter().filter(|w| w.spec.enabled && w.spec.schedule.is_some()).cloned().collect();
+            self.workflows.iter().filter(|w| w.spec.enabled && w.spec.schedule().is_some()).cloned().collect();
         for flow in scheduled {
-            let Some(schedule) = &flow.spec.schedule else { continue };
+            let Some(schedule) = flow.spec.schedule() else { continue };
             let since = match self.store.last_fired(flow.id) {
                 Ok(since) => since.unwrap_or(now),
                 Err(e) => {
@@ -249,7 +290,7 @@ impl Core {
             match schedule::due(schedule, since, now, &self.tz) {
                 Some(Due::Now(_)) => {
                     let _ = self.store.set_last_fired(flow.id, now);
-                    match self.start_run(flow.id, RunTrigger::Schedule) {
+                    match self.start_run(flow.id, RunTrigger::Schedule, None) {
                         Ok(_) => started = true,
                         Err(CoreError::WorkflowBusy { .. }) => self.note(
                             flow.spec.channel,

@@ -384,7 +384,7 @@ fn weekly_report(channel: rtveli_model::ChannelId, agent: AgentId) -> rtveli_mod
     WorkflowSpec {
         name: "Weekly report".into(),
         channel,
-        schedule: Some(Schedule { days: vec![Weekday::Monday], hour: 9, minute: 0 }),
+        trigger: Some(rtveli_model::Trigger::Schedule(Schedule { days: vec![Weekday::Monday], hour: 9, minute: 0 })),
         steps: vec![Step::ask(agent, "Write this week's report."), Step::approve("Publish it?")],
         enabled: true,
         start_at: None,
@@ -406,6 +406,77 @@ fn workflows_keep_their_schedule_steps_and_last_firing() {
     let paused = rtveli_model::WorkflowSpec { enabled: false, ..workflow.spec.clone() };
     store.update_workflow(workflow.id, &paused).unwrap();
     assert!(!store.workflows().unwrap()[0].spec.enabled);
+}
+
+#[test]
+fn a_schedule_saved_before_triggers_reads_as_the_trigger() {
+    use rtveli_model::{GitHubEvent, Schedule, Trigger};
+    let mut store = Store::open_in_memory().unwrap();
+    let ada = store.create_agent(&spec("Ada")).unwrap().id;
+    let launch = store.create_channel(&group("launch", &[ada])).unwrap().id;
+    let github = Trigger::GitHub { repo: "st3k0/rtveli".into(), event: GitHubEvent::IssueOpened, label: None };
+    let spec = rtveli_model::WorkflowSpec { trigger: Some(github.clone()), ..weekly_report(launch, ada) };
+    let workflow = store.create_workflow(&spec).unwrap();
+    assert_eq!(store.workflows().unwrap()[0].spec.trigger, Some(github));
+
+    let old =
+        r#"{"schedule":{"days":[],"hour":7,"minute":30},"steps":[{"type":"approve","text":"Ship?"}],"enabled":true}"#;
+    store
+        .conn
+        .execute("UPDATE workflows SET definition = ?1 WHERE id = ?2", rusqlite::params![old, workflow.id.0])
+        .unwrap();
+    let schedule = Schedule { days: vec![], hour: 7, minute: 30 };
+    assert_eq!(store.workflows().unwrap()[0].spec.trigger, Some(Trigger::Schedule(schedule)));
+}
+
+#[test]
+fn a_workflows_hook_watch_deliveries_and_run_events_are_kept() {
+    use rtveli_model::{Delivery, DeliveryOutcome, IgnoreReason, RunId, RunTrigger, Timestamp, TriggerEvent};
+    let mut store = Store::open_in_memory().unwrap();
+    let ada = store.create_agent(&spec("Ada")).unwrap().id;
+    let launch = store.create_channel(&group("launch", &[ada])).unwrap().id;
+    let workflow = store.create_workflow(&weekly_report(launch, ada)).unwrap().id;
+
+    store.set_workflow_hook(workflow, "old").unwrap();
+    store.set_workflow_hook(workflow, "new").unwrap();
+    assert_eq!(
+        (store.workflow_by_hook("old").unwrap(), store.workflow_by_hook("new").unwrap()),
+        (None, Some(workflow)),
+        "a new address revokes the old"
+    );
+    store.delete_workflow_hook(workflow).unwrap();
+    assert!(!store.has_workflow_hook(workflow).unwrap());
+
+    let mark = crate::WatchMark { since: Timestamp(5), seen_up_to: None, paused_at: None };
+    store.set_watch(workflow, &mark).unwrap();
+    let later = crate::WatchMark { seen_up_to: Some(42), paused_at: Some(Timestamp(9)), ..mark };
+    store.set_watch(workflow, &later).unwrap();
+    assert_eq!(store.watch(workflow).unwrap(), Some(later));
+
+    for i in 0..12 {
+        let outcome = if i % 2 == 0 {
+            DeliveryOutcome::Started { run: RunId(i) }
+        } else {
+            DeliveryOutcome::Ignored { reason: IgnoreReason::NotJson }
+        };
+        let delivery = Delivery { at: Timestamp(i), outcome, summary: String::new(), keys: Vec::new() };
+        store.add_delivery(workflow, &delivery).unwrap();
+    }
+    let kept = store.deliveries(workflow).unwrap();
+    assert_eq!(kept.len(), rtveli_model::DELIVERIES_KEPT);
+    assert_eq!((kept[0].at, kept[9].at), (Timestamp(11), Timestamp(2)), "newest first");
+
+    let event = TriggerEvent {
+        kind: RunTrigger::GitHub,
+        summary: "#42 Fix it".into(),
+        fields: [("title".to_string(), "Fix it".to_string())].into(),
+    };
+    let run = store.create_run(workflow, RunTrigger::GitHub, Some(&event)).unwrap();
+    let read = store.latest_run(workflow).unwrap().unwrap();
+    assert_eq!((read.id, read.trigger, read.event), (run.id, RunTrigger::GitHub, Some(event)));
+
+    store.delete_workflow(workflow).unwrap();
+    assert!(store.deliveries(workflow).unwrap().is_empty() && store.watch(workflow).unwrap().is_none());
 }
 
 #[test]
@@ -475,7 +546,7 @@ fn the_highest_step_id_covers_removed_steps_and_where_runs_ended() {
         .conn
         .execute("UPDATE workflows SET definition = ?1 WHERE id = ?2", rusqlite::params![old, workflow.0])
         .unwrap();
-    let mut run = store.create_run(workflow, RunTrigger::Manual).unwrap();
+    let mut run = store.create_run(workflow, RunTrigger::Manual, None).unwrap();
     run.status = RunStatus::Done;
     run.step_id = StepId(5);
     store.update_run(&run).unwrap();
@@ -510,7 +581,7 @@ fn the_highest_step_id_covers_steps_a_run_passed_through() {
         outcome: StepOutcome::Done,
         thread: 0,
     };
-    let mut run = store.create_run(workflow, RunTrigger::Manual).unwrap();
+    let mut run = store.create_run(workflow, RunTrigger::Manual, None).unwrap();
     run.status = RunStatus::Done;
     run.step_id = StepId(1);
     run.path = vec![passed(8), passed(1)];
@@ -526,11 +597,11 @@ fn runs_are_saved_and_active_ones_found_again() {
     let launch = store.create_channel(&group("launch", &[ada])).unwrap().id;
     let workflow = store.create_workflow(&weekly_report(launch, ada)).unwrap().id;
 
-    let mut first = store.create_run(workflow, RunTrigger::Schedule).unwrap();
+    let mut first = store.create_run(workflow, RunTrigger::Schedule, None).unwrap();
     first.status = RunStatus::Done;
     first.finished_at = Some(Timestamp(7));
     store.update_run(&first).unwrap();
-    let mut second = store.create_run(workflow, RunTrigger::Manual).unwrap();
+    let mut second = store.create_run(workflow, RunTrigger::Manual, None).unwrap();
     second.status = RunStatus::AwaitingApproval;
     second.step = 1;
     second.step_id = rtveli_model::StepId(2);
@@ -585,7 +656,7 @@ fn a_runs_path_is_saved_with_it_and_kept_up_to_date() {
         thread: 0,
     };
 
-    let mut run = store.create_run(workflow, RunTrigger::Manual).unwrap();
+    let mut run = store.create_run(workflow, RunTrigger::Manual, None).unwrap();
     run.path.push(step(1, 1, StepOutcome::Running));
     store.update_run(&run).unwrap();
     assert_eq!(store.latest_run(workflow).unwrap().unwrap().path, run.path);
@@ -611,7 +682,7 @@ fn a_step_outcome_that_does_not_decode_loads_as_unknown() {
     let ada = store.create_agent(&spec("Ada")).unwrap().id;
     let launch = store.create_channel(&group("launch", &[ada])).unwrap().id;
     let workflow = store.create_workflow(&weekly_report(launch, ada)).unwrap().id;
-    let mut run = store.create_run(workflow, RunTrigger::Manual).unwrap();
+    let mut run = store.create_run(workflow, RunTrigger::Manual, None).unwrap();
     let step = |id, outcome| RunStep {
         step: StepId(id),
         number: id as usize,
@@ -686,7 +757,7 @@ fn a_waiting_runs_resume_time_is_kept_and_older_runs_are_not_waiting() {
     assert_eq!(old.len(), 1);
     assert_eq!(old[0].resume_at, None, "a run from before waits isn't waiting on one");
 
-    let mut run = store.create_run(rtveli_model::WorkflowId(5), RunTrigger::Manual).unwrap();
+    let mut run = store.create_run(rtveli_model::WorkflowId(5), RunTrigger::Manual, None).unwrap();
     run.resume_at = Some(Timestamp(1_800_000));
     store.update_run(&run).unwrap();
     assert_eq!(store.latest_run(rtveli_model::WorkflowId(5)).unwrap(), Some(run.clone()));
@@ -702,7 +773,7 @@ fn a_runs_threads_and_each_path_steps_thread_are_saved_with_it() {
     let ada = store.create_agent(&spec("Ada")).unwrap().id;
     let launch = store.create_channel(&group("launch", &[ada])).unwrap().id;
     let workflow = store.create_workflow(&weekly_report(launch, ada)).unwrap().id;
-    let mut run = store.create_run(workflow, RunTrigger::Manual).unwrap();
+    let mut run = store.create_run(workflow, RunTrigger::Manual, None).unwrap();
     let thread =
         |id, step: u32, status| Thread { id, step_id: StepId(step), step: step as usize - 1, status, resume_at: None };
     run.threads = vec![thread(1, 3, ThreadStatus::Arrived), thread(2, 4, ThreadStatus::AwaitingApproval)];
@@ -759,7 +830,7 @@ fn unreadable_threads_fall_back_to_the_runs_summary_instead_of_stopping_the_work
     let ada = store.create_agent(&spec("Ada")).unwrap().id;
     let launch = store.create_channel(&group("launch", &[ada])).unwrap().id;
     let workflow = store.create_workflow(&weekly_report(launch, ada)).unwrap().id;
-    let run = store.create_run(workflow, RunTrigger::Manual).unwrap();
+    let run = store.create_run(workflow, RunTrigger::Manual, None).unwrap();
     let newer = r#"[{"id":1,"step_id":2,"step":1,"status":"thinking_it_over"}]"#;
     for threads in ["not json at all {", newer] {
         store

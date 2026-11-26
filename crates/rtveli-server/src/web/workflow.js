@@ -252,12 +252,6 @@ const flowCanvas = (() => {
     const short = { monday: tr("Mon"), tuesday: tr("Tue"), wednesday: tr("Wed"), thursday: tr("Thu"), friday: tr("Fri"), saturday: tr("Sat"), sunday: tr("Sun") };
     return trf("{days} at {time}", { days: sorted.map((x) => short[x]).join(", "), time });
   }
-  // What Start says: the draft's schedule, in the reader's words.
-  function trigger(f) {
-    const d = f.draft, time = parseTime(d.time);
-    if (!d.scheduled || !time || !d.days.length) return tr("When you press Run now");
-    return describe(d.days, `${pad(time[0])}:${pad(time[1])}`);
-  }
   const parseTime = (text) => {
     const m = /^\s*(\d{1,2}):(\d{2})\s*$/.exec(text);
     return m && +m[1] < 24 && +m[2] < 60 ? [+m[1], +m[2]] : null;
@@ -266,6 +260,9 @@ const flowCanvas = (() => {
   // A saved workflow's schedule in the reader's words, built here rather than taken from the
   // server's English `schedule_text`; null when it runs only by hand.
   const scheduleWords = (sch) => (sch ? describe(sch.days, `${pad(sch.hour)}:${pad(sch.minute)}`) : null);
+  // What starts a saved workflow besides Run now: its `trigger`, or the `schedule` an older server
+  // sends; null for by hand.
+  const triggerOf = (w) => w?.trigger ?? (w?.schedule ? { type: "schedule", ...w.schedule } : null);
 
   // The draft, from a saved workflow or for a new one.
   function draftOf(w) {
@@ -275,23 +272,25 @@ const flowCanvas = (() => {
       next: s.next == null ? (i + 1 < w.steps.length ? i + 1 : null) : s.next === "end" ? null : index(s.next),
       branch: index(K().branchOfWire(s)), ...(s.type === "split" ? { also: (s.also ?? []).map(index) } : {}),
     }));
-    const sch = w.schedule;
-    const d = { name: w.name, channel: w.channel, scheduled: Boolean(sch), days: sch ? [...sch.days] : ["monday"],
-      time: sch ? `${pad(sch.hour)}:${pad(sch.minute)}` : "09:00", paused: !w.enabled, steps, first: steps.length ? 0 : null, startAt: { x: 0, y: 0 } };
+    const t = triggerOf(w), sch = t?.type === "schedule" ? t : null, gh = t?.type === "github" ? t : null;
+    const d = { name: w.name, channel: w.channel, when: !t ? "hand" : ["schedule", "github", "webhook"].includes(t.type) ? t.type : "unknown", days: sch ? [...sch.days] : ["monday"],
+      time: sch ? `${pad(sch.hour)}:${pad(sch.minute)}` : "09:00", repo: gh?.repo ?? "", event: gh?.event ?? "issue_opened", label: gh?.label ?? "",
+      paused: !w.enabled, steps, first: steps.length ? 0 : null, startAt: { x: 0, y: 0 } };
     layOut(d, w.steps.map((s) => Boolean(s.at)));
     if (w.start_at) d.startAt = { x: w.start_at.x, y: w.start_at.y };
     return d;
   }
   function draftNew() {
     const open = channelOf(state.channel);
-    const d = { name: "", channel: open?.kind === "group" ? open.id : null, scheduled: false, days: ["monday"], time: "09:00", paused: false, steps: [], first: null, startAt: { x: 0, y: 0 } };
+    const d = { name: "", channel: open?.kind === "group" ? open.id : null, when: "hand", days: ["monday"], time: "09:00", repo: "", event: "issue_opened", label: "",
+      paused: false, steps: [], first: null, startAt: { x: 0, y: 0 } };
     layOut(d, []);
     return d;
   }
   // Every field in one line, to tell whether the draft changed since it was loaded or saved.
-  const print = (d) => JSON.stringify([d.name, d.channel, d.scheduled, d.days, d.time, d.paused,
+  const print = (d) => JSON.stringify([d.name, d.channel, d.when, d.days, d.time, d.repo, d.event, d.label, d.paused,
     d.steps.map((s) => [s.type, s.agent, s.text, s.wait, s.at, s.next, s.branch, s.also]), d.first, d.startAt]);
-  const sourceKey = (w) => JSON.stringify([w.name, w.channel, w.schedule, w.steps, w.enabled, w.start_at]);
+  const sourceKey = (w) => JSON.stringify([w.name, w.channel, triggerOf(w), w.steps, w.enabled, w.start_at]);
   const dirty = (f = state.flow) => Boolean(f?.draft) && print(f.draft) !== f.base;
   const stepName = (s) => K().name(s);
 
@@ -341,6 +340,8 @@ const flowCanvas = (() => {
   // `history`: what happens to the draft's undo history (workflow_undo.js's `loaded`).
   function load(f, w, keep, history = "clear") {
     const picked = cardsOf(f.selected).filter((n) => n >= 0).map((n) => f.draft?.steps[n]?.id);
+    // Start stays selected, so its panel stays open over a save.
+    const start = cardsOf(f.selected).includes(START) ? [START] : [];
     f.draft = w ? draftOf(w) : draftNew();
     f.base = print(f.draft);
     Object.assign(f, { source: w ? sourceKey(w) : null, stale: false, mine: false, error: null, drag: null, hover: null });
@@ -348,7 +349,7 @@ const flowCanvas = (() => {
     f.lastId = Math.max(f.lastId, ...f.draft.steps.map((s) => s.id));
     raiseSerial(f);
     const again = picked.map((id) => f.draft.steps.findIndex((s) => s.id === id)).filter((i) => i >= 0);
-    f.selected = keep ? pick(again) : null;
+    f.selected = keep ? pick([...start, ...again]) : null;
     if (!keep) { f.cam.moved = false; f.panelOpen = !w; }
     if (!f.cam.moved) fit(f);
     f.panelFor = undefined;
@@ -368,6 +369,8 @@ const flowCanvas = (() => {
   function leave() {
     const f = state.flow;
     if (f?.picking) S().mode(f, false);
+    // A webhook address is shown only while its workflow stays open.
+    if (f) f.hook = null;
     if (!f?.pastRun) return;
     f.pastRun = null;
     R().drawPill(f);
@@ -411,7 +414,7 @@ const flowCanvas = (() => {
       if (state.runs?.workflow !== w.id) state.runs = { workflow: w.id, list: null, seen: null, error: null };
       if (state.runs.seen !== runKey(w)) loadRuns(w);
     }
-    if (f.overlay !== R().overlayKey(f)) draw(f);
+    if (f.overlay !== R().overlayKey(f) || f.startKey !== T().cardKey(f)) draw(f);
     f.palette.hidden = !isOwner();
     H().drawPill(f);
     const fresh = f.root.parentNode !== $("page");
@@ -505,7 +508,7 @@ const flowCanvas = (() => {
   function select(f, selected, open = true) {
     if (JSON.stringify(selected) !== JSON.stringify(f.selected)) H().split(f);
     f.selected = selected;
-    if (open && (selected?.card >= 0 || selected?.cards) && f.narrow) { f.panelOpen = true; P().showPanel(f); }
+    if (open && (selected?.card != null || selected?.cards) && f.narrow) { f.panelOpen = true; P().showPanel(f); }
     P().drawPanel(f);
     draw(f);
   }
@@ -561,6 +564,7 @@ const flowCanvas = (() => {
     const d = f.draft, g = f.drag, ord = order(d), owner = isOwner();
     f.root.classList.toggle("readonly", !owner);
     f.overlay = R().overlayKey(f);
+    f.startKey = T().cardKey(f);
     const shown = R().shownOn(f);
     f.path = R().pathMarks(f, R().runShown(f));
     const parts = [linesLayer(f, ord)];
@@ -662,9 +666,11 @@ const flowCanvas = (() => {
     const open = R().noting(shown);
     let card;
     if (n === START) {
+      const t = T().draftTrigger(d), problem = T().problemOf(f, t);
       card = el("div", { class: "wf-card start", id: "workflow-start", role: "button", "aria-label": tr("Start") },
-        el("div", { class: "wf-start-row" }, el("span", { class: "tile" }, icon("workflow", 16)),
-          el("div", { class: "wf-start-words" }, el("div", { class: "wf-card-name" }, tr("Start")), el("div", { class: "wf-card-what" }, trigger(f)))));
+        el("div", { class: "wf-start-row" }, el("span", { class: "tile" }, T().startIcon(t, 16)),
+          el("div", { class: "wf-start-words" }, el("div", { class: "wf-card-name" }, tr("Start")),
+            el("div", { class: `wf-card-what${problem ? " warn" : ""}`, id: "workflow-start-words" }, problem ?? T().startWords(t)))));
     } else {
       const s = d.steps[n], number = ord.indexOf(n) + 1, linked = branchOf(d, n) != null, word = K().branchWord(s.type);
       card = stepCard(f, s, number, false, shown);
@@ -785,12 +791,12 @@ const flowCanvas = (() => {
   // What the page around the canvas (workflow_panel.js), the runs on it (workflow_runs.js), its
   // pointers (workflow_pointer.js), the undo history (workflow_undo.js) and the selection
   // (workflow_select.js) use, each made the first time it's needed.
-  const C = { START, DAYS, STEP_W, STEP_H, PITCH, NEAR, MIN_ZOOM, MAX_ZOOM, mac, order, nextOf, branchOf, setNext, setBranch, outs, outOf, setOut, canConnect, removeStep, removeSteps, stepName, describe, scheduleWords, parseTime, print,
+  const C = { START, DAYS, STEP_W, STEP_H, PITCH, NEAR, MIN_ZOOM, MAX_ZOOM, mac, order, nextOf, branchOf, setNext, setBranch, outs, outOf, setOut, canConnect, removeStep, removeSteps, stepName, describe, scheduleWords, triggerOf, parseTime, pad, print,
     dirty, saved, load, select, changed, forget, renumber, guard, draw, drawSoon, raiseSerial, place, setPlace, outPort, branchPort, snap, stepAt, linkNear, lineNear,
     world, setCam, zoomAbout, catchUp, add, addStep, newStep, last, cardsOf, pick, removeSelected, fromMenu: (f, e, type, row) => G().fromMenu(f, e, type, row),
     stepOf: (f, r) => R().stepOf(f, r), pickRun: (f, r) => R().pickRun(f, r), pathList: (f, r) => R().pathList(f, r), drawRuns: (f) => P().drawRuns(f), closePanel: (f) => P().closePanel(f),
-    S: () => S(), K: () => K(), X: () => X() };
-  let panel = null, runs = null, pointer = null, history = null, choice = null, kinds = null, split = null;
+    S: () => S(), K: () => K(), X: () => X(), T: () => T(), R: () => R() };
+  let panel = null, runs = null, pointer = null, history = null, choice = null, kinds = null, split = null, start = null;
   const P = () => (panel ??= flowPanel(C));
   const R = () => (runs ??= flowRuns(C));
   const G = () => (pointer ??= flowPointer(C));
@@ -798,6 +804,7 @@ const flowCanvas = (() => {
   const S = () => (choice ??= flowSelect(C));
   const K = () => (kinds ??= flowKinds(C));
   const X = () => (split ??= flowSplit(C));
+  const T = () => (start ??= flowStart(C));
 
-  return { show, dirty, leave, scheduleWords, waitingWords: (r) => K().waitingWords(r) };
+  return { show, dirty, leave, scheduleWords, triggerOf, startWords: (t) => T().startWords(t), problemWords: (w) => T().problemWords(w), waitingWords: (r) => K().waitingWords(r) };
 })();

@@ -496,6 +496,14 @@ impl Workspace for Remote {
         self.state.workflow(workflow)?.next_run_at
     }
 
+    fn deliveries(&self, workflow: WorkflowId) -> &[rtveli_core::model::Delivery] {
+        self.state.workflow(workflow).map_or(&[], |w| w.deliveries.as_slice())
+    }
+
+    fn github_watch(&self, workflow: WorkflowId) -> Option<&rtveli_core::model::GitHubWatch> {
+        self.state.workflow(workflow)?.github.as_ref()
+    }
+
     /// In this computer's time zone.
     fn local_time(&self, at: Timestamp) -> String {
         rtveli_core::time_in(at, &TimeZone::system())

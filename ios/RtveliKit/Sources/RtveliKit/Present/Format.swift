@@ -200,3 +200,78 @@ extension Schedule {
         return fill(say(mark("{days} at {time}")), ["days": named, "time": time])
     }
 }
+
+extension Trigger {
+    /// What starts the workflow, as the Start card says it on the desktop and the web client
+    /// (`start_words`, `startWords()`), by the same keys: "Mondays at 09:00", "New issues labelled
+    /// bug in st3k0/rtveli", "When its webhook is called".
+    public var words: String { words(tr) }
+
+    /// The words, each string through `say`: the language in use, or a test's own.
+    func words(_ say: (String) -> String) -> String {
+        switch self {
+        case .schedule(let schedule):
+            return schedule.words(say)
+        case .github(let repo, let event, let label):
+            let pulls = event == "pull_request_opened"
+            if let label, !label.isEmpty {
+                let text = pulls ? mark("New pull requests labelled {label} in {repo}") : mark("New issues labelled {label} in {repo}")
+                return fill(say(text), ["label": label, "repo": repo])
+            }
+            return fill(say(pulls ? mark("New pull requests in {repo}") : mark("New issues in {repo}")), ["repo": repo])
+        case .webhook:
+            return say(mark("When its webhook is called"))
+        case .other:
+            return say(mark("Starts in a way this version doesn't know"))
+        }
+    }
+
+    /// What Start says for a workflow that only Run now starts.
+    public static let byHand = mark("When you press Run now")
+}
+
+extension WorkflowState {
+    /// What starts it, in words: its trigger's, or "When you press Run now".
+    public var startWords: String { trigger?.words ?? tr(Trigger.byHand) }
+
+    /// Its GitHub trigger's problem, short, as the desktop's sidebar shows it: "GitHub isn't signed
+    /// in", "Can't find st3k0/rtveli". Nil when there's none, or it's paused.
+    public var problemWords: String? { problemWords(tr) }
+
+    func problemWords(_ say: (String) -> String) -> String? {
+        guard enabled, case .github(let repo, _, _) = trigger, let problem = github?.problem else { return nil }
+        switch problem.type {
+        case "gh_missing", "signed_out": return say(mark("GitHub isn't signed in"))
+        case "repo_not_found": return fill(say(mark("Can't find {repo}")), ["repo": repo])
+        default: return nil
+        }
+    }
+}
+
+extension Run {
+    /// What started it, first in its steps on the desktop and the web client: "Started by GitHub:
+    /// #42 Fix the booking time", "Started by a webhook", "Started by hand", "Started on schedule".
+    /// Nil from servers that don't say.
+    public var startedWords: String? { startedWords(tr) }
+
+    func startedWords(_ say: (String) -> String) -> String? {
+        let summary = event?.summary ?? ""
+        switch trigger {
+        case "github":
+            return summary.isEmpty ? say(mark("Started by GitHub")) : fill(say(mark("Started by GitHub: {summary}")), ["summary": summary])
+        case "webhook":
+            return summary.isEmpty ? say(mark("Started by a webhook")) : fill(say(mark("Started by a webhook: {summary}")), ["summary": summary])
+        case "schedule": return say(mark("Started on schedule"))
+        case "manual": return say(mark("Started by hand"))
+        case nil: return nil
+        default: return say(mark("Started some other way"))
+        }
+    }
+
+    /// The issue or pull request that started it, to open; nil for any other start, or an address
+    /// that isn't a web page.
+    public var startedLink: URL? {
+        guard trigger == "github", let text = event?.fields["url"], text.hasPrefix("https://") else { return nil }
+        return URL(string: text)
+    }
+}

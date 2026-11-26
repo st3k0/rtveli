@@ -101,7 +101,7 @@ impl Limits {
 /// Middleware: webhooks by address, everything else under `/api` by token.
 pub async fn limit(limits: Limits, request: Request, next: Next) -> Response {
     let path = request.uri().path();
-    let verdict = if path.starts_with("/api/hooks/") {
+    let verdict = if is_hook(path) {
         let address = client_address(&request).map_or_else(|| "unknown".to_string(), |a| a.to_string());
         limits.hooks.take(&address, Instant::now())
     } else if path.starts_with("/api/") {
@@ -117,6 +117,13 @@ pub async fn limit(limits: Limits, request: Request, next: Next) -> Response {
         Ok(()) => next.run(request).await,
         Err(wait) => too_many(wait),
     }
+}
+
+/// Whether the path is a webhook's, which anyone with its address may post to: a task webhook's
+/// (`/api/hooks/{token}`) or a workflow's (`/api/workflows/{id}/hook/{token}`).
+fn is_hook(path: &str) -> bool {
+    path.starts_with("/api/hooks/")
+        || path.strip_prefix("/api/workflows/").is_some_and(|rest| rest.split('/').nth(1) == Some("hook"))
 }
 
 /// Whether an address is on this machine or a network next to it: loopback, a private network
@@ -194,6 +201,14 @@ fn token_of(headers: &HeaderMap, query: Option<&str>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn task_and_workflow_webhooks_are_limited_as_webhooks() {
+        assert!(is_hook("/api/hooks/abc"));
+        assert!(is_hook("/api/workflows/7/hook/abc"));
+        assert!(!is_hook("/api/workflows/7/runs"));
+        assert!(!is_hook("/api/state"));
+    }
 
     #[test]
     fn a_bucket_lets_a_burst_through_then_refills_at_its_rate() {

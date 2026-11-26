@@ -92,7 +92,11 @@ pub fn seed(core: &mut Core, program: &Path, folder: &Path) -> Result<(), CoreEr
         spec: WorkflowSpec {
             name: "Harvest notes".into(),
             channel: cellar,
-            schedule: Some(Schedule { days: vec![Weekday::Monday], hour: 9, minute: 0 }),
+            trigger: Some(rtveli_model::Trigger::Schedule(Schedule {
+                days: vec![Weekday::Monday],
+                hour: 9,
+                minute: 0,
+            })),
             steps: vec![
                 Step::ask(eka, "Write this week's harvest notes in `notes.md`, from the git log."),
                 Step::approve("Read `notes.md`. Publish the notes?"),
@@ -106,7 +110,7 @@ pub fn seed(core: &mut Core, program: &Path, folder: &Path) -> Result<(), CoreEr
         spec: WorkflowSpec {
             name: "Release".into(),
             channel: harvest,
-            schedule: None,
+            trigger: None,
             steps: vec![
                 Step { id: StepId(1), ..Step::ask(rusa, "Fix anything failing before the release.") },
                 Step { id: StepId(2), ..Step::ask(dato, "Review today's changes.") },

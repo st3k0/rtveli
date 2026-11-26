@@ -198,6 +198,17 @@ pub(super) fn branch_words(kind: StepType) -> Option<(&'static str, &'static str
 /// The step's own field in the panel: what to do, check, ask or post, or how long to wait.
 pub(super) fn field(app: &App, i: usize, k: &Kit) -> El {
     let Some(step) = app.workflow_editor.steps.get(i) else { return rune::el() };
+    let text_field = text_field(app, step, i, k);
+    match step.kind {
+        // A step with text can use the fields a run brings.
+        StepType::Ask | StepType::Approve | StepType::Decide | StepType::Post => {
+            rune::col().w_full().gap(6.0).child(text_field).child(super::workflow_fields::under_text(app, i, k))
+        }
+        _ => text_field,
+    }
+}
+
+fn text_field(app: &App, step: &StepFields, i: usize, k: &Kit) -> El {
     let area = |label: &str, placeholder: String, rows: usize| {
         TextArea::new(&step.text)
             .placeholder(placeholder)

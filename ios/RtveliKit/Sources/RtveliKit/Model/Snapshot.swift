@@ -546,22 +546,31 @@ public struct WorkflowState: Decodable, Hashable, Sendable, Identifiable {
     public var id: WorkflowID
     public var name: String
     public var channel: ChannelID
-    /// Whether its schedule starts it. An older server doesn't say: taken as on.
+    /// Whether its trigger starts it. An older server doesn't say: taken as on.
     public var enabled: Bool
     /// The run under way or waiting for approval.
     public var run: Run?
     /// The run before, once it ended.
     public var lastRun: Run?
-    /// When it runs by itself; nil for a workflow started only by hand. Its words are
-    /// `schedule.words`, in the phone's language, not the server's English `schedule_text`.
-    public var schedule: Schedule?
+    /// What starts it by itself; nil for a workflow started only by hand. Its words are
+    /// `trigger.words`, in the phone's language, not the server's English `schedule_text`.
+    public var trigger: Trigger?
     /// The next run in the server's time zone: "Mon 9 Nov 09:00".
     public var nextRunText: String?
+    /// Its latest deliveries to its webhook, or items its GitHub trigger saw, newest first.
+    public var deliveries: [Delivery] = []
+    /// How its GitHub trigger's checks stand; nil without one, and from older servers.
+    public var github: GitHubWatch?
+
+    /// Its schedule, if a schedule starts it.
+    public var schedule: Schedule? {
+        if case .schedule(let schedule) = trigger { schedule } else { nil }
+    }
     /// The agent each step asks, by step id: what tells a turn that's a workflow's step.
     public var stepAgents: [StepID: AgentID] = [:]
 
     enum CodingKeys: String, CodingKey {
-        case id, name, channel, enabled, run, schedule, steps
+        case id, name, channel, enabled, run, trigger, schedule, steps, deliveries, github
         case lastRun = "last_run"
         case nextRunText = "next_run_text"
     }
@@ -574,7 +583,11 @@ public struct WorkflowState: Decodable, Hashable, Sendable, Identifiable {
         enabled = (try? c.decodeIfPresent(Bool.self, forKey: .enabled)) ?? true
         run = try c.decodeIfPresent(Run.self, forKey: .run)
         lastRun = try? c.decodeIfPresent(Run.self, forKey: .lastRun)
-        schedule = try? c.decodeIfPresent(Schedule.self, forKey: .schedule)
+        // An older server sends `schedule` rather than `trigger`.
+        trigger = (try? c.decodeIfPresent(Trigger.self, forKey: .trigger))
+            ?? (try? c.decodeIfPresent(Schedule.self, forKey: .schedule)).map(Trigger.schedule)
+        deliveries = (try? c.decodeIfPresent(Lossy<Delivery>.self, forKey: .deliveries))?.items ?? []
+        github = try? c.decodeIfPresent(GitHubWatch.self, forKey: .github)
         nextRunText = try? c.decodeIfPresent(String.self, forKey: .nextRunText)
         let steps = (try? c.decodeIfPresent(Lossy<StepAgent>.self, forKey: .steps))?.items ?? []
         stepAgents = Dictionary(steps.compactMap { s in s.agent.map { (s.id, $0) } }, uniquingKeysWith: { first, _ in first })
@@ -588,7 +601,7 @@ public struct WorkflowState: Decodable, Hashable, Sendable, Identifiable {
 
     init(
         id: WorkflowID, name: String, channel: ChannelID, enabled: Bool = true, run: Run? = nil, lastRun: Run? = nil,
-        schedule: Schedule? = nil, nextRunText: String? = nil
+        trigger: Trigger? = nil, nextRunText: String? = nil, deliveries: [Delivery] = [], github: GitHubWatch? = nil
     ) {
         self.id = id
         self.name = name
@@ -596,8 +609,148 @@ public struct WorkflowState: Decodable, Hashable, Sendable, Identifiable {
         self.enabled = enabled
         self.run = run
         self.lastRun = lastRun
-        self.schedule = schedule
+        self.trigger = trigger
         self.nextRunText = nextRunText
+        self.deliveries = deliveries
+        self.github = github
+    }
+}
+
+/// What starts a workflow besides Run now: its schedule, something opened on GitHub, or its
+/// webhook being called. One this app doesn't know yet (`unknown`, or a newer type) is kept by
+/// its type.
+public enum Trigger: Decodable, Hashable, Sendable {
+    case schedule(Schedule)
+    /// A new issue (`issue_opened`) or pull request (`pull_request_opened`) in `owner/name`,
+    /// with this label only, if one is given.
+    case github(repo: String, event: String, label: String?)
+    case webhook
+    case other(String)
+
+    private enum CodingKeys: String, CodingKey {
+        case type, repo, event, label
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let type = try c.decode(String.self, forKey: .type)
+        switch type {
+        case "schedule": self = .schedule(try Schedule(from: decoder))
+        case "github":
+            self = .github(
+                repo: try c.decode(String.self, forKey: .repo), event: try c.decode(String.self, forKey: .event),
+                label: try c.decodeIfPresent(String.self, forKey: .label))
+        case "webhook": self = .webhook
+        default: self = .other(type)
+        }
+    }
+}
+
+/// One delivery to a workflow's webhook, or one new item its GitHub trigger saw, and what came of it.
+public struct Delivery: Decodable, Hashable, Sendable {
+    public var at: Timestamp
+    public var outcome: DeliveryOutcome
+    /// What it was about: "#42 Fix the booking time", a webhook's title; empty when it says nothing.
+    public var summary: String
+    /// The top-level keys it brought (not their values).
+    public var keys: [String]
+
+    enum CodingKeys: String, CodingKey {
+        case at, outcome, summary, keys
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        at = try c.decode(Timestamp.self, forKey: .at)
+        outcome = (try? c.decode(DeliveryOutcome.self, forKey: .outcome)) ?? .other("")
+        summary = try c.decodeIfPresent(String.self, forKey: .summary) ?? ""
+        keys = try c.decodeIfPresent([String].self, forKey: .keys) ?? []
+    }
+}
+
+/// Whether a delivery started a run, or why not.
+public enum DeliveryOutcome: Decodable, Hashable, Sendable {
+    case started(run: RunID)
+    case ignored(IgnoreReason)
+    case other(String)
+
+    private enum CodingKeys: String, CodingKey {
+        case type, run, reason
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let type = try c.decode(String.self, forKey: .type)
+        switch type {
+        case "started": self = .started(run: try c.decode(RunID.self, forKey: .run))
+        case "ignored": self = .ignored(try c.decode(IgnoreReason.self, forKey: .reason))
+        default: self = .other(type)
+        }
+    }
+}
+
+/// Why a delivery started no run: `paused`, `run_going`, `not_json`, `ping`, `too_big`,
+/// `not_opened` (with GitHub's `action`), `no_label` (with the `label`) or `other_event` (with
+/// GitHub's `event`); a string, so one a newer server adds still decodes.
+public struct IgnoreReason: Decodable, Hashable, Sendable {
+    public var type: String
+    public var action: String?
+    public var label: String?
+    public var event: String?
+}
+
+/// How a GitHub trigger's checks stand: when one last got an answer, and what went wrong with the
+/// latest, if anything.
+public struct GitHubWatch: Decodable, Hashable, Sendable {
+    public var checkedAt: Timestamp?
+    public var problem: WatchProblem?
+
+    enum CodingKeys: String, CodingKey {
+        case problem
+        case checkedAt = "checked_at"
+    }
+
+    public init(checkedAt: Timestamp? = nil, problem: WatchProblem? = nil) {
+        self.checkedAt = checkedAt
+        self.problem = problem
+    }
+}
+
+/// Why checking GitHub didn't work: `gh_missing`, `signed_out`, `repo_not_found`, `timed_out`,
+/// or `failed` (with `gh`'s words in `why`); a string, so one a newer server adds still decodes.
+public struct WatchProblem: Decodable, Hashable, Sendable {
+    public var type: String
+    public var why: String?
+
+    public init(type: String, why: String? = nil) {
+        self.type = type
+        self.why = why
+    }
+}
+
+/// What started a run from GitHub or a webhook: a summary to show ("#42 Fix the booking time", a
+/// webhook's title; empty when it has none) and the fields its steps read.
+public struct TriggerEvent: Decodable, Hashable, Sendable {
+    /// `github` or `webhook`.
+    public var kind: String
+    public var summary: String
+    public var fields: [String: String]
+
+    enum CodingKeys: String, CodingKey {
+        case kind, summary, fields
+    }
+
+    public init(kind: String, summary: String = "", fields: [String: String] = [:]) {
+        self.kind = kind
+        self.summary = summary
+        self.fields = fields
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try c.decode(String.self, forKey: .kind)
+        summary = try c.decodeIfPresent(String.self, forKey: .summary) ?? ""
+        fields = try c.decodeIfPresent([String: String].self, forKey: .fields) ?? [:]
     }
 }
 
@@ -630,9 +783,17 @@ public struct Run: Decodable, Hashable, Sendable {
     /// Where each line of it is: one, outside a Run at once; empty from older servers and for runs
     /// that are over.
     public var threads: [RunThread] = []
+    /// How it started: `manual`, `schedule`, `github`, `webhook`, or `unknown` for a way from a
+    /// newer server; nil from servers that don't say.
+    public var trigger: String?
+    /// What GitHub or the webhook brought; nil for a run by hand or on schedule.
+    public var event: TriggerEvent?
+    /// When it started.
+    public var startedAt: Timestamp?
 
     enum CodingKeys: String, CodingKey {
-        case id, status, path, threads
+        case id, status, path, threads, trigger, event
+        case startedAt = "started_at"
         case resumeAt = "resume_at"
         case stepID = "step_id"
     }
@@ -663,6 +824,9 @@ extension Run {
         stepID = try c.decodeIfPresent(StepID.self, forKey: .stepID)
         // A thread this app can't read is left out, rather than losing the whole run.
         threads = (try? c.decodeIfPresent(Lossy<RunThread>.self, forKey: .threads))?.items ?? []
+        trigger = try? c.decodeIfPresent(String.self, forKey: .trigger)
+        event = try? c.decodeIfPresent(TriggerEvent.self, forKey: .event)
+        startedAt = try? c.decodeIfPresent(Timestamp.self, forKey: .startedAt)
     }
 }
 

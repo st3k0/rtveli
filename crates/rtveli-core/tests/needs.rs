@@ -130,7 +130,7 @@ fn a_workflow_waits_at_its_approval_step() {
     let spec = WorkflowSpec {
         name: "Weekly report".into(),
         channel: launch,
-        schedule: None,
+        trigger: None,
         steps: vec![
             Step::ask(ada, "Write this week's report."),
             Step::approve("Publish the report?"),

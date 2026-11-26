@@ -1,10 +1,10 @@
 //! The workflow editor: its steps on a canvas, the panel beside it with the workflow's name,
-//! channel and schedule, and the footer to save, run now, or delete.
+//! channel and how it starts, and the footer to save, run now, or delete.
 
-use rtveli_core::model::{ChannelKind, Run, RunStatus, RunTrigger, ThreadStatus, Timestamp, Weekday};
+use rtveli_core::model::{ChannelKind, Run, RunStatus, RunTrigger, ThreadStatus, Timestamp};
 use rtveli_i18n::{mark, tr, trf, trn};
 use rune::{Cx, El, col, el, row, spacer, text};
-use rune_kit::{Button, ButtonVariant, Checkbox, IconButton, IconButtonVariant, Kit, SegmentedControl, TextInput};
+use rune_kit::{Button, ButtonVariant, Checkbox, IconButton, IconButtonVariant, Kit, TextInput};
 
 use super::{form, header_bar, icons, separator, style};
 use crate::app::{App, Node, StepType, WorkflowEditor};
@@ -71,10 +71,17 @@ pub fn view(app: &App, k: &Kit, cx: &Cx<App>) -> El {
         .child(footer(app, narrow, k))
 }
 
-/// The side panel: the selected step, or the workflow's name, channel and schedule, then its
-/// runs. Its fill is up to where it sits: docked beside the canvas, or floating over it.
+/// The side panel: the selected step, Start, or the workflow's name, channel and how it starts,
+/// then its runs. Its fill is up to where it sits: docked beside the canvas, or floating over it.
 fn panel(app: &App, k: &Kit) -> El {
     let editor = &app.workflow_editor;
+    if editor.selected_start() {
+        return col().key("workflow-panel").h_full().child(super::scrolling(
+            "workflow-panel-scroll",
+            super::workflow_start::panel(app, k),
+            k,
+        ));
+    }
     if let Some(step) = editor.selected_step() {
         return col().key("workflow-panel").h_full().child(super::scrolling(
             "workflow-panel-scroll",
@@ -95,16 +102,14 @@ fn panel(app: &App, k: &Kit) -> El {
     let mut fields = col().w_full().padding(style::L).gap(style::XL);
     fields = fields.child(form::field(mark("Name"), mark("What the workflow does, in a few words."), name, k));
     fields = fields.child(channel_picker(app, k));
-    for field in schedule_fields(app, k) {
-        fields = fields.child(field);
-    }
+    fields = fields.child(super::workflow_start::summary(app, k));
     fields = fields.child(form::described(
         Checkbox::new(editor.paused)
             .label(tr("Paused"))
             .on_toggle(|s: &mut App| s.workflow_editor.paused = !s.workflow_editor.paused)
             .build(k)
             .key("workflow-paused"),
-        &tr("A paused workflow keeps its schedule but doesn't run on it."),
+        &tr("A paused workflow keeps how it starts but doesn't start by itself. Run now still works."),
         k,
     ));
     if let Some(id) = editor.workflow {
@@ -420,47 +425,6 @@ fn channel_picker(app: &App, k: &Kit) -> El {
     form::group(mark("Channel"), mark("Steps are posted here, and its agents do them."), chips, k)
 }
 
-fn schedule_fields(app: &App, k: &Kit) -> Vec<El> {
-    let editor = &app.workflow_editor;
-    let when = SegmentedControl::new(&[tr("By hand"), tr("On a schedule")], Some(usize::from(editor.scheduled)))
-        .label(tr("When"))
-        .fit()
-        .on_pick(|s: &mut App, i, _| s.workflow_editor.scheduled = i == 1)
-        .build(k)
-        .key("workflow-when");
-    let help = mark(
-        "Schedules use this computer's time. A run missed by less than a day (asleep, or Rtveli closed) \
-         happens when Rtveli is next open.",
-    );
-    let mut out = vec![form::field(mark("When"), help, when, k)];
-    if editor.scheduled {
-        let mut days = row().key("workflow-days").w_full().gap(style::S).flex_wrap();
-        for day in Weekday::ALL {
-            days = days.child(
-                style::toggle_chip(
-                    format!("workflow-day-{}", day.short().to_lowercase()),
-                    super::time::weekday_short(day),
-                    None,
-                    None,
-                    editor.days.contains(&day),
-                    k,
-                )
-                .on_press(move |s: &mut App| s.toggle_day(day)),
-            );
-        }
-        out.push(form::group(mark("Days"), "", days, k));
-        let time = TextInput::new(&editor.time)
-            .placeholder("09:00")
-            .label(tr("Time"))
-            .width(Some(120.0))
-            .on_edit(|s: &mut App| &mut s.workflow_editor.time)
-            .build(k)
-            .key("workflow-time");
-        out.push(form::field(mark("Time"), mark("24-hour, like 09:00 or 18:30."), time, k));
-    }
-    out
-}
-
 /// A run's colour, for its dot: info while it runs, warning while it waits, then how it ended.
 pub(super) fn run_color(status: RunStatus, k: &Kit) -> rune::Color {
     match status {
@@ -478,6 +442,9 @@ pub(super) fn run_when(app: &App, run: &Run) -> String {
     match run.trigger {
         RunTrigger::Schedule => trf("{time} on schedule", &[("time", &time)]),
         RunTrigger::Manual => trf("{time} by hand", &[("time", &time)]),
+        RunTrigger::GitHub => trf("{time} from GitHub", &[("time", &time)]),
+        RunTrigger::Webhook => trf("{time} from a webhook", &[("time", &time)]),
+        RunTrigger::Unknown => trf("{time} some other way", &[("time", &time)]),
     }
 }
 

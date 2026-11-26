@@ -29,6 +29,7 @@ mod skills;
 mod spend;
 mod tasks;
 mod team;
+mod triggers;
 mod turns;
 mod workflow_runs;
 mod workflows;
@@ -53,6 +54,7 @@ pub use self::pages::{PageCall, site_of, site_rule};
 pub use self::queue::{Waiting, WaitingKind, WorkId};
 use self::team::Team;
 pub use self::team::{MAX_HANDOFF_DEPTH, MAX_HANDOFFS_PER_HOUR};
+pub use self::triggers::{GitHubItem, GitHubLister, GitHubQuery, HookPost};
 use self::turns::{Live, SessionKey};
 pub use self::turns::{Status, Usage};
 use crate::command::{Command, CoreError, Outcome};
@@ -130,6 +132,11 @@ pub struct Core {
     runs: Vec<Run>,
     /// Each workflow's latest finished run.
     last_runs: HashMap<WorkflowId, Run>,
+    /// GitHub triggers' checks.
+    watches: triggers::Watches,
+    /// Each workflow's latest deliveries to its webhook, or items its GitHub trigger saw, newest
+    /// first.
+    deliveries: HashMap<WorkflowId, Vec<rtveli_model::Delivery>>,
     /// How many times each step of an active run has run, to stop a run going round for ever.
     /// Kept in memory only: it starts again after a restart.
     step_counts: HashMap<(rtveli_model::RunId, rtveli_model::StepId), u32>,
@@ -214,6 +221,8 @@ impl Core {
             workflows: Vec::new(),
             runs: Vec::new(),
             last_runs: HashMap::new(),
+            watches: triggers::Watches::default(),
+            deliveries: HashMap::new(),
             step_counts: HashMap::new(),
             tz: jiff::tz::TimeZone::system(),
             clock_stop: Arc::new(AtomicBool::new(false)),
@@ -226,6 +235,7 @@ impl Core {
         core.load_branches();
         core.load_pulls();
         core.load_workflows()?;
+        core.load_deliveries()?;
         core.restore_runs()?;
         core.flush();
         core.start_clock();
@@ -545,11 +555,23 @@ impl Core {
                 self.flush();
                 Ok(Outcome::Done)
             }
-            Command::CreateWorkflow { spec } => self.create_workflow(&spec).map(Outcome::WorkflowCreated),
-            Command::UpdateWorkflow { workflow, spec } => self.update_workflow(workflow, &spec).map(done),
+            Command::CreateWorkflow { spec } => self.create_workflow(&spec).map(|(workflow, token)| match token {
+                Some(token) => Outcome::WorkflowHook { workflow, token },
+                None => Outcome::WorkflowCreated(workflow),
+            }),
+            Command::UpdateWorkflow { workflow, spec } => {
+                self.update_workflow(workflow, &spec).map(|token| match token {
+                    Some(token) => Outcome::WorkflowHook { workflow, token },
+                    None => Outcome::Done,
+                })
+            }
             Command::DeleteWorkflow { workflow } => self.delete_workflow(workflow).map(done),
+            Command::RenewWorkflowHook { workflow } => {
+                self.renew_workflow_hook(workflow).map(|token| Outcome::WorkflowHook { workflow, token })
+            }
+            Command::CheckGitHub { workflow } => self.check_github_now(workflow).map(done),
             Command::RunWorkflow { workflow } => {
-                let run = self.start_run(workflow, RunTrigger::Manual);
+                let run = self.start_run(workflow, RunTrigger::Manual, None);
                 self.flush();
                 run.map(Outcome::RunStarted)
             }

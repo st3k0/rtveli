@@ -1,15 +1,56 @@
 //! The workflow form's state and the actions on workflows and their runs.
 
 use rtveli_core::model::{
-    AgentId, ChannelId, ChannelKind, Point, Run, RunId, Schedule, Step, StepId, StepKind, Thread, WaitFor, Weekday,
-    Workflow, WorkflowId, WorkflowSpec,
+    AgentId, ChannelId, ChannelKind, GitHubEvent, Point, Run, RunId, Schedule, Step, StepId, StepKind, Thread, Trigger,
+    WaitFor, Weekday, Workflow, WorkflowId, WorkflowSpec,
 };
 use rtveli_core::{Command, Outcome};
 use rtveli_i18n::{tr, trf};
 use rune::TextEdit;
 
+use super::people::Secret;
 use super::workflow_canvas::{Camera, CanvasDrag, History, Node, Selected};
 use super::{App, Pane, focused};
+
+/// What `copied` holds once a workflow's webhook address is copied.
+pub const WORKFLOW_HOOK_COPIED: &str = "workflow-hook-address";
+
+/// What starts a workflow besides Run now, as the Start panel offers it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum When {
+    #[default]
+    Hand,
+    Schedule,
+    GitHub,
+    Webhook,
+    /// A trigger from a newer build: kept as it is, and not offered to change.
+    Unknown,
+}
+
+impl When {
+    pub const ALL: [When; 4] = [When::Hand, When::Schedule, When::GitHub, When::Webhook];
+
+    /// The word its choice's key ends in: `workflow-when-{word}`.
+    pub fn word(self) -> &'static str {
+        match self {
+            When::Hand => "hand",
+            When::Schedule => "schedule",
+            When::GitHub => "github",
+            When::Webhook => "webhook",
+            When::Unknown => "unknown",
+        }
+    }
+
+    pub fn of(trigger: Option<&Trigger>) -> When {
+        match trigger {
+            None => When::Hand,
+            Some(Trigger::Schedule(_)) => When::Schedule,
+            Some(Trigger::GitHub { .. }) => When::GitHub,
+            Some(Trigger::Webhook {}) => When::Webhook,
+            Some(Trigger::Unknown) => When::Unknown,
+        }
+    }
+}
 
 /// The workflow form's fields.
 #[derive(Default)]
@@ -18,10 +59,23 @@ pub struct WorkflowEditor {
     pub workflow: Option<WorkflowId>,
     pub name: TextEdit,
     pub channel: Option<ChannelId>,
-    pub scheduled: bool,
+    pub when: When,
     pub days: Vec<Weekday>,
     /// "09:00".
     pub time: TextEdit,
+    /// A GitHub trigger's repository (`owner/name`), and the label it may ask for; kept as typed
+    /// when another trigger is chosen, so choosing GitHub again loses neither.
+    pub repo: TextEdit,
+    pub label: TextEdit,
+    /// It starts on new pull requests rather than new issues.
+    pub pull_requests: bool,
+    /// The webhook address made just now, shown once: when the workflow was saved starting from
+    /// its webhook, or a new address was made.
+    pub hook: Option<Secret>,
+    /// Make a new address was pressed once, waiting for the second press.
+    pub confirm_renew: bool,
+    /// The step whose Insert field menu is open.
+    pub fields_menu: Option<usize>,
     /// Every card on the canvas, in the order they were added; `first` and each step's `next`
     /// chain them from Start, which is the order they run in, and branches lead off the chain.
     pub steps: Vec<StepFields>,
@@ -250,9 +304,15 @@ impl WorkflowEditor {
 
     fn for_workflow(workflow: &Workflow) -> WorkflowEditor {
         let spec = &workflow.spec;
-        let (days, time) = match &spec.schedule {
+        let (days, time) = match spec.schedule() {
             Some(s) => (s.days.clone(), format!("{:02}:{:02}", s.hour, s.minute)),
             None => (vec![Weekday::Monday], "09:00".to_string()),
+        };
+        let (repo, label, pull_requests) = match &spec.trigger {
+            Some(Trigger::GitHub { repo, event, label }) => {
+                (repo.clone(), label.clone().unwrap_or_default(), *event == GitHubEvent::PullRequestOpened)
+            }
+            _ => (String::new(), String::new(), false),
         };
         let mut steps: Vec<_> = spec.steps.iter().map(StepFields::of).collect();
         let count = steps.len();
@@ -266,9 +326,12 @@ impl WorkflowEditor {
             workflow: Some(workflow.id),
             name: focused(&spec.name),
             channel: Some(spec.channel),
-            scheduled: spec.schedule.is_some(),
+            when: When::of(spec.trigger.as_ref()),
             days,
             time: TextEdit::new(time),
+            repo: TextEdit::new(repo),
+            label: TextEdit::new(label),
+            pull_requests,
             steps,
             first: (count > 0).then_some(0),
             next_serial: count as u32,
@@ -294,8 +357,9 @@ impl WorkflowEditor {
                 (s.kind, s.agent, s.text.text.as_str(), wait, s.at, s.next, s.branch, &s.also)
             })
             .collect();
-        let fields = (&self.name.text, self.channel, self.scheduled, &self.days, &self.time.text, self.paused);
-        format!("{:?}", (fields, steps, self.first, self.start_at))
+        let fields = (&self.name.text, self.channel, self.when, &self.days, &self.time.text, self.paused);
+        let github = (&self.repo.text, &self.label.text, self.pull_requests);
+        format!("{:?}", (fields, github, steps, self.first, self.start_at))
     }
 
     /// The workflow the form describes, or what to fix first. Steps are saved in the order they're
@@ -303,14 +367,16 @@ impl WorkflowEditor {
     /// nothing reaches.
     pub fn spec(&self, name_of: impl Fn(AgentId) -> Option<String>) -> Result<WorkflowSpec, String> {
         let channel = self.channel.ok_or_else(|| tr("Choose the channel it runs in."))?;
-        let schedule = if self.scheduled {
-            let (hour, minute) = parse_time(&self.time.text).ok_or_else(|| tr("Enter the time like 09:00."))?;
-            if self.days.is_empty() {
-                return Err(tr("Choose at least one day."));
+        let trigger = match self.when {
+            When::Schedule => {
+                let (hour, minute) = parse_time(&self.time.text).ok_or_else(|| tr("Enter the time like 09:00."))?;
+                if self.days.is_empty() {
+                    return Err(tr("Choose at least one day."));
+                }
+                Some(Trigger::Schedule(Schedule { days: self.days.clone(), hour, minute }))
             }
-            Some(Schedule { days: self.days.clone(), hour, minute })
-        } else {
-            None
+            // The core checks the repository's name and the label's length, in the same words.
+            _ => self.trigger(),
         };
         let order = self.order();
         if let Some(loose) = self.steps.iter().enumerate().find(|(i, _)| !order.contains(i)).map(|(_, s)| s) {
@@ -377,7 +443,7 @@ impl WorkflowEditor {
         let mut spec = WorkflowSpec {
             name: self.name.text.clone(),
             channel,
-            schedule,
+            trigger,
             steps,
             enabled: !self.paused,
             start_at: Some(self.start_at),
@@ -388,6 +454,27 @@ impl WorkflowEditor {
             return Err(words);
         }
         Ok(spec)
+    }
+}
+
+impl WorkflowEditor {
+    /// The trigger the form describes, as far as it can be read: a schedule whose time can't be
+    /// read yet is none, for the Start card to say "When you press Run now" until it can.
+    pub fn trigger(&self) -> Option<Trigger> {
+        match self.when {
+            When::Hand => None,
+            When::Schedule => parse_time(&self.time.text)
+                .filter(|_| !self.days.is_empty())
+                .map(|(hour, minute)| Trigger::Schedule(Schedule { days: self.days.clone(), hour, minute })),
+            When::GitHub => Some(Trigger::GitHub {
+                repo: self.repo.text.trim().to_string(),
+                event: if self.pull_requests { GitHubEvent::PullRequestOpened } else { GitHubEvent::IssueOpened },
+                label: Some(self.label.text.trim().to_string()).filter(|l| !l.is_empty()),
+            }),
+            When::Webhook => Some(Trigger::Webhook {}),
+            // Saved as it came: the core keeps what it stands for.
+            When::Unknown => Some(Trigger::Unknown),
+        }
     }
 }
 
@@ -570,9 +657,19 @@ impl App {
         };
         match self.core.execute(command) {
             Ok(outcome) => {
-                if let Outcome::WorkflowCreated(id) = outcome {
-                    self.workflow_editor.workflow = Some(id);
+                match outcome {
+                    Outcome::WorkflowCreated(id) => self.workflow_editor.workflow = Some(id),
+                    Outcome::WorkflowHook { workflow, token } => {
+                        self.workflow_editor.workflow = Some(workflow);
+                        self.show_workflow_hook(workflow, &token);
+                    }
+                    _ => {}
                 }
+                // An address shown before belonged to a webhook it no longer starts from.
+                if self.workflow_editor.when != When::Webhook {
+                    self.workflow_editor.hook = None;
+                }
+                self.workflow_editor.confirm_renew = false;
                 self.keep_step_ids();
                 self.workflow_editor.saved();
                 self.workflow_editor.error = None;
@@ -610,6 +707,79 @@ impl App {
             }
             Err(e) => self.workflow_editor.error = Some(e.to_string()),
         }
+    }
+
+    /// Show a webhook address just made, once: the server's address, the workflow's, and the
+    /// token, which is never shown again.
+    fn show_workflow_hook(&mut self, workflow: WorkflowId, token: &str) {
+        let base = self.core.server_url().unwrap_or_default();
+        let address = format!("{base}/api/workflows/{}/hook/{token}", workflow.0);
+        let name = self.core.workflow(workflow).map(|w| w.name().to_string()).unwrap_or_default();
+        self.workflow_editor.hook = Some(Secret { name, address });
+        self.copied = None;
+    }
+
+    pub fn copy_workflow_hook(&mut self, tx: &mut rune::Tx) {
+        if let Some(secret) = self.workflow_editor.hook.clone() {
+            self.copy(WORKFLOW_HOOK_COPIED.into(), &secret.address, tx);
+        }
+    }
+
+    /// The first press asks; the second makes a new address, shown once, and the old one stops
+    /// working at once.
+    pub fn renew_workflow_hook(&mut self) {
+        let Some(workflow) = self.workflow_editor.workflow else { return };
+        if !self.workflow_editor.confirm_renew {
+            self.workflow_editor.confirm_renew = true;
+            return;
+        }
+        self.workflow_editor.confirm_renew = false;
+        match self.core.execute(Command::RenewWorkflowHook { workflow }) {
+            Ok(Outcome::WorkflowHook { workflow, token }) => {
+                self.show_workflow_hook(workflow, &token);
+                self.workflow_editor.error = None;
+            }
+            Ok(other) => {
+                self.workflow_editor.error =
+                    Some(trf("The server answered {answer}.", &[("answer", &format!("{other:?}"))]))
+            }
+            Err(e) => self.workflow_editor.error = Some(e.to_string()),
+        }
+    }
+
+    pub fn cancel_renew_workflow_hook(&mut self) {
+        self.workflow_editor.confirm_renew = false;
+    }
+
+    /// Ask GitHub again now rather than within the minute.
+    pub fn check_github_again(&mut self) {
+        let Some(workflow) = self.workflow_editor.workflow else { return };
+        if let Err(e) = self.core.execute(Command::CheckGitHub { workflow }) {
+            self.workflow_editor.error = Some(e.to_string());
+        }
+    }
+
+    pub fn set_workflow_when(&mut self, when: When) {
+        self.workflow_editor.when = when;
+    }
+
+    /// Open or close the Insert field menu by step `i`'s text.
+    pub fn toggle_fields_menu(&mut self, i: usize) {
+        let editor = &mut self.workflow_editor;
+        editor.fields_menu = if editor.fields_menu == Some(i) { None } else { Some(i) };
+    }
+
+    pub fn close_fields_menu(&mut self) {
+        self.workflow_editor.fields_menu = None;
+    }
+
+    /// Put `{{name}}` where the caret was in the open menu's step text, and give the text its
+    /// focus back, after it.
+    pub fn insert_field(&mut self, name: &str) {
+        let editor = &mut self.workflow_editor;
+        let Some(step) = editor.fields_menu.take().and_then(|i| editor.steps.get_mut(i)) else { return };
+        step.text.insert(&format!("{{{{{name}}}}}"));
+        step.text.focused = true;
     }
 
     pub fn delete_workflow(&mut self) {
@@ -650,7 +820,7 @@ mod tests {
         let mut spec = WorkflowSpec {
             name: "Ship".into(),
             channel: ChannelId(1),
-            schedule: None,
+            trigger: None,
             steps,
             enabled: true,
             start_at: None,

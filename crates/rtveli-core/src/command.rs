@@ -272,6 +272,15 @@ pub enum Command {
     DeleteWorkflow {
         workflow: WorkflowId,
     },
+    /// A new address for a workflow's webhook trigger; the old one stops working at once. Its
+    /// token comes back once ([`Outcome::WorkflowHook`]).
+    RenewWorkflowHook {
+        workflow: WorkflowId,
+    },
+    /// Check a workflow's GitHub trigger now rather than within the minute.
+    CheckGitHub {
+        workflow: WorkflowId,
+    },
     /// Start a workflow now.
     RunWorkflow {
         workflow: WorkflowId,
@@ -383,6 +392,13 @@ pub enum Outcome {
     AgentCreated(AgentId),
     ChannelCreated(ChannelId),
     WorkflowCreated(WorkflowId),
+    /// A workflow's webhook address was made: when one is created or changed to start from its
+    /// webhook, and on [`Command::RenewWorkflowHook`]. The token, in the address
+    /// `/api/workflows/{workflow}/hook/{token}`, is shown once.
+    WorkflowHook {
+        workflow: WorkflowId,
+        token: String,
+    },
     RunStarted(RunId),
     TaskCreated(TaskId),
     /// A webhook, and the token in its address (shown once).
@@ -420,6 +436,12 @@ pub enum CoreError {
     BadHook,
     #[error("No webhook has that address.")]
     NoSuchHook,
+    #[error("No workflow has that address.")]
+    NoSuchWorkflowHook,
+    #[error("\u{201c}{name}\u{201d} doesn't start from a webhook. Choose When its webhook is called, and save.")]
+    NotAWebhook { name: String },
+    #[error("\u{201c}{name}\u{201d} doesn't start from GitHub.")]
+    NotOnGitHub { name: String },
     #[error("Give the model's name and prices of 0 or more dollars per million tokens.")]
     BadPrice,
     #[error("Set a budget above zero, or remove it.")]

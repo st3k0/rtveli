@@ -5,7 +5,7 @@
 
 mod activity;
 mod general;
-mod people;
+pub(in crate::ui) mod people;
 mod phones;
 
 use rtveli_core::Place;

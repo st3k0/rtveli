@@ -41,6 +41,10 @@ struct WorkflowsView: View {
                     } label: {
                         Label(tr("Open"), systemImage: "bubble.left")
                     }
+                    // The issue or pull request its run started from.
+                    if let link = workflow.run?.startedLink {
+                        Link(destination: link) { Label(tr("Open on GitHub"), systemImage: "arrow.up.right.square") }
+                    }
                 }
             }
             .overlay {
@@ -48,7 +52,7 @@ struct WorkflowsView: View {
                     ContentUnavailableView {
                         Label(tr("No workflows yet"), systemImage: "point.3.connected.trianglepath.dotted")
                     } description: {
-                        Text(tr("Workflows run steps for agents, by hand or on a schedule."))
+                        Text(tr("Workflows run steps for agents: by hand, on a schedule, or when something happens on GitHub or calls their webhook."))
                     }
                 }
             }
@@ -61,7 +65,8 @@ struct WorkflowsView: View {
     }
 }
 
-/// A workflow's name, how it stands (running, waiting, or when it runs next), and its channel.
+/// A workflow's name, how it stands (running and what started it, waiting, or how it starts, with
+/// its GitHub trigger's problem), and its channel.
 private struct WorkflowLabel: View {
     let workflow: WorkflowState
     let channel: String?
@@ -73,8 +78,14 @@ private struct WorkflowLabel: View {
                 Text(run.awaitsApproval ? tr("Waiting for approval")
                     : run.resumeAt.map { trf("Waiting until {time}", ["time": Clock.upcoming($0)]) } ?? tr("Running"))
                     .font(Theme.small).foregroundStyle(run.awaitsApproval ? Theme.warn : Theme.info)
-            } else if let schedule = workflow.schedule {
-                Text(schedule.words).font(Theme.small).foregroundStyle(.secondary)
+                // Only a start from GitHub, a webhook or some other way says more than the row does.
+                if run.trigger != "manual", run.trigger != "schedule", let started = run.startedWords {
+                    Text(started).font(Theme.small).foregroundStyle(.secondary).lineLimit(1)
+                }
+            } else if let problem = workflow.problemWords {
+                Text(problem).font(Theme.small).foregroundStyle(Theme.warn).lineLimit(1)
+            } else {
+                Text(workflow.startWords).font(Theme.small).foregroundStyle(.secondary).lineLimit(1)
             }
             Text(detail).font(Theme.small).foregroundStyle(.secondary).lineLimit(1)
         }
@@ -84,7 +95,7 @@ private struct WorkflowLabel: View {
     /// "# harvest · Next run Mon 17 Nov 09:00"
     private var detail: String {
         let next = workflow.run == nil && workflow.enabled ? workflow.nextRunText.map { trf("Next run {time}", ["time": $0]) } : nil
-        let paused = workflow.schedule != nil && !workflow.enabled ? tr("Paused") : nil
+        let paused = workflow.trigger != nil && !workflow.enabled ? tr("Paused") : nil
         return [channel.map { "# " + $0 }, next, paused].compactMap { $0 }.joined(separator: " · ")
     }
 }
