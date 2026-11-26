@@ -629,7 +629,7 @@ client of a running Rtveli: `rtveli-server`, or the desktop app with "Let phones
 - **Plan limits and usage are read, not kept.** The rings over the list of chats and the sheet
   behind them draw `plan_usage` from the snapshot, as what's left rather than what's used; a
   provider shows once one of its agents has run, as on the desktop. The usage page asks
-  `/api/usage` each time it opens. Providers' marks are the desktop app's (`ui/logos.rs`), kept as
+  `/api/usage` each time it opens. Providers' and apps' marks are the desktop app's (`ui/logos.rs`), kept as
   images in the app's assets: change both together.
 - **Notifications are local.** The app compares each state with the one before, as the web client
   does, and notifies while it's in the background of an agent asking, a workflow waiting, and
@@ -1009,10 +1009,22 @@ marked dirty and written in one transaction per poll.
 - **Agents' looks are names, not pictures.** `Look` is a shape and a colour by name; the desktop
   app (`ui/avatar.rs`) and the web client (`app.js`) each draw them, from the same shape paths and
   colour values. An agent without one gets `Look::for_id`, the same everywhere.
-- **Providers' marks come from Simple Icons.** The Claude, OpenAI, Gemini, Ollama, OpenCode, Cursor and
-  Cline paths are Simple Icons 16.36.0 (CC0), in `ui/logos.rs` and `app.js`; the marks are their owners'
-  trademarks and only name their products. Simple Icons has no xAI mark, so Grok gets a plain G. The G,
-  API and command marks are Rtveli's own.
+- **Providers' and apps' marks come from Simple Icons.** The Claude, OpenAI, Gemini, Ollama, OpenCode,
+  Cursor and Cline paths, and the Marketplace's GitHub, Git, Linear, Sentry, SQLite, Upstash and Model
+  Context Protocol paths, are Simple Icons 16.36.0 (CC0), in `ui/logos.rs`, `app.js` (`LOGOS`, and
+  `APP_LOGOS` with `APP_MARKS` for apps) and the iOS app's `Assets.xcassets` (`Providers`, and
+  `Apps/app-*`). Context7 draws Upstash's mark, since it's Upstash's, and the protocol's reference
+  servers (Filesystem, Fetch, Memory, Sequential thinking, Time) draw the protocol's. The marks are their
+  owners' trademarks and only name their products. Simple Icons has no xAI or Nous Research mark, so
+  Grok gets a plain G and Hermes a plain H. The G, H, API and command marks are Rtveli's own. A
+  one-colour app mark takes its brand colour where that reads on light and dark (Git, Linear) and the
+  text colour otherwise; an app with no mark keeps its letter on a tile.
+- **Playwright's logo is a picture.** It's playwright.dev's (CC BY 4.0, © Microsoft), with its frame cropped to the masks (see `assets/logos/NOTICE`), vendored at
+  `assets/logos/playwright.svg` and credited with the Simple Icons marks (in Settings' About, and under
+  Help on the phone). It has several colours, which a rune `Icon` (one colour) can't draw. The desktop app rasterizes it with rune's `ImageCache::svg` off the window's
+  thread and draws it as pixels, keeping one copy per size in `App.logos` so it isn't redrawn each
+  frame; the web client draws its paths with their own fills, and the iOS app uses the SVG with
+  "original" rendering so it isn't tinted.
 - **Icons are Lucide, generated for both clients.** The SVGs Rtveli uses are vendored in
   `assets/lucide` (Lucide 0.468.0, ISC). `tools/icons.py` turns them into rune `Icon`s
   (`ui/icons.rs`) and `[tag, attributes]` parts for the web (`web/icons.js`, served at `/icons.js`),

@@ -76,7 +76,7 @@ struct SettingsView: View {
                             : tr("You're told when an agent asks, a workflow waits for approval, or an agent replies or fails. Only while Rtveli is open, or for a short while after you leave it: a server can't wake a phone yet."))
                 }
 
-                Section(tr("Help")) {
+                Section {
                     if let docs = Help.docsURL {
                         Link(destination: docs) { Label(tr("Documentation"), systemImage: "book") }
                             .accessibilityIdentifier("help-docs")
@@ -87,6 +87,10 @@ struct SettingsView: View {
                     }
                     NavigationLink { WhatsNewView() } label: { Label(tr("What's new"), systemImage: "gift") }
                         .accessibilityIdentifier("help-whats-new")
+                } header: {
+                    Text(tr("Help"))
+                } footer: {
+                    Text(tr("Provider and app marks from Simple Icons (CC0), and Playwright's logo (© Microsoft, from playwright.dev, CC BY 4.0, cropped); they are their owners' trademarks."))
                 }
 
                 Section {

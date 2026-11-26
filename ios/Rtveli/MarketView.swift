@@ -88,10 +88,16 @@ struct MarketView: View {
         let has = Market.agents(with: app, in: snapshot)
         let line = app.tags.isEmpty ? app.publisher : app.publisher + " · " + app.tags.joined(separator: ", ")
         return card(name: app.name, line: line, about: app.about) {
-            Text(String(app.name.prefix(1)).uppercased())
-                .font(Theme.title).foregroundStyle(Theme.muted)
-                .frame(width: 36, height: 36)
-                .background(Theme.selected, in: RoundedRectangle(cornerRadius: Theme.rowRadius))
+            Group {
+                if let mark = AppMark.mark(for: app.id) {
+                    AppMark(mark: mark, size: 20)
+                } else {
+                    Text(String(app.name.prefix(1)).uppercased())
+                        .font(Theme.title).foregroundStyle(Theme.muted)
+                }
+            }
+            .frame(width: 36, height: 36)
+            .background(Theme.selected, in: RoundedRectangle(cornerRadius: Theme.rowRadius))
         } footer: {
             if !has.isEmpty {
                 HStack(spacing: 4) {

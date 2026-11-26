@@ -1,10 +1,15 @@
-//! Providers' marks, so a provider is known at a glance: in the model picker, on the agent form,
-//! and beside an agent's provider.
+//! Marks, so a provider or an app is known at a glance. Providers' marks show in the model
+//! picker, on the agent form and beside an agent's provider; apps' marks on the Marketplace.
 //!
-//! The Claude, OpenAI, Gemini, Ollama, OpenCode, Cursor and Cline marks are the paths from Simple
+//! The Claude, OpenAI, Gemini, Ollama, OpenCode, Cursor and Cline marks, and the GitHub, Git,
+//! Linear, Sentry, SQLite, Upstash and Model Context Protocol marks, are the paths from Simple
 //! Icons 16.36.0 (<https://simpleicons.org>, CC0 1.0); the marks themselves are their owners'
 //! trademarks and only name their products here. Simple Icons has no xAI or Nous Research mark, so
 //! Grok gets a plain G and Hermes a plain H. The G, H, API and command marks are Rtveli's own.
+//!
+//! Playwright's logo is its own, from <https://playwright.dev> (CC BY 4.0, © Microsoft), with its
+//! frame cropped to the masks (`assets/logos/NOTICE`), credited in Settings' About; it's a trademark of its owner too. It has several colours, which an `Icon`
+//! (one colour) can't draw, so it's drawn as a picture instead.
 
 use rtveli_core::model::ProviderKind;
 use rune::{Color, El, Icon, icon, oklch};
@@ -80,6 +85,53 @@ pub static COMMAND: Icon = Icon {
     body: r#"<path d="M4 6.5L9.5 12L4 17.5M12.5 18H20" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
 
+// Apps' marks, on the Marketplace.
+
+pub static GITHUB: Icon = Icon {
+    name: "app-github",
+    view: 24.0,
+    body: r#"<path fill="currentColor" d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/>"#,
+};
+
+pub static GIT: Icon = Icon {
+    name: "app-git",
+    view: 24.0,
+    body: r#"<path fill="currentColor" d="M13.09 23.549a1.54 1.54 0 0 1-2.18 0L.451 13.089a1.54 1.54 0 0 1 0-2.179l7.191-7.19 2.733 2.733a1.85 1.85 0 0 0 .964 2.326v6.66a1.849 1.849 0 1 0 1.54 0V8.957l2.508 2.508a1.85 1.85 0 1 0 1.09-1.09l-2.634-2.634a1.85 1.85 0 0 0-2.378-2.377L8.73 2.63 10.91.451a1.54 1.54 0 0 1 2.179 0l10.459 10.46a1.54 1.54 0 0 1 0 2.179z"/>"#,
+};
+
+pub static LINEAR: Icon = Icon {
+    name: "app-linear",
+    view: 24.0,
+    body: r#"<path fill="currentColor" d="M2.886 4.18A11.982 11.982 0 0 1 11.99 0C18.624 0 24 5.376 24 12.009c0 3.64-1.62 6.903-4.18 9.105L2.887 4.18ZM1.817 5.626l16.556 16.556c-.524.33-1.075.62-1.65.866L.951 7.277c.247-.575.537-1.126.866-1.65ZM.322 9.163l14.515 14.515c-.71.172-1.443.282-2.195.322L0 11.358a12 12 0 0 1 .322-2.195Zm-.17 4.862 9.823 9.824a12.02 12.02 0 0 1-9.824-9.824Z"/>"#,
+};
+
+pub static SENTRY: Icon = Icon {
+    name: "app-sentry",
+    view: 24.0,
+    body: r#"<path fill="currentColor" d="M13.91 2.505c-.873-1.448-2.972-1.448-3.844 0L6.904 7.92a15.478 15.478 0 0 1 8.53 12.811h-2.221A13.301 13.301 0 0 0 5.784 9.814l-2.926 5.06a7.65 7.65 0 0 1 4.435 5.848H2.194a.365.365 0 0 1-.298-.534l1.413-2.402a5.16 5.16 0 0 0-1.614-.913L.296 19.275a2.182 2.182 0 0 0 .812 2.999 2.24 2.24 0 0 0 1.086.288h6.983a9.322 9.322 0 0 0-3.845-8.318l1.11-1.922a11.47 11.47 0 0 1 4.95 10.24h5.915a17.242 17.242 0 0 0-7.885-15.28l2.244-3.845a.37.37 0 0 1 .504-.13c.255.14 9.75 16.708 9.928 16.9a.365.365 0 0 1-.327.543h-2.287c.029.612.029 1.223 0 1.831h2.297a2.206 2.206 0 0 0 1.922-3.31z"/>"#,
+};
+
+pub static SQLITE: Icon = Icon {
+    name: "app-sqlite",
+    view: 24.0,
+    body: r#"<path fill="currentColor" d="M21.678.521c-1.032-.92-2.28-.55-3.513.544a8.71 8.71 0 0 0-.547.535c-2.109 2.237-4.066 6.38-4.674 9.544.237.48.422 1.093.544 1.561a13.044 13.044 0 0 1 .164.703s-.019-.071-.096-.296l-.05-.146a1.689 1.689 0 0 0-.033-.08c-.138-.32-.518-.995-.686-1.289-.143.423-.27.818-.376 1.176.484.884.778 2.4.778 2.4s-.025-.099-.147-.442c-.107-.303-.644-1.244-.772-1.464-.217.804-.304 1.346-.226 1.478.152.256.296.698.422 1.186.286 1.1.485 2.44.485 2.44l.017.224a22.41 22.41 0 0 0 .056 2.748c.095 1.146.273 2.13.5 2.657l.155-.084c-.334-1.038-.47-2.399-.41-3.967.09-2.398.642-5.29 1.661-8.304 1.723-4.55 4.113-8.201 6.3-9.945-1.993 1.8-4.692 7.63-5.5 9.788-.904 2.416-1.545 4.684-1.931 6.857.666-2.037 2.821-2.912 2.821-2.912s1.057-1.304 2.292-3.166c-.74.169-1.955.458-2.362.629-.6.251-.762.337-.762.337s1.945-1.184 3.613-1.72C21.695 7.9 24.195 2.767 21.678.521m-18.573.543A1.842 1.842 0 0 0 1.27 2.9v16.608a1.84 1.84 0 0 0 1.835 1.834h9.418a22.953 22.953 0 0 1-.052-2.707c-.006-.062-.011-.141-.016-.2a27.01 27.01 0 0 0-.473-2.378c-.121-.47-.275-.898-.369-1.057-.116-.197-.098-.31-.097-.432 0-.12.015-.245.037-.386a9.98 9.98 0 0 1 .234-1.045l.217-.028c-.017-.035-.014-.065-.031-.097l-.041-.381a32.8 32.8 0 0 1 .382-1.194l.2-.019c-.008-.016-.01-.038-.018-.053l-.043-.316c.63-3.28 2.587-7.443 4.8-9.791.066-.069.133-.128.198-.194Z"/>"#,
+};
+
+pub static UPSTASH: Icon = Icon {
+    name: "app-upstash",
+    view: 24.0,
+    body: r#"<path fill="currentColor" d="M13.8027 0C11.193 0 8.583.9952 6.5918 2.9863c-3.9823 3.9823-3.9823 10.4396 0 14.4219 1.9911 1.9911 5.2198 1.9911 7.211 0 1.991-1.9911 1.991-5.2198 0-7.211L12 12c.9956.9956.9956 2.6098 0 3.6055-.9956.9955-2.6099.9955-3.6055 0-2.9866-2.9868-2.9866-7.8297 0-10.8164 2.9868-2.9868 7.8297-2.9868 10.8164 0l1.8028-1.8028C19.0225.9952 16.4125 0 13.8027 0zM12 12c-.9956-.9956-.9956-2.6098 0-3.6055.9956-.9955 2.6098-.9955 3.6055 0 2.9867 2.9868 2.9867 7.8297 0 10.8164-2.9867 2.9868-7.8297 2.9868-10.8164 0l-1.8028 1.8028c3.9823 3.9822 10.4396 3.9822 14.4219 0 3.9823-3.9824 3.9823-10.4396 0-14.4219-.9956-.9956-2.3006-1.4922-3.6055-1.4922-1.3048 0-2.6099.4966-3.6054 1.4922-1.9912 1.9912-1.9912 5.2198 0 7.211z"/>"#,
+};
+
+pub static MCP: Icon = Icon {
+    name: "app-mcp",
+    view: 24.0,
+    body: r#"<path fill="currentColor" d="M13.85 0a4.16 4.16 0 0 0-2.95 1.217L1.456 10.66a.835.835 0 0 0 0 1.18.835.835 0 0 0 1.18 0l9.442-9.442a2.49 2.49 0 0 1 3.541 0 2.49 2.49 0 0 1 0 3.541L8.59 12.97l-.1.1a.835.835 0 0 0 0 1.18.835.835 0 0 0 1.18 0l.1-.098 7.03-7.034a2.49 2.49 0 0 1 3.542 0l.049.05a2.49 2.49 0 0 1 0 3.54l-8.54 8.54a1.96 1.96 0 0 0 0 2.755l1.753 1.753a.835.835 0 0 0 1.18 0 .835.835 0 0 0 0-1.18l-1.753-1.753a.266.266 0 0 1 0-.394l8.54-8.54a4.185 4.185 0 0 0 0-5.9l-.05-.05a4.16 4.16 0 0 0-2.95-1.218c-.2 0-.401.02-.6.048a4.17 4.17 0 0 0-1.17-3.552A4.16 4.16 0 0 0 13.85 0m0 3.333a.84.84 0 0 0-.59.245L6.275 10.56a4.186 4.186 0 0 0 0 5.902 4.186 4.186 0 0 0 5.902 0L19.16 9.48a.835.835 0 0 0 0-1.18.835.835 0 0 0-1.18 0l-6.985 6.984a2.49 2.49 0 0 1-3.54 0 2.49 2.49 0 0 1 0-3.54l6.983-6.985a.835.835 0 0 0 0-1.18.84.84 0 0 0-.59-.245"/>"#,
+};
+
+/// Playwright's logo, in its colours.
+pub static PLAYWRIGHT: &[u8] = include_bytes!("../../../../assets/logos/playwright.svg");
+
 /// The provider's mark.
 pub fn mark(kind: ProviderKind) -> &'static Icon {
     match kind {
@@ -110,4 +162,40 @@ pub fn tint(kind: ProviderKind, k: &Kit) -> Color {
 /// The provider's mark at `size`, in its colour.
 pub fn logo(kind: ProviderKind, size: f32, k: &Kit) -> El {
     icon(mark(kind), size).color(tint(kind, k))
+}
+
+/// An app's mark, by its id in the catalog: Context7 is Upstash's and draws its mark, and the
+/// Model Context Protocol's reference servers draw the protocol's. `None` for an app with no mark.
+pub fn app_mark(id: &str) -> Option<&'static Icon> {
+    Some(match id {
+        "github" => &GITHUB,
+        "git" => &GIT,
+        "linear" => &LINEAR,
+        "sentry" => &SENTRY,
+        "sqlite" => &SQLITE,
+        "context7" => &UPSTASH,
+        "filesystem" | "fetch" | "memory" | "sequential-thinking" | "time" => &MCP,
+        _ => return None,
+    })
+}
+
+/// An app's mark at `size`, by the same rule as [`tint`]: Git and Linear in their colours, which
+/// read on both themes; the rest (GitHub's, Sentry's, SQLite's and the protocol's dark, Upstash's
+/// light green) in the text colour. `None` for an app with no mark.
+pub fn app_logo(id: &str, size: f32, k: &Kit) -> Option<El> {
+    let color = match id {
+        "git" => oklch(0.63, 0.22, 29.0),
+        "linear" => oklch(0.57, 0.16, 275.0),
+        _ => k.c.text_base,
+    };
+    app_mark(id).map(|mark| icon(mark, size).color(color))
+}
+
+/// An app's logo in its own colours, as an SVG to draw as a picture (an `Icon` has one colour): its
+/// name and its bytes. `None` for an app without one.
+pub fn app_picture(id: &str) -> Option<(&'static str, &'static [u8])> {
+    match id {
+        "playwright" => Some(("playwright", PLAYWRIGHT)),
+        _ => None,
+    }
 }

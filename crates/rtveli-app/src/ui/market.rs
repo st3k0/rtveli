@@ -8,7 +8,7 @@ use rune_kit::glyphs::SEARCH;
 use rune_kit::{Button, ButtonVariant, Kit, SegmentedControl, TextInput};
 
 use super::style::{self, M, S};
-use super::{avatar, icons};
+use super::{avatar, icons, logos};
 use crate::app::{App, MarketTab};
 
 /// The narrowest a card gets; as many fit across the page as this allows, sharing the width.
@@ -137,15 +137,27 @@ fn card(key: String, face: El, name: String, line: String, about: String, k: &Ki
         .child(text(about).font(k.ty.small).color(k.c.text_muted).wrap().w_full().max_lines(2))
 }
 
-/// An app's initial on a tile, standing in for its logo.
-fn initial(name: &str, k: &Kit) -> El {
-    let letter = name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
-    row()
-        .size(style::FACE_LIST, style::FACE_LIST)
-        .radius(style::R_ROW)
-        .center()
-        .fill(style::chosen(k))
-        .child(text(letter).font(k.ty.ui_medium).color(k.c.text_accent))
+/// An app's face: its logo on a tile, or its initial where it has none.
+fn face(app: &App, id: &str, name: &str, k: &Kit) -> El {
+    const LOGO: f32 = 18.0;
+    // Playwright's masks are wide and short, so at the marks' size they read smaller; a third
+    // larger, they stand as tall as the others.
+    const PICTURE: f32 = LOGO * 4.0 / 3.0;
+    let tile = row().size(style::FACE_LIST, style::FACE_LIST).radius(style::R_ROW).center();
+    let logo = logos::app_logo(id, LOGO, k).or_else(|| {
+        let (name, svg) = logos::app_picture(id)?;
+        let pixels = app.colour_logo(name, svg, PICTURE)?;
+        Some(rune::el().size(PICTURE, PICTURE).pixels(&pixels))
+    });
+    match logo {
+        Some(logo) => tile.key(format!("market-logo-{id}")).fill(style::selected(k)).child(logo),
+        None => {
+            let letter = name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+            tile.key(format!("market-initial-{id}"))
+                .fill(style::chosen(k))
+                .child(text(letter).font(k.ty.ui_medium).color(k.c.text_accent))
+        }
+    }
 }
 
 fn app_card(app: &App, listing: &CatalogApp, manage: bool, k: &Kit) -> El {
@@ -159,7 +171,7 @@ fn app_card(app: &App, listing: &CatalogApp, manage: bool, k: &Kit) -> El {
     };
     let mut out = card(
         format!("market-app-{id}"),
-        initial(&listing.name, k),
+        face(app, &id, &listing.name, k),
         listing.name.clone(),
         line,
         listing.about.clone(),
@@ -299,4 +311,29 @@ fn skill_card(app: &App, listing: &CatalogSkill, manage: bool, k: &Kit) -> El {
         );
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use rtveli_core::Core;
+    use rune::{Cx, Env, Runtime};
+
+    use super::*;
+    use crate::app::{Accent, TextSize};
+
+    fn unknown(app: &App, _: &mut Cx<App>) -> El {
+        face(app, "not-in-the-catalog", "nimbus", crate::ui::kit(false, TextSize::Default, Accent::default()))
+    }
+
+    /// An app with no logo of its own keeps its initial on the tile.
+    #[test]
+    fn an_app_with_no_logo_shows_its_initial() {
+        let app = App::new(Core::in_memory(Arc::new(|| {})).unwrap());
+        let mut rt = Runtime::new(app, unknown, (200.0, 200.0), Env::new(false, 2.0));
+        rt.frame(0.0);
+        assert!(rt.find("market-initial-not-in-the-catalog").is_some());
+        assert!(rt.find("market-logo-not-in-the-catalog").is_none());
+    }
 }

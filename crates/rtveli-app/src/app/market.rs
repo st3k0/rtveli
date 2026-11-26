@@ -33,6 +33,20 @@ pub struct MarketView {
 }
 
 impl App {
+    /// A logo in its own colours (an SVG, as `bytes`) for `size` points: rasterized off the
+    /// window's thread once for each name and size, at 2× as thumbnails are, so it stays sharp on
+    /// a Retina screen and uses its smaller copy elsewhere. It paints nothing until it's ready, and
+    /// the window wakes when it is. `None` if it couldn't be drawn, so the card shows its letter.
+    pub fn colour_logo(&self, name: &'static str, bytes: &'static [u8], size: f32) -> Option<rune::Pixels> {
+        let mut logos = self.logos.borrow_mut();
+        let image = logos.entry((name, size.to_bits())).or_insert_with(|| {
+            let mut images = self.images.borrow_mut();
+            let cache = images.get_or_insert_with(|| rune::ImageCache::new(self.wake.clone()));
+            cache.svg(bytes, size, 2.0)
+        });
+        image.error().is_none().then(|| image.pixels().clone())
+    }
+
     pub fn open_market(&mut self) {
         if !self.may_leave() {
             return;
