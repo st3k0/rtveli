@@ -747,16 +747,9 @@ fn suggestions(app: &App, k: &Kit) -> Option<El> {
             }
         })
         .build_list(k);
-    Some(
-        col()
-            .key("suggestions")
-            .w_full()
-            .padding(4.0)
-            .radius(12.0)
-            .fill(k.c.layer_01)
-            .border(1.0, k.c.border_weak)
-            .child(list),
-    )
+    // It sits on the composer and opens as you type, growing up out of it.
+    let surface = style::floating(col().key("suggestions").w_full().padding(4.0).child(list), k);
+    Some(style::grow_in(surface, Placement::Top))
 }
 
 /// The files attached to the message being written, each with a way to take it off.

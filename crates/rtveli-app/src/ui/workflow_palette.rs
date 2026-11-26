@@ -82,23 +82,17 @@ pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
         return Vec::new();
     }
     let rows: Vec<El> = StepType::PALETTE.into_iter().map(|kind| menu_row(kind, k)).collect();
-    let panel = col()
-        .key("palette-add-menu")
-        .role("menu")
-        .focus_group()
-        .min_w(200.0)
-        .padding(4.0)
-        .gap(1.0)
-        .radius(style::R_CARD)
-        .fill(k.c.bg_base)
-        .border(1.0, k.c.border_weak)
-        .children(rows);
+    let panel =
+        col().key("palette-add-menu").role("menu").focus_group().min_w(200.0).padding(4.0).gap(1.0).children(rows);
     let dragging = matches!(app.workflow_editor.drag, Some(CanvasDrag::New { from_menu: true, .. }));
-    let surface = style::float(panel).focus_return("palette-add").modal(true, App::close_add_menu);
+    let surface = style::floating(panel, k).focus_return("palette-add").modal(true, App::close_add_menu);
     let surface = if dragging { surface.opacity(0.0) } else { surface };
     vec![
         scrim("palette-add-menu-scrim", App::close_add_menu),
-        popover::anchored(k, surface, "palette-add", Placement::BottomStart, 4.0),
+        style::grow_in(
+            popover::anchored(k, surface, "palette-add", Placement::BottomStart, 4.0),
+            Placement::BottomStart,
+        ),
     ]
 }
 

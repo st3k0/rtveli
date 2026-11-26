@@ -7,7 +7,7 @@ use rune::{El, ScrollSpec, col, el, icon, row, text};
 use rune_kit::glyphs::{CHECK_SMALL, SEARCH};
 use rune_kit::{Kit, Placement, ScrollBar, SegmentedControl, Spinner, TextInput, popover, scrim};
 
-use super::logos;
+use super::{logos, style};
 use crate::app::{App, Picker, Which, hint, short_label};
 
 /// The providers a fallback can be: those that need nothing but a model.
@@ -22,8 +22,11 @@ pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
         Which::Main => "agent-model-button",
         Which::Fallback => "agent-fallback-button",
     };
-    let surface = popover::raised(k, panel(app, picker, k), 14.0);
-    vec![scrim("picker-scrim", App::close_picker), popover::anchored(k, surface, anchor, Placement::TopEnd, 8.0)]
+    let surface = style::floating(panel(app, picker, k), k);
+    vec![
+        scrim("picker-scrim", App::close_picker),
+        style::grow_in(popover::anchored(k, surface, anchor, Placement::TopEnd, 8.0), Placement::TopEnd),
+    ]
 }
 
 fn panel(app: &App, picker: &Picker, k: &Kit) -> El {

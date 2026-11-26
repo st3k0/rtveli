@@ -53,6 +53,10 @@
   --r-chip: 6px;
   --r-row: 8px;
   --r-card: 12px;
+  /* What floats over the page (menus, suggestions), as the desktop's `style::floating`: in the
+     dark a step lighter than the card, since a shadow hardly shows there; a hairline, not a border. */
+  --float: light-dark(var(--bg), color-mix(in oklab, var(--bg), var(--ink) 6%));
+  --float-shadow: 0 12px 32px light-dark(rgb(0 0 0 / 0.12), rgb(0 0 0 / 0.45)), 0 2px 6px light-dark(rgb(0 0 0 / 0.07), rgb(0 0 0 / 0.27)), 0 0 0 1px light-dark(rgb(0 0 0 / 0.08), rgb(255 255 255 / 0.1));
   --radius: var(--r-card);
   --header: 52px;
   --row: 32px;
@@ -495,7 +499,8 @@ dialog .checks input { width: auto; }
 button.attach { padding: 4px 8px; font-size: 15px; }
 
 /* @ suggestions */
-.suggestions { list-style: none; margin: 0 0 6px; padding: 4px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); box-shadow: 0 8px 24px rgb(0 0 0 / 0.18); }
+.suggestions { list-style: none; margin: 0 0 6px; padding: 4px; border-radius: var(--r-card); background: var(--float); box-shadow: var(--float-shadow); transform-origin: bottom center; animation: menu-in 140ms ease-out; }
+@media (prefers-reduced-motion: reduce) { .suggestions { animation: none; } }
 .suggestions li { display: flex; gap: 8px; align-items: center; padding: 5px 8px; border-radius: 8px; cursor: pointer; }
 .suggestions li[aria-selected="true"], .suggestions li:hover { background: var(--selected); }
 .suggestions .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -545,9 +550,9 @@ button.attach { padding: 4px 8px; font-size: 15px; }
 .said { position: relative; }
 .actions-bar { position: absolute; top: -14px; right: 0; display: none; gap: 2px; padding: 2px; border-radius: 8px; background: var(--bg); border: 1px solid var(--border); box-shadow: 0 2px 8px rgb(0 0 0 / 0.12); z-index: 2; }
 .said:hover > .actions-bar, .said:focus-within > .actions-bar { display: flex; }
-/* Solid, lifted by a deep soft shadow and a hairline rather than framed by a border, and
-   grown out of the corner nearest what opened it, as the desktop's menus (`style::menu_layer`). */
-.message-menu { position: fixed; z-index: 20; min-width: 190px; padding: 4px; border-radius: var(--r-card); background: var(--bg); box-shadow: 0 12px 32px light-dark(rgb(0 0 0 / 0.12), rgb(0 0 0 / 0.45)), 0 2px 6px light-dark(rgb(0 0 0 / 0.07), rgb(0 0 0 / 0.27)), 0 0 0 1px light-dark(rgb(0 0 0 / 0.08), rgb(255 255 255 / 0.08)); display: flex; flex-direction: column; transform-origin: top left; animation: menu-in 140ms ease-out; }
+/* Solid and lifted (--float), grown out of the corner nearest what opened it, as the
+   desktop's menus (`style::menu_layer`). */
+.message-menu { position: fixed; z-index: 20; min-width: 190px; padding: 4px; border-radius: var(--r-card); background: var(--float); box-shadow: var(--float-shadow); display: flex; flex-direction: column; transform-origin: top left; animation: menu-in 140ms ease-out; }
 @keyframes menu-in { from { opacity: 0; transform: scale(0.96); } }
 @media (prefers-reduced-motion: reduce) { .message-menu { animation: none; } }
 .message-menu button { display: flex; gap: 10px; align-items: center; border: none; background: none; padding: 6px 10px; border-radius: 6px; text-align: left; }
