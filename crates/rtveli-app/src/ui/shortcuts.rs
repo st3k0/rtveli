@@ -1,8 +1,8 @@
 //! The shortcut sheet (⌘/): every key the window answers, over everything else.
 
 use rtveli_i18n::tr;
-use rune::{El, ScrollSpec, col, el, row, text};
-use rune_kit::{Kit, popover};
+use rune::{El, ScrollSpec, col, row, text};
+use rune_kit::{Dialog, Kit, ScrollBar};
 
 use crate::app::{App, SHORTCUTS};
 
@@ -11,7 +11,7 @@ pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
         return Vec::new();
     }
     let mac = cfg!(target_os = "macos");
-    let mut list = col().key("shortcut-list").w_full().gap(2.0).padding(6.0);
+    let mut list = col().key("shortcut-list").w_full().gap(2.0).px(6.0).pb(10.0);
     for (i, (keys, what)) in SHORTCUTS.iter().enumerate() {
         let keys = tr(keys);
         let keys =
@@ -28,33 +28,24 @@ pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
                 .child(text(tr(what)).font(k.ty.small).color(k.c.text_muted).wrap().grow(1.0).shrink()),
         );
     }
-    let panel = col()
-        .key("shortcuts")
-        .role("dialog")
-        .label(tr("Keyboard shortcuts"))
-        .w_full()
-        .max_w(super::style::DIALOG)
+    let mut layer = Vec::new();
+    Dialog::new("shortcuts", tr("Keyboard shortcuts"))
+        .open(true)
+        .fit()
+        .width(super::style::DIALOG)
+        .close_label(tr("Close"))
+        .on_close(App::close_shortcuts)
         .child(
-            row()
+            col()
+                .key("shortcut-scroll")
                 .w_full()
-                .px(16.0)
-                .py(12.0)
-                .child(text(tr("Keyboard shortcuts")).font(k.ty.ui_medium).color(k.c.text_base)),
+                .child(list)
+                .scroll(ScrollSpec { stick_bottom: false })
+                .shrink()
+                .min_h(0.0)
+                .max_h(460.0)
+                .scroll_bar(k),
         )
-        .child(crate::ui::separator(k))
-        .child(col().w_full().child(list).scroll(ScrollSpec { stick_bottom: false }).max_h(460.0))
-        .modal(true, App::close_shortcuts)
-        .modal_click_outside(true);
-    vec![
-        el().key("shortcuts-scrim").absolute(0.0, 0.0).w_full().h_full().fill(k.alpha(k.c.black, 0.4)).a11y_hidden(),
-        col()
-            .key("shortcuts-layer")
-            .absolute(0.0, 0.0)
-            .w_full()
-            .h_full()
-            .padding(16.0)
-            .pt(72.0)
-            .items_center()
-            .child(popover::raised(k, panel, 12.0)),
-    ]
+        .build(k, &mut layer);
+    layer
 }

@@ -4,7 +4,7 @@
 use rtveli_core::model::MessageId;
 use rtveli_i18n::{tr, trf};
 use rune::{El, ScrollSpec, col, row, spacer, text};
-use rune_kit::{Button, ButtonVariant, Kit};
+use rune_kit::{Button, ButtonVariant, Kit, ScrollBar};
 
 use super::{avatar, chat, diff, header_bar, separator};
 use crate::app::{App, BranchAction};
@@ -87,7 +87,8 @@ pub fn view(app: &App, k: &Kit) -> El {
             .child(body)
             .scroll(ScrollSpec { stick_bottom: false })
             .grow(1.0)
-            .min_h(0.0),
+            .min_h(0.0)
+            .scroll_bar(k),
     )
 }
 

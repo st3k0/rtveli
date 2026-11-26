@@ -1475,6 +1475,105 @@ fn dragging_a_pane_edge_resizes_it_and_far_enough_folds_it() {
     assert!(!rt.state.left.is_open(), "dragged below half its narrowest, it folds away");
 }
 
+/// A pane's edge is a splitter a screen reader or the arrow keys can move too, and the width it
+/// is left at is kept.
+#[test]
+fn a_pane_edge_steps_from_the_keyboard_and_a_screen_reader() {
+    use rune::accesskit::{Action, ActionData};
+    let mut rt = preview(scenes::chat);
+    let start = rt.state.left.width();
+    assert!(rt.accessibility_action("left-grip", Action::Increment, None));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.left.width(), start + 8.0, "an increment widens the list a step");
+    assert!(rt.accessibility_action("left-grip", Action::SetValue, Some(ActionData::NumericValue(300.0))));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.left.width(), 300.0);
+    assert_eq!(rt.state.prefs.left.as_ref().map(|p| p.width), Some(300.0), "the width is kept");
+
+    assert!(rt.accessibility_action("left-grip", Action::Focus, None));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(focused(&rt).as_deref(), Some("left-grip"));
+    key(&mut rt, rune::Key::Left, false);
+    assert_eq!(rt.state.left.width(), 292.0, "Left narrows it");
+    key(&mut rt, rune::Key::Right, false);
+    key(&mut rt, rune::Key::Right, false);
+    assert_eq!(rt.state.left.width(), 308.0, "Right widens it");
+
+    // The details sit to the right of their edge: the arrows move the edge, so Left widens them,
+    // while a screen reader's increment still means wider.
+    let start = rt.state.right.width();
+    assert!(rt.accessibility_action("right-grip", Action::Focus, None));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(focused(&rt).as_deref(), Some("right-grip"));
+    key(&mut rt, rune::Key::Left, false);
+    assert_eq!(rt.state.right.width(), start + 8.0, "Left moves the edge left, widening the details");
+    key(&mut rt, rune::Key::Right, false);
+    assert_eq!(rt.state.right.width(), start, "Right moves it back");
+    assert!(rt.accessibility_action("right-grip", Action::Increment, None));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.right.width(), start + 8.0, "an increment widens the details");
+}
+
+/// The chat list is one Tab stop: the arrows, Home, End and a name's first letter move along it
+/// without opening anything, and Return opens the chat focused.
+#[test]
+fn the_chat_list_moves_on_its_keys_and_opens_on_return() {
+    use crate::app::ChatRef;
+    let mut rt = preview(scenes::team);
+    let chats = rt.state.chat_order();
+    let row_key = |chat: &ChatRef| match chat {
+        ChatRef::Channel(id) => format!("channel-{}", id.0),
+        ChatRef::Agent(id) => format!("agent-{}", id.0),
+    };
+    let keys: Vec<String> = chats.iter().map(row_key).collect();
+    assert!(keys.len() >= 3, "the team has a few chats: {keys:?}");
+    let open = rt.state.selected;
+    for _ in 0..80 {
+        if focused(&rt).is_some_and(|k| keys.contains(&k)) {
+            break;
+        }
+        key(&mut rt, rune::Key::Tab, false);
+    }
+    let Some(first) = focused(&rt).filter(|k| keys.contains(k)) else { panic!("Tab reaches the list") };
+    assert!(rt.find(&first).is_some());
+
+    key(&mut rt, rune::Key::Home, false);
+    assert_eq!(focused(&rt).as_ref(), keys.first());
+    key(&mut rt, rune::Key::Down, false);
+    assert_eq!(focused(&rt).as_ref(), keys.get(1));
+    assert_eq!(rt.state.selected, open, "moving along the list opens nothing");
+    key(&mut rt, rune::Key::End, false);
+    assert_eq!(focused(&rt).as_ref(), keys.last());
+    assert_eq!(rt.state.selected, open);
+
+    // Typing a name's first letter goes to it.
+    let name = |chat: &ChatRef| match chat {
+        ChatRef::Channel(id) => rt.state.core.channel(*id).map(|c| c.name().to_lowercase()),
+        ChatRef::Agent(id) => rt.state.core.agent(*id).map(|a| a.name().to_lowercase()),
+    };
+    let names: Vec<String> = chats.iter().map(|c| name(c).unwrap_or_default()).collect();
+    let channels: Vec<_> = chats
+        .iter()
+        .map(|chat| match chat {
+            ChatRef::Channel(id) => Some(*id),
+            ChatRef::Agent(id) => rt.state.core.direct_channel(*id),
+        })
+        .collect();
+    let initial = |n: &String| n.chars().next();
+    let Some(target) = (0..names.len() - 1)
+        .find(|&i| channels[i] != open && names.iter().filter(|n| initial(n) == initial(&names[i])).count() == 1)
+    else {
+        panic!("a chat whose name starts with a letter of its own: {names:?}")
+    };
+    let letter = initial(&names[target]).map(String::from).unwrap_or_default();
+    key(&mut rt, rune::Key::Text(letter), false);
+    assert_eq!(focused(&rt).as_ref(), keys.get(target), "typing {:?} goes to it", names[target]);
+    assert_eq!(rt.state.selected, open);
+
+    key(&mut rt, rune::Key::Enter, false);
+    assert_eq!(rt.state.selected, channels[target], "Return opens it");
+}
+
 /// What's being written stays with its chat: another chat starts empty, the list says a draft
 /// waits, and coming back brings the words back.
 #[test]
@@ -1782,7 +1881,7 @@ fn the_marketplace_adds_apps_skills_and_agents() {
     });
     assert_eq!(servers(&rt), before + 1, "not twice");
 
-    press(&mut rt, "market-tab-2");
+    press(&mut rt, "market-tab/segment2");
     assert_eq!(rt.state.market.tab, MarketTab::Skills);
     let skills = rt.state.core.skills().len();
     press(&mut rt, "market-install-changelog");
@@ -1790,7 +1889,7 @@ fn the_marketplace_adds_apps_skills_and_agents() {
     set(&mut rt, |app| app.add_skill("changelog"));
     assert_eq!(rt.state.core.skills().len(), skills + 1, "not twice");
 
-    press(&mut rt, "market-tab-1");
+    press(&mut rt, "market-tab/segment1");
     press(&mut rt, "market-install-planner");
     assert_eq!(rt.state.pane, Pane::AgentEditor);
     assert_eq!(rt.state.agent_editor.name.text, "Planner");
@@ -1803,7 +1902,7 @@ fn help_opens_from_the_rail() {
     press(&mut rt, "rail-help");
     assert_on_screen(&rt, &["help-shortcuts", "help-docs", "help-report", "help-whats-new"]);
     press(&mut rt, "help-whats-new");
-    assert_on_screen(&rt, &["whats-new"]);
+    assert_on_screen(&rt, &["whats-new-dialog"]);
     assert!(!rt.state.help_menu);
     key(&mut rt, rune::Key::Escape, false);
     assert!(!rt.state.whats_new, "Escape closes it");
@@ -2552,7 +2651,7 @@ fn an_at_sign_suggests_agents_and_files() {
 
     key(&mut rt, rune::Key::Text("@".into()), false);
     assert_eq!(shown(&rt.state), ["Rusa", "Dato", "all"]);
-    assert_on_screen(&rt, &["suggestions", "suggest-0"]);
+    assert_on_screen(&rt, &["suggestions", "suggest-option-0"]);
     key(&mut rt, rune::Key::Text("da".into()), false);
     key(&mut rt, rune::Key::Enter, false);
     assert_eq!(rt.state.composer.text, "@Dato ", "Return chose; it didn't send");
@@ -2570,6 +2669,10 @@ fn an_at_sign_suggests_agents_and_files() {
     key(&mut rt, rune::Key::Backspace, false);
     key(&mut rt, rune::Key::Text("@".into()), false);
     assert!(!rt.state.suggestions().is_empty(), "a new @ opens it again");
+    press(&mut rt, "suggest-option-1");
+    assert_eq!(rt.state.composer.text, "@Dato @src/session.rs @Dato ", "a press chooses too");
+    key(&mut rt, rune::Key::Text("x".into()), false);
+    assert!(rt.state.composer.text.ends_with("@Dato x"), "the message box kept the keys: {}", rt.state.composer.text);
 }
 
 #[test]
@@ -2647,7 +2750,7 @@ fn the_main_screens_go_through_translation() {
     let texts: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
     assert!(texts.contains(&"\u{27e6}Appearance\u{27e7}".to_string()), "{texts:?}");
     assert!(texts.contains(&"\u{27e6}Language\u{27e7}".to_string()), "{texts:?}");
-    assert_on_screen(&rt, &["language"]);
+    assert_on_screen(&rt, &["language-trigger"]);
     rtveli_i18n::use_language(&rtveli_i18n::LANGUAGES[0]);
     assert_eq!(rtveli_i18n::tr("General"), "General", "English again");
 }
@@ -2677,6 +2780,14 @@ fn keys_are_unique_on_every_scene() {
             // `input` is the kit's own name for the field inside a text input, which is keyed
             // around it.
             if let Some(key) = e.key.filter(|k| e.focusable && !e.exiting && k != "input") {
+                // A kit segmented control keys its segments inside its own key, and tests press
+                // them by that path (`theme/segment0`).
+                let key = match e.path.rsplit_once('/') {
+                    Some((parent, _)) if key.starts_with("segment") => {
+                        format!("{}/{key}", parent.rsplit('/').next().unwrap_or(parent))
+                    }
+                    _ => key,
+                };
                 *seen.entry(key).or_default() += 1;
             }
         }
@@ -2731,6 +2842,41 @@ fn the_language_choice_is_kept() {
     assert!(json.contains(r#""language":"en""#), "{json}");
 }
 
+/// Settings → General lists the languages under its field: picking one closes the list and
+/// speaks it; Escape closes the list without a change.
+#[test]
+fn the_language_list_picks_a_language() {
+    let mut rt = preview(scenes::settings);
+    assert!(rt.find("language-content").is_none(), "closed until pressed");
+    press(&mut rt, "language-trigger");
+    assert_on_screen(&rt, &["language-content", "option0", "option1"]);
+    press(&mut rt, "option1");
+    assert_eq!(rt.state.prefs.language.as_deref(), Some(rtveli_i18n::LANGUAGES[0].id));
+    assert!(!rt.state.language_menu && rt.find("language-content").is_none(), "picking closes it");
+    press(&mut rt, "language-trigger");
+    key(&mut rt, rune::Key::Escape, false);
+    assert!(!rt.state.language_menu, "Escape closes it");
+    assert_eq!(rt.state.prefs.language.as_deref(), Some(rtveli_i18n::LANGUAGES[0].id), "and changes nothing");
+    press(&mut rt, "language-trigger");
+    press(&mut rt, "option0");
+    assert_eq!(rt.state.prefs.language, None, "back to the system's");
+    rtveli_i18n::use_language(&rtveli_i18n::LANGUAGES[0]);
+}
+
+/// A shortcut that leaves Settings while the language list is open takes the list with it: nothing
+/// is left covering the window, and Settings opens again with the list closed.
+#[test]
+fn leaving_settings_takes_the_language_list_away() {
+    let mut rt = preview(scenes::settings);
+    press(&mut rt, "language-trigger");
+    assert!(rt.state.covered(), "the open list covers the window");
+    key(&mut rt, rune::Key::Command('1'), true);
+    assert_ne!(rt.state.pane, crate::app::Pane::Settings, "⌘1 opens the first chat");
+    assert!(!rt.state.covered() && !rt.state.page_covered(), "no list is left over the window");
+    set(&mut rt, |app| app.open_settings());
+    assert!(rt.find("language-content").is_none(), "Settings opens with the list closed");
+}
+
 /// Settings → General picks the accent, which colours the window's buttons at once and is kept
 /// with the preferences; on a Mac, Transparency turns on and off the same way.
 #[test]
@@ -2760,9 +2906,9 @@ fn shortcuts_open_chats_pages_and_the_sheet() {
     use crate::app::{ChatRef, Pane};
     let mut rt = preview(scenes::team);
     key(&mut rt, rune::Key::Command('/'), true);
-    assert_on_screen(&rt, &["shortcuts", "shortcut-0"]);
+    assert_on_screen(&rt, &["shortcuts-dialog", "shortcut-0"]);
     key(&mut rt, rune::Key::Escape, false);
-    assert!(rt.find("shortcuts").is_none(), "Esc closes the sheet");
+    assert!(rt.find("shortcuts-dialog").is_none(), "Esc closes the sheet");
 
     let order = rt.state.chat_order();
     let channel_of = |app: &App, chat: ChatRef| match chat {
@@ -3360,11 +3506,14 @@ fn every_scroller_reaches_its_end() {
     /// The least room left under the last thing, scrolled to the end.
     const MARGIN: f32 = 6.0;
     // An open popover holds the wheel, as it should: the model picker's, the palette's, the
-    // shortcut sheet's, and the workflow canvas's "Add a step" menu.
+    // shortcut sheet's, the workflow canvas's "Add a step" menu, and every open menu's.
     type Case = (String, Box<dyn Fn(&mut App)>);
     let mut cases: Vec<Case> = scenes::SCENES
         .iter()
-        .filter(|(name, _)| !matches!(*name, "model-picker" | "palette" | "shortcuts" | "workflow-kinds-narrow"))
+        .filter(|(name, _)| {
+            !matches!(*name, "model-picker" | "palette" | "shortcuts" | "workflow-kinds-narrow")
+                && !name.ends_with("-menu")
+        })
         .map(|&(name, scene)| (name.to_string(), Box::new(scene) as Box<dyn Fn(&mut App)>))
         .collect();
     for tab in crate::app::SettingsTab::ALL {
@@ -4037,7 +4186,7 @@ fn the_rail_names_the_workspace_and_opens_its_settings() {
     let label = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("workspace-menu")).and_then(|e| e.label);
     assert_eq!(label.as_deref(), Some("This computer"));
     press(&mut rt, "workspace-menu");
-    assert_on_screen(&rt, &["workspace", "workspace-settings"]);
+    assert_on_screen(&rt, &["place-menu", "workspace-settings"]);
     press(&mut rt, "workspace-settings");
     assert_eq!((rt.state.pane, rt.state.settings_tab), (Pane::Settings, crate::app::SettingsTab::Workspace));
     assert!(!rt.state.workspace_menu);
@@ -4535,7 +4684,7 @@ fn every_choice_in_the_panel_undoes_and_redoes() {
     press(&mut rt, "workflow-back");
     undoes_and_redoes(&mut rt, "a channel", |rt| press(rt, &format!("workflow-channel-{}", cellar.0)));
     undoes_and_redoes(&mut rt, "a day", |rt| press(rt, "workflow-day-tue"));
-    undoes_and_redoes(&mut rt, "when", |rt| press(rt, "workflow-when-0"));
+    undoes_and_redoes(&mut rt, "when", |rt| press(rt, "workflow-when/segment0"));
     undoes_and_redoes(&mut rt, "paused", |rt| press(rt, "workflow-paused"));
 }
 

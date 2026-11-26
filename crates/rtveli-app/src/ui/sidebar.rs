@@ -51,7 +51,10 @@ pub fn view(app: &App, k: &Kit) -> El {
             (tr("Workflows"), rows, tr("Workflows run steps for agents, by hand or on a schedule."))
         }
     };
-    let mut list = col().key("sidebar-list").w_full().px(S).pb(M).gap(2.0);
+    // One Tab stop: the arrows, Home and End and typing a name move along it, and Return or Space
+    // opens the row. Focus moving doesn't open it, so arrowing past a chat leaves it unread.
+    let mut list =
+        col().key("sidebar-list").role("list").label(title.clone()).focus_group().w_full().px(S).pb(M).gap(2.0);
     if rows.is_empty() {
         list = list.child(empty(if query.is_empty() { nothing } else { tr("Nothing matches.") }, k));
         // With no agents at all, the way to make the first one, where the list would be.
@@ -71,13 +74,11 @@ pub fn view(app: &App, k: &Kit) -> El {
 
     // As tall as the chat's header beside it, so the two read as one line across the window.
     let bar = style::header_bar("sidebar-header").pr(S).child(style::header_title(title, k).grow(1.0));
-    col()
-        .key("sidebar")
-        .w_full()
-        .h_full()
-        .child(bar)
-        .child(search(app, k))
-        .child(super::scrolling("sidebar-scroll", list))
+    col().key("sidebar").w_full().h_full().child(bar).child(search(app, k)).child(super::scrolling(
+        "sidebar-scroll",
+        list,
+        k,
+    ))
 }
 
 /// A conversation in the Chats list.

@@ -6,7 +6,7 @@
 //! looks the same on every screen.
 
 use rune::{Color, El, Icon, col, el, icon, row, spacer, text};
-use rune_kit::Kit;
+use rune_kit::{Kit, Menu};
 
 use super::icons;
 use crate::app::App;
@@ -52,6 +52,9 @@ pub const READING: f32 = 760.0;
 pub const FORM: f32 = 640.0;
 /// Dialogs: the palette, the shortcuts sheet.
 pub const DIALOG: f32 = 560.0;
+/// The narrowest a menu that drops from a button is: the kit's menus don't widen to their
+/// labels, so this fits the longest of ours.
+pub const MENU: f32 = 220.0;
 
 /// The background with a little of the text colour in it: a fill that shows on the background in
 /// light and dark alike. Views use the named fills below rather than an amount of their own.
@@ -100,6 +103,34 @@ pub fn float(e: El) -> El {
 /// A small control floating over content (jump to the latest, a message's actions).
 pub fn lift(e: El) -> El {
     e.shadow(2.0, 8.0, Color::BLACK.alpha(0.15))
+}
+
+/// A button that opens one of the kit's menus, wrapped as the kit wraps a trigger
+/// (`{key}-trigger`, saying whether the menu is open). The menu itself is built among the
+/// window's overlays ([`menu_layer`]), and anchors to this wrapper by its key.
+pub fn menu_trigger(key: &str, open: bool, button: El, k: &Kit) -> El {
+    Menu::new(key).trigger(button).open(open).build(k, &mut Vec::new())
+}
+
+/// What an open menu puts over the window: the press outside that closes it, and the menu
+/// beside its [`menu_trigger`] (or where a right-click landed).
+///
+/// The kit fills a menu with `layer_01`, which this app makes the window's own colour, so a
+/// menu over the rail or the list would show only by its shadow in the dark. Menus take the
+/// card's colour and a hairline instead, like the other raised surfaces.
+pub fn menu_layer(menu: Menu, k: &Kit) -> Vec<El> {
+    let mut layer = Vec::new();
+    let _ = menu.inner_border(1.0).build(&raised(k), &mut layer);
+    layer
+}
+
+/// The kit a list over the window is built with. The kit fills menus and lists with `layer_01`,
+/// which here is the window's own colour, so over the rail or a card in dark mode one shows only
+/// as a shadow; they take the raised surface instead.
+pub fn raised(k: &Kit) -> Kit {
+    let mut raised = k.clone();
+    raised.c.layer_01 = raised.c.surface_raised;
+    raised
 }
 
 /// A line across, between rows or under a header.
@@ -373,64 +404,4 @@ pub fn empty_state(key: &str, glyph: &'static Icon, title: String, body: String,
         out = out.child(row().mt(S).child(action));
     }
     out
-}
-
-/// One choice among a few, side by side: the chosen one raised on a sunken track. Each segment is
-/// as wide as its label, or with `fill` they share the width given. Segments are keyed
-/// `{key}-{i}`.
-pub fn segmented(
-    key: &str,
-    label: String,
-    labels: &[String],
-    chosen: Option<usize>,
-    fill: bool,
-    pick: impl Fn(&mut App, usize) + 'static,
-    k: &Kit,
-) -> El {
-    let pick = std::rc::Rc::new(pick);
-    let n = labels.len();
-    let mut track = row()
-        .key(key.to_string())
-        .role("radiogroup")
-        .label(label)
-        .h(30.0)
-        .padding(2.0)
-        .gap(2.0)
-        .radius(R_ROW)
-        .fill(track(k));
-    if fill {
-        track = track.w_full();
-    }
-    for (i, word) in labels.iter().enumerate() {
-        let on = chosen == Some(i);
-        let pick = pick.clone();
-        let mut seg = row()
-            .key(format!("{key}-{i}"))
-            .role("radio")
-            .label(word.clone())
-            .focusable(true)
-            .checked(on)
-            .position_in_set(i + 1, n)
-            .h_full()
-            .px(M)
-            .radius(R_CHIP)
-            .center()
-            .child(
-                text(word.clone())
-                    .font(if on { k.ty.ui_medium } else { k.ty.ui })
-                    .color(if on { k.c.text_base } else { k.c.text_muted })
-                    .a11y_hidden(),
-            )
-            .on_press(move |s: &mut App| pick(s, i));
-        if fill {
-            seg = seg.grow(1.0).shrink().min_w(0.0);
-        }
-        seg = if on {
-            k.elevate(seg.fill(k.c.bg_button_neutral), &k.elevation.button_neutral)
-        } else {
-            seg.hover(k.c.hover)
-        };
-        track = track.child(seg);
-    }
-    track
 }

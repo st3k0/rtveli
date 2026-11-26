@@ -5,9 +5,9 @@ use rtveli_core::model::{Effort, ProviderKind};
 use rtveli_i18n::{tr, trf};
 use rune::{El, ScrollSpec, col, el, icon, row, text};
 use rune_kit::glyphs::{CHECK_SMALL, SEARCH};
-use rune_kit::{Kit, Placement, Spinner, TextInput, popover, scrim};
+use rune_kit::{Kit, Placement, ScrollBar, SegmentedControl, Spinner, TextInput, popover, scrim};
 
-use super::{logos, style};
+use super::logos;
 use crate::app::{App, Picker, Which, hint, short_label};
 
 /// The providers a fallback can be: those that need nothing but a model.
@@ -74,7 +74,7 @@ fn panel(app: &App, picker: &Picker, k: &Kit) -> El {
         .w(460.0)
         .h(440.0)
         .clip_rounded(14.0)
-        .child(col().w(56.0).child(rail).scroll(ScrollSpec { stick_bottom: false }).h_full().min_h(0.0))
+        .child(col().w(56.0).child(rail).scroll(ScrollSpec { stick_bottom: false }).h_full().min_h(0.0).scroll_bar(k))
         .child(el().w(1.0).h_full().fill(k.c.border_weak))
         .child(main)
 }
@@ -179,7 +179,7 @@ fn list(app: &App, picker: &Picker, k: &Kit) -> El {
         let label = trf("Use \u{201c}{model}\u{201d}", &[("model", &typed)]);
         out = out.child(choice("model-use", &label, None, false, move |s| s.choose_model(Some(typed.clone())), k));
     }
-    rune_kit::popover::fit_scroll(out)
+    rune_kit::popover::fit_scroll(out).scroll_bar(k)
 }
 
 /// A choice in the list: a radio mark, its name, and a badge.
@@ -236,15 +236,12 @@ fn effort(app: &App, k: &Kit) -> El {
         None => 0,
         Some(effort) => Effort::ALL.iter().position(|&e| e == effort).map_or(0, |i| i + 1),
     };
-    let control = style::segmented(
-        "agent-effort",
-        tr("Effort"),
-        &labels,
-        Some(chosen),
-        true,
-        |s: &mut App, i| s.set_effort(i.checked_sub(1).and_then(|i| Effort::ALL.get(i).copied())),
-        k,
-    );
+    let control = SegmentedControl::new(&labels, Some(chosen))
+        .label(tr("Effort"))
+        .width(None)
+        .on_pick(|s: &mut App, i, _| s.set_effort(i.checked_sub(1).and_then(|i| Effort::ALL.get(i).copied())))
+        .build(k)
+        .key("agent-effort");
     col()
         .w_full()
         .gap(8.0)

@@ -39,14 +39,11 @@ pub fn view(app: &App, k: &Kit) -> El {
             body = body.child(card(app, need, k));
         }
     }
-    col()
-        .key("needs-pane")
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .child(header)
-        .child(separator(k))
-        .child(super::scrolling("needs-scroll", body))
+    col().key("needs-pane").w_full().grow(1.0).min_h(0.0).child(header).child(separator(k)).child(super::scrolling(
+        "needs-scroll",
+        body,
+        k,
+    ))
 }
 
 /// Nothing waits: say so, and what will show here.

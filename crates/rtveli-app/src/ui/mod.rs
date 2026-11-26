@@ -28,7 +28,6 @@ mod needs;
 mod palette;
 mod panes;
 mod plan;
-mod popmenu;
 mod rail;
 mod rules;
 mod settings;
@@ -52,7 +51,7 @@ use std::sync::OnceLock;
 use rtveli_core::{Place, Status};
 use rtveli_i18n::{mark, tr, trf};
 use rune::{Color, Cx, El, ScrollSpec, col, el, oklch, row, text};
-use rune_kit::{Button, ButtonVariant, Kit};
+use rune_kit::{Button, ButtonVariant, Kit, ScrollBar};
 
 use crate::app::{Accent, App, Pane, TextSize};
 pub use style::{dot, header_bar, separator};
@@ -248,7 +247,15 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     // The board and the Marketplace take the list's place: they have room for every column then.
     if app.left.is_open() && !matches!(app.pane, Pane::Board | Pane::Market) {
         let list = if app.pane == Pane::Settings { settings::nav(app, k) } else { sidebar::view(app, k) };
-        panes = panes.child(panes::docked("left", &app.left, |s: &mut App| &mut s.left, true, list, k));
+        panes = panes.child(panes::docked(
+            "left",
+            tr("Width of the list"),
+            &app.left,
+            |s: &mut App| &mut s.left,
+            true,
+            list,
+            k,
+        ));
     }
     let details = match (app.pane, app.selected_channel()) {
         (Pane::Chat, Some(channel)) if app.right_shown() => Some(details::view(app, channel, k)),
@@ -260,6 +267,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
         let panel = browser::view(app, k);
         row().w_full().grow(1.0).min_h(0.0).child(main).child(panes::docked(
             "browser-pane",
+            tr("Width of the browser"),
             &app.browser.pane,
             |s: &mut App| &mut s.browser.pane,
             false,
@@ -282,6 +290,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
             }
             Some(details) => row().w_full().grow(1.0).min_h(0.0).child(main).child(panes::docked(
                 "right",
+                tr("Width of the details"),
                 &app.right,
                 |s: &mut App| &mut s.right,
                 false,
@@ -320,6 +329,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     overlays.extend(details::overlays(app, k));
     overlays.extend(rail::overlays(app, k));
     overlays.extend(help::overlays(app, k));
+    overlays.extend(settings::overlays(app, k));
     overlays.extend(palette::overlays(app, k));
     overlays.extend(shortcuts::overlays(app, k));
     overlays.extend(context::overlays(app, k));
@@ -490,11 +500,19 @@ pub fn plan_used(app: &App, kind: rtveli_core::model::ProviderKind) -> Option<f3
     app.core.plan_usage(kind).iter().map(|w| w.used_percent / 100.0).reduce(f32::max)
 }
 
-/// `content`, scrolling in the space left to it, keyed `key`. Padding goes on `content`, never on
-/// the scroller: a scroller doesn't count its own bottom padding, so the end of a page would sit
-/// flush against the window, cut off, with nothing left to scroll.
-pub fn scrolling(key: impl Into<String>, content: El) -> El {
-    col().key(key.into()).w_full().child(content).scroll(ScrollSpec { stick_bottom: false }).grow(1.0).min_h(0.0)
+/// `content`, scrolling in the space left to it, keyed `key`, with the kit's scroll bar (shown as
+/// the computer's "Show scroll bars" setting says). Padding goes on `content`, never on the
+/// scroller: a scroller doesn't count its own bottom padding, so the end of a page would sit flush
+/// against the window, cut off, with nothing left to scroll.
+pub fn scrolling(key: impl Into<String>, content: El, k: &Kit) -> El {
+    col()
+        .key(key.into())
+        .w_full()
+        .child(content)
+        .scroll(ScrollSpec { stick_bottom: false })
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll_bar(k)
 }
 
 /// A path as people read it: the home folder as `~`.

@@ -5,7 +5,7 @@ use rtveli_core::model::{CatalogAgent, CatalogApp, CatalogSkill};
 use rtveli_i18n::{tr, trf};
 use rune::{El, col, row, spacer, text};
 use rune_kit::glyphs::SEARCH;
-use rune_kit::{Button, ButtonVariant, Kit, TextInput};
+use rune_kit::{Button, ButtonVariant, Kit, SegmentedControl, TextInput};
 
 use super::style::{self, M, S};
 use super::{avatar, icons};
@@ -84,18 +84,19 @@ pub fn view(app: &App, k: &Kit) -> El {
                         .w_full()
                         .gap(M)
                         .center_y()
-                        .child(style::segmented(
-                            "market-tab",
-                            tr("Marketplace"),
-                            &tabs,
-                            chosen,
-                            false,
-                            |s: &mut App, i| s.set_market_tab(MarketTab::ALL[i]),
-                            k,
-                        ))
+                        .child(
+                            SegmentedControl::new(&tabs, chosen)
+                                .label(tr("Marketplace"))
+                                .as_tabs()
+                                .fit()
+                                .on_pick(|s: &mut App, i, _| s.set_market_tab(MarketTab::ALL[i]))
+                                .build(k)
+                                .key("market-tab"),
+                        )
                         .child(text(intro).font(k.ty.small).color(k.c.text_muted).wrap().grow(1.0).shrink()),
                 )
                 .child(body),
+            k,
         ))
 }
 

@@ -5,7 +5,10 @@ use rtveli_core::Usage;
 use rtveli_core::model::{Agent, AgentId, Channel, ChannelKind, PermissionRequest, Timestamp};
 use rtveli_i18n::{tr, trf, trn};
 use rune::{El, ScrollSpec, col, row, spacer, text, text_input};
-use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit};
+use rune_kit::{
+    Button, ButtonVariant, IconButton, IconButtonVariant, Kit, Menu, MenuItem, Placement, PopupItem, PopupList,
+    ScrollBar,
+};
 
 use super::{avatar, header_bar, message, separator, status_label, style};
 use crate::app::{App, Suggestion};
@@ -169,6 +172,7 @@ fn conversation(app: &App, channel: &Channel, k: &Kit) -> El {
         .on_at_bottom(|s: &mut App, at| s.scrolled(at))
         .grow(1.0)
         .min_h(0.0)
+        .scroll_bar(k)
 }
 
 /// Older messages are there: they come as this row scrolls into view, or on a press.
@@ -655,7 +659,7 @@ fn model_chip(app: &App, k: &Kit) -> Option<El> {
         .label(trf("Model: {model}", &[("model", &label)]))
         .max_w(220.0)
         .on_press(App::toggle_model_menu);
-    Some(chip)
+    Some(style::menu_trigger("model", app.model_menu, chip, k))
 }
 
 /// The model menu over the message box: the agent's own model, then each one its provider
@@ -667,91 +671,93 @@ pub fn model_overlays(app: &App, k: &Kit) -> Vec<El> {
     let Some(agent) = app.chip_agent().and_then(|a| app.core.agent(a)) else { return Vec::new() };
     let kind = app.core.active_provider(agent.id).map_or_else(|| agent.spec.provider.kind(), |p| p.kind());
     let own = agent.spec.provider.model().filter(|m| !m.is_empty()).map(String::from);
-    let mut rows = vec![super::popmenu::caption(
-        tr("Model for this message"),
-        Some(trf("{name} goes back to its own after it.", &[("name", agent.name())])),
-        k,
-    )];
-    rows.push(super::popmenu::divider(k));
     let own_label = match &own {
         Some(model) => trf("Its own ({model})", &[("model", model)]),
         None => tr("Its own"),
     };
     let current = app.composer_model.clone();
-    let mark = |chosen: bool| if chosen { &super::icons::CHECK } else { &super::icons::SPARKLES };
-    rows.push(super::popmenu::item(
-        "model-own",
-        mark(current.is_none()),
-        own_label,
-        |s: &mut App| s.pick_model(None),
-        k,
-    ));
+    let mut menu = Menu::new("model")
+        .label(tr("Model for this message"))
+        .open(true)
+        .placement(Placement::TopStart)
+        .min_width(260.0)
+        .group_label(tr("Model for this message"))
+        .item(
+            MenuItem::new(own_label)
+                .key("model-own")
+                .checked(current.is_none())
+                .on_select(|s: &mut App| s.pick_model(None)),
+        )
+        .on_close(App::close_model_menu);
     let models = app.core.models(kind);
     if models.is_empty() {
-        rows.push(super::popmenu::caption(tr("Its models show once it has started here."), None, k));
+        menu = menu.group_label(tr("Its models show once it has started here."));
     }
     for (i, model) in models.iter().enumerate() {
         let id = model.id.clone();
         let chosen = current.as_deref() == Some(id.as_str());
         let label = if model.name == model.id { model.id.clone() } else { format!("{} ({})", model.name, model.id) };
-        rows.push(super::popmenu::item(
-            &format!("model-{i}"),
-            mark(chosen),
-            label,
-            move |s: &mut App| s.pick_model(Some(id.clone())),
-            k,
-        ));
+        menu = menu.item(
+            MenuItem::new(label)
+                .key(format!("model-{i}"))
+                .checked(chosen)
+                .on_select(move |s: &mut App| s.pick_model(Some(id.clone()))),
+        );
     }
-    super::popmenu::overlays("model-menu", "model-chip", rune_kit::Placement::TopStart, App::close_model_menu, rows, k)
+    style::menu_layer(menu, k)
 }
 
-/// After an `@`: the agents and files it could be, the chosen one marked.
+/// After an `@` or a `/`: the agents, files and skills it could be, the chosen one marked. The
+/// list takes no focus: typing, the arrows and Return stay with the message box.
 fn suggestions(app: &App, k: &Kit) -> Option<El> {
     let items = app.suggestions();
     if items.is_empty() {
         return None;
     }
     let chosen = app.suggest.chosen.min(items.len() - 1);
-    let mut list = col()
-        .key("suggestions")
-        .role("listbox")
-        .w_full()
-        .padding(4.0)
-        .gap(1.0)
-        .radius(12.0)
-        .fill(k.c.layer_01)
-        .border(1.0, k.c.border_weak);
-    for (i, item) in items.iter().enumerate() {
-        let (face, label, detail) = match item {
-            Suggestion::Agent(agent, name) => (avatar::agent(app, *agent, 20.0), name.clone(), tr("Agent")),
-            Suggestion::All => {
-                (rune::icon(&super::icons::USERS, 16.0).color(k.c.text_muted), "all".into(), tr("Everyone here"))
+    let rows: Vec<PopupItem> = items
+        .iter()
+        .enumerate()
+        .map(|(i, item)| {
+            let (face, label, detail) = match item {
+                Suggestion::Agent(agent, name) => (avatar::agent(app, *agent, 20.0), name.clone(), tr("Agent")),
+                Suggestion::All => {
+                    (rune::icon(&super::icons::USERS, 16.0).color(k.c.text_muted), "all".into(), tr("Everyone here"))
+                }
+                Suggestion::File(path) => {
+                    (rune::icon(&rune_kit::glyphs::FILE, 14.0).color(k.c.text_muted), path.clone(), tr("File"))
+                }
+                Suggestion::Skill(name, about) => {
+                    let about = if about.is_empty() { tr("Skill") } else { about.clone() };
+                    (rune::icon(&rune_kit::glyphs::SPARKLE, 14.0).color(k.c.text_muted), format!("/{name}"), about)
+                }
+            };
+            PopupItem::new(i.to_string(), label)
+                .description(detail)
+                .leading(row().size(20.0, 20.0).center().child(face).a11y_hidden())
+        })
+        .collect();
+    let list = PopupList::<App>::new("suggest", "")
+        .label(tr("Suggestions"))
+        .items(rows)
+        .active(Some(chosen))
+        .on_active(|s: &mut App, i| s.suggest.chosen = i)
+        .on_choose(|s: &mut App, id: &str, _| {
+            if let Ok(i) = id.parse() {
+                s.accept_suggestion(i);
             }
-            Suggestion::File(path) => {
-                (rune::icon(&rune_kit::glyphs::FILE, 14.0).color(k.c.text_muted), path.clone(), tr("File"))
-            }
-            Suggestion::Skill(name, about) => {
-                let about = if about.is_empty() { tr("Skill") } else { about.clone() };
-                (rune::icon(&rune_kit::glyphs::SPARKLE, 14.0).color(k.c.text_muted), format!("/{name}"), about)
-            }
-        };
-        let line = row()
-            .key(format!("suggest-{i}"))
-            .role("option")
-            .label(label.clone())
+        })
+        .build_list(k);
+    Some(
+        col()
+            .key("suggestions")
             .w_full()
-            .px(8.0)
-            .py(5.0)
-            .gap(8.0)
-            .radius(8.0)
-            .center_y()
-            .child(row().size(20.0, 20.0).center().child(face))
-            .child(text(label).font(k.ty.ui).color(k.c.text_base).truncate().grow(1.0).shrink())
-            .child(text(detail).font(k.ty.small).color(k.c.text_faint))
-            .on_press(move |s: &mut App| s.accept_suggestion(i));
-        list = list.child(if i == chosen { line.fill(super::style::selected(k)) } else { k.interactive(line) });
-    }
-    Some(list)
+            .padding(4.0)
+            .radius(12.0)
+            .fill(k.c.layer_01)
+            .border(1.0, k.c.border_weak)
+            .child(list),
+    )
 }
 
 /// The files attached to the message being written, each with a way to take it off.

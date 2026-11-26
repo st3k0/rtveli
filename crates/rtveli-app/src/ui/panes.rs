@@ -12,6 +12,8 @@ use crate::app::App;
 
 /// How wide the edge that resizes a pane is.
 const GRIP: f32 = 6.0;
+/// How far one arrow key, or a screen reader's increment, moves a pane's edge.
+const GRIP_STEP: f32 = 8.0;
 
 /// The button that folds the list away, or brings it back.
 pub fn left_toggle(app: &App, k: &Kit) -> El {
@@ -39,16 +41,18 @@ pub fn right_toggle(app: &App, k: &Kit) -> El {
 }
 
 /// A pane `state.width()` wide holding `content`, with the edge that resizes it: on its right
-/// for the list (`leading`), on its left for the details.
+/// for the list (`leading`), on its left for the details. `name` is what a screen reader calls
+/// the edge.
 pub fn docked(
     key: &str,
+    name: String,
     state: &PaneState,
     access: fn(&mut App) -> &mut PaneState,
     leading: bool,
     content: El,
     k: &Kit,
 ) -> El {
-    let grip = grip(key, state, access, leading);
+    let grip = grip(key, name, state, access, leading, k);
     // The list sits on the window's colour beside the chat's card, whose own edge is the line;
     // the details divide from the chat inside the card.
     let line = if leading { k.c.border_weak.alpha(0.0) } else { k.c.border_weak };
@@ -64,12 +68,28 @@ pub fn docked(
     el().key(key.to_string()).h_full().child(pane).child(grip.absolute(x, 0.0))
 }
 
-fn grip(key: &str, state: &PaneState, access: fn(&mut App) -> &mut PaneState, leading: bool) -> El {
+/// The edge that resizes a pane: dragged, or as a splitter whose value is the pane's width, which
+/// the arrow keys and a screen reader's increment and decrement step (as the kit's split view's
+/// grip does).
+fn grip(
+    key: &str,
+    name: String,
+    state: &PaneState,
+    access: fn(&mut App) -> &mut PaneState,
+    leading: bool,
+    k: &Kit,
+) -> El {
     let sign = if leading { 1.0 } else { -1.0 };
+    // A pane on the right widens as its edge moves left, so its edge runs from the right, as a
+    // right-to-left slider does: Left widens it, and a screen reader's increment still does.
+    let flow = if leading { rune::Direction::Ltr } else { rune::Direction::Rtl };
     el().key(format!("{key}-grip"))
+        .dir(flow)
         .role("separator")
-        .label(tr("Resize"))
+        .label(name)
         .range_value(f64::from(state.width()), f64::from(state.min_width()), f64::from(state.max_width()))
+        .range_step(f64::from(GRIP_STEP))
+        .focus_ring(2.0, 0.0, k.c.border_focus)
         .w(GRIP)
         .h_full()
         .cursor(Cursor::ResizeColumn)
@@ -92,6 +112,15 @@ fn grip(key: &str, state: &PaneState, access: fn(&mut App) -> &mut PaneState, le
         })
         .on_double_press(move |s: &mut App| {
             access(s).reset_width();
+            s.keep_panes();
+        })
+        .on_step(move |s: &mut App, steps, _| {
+            let p = access(s);
+            p.set_width(p.width() + steps as f32 * GRIP_STEP);
+            s.keep_panes();
+        })
+        .on_set_value(move |s: &mut App, value, _| {
+            access(s).set_width(value as f32);
             s.keep_panes();
         })
 }

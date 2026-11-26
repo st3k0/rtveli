@@ -2,37 +2,32 @@
 
 use rtveli_i18n::{mark, tr};
 use rune::{El, el, row};
-use rune_kit::{Kit, Switch};
+use rune_kit::{Kit, SegmentedControl, Select, SelectAppearance, Switch};
 
 use super::section;
 use crate::app::{Accent, App, TextSize, Theme};
 use crate::ui::style;
 
+/// The language field's width, and its list's: room for "Match the system" in any language.
+const LANGUAGE_W: f32 = 220.0;
+
 pub fn view(app: &App, k: &Kit) -> Vec<El> {
     vec![appearance(app, k), language(app, k), notifications(app, k)]
 }
 
+/// The language list, open over the page.
+pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
+    let mut layer = Vec::new();
+    if app.language_list_open() {
+        let _ = language_select(app).build(&style::raised(k), &mut layer);
+    }
+    layer
+}
+
 /// The language the window speaks: the system's, or one chosen.
 fn language(app: &App, k: &Kit) -> El {
-    let mut names = vec![tr("Match the system")];
-    names.extend(rtveli_i18n::LANGUAGES.iter().map(|l| l.name.to_string()));
-    let chosen = match &app.prefs.language {
-        None => Some(0),
-        Some(id) => rtveli_i18n::LANGUAGES.iter().position(|l| l.id == id).map(|i| i + 1),
-    };
-    // Each segment as wide as its longest name, so none is cut ("Match the sy…").
-    let picker = style::segmented(
-        "language",
-        tr("Language"),
-        &names,
-        chosen,
-        false,
-        |s: &mut App, i| {
-            let language = i.checked_sub(1).and_then(|i| rtveli_i18n::LANGUAGES.get(i)).map(|l| l.id.to_string());
-            s.set_language(language);
-        },
-        k,
-    );
+    // The list is built among the overlays; here only the field it drops from.
+    let picker = language_select(app).build(k, &mut Vec::new());
     let row = style::setting_row(
         "setting-language".into(),
         tr("Language"),
@@ -41,6 +36,37 @@ fn language(app: &App, k: &Kit) -> El {
         k,
     );
     section(mark("Language"), style::card_list(vec![row], k), k)
+}
+
+/// The system's language, then every one Rtveli speaks, as a list that scrolls once there are
+/// more than fit.
+fn language_select(app: &App) -> Select {
+    let mut names = vec![tr("Match the system")];
+    names.extend(rtveli_i18n::LANGUAGES.iter().map(|l| l.name.to_string()));
+    let current = match &app.prefs.language {
+        None => Some(0),
+        Some(id) => rtveli_i18n::LANGUAGES.iter().position(|l| l.id == id).map(|i| i + 1),
+    };
+    let current = current.and_then(|i| names.get(i)).cloned();
+    let choices = names.clone();
+    Select::new("language", &names)
+        .label(tr("Language"))
+        .appearance(SelectAppearance::Field)
+        .width(LANGUAGE_W)
+        .menu_width(LANGUAGE_W)
+        .current(current.as_deref())
+        .open(app.language_menu)
+        .step_closed(true)
+        .on_toggle(App::toggle_language_menu)
+        .on_close(App::close_language_menu)
+        .on_choose(move |s: &mut App, name: &str, _| {
+            let picked = choices.iter().position(|n| n == name);
+            let language = picked
+                .and_then(|i| i.checked_sub(1))
+                .and_then(|i| rtveli_i18n::LANGUAGES.get(i))
+                .map(|l| l.id.to_string());
+            s.choose_language(language);
+        })
 }
 
 fn appearance(app: &App, k: &Kit) -> El {
@@ -53,30 +79,24 @@ fn appearance(app: &App, k: &Kit) -> El {
             "setting-theme".into(),
             tr("Theme"),
             tr("System follows your computer's light or dark setting."),
-            style::segmented(
-                "theme",
-                tr("Theme"),
-                &themes,
-                theme,
-                false,
-                |s: &mut App, i| s.set_theme(Theme::ALL[i]),
-                k,
-            ),
+            SegmentedControl::new(&themes, theme)
+                .label(tr("Theme"))
+                .fit()
+                .on_pick(|s: &mut App, i, _| s.set_theme(Theme::ALL[i]))
+                .build(k)
+                .key("theme"),
             k,
         ),
         style::setting_row(
             "setting-text-size".into(),
             tr("Text size"),
             tr("Large makes every word in the window a little bigger."),
-            style::segmented(
-                "text-size",
-                tr("Text size"),
-                &sizes,
-                size,
-                false,
-                |s: &mut App, i| s.set_text_size(TextSize::ALL[i]),
-                k,
-            ),
+            SegmentedControl::new(&sizes, size)
+                .label(tr("Text size"))
+                .fit()
+                .on_pick(|s: &mut App, i, _| s.set_text_size(TextSize::ALL[i]))
+                .build(k)
+                .key("text-size"),
             k,
         ),
         style::setting_row(

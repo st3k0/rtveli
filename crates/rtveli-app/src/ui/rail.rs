@@ -6,9 +6,9 @@ use rtveli_core::Status;
 use rtveli_core::model::ProviderKind;
 use rtveli_i18n::{mark, tr, trf};
 use rune::{Color, El, Icon, col, el, icon, row, spacer};
-use rune_kit::{Kit, Placement};
+use rune_kit::{Kit, Menu, MenuItem, Placement};
 
-use super::{icons, logos, popmenu};
+use super::{icons, logos};
 use crate::app::{App, Pane, Section, short_label};
 
 pub const WIDTH: f32 = 56.0;
@@ -53,12 +53,21 @@ pub fn view(app: &App, k: &Kit) -> El {
             App::open_settings,
             k,
         ))
-        .child(button(
-            "rail-help",
-            &tr("Help"),
-            icon(&icons::CIRCLE_HELP, 20.0).color(if app.help_menu { k.c.text_base } else { k.c.text_muted }),
+        .child(slot(
+            super::style::menu_trigger(
+                "help",
+                app.help_menu,
+                tile(
+                    "rail-help",
+                    &tr("Help"),
+                    icon(&icons::CIRCLE_HELP, 20.0).color(if app.help_menu { k.c.text_base } else { k.c.text_muted }),
+                    app.help_menu,
+                    App::toggle_help_menu,
+                    k,
+                ),
+                k,
+            ),
             app.help_menu,
-            App::toggle_help_menu,
             k,
         ))
         .child(row().w(WIDTH).justify_center().child(super::topbar::workspace_tile(app, k)))
@@ -81,7 +90,7 @@ fn create_button(app: &App, k: &Kit) -> El {
         .child(icon(&icons::PLUS, 20.0).color(k.c.text_base))
         .on_press(App::toggle_create_menu);
     let tile = if app.create_menu { tile.fill(super::style::selected(k)) } else { k.interactive(tile) };
-    row().w(WIDTH).justify_center().child(tile)
+    row().w(WIDTH).justify_center().child(super::style::menu_trigger("create", app.create_menu, tile, k))
 }
 
 /// The + menu, while open.
@@ -90,24 +99,22 @@ pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
         return Vec::new();
     }
     let entry = |key: &str, glyph: &'static Icon, label: &str, make: fn(&mut App)| {
-        popmenu::item(
-            key,
-            glyph,
-            tr(label),
-            move |s: &mut App| {
-                s.create_menu = false;
-                make(s);
-            },
-            k,
-        )
+        MenuItem::new(tr(label)).key(key).icon(glyph).on_select(move |s: &mut App| {
+            s.create_menu = false;
+            make(s);
+        })
     };
-    let rows = vec![
-        entry("new-channel", &icons::HASH, mark("New channel"), App::new_channel),
-        entry("new-agent", &icons::BOT, mark("New agent"), App::new_agent),
-        entry("new-task", &icons::LIST_TODO, mark("New task"), App::new_task),
-        entry("new-workflow", &icons::WORKFLOW, mark("New workflow"), App::new_workflow),
-    ];
-    popmenu::overlays("create", "rail-new", Placement::RightStart, App::close_create_menu, rows, k)
+    let menu = Menu::new("create")
+        .label(tr("New…"))
+        .open(true)
+        .placement(Placement::RightStart)
+        .min_width(super::style::MENU)
+        .item(entry("new-channel", &icons::HASH, mark("New channel"), App::new_channel))
+        .item(entry("new-agent", &icons::BOT, mark("New agent"), App::new_agent))
+        .item(entry("new-task", &icons::LIST_TODO, mark("New task"), App::new_task))
+        .item(entry("new-workflow", &icons::WORKFLOW, mark("New workflow"), App::new_workflow))
+        .on_close(App::close_create_menu);
+    super::style::menu_layer(menu, k)
 }
 
 /// What waits for you, from every chat, with how many things do.
@@ -205,6 +212,11 @@ fn attention(app: &App, section: Section, k: &Kit) -> Option<Color> {
 
 /// A rail button: 40 points square, filled and marked on the left when chosen.
 fn button(key: &str, label: &str, face: El, chosen: bool, press: impl Fn(&mut App) + 'static, k: &Kit) -> El {
+    slot(tile(key, label, face, chosen, press, k), chosen, k)
+}
+
+/// A rail button's square.
+fn tile(key: &str, label: &str, face: El, chosen: bool, press: impl Fn(&mut App) + 'static, k: &Kit) -> El {
     let tile = row()
         .key(key.to_string())
         .role("button")
@@ -216,7 +228,11 @@ fn button(key: &str, label: &str, face: El, chosen: bool, press: impl Fn(&mut Ap
         .center()
         .child(face)
         .on_press(press);
-    let tile = if chosen { tile.fill(super::style::selected(k)) } else { k.interactive(tile) };
+    if chosen { tile.fill(super::style::selected(k)) } else { k.interactive(tile) }
+}
+
+/// A rail button's place in the rail, with the mark beside it when it's chosen.
+fn slot(tile: El, chosen: bool, k: &Kit) -> El {
     let mark = el().w(3.0).h(if chosen { 20.0 } else { 0.0 }).radius(1.5).fill(k.c.text_base);
     row().w(WIDTH).center_y().child(mark).child(row().grow(1.0).justify_center().child(tile)).child(el().w(3.0))
 }

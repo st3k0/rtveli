@@ -4,7 +4,7 @@
 use rtveli_core::model::WaitFor;
 use rtveli_i18n::{mark, tr, trf, trn};
 use rune::{El, Icon, row, text};
-use rune_kit::{Field, Kit, TextArea, TextInput};
+use rune_kit::{Field, Kit, SegmentedControl, TextArea, TextInput};
 
 use super::{avatar, form, icons, style};
 use crate::app::workflow_canvas::CHIP_GAP;
@@ -245,15 +245,12 @@ pub(super) fn field(app: &App, i: usize, k: &Kit) -> El {
 
 /// A Wait's choice of For (some minutes) or Until (a time of day), and the field for it.
 fn wait_field(app: &App, step: &StepFields, i: usize, k: &Kit) -> El {
-    let choice = style::segmented(
-        "step-wait",
-        tr("Wait"),
-        &[tr("For"), tr("Until")],
-        Some(usize::from(step.until)),
-        false,
-        move |s: &mut App, n| s.set_step_wait_until(i, n == 1),
-        k,
-    );
+    let choice = SegmentedControl::new(&[tr("For"), tr("Until")], Some(usize::from(step.until)))
+        .label(tr("Wait"))
+        .fit()
+        .on_pick(move |s: &mut App, n, _| s.set_step_wait_until(i, n == 1))
+        .build(k)
+        .key("step-wait");
     let (input, help) = if step.until {
         let time = TextInput::new(&step.time)
             .placeholder("09:00")

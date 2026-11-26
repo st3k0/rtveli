@@ -268,6 +268,8 @@ pub struct App {
     pub market: MarketView,
     /// The rail's help menu is open.
     pub help_menu: bool,
+    /// General settings' list of languages is open.
+    pub language_menu: bool,
     /// The What's new sheet is open.
     pub whats_new: bool,
     /// A model picked for the message being written, instead of its agent's own.
@@ -446,6 +448,7 @@ impl App {
             details_menu: false,
             market: MarketView::default(),
             help_menu: false,
+            language_menu: false,
             whats_new: false,
             composer_model: None,
             model_menu: false,
@@ -736,6 +739,26 @@ impl App {
         self.apply_language();
     }
 
+    pub fn toggle_language_menu(&mut self) {
+        self.language_menu = !self.language_menu;
+    }
+
+    pub fn close_language_menu(&mut self) {
+        self.language_menu = false;
+    }
+
+    /// The language list shows only on Settings' General part. A shortcut can leave the page with
+    /// it open (keys reach the window under a list), so leaving takes it away with the page.
+    pub fn language_list_open(&self) -> bool {
+        self.language_menu && self.pane == Pane::Settings
+    }
+
+    /// A language picked from the list in Settings, which closes.
+    pub fn choose_language(&mut self, language: Option<String>) {
+        self.language_menu = false;
+        self.set_language(language);
+    }
+
     /// Use the chosen language's words, or the system's.
     pub fn apply_language(&self) {
         let system = rtveli_i18n::system_languages();
@@ -797,6 +820,7 @@ impl App {
     /// Show a part of Settings. Addresses shown once go with the part they were made in.
     pub fn choose_settings_tab(&mut self, tab: SettingsTab) {
         self.settings_tab = tab;
+        self.language_menu = false;
         self.look_at_browse(tab);
         self.confirming = None;
         self.reset_secrets();
