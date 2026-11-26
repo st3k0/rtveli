@@ -440,6 +440,8 @@ dialog .checks input { width: auto; }
   .sidebar { width: auto; max-height: 42vh; border-right: none; border-bottom: 1px solid var(--border); }
   .column { padding: 0 12px; }
   .chat-head { padding: 8px 12px; }
+  button.steer .label { display: none; }
+  .aside { left: 12px; right: 12px; max-height: 60vh; }
 }
 
 /* Checkpoints and permission rules */
@@ -677,6 +679,31 @@ dialog .inline input { flex: 1; min-width: 0; }
 .theirs .reply-quote { align-self: flex-start; }
 .time-row { display: inline-flex; gap: 6px; align-items: baseline; }
 .time.edited { font-style: italic; }
+.time-row > .time + .time::before { content: "·"; margin-right: 6px; font-style: normal; }
+.time.steered { display: inline-flex; gap: 4px; align-items: center; }
+.time.steered svg { color: var(--info); }
+/* Steer, by Send: words with an icon; only the icon in a narrow window. */
+button.steer { display: inline-flex; gap: 6px; align-items: center; }
+/* A side answer: floats over the bottom of the chat, as wide as the column, as the desktop's
+   `style::floating`; the answer scrolls inside it. */
+.aside { position: absolute; left: 20px; right: 20px; bottom: calc(100% + 8px); z-index: 4; display: flex; flex-direction: column; max-height: 50vh; border-radius: var(--r-card); background: var(--float); box-shadow: var(--float-shadow); overflow: hidden;
+  --hover: color-mix(in oklab, var(--float), var(--ink) 6%); }
+.aside-head { display: flex; gap: 8px; align-items: center; min-height: 34px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--border); flex: none; }
+.aside-title { font: 500 var(--small) var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.aside-head .grow { flex: 1; }
+.aside-tab { position: relative; padding: 2px; border: none; background: none; box-shadow: none; border-radius: 50%; display: inline-flex; opacity: 0.7; }
+.aside-tab:hover { opacity: 1; filter: none; }
+.aside-tab.more { border-radius: var(--r-chip); padding: 0 6px; font: 500 var(--small) var(--sans); color: var(--muted); }
+.aside-tab .mark.spinner { position: absolute; right: -3px; bottom: -3px; }
+.aside-sub { margin: 6px 12px 0; color: var(--faint); font: var(--small) var(--sans); flex: none; }
+.aside-body { padding: 6px 12px 0; overflow-y: auto; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
+.aside-asked { color: var(--muted); font: var(--small) var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.aside-state { display: flex; gap: 8px; align-items: center; color: var(--muted); font: var(--small) var(--sans); flex-wrap: wrap; }
+.aside-state.faint { color: var(--faint); }
+.aside-state.bad { color: var(--bad); }
+.aside-actions { display: flex; gap: 2px; }
+.aside-form { display: flex; gap: 8px; align-items: flex-end; padding: 8px 12px 10px; flex: none; }
+.aside-form textarea { resize: none; max-height: 120px; }
 #edit-text { width: 100%; }
 .pull-box { display: flex; gap: 10px; align-items: center; border: 1px solid var(--border); border-radius: var(--radius); background: var(--tone); padding: 10px 12px; margin: 10px 0; }
 .pull-box .grow { flex: 1; }

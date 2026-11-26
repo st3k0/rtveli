@@ -12,8 +12,11 @@ questions, workflow approvals (with a note when you reject one), agents' questio
 attachments, `@` mentions, Stop, and notifications while the app is open or just left. Under the
 message box, **Plan first**, **Ask
 several** (in a channel, then **Keep this one** or **Keep and merge** on the attempts card) and,
-for a message to one agent, the model that answers it. What waits for a busy agent can go sooner
-or later, run now or be taken out, and owners can pause the agent; holding a message offers
+for a message to one agent, the model that answers it. While the one agent a message goes to is
+working, **Steer** beside Send adds it to the work under way instead of queueing it, and **Ask on
+the side** (the bubble with a question mark, or the agent's menu) asks an agent about the chat
+with the answer in a card only you see. What waits for a busy agent can go sooner or later, be
+steered in, run now or be taken out, and owners can pause the agent; holding a message offers
 **Fork from here** to owners. The chat's title opens its details: an agent's face, status and the
 step it's on while it works, with Pause and **Export chat…** in its … menu; a channel's members
 and how each is. A drawer over the chats opens the workflows (when each runs,

@@ -41,7 +41,10 @@
       "at": 1762855260000,
       "body": {
         "type": "user",
-        "text": "Typed at the computer."
+        "text": "Typed at the computer.",
+        "steered": [
+          1
+        ]
       }
     },
     {

@@ -25,6 +25,8 @@ pub struct Palette {
 pub enum Target {
     Channel(ChannelId),
     Agent(AgentId),
+    /// A side question to an agent of the open chat.
+    Aside(AgentId),
     Workflow(WorkflowId),
     /// A message, in its channel.
     Message(SearchHit),
@@ -138,6 +140,17 @@ impl App {
             (Target::ToggleRight, if self.right_shown() { tr("Hide details") } else { tr("Show details") }, true),
         ];
         items.truncate(if query.is_empty() { 6 } else { NAMES });
+        // Asking on the side is about the open chat, so it lists only its agents.
+        if self.pane == Pane::Chat
+            && let Some(channel) = self.selected_channel()
+        {
+            for agent in channel.spec.members.iter().filter_map(|&a| self.core.agent(a)) {
+                let title = trf("Ask {name} on the side…", &[("name", agent.name())]);
+                if named(&title) {
+                    items.push(Item { target: Target::Aside(agent.id), title, detail: tr("Action") });
+                }
+            }
+        }
         items.extend(
             actions
                 .into_iter()
@@ -179,6 +192,7 @@ impl App {
         match item.target {
             Target::Channel(channel) => self.open_channel(channel),
             Target::Agent(agent) => self.open_agent(agent),
+            Target::Aside(agent) => self.ask_on_the_side(agent),
             Target::Workflow(workflow) => self.edit_workflow(workflow),
             Target::NewAgent => self.new_agent(),
             Target::NewChannel => self.new_channel(),

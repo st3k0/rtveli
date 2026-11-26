@@ -91,7 +91,13 @@ impl Core {
             })
             .collect();
         let conversation = self.conversations.get_mut(&channel_id).ok_or(StoreError::NoSuchChannel(channel_id))?;
-        let body = MessageBody::User { text: text.to_string(), attachments, reply_to: None, edited: None };
+        let body = MessageBody::User {
+            text: text.to_string(),
+            attachments,
+            reply_to: None,
+            edited: None,
+            steered: Vec::new(),
+        };
         let id = conversation.push(&self.store, author, body)?.id;
         let card = MessageBody::Attempts { text: text.to_string(), attempts, kept: None, by: None };
         let card = conversation.push(&self.store, Author::System, card)?.id;

@@ -35,6 +35,21 @@ pub enum Trigger<'a> {
     Workflow { workflow: &'a str, text: &'a str, branched: Option<&'a Branched>, decide: bool },
     /// Someone answered the agent's plan: carry it out, or change it. The text says which.
     Plan(&'a str),
+    /// A person steered the agent's work, and the words couldn't go into its turn as it ran:
+    /// the turn was stopped for them (`interrupted`), or had just ended. It carries on with the
+    /// same task.
+    Steer { text: &'a str, from: Option<&'a str>, interrupted: bool },
+    /// A person asks the agent something on the side, in a session of its own: the answer goes
+    /// to them alone.
+    Aside { text: &'a str, from: Option<&'a str> },
+}
+
+/// What a person's steering says to an agent whose turn takes it as it runs.
+pub fn steer_now(text: &str, from: Option<&str>) -> String {
+    format!(
+        "{} adds this while you work. Take it into account and carry on with your task:\n{text}",
+        from.unwrap_or("The user")
+    )
 }
 
 /// Why a workflow's run came to a step by a branch rather than going on as usual.
@@ -299,6 +314,23 @@ impl Prompt<'_> {
                 format!("The workflow \u{201c}{workflow}\u{201d} asks you to do this:\n{text}\n\n{because}{ending}")
             }
             Trigger::Plan(text) => text.to_string(),
+            Trigger::Steer { text, from, interrupted: true } => format!(
+                "Rtveli stopped your turn so {} could add this to the task you were working on:\n{text}\n\n\
+                 Carry on with that same task from where you stopped, taking this into account. Check what is \
+                 already done before doing it again.",
+                from.unwrap_or("the user")
+            ),
+            Trigger::Steer { text, from, interrupted: false } => format!(
+                "While you were working, {} added this to the task:\n{text}\n\nTake it into account, and carry on \
+                 with the same task if anything is left to do.",
+                from.unwrap_or("the user")
+            ),
+            Trigger::Aside { text, from } => format!(
+                "{} asks you a side question. Answer it from the conversation above and what you can read. \
+                 Don't change anything: no edits, and no commands that change anything. Your answer goes only to \
+                 them, not into the conversation.\n\n{text}",
+                from.unwrap_or("The user")
+            ),
             Trigger::Resume { reason, decide } => {
                 let answer = if decide { format!("\n{DECIDE_LINE}") } else { String::new() };
                 format!(
@@ -320,7 +352,7 @@ pub(crate) fn history_line(message: &Message, reader: &Agent) -> Option<String> 
         Author::System => "Rtveli".to_string(),
     };
     let line = match &message.body {
-        MessageBody::User { text, attachments, reply_to, edited } => {
+        MessageBody::User { text, attachments, reply_to, edited, .. } => {
             let re = reply_to.as_ref().map(|r| format!(" (replying to {})", r.author)).unwrap_or_default();
             let re = if edited.is_some() { format!("{re} (edited)") } else { re };
             let files: Vec<String> = attachments.iter().map(|a| a.path.display().to_string()).collect();
@@ -788,5 +820,69 @@ mod tests {
         assert!(text.contains("(10 earlier messages left out)"));
         assert!(!text.contains("User: m9 ") && text.contains("User: m10 "));
         assert!(text.contains("…"), "long messages are clipped");
+    }
+
+    #[test]
+    fn steering_says_who_adds_what_and_to_carry_on() {
+        assert_eq!(
+            steer_now("Use the blue one.", Some("Lela")),
+            "Lela adds this while you work. Take it into account and carry on with your task:\nUse the blue one."
+        );
+        let ada = agent(1, "Ada", "");
+        let dm = channel(ChannelKind::Direct, "Ada", "");
+        let prompt = |interrupted| Prompt {
+            agent: &ada,
+            channel: &dm,
+            others: &[],
+            team_tools: true,
+            browser: false,
+            pages: false,
+            branch: None,
+            memory: &[],
+            fresh: false,
+            history: &[],
+            trigger: Trigger::Steer { text: "Use the blue one.", from: None, interrupted },
+            folder: None,
+        };
+        assert_eq!(
+            prompt(true).render(),
+            "Rtveli stopped your turn so the user could add this to the task you were working on:\n\
+             Use the blue one.\n\nCarry on with that same task from where you stopped, taking this into account. \
+             Check what is already done before doing it again."
+        );
+        assert_eq!(
+            prompt(false).render(),
+            "While you were working, the user added this to the task:\nUse the blue one.\n\nTake it into \
+             account, and carry on with the same task if anything is left to do."
+        );
+    }
+
+    #[test]
+    fn a_side_question_comes_after_the_conversation_and_says_who_sees_the_answer() {
+        let ada = agent(1, "Ada", "");
+        let dm = channel(ChannelKind::Direct, "Ada", "");
+        let history = [message(Author::User, MessageBody::user("Fix the test"))];
+        let prompt = Prompt {
+            agent: &ada,
+            channel: &dm,
+            others: &[],
+            team_tools: false,
+            browser: false,
+            pages: false,
+            branch: None,
+            memory: &[],
+            fresh: true,
+            history: &history,
+            trigger: Trigger::Aside { text: "Which test?", from: Some("Lela") },
+            folder: None,
+        };
+        assert_eq!(
+            prompt.render(),
+            "You are Ada, an AI agent working for the user in the Rtveli app.\n\n\
+             Your conversation with the user so far, restored from Rtveli's history:\nUser: Fix the test\n\n\
+             Lela asks you a side question. Answer it from the conversation above and what you can read. Don't \
+             change anything: no edits, and no commands that change anything. Your answer goes only to them, not \
+             into the conversation.\n\nWhich test?"
+        );
     }
 }

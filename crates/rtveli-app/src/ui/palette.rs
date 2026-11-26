@@ -101,7 +101,7 @@ fn chosen_key(app: &App) -> String {
 
 fn line(app: &App, i: usize, item: &Item, chosen: bool, k: &Kit) -> El {
     let face = match &item.target {
-        Target::Agent(agent) => avatar::agent(app, *agent, 24.0),
+        Target::Agent(agent) | Target::Aside(agent) => avatar::agent(app, *agent, 24.0),
         Target::Message(hit) => match &hit.author {
             rtveli_core::model::Author::Agent(a) => avatar::agent(app, a.id, 24.0),
             _ => glyph(&icons::MESSAGE_SQUARE, k),

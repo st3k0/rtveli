@@ -82,6 +82,34 @@ waiting." `PauseAgent` keeps an agent in `Core::paused`: `try_start_next` starts
 `any_busy` doesn't count its waiting work, and a paused agent with work waiting is a `Need::Paused`.
 Like the queue, pausing isn't stored.
 
+**Steering** (`core/queue.rs`, `core/turns.rs`) adds a person's message to the turn under way instead
+of queueing it. `Command::Steer` posts it for the one agent it goes to; `Command::SteerQueued` takes
+a waiting message out of the queue (an agent that isn't working starts it next instead). The session
+gets `SessionCommand::Steer`, which each provider answers with `SessionEvent::Steered`: taken into
+the running turn, or not. What a turn couldn't take, it stops for, and the agent carries on in the
+same session with those words as its next prompt, told to keep to the same task; the stopped work
+isn't queued again. Only once the words have reached the agent (taken in, or the carry-on prompt
+sent) does the message's `steered` list name it, so a message for two agents names only the one
+that was working. Words taken into a turn are remembered by the session (`told`) and left out of
+its next prompt, so the agent doesn't hear them twice. If steering is dropped (a plan limit, the
+program exiting, Run now), the turn gets its "Stopped." note and the words go back first in the
+queue as an ordinary message; Stop drops them with the rest of the queue. A turn that ends while a
+steer is unanswered waits for the answer before anything follows it. Steering is refused while the
+running turn is a workflow's step (`StepNotSteerable`) and for waiting work that plans first or
+names a model (`SessionState.waiting` says which); a steer for a working agent that plans before
+acting is queued as an ordinary message. Members may send both commands.
+
+**Side questions** (`core/asides.rs`) ask an agent about a channel without adding to it.
+`Command::AskSideQuestion` opens a fresh session of the agent, on its provider, model and folder,
+beside its turn rather than in its queue, primed with the channel's last 30 messages and the
+question; it gets no team tools, browser or MCP servers, refuses every permission request, and is
+stopped if it starts changing files. The answer streams into a `SideQuestion` held in memory for
+the person who asked, one per person per agent. `Command::StopSideQuestion` stops it and keeps the partial answer;
+`Command::DismissSideQuestion` drops it. Stop all stops every running one, and deleting the agent or
+channel, taking the agent out of the channel or removing the person drops theirs. Nothing reaches
+the channel, the store's history or the agent's own session there. Its tokens go to the `usage`
+ledger like a turn's, and an agent its budget holds can't be asked. Members may ask.
+
 **Plans first.** A person's message for an agent with `plan_first` (or a `Send` with `plan`) queues
 `Work::Message { plan: true }`. That turn is told to plan (`prompt::plan_first`) and only looks:
 `SessionCommand::ReadOnly(true)` goes first, which ACP agents with a `plan` mode take through
@@ -263,6 +291,11 @@ itself. The native client uses the user's own `codex`, login, settings and model
   `authenticate` method (Gemini: "Log in with Google") and tells the user to finish it in the browser.
 - **Errors.** Adapters often say "Internal error" and hide the reason in `data.message`; Rtveli shows the
   innermost message.
+- **Steering.** Codex takes `SessionCommand::Steer` into the running turn with `turn/steer`;
+  ACP agents take it with `_session/steering` when their `initialize` reply offers it, as the
+  Claude Code adapter Rtveli starts does on its first protocol (its v2 surface doesn't serve steering,
+  so moving to it would mean the fallback). Every other provider answers `Steered { injected: false }`, and the core stops the turn and
+  carries on with the words as a prompt in the same session.
 - **Stopping.** Each agent program runs in its own process group, and stopping a session stops the whole
   group (TERM, then KILL after two seconds). Otherwise `npx`'s children outlive it, and a stopped agent
   could keep changing files and spending the plan.
@@ -455,7 +488,8 @@ client of it like the window.
   because clients read when the version moves and would otherwise read forever.
 - **The API** (`api.rs`) is small and typed: `GET /api/state` answers a `Snapshot` (agents with
   their status, channels with each member's session and the pending questions, workflows with their
-  runs, people, who you are, and each channel's latest entry as one line), `GET /api/channels/{id}` a
+  runs, people, who you are, each channel's latest entry as one line, and the reader's own side
+  questions, never anyone else's), `GET /api/channels/{id}` a
   channel's latest 300 messages (and whether older ones exist), or with `?epoch=…&since=…` only
   those added or changed since, `GET /api/channels/{id}/earlier?before=…` a page of 100 older ones
   (with `&to=…`, reaching back to that message at once, for a search hit),

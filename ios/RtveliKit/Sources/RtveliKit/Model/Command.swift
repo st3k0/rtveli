@@ -9,6 +9,17 @@ public enum Command: Encodable, Equatable, Sendable {
     case send(
         channel: ChannelID, text: String, attachments: [AttachmentID] = [], replyTo: MessageID? = nil, model: String? = nil,
         plan: Bool = false)
+    /// Post a message as steering, routed as `send` routes it: an agent at work takes it into the
+    /// turn it's on and carries on with that work; one that isn't working gets an ordinary
+    /// message. Refused while the turn is a workflow's step.
+    case steer(channel: ChannelID, text: String, attachments: [AttachmentID] = [], replyTo: MessageID? = nil)
+    /// Ask an agent something about the chat without adding to it: only the one who asks sees
+    /// the answer (`Snapshot.sideQuestions`), and it isn't kept.
+    case askSideQuestion(channel: ChannelID, agent: AgentID, text: String)
+    /// Stop the side question to an agent, keeping the answer so far (`stopped`).
+    case stopSideQuestion(agent: AgentID)
+    /// Stop the side question to an agent, or put its answer away.
+    case dismissSideQuestion(agent: AgentID)
     /// Ask two or three of the channel's agents the same thing at once, each on its own.
     case sendAttempts(channel: ChannelID, text: String, attachments: [AttachmentID] = [], agents: [AgentID])
     /// Keep one agent's attempt (owners); `merge` merges its branch too.
@@ -37,6 +48,8 @@ public enum Command: Encodable, Equatable, Sendable {
     case moveQueued(channel: ChannelID, item: WorkID, up: Bool)
     /// Run a waiting turn next, stopping the agent's running turn for it.
     case runQueuedNow(channel: ChannelID, item: WorkID)
+    /// Take a waiting message into the turn its agent is on, as steering.
+    case steerQueued(channel: ChannelID, item: WorkID)
     /// Pause an agent, or let it carry on (owners).
     case pauseAgent(agent: AgentID, paused: Bool)
     /// Answer an agent's plan: carry it out, change it (with what to change), or drop it.
@@ -146,6 +159,27 @@ public enum Command: Encodable, Equatable, Sendable {
             try c.encode("run_queued_now", forKey: .command)
             try c.encode(channel, forKey: .channel)
             try c.encode(item, forKey: .item)
+        case .steerQueued(let channel, let item):
+            try c.encode("steer_queued", forKey: .command)
+            try c.encode(channel, forKey: .channel)
+            try c.encode(item, forKey: .item)
+        case .steer(let channel, let text, let attachments, let replyTo):
+            try c.encode("steer", forKey: .command)
+            try c.encode(channel, forKey: .channel)
+            try c.encode(text, forKey: .text)
+            if !attachments.isEmpty { try c.encode(attachments, forKey: .attachments) }
+            try c.encodeIfPresent(replyTo, forKey: .replyTo)
+        case .askSideQuestion(let channel, let agent, let text):
+            try c.encode("ask_side_question", forKey: .command)
+            try c.encode(channel, forKey: .channel)
+            try c.encode(agent, forKey: .agent)
+            try c.encode(text, forKey: .text)
+        case .stopSideQuestion(let agent):
+            try c.encode("stop_side_question", forKey: .command)
+            try c.encode(agent, forKey: .agent)
+        case .dismissSideQuestion(let agent):
+            try c.encode("dismiss_side_question", forKey: .command)
+            try c.encode(agent, forKey: .agent)
         case .pauseAgent(let agent, let paused):
             try c.encode("pause_agent", forKey: .command)
             try c.encode(agent, forKey: .agent)

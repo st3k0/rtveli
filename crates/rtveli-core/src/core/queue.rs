@@ -1,5 +1,5 @@
 //! The work waiting for each agent in each channel, and steering it: cancelling a waiting turn,
-//! moving it up or down, running it now, and pausing an agent.
+//! moving it up or down, running it now, steering it into the running turn, and pausing an agent.
 
 use std::collections::{HashMap, VecDeque};
 
@@ -7,7 +7,7 @@ use rtveli_model::{AgentId, Author, ChannelId, MessageBody};
 use serde::{Deserialize, Serialize};
 
 use super::Core;
-use super::turns::{SessionKey, Work};
+use super::turns::{Requeue, SessionKey, Steer, Work};
 use crate::command::{CoreError, Outcome};
 
 /// A waiting turn's number, for steering it. Numbers count up while the core runs; the queue
@@ -130,6 +130,12 @@ pub struct Waiting {
     /// The message that asked for it, to go to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<rtveli_model::MessageId>,
+    /// It plans first: it can't be steered in.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub plan: bool,
+    /// A model picked for it alone: it can't be steered in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 /// How long a waiting turn's preview gets.
@@ -151,7 +157,12 @@ impl Waiting {
         if line.chars().count() > PREVIEW_CHARS {
             preview.push('…');
         }
-        Waiting { id: queued.id, kind, from, preview, message: queued.work.origin() }
+        let (plan, model) = match &queued.work {
+            Work::Message { plan, model, .. } => (*plan, model.clone()),
+            Work::Plan { plan, .. } => (*plan, None),
+            _ => (false, None),
+        };
+        Waiting { id: queued.id, kind, from, preview, message: queued.work.origin(), plan, model }
     }
 }
 
@@ -192,22 +203,56 @@ impl Core {
 
     /// Move `item` to the front and stop the agent's running turn, so it starts next.
     pub(super) fn run_queued_now(&mut self, channel: ChannelId, item: WorkId) -> Result<Outcome, CoreError> {
-        let (key, at) = self.queued_in(channel, item)?;
+        let (key, _) = self.queued_in(channel, item)?;
         if self.live.get(&key).is_some_and(|l| l.is_working() && l.run.is_some()) {
             return Err(CoreError::WorkflowStepRunning);
         }
+        // The running task doesn't go on with what steered it ahead of this: words its provider
+        // refused wait as messages of their own, after it. Those still unanswered may have gone
+        // into the turn already, so they aren't sent again.
+        self.drop_steering(key, Requeue::Carry);
+        let (key, at) = self.queued_in(channel, item)?;
         if let Some(line) = self.queue.lines.get_mut(&key)
             && let Some(queued) = line.remove(at)
         {
             line.push_front(queued);
         }
-        if self.live.get(&key).is_some_and(|l| l.is_working()) {
+        if self.live.get(&key).is_some_and(|l| l.holds_turn()) {
             let name = self.agent_ref(key.agent).name;
             self.note(channel, format!("Stopped {name}'s turn to start the next one now."));
             self.stop_turns_where(|k| *k == key);
         } else {
             self.start_next(key);
         }
+        Ok(Outcome::Done)
+    }
+
+    /// Take `item`, a person's message, out of the queue and into the turn its agent is on, as
+    /// steering. An agent that isn't working starts it next instead: there's nothing to steer.
+    pub(super) fn steer_queued(&mut self, channel: ChannelId, item: WorkId) -> Result<Outcome, CoreError> {
+        let (key, at) = self.queued_in(channel, item)?;
+        let live = self.live.get(&key);
+        let working = live.is_some_and(|l| l.is_working());
+        if working && live.is_some_and(|l| l.run.is_some()) {
+            return Err(CoreError::StepNotSteerable { name: self.agent_ref(key.agent).name });
+        }
+        let Some(line) = self.queue.lines.get_mut(&key) else { return Err(CoreError::NotWaiting) };
+        match line.get(at).map(|q| &q.work) {
+            Some(Work::Message { plan: false, model: None, .. }) => {}
+            Some(Work::Message { .. }) => return Err(CoreError::SteerCantPlan),
+            _ => return Err(CoreError::NotSteerable),
+        }
+        if !working {
+            if let Some(queued) = line.remove(at) {
+                line.push_front(queued);
+            }
+            self.start_next(key);
+            return Ok(Outcome::Done);
+        }
+        let Some(Queued { work: Work::Message { id, text, from, .. }, .. }) = line.remove(at) else {
+            return Err(CoreError::NotWaiting);
+        };
+        self.steer_turn(key, Steer { message: id, text, from });
         Ok(Outcome::Done)
     }
 

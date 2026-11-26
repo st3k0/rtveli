@@ -39,6 +39,10 @@ pub enum SessionEvent {
     Error(String),
     /// The agent program exited.
     Exited(Option<i32>),
+    /// The answer to [`SessionCommand::Steer`] `id`: the words went into the turn under way
+    /// (`injected`), or they didn't, because the provider can't take input mid-turn or no turn
+    /// was running. Every steer gets one answer, unless the program stops first.
+    Steered { id: u64, injected: bool },
 }
 
 /// The fields of a tool call that an update may change. `None` and empty mean unchanged.
@@ -89,4 +93,8 @@ pub enum SessionCommand {
     /// Agents with a read-only mode (an ACP `plan` mode, Codex's read-only sandbox) switch to it;
     /// the rest are kept to it by Rtveli refusing what they ask to do.
     ReadOnly(bool),
+    /// Add `text` to the turn under way, where the provider can take input mid-turn (Codex's
+    /// `turn/steer`, ACP's `_session/steering`). Answered with [`SessionEvent::Steered`]; when it
+    /// wasn't injected, the caller decides what follows (stop the turn, send it as a prompt).
+    Steer { id: u64, text: String },
 }

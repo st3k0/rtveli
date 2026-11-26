@@ -227,8 +227,35 @@ fn drive(
                 let target = wanted.or_else(|| own_model.clone());
                 next_model = target.filter(|t| current_model.as_deref() != Some(t.as_str()));
             }
+            SessionCommand::Steer { id, text } => {
+                let running = lock(turn).id.clone();
+                let Some(turn_id) = running else {
+                    emit.send(SessionEvent::Steered { id, injected: false });
+                    continue;
+                };
+                let reply = conn.request("turn/steer", steer_params(&thread_id, &turn_id, &text));
+                let emit = emit.clone();
+                // Codex refuses it once that turn is over (`expectedTurnId` no longer matches).
+                thread::spawn(move || match wait(reply) {
+                    Err(e) if e == crate::rpc::PROGRAM_STOPPED => {}
+                    Ok(_) => emit.send(SessionEvent::Steered { id, injected: true }),
+                    Err(e) => {
+                        tracing::info!("Codex did not take the steering: {e}");
+                        emit.send(SessionEvent::Steered { id, injected: false });
+                    }
+                });
+            }
         }
     }
+}
+
+/// `turn/steer`: more input for the turn under way, which must still be `turn_id`.
+fn steer_params(thread_id: &str, turn_id: &str, text: &str) -> Value {
+    json!({
+        "threadId": thread_id,
+        "expectedTurnId": turn_id,
+        "input": [{ "type": "text", "text": text, "text_elements": [] }],
+    })
 }
 
 fn model_options(list: &Value) -> Vec<ModelOption> {
@@ -564,6 +591,16 @@ mod tests {
         assert!(params["config"]["mcp_servers"]["rtveli"].get("tool_timeout_sec").is_none());
         let plain = thread_start_params(Path::new("/w"), None, None, &[]);
         assert!(plain.get("model").is_none() && plain["config"].get("model_reasoning_effort").is_none());
+    }
+
+    #[test]
+    fn steering_names_the_turn_it_is_for() {
+        let params = steer_params("th1", "tu7", "Use the blue one.");
+        assert_eq!(
+            params,
+            json!({ "threadId": "th1", "expectedTurnId": "tu7",
+                "input": [{ "type": "text", "text": "Use the blue one.", "text_elements": [] }] })
+        );
     }
 
     #[test]

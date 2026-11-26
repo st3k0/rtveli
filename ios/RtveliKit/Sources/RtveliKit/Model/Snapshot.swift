@@ -55,11 +55,15 @@ public struct Snapshot: Decodable, Equatable, Sendable {
     /// Agents asking to open pages on a site in the desktop app's browser panel: the needs of
     /// kind `page_site`.
     public var pageSites: [PageSite]
+    /// The side questions the person asked and hasn't put away, with their answers as far as
+    /// they've come: only theirs.
+    public var sideQuestions: [SideQuestion]
 
     enum CodingKeys: String, CodingKey {
         case me, people, agents, channels, workflows, skills, busy, desktop, models, needs
         case planUsage = "plan_usage"
         case agentsFolder = "agents_folder"
+        case sideQuestions = "side_questions"
     }
 
     public init(from decoder: Decoder) throws {
@@ -77,13 +81,14 @@ public struct Snapshot: Decodable, Equatable, Sendable {
         agentsFolder = try c.decodeIfPresent(String.self, forKey: .agentsFolder)
         browserWaits = try c.decodeIfPresent(Lossy<BrowserWait>.self, forKey: .needs)?.items ?? []
         pageSites = try c.decodeIfPresent(Lossy<PageSite>.self, forKey: .needs)?.items ?? []
+        sideQuestions = (try? c.decodeIfPresent(Lossy<SideQuestion>.self, forKey: .sideQuestions))?.items ?? []
     }
 
     init(
         me: Person?, people: [Person] = [], agents: [AgentState] = [], channels: [ChannelState] = [],
         workflows: [WorkflowState] = [], skills: [Skill] = [], models: [ProviderModels] = [], planUsage: [ProviderUsage] = [], busy: Bool = false,
         desktop: Bool = false, agentsFolder: String? = nil, browserWaits: [BrowserWait] = [],
-        pageSites: [PageSite] = []
+        pageSites: [PageSite] = [], sideQuestions: [SideQuestion] = []
     ) {
         self.me = me
         self.people = people
@@ -98,6 +103,7 @@ public struct Snapshot: Decodable, Equatable, Sendable {
         self.agentsFolder = agentsFolder
         self.browserWaits = browserWaits
         self.pageSites = pageSites
+        self.sideQuestions = sideQuestions
     }
 
     public var isOwner: Bool { me?.role == .owner }
@@ -396,14 +402,38 @@ public struct Waiting: Decodable, Hashable, Sendable, Identifiable {
     /// What it asks, cut short to one line.
     public var preview: String
     public var message: MessageID?
+    /// It plans first: it can't be steered in.
+    public var plan: Bool
+    /// A model picked for it alone: it can't be steered in either.
+    public var model: String?
 
-    public init(id: WorkID, kind: String, from: String? = nil, preview: String, message: MessageID? = nil) {
+    enum CodingKeys: String, CodingKey { case id, kind, from, preview, message, plan, model }
+
+    public init(
+        id: WorkID, kind: String, from: String? = nil, preview: String, message: MessageID? = nil, plan: Bool = false, model: String? = nil
+    ) {
         self.id = id
         self.kind = kind
         self.from = from
         self.preview = preview
         self.message = message
+        self.plan = plan
+        self.model = model
     }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(WorkID.self, forKey: .id)
+        kind = try c.decode(String.self, forKey: .kind)
+        from = try c.decodeIfPresent(String.self, forKey: .from)
+        preview = try c.decode(String.self, forKey: .preview)
+        message = try c.decodeIfPresent(MessageID.self, forKey: .message)
+        plan = (try? c.decodeIfPresent(Bool.self, forKey: .plan)) ?? false
+        model = try? c.decodeIfPresent(String.self, forKey: .model)
+    }
+
+    /// Whether it can go into the turn under way: a person's message, with no plan or model of its own.
+    public var steerable: Bool { kind == "message" && !plan && model == nil }
 }
 
 /// An agent asking before it does something.
@@ -460,6 +490,32 @@ public struct PageSite: Decodable, Hashable, Sendable {
     }
 }
 
+/// A side question: something the person asked an agent about a chat without adding to it, and
+/// the answer as far as it's come. Only the one who asked gets it.
+public struct SideQuestion: Decodable, Hashable, Sendable {
+    public var agent: AgentID
+    /// The chat whose conversation it's about.
+    public var channel: ChannelID
+    public var question: String
+    public var answer: String
+    /// `asking` (the answer streams in), `answered`, `stopped` or `failed`; a string, so one a
+    /// newer server adds still decodes.
+    public var state: String
+    /// What went wrong, for the person.
+    public var error: String?
+
+    public init(agent: AgentID, channel: ChannelID, question: String, answer: String = "", state: String, error: String? = nil) {
+        self.agent = agent
+        self.channel = channel
+        self.question = question
+        self.answer = answer
+        self.state = state
+        self.error = error
+    }
+
+    public var isAsking: Bool { state == "asking" }
+}
+
 public struct Asking: Decodable, Hashable, Sendable {
     public var agent: AgentID
     public var request: PermissionRequest
@@ -496,9 +552,11 @@ public struct WorkflowState: Decodable, Hashable, Sendable, Identifiable {
     public var schedule: Schedule?
     /// The next run in the server's time zone: "Mon 9 Nov 09:00".
     public var nextRunText: String?
+    /// The agent each step asks, by step id: what tells a turn that's a workflow's step.
+    public var stepAgents: [StepID: AgentID] = [:]
 
     enum CodingKeys: String, CodingKey {
-        case id, name, channel, enabled, run, schedule
+        case id, name, channel, enabled, run, schedule, steps
         case lastRun = "last_run"
         case nextRunText = "next_run_text"
     }
@@ -513,6 +571,14 @@ public struct WorkflowState: Decodable, Hashable, Sendable, Identifiable {
         lastRun = try? c.decodeIfPresent(Run.self, forKey: .lastRun)
         schedule = try? c.decodeIfPresent(Schedule.self, forKey: .schedule)
         nextRunText = try? c.decodeIfPresent(String.self, forKey: .nextRunText)
+        let steps = (try? c.decodeIfPresent(Lossy<StepAgent>.self, forKey: .steps))?.items ?? []
+        stepAgents = Dictionary(steps.compactMap { s in s.agent.map { (s.id, $0) } }, uniquingKeysWith: { first, _ in first })
+    }
+
+    /// A step's id and the agent it asks, if it asks one; the rest of a step isn't read here.
+    private struct StepAgent: Decodable {
+        var id: StepID
+        var agent: AgentID?
     }
 
     init(

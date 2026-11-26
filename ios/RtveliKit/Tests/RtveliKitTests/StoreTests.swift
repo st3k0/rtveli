@@ -390,6 +390,77 @@ private func until(_ done: @MainActor () -> Bool) async {
 }
 
 @MainActor
+@Test func steeringGoesIntoTheWorkUnderWayOrComesBackWithWhy() async throws {
+    let (store, server, _) = try await signedIn()
+    // Not looking: marking the chat read would be a command of its own, racing the ones here.
+    store.isLooking = false
+    store.open(1)
+    store.drafts[1, default: .init()].text = "@Rusa use staging"
+    // On a workflow's step: nothing is sent, and the words stay.
+    await store.steer(in: 1)
+    #expect(server.commands.isEmpty)
+    #expect(store.hint?.text == "You can't steer a workflow step. Send puts this in the queue." && store.drafts[1]?.text == "@Rusa use staging")
+
+    // That run over, it goes as steering; refused, it comes back with why, under the box.
+    server.change { state in state.snapshot.workflows.removeAll { $0.name == "Harvest day" } }
+    await store.refresh()
+    server.change { $0.refusal = .refused("Rusa had finished.") }
+    await store.steer(in: 1)
+    #expect(server.commands.last == .steer(channel: 1, text: "@Rusa use staging"))
+    #expect(store.hint?.text == "Couldn't steer Rusa: Rusa had finished." && store.banner == nil)
+    #expect(store.drafts[1]?.text == "@Rusa use staging")
+}
+
+@MainActor
+@Test func aSideQuestionIsAskedOnACardAndClosedForGood() async throws {
+    let (store, server, _) = try await signedIn()
+    store.isLooking = false
+    store.open(1)
+    // The server holds Rusa's and Dato's; the one in front is the one brought there.
+    #expect(store.asideAgents(in: 1) == [1, 2])
+    store.frontAside(1, in: 1)
+    #expect(store.shownAside(in: 1) == 1)
+    store.frontAside(2, in: 1)
+    #expect(store.shownAside(in: 1) == 2)
+
+    // From the box: what's written is asked of the one agent it goes to, and the box clears.
+    store.drafts[1, default: .init()].text = "@Dato what changed?"
+    #expect(await store.askAsideFromComposer(in: 1) == 2)
+    #expect(server.commands.last == .askSideQuestion(channel: 1, agent: 2, text: "@Dato what changed?"))
+    #expect(store.drafts[1]?.text == "")
+
+    // Refused: said on its card, not in the banner.
+    server.change { $0.refusal = .refused("You're already asking Dato something on the side. Wait for the answer, or stop it.") }
+    await store.askAside(2, in: 1, text: "And now?")
+    #expect(store.asideRefused[2] == "You're already asking Dato something on the side. Wait for the answer, or stop it." && store.banner == nil)
+
+    // Stopping keeps the answer so far; closing puts it away on the server too; one never asked
+    // just closes.
+    await store.stopAside(2)
+    #expect(server.commands.last == .stopSideQuestion(agent: 2))
+    // Asked most lately, Rusa's comes to the front by itself once Dato's is closed.
+    await store.askAside(1, in: 1, text: "Which test failed first?")
+    store.frontAside(2, in: 1)
+    await store.closeAside(2, in: 1)
+    #expect(server.commands.last == .dismissSideQuestion(agent: 2))
+    #expect(store.shownAside(in: 1) == 1)
+    store.openAside(3)
+    #expect(store.selected == 4 && store.shownAside(in: 4) == 3, "Eka isn't in #harvest: its own chat opens")
+    let sent = server.commands.count
+    await store.closeAside(3, in: 4)
+    #expect(server.commands.count == sent && store.shownAside(in: 4) == nil)
+
+    // With no one agent to ask, it says so under the box; an agent who left the chat has no card.
+    store.open(1)
+    store.drafts[1, default: .init()].text = "@Rusa @Dato what changed?"
+    #expect(await store.askAsideFromComposer(in: 1) == nil)
+    #expect(store.hint?.text == "Ask on the side needs one agent: type @ and a name.")
+    server.change { state in state.snapshot.channels[0].members = [2] }
+    await store.refresh()
+    #expect(!store.asideAgents(in: 1).contains(1), "Rusa left #harvest, so its question has no card there")
+}
+
+@MainActor
 @Test func aMessageCanAskForAPlanAModelOrSeveralAgents() async throws {
     let (store, server, _) = try await signedIn()
     // A model and a plan, for a message to one agent.

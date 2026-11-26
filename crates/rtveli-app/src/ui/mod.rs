@@ -3,6 +3,7 @@
 
 mod activity;
 mod agent_editor;
+mod aside;
 pub mod avatar;
 mod board;
 mod browse;
@@ -399,6 +400,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     overlays.extend(shortcuts::overlays(app, k));
     overlays.extend(context::overlays(app, k));
     overlays.extend(chat::model_overlays(app, k));
+    overlays.extend(activity::overlays(app, k));
     overlays.extend(workflow_palette::overlays(app, k));
     rune_kit::root(base, overlays)
 }

@@ -363,6 +363,7 @@ fn line_view(app: &App, line: &Line, channel: &Channel, k: &Kit) -> El {
         .children(action)
         .child(text(word).font(k.ty.small).color(color))
         .child(row().size(14.0, 14.0).center().child(mark));
+    row = row.on_secondary_press(move |s: &mut App, at, _| s.open_context(crate::app::MenuTarget::Agent(id), at));
     row = match line.task {
         Some(task) => row.on_press(move |s: &mut App| s.edit_task(task)),
         None => row.on_press(move |s: &mut App| s.open_agent(id)),
@@ -406,36 +407,134 @@ fn waiting_view(app: &App, line: &Line, channel: &Channel, item: &Waiting, place
     let icon_button = |glyph: &'static rune::Icon, label: String| {
         IconButton::new(glyph).variant(IconButtonVariant::GhostMuted).label(label.clone()).help(label)
     };
-    if place > 0 {
+    let steer = steer_help(app, line, channel, item);
+    // In a narrow window all but ✕ go in a menu, so what waits keeps room to say what it is.
+    if app.is_narrow() {
+        let more = IconButton::new(&icons::ELLIPSIS)
+            .variant(IconButtonVariant::GhostMuted)
+            .label(tr("More"))
+            .help(tr("Move it, steer it in or run it now"))
+            .on_press(move |s: &mut App| s.toggle_queue_menu(channel_id, id))
+            .build(k)
+            .key(format!("{key}-more"));
+        let open = app.queue_menu == Some((channel_id, id));
+        row = row.child(super::style::menu_trigger(&format!("{key}-menu"), open, more, k));
+    } else {
+        if place > 0 {
+            row = row.child(
+                icon_button(&icons::ARROW_UP, tr("Sooner"))
+                    .on_press(move |s: &mut App| s.move_queued(channel_id, id, true))
+                    .build(k)
+                    .key(format!("{key}-up")),
+            );
+        }
+        if place + 1 < count {
+            row = row.child(
+                icon_button(&icons::ARROW_DOWN, tr("Later"))
+                    .on_press(move |s: &mut App| s.move_queued(channel_id, id, false))
+                    .build(k)
+                    .key(format!("{key}-down")),
+            );
+        }
+        if let Some((help, can)) = steer {
+            row = row.child(
+                Button::new(tr("Steer"))
+                    .variant(ButtonVariant::GhostMuted)
+                    .help(help)
+                    .disabled(!can)
+                    .on_press(move |s: &mut App| s.steer_queued(channel_id, id))
+                    .build(k)
+                    .key(format!("{key}-steer")),
+            );
+        }
         row = row.child(
-            icon_button(&icons::ARROW_UP, tr("Sooner"))
-                .on_press(move |s: &mut App| s.move_queued(channel_id, id, true))
-                .build(k)
-                .key(format!("{key}-up")),
-        );
-    }
-    if place + 1 < count {
-        row = row.child(
-            icon_button(&icons::ARROW_DOWN, tr("Later"))
-                .on_press(move |s: &mut App| s.move_queued(channel_id, id, false))
-                .build(k)
-                .key(format!("{key}-down")),
-        );
-    }
-    row = row
-        .child(
             Button::new(tr("Run now"))
                 .variant(ButtonVariant::GhostMuted)
                 .help(tr("Stop what it's doing here and start this next"))
                 .on_press(move |s: &mut App| s.run_queued_now(channel_id, id))
                 .build(k)
                 .key(format!("{key}-now")),
-        )
-        .child(
-            icon_button(&icons::X, tr("Take out of the queue"))
-                .on_press(move |s: &mut App| s.cancel_queued(channel_id, id))
-                .build(k)
-                .key(format!("{key}-cancel")),
         );
-    row
+    }
+    row.child(
+        icon_button(&icons::X, tr("Take out of the queue"))
+            .on_press(move |s: &mut App| s.cancel_queued(channel_id, id))
+            .build(k)
+            .key(format!("{key}-cancel")),
+    )
+}
+
+/// Whether a waiting message can be steered into what its agent is doing now, and what Steer
+/// says: only a person's message, while the agent is at work here; off while it's on a workflow's
+/// step.
+fn steer_help(app: &App, line: &Line, channel: &Channel, item: &Waiting) -> Option<(String, bool)> {
+    if item.kind != WaitingKind::Message || !matches!(line.state, State::Working | State::Starting) {
+        return None;
+    }
+    if item.plan || item.model.is_some() {
+        return Some((tr("Steering joins the work under way, so it can't plan first or use another model."), false));
+    }
+    let name = app.core.agent(line.agent).map(|a| a.name().to_string()).unwrap_or_default();
+    Some(match app.step_of(line.agent, channel.id) {
+        Some(workflow) => (
+            trf(
+                "{name} is on a step of “{workflow}”. Steering waits until it's done.",
+                &[("name", &name), ("workflow", &workflow)],
+            ),
+            false,
+        ),
+        None => (trf("Add this to what {name} is doing now, without stopping it", &[("name", &name)]), true),
+    })
+}
+
+/// The menu of a waiting turn's row in a narrow window: what its buttons do in a wide one.
+pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
+    let Some((channel_id, id)) = app.queue_menu else { return Vec::new() };
+    let Some(channel) = app.core.channel(channel_id) else { return Vec::new() };
+    let plan = latest_plan(app, channel);
+    let found = lines(app, channel, &plan).into_iter().find_map(|line| {
+        let waiting = app.core.waiting(line.agent, channel_id);
+        let place = waiting.iter().position(|w| w.id == id)?;
+        Some((waiting[place].clone(), place, waiting.len(), line))
+    });
+    let Some((item, place, count, line)) = found else { return Vec::new() };
+    let key = format!("queued-{}", id.0);
+    let mut menu =
+        rune_kit::Menu::new(format!("{key}-menu")).label(tr("More")).open(true).min_width(super::style::MENU);
+    if place > 0 {
+        menu =
+            menu.item(rune_kit::MenuItem::new(tr("Sooner")).key(format!("{key}-up")).icon(&icons::ARROW_UP).on_select(
+                move |s: &mut App| {
+                    s.close_queue_menu();
+                    s.move_queued(channel_id, id, true);
+                },
+            ));
+    }
+    if place + 1 < count {
+        menu = menu.item(
+            rune_kit::MenuItem::new(tr("Later")).key(format!("{key}-down")).icon(&icons::ARROW_DOWN).on_select(
+                move |s: &mut App| {
+                    s.close_queue_menu();
+                    s.move_queued(channel_id, id, false);
+                },
+            ),
+        );
+    }
+    if let Some((_, true)) = steer_help(app, &line, channel, &item) {
+        menu = menu.item(
+            rune_kit::MenuItem::new(tr("Steer")).key(format!("{key}-steer")).icon(&icons::CORNER_DOWN_RIGHT).on_select(
+                move |s: &mut App| {
+                    s.close_queue_menu();
+                    s.steer_queued(channel_id, id);
+                },
+            ),
+        );
+    }
+    menu = menu
+        .item(rune_kit::MenuItem::new(tr("Run now")).key(format!("{key}-now")).on_select(move |s: &mut App| {
+            s.close_queue_menu();
+            s.run_queued_now(channel_id, id);
+        }))
+        .on_close(App::close_queue_menu);
+    super::style::menu_layer(menu, rune_kit::Placement::BottomEnd, k)
 }

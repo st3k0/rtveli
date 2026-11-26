@@ -7,7 +7,13 @@ use std::time::Duration;
 use rtveli_agents::scripted::{self, Options, Persona};
 
 fn main() -> io::Result<()> {
-    let options =
-        Options { persona: Persona::Demo, delay: Duration::ZERO, limited: false, resumable: false, mcp_http: false };
+    let options = Options {
+        persona: Persona::Demo,
+        delay: Duration::ZERO,
+        limited: false,
+        resumable: false,
+        mcp_http: false,
+        steerable: false,
+    };
     scripted::run(BufReader::new(io::stdin().lock()), io::stdout().lock(), &options)
 }

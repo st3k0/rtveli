@@ -3,7 +3,7 @@
 //! server's; this module only holds what the window itself needs (selection, form fields, the
 //! composer, a message to show).
 
-use rtveli_i18n::{mark, tr};
+use rtveli_i18n::{mark, tr, trf};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -21,6 +21,7 @@ use crate::ui::diff::DiffLines;
 mod activity;
 mod agent;
 mod agent_pages;
+mod aside;
 mod attention;
 mod backup;
 pub mod browser;
@@ -42,6 +43,7 @@ mod queue;
 mod rules;
 mod skills;
 mod spend;
+mod steer;
 mod suggest;
 mod tasks;
 mod workflow;
@@ -49,6 +51,7 @@ pub mod workflow_canvas;
 
 pub use activity::ActivityView;
 pub use agent::{AgentEditor, Picker, ProviderFields, Which, hint, short_label};
+pub use aside::Asides;
 pub use attention::Notifier;
 use attention::Watch;
 pub use backup::BackupView;
@@ -66,6 +69,7 @@ pub use prefs::{Accent, Prefs, TextSize, Theme};
 pub use rules::RuleForm;
 pub use skills::SkillForm;
 pub use spend::UsageView;
+pub use steer::Steering;
 use suggest::Suggest;
 pub use suggest::Suggestion;
 pub use tasks::{Import, TaskForm};
@@ -214,6 +218,8 @@ pub struct App {
     pub composer_plan: bool,
     /// The message being written goes to these agents at once, each on its own (Ask several).
     pub asking_several: Option<Vec<AgentId>>,
+    /// Side questions' cards over the chat.
+    pub asides: Asides,
     pub memory_form: MemoryForm,
     pub skill_form: SkillForm,
     pub task_form: TaskForm,
@@ -275,6 +281,8 @@ pub struct App {
     pub model_menu: bool,
     /// The strip above the composer that shows who's working is folded to its header.
     pub activity_folded: bool,
+    /// The menu of a waiting turn in the strip, in a narrow window: (chat, turn).
+    pub queue_menu: Option<(ChannelId, rtveli_core::WorkId)>,
     /// The message a search went to, marked until another channel opens.
     pub highlight: Option<MessageId>,
     /// The list beside the rail: its width, and whether it shows.
@@ -284,6 +292,8 @@ pub struct App {
     pub right: PaneState,
     /// The window's width, as last laid out: narrow windows float the details over the chat.
     pub width: f32,
+    /// The conversation's height, as last laid out: a side card covers at most half of it.
+    pub conversation_height: f32,
     /// The details floating over the chat in a narrow window.
     pub right_floating: bool,
     /// Web pages beside the chat, in tabs.
@@ -365,6 +375,10 @@ pub const NARROW: f32 = 1100.0;
 pub(super) enum Followup {
     /// A message: if it fails, its text and files come back to the composer.
     Send { channel: ChannelId, text: String, attachments: Vec<rtveli_core::model::Attachment> },
+    /// Steering: if it fails, its text and files come back to the composer, and it says why.
+    Steer { channel: ChannelId, text: String, attachments: Vec<rtveli_core::model::Attachment>, name: String },
+    /// A side question: if it's refused, its card says why and the question comes back.
+    Aside { agent: AgentId, text: String },
     /// Anything else: only a failure shows.
     Chat,
     /// An approval's answer: if it fails, its buttons come back.
@@ -418,6 +432,7 @@ impl App {
             answering: HashSet::new(),
             composer_plan: false,
             asking_several: None,
+            asides: Asides::default(),
             memory_form: MemoryForm::default(),
             skill_form: SkillForm::default(),
             task_form: TaskForm::default(),
@@ -452,10 +467,12 @@ impl App {
             composer_model: None,
             model_menu: false,
             activity_folded: false,
+            queue_menu: None,
             highlight: None,
             left: PaneState::new(272.0).range(220.0, 360.0),
             right: PaneState::new(300.0).range(260.0, 420.0),
             width: 1240.0,
+            conversation_height: 560.0,
             right_floating: false,
             browser: Browser::default(),
             pages: None,
@@ -598,19 +615,19 @@ impl App {
     fn answered(&mut self, followup: Followup, answer: Result<Outcome, rtveli_core::CoreError>) {
         match (followup, answer) {
             (Followup::Send { channel, text, attachments }, Err(e)) => {
-                if self.selected == Some(channel) {
-                    if self.composer.text.trim().is_empty() {
-                        self.composer = focused(&text);
-                    }
-                    if self.attaching.is_empty() {
-                        self.attaching = attachments;
-                    }
-                } else if self.core.channel(channel).is_some() {
-                    // Its chat isn't the open one any more: it waits there, unless something newer does.
-                    self.drafts.entry(channel).or_insert(Draft { text, attaching: attachments, replying: None });
-                }
+                self.give_back(channel, text, attachments);
                 self.error = Some(e.to_string());
             }
+            (Followup::Steer { channel, text, attachments, name }, Err(e)) => {
+                self.give_back(channel, text, attachments);
+                let why = trf("Couldn't steer {name}: {reason}", &[("name", &name), ("reason", &e.to_string())]);
+                if self.selected == Some(channel) {
+                    self.hint = Some(why);
+                } else {
+                    self.error = Some(why);
+                }
+            }
+            (Followup::Aside { agent, text }, Err(e)) => self.aside_refused(agent, text, e.to_string()),
             (Followup::Chat, Err(e)) => self.error = Some(e.to_string()),
             (Followup::Answer(at), Err(e)) => {
                 self.answering.remove(&at);
@@ -623,6 +640,21 @@ impl App {
                 }
             }
             (_, Ok(_)) => {}
+        }
+    }
+
+    /// A message that didn't go: its words and files come back to the composer, or wait in its
+    /// chat's draft when that isn't the open one any more, unless something newer does.
+    fn give_back(&mut self, channel: ChannelId, text: String, attachments: Vec<rtveli_core::model::Attachment>) {
+        if self.selected == Some(channel) {
+            if self.composer.text.trim().is_empty() {
+                self.composer = focused(&text);
+            }
+            if self.attaching.is_empty() {
+                self.attaching = attachments;
+            }
+        } else if self.core.channel(channel).is_some() {
+            self.drafts.entry(channel).or_insert(Draft { text, attaching: attachments, replying: None });
         }
     }
 
@@ -642,6 +674,7 @@ impl App {
             self.composer_plan = false;
             self.changing_plan = None;
             self.asking_several = None;
+            self.asides.field = TextEdit::default();
         }
         self.select(Some(id));
         self.pane = Pane::Chat;
@@ -787,6 +820,13 @@ impl App {
             if !self.is_narrow() {
                 self.right_floating = false;
             }
+        }
+    }
+
+    /// The conversation was laid out `height` points high.
+    pub fn conversation_resized(&mut self, height: f32) {
+        if (height - self.conversation_height).abs() >= 0.5 {
+            self.conversation_height = height;
         }
     }
 

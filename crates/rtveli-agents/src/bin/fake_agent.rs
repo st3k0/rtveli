@@ -6,11 +6,14 @@
 //!   first MCP server, after asking permission the way Claude Code does, and says what it answered;
 //! - a line starting `answer <text>` (indented or not) makes the reply just that text, and nothing
 //!   else happens; `[tool]` in the text puts a tool call between the parts around it;
-//! - a prompt containing `[slow]` takes 300 ms longer to finish;
+//! - a prompt containing `[slow]` takes 300 ms longer to finish, and one containing `[hold]` runs
+//!   until it's stopped;
 //! - it offers the models `fake-1` (default) and `fake-2`; once one is chosen, replies end with
 //!   `[model]`;
 //! - started with `--limited`, every turn fails the way a plan out of credit does;
-//! - started with `--resumable`, it picks up any session asked for (`session/resume`).
+//! - started with `--resumable`, it picks up any session asked for (`session/resume`);
+//! - started with `--steerable`, it takes words into a turn waiting for permission
+//!   (`_session/steering`) and ends that reply with ` Steered: <words>`.
 //!
 //! `FAKE_AGENT_DELAY_MS=40` slows the chunks down so streaming is visible.
 
@@ -27,6 +30,7 @@ fn main() -> io::Result<()> {
         limited: std::env::args().any(|a| a == "--limited"),
         resumable: std::env::args().any(|a| a == "--resumable"),
         mcp_http: std::env::args().any(|a| a == "--mcp-http"),
+        steerable: std::env::args().any(|a| a == "--steerable"),
     };
     eprintln!("fake agent ready");
     scripted::run(BufReader::new(io::stdin().lock()), io::stdout().lock(), &options)

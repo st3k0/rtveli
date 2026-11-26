@@ -40,6 +40,8 @@ NAMES = [
     "history", "reply", "smartphone",
     # Workflow steps: waiting and deciding
     "clock", "split", "git-fork", "merge",
+    # Steering a working agent, and asking one on the side
+    "corner-down-right", "message-circle-question",
 ]
 
 ROOT = Path(__file__).resolve().parent.parent

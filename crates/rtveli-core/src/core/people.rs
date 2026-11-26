@@ -49,6 +49,7 @@ impl Core {
     pub fn remove_person(&mut self, person: PersonId) -> Result<(), CoreError> {
         let name = self.store.people()?.into_iter().find(|p| p.id == person).map(|p| p.name);
         self.store.delete_person(person)?;
+        self.drop_side_questions_where(|asker, _, _| asker == Some(person));
         if let Some(name) = name {
             self.log(rtveli_model::ActivityKind::Removal, format!("Removed {name}"));
         }

@@ -3657,3 +3657,429 @@ fn messages_can_ask_for_a_plan_first_and_everyone_else_acts_as_before() {
     settle(&mut core);
     assert!(plan_card(&core, channel).is_some(), "a plan for that message alone");
 }
+
+// Steering and side questions
+
+fn steer(core: &mut Core, channel: ChannelId, text: &str) -> Result<Outcome, CoreError> {
+    core.execute(Command::Steer { channel, text: text.into(), attachments: Vec::new(), reply_to: None })
+}
+
+/// The agents whose turn the person's message saying `text` went into.
+fn steered(core: &Core, channel: ChannelId, text: &str) -> Vec<AgentId> {
+    core.messages(channel)
+        .iter()
+        .find_map(|m| match &m.body {
+            MessageBody::User { text: t, steered, .. } if t == text => Some(steered.clone()),
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+fn stopped_noted(core: &Core, channel: ChannelId) -> bool {
+    core.messages(channel).iter().any(|m| matches!(&m.body, MessageBody::Notice { text } if text == "Stopped."))
+}
+
+#[test]
+fn steering_a_turn_that_cant_take_it_stops_it_and_the_agent_carries_on_with_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let channel = dm(&core, ada);
+    send(&mut core, channel, "permission please");
+    wait_until(&mut core, |c| !c.permissions(channel).is_empty());
+
+    assert_eq!(steer(&mut core, channel, "Use the blue one.").unwrap(), Outcome::Sent { to: vec![ada] });
+    assert_eq!(core.queued(ada, channel), 0, "it doesn't wait its turn");
+    settle(&mut core);
+
+    // What the stopped turn said stays; one more turn, in the same session, carries on with it.
+    assert_eq!(
+        replies(&core, channel, ada),
+        [
+            "You said: permission please".to_string(),
+            "You said: Rtveli stopped your turn so the user could add this to the task you were working on:\n\
+             Use the blue one.\n\nCarry on with that same task from where you stopped, taking this into account. \
+             Check what is already done before doing it again."
+                .to_string(),
+        ]
+    );
+    assert_eq!(steered(&core, channel, "Use the blue one."), [ada]);
+    assert!(!stopped_noted(&core, channel), "carrying on isn't stopping");
+    assert_eq!(core.status(ada, channel), Status::Ready);
+}
+
+#[test]
+fn steering_a_turn_that_takes_it_goes_into_the_turn_as_it_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, AgentSpec { provider: fake(&["--steerable"]), ..spec("Ada", dir.path(), "") });
+    let channel = dm(&core, ada);
+    send(&mut core, channel, "permission please");
+    wait_until(&mut core, |c| !c.permissions(channel).is_empty());
+
+    steer(&mut core, channel, "Use the blue one.").unwrap();
+    let allow = core.permissions(channel)[0].1.options.iter().find(|o| o.kind.allows()).map(|o| o.id.clone());
+    core.execute(Command::AnswerPermission { channel, agent: ada, option_id: allow }).unwrap();
+    settle(&mut core);
+
+    // The same turn went on with it: what it says after the steering shows after it.
+    let said = replies(&core, channel, ada);
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert_eq!(said[0], "You said: permission please");
+    assert_eq!(
+        said[1],
+        " Ran it. Steered: The user adds this while you work. Take it into account and carry on with your task:\n\
+         Use the blue one."
+    );
+    assert_eq!(steered(&core, channel, "Use the blue one."), [ada]);
+    assert!(!stopped_noted(&core, channel));
+    // Its next turn is told only what it's for: not the words it already had.
+    send(&mut core, channel, "next");
+    settle(&mut core);
+    assert_eq!(replies(&core, channel, ada).last().map(String::as_str), Some("You said: next"));
+}
+
+#[test]
+fn steering_an_agent_that_isnt_working_is_an_ordinary_message() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let channel = dm(&core, ada);
+    assert_eq!(steer(&mut core, channel, "Use the blue one.").unwrap(), Outcome::Sent { to: vec![ada] });
+    settle(&mut core);
+    assert_eq!(replies(&core, channel, ada), ["You said: Use the blue one."]);
+    assert!(steered(&core, channel, "Use the blue one.").is_empty(), "nothing was running to steer");
+}
+
+#[test]
+fn a_waiting_message_can_be_steered_into_the_running_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let channel = dm(&core, ada);
+    send(&mut core, channel, "permission please");
+    wait_until(&mut core, |c| !c.permissions(channel).is_empty());
+    send(&mut core, channel, "Use the blue one.");
+    let blue = item(&core, ada, channel, "Use the blue one.");
+
+    core.execute(Command::SteerQueued { channel, item: blue }).unwrap();
+    assert!(waiting(&core, ada, channel).is_empty(), "out of the queue, into the turn");
+    settle(&mut core);
+    assert_eq!(steered(&core, channel, "Use the blue one."), [ada]);
+    let said = replies(&core, channel, ada);
+    assert_eq!(said.len(), 2, "one turn carried on, and the message didn't run again: {said:?}");
+    assert!(said[1].starts_with("You said: Rtveli stopped your turn") && said[1].contains("Use the blue one."));
+    let again = core.execute(Command::SteerQueued { channel, item: blue });
+    assert!(matches!(again, Err(CoreError::NotWaiting)), "{again:?}");
+}
+
+#[test]
+fn a_workflows_step_cant_be_steered() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let launch = group(&mut core, "launch", &[ada]);
+    let check = create_workflow(
+        &mut core,
+        WorkflowSpec {
+            name: "Check".into(),
+            channel: launch,
+            schedule: None,
+            steps: vec![Step::ask(ada, "Look, with permission please.")],
+            enabled: true,
+            start_at: None,
+        },
+    );
+    core.execute(Command::RunWorkflow { workflow: check }).unwrap();
+    wait_until(&mut core, |c| !c.permissions(launch).is_empty());
+    let before = core.messages(launch).len();
+
+    let refused = steer(&mut core, launch, "Faster, please.").unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "Ada is doing a workflow's step, which can't be steered. Wait for it to finish, or stop the run."
+    );
+    assert_eq!(core.messages(launch).len(), before, "nothing was posted");
+    core.execute(Command::StopAll).unwrap();
+    settle(&mut core);
+}
+
+#[test]
+fn a_side_question_is_answered_to_the_asker_alone_and_stays_out_of_the_chat() {
+    use rtveli_core::SideState;
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let channel = dm(&core, ada);
+    send(&mut core, channel, "hello");
+    settle(&mut core);
+    let spent_before = core.usage_report().unwrap().total.tokens.input;
+    // Busy with its real turn: the side question doesn't wait for it.
+    send(&mut core, channel, "permission please");
+    wait_until(&mut core, |c| !c.permissions(channel).is_empty());
+    let before = core.messages(channel).len();
+
+    let ask = |text: &str| Command::AskSideQuestion { channel, agent: ada, text: text.into() };
+    core.execute(ask("answer Forty-two.")).unwrap();
+    let again = core.execute(ask("And now?")).unwrap_err();
+    assert_eq!(again.to_string(), "You're already asking Ada something on the side. Wait for the answer, or stop it.");
+    wait_until(&mut core, |c| c.side_questions_for(None).iter().any(|q| q.state != SideState::Asking));
+
+    let asked = core.side_questions_for(None);
+    assert_eq!(asked.len(), 1);
+    assert_eq!((asked[0].state, asked[0].answer.as_str(), asked[0].agent), (SideState::Answered, "Forty-two.", ada));
+    assert_eq!(core.snapshot().side_questions, asked, "the person who asked sees it");
+    let someone_else = core.snapshot_for(Some(rtveli_core::model::PersonId(99)));
+    assert!(someone_else.side_questions.is_empty(), "nobody else does");
+    assert_eq!(core.messages(channel).len(), before, "nothing new in the chat");
+    assert_eq!(core.usage_report().unwrap().total.tokens.input, spent_before + 1200, "what it spent counts");
+
+    // The agent's own session never heard it: its turns say only what they were asked.
+    core.execute(Command::AnswerPermission { channel, agent: ada, option_id: None }).unwrap();
+    send(&mut core, channel, "again");
+    settle(&mut core);
+    let said = replies(&core, channel, ada);
+    assert!(said.iter().all(|r| !r.contains("Forty-two") && !r.contains("side question")), "{said:?}");
+    assert_eq!(said.last().map(String::as_str), Some("You said: again"));
+
+    core.execute(Command::DismissSideQuestion { agent: ada }).unwrap();
+    assert!(core.side_questions_for(None).is_empty());
+}
+
+#[test]
+fn stopping_a_side_question_keeps_what_it_answered_and_dismissing_puts_it_away() {
+    use rtveli_core::SideState;
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let channel = dm(&core, ada);
+    let asked = |c: &Core| c.side_questions_for(None).into_iter().next().unwrap_or_else(|| panic!("none asked"));
+    core.execute(Command::AskSideQuestion { channel, agent: ada, text: "What now? [hold]".into() }).unwrap();
+    wait_until(&mut core, |c| asked(c).answer.ends_with("What now? [hold]"));
+
+    core.execute(Command::StopSideQuestion { agent: ada }).unwrap();
+    let stopped = asked(&core);
+    assert_eq!(stopped.state, SideState::Stopped);
+    assert!(stopped.answer.starts_with("You said: ") && stopped.answer.ends_with("What now? [hold]"), "{stopped:?}");
+    assert_eq!(core.snapshot().side_questions, std::slice::from_ref(&stopped), "clients get it as it stopped");
+    // Stopping one that isn't running leaves it as it is.
+    core.execute(Command::StopSideQuestion { agent: ada }).unwrap();
+    assert_eq!(asked(&core), stopped);
+
+    core.execute(Command::DismissSideQuestion { agent: ada }).unwrap();
+    assert!(core.side_questions_for(None).is_empty());
+    assert!(core.messages(channel).is_empty(), "none of it was in the chat");
+}
+
+/// Ada with a session that exists only through `apply_event`, ready: her turns start when work
+/// comes and end when the test says, and her steers are answered when it says.
+fn previewed(core: &mut Core, dir: &Path) -> (AgentId, ChannelId) {
+    let ada = create(core, spec("Ada", dir, ""));
+    let channel = dm(core, ada);
+    core.apply_event(ada, channel, rtveli_agents::SessionEvent::Ready { session_id: "p".into(), resumed: false })
+        .unwrap();
+    (ada, channel)
+}
+
+fn stopped_notes(core: &Core, channel: ChannelId) -> usize {
+    core.messages(channel)
+        .iter()
+        .filter(|m| matches!(&m.body, MessageBody::Notice { text } if text == "Stopped."))
+        .count()
+}
+
+#[test]
+fn a_message_names_only_the_agents_whose_turn_took_it_and_isnt_news_to_them_later() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, AgentSpec { provider: fake(&["--steerable"]), ..spec("Ada", dir.path(), "") });
+    let bea = create(&mut core, spec("Bea", dir.path(), ""));
+    let launch = group(&mut core, "launch", &[ada, bea]);
+    send(&mut core, launch, "@Ada permission please");
+    wait_until(&mut core, |c| !c.permissions(launch).is_empty());
+
+    // Ada is working and takes it into her turn; Bea isn't, and gets it as a message.
+    let to = steer(&mut core, launch, "@all Use the blue one.").unwrap();
+    assert_eq!(to, Outcome::Sent { to: vec![ada, bea] });
+    let allow = core.permissions(launch)[0].1.options.iter().find(|o| o.kind.allows()).map(|o| o.id.clone());
+    core.execute(Command::AnswerPermission { channel: launch, agent: ada, option_id: allow }).unwrap();
+    // The fake agent asks again whenever "permission" is in what it reads: let it from now on.
+    core.execute(Command::AddPermissionRule { agent: None, pattern: "Run `ls`".into(), allow: true }).unwrap();
+    settle(&mut core);
+    assert_eq!(steered(&core, launch, "@all Use the blue one."), [ada]);
+
+    // Her next turn hears what's new, but not the words she already had.
+    send(&mut core, launch, "@Ada next");
+    settle(&mut core);
+    let asked = core.messages(launch).iter().rposition(|m| m.body.text() == Some("@Ada next")).unwrap();
+    let last: String = core.messages(launch)[asked..]
+        .iter()
+        .filter(|m| m.author.agent() == Some(ada))
+        .filter_map(|m| if let MessageBody::Agent { text } = &m.body { Some(text.as_str()) } else { None })
+        .collect();
+    assert!(last.contains("New in #launch since your last turn:") && last.contains("Bea: You said:"), "{last}");
+    assert!(!last.contains("User: @all Use the blue one."), "{last}");
+}
+
+#[test]
+fn steering_cant_plan_first_or_pick_a_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let (ada, channel) = previewed(&mut core, dir.path());
+    send(&mut core, channel, "one");
+    core.execute(Command::Send {
+        channel,
+        text: "Plan the refunds".into(),
+        attachments: Vec::new(),
+        reply_to: None,
+        model: None,
+        plan: true,
+    })
+    .unwrap();
+    let waiting = core.waiting(ada, channel);
+    assert!(waiting[0].plan, "clients see it plans first");
+    let refused = core.execute(Command::SteerQueued { channel, item: waiting[0].id }).unwrap_err();
+    assert_eq!(refused.to_string(), "Steering joins the work under way, so it can't plan first or use another model.");
+
+    // An agent that plans everything first takes steering as an ordinary message, which plans.
+    let spec = AgentSpec { plan_first: true, ..core.agent(ada).unwrap().spec.clone() };
+    core.execute(Command::UpdateAgent { agent: ada, spec }).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(steer(&mut core, channel, "Use the blue one.").unwrap(), Outcome::Sent { to: vec![ada] });
+    let waiting = core.waiting(ada, channel);
+    assert!(waiting.iter().any(|w| w.preview == "Use the blue one." && w.plan), "{waiting:?}");
+    assert!(steered(&core, channel, "Use the blue one.").is_empty());
+}
+
+#[test]
+fn a_stopped_turn_that_wont_carry_on_says_it_stopped() {
+    use rtveli_agents::SessionEvent;
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let (ada, channel) = previewed(&mut core, dir.path());
+    send(&mut core, channel, "one");
+    steer(&mut core, channel, "Use the blue one.").unwrap();
+    steer(&mut core, channel, "And the green one.").unwrap();
+    // The first can't go in: the turn stops for it, while the second is still unanswered.
+    core.apply_event(ada, channel, SessionEvent::Steered { id: 0, injected: false }).unwrap();
+    core.apply_event(ada, channel, SessionEvent::TurnEnded { stop_reason: "cancelled".into() }).unwrap();
+    assert_eq!(stopped_notes(&core, channel), 0, "it may yet carry on");
+    assert_eq!(core.status(ada, channel), Status::Working);
+
+    core.execute(Command::Cancel { channel }).unwrap();
+    assert_eq!(stopped_notes(&core, channel), 1);
+    assert!(steered(&core, channel, "Use the blue one.").is_empty(), "it never reached Ada");
+    assert_eq!(core.status(ada, channel), Status::Ready);
+}
+
+#[test]
+fn a_program_gone_while_its_turn_waits_on_a_steer_ends_the_turn_and_keeps_the_words() {
+    use rtveli_agents::SessionEvent;
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let (ada, channel) = previewed(&mut core, dir.path());
+    send(&mut core, channel, "one");
+    steer(&mut core, channel, "Use the blue one.").unwrap();
+    let tokens = rtveli_core::model::Tokens { input: 500, output: 50, cached: 0 };
+    core.apply_event(ada, channel, SessionEvent::Tokens(tokens)).unwrap();
+    core.apply_event(ada, channel, SessionEvent::TurnEnded { stop_reason: "end_turn".into() }).unwrap();
+    core.apply_event(ada, channel, SessionEvent::Exited(Some(1))).unwrap();
+    // The ended turn's spending is kept, and the words wait for the program started again.
+    settle(&mut core);
+    assert_eq!(core.usage_report().unwrap().total.tokens.input, 500 + 1200);
+    let last = replies(&core, channel, ada).pop().unwrap_or_default();
+    assert!(last.ends_with("Use the blue one."), "{last}");
+}
+
+#[test]
+fn run_now_goes_ahead_of_steering_and_sends_again_only_what_was_refused() {
+    use rtveli_agents::SessionEvent;
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let (ada, channel) = previewed(&mut core, dir.path());
+    send(&mut core, channel, "one");
+    steer(&mut core, channel, "Use the blue one.").unwrap();
+    steer(&mut core, channel, "And the green one.").unwrap();
+    send(&mut core, channel, "two");
+    // Blue was refused, so the turn stops for it; green is still unanswered when the turn ends.
+    core.apply_event(ada, channel, SessionEvent::Steered { id: 0, injected: false }).unwrap();
+    core.apply_event(ada, channel, SessionEvent::TurnEnded { stop_reason: "cancelled".into() }).unwrap();
+
+    let two = item(&core, ada, channel, "two");
+    core.execute(Command::RunQueuedNow { channel, item: two }).unwrap();
+    // Two runs; blue waits after it. Green may have gone in already, so it isn't sent again.
+    assert_eq!(waiting(&core, ada, channel), ["Use the blue one."]);
+    assert_eq!(core.status(ada, channel), Status::Working);
+    // Green's answer comes too late to matter.
+    core.apply_event(ada, channel, SessionEvent::Steered { id: 1, injected: true }).unwrap();
+    assert_eq!(waiting(&core, ada, channel), ["Use the blue one."]);
+    assert!(steered(&core, channel, "Use the blue one.").is_empty());
+}
+
+#[test]
+fn side_questions_follow_budgets_stop_all_and_who_is_still_here() {
+    use rtveli_core::SideState;
+    use rtveli_core::model::{Author, Budget, Limit, Role};
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let bea = create(&mut core, spec("Bea", dir.path(), ""));
+    let launch = group(&mut core, "launch", &[ada, bea]);
+    let ask = |agent, text: &str| Command::AskSideQuestion { channel: launch, agent, text: text.into() };
+
+    // Held by a budget: no side questions either.
+    core.execute(Command::SetBudget { budget: Budget { agent: Some(ada), limit: Limit::Tokens(1_500) } }).unwrap();
+    send(&mut core, launch, "@Ada one");
+    settle(&mut core);
+    assert_eq!(
+        core.execute(ask(ada, "answer Hi.")).unwrap_err().to_string(),
+        "Ada reached its daily budget: 1.5k tokens of 1.5k tokens. Raise the budget in Usage, on the rail, to \
+         ask it something on the side."
+    );
+    core.execute(Command::RemoveBudget { agent: Some(ada) }).unwrap();
+
+    // Paused, it may still be asked; Stop all stops it, and it stays to read.
+    core.execute(Command::PauseAgent { agent: ada, paused: true }).unwrap();
+    core.execute(ask(ada, "What now? [hold]")).unwrap();
+    assert!(core.any_busy());
+    core.execute(Command::StopAll).unwrap();
+    assert_eq!(core.side_questions_for(None)[0].state, SideState::Stopped);
+    assert!(!core.any_busy());
+
+    // An agent who leaves the channel, or is deleted, takes them away; so does a person removed.
+    core.execute(ask(bea, "What now? [hold]")).unwrap();
+    let only_ada = ChannelSpec { name: "launch".into(), topic: "Ship v2".into(), members: vec![ada], lead: None };
+    core.execute(Command::UpdateChannel { channel: launch, spec: only_ada }).unwrap();
+    assert!(core.side_questions_for(None).iter().all(|q| q.agent != bea));
+    core.execute(Command::DeleteAgent { agent: ada }).unwrap();
+    assert!(core.side_questions_for(None).is_empty());
+
+    let cid = create(&mut core, spec("Cid", dir.path(), ""));
+    let (kim, _) = core.invite("Kim", Role::Member).unwrap();
+    let cid_dm = dm(&core, cid);
+    core.execute_as(
+        Author::Person(kim.as_ref()),
+        Command::AskSideQuestion { channel: cid_dm, agent: cid, text: "What now? [hold]".into() },
+    )
+    .unwrap();
+    assert_eq!(core.side_questions_for(Some(kim.id)).len(), 1);
+    core.remove_person(kim.id).unwrap();
+    assert!(core.side_questions_for(Some(kim.id)).is_empty());
+}
+
+#[test]
+fn someone_elses_side_question_doesnt_make_your_workspace_busy() {
+    use rtveli_core::model::{Author, Role};
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let (owner, _) = core.invite("Mirian", Role::Owner).unwrap();
+    let (member, _) = core.invite("Kim", Role::Member).unwrap();
+    let ada = create(&mut core, spec("Ada", dir.path(), ""));
+    let channel = dm(&core, ada);
+    let ask = Command::AskSideQuestion { channel, agent: ada, text: "What now? [hold]".into() };
+    core.execute_as(Author::Person(member.as_ref()), ask).unwrap();
+
+    assert!(core.snapshot_for(Some(member.id)).busy, "the one who asked sees it run");
+    assert!(!core.snapshot_for(Some(owner.id)).busy, "nobody else does");
+    assert!(core.any_busy(), "this computer still knows something runs");
+    core.execute_as(Author::Person(member.as_ref()), Command::DismissSideQuestion { agent: ada }).unwrap();
+    assert!(!core.any_busy());
+}

@@ -265,6 +265,14 @@ struct AgentMenu: View {
                 Label(tr("Open chat"), systemImage: "bubble.left")
             }
         }
+        // In the open chat if it's there, otherwise in its own.
+        Button {
+            store.openAside(agent.id)
+            opened()
+        } label: {
+            Label(tr("Ask on the side…"), systemImage: "questionmark.bubble")
+        }
+        .accessibilityIdentifier("menu-aside")
         if owner {
             if let spec = agent.spec {
                 Button { edit(AgentDraft(agent: agent.id, spec: spec, face: agent.face)) } label: {

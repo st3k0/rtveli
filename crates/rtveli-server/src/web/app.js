@@ -153,6 +153,7 @@ function translatePage() {
   set($("attach"), tr("Attach a file (or drop or paste it here)"), "title");
   set($("attach"), tr("Attach a file"), "aria-label");
   set($("stop"), tr("Stop"));
+  set($("aside-send"), tr("Ask on the side"), "aria-label");
   set($("send"), tr("Send (Return)"), "title");
   set($("send"), tr("Send"), "aria-label");
   set($("details"), tr("Details"), "aria-label");
@@ -520,6 +521,9 @@ const APP_MARKS = {
 const appLogo = (id, size) => { const m = APP_LOGOS[APP_MARKS[id]]; return m ? svg(m.view, m.parts, size, m.color) : null; };
 
 // Times in this browser's time zone.
+// Keys as this computer names them: "⌘" reads "Ctrl+" off macOS.
+const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
+const keyLabel = (k) => (MAC ? k : k.replace(/⌘/g, "Ctrl+").replace(/⇧/g, "Shift+").replace(/⌥/g, "Alt+"));
 const clock = (at) => new Date(at).toLocaleTimeString(dateLocale(), { hour: "2-digit", minute: "2-digit" });
 const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateString();
 function dayLabel(at) {
@@ -745,7 +749,8 @@ async function markChatRead(id) {
   } catch (e) { showError(e.message); }
 }
 function agentMenu(a) {
-  const items = [["message-square", tr("Open chat"), () => openChannel(a.direct_channel)]];
+  const items = [["message-square", tr("Open chat"), () => openChannel(a.direct_channel)],
+    ["message-circle-question", tr("Ask on the side…"), () => askAside(a.id)]];
   if (isOwner()) {
     items.push(["pencil", tr("Edit agent…"), () => agentDialog(a)]);
     items.push([null, a.paused ? tr("Resume") : tr("Pause"), () => run({ command: "pause_agent", agent: a.id, paused: !a.paused })]);
@@ -1822,6 +1827,7 @@ function renderChannel(data, view) {
     $("title").textContent = tr("No channel yet");
     $("subtitle").textContent = isOwner() ? tr("Create an agent or a channel to begin.") : tr("The owner hasn't set anything up yet.");
     for (const id of ["messages", "asks", "members", "head-face"]) $(id).replaceChildren();
+    asideCard.hidden = true;
     return;
   }
   const channel = channelOf(view.channel);
@@ -1900,6 +1906,7 @@ function renderChannel(data, view) {
         isOwner() ? el("button", { id: `site-${n.agent}-always`, onclick: () => run({ command: "allow_site", channel: channel.id, agent: n.agent, site: n.site, allow: true, always: true }) }, trf("Always allow for {name}", { name: agentName(n.agent) })) : null,
         el("button", { class: "ghost", id: `site-${n.agent}-deny`, onclick: () => run({ command: "allow_site", channel: channel.id, agent: n.agent, site: n.site, allow: false, always: false }) }, tr("Don't allow")))))));
   $("stop").hidden = busyIn(channel).length === 0;
+  drawAside();
 }
 
 // The history, grouped: day lines, your bubbles, each author's turn (tool calls folded into
@@ -2056,6 +2063,7 @@ function drawChip() {
       } }, agentFace(id, 16), el("span", {}, agentName(id)));
     }), el("span", { class: "faint" }, state.several.length < 2 ? tr("Pick two or three.") : trn(state.several.length, "Each of the {n} tries on its own.", "Each of the {n} tries on its own.")));
   }
+  drawSteer();
   const planChip = $("plan-chip");
   planChip.classList.toggle("picked", Boolean(state.plan));
   planChip.setAttribute("aria-pressed", String(Boolean(state.plan)));
@@ -2158,6 +2166,13 @@ function drawReplying() {
 // Where what's being written goes: as the core routes it.
 function routeText(channel) {
   if (!channel) return "";
+  const target = steerTarget(channel);
+  // As the desktop: the steering line only while it can steer, or on a workflow's step.
+  const workflow = target != null ? stepWorkflow(channel, target) : null;
+  if (target != null && (workflow || !steerBlock(channel, target))) {
+    return workflow ? trf("{name} is on a step of “{workflow}”, so this waits its turn.", { name: agentName(target), workflow })
+      : trf("{name} is working: Return puts this in the queue, {keys} adds it to the work under way.", { name: agentName(target), keys: keyLabel("⌘Return") });
+  }
   const r = state.replying?.channel === channel.id ? state.replying : null;
   if (channel.kind === "group" && r?.agent != null && channel.members.includes(r.agent)) {
     return trf("Goes to {name}, whose message it answers. Type @ to reach someone else.", { name: r.author });
@@ -2183,6 +2198,19 @@ function editDialog(message, text) {
   words.focus();
 }
 const editedMark = (m) => (m.body.edited ? el("span", { class: "time edited", id: `edited-${m.id}`, title: trf("Changed {time}", { time: new Date(m.body.edited).toLocaleString(dateLocale()) }) }, tr("edited")) : null);
+// A message that went into the turn an agent was on, as guidance, rather than waiting its turn.
+// The agents who took it, as the core says.
+function steeredMark(m) {
+  const who = m.body.steered || [];
+  if (!who.length) return null;
+  // As the desktop says it: "Ada", "Ada and Bo", "Ada, Bo and Eka".
+  const names = who.map((id) => agentOf(id)?.name ?? tr("an agent"));
+  const last = names.pop();
+  const name = names.length ? trf("{names} and {last}", { names: names.join(", "), last }) : last;
+  const help = trn(who.length, "Added to what {name} was doing, without stopping it", "Added to what {name} were doing, without stopping it", { name });
+  return el("span", { class: "time steered", id: `steered-${m.id}`, title: help },
+    icon("corner-down-right", 12), trf("steered {name}", { name }));
+}
 
 // What a reply answers, above it; pressing it goes there, as a search does.
 function replyQuote(m) {
@@ -2246,7 +2274,7 @@ function block(b, channel) {
   switch (b.type) {
     case "day": return el("div", { class: "day" }, b.label);
     case "mine": return tag(el("div", { class: "mine" }, replyQuote(b.m), b.m.body.text ? el("div", { class: "bubble" }, b.m.body.text) : null,
-      files(b.m.body.attachments), el("span", { class: "time-row" }, editedMark(b.m), el("span", { class: "time", title: new Date(b.m.at).toLocaleString(dateLocale()) }, clock(b.m.at)))), b.m);
+      files(b.m.body.attachments), el("span", { class: "time-row" }, steeredMark(b.m), editedMark(b.m), el("span", { class: "time", title: new Date(b.m.at).toLocaleString(dateLocale()) }, clock(b.m.at)))), b.m);
     case "event": return tag(event(b.m), b.m);
     default: {
       const a = b.author;
@@ -2277,7 +2305,7 @@ function entry(m, channel) {
   const body = m.body;
   switch (body.type) {
     case "agent": return markdown(body.text, channel.streaming.includes(m.id));
-    case "user": return el("div", { class: "theirs" }, replyQuote(m), body.text ? el("div", { class: "bubble", style: "align-self:flex-start" }, body.text) : null, files(body.attachments), editedMark(m));
+    case "user": return el("div", { class: "theirs" }, replyQuote(m), body.text ? el("div", { class: "bubble", style: "align-self:flex-start" }, body.text) : null, files(body.attachments), body.steered?.length || body.edited ? el("span", { class: "time-row" }, steeredMark(m), editedMark(m)) : null);
     case "thought": return thought(m, channel);
     case "error": return el("div", { class: "oops" }, body.text);
     case "checkpoint": return checkpoint(m);
@@ -2619,6 +2647,10 @@ function queueList(channel, session) {
   const from = (w) => w.kind === "handoff" && w.from ? trf("From {name}", { name: w.from })
     : w.kind === "resume" ? tr("Carrying on") : (w.from || tr("You"));
   const busy = session.status === "Working" || session.status === "Starting";
+  // A person's message waiting can go into the turn under way, except a workflow's step.
+  const onStep = busy ? stepWorkflow(channel, session.agent) : null;
+  const steerHelp = onStep ? trf("{name} is on a step of “{workflow}”. Steering waits until it's done.", { name: agentName(session.agent), workflow: onStep })
+    : trf("Add this to what {name} is doing now, without stopping it", { name: agentName(session.agent) });
   const pause = isOwner() && busy
     ? el("button", { type: "button", class: "ghost", id: `pause-${session.agent}`, title: agent?.paused ? null : tr("Let it finish this turn, then start nothing new until resumed"),
       onclick: () => run({ command: "pause_agent", agent: session.agent, paused: !agent?.paused }) }, agent?.paused ? tr("Resume") : tr("Pause"))
@@ -2632,6 +2664,9 @@ function queueList(channel, session) {
       el("span", { class: "preview", id: `queued-${w.id}-preview` }, w.preview),
       i > 0 ? el("button", { type: "button", class: "ghost icon", id: `queued-${w.id}-up`, title: tr("Sooner"), "aria-label": tr("Sooner"), onclick: () => steer("move_queued", w.id, { up: true }) }, icon("arrow-up", 14)) : null,
       i + 1 < items.length ? el("button", { type: "button", class: "ghost icon", id: `queued-${w.id}-down`, title: tr("Later"), "aria-label": tr("Later"), onclick: () => steer("move_queued", w.id, { up: false }) }, icon("arrow-down", 14)) : null,
+      busy && w.kind === "message" ? el("button", { type: "button", class: "ghost", id: `queued-${w.id}-steer`,
+        title: w.plan || w.model ? tr("Steering joins the work under way, so it can't plan first or use another model.") : steerHelp,
+        disabled: Boolean(onStep || w.plan || w.model), onclick: () => steer("steer_queued", w.id) }, tr("Steer")) : null,
       el("button", { type: "button", class: "ghost", id: `queued-${w.id}-now`, title: tr("Stop what it's doing here and start this next"), onclick: () => steer("run_queued_now", w.id) }, tr("Run now")),
       el("button", { type: "button", class: "ghost icon", id: `queued-${w.id}-cancel`, title: tr("Take out of the queue"), "aria-label": tr("Take out of the queue"), onclick: () => steer("cancel_queued", w.id) }, icon("x", 14)))));
 }
@@ -2827,26 +2862,292 @@ $("composer").addEventListener("submit", async (event) => {
   state.plan = false;
   drawChip();
   const outcome = await run({ command: "send", channel, text, attachments: attached.map((a) => a.id), reply_to: replying?.message ?? null, model, plan });
-  if (!outcome) {
-    if (composing !== channel) {
-      // They've gone to another chat since: it waits in the one it was for, as its draft.
-      if (!drafts.has(channel) && channelOf(channel)) {
-        drafts.set(channel, { text, replying, attaching: attached });
-        renderSidebar(state.data);
-      }
-      return;
-    }
-    if (replying && !state.replying) { state.replying = replying; drawReplying(); }
-    if (!$("text").value.trim()) { $("text").value = text; resize(); }
-    if (!state.attaching.length) { state.attaching = attached; drawAttaching(); }
-    return;
-  }
+  if (!outcome) return restoreDraft(channel, text, replying, attached);
   const group = channelOf(channel)?.kind === "group";
   if (group && outcome.Sent && outcome.Sent.to.length === 0) {
     $("hint").textContent = tr("No agent was mentioned, so nobody will answer. Type @ and a name, or @all.");
     $("hint").hidden = false;
   }
 });
+// A message the server refused comes back to its box, or to its chat's draft if another is open.
+function restoreDraft(channel, text, replying, attached) {
+  if (composing !== channel) {
+    // They've gone to another chat since: it waits in the one it was for, as its draft.
+    if (!drafts.has(channel) && channelOf(channel)) {
+      drafts.set(channel, { text, replying, attaching: attached });
+      renderSidebar(state.data);
+    }
+    return;
+  }
+  if (replying && !state.replying) { state.replying = replying; drawReplying(); }
+  if (!$("text").value.trim()) { $("text").value = text; resize(); }
+  if (!state.attaching.length) { state.attaching = attached; drawAttaching(); }
+}
+function sayHint(text) {
+  $("hint").textContent = text;
+  $("hint").hidden = !text;
+}
+
+// Steering: words for the one agent at work here go into the turn it's on, and it carries on
+// with them in mind, rather than waiting for its own turn (⌘Return, or Steer by Send).
+
+// The workflow whose step `agent` is on in `channel`, if any: such a turn can't be steered.
+function stepWorkflow(channel, agent) {
+  for (const w of state.data?.workflows || []) {
+    if (w.channel !== channel.id || !w.run) continue;
+    const threads = w.run.threads?.length ? w.run.threads : [{ step_id: w.run.step_id, step: w.run.step, status: w.run.status }];
+    for (const t of threads) {
+      if (t.status !== "running") continue;
+      const step = (t.step_id && w.steps.find((s) => s.id === t.step_id)) || w.steps[t.step];
+      if ((step?.type === "ask" || step?.type === "decide") && step.agent === agent) return w.name;
+    }
+  }
+  return null;
+}
+// The one agent the message being written goes to, while it works here: who steering reaches.
+function steerTarget(channel) {
+  if (!channel || state.several) return null;
+  const id = chipAgent(channel);
+  return id != null && busy(channel.sessions.find((s) => s.agent === id)?.status) ? id : null;
+}
+// Why the message can't steer `agent` now, or null.
+function steerBlock(channel, agent) {
+  const workflow = stepWorkflow(channel, agent);
+  if (workflow) return trf("{name} is on a step of “{workflow}”. Steering waits until it's done.", { name: agentName(agent), workflow });
+  // An agent that always plans first takes the message as a turn of its own, as Plan first does.
+  if (state.plan || state.model || agentOf(agent)?.plan_first) return tr("Steering joins the work under way, so it can't plan first or use another model.");
+  return null;
+}
+// Steer, and Ask on the side, by Send: each for the one agent the message goes to.
+function drawSteer() {
+  const channel = channelOf(state.channel);
+  const target = steerTarget(channel);
+  const steer = $("steer-send");
+  steer.hidden = target == null;
+  if (target != null) {
+    const blocked = steerBlock(channel, target);
+    steer.disabled = Boolean(blocked) || (!$("text").value.trim() && !state.attaching.length);
+    steer.title = blocked || trf("Add this to what {name} is doing now, without stopping it ({keys})", { name: agentName(target), keys: keyLabel("⌘Return") });
+    steer.replaceChildren(icon("corner-down-right", 15), el("span", { class: "label" }, tr("Steer")));
+    steer.setAttribute("aria-label", tr("Steer"));
+  }
+  const asked = state.several ? null : chipAgent(channel);
+  const aside = $("aside-send");
+  aside.hidden = asked == null;
+  if (asked != null) aside.title = trf("Ask {name} on the side: only you see the answer ({keys})", { name: agentName(asked), keys: keyLabel("⌥Return") });
+  if (channel) $("route").textContent = routeText(channel);
+}
+$("steer-send").addEventListener("click", () => steerMessage());
+$("aside-send").addEventListener("click", () => askFromComposer());
+
+// Sends what's written as steering. Refused, it comes back to the box, as a message does.
+async function steerMessage() {
+  const channel = state.channel;
+  const view = channelOf(channel);
+  const target = steerTarget(view);
+  // Nobody at work to steer: it's an ordinary message.
+  if (target == null) return $("composer").requestSubmit();
+  const text = $("text").value.trim();
+  const attached = state.attaching;
+  if (!text && !attached.length) return;
+  if (stepWorkflow(view, target)) return sayHint(keyLabel(tr("You can't steer a workflow step. Return puts this in the queue.")));
+  const blocked = steerBlock(view, target);
+  if (blocked) return sayHint(blocked);
+  const name = agentName(target);
+  $("text").value = "";
+  state.attaching = [];
+  drawAttaching();
+  sayHint(null);
+  resize();
+  const replying = state.replying?.channel === channel ? state.replying : null;
+  stopReplying();
+  drawChip();
+  try {
+    await api("/api/command", { method: "POST", body: JSON.stringify({ command: "steer", channel, text, attachments: attached.map((a) => a.id), reply_to: replying?.message ?? null }) });
+    showError(null);
+  } catch (e) {
+    if (composing === channel) sayHint(trf("Couldn't steer {name}: {reason}", { name, reason: e.message }));
+    return restoreDraft(channel, text, replying, attached);
+  }
+  refresh();
+}
+
+// Side questions: ask an agent about the chat without adding to it. A fresh session of it answers
+// from the conversation so far; only the one who asked sees the answer, on a card floating over
+// the bottom of the chat, and it isn't kept. One per agent; the server holds them until closed.
+// The cards opened here but not asked yet, and the one in front, by chat (in memory).
+// `recent`: the agents asked, the latest last, as seen here (the server doesn't say when).
+const asides = { open: new Map(), front: new Map(), refused: new Map(), recent: [] };
+const sideQuestions = (channel) => (state.data?.side_questions || []).filter((q) => q.channel === channel);
+// The agents with a card in `channel`: asked (the server's), then opened here.
+function asideAgents(channel) {
+  const out = sideQuestions(channel).map((q) => q.agent);
+  for (const id of asides.open.get(channel) || []) if (!out.includes(id)) out.push(id);
+  // Only agents still in the chat.
+  const members = channelOf(channel)?.members || [];
+  return out.filter((id) => members.includes(id));
+}
+// The agent whose card shows in the open chat, or null.
+function asideShown() {
+  if (state.page || state.channel == null) return null;
+  const agents = asideAgents(state.channel);
+  const front = asides.front.get(state.channel);
+  if (agents.includes(front)) return front;
+  // Otherwise the one asked most lately.
+  const recent = (id) => asides.recent.indexOf(id);
+  return agents.reduce((best, id) => (best == null || recent(id) >= recent(best) ? id : best), null);
+}
+// Opens `agent`'s card, in this chat if it's here, otherwise in its direct chat, with the focus
+// in its field; a card it has already comes to the front.
+function askAside(agent) {
+  const here = channelOf(state.channel);
+  const channel = here?.members.includes(agent) ? here.id : agentOf(agent)?.direct_channel;
+  if (channel == null) return;
+  if (channel !== state.channel || state.page) openChannel(channel);
+  const open = asides.open.get(channel) || [];
+  if (!open.includes(agent)) asides.open.set(channel, [...open, agent]);
+  asides.front.set(channel, agent);
+  drawAside();
+  asideField.focus();
+}
+// Ask on the side from the message box: what's written goes to the card and is asked; with
+// nothing written the card opens to type in. One that's answering just comes to the front.
+function askFromComposer() {
+  const agent = state.several ? null : chipAgent(channelOf(state.channel));
+  if (agent == null) return sayHint(tr("Ask on the side needs one agent: type @ and a name."));
+  const text = $("text").value.trim();
+  const asking = sideQuestions(state.channel).some((q) => q.agent === agent && q.state === "asking");
+  askAside(agent);
+  if (!text || asking) return;
+  $("text").value = "";
+  resize();
+  drawChip();
+  sendAside(agent, text);
+}
+async function sendAside(agent, text) {
+  const channel = state.channel;
+  asides.refused.delete(agent);
+  asides.recent = [...asides.recent.filter((id) => id !== agent), agent];
+  try {
+    await api("/api/command", { method: "POST", body: JSON.stringify({ command: "ask_side_question", channel, agent, text }) });
+  } catch (e) {
+    asides.refused.set(agent, e.message);
+    if (!asideField.value.trim()) asideField.value = text;
+  }
+  refresh();
+}
+// Stopping keeps the card and the answer so far, marked stopped.
+function stopAside(agent) {
+  run({ command: "stop_side_question", agent });
+}
+// Closing stops an answer still coming, and puts the card away: the answer isn't kept.
+function closeAside(agent) {
+  const channel = state.channel;
+  asides.open.set(channel, (asides.open.get(channel) || []).filter((id) => id !== agent));
+  if (asides.front.get(channel) === agent) asides.front.delete(channel);
+  asides.refused.delete(agent);
+  asideField.value = "";
+  if (sideQuestions(channel).some((q) => q.agent === agent)) {
+    state.data.side_questions = state.data.side_questions.filter((q) => q.agent !== agent);
+    run({ command: "dismiss_side_question", agent });
+  }
+  drawAside();
+  $("text").focus();
+}
+// The card's parts stay put between refreshes, so what's typed, the focus and where the answer
+// is scrolled to survive an answer streaming in.
+const asideField = el("textarea", { rows: 1 });
+const asideAsk = el("button", { type: "submit", class: "primary" });
+const asideForm = el("form", { class: "aside-form" }, asideField, asideAsk);
+const asideHead = el("div", { class: "aside-head" });
+const asideSub = el("p", { class: "aside-sub" });
+const asideBody = el("div", { class: "aside-body" });
+const asideCard = el("section", { class: "aside", hidden: true }, asideHead, asideSub, asideBody, asideForm);
+$("chat-foot").prepend(asideCard);
+asideForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const agent = asideShown();
+  const text = asideField.value.trim();
+  if (agent == null || !text) return;
+  asideField.value = "";
+  drawAside();
+  sendAside(agent, text);
+});
+asideField.addEventListener("input", () => {
+  asideAsk.disabled = !asideField.value.trim();
+  asideField.style.height = "auto";
+  asideField.style.height = `${asideField.scrollHeight}px`;
+});
+asideField.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    asideForm.requestSubmit();
+  } else if (event.key === "Escape") {
+    event.preventDefault();
+    const agent = asideShown();
+    if (agent != null) closeAside(agent);
+  }
+});
+function drawAside() {
+  const agent = asideShown();
+  asideCard.hidden = agent == null;
+  if (agent == null) return;
+  const channel = state.channel;
+  const name = agentName(agent);
+  const q = sideQuestions(channel).find((x) => x.agent === agent);
+  const refused = asides.refused.get(agent);
+  const asking = q?.state === "asking";
+  const key = `aside-${agent}`;
+  asideCard.id = key;
+  asideCard.setAttribute("aria-label", trf("Asking {name} on the side", { name }));
+  const others = asideAgents(channel).filter((id) => id !== agent);
+  asideHead.id = `${key}-head`;
+  asideHead.replaceChildren(...[agentFace(agent, 20), el("span", { class: "aside-title" }, trf("Asking {name} on the side", { name })),
+    others.length >= 2 ? el("button", { type: "button", class: "aside-tab more", id: "aside-tabs-more", title: tr("Other side answers"),
+      onclick: (event) => { const box = event.currentTarget.getBoundingClientRect(); event.stopPropagation();
+        openMenu(others.map((id) => [null, trf("Asking {name} on the side", { name: agentName(id) }), () => { asides.front.set(channel, id); drawAside(); }]), box.left, box.bottom + 4); } },
+    `+${others.length}`) : others.map((id) => el("button", { type: "button", class: "aside-tab", id: `aside-tab-${id}`, title: trf("Asking {name} on the side", { name: agentName(id) }), "aria-label": agentName(id),
+      onclick: () => { asides.front.set(channel, id); drawAside(); } }, agentFace(id, 18),
+    sideQuestions(channel).some((x) => x.agent === id && x.state === "asking") ? el("span", { class: "mark spinner" }) : null)),
+    el("span", { class: "grow" }),
+    asking ? el("button", { type: "button", class: "ghost", id: `${key}-stop`, onclick: () => stopAside(agent) }, tr("Stop")) : null,
+    el("button", { type: "button", class: "ghost icon", id: `${key}-close`, title: tr("Close (Esc). The answer isn't kept."), "aria-label": tr("Close"), onclick: () => closeAside(agent) }, icon("x", 14))].flat().filter(Boolean));
+  const session = channelOf(channel)?.sessions.find((s) => s.agent === agent);
+  asideSub.textContent = [tr("Only you see this, and it isn't kept in the chat."), busy(session?.status) ? trf("{name} keeps working meanwhile.", { name }) : null].filter(Boolean).join(" ");
+  // The answer, as far as it's come, and where it stands.
+  const stick = asideBody.scrollHeight - asideBody.scrollTop - asideBody.clientHeight < 24;
+  const parts = [];
+  if (q) {
+    parts.push(el("div", { class: "aside-asked" }, trf("You asked: {question}", { question: q.question })));
+    if (asking && !q.answer) parts.push(el("div", { class: "aside-state", id: `${key}-state` }, el("span", { class: "mark spinner" }), tr("Reading the chat…")));
+    if (q.answer) parts.push(el("div", { id: `${key}-answer` }, markdown(q.answer, asking)));
+    if (q.state === "answered") {
+      const copy = el("button", { type: "button", class: "ghost icon", id: `${key}-copy`, title: tr("Copy"), "aria-label": tr("Copy") }, icon("copy", 15));
+      copy.addEventListener("click", () => copyText(q.answer, copy));
+      parts.push(el("div", { class: "aside-actions" }, copy,
+        el("button", { type: "button", class: "ghost icon", id: `${key}-quote`, title: tr("Quote"), "aria-label": tr("Quote"), onclick: () => quote(q.answer) }, icon("quote", 15))));
+    }
+    if (q.state === "stopped") parts.push(el("div", { class: "aside-state faint", id: `${key}-state` }, [tr("Stopped."), q.error ? serverWords(q.error) : null].filter(Boolean).join(" ")));
+    if (q.state === "failed") {
+      parts.push(el("div", { class: "aside-state bad", id: `${key}-state` }, trf("The answer stopped: {reason}", { reason: q.error ? serverWords(q.error) : tr("it couldn't answer.") }),
+        el("button", { type: "button", id: `${key}-retry`, onclick: () => sendAside(agent, q.question) }, tr("Try again"))));
+    }
+  }
+  if (refused) parts.push(el("div", { class: "aside-state bad", id: `${key}-state` }, trf("{name} can't answer on the side right now: {reason}", { name, reason: refused })));
+  asideBody.replaceChildren(...parts);
+  asideBody.hidden = !parts.length;
+  if (stick) asideBody.scrollTop = asideBody.scrollHeight;
+  // The field, whenever no answer is coming.
+  asideForm.hidden = asking;
+  asideField.id = `${key}-text`;
+  asideField.placeholder = q ? tr("Ask something else") : tr("Ask about this chat");
+  asideField.setAttribute("aria-label", asideField.placeholder);
+  asideAsk.id = `${key}-ask`;
+  asideAsk.textContent = tr("Ask");
+  asideAsk.title = tr("Ask (Return)");
+  asideAsk.disabled = !asideField.value.trim();
+}
+
 // Attachments: chosen with the paper clip, dropped on the chat or pasted; uploaded at once and
 // sent with the message. Pictures show as pictures; other files download when pressed.
 async function attachFiles(list) {
@@ -2879,6 +3180,7 @@ function drawAttaching() {
     state.attaching = state.attaching.filter((x) => x.id !== a.id);
     drawAttaching();
   })));
+  drawSteer();
 }
 
 const isImage = (a) => /\.(png|jpe?g|gif|webp)$/i.test(a.name);
@@ -3016,6 +3318,9 @@ function paletteItems() {
     [panes.left ? tr("Hide the list") : tr("Show the list"), true, () => togglePane("left"), "panel-left"],
     [rightShown() ? tr("Hide details") : tr("Show details"), true, () => togglePane("right"), "panel-right"],
   ];
+  for (const id of channelOf(state.channel)?.members || []) {
+    actions.push([trf("Ask {name} on the side…", { name: agentName(id) }), true, () => askAside(id), "message-circle-question"]);
+  }
   items = items.concat(actions.filter(([title, allowed]) => allowed && named(title))
     .map(([title, , go, name]) => ({ title, detail: tr("Action"), go, face: el("span", { class: "tile" }, icon(name, 15)) })));
   return items.concat(palette.hits.map((hit) => {
@@ -3066,18 +3371,18 @@ function paletteGo(i) {
 const SHORTCUTS = [
   [mark("⌘K"), mark("Go to a chat, agent or workflow, or find what was said")],
   [mark("Return"), mark("Send; ⇧Return starts a new line")],
+  [mark("⌘Return"), mark("While the one agent a message goes to is working, add the message to what it's doing")],
+  [mark("⌥Return"), mark("Ask the agent on the side; only you see the answer")],
   [mark("↑"), mark("In an empty message box, bring back your last message")],
-  [mark("Esc"), mark("In an empty message box, stop the agents working here")],
+  [mark("Esc"), mark("Close a menu or a side answer. In an empty message box, stop the agents working here")],
   [mark("⇧⌘B"), mark("Show or hide the list")],
   [mark("⌥⌘I"), mark("Show or hide the details")],
   [mark("? or ⌘/"), mark("These shortcuts")],
 ];
 
 function shortcutsDialog() {
-  const mac = /Mac|iPhone|iPad/.test(navigator.platform);
-  const keys = (k) => (mac ? k : k.replace(/⌘/g, "Ctrl+").replace(/⇧/g, "Shift+").replace(/⌥/g, "Alt+"));
   dialog(tr("Keyboard shortcuts"), [el("div", { class: "shortcut-list", id: "shortcuts" },
-    SHORTCUTS.map(([k, what], i) => el("div", { class: "shortcut", id: `shortcut-${i}` }, el("kbd", {}, keys(tr(k))), el("span", {}, tr(what)))))], "", null);
+    SHORTCUTS.map(([k, what], i) => el("div", { class: "shortcut", id: `shortcut-${i}` }, el("kbd", {}, keyLabel(tr(k))), el("span", {}, tr(what)))))], "", null);
 }
 
 // Typing somewhere: ? is a character there, not a shortcut.
@@ -3107,7 +3412,8 @@ let seenCount = 0;
 const jumpButton = el("button", { type: "button", id: "jump-latest", class: "jump", hidden: true, onclick: () => $("scroller").scrollTo({ top: $("scroller").scrollHeight, behavior: "smooth" }) });
 $("chat-foot").prepend(jumpButton);
 function drawJump(count, atBottom) {
-  jumpButton.hidden = atBottom;
+  // A side answer floats where it would be.
+  jumpButton.hidden = atBottom || asideShown() != null;
   const unseen = Math.max(0, count - seenCount);
   jumpButton.replaceChildren(icon("arrow-down", 15), unseen ? trn(unseen, "{n} new", "{n} new") : tr("Latest"));
 }
@@ -3130,6 +3436,12 @@ $("text").addEventListener("keydown", (event) => {
     stopReplying();
     return;
   }
+  // Then a side answer; while one is open, Escape never stops the agents.
+  if (event.key === "Escape" && asideShown() != null) {
+    event.preventDefault();
+    closeAside(asideShown());
+    return;
+  }
   if (event.key === "Escape" && empty && channel && busyIn(channel).length) {
     event.preventDefault();
     $("stop").click();
@@ -3138,6 +3450,16 @@ $("text").addEventListener("keydown", (event) => {
   if (event.key === "ArrowUp" && empty && state.view) {
     const last = [...state.view.messages].reverse().find((m) => isMine(m) && m.body.type === "user" && m.body.text?.trim());
     if (last) { event.preventDefault(); putInComposer(last.body.text); }
+    return;
+  }
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing && (event.metaKey || event.ctrlKey)) {
+    event.preventDefault();
+    steerMessage();
+    return;
+  }
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.altKey) {
+    event.preventDefault();
+    askFromComposer();
     return;
   }
   if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {

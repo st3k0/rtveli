@@ -46,9 +46,10 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
     #expect(harvest.streaming == [117] && harvest.asking && harvest.unread == 2)
     #expect(harvest.sessions.first?.waiting == [
         Waiting(id: 7, kind: "handoff", from: "Dato", preview: "Add a test for the last slot of the day.", message: 118),
+        Waiting(id: 8, kind: "message", from: "Lela", preview: "Plan the deposit refunds", message: 102, plan: true, model: "claude-opus-5-5"),
     ])
     #expect(harvest.sessions.map(\.status) == [.working, .ready])
-    #expect(harvest.sessions[0].queued == 1 && harvest.sessions[1].streaming)
+    #expect(harvest.sessions[0].queued == 2 && harvest.sessions[1].streaming)
     #expect(harvest.busySessions.map(\.agent) == [1])
     #expect(harvest.preview?.author == .agent(id: 2, name: "Dato"))
     let ask = try #require(harvest.permissions.first)
@@ -98,6 +99,13 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
     #expect(snapshot.planUsage == [
         ProviderUsage(kind: "claude_code", windows: [UsageWindow(label: "5-hour", usedPercent: 42.5, resetsAt: 1_762_862_400_000)])
     ])
+
+    // Side questions: only the reader's, with the answer as far as it's come.
+    #expect(snapshot.sideQuestions == [
+        SideQuestion(agent: 1, channel: 1, question: "Which test failed first?", answer: "`sign_in::expires`, at 9:02", state: "asking"),
+        SideQuestion(agent: 2, channel: 1, question: "Did anyone change the deploy script?", state: "failed", error: "Dato stopped before answering."),
+    ])
+    #expect(snapshot.sideQuestions[0].isAsking && !snapshot.sideQuestions[1].isAsking)
 }
 
 @Test func theUsageReportReads() throws {
@@ -171,7 +179,7 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
     let first = try #require(byID[100])
     #expect(first.author == .person(id: 2, name: "Lela"))
     #expect(first.at == 1_762_855_200_000)
-    guard case .user(let text, let attachments, let reply, let edited) = first.body else {
+    guard case .user(let text, let attachments, let reply, let edited, let steered) = first.body else {
         Issue.record("100 is a person's message")
         return
     }
@@ -180,7 +188,13 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
     #expect(attachments[0].isImage)
     #expect(reply == Reply(message: 90, author: "Rusa", text: "Which test fails?"))
     #expect(edited == 1_762_855_260_000)
+    #expect(steered.isEmpty)
     #expect(byID[101]?.author == .user)
+    guard case .user(_, _, _, _, let into)? = byID[101]?.body else {
+        Issue.record("101 is a message typed at the computer")
+        return
+    }
+    #expect(into == [1], "it went into the turn Rusa was on")
 
     let ran = try #require(byID[104]?.body.toolCall)
     #expect(ran.title == "Run `cargo test sign_in`" && ran.kind == "execute" && ran.status == .completed)
@@ -233,6 +247,11 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
         .cancelQueued(channel: 1, item: 7),
         .moveQueued(channel: 1, item: 7, up: true),
         .runQueuedNow(channel: 1, item: 7),
+        .steerQueued(channel: 1, item: 7),
+        .steer(channel: 1, text: "Use the staging database"),
+        .askSideQuestion(channel: 1, agent: 1, text: "Which test failed first?"),
+        .stopSideQuestion(agent: 1),
+        .dismissSideQuestion(agent: 1),
         .pauseAgent(agent: 3, paused: true),
         .answerPlan(channel: 1, message: 118, answer: .approve),
         .answerPlan(channel: 1, message: 118, answer: .edit(note: "Ask about deposits first")),

@@ -25,6 +25,46 @@ pub fn queue(app: &mut App) {
     say(app, harvest, "@Dato and check the group bookings page on a phone.");
 }
 
+/// Dato at work: a message steered into his turn is marked, and the message box offers Steer for
+/// the next one.
+pub fn steer(app: &mut App) {
+    at_work(app);
+    let (Some(harvest), Some(dato)) = (app.selected, app.core.agents().get(1).map(|a| a.id)) else { return };
+    let steering = Command::Steer {
+        channel: harvest,
+        text: "@Dato skip the calendar test, it's flaky on CI.".into(),
+        attachments: Vec::new(),
+        reply_to: None,
+    };
+    if let Err(e) = app.core.execute(steering) {
+        panic!("preview steering: {e}");
+    }
+    // A preview session has no program to answer the steer: it's taken into the turn here.
+    event(app, dato, harvest, SessionEvent::Steered { id: 0, injected: true });
+    app.composer = rune::TextEdit::new("@Dato and keep the old test names");
+}
+
+/// Rusa's answer to a side question, on a card over the chat while Dato works.
+pub fn aside(app: &mut App) {
+    steer(app);
+    let (Some(harvest), Some(rusa)) = (app.selected, app.core.agents().first().map(|a| a.id)) else { return };
+    app.composer = rune::TextEdit::default();
+    app.open_aside(rusa);
+    // A side question needs an agent program to answer it, which previews don't start.
+    let answered = rtveli_core::SideQuestion {
+        agent: rusa,
+        channel: harvest,
+        question: "Why did the 18:00 tasting fail?".into(),
+        answer: "The check compared the tasting's end with `<`, so one ending exactly at closing time \
+                 didn't fit. It's `<=` now, in `src/booking.rs`."
+            .into(),
+        state: rtveli_core::SideState::Answered,
+        error: None,
+    };
+    app.asides.preview.push(answered);
+    app.asides.field = rune::TextEdit::default();
+}
+
 /// Rusa asked to plan first: her plan for group deposits waits for approval, and nothing
 /// changes until it's answered.
 pub fn plan_first(app: &mut App) {
@@ -144,6 +184,8 @@ pub const SCENES: &[Scene] = &[
     ("browser-panel", browser_panel),
     ("browser", browser),
     ("queue", queue),
+    ("steer", steer),
+    ("aside", aside),
     ("plan-first", plan_first),
     ("several", several),
     ("market", market),

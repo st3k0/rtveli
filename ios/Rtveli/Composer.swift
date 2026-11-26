@@ -100,7 +100,14 @@ struct Composer: View {
                     // With a keyboard attached, Return sends and Shift-Return breaks the line.
                     .onKeyPress(.return, phases: .down) { press in
                         guard !press.modifiers.contains(.shift) else { return .ignored }
-                        send()
+                        // ⌘Return steers, ⌥Return asks on the side, as on the desktop.
+                        if press.modifiers.contains(.command) {
+                            steer()
+                        } else if press.modifiers.contains(.option) {
+                            askAside()
+                        } else {
+                            send()
+                        }
                         return .handled
                     }
                     .accessibilityIdentifier("composer-text")
@@ -108,6 +115,18 @@ struct Composer: View {
                     Menu {
                         Button { choosingPhotos = true } label: { Label(tr("Photo library"), systemImage: "photo.on.rectangle") }
                         Button { choosingFiles = true } label: { Label(tr("Choose files"), systemImage: "folder") }
+                        if let one = askable, let name = store.snapshot?.agentName(one) {
+                            Divider()
+                            Button(action: askAside) {
+                                Label {
+                                    Text(tr("Ask on the side"))
+                                    Text(trf("Ask {name} on the side: only you see the answer", ["name": name]))
+                                } icon: {
+                                    Image(systemName: "questionmark.bubble")
+                                }
+                            }
+                            .accessibilityIdentifier("aside-send")
+                        }
                     } label: {
                         Image(systemName: "paperclip").font(.system(size: 15)).foregroundStyle(Theme.muted).frame(width: 30, height: 30)
                     }
@@ -120,6 +139,21 @@ struct Composer: View {
                             .buttonStyle(.borderless)
                             .accessibilityIdentifier("stop")
                     }
+                    if let steering, let snapshot = store.snapshot {
+                        // While the one agent it goes to works: add it to that work. Dimmed when
+                        // it can't, and pressing it says why, as the desktop's help does.
+                        let why = steering.why(snapshot)
+                        let ready = why == nil && draft.canSend && store.uploading == 0
+                        Button(action: steer) {
+                            Label(tr("Steer"), systemImage: "arrow.turn.down.right")
+                                .font(Theme.text).foregroundStyle(Theme.accentInk)
+                                .opacity(ready ? 1 : 0.45)
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(!draft.canSend || store.uploading > 0)
+                        .accessibilityHint(why ?? trf("Add this to what {name} is doing now, without stopping it", ["name": snapshot.agentName(steering.agent)]))
+                        .accessibilityIdentifier("steer-send")
+                    }
                     Button(action: send) {
                         Image(systemName: "arrow.up").font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
                             .frame(width: 30, height: 30)
@@ -127,6 +161,15 @@ struct Composer: View {
                             .opacity(draft.canSend && store.uploading == 0 ? 1 : 0.45)
                     }
                     .disabled(!draft.canSend || store.uploading > 0)
+                    // Held: the other ways to send it.
+                    .contextMenu {
+                        if steering != nil {
+                            Button(action: steer) { Label(tr("Steer"), systemImage: "arrow.turn.down.right") }
+                        }
+                        if askable != nil {
+                            Button(action: askAside) { Label(tr("Ask on the side"), systemImage: "questionmark.bubble") }
+                        }
+                    }
                     .accessibilityLabel(tr("Send"))
                     .accessibilityIdentifier("composer-send")
                 }
@@ -163,13 +206,44 @@ struct Composer: View {
     /// Under the box: that nobody was mentioned, or where the message goes.
     private var note: String {
         if let hint = store.hint, hint.channel == channel.id { return hint.text }
-        return store.snapshot?.routeText(channel, replyingTo: draft.replyingTo) ?? ""
+        guard let snapshot = store.snapshot else { return "" }
+        switch steering {
+        case .step(let agent, let workflow):
+            return trf("{name} is on a step of “{workflow}”, so this waits its turn.", ["name": snapshot.agentName(agent), "workflow": workflow])
+        case .ready(let agent):
+            return trf("{name} is working: Send puts this in the queue, Steer adds it to the work under way.", ["name": snapshot.agentName(agent)])
+        case .off, nil:
+            return snapshot.routeText(channel, replyingTo: draft.replyingTo)
+        }
+    }
+
+    /// Whether what's written can steer: it goes to one agent, working here.
+    private var steering: Steering? {
+        store.snapshot?.steering(in: channel, draft: draft)
+    }
+
+    /// The one agent what's written goes to, to ask on the side.
+    private var askable: AgentID? {
+        guard draft.several == nil, let snapshot = store.snapshot else { return nil }
+        return chipAgent(in: channel, text: draft.text, replyingTo: draft.replyingTo, snapshot: snapshot)
     }
 
     private func send() {
         guard draft.canSend, store.uploading == 0 else { return }
         selection = nil
         Task { await store.send(in: channel.id) }
+    }
+
+    private func steer() {
+        guard draft.canSend, store.uploading == 0 else { return }
+        selection = nil
+        Task { await store.steer(in: channel.id) }
+    }
+
+    private func askAside() {
+        selection = nil
+        typing = false
+        Task { await store.askAsideFromComposer(in: channel.id) }
     }
 
     /// Photos go as JPEG or PNG: HEIC, the phone's own format, isn't one agents' tools read.

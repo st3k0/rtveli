@@ -19,7 +19,7 @@ impl Core {
         if !self.wrote(&original.author) {
             return Err(CoreError::NotYours);
         }
-        let MessageBody::User { text: words, attachments, reply_to, edited } = &mut original.body else {
+        let MessageBody::User { text: words, attachments, reply_to, edited, .. } = &mut original.body else {
             return Err(CoreError::NotYours);
         };
         if text.is_empty() && attachments.is_empty() {
@@ -65,7 +65,10 @@ impl Core {
         }
         let note = format!("{who} changed an earlier message. It now says: \u{201c}{told}\u{201d}");
         for (_, live) in self.live.iter_mut().filter(|(k, _)| k.channel == channel && !waiting.contains(k)) {
-            if live.seen.is_some_and(|seen| seen >= message) || live.origin == Some(message) {
+            if live.seen.is_some_and(|seen| seen >= message)
+                || live.origin == Some(message)
+                || live.told.contains(&message)
+            {
                 live.edits.push(note.clone());
             }
         }

@@ -122,6 +122,30 @@
     "item": 7
   },
   {
+    "command": "steer_queued",
+    "channel": 1,
+    "item": 7
+  },
+  {
+    "command": "steer",
+    "channel": 1,
+    "text": "Use the staging database"
+  },
+  {
+    "command": "ask_side_question",
+    "channel": 1,
+    "agent": 1,
+    "text": "Which test failed first?"
+  },
+  {
+    "command": "stop_side_question",
+    "agent": 1
+  },
+  {
+    "command": "dismiss_side_question",
+    "agent": 1
+  },
+  {
     "command": "pause_agent",
     "agent": 3,
     "paused": true

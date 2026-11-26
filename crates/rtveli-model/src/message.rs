@@ -140,6 +140,10 @@ pub enum MessageBody {
         /// When its writer last changed it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         edited: Option<Timestamp>,
+        /// The agents whose running turn it went into, as guidance for the work under way, rather
+        /// than waiting for a turn of its own. An agent is named once the words reached it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        steered: Vec<AgentId>,
     },
     /// An agent's visible reply.
     Agent { text: String },
@@ -216,7 +220,13 @@ pub enum MessageBody {
 impl MessageBody {
     /// What a person wrote, with nothing attached.
     pub fn user(text: impl Into<String>) -> MessageBody {
-        MessageBody::User { text: text.into(), attachments: Vec::new(), reply_to: None, edited: None }
+        MessageBody::User {
+            text: text.into(),
+            attachments: Vec::new(),
+            reply_to: None,
+            edited: None,
+            steered: Vec::new(),
+        }
     }
 
     /// The files attached to it.

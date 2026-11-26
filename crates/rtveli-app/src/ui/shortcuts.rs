@@ -12,12 +12,9 @@ pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
     }
     // A sheet over the window: solid, whatever its Transparency.
     let k = &super::style::solid(k);
-    let mac = cfg!(target_os = "macos");
     let mut list = col().key("shortcut-list").w_full().gap(2.0).px(6.0).pb(10.0);
     for (i, (keys, what)) in SHORTCUTS.iter().enumerate() {
-        let keys = tr(keys);
-        let keys =
-            if mac { keys } else { keys.replace('⌘', "Ctrl+").replace('⇧', "Shift+").replace('⌥', "Alt+") };
+        let keys = self::keys(&tr(keys));
         list = list.child(
             row()
                 .key(format!("shortcut-{i}"))
@@ -50,4 +47,13 @@ pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
         )
         .build(k, &mut layer);
     layer
+}
+
+/// Keys as this computer names them: "⌘" reads "Ctrl+" off macOS, "⇧" "Shift+" and "⌥" "Alt+".
+pub fn keys(keys: &str) -> String {
+    if cfg!(target_os = "macos") {
+        keys.to_string()
+    } else {
+        keys.replace('⌘', "Ctrl+").replace('⇧', "Shift+").replace('⌥', "Alt+")
+    }
 }
