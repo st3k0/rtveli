@@ -1,0 +1,13 @@
+playwright.svg
+
+  Playwright's logo, © Microsoft Corporation.
+  Source: https://github.com/microsoft/playwright.dev/blob/main/static/img/playwright-logo.svg
+  Licence: Creative Commons Attribution 4.0 International (CC BY 4.0),
+           https://creativecommons.org/licenses/by/4.0/
+  Changed: the frame is cropped to the masks (width, height and viewBox
+           "20 32 352 352" instead of "0 0 400 400"); the paths and colours are
+           unchanged. The iOS app's copy
+           (ios/Rtveli/Assets.xcassets/Apps/app-playwright.imageset) is the same file.
+
+  "Playwright" and its logo are trademarks of Microsoft; Rtveli uses the logo
+  only to name the Playwright MCP server in its Marketplace.

@@ -393,6 +393,41 @@ struct ProviderMark: View {
     }
 }
 
+/// A Marketplace app's mark, by its id in the catalog: the same marks as the desktop app's and the
+/// web client's. Context7 is Upstash's and the reference servers carry the MCP mark; Git and Linear
+/// keep their brand colour, Playwright its own colours, and the rest take the text colour.
+struct AppMark: View {
+    let mark: String
+    var size: CGFloat = 20
+
+    /// The mark for an app, or nil when it has none and keeps its letter.
+    static func mark(for id: String) -> String? {
+        switch id {
+        case "github", "git", "linear", "sentry", "sqlite", "playwright": id
+        case "context7": "upstash"
+        case "filesystem", "fetch", "memory", "sequential-thinking", "time": "mcp"
+        default: nil
+        }
+    }
+
+    private var tint: Color {
+        switch mark {
+        case "git": Color(red: 0.941, green: 0.235, blue: 0.180)
+        case "linear": Color(red: 0.369, green: 0.416, blue: 0.824)
+        default: .primary
+        }
+    }
+
+    var body: some View {
+        // Playwright's masks are wide and short: a third larger, they stand as tall as the others.
+        let side = mark == "playwright" ? size * 4 / 3 : size
+        Image("app-\(mark)").resizable().scaledToFit()
+            .frame(width: side, height: side)
+            .foregroundStyle(tint)
+            .accessibilityHidden(true)
+    }
+}
+
 /// A provider's mark inside a ring that shows how much of its plan is left: the window that runs
 /// out first. No ring at all for a provider that hasn't said.
 struct PlanRing: View {

@@ -234,7 +234,7 @@ cargo run -p rtveli-app
   skill's instructions, with the rest as what it's for. Typing `/` lists them. Three come with
   Rtveli (`/review`, `/fix-tests`, `/explain`); write your own in Settings.
 - **Marketplace.** The store at the foot of the rail opens, across the whole window as the board
-  does, apps, agents and skills curated for Rtveli and shipped with it. **Apps** are MCP servers (GitHub, Git, Fetch, Playwright, Linear, Sentry and more):
+  does, apps, agents and skills curated for Rtveli and shipped with it. **Apps** are MCP servers, each shown by its logo (GitHub, Git, Fetch, Playwright, Linear, Sentry and more):
   choose agents and **Add**, and each starts calling it, with any keys it needs set where Rtveli
   runs. **Agents** are ready-made ones to start from; **Skills** add a `/name` to the workspace.
   In every client (on a phone, from its menu); members browse, owners add.

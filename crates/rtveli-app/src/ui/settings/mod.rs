@@ -494,7 +494,11 @@ fn about(app: &App, k: &Kit) -> El {
         );
     }
     body = body.child(
-        text(tr("Icons from Lucide (ISC). Provider marks from Simple Icons (CC0); they are their owners' trademarks."))
+        text(format!(
+            "{} {}",
+            tr("Icons from Lucide (ISC)."),
+            tr("Provider and app marks from Simple Icons (CC0), and Playwright's logo (© Microsoft, from playwright.dev, CC BY 4.0, cropped); they are their owners' trademarks.")
+        ))
             .key("credits")
             .font(k.ty.small)
             .color(k.c.text_faint)

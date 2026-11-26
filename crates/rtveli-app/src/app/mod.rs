@@ -315,6 +315,8 @@ pub struct App {
     /// Pictures decode here, off the window's thread; attachments' thumbnails, by attachment.
     images: RefCell<Option<rune::ImageCache>>,
     thumbnails: RefCell<HashMap<rtveli_core::model::AttachmentId, rune::Image>>,
+    /// Logos drawn in their own colours, by name and size: rasterized once, not every frame.
+    logos: RefCell<HashMap<(&'static str, u32), rune::Image>>,
     /// How the window looks and behaves on this computer.
     pub prefs: Prefs,
 }
@@ -472,6 +474,7 @@ impl App {
             opener: Opener::Record(Vec::new()),
             images: RefCell::default(),
             thumbnails: RefCell::default(),
+            logos: RefCell::default(),
         };
         if let Some(places) = &app.places {
             app.prefs = places.prefs();

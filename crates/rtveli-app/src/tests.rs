@@ -1915,6 +1915,15 @@ fn the_marketplace_adds_apps_skills_and_agents() {
     assert_eq!(rt.state.agent_editor.name.text, "Planner");
 }
 
+/// An app with a mark shows it on its tile on the Marketplace, rather than its initial.
+#[test]
+fn the_marketplace_shows_an_apps_logo() {
+    let mut rt = preview(scenes::team);
+    press(&mut rt, "rail-market");
+    assert_on_screen(&rt, &["market-logo-github", "market-logo-filesystem", "market-logo-playwright"]);
+    assert!(rt.find("market-initial-github").is_none(), "GitHub has a mark, not a letter");
+}
+
 /// The rail's ? opens Help: the shortcuts, the documentation, reporting a problem, and What's new.
 #[test]
 fn help_opens_from_the_rail() {

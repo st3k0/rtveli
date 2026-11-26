@@ -711,6 +711,8 @@ dialog .inline input { flex: 1; min-width: 0; }
 .market-head strong { display: block; }
 .market-about { margin: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .market-initial { color: var(--accent-ink); background: color-mix(in oklab, var(--bg), var(--accent) 16%); font-weight: 600; }
+/* A one-colour mark takes the text colour, as provider marks do; the brand-coloured ones set theirs. */
+.market-logo { color: var(--ink); }
 .market-actions { display: flex; align-items: center; gap: var(--s); }
 .market-actions .grow { flex: 1; }
 .market-actions button { display: inline-flex; gap: 6px; align-items: center; }
