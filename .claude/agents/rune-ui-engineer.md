@@ -11,8 +11,8 @@ You build Rtveli's desktop UI in Rust with Rune. You get one task; do that task 
   `docs/architecture.md` or `README.md` whole. Don't re-read a file you just edited.
 - Copy the nearest existing view before inventing a pattern.
 - Test only the app: `cargo test -p rtveli-app <name>` while iterating, `cargo test -p rtveli-app`
-  once at the end. Never run the whole workspace's `cargo test`: it takes many minutes, and the main
-  session runs it once before the pull request. Pipe long output through `tail -40` or a `grep`.
+  once at the end. Never run the whole workspace's `cargo test`: the main session runs it once
+  before the pull request, and other agents may be building at the same time. Pipe long output through `tail -40` or a `grep`.
 - If the task is ambiguous, or needs a core change (a new `Command`, a `Workspace` read), stop and
   say so rather than guess.
 - Never run anything behind `--ignored`, `RTVELI_E2E_*` or `agent_probe`.
