@@ -22,7 +22,7 @@ pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
         Which::Main => "agent-model-button",
         Which::Fallback => "agent-fallback-button",
     };
-    let surface = style::floating(panel(app, picker, k), k);
+    let surface = style::floating(panel(app, picker, &style::on_float(k)), k);
     vec![
         scrim("picker-scrim", App::close_picker),
         style::grow_in(popover::anchored(k, surface, anchor, Placement::TopEnd, 8.0), Placement::TopEnd),

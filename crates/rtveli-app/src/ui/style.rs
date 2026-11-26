@@ -131,6 +131,16 @@ pub fn floating(e: El, k: &Kit) -> El {
     k.elevate(e.radius(R_CARD).fill(floating_fill(k)), &floating_shadows(k))
 }
 
+/// The kit for what's drawn inside a [`floating`] surface: the same kit, its background the
+/// surface's fill, so the fills measured from it ([`hovered`], [`selected`]) still show on the
+/// surface. In the dark the surface is itself a step lighter than the card, and a row hovered by
+/// the card's measure would match it exactly. Build the surface itself with the outer kit.
+pub fn on_float(k: &Kit) -> Kit {
+    let mut kit = k.clone();
+    kit.c.bg_base = floating_fill(k);
+    kit
+}
+
 /// A floating surface's fill. In light, the card's white, which its shadow sets off. In the
 /// dark a shadow hardly shows, so it's a step lighter than the card, as the system's own dark
 /// menus are: over the chat or a form it would otherwise have no edge but its hairline.

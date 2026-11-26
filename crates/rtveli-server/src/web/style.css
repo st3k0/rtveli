@@ -463,7 +463,8 @@ dialog .checks input { width: auto; }
 
 /* The palette (Cmd/Ctrl+K) */
 #palette-layer { position: fixed; inset: 0; z-index: 50; background: rgb(0 0 0 / 0.4); display: flex; justify-content: center; align-items: flex-start; padding: 72px 16px 16px; }
-#palette { width: 100%; max-width: 560px; background: var(--bg); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 20px 60px rgb(0 0 0 / 0.35); overflow: hidden; }
+#palette { width: 100%; max-width: 560px; background: var(--float); border-radius: var(--r-card); box-shadow: var(--float-shadow); overflow: hidden; transform-origin: top center; animation: menu-in 140ms ease-out; }
+@media (prefers-reduced-motion: reduce) { #palette { animation: none; } }
 .palette-field { padding: 10px; border-bottom: 1px solid var(--border); }
 #palette-input { width: 100%; border: none; outline: none; background: transparent; font: var(--text) var(--sans); color: var(--ink); padding: 6px 4px; }
 #palette-items { list-style: none; margin: 0; padding: 6px; max-height: 380px; overflow-y: auto; }
@@ -554,6 +555,13 @@ button.attach { padding: 4px 8px; font-size: 15px; }
    desktop's menus (`style::menu_layer`). */
 .message-menu { position: fixed; z-index: 20; min-width: 190px; padding: 4px; border-radius: var(--r-card); background: var(--float); box-shadow: var(--float-shadow); display: flex; flex-direction: column; transform-origin: top left; animation: menu-in 140ms ease-out; }
 @keyframes menu-in { from { opacity: 0; transform: scale(0.96); } }
+/* Rows on a floating surface are hovered and chosen by its fill, not the page's, as the
+   desktop's `style::on_float`: in the dark the surface is a step lighter, and a row hovered by
+   the page's measure would match it. */
+.message-menu, .suggestions, #palette {
+  --hover: color-mix(in oklab, var(--float), var(--ink) 6%);
+  --selected: color-mix(in oklab, var(--float), var(--ink) 9%);
+}
 @media (prefers-reduced-motion: reduce) { .message-menu { animation: none; } }
 .message-menu button { display: flex; gap: 10px; align-items: center; border: none; background: none; padding: 6px 10px; border-radius: 6px; text-align: left; }
 .menu-line { height: 1px; background: var(--border); margin: 4px 6px; }

@@ -81,7 +81,8 @@ pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
     if !app.add_step_menu_open() {
         return Vec::new();
     }
-    let rows: Vec<El> = StepType::PALETTE.into_iter().map(|kind| menu_row(kind, k)).collect();
+    let inside = style::on_float(k);
+    let rows: Vec<El> = StepType::PALETTE.into_iter().map(|kind| menu_row(kind, &inside)).collect();
     let panel =
         col().key("palette-add-menu").role("menu").focus_group().min_w(200.0).padding(4.0).gap(1.0).children(rows);
     let dragging = matches!(app.workflow_editor.drag, Some(CanvasDrag::New { from_menu: true, .. }));
