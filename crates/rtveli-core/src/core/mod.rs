@@ -18,6 +18,7 @@ mod memory;
 mod models;
 mod pages;
 mod people;
+mod pins;
 mod plans;
 mod providers;
 mod pulls;
@@ -105,6 +106,8 @@ pub struct Core {
     memories: Vec<rtveli_model::Memory>,
     /// How far each reader (`None`: the person at this computer) has read each channel.
     reads: HashMap<(Option<rtveli_model::PersonId>, ChannelId), rtveli_model::MessageId>,
+    /// The chats each reader (`None`: the person at this computer) pinned, in the order pinned.
+    pins: HashMap<Option<rtveli_model::PersonId>, Vec<ChannelId>>,
     /// Sessions that just said whether they picked up their last session, to prompt now.
     waking: Vec<SessionKey>,
     /// Sessions whose program stopped mid-work, and how many times in a row: one restart is
@@ -188,6 +191,7 @@ impl Core {
             tasks: store.tasks()?,
             hooks: store.hooks()?,
             reads: store.reads()?.into_iter().map(|(reader, channel, message)| ((reader, channel), message)).collect(),
+            pins: self::pins::load(&store)?,
             agents: store.agents()?,
             store,
             channels: Vec::new(),
@@ -580,6 +584,7 @@ impl Core {
             Command::AddPermissionRule { agent, pattern, allow } => self.add_rule(agent, &pattern, allow).map(done),
             Command::RemovePermissionRule { rule } => self.remove_rule(rule).map(done),
             Command::MarkRead { channel, message } => self.mark_read(channel, message).map(done),
+            Command::PinChat { channel, pinned } => self.pin_chat(channel, pinned).map(done),
             Command::Remember { agent, text } => self.remember(agent, &text).map(|_| Outcome::Done),
             Command::Forget { memory } => self.forget(memory).map(done),
             Command::CreateSkill { spec } => self.create_skill(&spec).map(|_| Outcome::Done),
@@ -699,6 +704,10 @@ impl Core {
     fn reload_channels(&mut self) -> Result<(), StoreError> {
         self.channels = self.store.channels()?;
         self.conversations.retain(|id, _| self.channels.iter().any(|c| c.id == *id));
+        // A deleted channel's pins went with it in the store.
+        for pins in self.pins.values_mut() {
+            pins.retain(|id| self.channels.iter().any(|c| c.id == *id));
+        }
         for channel in &self.channels {
             if !self.conversations.contains_key(&channel.id) {
                 self.conversations.insert(channel.id, Conversation::load(&self.store, channel.id)?);

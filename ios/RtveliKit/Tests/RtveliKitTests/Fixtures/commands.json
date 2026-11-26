@@ -63,6 +63,16 @@
     "message": 117
   },
   {
+    "command": "pin_chat",
+    "channel": 1,
+    "pinned": true
+  },
+  {
+    "command": "pin_chat",
+    "channel": 3,
+    "pinned": false
+  },
+  {
     "command": "answer_permission",
     "channel": 1,
     "agent": 1,

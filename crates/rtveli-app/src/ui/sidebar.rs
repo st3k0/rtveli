@@ -20,17 +20,25 @@ pub fn view(app: &App, k: &Kit) -> El {
 
     let (title, rows, nothing): (String, Vec<El>, String) = match app.section {
         Section::Chats | Section::Tasks => {
-            let rows = chats(app)
+            let shown: Vec<(Chat<'_>, bool)> = chats(app)
                 .into_iter()
-                .filter(|chat| match chat {
+                .filter(|(chat, _)| match chat {
                     Chat::Channel(c) => matches(&[c.name(), &c.spec.topic]),
                     Chat::Agent(a) => matches(&[a.name()]),
                 })
-                .map(|chat| match chat {
-                    Chat::Channel(c) => channel_row(app, c, now, k),
-                    Chat::Agent(a) => agent_row(app, a, now, k),
+                .collect();
+            // Pins come first; a line ends them when other chats follow.
+            let pins = shown.iter().filter(|(_, pinned)| *pinned).count();
+            let mut rows: Vec<El> = shown
+                .into_iter()
+                .map(|(chat, pinned)| match chat {
+                    Chat::Channel(c) => channel_row(app, c, pinned, now, k),
+                    Chat::Agent(a) => agent_row(app, a, pinned, now, k),
                 })
                 .collect();
+            if pins > 0 && pins < rows.len() {
+                rows.insert(pins, pinned_end(k));
+            }
             let nothing = if manage { tr("No agents yet. Press + to make one.") } else { tr("No chats yet.") };
             (tr("Chats"), rows, nothing)
         }
@@ -87,16 +95,25 @@ enum Chat<'a> {
     Agent(&'a Agent),
 }
 
-/// The chats in the list's order (see [`App::chat_order`]).
-fn chats(app: &App) -> Vec<Chat<'_>> {
+/// The chats in the list's order (see [`App::chat_order`]), and whether each is pinned.
+fn chats(app: &App) -> Vec<(Chat<'_>, bool)> {
     use crate::app::ChatRef;
     app.chat_order()
         .into_iter()
-        .filter_map(|chat| match chat {
-            ChatRef::Channel(id) => app.core.channel(id).map(Chat::Channel),
-            ChatRef::Agent(id) => app.core.agent(id).map(Chat::Agent),
+        .filter_map(|chat| {
+            let pinned = app.chat_channel(chat).is_some_and(|c| app.is_pinned(c));
+            let chat = match chat {
+                ChatRef::Channel(id) => app.core.channel(id).map(Chat::Channel),
+                ChatRef::Agent(id) => app.core.agent(id).map(Chat::Agent),
+            };
+            chat.map(|chat| (chat, pinned))
         })
         .collect()
+}
+
+/// The line between the pinned chats and the rest: decoration, which focus passes over.
+fn pinned_end(k: &Kit) -> El {
+    row().key("sidebar-pinned-end").role("separator").w_full().px(S).py(2.0).child(style::separator(k))
 }
 
 /// Rtveli's mark, a bunch of grapes whose lowest one is speaking: the drawing in
@@ -155,8 +172,9 @@ fn empty(note: String, k: &Kit) -> El {
     style::note(note, k).px(S).py(S)
 }
 
-/// A channel's two lines: its name and when it last moved, then what was said last.
-fn channel_row(app: &App, channel: &Channel, now: Timestamp, k: &Kit) -> El {
+/// A channel's two lines: its name and when it last moved, then what was said last (or what's
+/// being written there).
+fn channel_row(app: &App, channel: &Channel, pinned: bool, now: Timestamp, k: &Kit) -> El {
     let id = channel.id;
     let members: Vec<&Agent> = channel.spec.members.iter().filter_map(|&a| app.core.agent(a)).collect();
     let marker = if super::rail::asks(app, channel) || waits_for_approval(app, id) {
@@ -166,11 +184,21 @@ fn channel_row(app: &App, channel: &Channel, now: Timestamp, k: &Kit) -> El {
     } else {
         None
     };
-    let preview = draft_line(app, id).unwrap_or_else(|| preview_line(app, id));
-    let when = app.core.preview(id).map(|p| time::short(p.at, now));
-    item(format!("channel-{}", id.0), channel.name(), app, Some(id), k)
+    let draft = draft_line(app, id);
+    let line = draft.clone().unwrap_or_else(|| preview_line(app, id));
+    let row = Lines {
+        name: &format!("# {}", channel.name()),
+        tag: None,
+        when: app.core.preview(id).map(|p| time::short(p.at, now)),
+        pinned: pinned.then_some(id),
+        draft: draft.map(|_| id),
+        line,
+        marker,
+        unread: unread(app, Some(id), k),
+    };
+    item(format!("channel-{}", id.0), &pinned_label(channel.name(), pinned), app, Some(id), k)
         .child(cluster(app, &members, k))
-        .child(lines(&format!("# {}", channel.name()), None, when, preview, marker, unread(app, Some(id), k), k))
+        .child(row.build(k))
         .on_press(move |s: &mut App| s.open_channel(id))
         .on_secondary_press(move |s: &mut App, at, _| s.open_context(crate::app::MenuTarget::Chat(id), at))
 }
@@ -208,24 +236,35 @@ fn workflow_row(app: &App, workflow: &Workflow, k: &Kit) -> El {
     let selected = app.pane == Pane::WorkflowEditor && app.workflow_editor.workflow == Some(id);
     base_row(format!("workflow-{}", id.0), workflow.name(), selected, k)
         .child(style::icon_tile(&icons::WORKFLOW, FACE_LIST, k))
-        .child(lines(workflow.name(), None, None, line, marker, None, k))
+        .child(Lines::plain(workflow.name(), line, marker).build(k))
         .on_press(move |s: &mut App| s.edit_workflow(id))
         .on_secondary_press(move |s: &mut App, at, _| s.open_context(crate::app::MenuTarget::Workflow(id), at))
 }
 
-fn agent_row(app: &App, agent: &Agent, now: Timestamp, k: &Kit) -> El {
+fn agent_row(app: &App, agent: &Agent, pinned: bool, now: Timestamp, k: &Kit) -> El {
     let id = agent.id;
     let status = app.core.agent_status(id);
     let channel = app.core.direct_channel(id);
-    let preview =
-        channel.and_then(|c| draft_line(app, c).or_else(|| Some(preview_line(app, c)))).filter(|p| !p.is_empty());
+    let draft = channel.and_then(|c| draft_line(app, c).map(|words| (c, words)));
+    let preview = channel.map(|c| preview_line(app, c)).filter(|p| !p.is_empty());
     let role = agent.role();
-    let line = preview.unwrap_or_else(|| if role.is_empty() { tr("No messages yet") } else { role.to_string() });
-    let when = channel.and_then(|c| app.core.preview(c)).map(|p| time::short(p.at, now));
-    let marker = if status.is_busy() { Some(k.c.info.fg) } else { None };
-    item(format!("agent-{}", id.0), agent.name(), app, channel, k)
+    let line = match &draft {
+        Some((_, words)) => words.clone(),
+        None => preview.unwrap_or_else(|| if role.is_empty() { tr("No messages yet") } else { role.to_string() }),
+    };
+    let row = Lines {
+        name: agent.name(),
+        tag: None,
+        when: channel.and_then(|c| app.core.preview(c)).map(|p| time::short(p.at, now)),
+        pinned: channel.filter(|_| pinned),
+        draft: draft.map(|(c, _)| c),
+        line,
+        marker: if status.is_busy() { Some(k.c.info.fg) } else { None },
+        unread: unread(app, channel, k),
+    };
+    item(format!("agent-{}", id.0), &pinned_label(agent.name(), pinned), app, channel, k)
         .child(avatar::agent_with_status(app, id, status, FACE_LIST, k.c.bg_deep, k))
-        .child(lines(agent.name(), None, when, line, marker, unread(app, channel, k), k))
+        .child(row.build(k))
         .on_press(move |s: &mut App| s.open_agent(id))
         .on_secondary_press(move |s: &mut App, at, _| s.open_context(crate::app::MenuTarget::Agent(id), at))
 }
@@ -247,15 +286,28 @@ fn roster_row(app: &App, agent: &Agent, k: &Kit) -> El {
     let marker = if status.is_busy() { Some(k.c.info.fg) } else { None };
     item(format!("roster-{}", id.0), agent.name(), app, channel, k)
         .child(avatar::agent_with_status(app, id, status, FACE_LIST, k.c.bg_deep, k))
-        .child(lines(agent.name(), kind.as_deref(), None, line, marker, unread(app, channel, k), k))
+        .child(
+            Lines { tag: kind.as_deref(), unread: unread(app, channel, k), ..Lines::plain(agent.name(), line, marker) }
+                .build(k),
+        )
         .on_press(move |s: &mut App| s.open_agent(id))
         .on_secondary_press(move |s: &mut App, at, _| s.open_context(crate::app::MenuTarget::Agent(id), at))
 }
 
-/// "Draft: the words so far" for a chat with a message still being written.
+/// What follows "Draft:" for a chat with a message still being written there: its words, its
+/// files, or who it replies to. The open chat's is in its box, so it never has one.
 fn draft_line(app: &App, channel: ChannelId) -> Option<String> {
-    let line = app.drafts.get(&channel)?.line();
-    (!line.is_empty()).then(|| trf("{name}: {text}", &[("name", &tr("Draft")), ("text", &line)]))
+    let draft = app.drafts.get(&channel)?;
+    let line = draft.line();
+    if !line.is_empty() {
+        return Some(line);
+    }
+    draft.replying.as_ref().map(|reply| trf("Replying to {name}", &[("name", &reply.author)]))
+}
+
+/// What a screen reader says for a row: its name, and that it's pinned.
+fn pinned_label(name: &str, pinned: bool) -> String {
+    if pinned { trf("{name}, pinned", &[("name", name)]) } else { name.to_string() }
 }
 
 /// "Ada: Fixed, and handed the review to Linus." for a channel's latest entry.
@@ -294,44 +346,76 @@ pub fn count_pill(key: &str, count: usize, k: &Kit) -> El {
     style::badge(count, k).key(key.to_string())
 }
 
-/// A row's text: the name (with a tag) and a time, then a muted line with a dot when something
-/// is going on and how much you haven't read (the line reads stronger then).
-fn lines(
-    name: &str,
-    tag: Option<&str>,
+/// A row's text: the name (with a tag), a pin and a time, then a muted line with a dot when
+/// something is going on and how much you haven't read (the line reads stronger then).
+struct Lines<'a> {
+    name: &'a str,
+    tag: Option<&'a str>,
     when: Option<String>,
+    /// The chat, when it's pinned: its row shows a pin.
+    pinned: Option<ChannelId>,
+    /// The chat, when `line` is what's being written there: "Draft:" comes first.
+    draft: Option<ChannelId>,
     line: String,
     marker: Option<Color>,
     unread: Option<El>,
-    k: &Kit,
-) -> El {
-    let mut top = row()
-        .w_full()
-        .gap(6.0)
-        .center_y()
-        .child(text(name.to_string()).font(k.ty.ui_medium).color(k.c.text_base).truncate().shrink());
-    if let Some(tag) = tag {
-        top = top.child(style::tag(tag.to_string(), style::Tone::Neutral, k).shrink());
+}
+
+impl<'a> Lines<'a> {
+    /// A name and a line, with nothing pinned, written or unread.
+    fn plain(name: &'a str, line: String, marker: Option<Color>) -> Lines<'a> {
+        Lines { name, tag: None, when: None, pinned: None, draft: None, line, marker, unread: None }
     }
-    top = top.child(spacer());
-    if let Some(when) = when {
-        top = top.child(text(when).font(k.ty.small).color(k.c.text_faint));
-    }
-    let mut bottom = row().w_full().gap(6.0).center_y().child(
-        text(line)
+
+    fn build(self, k: &Kit) -> El {
+        let mut top = row()
+            .w_full()
+            .gap(6.0)
+            .center_y()
+            .child(text(self.name.to_string()).font(k.ty.ui_medium).color(k.c.text_base).truncate().shrink());
+        if let Some(tag) = self.tag {
+            top = top.child(style::tag(tag.to_string(), style::Tone::Neutral, k).shrink());
+        }
+        top = top.child(spacer());
+        // The name gives way first in a narrow list: the pin and the time keep their size.
+        if let Some(channel) = self.pinned {
+            top = top.child(icon(&icons::PIN, 12.0).color(k.c.icon_faint).key(format!("pinned-{}", channel.0)));
+        }
+        if let Some(when) = self.when {
+            top = top.child(text(when).font(k.ty.small).color(k.c.text_faint));
+        }
+        let words = text(self.line)
             .font(k.ty.small)
-            .color(if unread.is_some() { k.c.text_base } else { k.c.text_muted })
+            .color(if self.unread.is_some() { k.c.text_base } else { k.c.text_muted })
             .truncate()
             .shrink()
-            .grow(1.0),
-    );
-    if let Some(color) = marker {
-        bottom = bottom.child(super::dot(color, style::DOT));
+            .grow(1.0);
+        let said = match self.draft {
+            // Its own word, in the accent, so a draft stands out from what was said.
+            Some(channel) => row()
+                .gap(3.0)
+                .center_y()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .child(
+                    text(tr("Draft:"))
+                        .font(k.ty.small_medium)
+                        .color(k.c.text_accent)
+                        .key(format!("draft-{}", channel.0)),
+                )
+                .child(words),
+            None => words,
+        };
+        let mut bottom = row().w_full().gap(6.0).center_y().child(said);
+        if let Some(color) = self.marker {
+            bottom = bottom.child(super::dot(color, style::DOT));
+        }
+        if let Some(pill) = self.unread {
+            bottom = bottom.child(pill);
+        }
+        col().gap(2.0).grow(1.0).shrink().min_w(0.0).child(top).child(bottom)
     }
-    if let Some(pill) = unread {
-        bottom = bottom.child(pill);
-    }
-    col().gap(2.0).grow(1.0).shrink().min_w(0.0).child(top).child(bottom)
 }
 
 /// A two-line row in the list, 48 tall.

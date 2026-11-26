@@ -53,7 +53,7 @@ cargo run -p rtveli-app
   bar.
 - **The rail** down the left starts with **+** (a new channel, agent, task or workflow), then the
   bell (what waits on you, with how many things do), then switches between Chats (channels and
-  agents' direct messages, the latest first), Agents (every agent, with what each is on now), the
+  agents' direct messages: the ones you pinned at the top, then the latest first), Agents (every agent, with what each is on now), the
   task board and Workflows. Below them sit the providers your agents run on, each with a dot at
   its corner (green when ready, blue while working, amber when a plan ran out) and a ring around
   its mark for how much of the plan is used; then **Usage** (what the team spent and its budgets, across the whole window), the **Marketplace**, Settings, **Help** (the keyboard shortcuts, the
@@ -61,8 +61,8 @@ cargo run -p rtveli-app
   computer, or a server and who you are there, with a dot for whether it answers. Press it for
   the workspace's settings, connecting to a server, copying its address or going back to this
   computer.
-- **Right-click menus.** A chat in the list (open it, mark it read, edit or export it), an agent
-  (its chat, editing it, pausing it, its changes), a workflow (run it now, edit it), a task (its
+- **Right-click menus.** A chat in the list (open it, mark it read, pin it, edit or export it), an
+  agent (its chat, pinning its chat, editing it, pausing it, its changes), a workflow (run it now, edit it), a task (its
   chat, editing it, moving it along the board), a provider on the rail (check its sign-in, list
   its models, its settings) and a changed file (open it, copy its path) each have a menu, in both
   clients, besides a message's own. On an iPhone or iPad, hold a chat, an agent or a workflow for
@@ -272,6 +272,21 @@ cargo run -p rtveli-app
   for your approval, or an agent replies or fails (once its turn is over). Turn notifications off in
   Settings; on the web, turn them on there and allow them in the browser. On a server, each person
   reads for themselves.
+- **Pinned chats.** Right-click a chat in the list and press **Pin**, and it stays at the top;
+  **Unpin** puts it back with the rest. An agent's row has **Pin chat** when it has a direct chat,
+  and the **…** menu in a chat's details has **Pin** too. On the phone, swipe a chat to the right or
+  hold it. Pinned chats sit in the order you pinned them, each with a small pin before its time and
+  a thin line under the last one; the rest stay latest first, and ⌘1–⌘9 and the arrow keys follow
+  the list as it's shown. Your pins are your own: on a server each person pins for themselves, and
+  yours follow you to the desktop app, the web client and the phone. Phones paired with this
+  computer share the pins of the person at it. Dragging pinned chats into another order isn't
+  there yet.
+- **Drafts.** What you've typed in a chat, with its attached files and the message you're replying
+  to, stays with that chat when you go to another one, and when you quit and open Rtveli again.
+  The chat's row in the list shows "Draft: …" in the accent colour until you send it; sending
+  clears it, and deleting the chat deletes its draft. Drafts stay on the device you typed them on:
+  the desktop app keeps them in `drafts.json` in its data folder, the web client in the browser,
+  the phone on the phone. In both clients and on the phone.
 - **Attachments.** Attach files to a message with the paper clip, or drop them on the chat (on the
   web, paste a screenshot too). Rtveli keeps a copy and tells the agents the message goes to where
   to read it; agents with tools open it themselves. Up to 25 MB a file. Pictures show as pictures,
@@ -284,7 +299,7 @@ cargo run -p rtveli-app
 - **The palette (Cmd+K, or Ctrl+K off macOS).** Go to a chat, agent or workflow by typing
   its name, start a new agent or channel, open Settings, or find what was said in any chat: the
   matched words are in bold, and choosing a message opens its chat there, marked.
-- **Keys.** ⌘/ lists them all (`?` in the web client). ⌘1–⌘9 open the list's first nine chats, ⌘0 what waits on you, ⌘N
+- **Keys.** ⌘/ lists them all (`?` in the web client). ⌘1–⌘9 open the list's first nine chats (pinned ones first), ⌘0 what waits on you, ⌘N
   makes an agent, ⌘F searches what was said, ⌘Return steers the agent at work and ⌥Return asks on
   the side. Esc closes a side answer first, then goes back from a page (from a field, press it
   twice: the first leaves the field). Ctrl instead of ⌘, and Alt instead of ⌥, off macOS.

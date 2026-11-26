@@ -348,6 +348,55 @@ fn each_reader_has_their_own_unread_news() {
 }
 
 #[test]
+fn pins_keep_the_order_they_were_pinned_in_and_pinning_twice_changes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("rtveli.db");
+    let (ops, launch, docs) = {
+        let mut core = open(&db);
+        let (ops, launch, docs) =
+            (group(&mut core, "ops", &[]), group(&mut core, "launch", &[]), group(&mut core, "docs", &[]));
+        let pin = |core: &mut Core, channel, pinned| core.execute(Command::PinChat { channel, pinned }).unwrap();
+        pin(&mut core, launch, true);
+        pin(&mut core, ops, true);
+        pin(&mut core, launch, true);
+        pin(&mut core, docs, false);
+        assert_eq!(core.pinned_for(None), [launch, ops], "pinning again or unpinning what isn't changes nothing");
+        pin(&mut core, launch, false);
+        pin(&mut core, docs, true);
+        pin(&mut core, launch, true);
+        assert_eq!(rtveli_core::Workspace::pinned(&core), [ops, docs, launch], "a new pin goes last");
+        (ops, launch, docs)
+    };
+    let mut core = open(&db);
+    assert_eq!(core.snapshot().pinned, [ops, docs, launch], "pins survive a restart");
+    let gone = ChannelId(999);
+    let error = core.execute(Command::PinChat { channel: gone, pinned: true }).unwrap_err();
+    assert!(matches!(error, CoreError::Store(StoreError::NoSuchChannel(c)) if c == gone), "{error:?}");
+}
+
+#[test]
+fn each_person_has_their_own_pins_and_they_go_with_the_chat_and_the_person() {
+    use rtveli_core::model::{Author, Role};
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    let (ops, launch) = (group(&mut core, "ops", &[]), group(&mut core, "launch", &[]));
+    let (nino, _) = core.invite("Nino", Role::Member).unwrap();
+    let (lela, _) = core.invite("Lela", Role::Owner).unwrap();
+    core.execute_as(Author::Person(nino.as_ref()), Command::PinChat { channel: launch, pinned: true }).unwrap();
+    core.execute_as(Author::Person(lela.as_ref()), Command::PinChat { channel: ops, pinned: true }).unwrap();
+    core.execute(Command::PinChat { channel: ops, pinned: true }).unwrap();
+    core.execute(Command::PinChat { channel: launch, pinned: true }).unwrap();
+    assert_eq!(core.snapshot_for(Some(nino.id)).pinned, [launch], "only Nino's own");
+    assert_eq!(core.snapshot_for(Some(lela.id)).pinned, [ops]);
+    assert_eq!(core.snapshot().pinned, [ops, launch]);
+
+    core.execute(Command::DeleteChannel { channel: ops }).unwrap();
+    assert_eq!((core.pinned_for(None), core.pinned_for(Some(lela.id))), (&[launch][..], &[][..]));
+    core.remove_person(nino.id).unwrap();
+    assert!(core.pinned_for(Some(nino.id)).is_empty());
+    assert_eq!(core.snapshot().pinned, [launch], "removing someone leaves others' pins");
+}
+
+#[test]
 fn permission_rules_answer_questions_without_asking() {
     let dir = tempfile::tempdir().unwrap();
     let mut core = Core::in_memory(Arc::new(|| {})).unwrap();

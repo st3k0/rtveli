@@ -141,6 +141,14 @@ private func client(_ answers: [ScriptedTransport.Answer]) throws -> (APIClient,
     #expect(transport.asked.isEmpty)
 }
 
+@Test func aFileIsCheckedForWithoutFetchingIt() async throws {
+    let (api, transport) = try client([.init(body: Data()), .init(status: 404, body: Data())])
+    #expect(try await api.attachmentExists(9))
+    #expect(try await api.attachmentExists(10) == false)
+    #expect(transport.asked.map(\.httpMethod) == ["HEAD", "HEAD"])
+    #expect(transport.asked.map(\.url?.path) == ["/api/attachments/9", "/api/attachments/10"])
+}
+
 @Test func aChatIsExportedFromItsOwnAddress() async throws {
     let (api, transport) = try client([.init(body: Data("# harvest\n".utf8))])
     let text = try await api.exportChat(channel: 4)

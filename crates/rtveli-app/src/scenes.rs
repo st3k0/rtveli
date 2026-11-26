@@ -189,7 +189,50 @@ pub const SCENES: &[Scene] = &[
     ("plan-first", plan_first),
     ("several", several),
     ("market", market),
+    ("drafts", drafts),
+    ("pinned", pinned),
 ];
+
+/// Messages being written in chats that aren't open: words on several lines in #harvest, and two
+/// files for Dato. Rusa's chat is open, so #harvest shows its news beside its draft.
+pub fn drafts(app: &mut App) {
+    use crate::app::Draft;
+    team(app);
+    let (Some(harvest), Some(rusa), Some(dato)) =
+        (app.selected, app.core.agents().first().map(|a| a.id), app.core.agents().get(1).map(|a| a.id))
+    else {
+        return;
+    };
+    let files: Vec<_> = [("deposit-rules.md", b"# Deposits\n".to_vec()), ("booking-form.png", vec![0u8; 16])]
+        .into_iter()
+        .filter_map(|(name, bytes)| app.core.attach(name, &bytes).ok())
+        .collect();
+    app.open_agent(rusa);
+    app.drafts.insert(
+        harvest,
+        Draft { text: "Ship it on Friday,\n\nbut  tell the tasting room first.".into(), ..Draft::default() },
+    );
+    if let Some(chat) = app.core.direct_channel(dato) {
+        app.drafts.insert(chat, Draft { attaching: files, ..Draft::default() });
+    }
+}
+
+/// Two chats pinned to the top, #harvest with news, then a line and the rest by latest activity.
+pub fn pinned(app: &mut App) {
+    team(app);
+    let (Some(harvest), Some(rusa), Some(dato)) =
+        (app.selected, app.core.agents().first().map(|a| a.id), app.core.agents().get(1).map(|a| a.id))
+    else {
+        return;
+    };
+    let Some(dato_chat) = app.core.direct_channel(dato) else { return };
+    for channel in [dato_chat, harvest] {
+        if let Err(e) = app.core.execute(Command::PinChat { channel, pinned: true }) {
+            panic!("preview pin: {e}");
+        }
+    }
+    app.open_agent(rusa);
+}
 
 /// The Marketplace on its apps, with GitHub's card open to add it to the team.
 pub fn market(app: &mut App) {

@@ -378,6 +378,19 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE workflow_runs ADD COLUMN threads TEXT;
     ALTER TABLE workflow_run_steps ADD COLUMN thread INTEGER NOT NULL DEFAULT 0;
     "#,
+    // 31: the chats each reader pinned, in the order they pinned them (position, from 0); reader 0
+    // is the person at this computer, others are people. A person's pins go with them.
+    r#"
+    CREATE TABLE pins (
+        reader      INTEGER NOT NULL,
+        channel_id  INTEGER NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+        position    INTEGER NOT NULL,
+        PRIMARY KEY (reader, channel_id)
+    ) STRICT, WITHOUT ROWID;
+    CREATE TRIGGER pins_person_delete AFTER DELETE ON people BEGIN
+        DELETE FROM pins WHERE reader = old.id;
+    END;
+    "#,
 ];
 
 /// The schema version this build writes.

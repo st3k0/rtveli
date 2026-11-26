@@ -13,6 +13,7 @@ mod memories;
 mod messages;
 mod migrations;
 mod people;
+mod pins;
 mod pulls;
 mod reads;
 mod reviews;

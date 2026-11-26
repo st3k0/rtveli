@@ -747,6 +747,10 @@
       "error": "Dato stopped before answering."
     }
   ],
+  "pinned": [
+    1,
+    3
+  ],
   "agents_folder": "/srv/rtveli/agents",
   "busy": true,
   "desktop": false

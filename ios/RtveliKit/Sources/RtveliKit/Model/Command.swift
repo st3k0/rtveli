@@ -29,6 +29,8 @@ public enum Command: Encodable, Equatable, Sendable {
     case editMessage(channel: ChannelID, message: MessageID, text: String)
     /// The one who asks has read the channel up to `message`.
     case markRead(channel: ChannelID, message: MessageID)
+    /// Pin a chat for the one who asks, after their other pins (`pinned: false` unpins it).
+    case pinChat(channel: ChannelID, pinned: Bool)
     /// Answer an agent's permission question: an option's id, or nil to dismiss it.
     case answerPermission(channel: ChannelID, agent: AgentID, optionID: String?)
     /// Answer questions titled like `pattern` without asking, from now on (owners).
@@ -73,7 +75,7 @@ public enum Command: Encodable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case command, channel, text, attachments, message, agent, pattern, allow, run, approve, answer, workflow
-        case item, paused, kind, note, model, plan, agents, merge, up, spec, site, always, step
+        case item, paused, kind, note, model, plan, agents, merge, up, spec, site, always, step, pinned
         case replyTo = "reply_to"
         case optionID = "option_id"
     }
@@ -114,6 +116,10 @@ public enum Command: Encodable, Equatable, Sendable {
             try c.encode("mark_read", forKey: .command)
             try c.encode(channel, forKey: .channel)
             try c.encode(message, forKey: .message)
+        case .pinChat(let channel, let pinned):
+            try c.encode("pin_chat", forKey: .command)
+            try c.encode(channel, forKey: .channel)
+            try c.encode(pinned, forKey: .pinned)
         case .answerPermission(let channel, let agent, let optionID):
             try c.encode("answer_permission", forKey: .command)
             try c.encode(channel, forKey: .channel)

@@ -94,6 +94,10 @@ impl App {
                 return;
             }
         }
+        // This computer's drafts are kept by chat number, and the restored workspace numbers its
+        // chats its own way: a draft for #ops would come back in whatever is chat 3 there.
+        self.drafts.clear();
+        places.save_drafts("local", &std::collections::HashMap::new());
         let restored = backup::restore(&folder, places.data(), &stamp());
         match places.open_here(self.wake.clone()) {
             Ok((core, problem)) => {

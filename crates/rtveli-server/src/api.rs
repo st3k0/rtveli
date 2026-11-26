@@ -263,6 +263,7 @@ fn members_may(command: &Command) -> bool {
             | Command::ReviewBranch { .. }
             | Command::RunWorkflow { .. }
             | Command::MarkRead { .. }
+            | Command::PinChat { .. }
             | Command::CreateTask { .. }
             | Command::UpdateTask { .. }
             | Command::MoveTask { .. }
@@ -272,7 +273,18 @@ fn members_may(command: &Command) -> bool {
 
 async fn state(State(engine): State<Engine>, Me(me): Me) -> Result<Json<Snapshot>, ApiError> {
     let reader = me.id;
-    let mut snapshot = engine.read(move |core| core.snapshot_for(Some(reader))).await.map_err(|_| gone())?;
+    let hosted = engine.is_hosted();
+    let mut snapshot = engine
+        .read(move |core| {
+            let mut snapshot = core.snapshot_for(Some(reader));
+            if hosted {
+                // Phones paired with this computer act as its owner: they share their pins.
+                snapshot.pinned = core.pinned_for(None).to_vec();
+            }
+            snapshot
+        })
+        .await
+        .map_err(|_| gone())?;
     snapshot.me = Some(me);
     snapshot.desktop = engine.is_hosted();
     Ok(Json(snapshot))
@@ -473,8 +485,13 @@ async fn command(
     if !members_may(&command) {
         owner_only(&me)?;
     }
-    let result =
-        engine.change(move |core| core.execute_as(Author::Person(me.as_ref()), command)).await.map_err(|_| gone())?;
+    // Phones paired with this computer act as its owner: they pin for the person at it.
+    let author = if engine.is_hosted() && matches!(command, Command::PinChat { .. }) {
+        Author::User
+    } else {
+        Author::Person(me.as_ref())
+    };
+    let result = engine.change(move |core| core.execute_as(author, command)).await.map_err(|_| gone())?;
     match result {
         Ok(outcome) => Ok(Json(json!({ "ok": true, "outcome": outcome }))),
         Err(e) => Err(ApiError(StatusCode::BAD_REQUEST, e.to_string())),

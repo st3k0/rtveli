@@ -32,8 +32,9 @@ pub enum ChatRef {
 }
 
 impl App {
-    /// Group channels and agents' direct messages, the most recently active first; those with
-    /// nothing yet last, channels before agents. The list shows them in this order.
+    /// Group channels and agents' direct messages: the pinned ones first, in the order they were
+    /// pinned, then the rest, the most recently active first; those with nothing yet last,
+    /// channels before agents. The list shows them in this order, so ⌘1 is always the first pin.
     pub fn chat_order(&self) -> Vec<ChatRef> {
         let mut chats: Vec<(Option<Timestamp>, u8, ChatRef)> = Vec::new();
         for channel in self.core.channels().iter().filter(|c| c.kind == ChannelKind::Group) {
@@ -45,7 +46,23 @@ impl App {
         }
         // Newest first; `None` (nothing yet) sorts last, then by kind; the sort is stable for the rest.
         chats.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-        chats.into_iter().map(|(_, _, chat)| chat).collect()
+        let mut rest: Vec<ChatRef> = chats.into_iter().map(|(_, _, chat)| chat).collect();
+        let mut order = Vec::with_capacity(rest.len());
+        for &pin in self.core.pinned() {
+            if let Some(i) = rest.iter().position(|&chat| self.chat_channel(chat) == Some(pin)) {
+                order.push(rest.remove(i));
+            }
+        }
+        order.extend(rest);
+        order
+    }
+
+    /// The channel a chat in the list is: its own, or the agent's direct one.
+    pub fn chat_channel(&self, chat: ChatRef) -> Option<ChannelId> {
+        match chat {
+            ChatRef::Channel(id) => Some(id),
+            ChatRef::Agent(agent) => self.core.direct_channel(agent),
+        }
     }
 
     /// ⌘1 opens the list's first chat, ⌘9 its ninth.

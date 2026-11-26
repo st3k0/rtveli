@@ -270,6 +270,13 @@ button.send { display: inline-flex; align-items: center; justify-content: center
 .row .when { margin-left: auto; font: var(--small) var(--sans); color: var(--faint); white-space: nowrap; }
 .row .line { display: flex; gap: 6px; align-items: center; color: var(--muted); font: var(--small) var(--sans); }
 .row .line span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+/* A draft says so in the accent's text colour; a pinned chat has a faint pin before its time, and
+   a thin line ends the pinned block. */
+.row .line .draft { color: var(--accent-ink); font-weight: 500; }
+.row .pin-mark { margin-left: auto; flex: none; display: inline-flex; color: var(--faint); }
+.row .pin-mark + .when { margin-left: 0; }
+.sidebar ul .pinned-end { height: 1px; background: var(--border); margin: 4px 8px; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .tile { width: 32px; height: 32px; border-radius: var(--r-row); background: var(--selected); color: var(--muted); display: flex; align-items: center; justify-content: center; flex: none; }
 .cluster { width: 32px; height: 32px; position: relative; flex: none; }
 .cluster .avatar { position: absolute; }

@@ -42,6 +42,8 @@ NAMES = [
     "clock", "split", "git-fork", "merge",
     # Steering a working agent, and asking one on the side
     "corner-down-right", "message-circle-question",
+    # Pinned chats
+    "pin", "pin-off",
 ]
 
 ROOT = Path(__file__).resolve().parent.parent

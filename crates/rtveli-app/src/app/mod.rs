@@ -27,6 +27,7 @@ mod backup;
 pub mod browser;
 mod changes;
 mod chat;
+mod drafts;
 mod files;
 mod first_run;
 pub mod help;
@@ -58,6 +59,7 @@ pub use backup::BackupView;
 pub use browser::{Browser, PageEvent, Pages};
 pub use changes::{BranchAction, ChangesView};
 pub use chat::{AGENT_LINK, ContextMenu, MenuTarget, Opener, Said, THUMBNAIL_WIDTH};
+pub use drafts::Draft;
 pub use keys::{ChatRef, SHORTCUTS};
 pub use market::{MarketTab, MarketView};
 pub use memory::MemoryForm;
@@ -233,8 +235,12 @@ pub struct App {
     pub suggest: Suggest,
     /// Files attached to the message being written.
     pub attaching: Vec<rtveli_core::model::Attachment>,
-    /// What was being written in the chats that aren't open: switching away loses nothing.
+    /// What was being written in the chats that aren't open: switching away loses nothing, and
+    /// they're kept in the data folder for the next start.
     pub drafts: HashMap<ChannelId, Draft>,
+    /// The open chat's message box as last seen, and when it last changed while not yet kept.
+    draft_seen: u64,
+    draft_typed: Option<f64>,
     /// The sidebar's search: it lists only what matches.
     pub search: TextEdit,
     /// Step groups (by their first message) the person opened or closed, against the default.
@@ -344,30 +350,6 @@ pub enum Confirm {
     Skill(rtveli_core::model::SkillId),
 }
 
-/// A message being written in a chat that isn't the open one: its words, files and what it answers.
-#[derive(Default)]
-pub struct Draft {
-    pub text: String,
-    pub attaching: Vec<rtveli_core::model::Attachment>,
-    pub replying: Option<rtveli_core::model::Reply>,
-}
-
-impl Draft {
-    fn is_empty(&self) -> bool {
-        self.text.trim().is_empty() && self.attaching.is_empty() && self.replying.is_none()
-    }
-
-    /// What the list says of it: its words, or its first file's name.
-    pub fn line(&self) -> String {
-        let text = self.text.trim();
-        if text.is_empty() {
-            self.attaching.first().map(|a| a.name.clone()).unwrap_or_default()
-        } else {
-            text.to_string()
-        }
-    }
-}
-
 /// Below this width the details float over the chat instead of sitting beside it.
 pub const NARROW: f32 = 1100.0;
 
@@ -442,6 +424,8 @@ impl App {
             editing: None,
             attaching: Vec::new(),
             drafts: HashMap::new(),
+            draft_seen: 0,
+            draft_typed: None,
             suggest: Suggest::default(),
             search: TextEdit::default(),
             toggled: HashSet::new(),
@@ -512,8 +496,9 @@ impl App {
         self.reset_secrets();
         self.watch = Watch::default();
         self.watch();
-        // Another workspace's chats aren't these: nothing written there carries over.
-        self.drafts.clear();
+        // Another workspace's chats aren't these: its own drafts come back instead, before the
+        // first chat opens with its words in the box.
+        self.drafts = self.kept_drafts();
         self.selected = None;
         self.select(self.core.channels().first().map(|c| c.id));
         self.pane = Pane::Chat;
@@ -531,7 +516,12 @@ impl App {
             self.at_bottom = true;
             self.swap_draft(channel);
         }
+        let switched = self.selected != channel;
         self.selected = channel;
+        // Once `selected` is the new chat, so the box's words count as its own.
+        if switched {
+            self.keep_drafts();
+        }
         self.core.show(channel);
         self.mark_read();
     }
@@ -564,7 +554,12 @@ impl App {
             self.select(self.core.channels().first().map(|c| c.id));
         }
         if changed {
+            // A deleted chat takes its draft with it.
+            let drafts = self.drafts.len();
             self.drafts.retain(|channel, _| self.core.channel(*channel).is_some());
+            if self.drafts.len() != drafts {
+                self.keep_drafts();
+            }
             self.watch();
             self.mark_read();
         }
@@ -656,6 +651,7 @@ impl App {
         } else if self.core.channel(channel).is_some() {
             self.drafts.entry(channel).or_insert(Draft { text, attaching: attachments, replying: None });
         }
+        self.keep_drafts();
     }
 
     pub fn selected_channel(&self) -> Option<&Channel> {
@@ -889,15 +885,16 @@ impl App {
         self.error = None;
         let attachments = std::mem::take(&mut self.attaching);
         let ids = attachments.iter().map(|a| a.id).collect();
+        let reply_to = self.replying.take().map(|r| r.message);
+        // Sent, it's no draft any more, in the file too; a refused send gives it back.
+        self.keep_drafts();
         // Asked of several at once: each on its own, compared on a card.
         if let Some(agents) = self.asking_several.take().filter(|a| a.len() >= 2) {
-            self.replying = None;
             self.composer_model = None;
             self.composer_plan = false;
             let command = Command::SendAttempts { channel, text: text.clone(), attachments: ids, agents };
             return self.post(command, Followup::Send { channel, text, attachments });
         }
-        let reply_to = self.replying.take().map(|r| r.message);
         // A model picked for this message, while it goes to one agent.
         let model = self.composer_model.take().filter(|_| self.chip_agent().is_some());
         let plan = std::mem::take(&mut self.composer_plan);
@@ -1262,6 +1259,8 @@ impl App {
                 }
                 // A server's workspace isn't this computer's to share.
                 self.stop_phones();
+                // What's written here waits for the next time.
+                self.keep_drafts();
                 self.core = remote;
                 self.connect = ConnectForm::default();
                 self.error = None;
@@ -1277,6 +1276,7 @@ impl App {
         places.forget_link();
         match places.open_here(self.wake.clone()) {
             Ok((core, problem)) => {
+                self.keep_drafts();
                 self.core = Box::new(core);
                 self.start();
                 self.error = problem;

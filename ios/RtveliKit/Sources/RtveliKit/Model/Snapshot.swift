@@ -58,9 +58,11 @@ public struct Snapshot: Decodable, Equatable, Sendable {
     /// The side questions the person asked and hasn't put away, with their answers as far as
     /// they've come: only theirs.
     public var sideQuestions: [SideQuestion]
+    /// The chats the person pinned, in the order they pinned them: only theirs.
+    public var pinned: [ChannelID]
 
     enum CodingKeys: String, CodingKey {
-        case me, people, agents, channels, workflows, skills, busy, desktop, models, needs
+        case me, people, agents, channels, workflows, skills, busy, desktop, models, needs, pinned
         case planUsage = "plan_usage"
         case agentsFolder = "agents_folder"
         case sideQuestions = "side_questions"
@@ -82,13 +84,14 @@ public struct Snapshot: Decodable, Equatable, Sendable {
         browserWaits = try c.decodeIfPresent(Lossy<BrowserWait>.self, forKey: .needs)?.items ?? []
         pageSites = try c.decodeIfPresent(Lossy<PageSite>.self, forKey: .needs)?.items ?? []
         sideQuestions = (try? c.decodeIfPresent(Lossy<SideQuestion>.self, forKey: .sideQuestions))?.items ?? []
+        pinned = (try? c.decodeIfPresent([ChannelID].self, forKey: .pinned)) ?? []
     }
 
     init(
         me: Person?, people: [Person] = [], agents: [AgentState] = [], channels: [ChannelState] = [],
         workflows: [WorkflowState] = [], skills: [Skill] = [], models: [ProviderModels] = [], planUsage: [ProviderUsage] = [], busy: Bool = false,
         desktop: Bool = false, agentsFolder: String? = nil, browserWaits: [BrowserWait] = [],
-        pageSites: [PageSite] = [], sideQuestions: [SideQuestion] = []
+        pageSites: [PageSite] = [], sideQuestions: [SideQuestion] = [], pinned: [ChannelID] = []
     ) {
         self.me = me
         self.people = people
@@ -104,12 +107,14 @@ public struct Snapshot: Decodable, Equatable, Sendable {
         self.browserWaits = browserWaits
         self.pageSites = pageSites
         self.sideQuestions = sideQuestions
+        self.pinned = pinned
     }
 
     public var isOwner: Bool { me?.role == .owner }
 
     public func agent(_ id: AgentID) -> AgentState? { agents.first { $0.id == id } }
     public func channel(_ id: ChannelID) -> ChannelState? { channels.first { $0.id == id } }
+    public func isPinned(_ channel: ChannelID) -> Bool { pinned.contains(channel) }
 
     /// The models an agent's provider offers, as the server last heard.
     public func models(for agent: AgentID) -> [ModelOption] {

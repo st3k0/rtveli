@@ -412,7 +412,8 @@ fn link_row(key: String, face: El, name: &str, press: impl Fn(&mut App) + 'stati
         .on_press(press)
 }
 
-/// The rest of what can be done with the chat, in a menu: saving it as Markdown.
+/// The rest of what can be done with the chat, in a menu: pinning it to the top of the list,
+/// and saving it as Markdown.
 fn more_button(app: &App, k: &Kit) -> El {
     let button = IconButton::new(&icons::ELLIPSIS)
         .variant(IconButtonVariant::GhostMuted)
@@ -429,10 +430,18 @@ pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
     if !app.details_menu {
         return Vec::new();
     }
-    let menu = Menu::new("details")
-        .label(tr("More"))
-        .open(true)
-        .min_width(style::MENU)
+    let mut menu = Menu::new("details").label(tr("More")).open(true).min_width(style::MENU);
+    if let Some(channel) = app.selected_channel().map(|c| c.id) {
+        let pinned = app.is_pinned(channel);
+        let (words, icon) = if pinned { (tr("Unpin"), &icons::PIN_OFF) } else { (tr("Pin"), &icons::PIN) };
+        menu = menu.item(
+            MenuItem::new(words)
+                .key("details-pin")
+                .icon(icon)
+                .on_select(move |s: &mut App| s.pin_chat(channel, !pinned)),
+        );
+    }
+    let menu = menu
         .item(MenuItem::new(tr("Export chat…")).key("export-chat").icon(&icons::FILE).on_select_tx(
             |s: &mut App, tx| {
                 s.details_menu = false;

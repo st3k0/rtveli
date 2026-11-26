@@ -79,7 +79,8 @@ struct Banner: View {
     }
 }
 
-/// The chats: channels and agents' direct messages, the latest first; those with nothing yet last.
+/// The chats: those pinned first, in the order they were pinned, then a thin line; then channels
+/// and agents' direct messages, the latest first, and those with nothing yet last.
 struct ChatList: View {
     @Environment(WorkspaceStore.self) private var store
     @Binding var menu: Bool
@@ -114,26 +115,35 @@ struct ChatList: View {
     }
 
     var body: some View {
-        let rows = rows
+        let all = rows
+        let pins = store.snapshot?.pinned ?? []
+        let pinned = all.filter { pins.contains($0.id) }.sorted { (pins.firstIndex(of: $0.id) ?? 0) < (pins.firstIndex(of: $1.id) ?? 0) }
+        let rest = all.filter { !pins.contains($0.id) }
         List(selection: Binding(get: { store.selected }, set: { store.open($0) })) {
-            ForEach(rows) { row in
-                ChatRow(channel: row.channel, agent: row.agent, draft: row.id == store.selected ? nil : store.drafts[row.id])
-                    .tag(row.id)
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(
-                        RoundedRectangle(cornerRadius: Theme.rowRadius).fill(row.id == store.selected ? Theme.selected : .clear).padding(.horizontal, 8))
-                    .accessibilityIdentifier("chat-\(row.channel.name)")
-                    .contextMenu {
-                        // As the desktop's list: an agent's own chat has the agent's menu, a channel the chat's.
-                        if let agent = row.agent {
-                            AgentMenu(agent: agent) { editingAgent = Shown(value: $0) }
-                        } else {
-                            chatMenu(row.channel)
-                        }
+            // No heading: the pin on each row says it, and a line ends the block.
+            if !pinned.isEmpty {
+                Section {
+                    ForEach(pinned) { row in chatRow(row, pinned: true).listRowSeparator(.hidden) }
+                    if !rest.isEmpty {
+                        // Untagged, so it can't be selected; a screen reader skips it.
+                        Rectangle().fill(Theme.border).frame(height: 1)
+                            .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 4, trailing: 20))
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
+                            .accessibilityHidden(true)
+                            .accessibilityIdentifier("chats-pinned-end")
                     }
+                }
+                .listSectionSeparator(.hidden)
             }
+            Section {
+                ForEach(rest) { row in chatRow(row, pinned: false).listRowSeparator(.hidden) }
+            }
+            .listSectionSeparator(.hidden)
         }
         .listStyle(.plain)
+        // The line after the pins is a row of its own, 4 pt above and below; chat rows are taller.
+        .environment(\.defaultMinListRowHeight, 9)
         // The list sits on the window, the chat on the card, as on the desktop.
         .scrollContentBackground(.hidden)
         .background(Theme.window)
@@ -178,11 +188,39 @@ struct ChatList: View {
 }
 
 extension ChatList {
-    /// What can be done with a channel in the list: open it, mark it read, edit it (owners), export it.
+    private func chatRow(_ row: Row, pinned: Bool) -> some View {
+        ChatRow(channel: row.channel, agent: row.agent, draft: row.id == store.selected ? nil : store.drafts[row.id], pinned: pinned)
+            .tag(row.id)
+            .listRowBackground(
+                RoundedRectangle(cornerRadius: Theme.rowRadius).fill(row.id == store.selected ? Theme.selected : .clear).padding(.horizontal, 8))
+            .accessibilityIdentifier("chat-\(row.channel.name)")
+            .swipeActions(edge: .leading) {
+                Button { Task { await store.pin(row.id, !pinned) } } label: {
+                    Label(pinned ? tr("Unpin") : tr("Pin"), systemImage: pinned ? "pin.slash" : "pin")
+                }
+                .tint(Theme.warn)
+            }
+            .contextMenu {
+                // As the desktop's list: an agent's own chat has the agent's menu, a channel the chat's.
+                if let agent = row.agent {
+                    AgentMenu(agent: agent) { editingAgent = Shown(value: $0) }
+                } else {
+                    chatMenu(row.channel)
+                }
+            }
+    }
+
+    /// What can be done with a channel in the list: open it, mark it read, pin it, edit it
+    /// (owners), export it.
     @ViewBuilder fileprivate func chatMenu(_ channel: ChannelState) -> some View {
         Button { store.open(channel.id) } label: { Label(tr("Open"), systemImage: "bubble.left") }
         if channel.unread > 0 {
             Button { Task { await store.markChatRead(channel.id) } } label: { Label(tr("Mark as read"), systemImage: "checkmark") }
+        }
+        if store.snapshot?.isPinned(channel.id) == true {
+            Button { Task { await store.pin(channel.id, false) } } label: { Label(tr("Unpin"), systemImage: "pin.slash") }
+        } else {
+            Button { Task { await store.pin(channel.id, true) } } label: { Label(tr("Pin"), systemImage: "pin") }
         }
         if store.snapshot?.isOwner == true, channel.kind == .group {
             Button { editingChannel = Shown(value: ChannelDraft(channel)) } label: { Label(tr("Edit channel…"), systemImage: "pencil") }
@@ -198,13 +236,15 @@ extension ChatList {
     }
 }
 
-/// A row of the list. A chat with something written but not sent says so in its preview's place.
+/// A row of the list. A chat with something written but not sent says so in its preview's place;
+/// a pinned one has a pin before its time.
 struct ChatRow: View {
     @Environment(WorkspaceStore.self) private var store
     let channel: ChannelState
     /// The agent whose own chat this is; nil for a channel.
     let agent: AgentState?
     let draft: WorkspaceStore.Draft?
+    var pinned = false
 
     var body: some View {
         let snapshot = store.snapshot
@@ -213,8 +253,13 @@ struct ChatRow: View {
             face(snapshot)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(agent?.name ?? "# \(channel.name)").font(Theme.strong).lineLimit(1)
+                    let name = agent?.name ?? "# \(channel.name)"
+                    Text(name).font(Theme.strong).lineLimit(1)
+                        .accessibilityLabel(pinned ? trf("{name}, pinned", ["name": name]) : name)
                     Spacer(minLength: 4)
+                    if pinned {
+                        Image(systemName: "pin").font(.system(size: 11)).foregroundStyle(Theme.faint).accessibilityHidden(true)
+                    }
                     if let preview = channel.preview {
                         Text(Clock.short(preview.at)).font(Theme.small).foregroundStyle(.secondary)
                     }
@@ -276,8 +321,8 @@ struct ChatRow: View {
 
     private func line(_ snapshot: Snapshot?) -> Text {
         if let draft, !draft.isEmpty {
-            let words = draft.text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-            return Text(tr("Draft") + ": ").fontWeight(.semibold) + Text(words.isEmpty ? draft.attachments.map(\.name).joined(separator: ", ") : words)
+            // "Draft:" in the accent, so the row doesn't read like any other.
+            return Text(tr("Draft:")).fontWeight(.medium).foregroundStyle(.tint) + Text(" " + draft.line)
         }
         let preview = snapshot?.previewLine(channel.preview) ?? ""
         // Agents write Markdown: its marks read better drawn than spelled out.

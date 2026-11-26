@@ -173,7 +173,8 @@ struct DetailsView: View {
 
     // Both
 
-    /// The rest of what can be done with the chat: changing it (owners) and saving it as Markdown.
+    /// The rest of what can be done with the chat: changing it (owners), pinning it, and saving
+    /// it as Markdown.
     private var more: some View {
         Menu {
             if store.snapshot?.isOwner == true {
@@ -189,6 +190,11 @@ struct DetailsView: View {
                     .accessibilityIdentifier("edit-agent")
                 }
             }
+            let pinned = store.snapshot?.isPinned(channel.id) == true
+            Button { Task { await store.pin(channel.id, !pinned) } } label: {
+                Label(pinned ? tr("Unpin") : tr("Pin"), systemImage: pinned ? "pin.slash" : "pin")
+            }
+            .accessibilityIdentifier("details-pin")
             Button {
                 exporting = true
                 Task {

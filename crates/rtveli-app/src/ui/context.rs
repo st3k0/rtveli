@@ -31,7 +31,7 @@ pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
     super::style::menu_layer(m, rune_kit::Placement::BottomStart, k)
 }
 
-/// A chat in the list: open it, mark it read, edit or export it.
+/// A chat in the list: open it, mark it read, pin it, edit or export it.
 fn chat_items(app: &App, channel: ChannelId, manage: bool) -> Vec<MenuItem> {
     let mut items = vec![
         MenuItem::new(tr("Open")).icon(&icons::MESSAGE_SQUARE).on_select(move |s: &mut App| s.in_chat(channel, |_| {})),
@@ -43,6 +43,7 @@ fn chat_items(app: &App, channel: ChannelId, manage: bool) -> Vec<MenuItem> {
                 .on_select(move |s: &mut App| s.mark_chat_read(channel)),
         );
     }
+    items.push(pin_item(app, channel, tr("Pin"), tr("Unpin")));
     let group = app.core.channel(channel).is_some_and(|c| c.kind == rtveli_core::model::ChannelKind::Group);
     if manage && group {
         items.push(
@@ -57,7 +58,16 @@ fn chat_items(app: &App, channel: ChannelId, manage: bool) -> Vec<MenuItem> {
     items
 }
 
-/// An agent (in the list, or a channel's member): its chat, its settings, pausing it, its branch.
+/// Pin or unpin a chat: `pin` and `unpin` say which, where it's said.
+fn pin_item(app: &App, channel: ChannelId, pin: String, unpin: String) -> MenuItem {
+    let pinned = app.is_pinned(channel);
+    let (words, key, icon) =
+        if pinned { (unpin, "menu-unpin", &icons::PIN_OFF) } else { (pin, "menu-pin", &icons::PIN) };
+    MenuItem::new(words).key(key).icon(icon).on_select(move |s: &mut App| s.pin_chat(channel, !pinned))
+}
+
+/// An agent (in the list, or a channel's member): its chat, pinning that, its settings, pausing
+/// it, its branch.
 fn agent_items(app: &App, agent: AgentId, manage: bool) -> Vec<MenuItem> {
     let mut items = vec![MenuItem::new(tr("Open chat")).icon(&icons::MESSAGE_SQUARE).on_select(move |s: &mut App| {
         s.close_menu();
@@ -69,6 +79,10 @@ fn agent_items(app: &App, agent: AgentId, manage: bool) -> Vec<MenuItem> {
             .icon(&icons::MESSAGE_CIRCLE_QUESTION)
             .on_select(move |s: &mut App| s.ask_on_the_side(agent)),
     );
+    // Its direct chat is what's pinned, so the item says so.
+    if let Some(channel) = app.core.direct_channel(agent) {
+        items.push(pin_item(app, channel, tr("Pin chat"), tr("Unpin chat")));
+    }
     if manage {
         items.push(MenuItem::new(tr("Edit agent…")).icon(&icons::PENCIL).on_select(move |s: &mut App| {
             s.close_menu();

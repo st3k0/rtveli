@@ -234,6 +234,12 @@ pub trait Workspace {
         Vec::new()
     }
 
+    /// The chats this client's person pinned, in the order they pinned them
+    /// ([`Command::PinChat`]).
+    fn pinned(&self) -> &[ChannelId] {
+        &[]
+    }
+
     /// Sites agents in `channel` asked to open in the browser panel, waiting for a person:
     /// (agent, site) ([`Command::AllowSite`]).
     fn page_sites(&self, _channel: ChannelId) -> Vec<(AgentId, String)> {
@@ -386,6 +392,9 @@ impl Workspace for Core {
     }
     fn side_questions(&self) -> Vec<crate::SideQuestion> {
         Core::side_questions_for(self, None)
+    }
+    fn pinned(&self) -> &[ChannelId] {
+        Core::pinned_for(self, None)
     }
     fn page_sites(&self, channel: ChannelId) -> Vec<(AgentId, String)> {
         Core::page_sites(self, channel)
@@ -558,6 +567,9 @@ pub struct Snapshot {
     /// The side questions the person asking asked and hasn't put away: only theirs.
     #[serde(default)]
     pub side_questions: Vec<crate::SideQuestion>,
+    /// The chats the person asking pinned, in the order they pinned them: only theirs.
+    #[serde(default)]
+    pub pinned: Vec<ChannelId>,
     /// Where new agents' folders go by default, on the server.
     pub agents_folder: PathBuf,
     /// Whether anything runs or waits anywhere.
@@ -814,6 +826,7 @@ impl Core {
             hooks: Core::hooks(self).to_vec(),
             needs: Core::needs(self),
             side_questions: Core::side_questions_for(self, reader),
+            pinned: Core::pinned_for(self, reader).to_vec(),
             agents_folder: paths::agents_folder(),
             // Someone else's side question is theirs alone: it doesn't make this reader busy.
             busy: self.work_busy() || self.side_questions_running_for(reader),

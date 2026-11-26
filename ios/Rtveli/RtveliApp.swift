@@ -34,7 +34,11 @@ struct RtveliApp: App {
                         Notifier.shared.stopLingering()
                         store.refreshSoon()
                     }
-                    if phase == .background { Notifier.shared.lingerInBackground() }
+                    if phase == .background {
+                        // What's being written is kept, to find again if iOS closes the app.
+                        store.keepDrafts()
+                        Notifier.shared.lingerInBackground()
+                    }
                 }
                 .onChange(of: language) { _, chosen in
                     Task { await store.setLanguage(chosen: chosen.isEmpty ? nil : chosen, system: Locale.preferredLanguages) }

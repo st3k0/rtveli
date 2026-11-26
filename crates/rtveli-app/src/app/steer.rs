@@ -88,6 +88,7 @@ impl App {
         let attachments = std::mem::take(&mut self.attaching);
         let ids = attachments.iter().map(|a| a.id).collect();
         let reply_to = self.replying.take().map(|r| r.message);
+        self.keep_drafts();
         let command = Command::Steer { channel, text: text.clone(), attachments: ids, reply_to };
         self.post(command, Followup::Steer { channel, text, attachments, name });
     }
