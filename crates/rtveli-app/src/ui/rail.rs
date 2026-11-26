@@ -108,14 +108,13 @@ pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
     let menu = Menu::new("create")
         .label(tr("New…"))
         .open(true)
-        .placement(Placement::RightStart)
         .min_width(super::style::MENU)
         .item(entry("new-channel", &icons::HASH, mark("New channel"), App::new_channel))
         .item(entry("new-agent", &icons::BOT, mark("New agent"), App::new_agent))
         .item(entry("new-task", &icons::LIST_TODO, mark("New task"), App::new_task))
         .item(entry("new-workflow", &icons::WORKFLOW, mark("New workflow"), App::new_workflow))
         .on_close(App::close_create_menu);
-    super::style::menu_layer(menu, k)
+    super::style::menu_layer(menu, Placement::RightStart, k)
 }
 
 /// What waits for you, from every chat, with how many things do.

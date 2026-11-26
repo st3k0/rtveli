@@ -679,7 +679,6 @@ pub fn model_overlays(app: &App, k: &Kit) -> Vec<El> {
     let mut menu = Menu::new("model")
         .label(tr("Model for this message"))
         .open(true)
-        .placement(Placement::TopStart)
         .min_width(260.0)
         .group_label(tr("Model for this message"))
         .item(
@@ -704,7 +703,7 @@ pub fn model_overlays(app: &App, k: &Kit) -> Vec<El> {
                 .on_select(move |s: &mut App| s.pick_model(Some(id.clone()))),
         );
     }
-    style::menu_layer(menu, k)
+    style::menu_layer(menu, Placement::TopStart, k)
 }
 
 /// After an `@` or a `/`: the agents, files and skills it could be, the chosen one marked. The

@@ -5,8 +5,8 @@
 //! A view that needs a number reaches for one here rather than writing its own, so the same role
 //! looks the same on every screen.
 
-use rune::{Color, El, Icon, col, el, icon, row, spacer, text};
-use rune_kit::{Kit, Menu};
+use rune::{Color, Curve, Easing, El, Icon, Shadow, Transition, Vec2, col, el, icon, row, spacer, text};
+use rune_kit::{Kit, Menu, Placement};
 
 use super::icons;
 use crate::app::App;
@@ -112,16 +112,58 @@ pub fn menu_trigger(key: &str, open: bool, button: El, k: &Kit) -> El {
     Menu::new(key).trigger(button).open(open).build(k, &mut Vec::new())
 }
 
-/// What an open menu puts over the window: the press outside that closes it, and the menu
-/// beside its [`menu_trigger`] (or where a right-click landed).
+/// What an open menu puts over the window: the press outside that closes it, and the menu on
+/// the `from` side of its [`menu_trigger`] (a context menu opens below where the right-click
+/// landed, so it passes `BottomStart`).
 ///
 /// The kit fills a menu with `layer_01`, which this app makes the window's own colour, so a
-/// menu over the rail or the list would show only by its shadow in the dark. Menus take the
-/// card's colour and a hairline instead, like the other raised surfaces.
-pub fn menu_layer(menu: Menu, k: &Kit) -> Vec<El> {
+/// menu over the rail or the list would show only by its shadow in the dark: menus take the
+/// card's colour. The kit's grey outline read as a frame drawn round the menu; a solid fill,
+/// a deep soft shadow and a hairline only just lighter (or darker) than what's behind it lift
+/// it off the window instead. The kit's menus also appear at once; ours grow out of the corner
+/// nearest what opened them, so the eye follows where they came from.
+pub fn menu_layer(menu: Menu, from: Placement, k: &Kit) -> Vec<El> {
+    let mut kit = raised(k);
+    let edge = if k.dark { Color::WHITE.alpha(0.08) } else { Color::BLACK.alpha(0.08) };
+    let shade = Color::BLACK.alpha(if k.dark { 0.45 } else { 0.12 });
+    kit.elevation.floating = vec![
+        Shadow { y: 12.0, blur: 32.0, color: shade, ..Shadow::default() },
+        Shadow { y: 2.0, blur: 6.0, color: shade.alpha(shade.a * 0.6), ..Shadow::default() },
+        Shadow { spread: 1.0, color: edge, ..Shadow::default() },
+    ];
     let mut layer = Vec::new();
-    let _ = menu.inner_border(1.0).build(&raised(k), &mut layer);
+    let _ = menu.placement(from).inner_border(0.0).padding(XS).build(&kit, &mut layer);
+    // The kit mounts the menu's surface last; only submenus would follow it, and ours have none.
+    if let Some(surface) = layer.pop() {
+        layer.push(
+            surface
+                .radius(R_CARD)
+                .transition(Transition::scale_anchor(0.96, grows_from(from)))
+                .transition_motion(Curve::tween(0.14, Easing::EASE_OUT), Curve::tween(0.1, Easing::EASE_IN)),
+        );
+    }
     layer
+}
+
+/// The corner of a menu nearest the button it opened from, as a fraction of its size: the
+/// point it grows out of and shrinks back into.
+fn grows_from(from: Placement) -> Vec2 {
+    use Placement as P;
+    let (x, y) = match from {
+        P::Bottom => (0.5, 0.0),
+        P::BottomStart => (0.0, 0.0),
+        P::BottomEnd => (1.0, 0.0),
+        P::Top => (0.5, 1.0),
+        P::TopStart => (0.0, 1.0),
+        P::TopEnd => (1.0, 1.0),
+        P::Right => (0.0, 0.5),
+        P::RightStart => (0.0, 0.0),
+        P::RightEnd => (0.0, 1.0),
+        P::Left => (1.0, 0.5),
+        P::LeftStart => (1.0, 0.0),
+        P::LeftEnd => (1.0, 1.0),
+    };
+    Vec2::new(x, y)
 }
 
 /// The kit a list over the window is built with. The kit fills menus and lists with `layer_01`,

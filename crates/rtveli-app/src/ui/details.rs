@@ -432,7 +432,6 @@ pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
     let menu = Menu::new("details")
         .label(tr("More"))
         .open(true)
-        .placement(Placement::BottomEnd)
         .min_width(style::MENU)
         .item(MenuItem::new(tr("Export chat…")).key("export-chat").icon(&icons::FILE).on_select_tx(
             |s: &mut App, tx| {
@@ -441,5 +440,5 @@ pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
             },
         ))
         .on_close(App::close_details_menu);
-    style::menu_layer(menu, k)
+    style::menu_layer(menu, Placement::BottomEnd, k)
 }

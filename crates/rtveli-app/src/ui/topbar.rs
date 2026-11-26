@@ -144,11 +144,7 @@ pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
     if !app.workspace_menu {
         return Vec::new();
     }
-    let mut menu = Menu::new("place")
-        .open(true)
-        .placement(Placement::Right)
-        .min_width(style::MENU)
-        .on_close(App::close_workspace_menu);
+    let mut menu = Menu::new("place").open(true).min_width(style::MENU).on_close(App::close_workspace_menu);
     match app.core.place() {
         Place::Here => {
             menu = menu.label(tr("This computer")).group_label(tr("This computer")).separator().item(settings_item());
@@ -197,7 +193,7 @@ pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
                 );
         }
     }
-    style::menu_layer(menu, k)
+    style::menu_layer(menu, Placement::Right, k)
 }
 
 fn settings_item() -> MenuItem {

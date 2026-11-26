@@ -28,7 +28,7 @@ pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
     for item in items {
         m = m.item(item);
     }
-    super::style::menu_layer(m, k)
+    super::style::menu_layer(m, rune_kit::Placement::BottomStart, k)
 }
 
 /// A chat in the list: open it, mark it read, edit or export it.
@@ -207,5 +207,5 @@ fn message(said: &Said, at: PointerPress, can_manage: bool, k: &Kit) -> Vec<El> 
                 .on_select(move |s: &mut App| s.fork_from(last)),
         );
     }
-    super::style::menu_layer(m, k)
+    super::style::menu_layer(m, rune_kit::Placement::BottomStart, k)
 }
