@@ -4,8 +4,8 @@
 
 use std::time::{Duration, Instant};
 
-use rtveli_core::Core;
 use rtveli_core::model::Role;
+use rtveli_core::{Command, Core};
 use rtveli_server::test_support::{TestServer, demo_server};
 use serde_json::{Value, json};
 
@@ -311,6 +311,51 @@ fn a_hosted_engine_runs_its_jobs_on_the_callers_thread() {
 }
 
 #[test]
+fn phones_paired_with_a_computer_share_its_owners_pins() {
+    let mut core = Core::in_memory(std::sync::Arc::new(|| {})).unwrap();
+    let (_, token) = core.invite("Phone", Role::Owner).unwrap();
+    let spec = |name: &str| rtveli_core::model::ChannelSpec {
+        name: name.into(),
+        topic: String::new(),
+        members: Vec::new(),
+        lead: None,
+    };
+    let ops = match core.execute(Command::CreateChannel { spec: spec("ops") }) {
+        Ok(rtveli_core::Outcome::ChannelCreated(id)) => id,
+        other => panic!("channel: {other:?}"),
+    };
+    let launch = match core.execute(Command::CreateChannel { spec: spec("launch") }) {
+        Ok(rtveli_core::Outcome::ChannelCreated(id)) => id,
+        other => panic!("channel: {other:?}"),
+    };
+    core.execute(Command::PinChat { channel: ops, pinned: true }).unwrap();
+    let (woken, wakes) = std::sync::mpsc::channel();
+    let (engine, mut host) = Engine::hosted(std::sync::Arc::new(move || {
+        let _ = woken.send(());
+    }));
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let app = rtveli_server::api::router_nearby(engine, rtveli_server::limits::Rates::default());
+    let serving = rtveli_server::serve(listener, app).unwrap();
+    let url = format!("http://{}", serving.address());
+    let bearer = format!("Bearer {token}");
+
+    let (address, auth) = (format!("{url}/api/command"), bearer.clone());
+    let pin = std::thread::spawn(move || {
+        let body = json!({ "command": "pin_chat", "channel": launch, "pinned": true });
+        http().post(address).header("Authorization", auth).send_json(body).unwrap().status().as_u16()
+    });
+    assert_eq!(answer(&mut host, &mut core, &wakes, pin).0, 200);
+    assert_eq!(core.pinned_for(None), [ops, launch], "the phone pinned for the person at the computer");
+
+    let (address, auth) = (format!("{url}/api/state"), bearer);
+    let state = std::thread::spawn(move || {
+        http().get(address).header("Authorization", auth).call().unwrap().body_mut().read_json::<Value>().unwrap()
+    });
+    let (state, _) = answer(&mut host, &mut core, &wakes, state);
+    assert_eq!(state["pinned"], json!([ops, launch]), "and sees the computer's pins");
+}
+
+#[test]
 fn members_review_branches_but_only_owners_merge_them() {
     let server = server();
     let (_, state) = server.get(&server.owner, "/api/state");
@@ -366,6 +411,25 @@ fn each_person_reads_for_themselves() {
     let read = json!({ "command": "mark_read", "channel": rusa, "message": last });
     assert_eq!(server.command(&server.lela, read).0, 200, "members mark their own reading");
     assert_eq!((unread(&server.owner), unread(&server.lela)), (1, 0));
+}
+
+#[test]
+fn each_person_pins_for_themselves() {
+    let server = server();
+    let (_, state) = server.get(&server.owner, "/api/state");
+    let direct = |name: &str| {
+        state["agents"].as_array().unwrap().iter().find(|a| a["name"] == name).unwrap()["direct_channel"].clone()
+    };
+    let (rusa, eka) = (direct("Rusa"), direct("Eka"));
+    let pin = |token: &str, channel: &Value| {
+        server.command(token, json!({ "command": "pin_chat", "channel": channel, "pinned": true })).0
+    };
+    assert_eq!(pin(&server.lela, &eka), 200, "members pin their own chats");
+    assert_eq!(pin(&server.lela, &rusa), 200);
+    assert_eq!(pin(&server.owner, &rusa), 200);
+    let pinned = |token: &str| server.get(token, "/api/state").1["pinned"].clone();
+    assert_eq!(pinned(&server.lela), json!([eka, rusa]), "in the order pinned");
+    assert_eq!(pinned(&server.owner), json!([rusa]), "never someone else's");
 }
 
 #[test]

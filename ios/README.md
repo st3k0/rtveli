@@ -7,7 +7,8 @@ its Settings → Workspace, switch on **Let phones connect**, pair the phone by 
 code it shows.
 
 What it does today: sign in (paste a link, scan its QR code, or open a `rtveli://` link), the list of
-chats, a chat with replies streaming in, steps, diffs, handoffs and checkpoints, permission
+chats (swipe one to the right or hold it to **Pin** it at the top, with the same pins as your other
+clients), drafts that stay with each chat on the phone between launches, a chat with replies streaming in, steps, diffs, handoffs and checkpoints, permission
 questions, workflow approvals (with a note when you reject one), agents' questions and plans,
 attachments, `@` mentions, Stop, and notifications while the app is open or just left. Under the
 message box, **Plan first**, **Ask

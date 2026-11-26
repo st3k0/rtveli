@@ -197,6 +197,46 @@ fn reads_only_move_forward_and_a_newcomer_has_read_everything() {
 }
 
 #[test]
+fn pins_keep_their_order_per_reader_and_survive_reopening() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rtveli.db");
+    let (nino, ops, launch, docs) = {
+        let mut store = Store::open(&path).unwrap();
+        let ops = store.create_channel(&group("ops", &[])).unwrap().id;
+        let launch = store.create_channel(&group("launch", &[])).unwrap().id;
+        let docs = store.create_channel(&group("docs", &[])).unwrap().id;
+        let nino = store.create_person("Nino", rtveli_model::Role::Member, "hash").unwrap().id;
+        store.pin(None, launch).unwrap();
+        store.pin(None, ops).unwrap();
+        store.pin(None, launch).unwrap();
+        store.pin(Some(nino), docs).unwrap();
+        (nino, ops, launch, docs)
+    };
+    let store = Store::open(&path).unwrap();
+    assert_eq!(store.pins().unwrap(), [(None, launch), (None, ops), (Some(nino), docs)], "in pin order, once");
+
+    store.unpin(None, launch).unwrap();
+    store.unpin(None, docs).unwrap();
+    store.pin(None, launch).unwrap();
+    assert_eq!(store.pins().unwrap(), [(None, ops), (None, launch), (Some(nino), docs)], "a new pin goes last");
+}
+
+#[test]
+fn pins_go_with_their_channel_and_their_person() {
+    let mut store = Store::open_in_memory().unwrap();
+    let ops = store.create_channel(&group("ops", &[])).unwrap().id;
+    let launch = store.create_channel(&group("launch", &[])).unwrap().id;
+    let nino = store.create_person("Nino", rtveli_model::Role::Member, "hash").unwrap().id;
+    store.pin(None, ops).unwrap();
+    store.pin(None, launch).unwrap();
+    store.pin(Some(nino), launch).unwrap();
+    store.delete_channel(ops).unwrap();
+    assert_eq!(store.pins().unwrap(), [(None, launch), (Some(nino), launch)]);
+    store.delete_person(nino).unwrap();
+    assert_eq!(store.pins().unwrap(), [(None, launch)], "the person at this computer keeps theirs");
+}
+
+#[test]
 fn permission_rules_are_kept_replaced_and_go_with_their_agent() {
     let mut store = Store::open_in_memory().unwrap();
     let ada = store.create_agent(&spec("Ada")).unwrap();

@@ -273,6 +273,14 @@ struct AgentMenu: View {
             Label(tr("Ask on the side…"), systemImage: "questionmark.bubble")
         }
         .accessibilityIdentifier("menu-aside")
+        // Its direct chat is what's pinned, so the words say so.
+        if let direct = agent.directChannel {
+            let pinned = store.snapshot?.isPinned(direct) == true
+            Button { Task { await store.pin(direct, !pinned) } } label: {
+                Label(pinned ? tr("Unpin chat") : tr("Pin chat"), systemImage: pinned ? "pin.slash" : "pin")
+            }
+            .accessibilityIdentifier("menu-pin")
+        }
         if owner {
             if let spec = agent.spec {
                 Button { edit(AgentDraft(agent: agent.id, spec: spec, face: agent.face)) } label: {

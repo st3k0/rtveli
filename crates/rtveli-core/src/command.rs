@@ -134,6 +134,12 @@ pub enum Command {
         channel: ChannelId,
         message: MessageId,
     },
+    /// Pin a chat for the one who asks (`pinned: false` unpins it), after their other pins.
+    /// Pinning a pinned chat, or unpinning one that isn't, changes nothing.
+    PinChat {
+        channel: ChannelId,
+        pinned: bool,
+    },
     /// Answer agents' permission questions whose title matches `pattern` (`*` matches anything)
     /// without asking: for one agent, or every agent (`agent: None`). Questions waiting now that
     /// match are answered at once. A rule for the same agent and pattern is replaced.

@@ -32,7 +32,8 @@ public final class WorkspaceStore {
         }
     }
 
-    /// What's being written in a chat, kept while another is open.
+    /// What's being written in a chat, kept while another is open, and on this phone between
+    /// launches (`DraftsFile`).
     public struct Draft: Equatable, Sendable {
         public var text = ""
         public var replyingTo: ReplyTarget?
@@ -53,6 +54,15 @@ public final class WorkspaceStore {
         /// Whether there's something to send: words or files.
         public var canSend: Bool {
             !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty
+        }
+
+        /// What its chat's row says after "Draft:": its words on one line, else its files, else
+        /// whom it answers.
+        public var line: String {
+            let words = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            if !words.isEmpty { return words }
+            if !attachments.isEmpty { return attachments.map(\.name).joined(separator: ", ") }
+            return replyingTo.map { trf("Replying to {name}", ["name": $0.author]) } ?? ""
         }
     }
 
@@ -120,6 +130,10 @@ public final class WorkspaceStore {
     @ObservationIgnored private let credentials: any CredentialStore
     @ObservationIgnored private let connect: @Sendable (InviteLink) -> Connection
     @ObservationIgnored private let wordsCache: WordsCache?
+    @ObservationIgnored private let draftsFile: DraftsFile?
+    /// The workspace whose drafts `drafts` holds, as `draftsFile` names it: nil until the state
+    /// says who you are.
+    @ObservationIgnored private var draftsKey: String?
     @ObservationIgnored private var api: (any WorkspaceAPI)?
     @ObservationIgnored private var listening: Task<Void, Never>?
     @ObservationIgnored private var loop: RefreshLoop?
@@ -137,10 +151,12 @@ public final class WorkspaceStore {
     public init(
         credentials: any CredentialStore = KeychainCredentialStore(),
         wordsCache: WordsCache? = WordsCache(),
+        draftsFile: DraftsFile? = DraftsFile(),
         connect: @escaping @Sendable (InviteLink) -> Connection = Connection.live
     ) {
         self.credentials = credentials
         self.wordsCache = wordsCache
+        self.draftsFile = draftsFile
         self.connect = connect
     }
 
@@ -212,6 +228,8 @@ public final class WorkspaceStore {
     }
 
     private func end() {
+        keepDrafts()
+        draftsKey = nil
         session += 1
         listening?.cancel()
         listening = nil
@@ -281,10 +299,61 @@ public final class WorkspaceStore {
             loop?.request()
         }
         if let selected, snapshot.channel(selected) == nil { self.selected = nil }
-        // Chats that are gone take what was held of them along.
+        if draftsKey == nil, let me = snapshot.me, let link {
+            restoreDrafts(DraftsFile.workspace(server: link.server, person: me.id))
+        }
+        // Chats that are gone take what was held of them along, their drafts too.
         let known = Set(snapshot.channels.map(\.id))
         for id in views.keys where !known.contains(id) { views[id] = nil }
+        let gone = drafts.keys.filter { !known.contains($0) }
         for id in drafts.keys where !known.contains(id) || drafts[id]?.isEmpty == true && id != selected { drafts[id] = nil }
+        if !gone.isEmpty { keepDrafts() }
+    }
+
+    // Drafts kept on this phone
+
+    /// Keep what's being written, to find it again after the app is closed. Called as the app
+    /// leaves the screen, and when a draft goes (sent, or its chat deleted).
+    public func keepDrafts() {
+        guard let draftsKey, let draftsFile else { return }
+        draftsFile.save(drafts, workspace: draftsKey)
+    }
+
+    /// This workspace's kept drafts, back in their chats, unless one was started meanwhile.
+    private func restoreDrafts(_ key: String) {
+        draftsKey = key
+        guard let kept = draftsFile?.load(workspace: key), !kept.isEmpty else { return }
+        for (channel, draft) in kept where drafts[channel] == nil { drafts[channel] = draft }
+        let session = session
+        Task { await checkDrafts(session) }
+    }
+
+    /// What a kept draft refers to may be gone since: a reply to a deleted message, a file the
+    /// server no longer has. Both are dropped quietly; what can't be checked now stays.
+    private func checkDrafts(_ session: Int) async {
+        guard let api else { return }
+        var goneReplies: Set<MessageID> = []
+        for (channel, draft) in drafts {
+            guard let reply = draft.replyingTo else { continue }
+            guard case .success(let answer) = await attempt({ () async throws(APIError) in try await api.messages(channel: channel, seen: nil) })
+            else { continue }
+            // Only what's loaded can be missed: an older message may be further back.
+            let first = answer.messages.first?.id
+            if !answer.messages.contains(where: { $0.id == reply.message }), !answer.earlier || first.map({ reply.message >= $0 }) ?? true {
+                goneReplies.insert(reply.message)
+            }
+        }
+        var goneFiles: Set<AttachmentID> = []
+        for id in Set(drafts.values.flatMap { $0.attachments.map(\.id) }) {
+            if case .success(false) = await attempt({ () async throws(APIError) in try await api.attachmentExists(id) }) { goneFiles.insert(id) }
+        }
+        guard session == self.session, !goneReplies.isEmpty || !goneFiles.isEmpty else { return }
+        for (channel, var draft) in drafts {
+            if let reply = draft.replyingTo, goneReplies.contains(reply.message) { draft.replyingTo = nil }
+            draft.attachments.removeAll { goneFiles.contains($0.id) }
+            if draft != drafts[channel] { drafts[channel] = draft.isEmpty && channel != selected ? nil : draft }
+        }
+        keepDrafts()
     }
 
     /// A channel's messages: what changed since what's held, or (when the server started over)
@@ -398,6 +467,8 @@ public final class WorkspaceStore {
                 channel: channel, text: text, attachments: attachments, replyTo: draft.replyingTo?.message,
                 model: one == nil ? nil : draft.model, plan: draft.plan)
         }
+        // Sent, the draft goes; a refusal brings it back.
+        keepDrafts()
         let outcome = await run(command)
         guard let outcome else {
             // What was typed since stays; the rest of what didn't go comes back around it.
@@ -409,6 +480,7 @@ public final class WorkspaceStore {
             if !now.plan { now.plan = draft.plan }
             if now.several == nil { now.several = draft.several }
             if snapshot?.channel(channel) != nil { drafts[channel] = now }
+            keepDrafts()
             return
         }
         if case .sent(let to) = outcome, to.isEmpty, snapshot?.channel(channel)?.kind == .group {
@@ -437,6 +509,7 @@ public final class WorkspaceStore {
         hint = nil
         let command = Command.steer(
             channel: channel, text: text, attachments: draft.attachments.map(\.id), replyTo: draft.replyingTo?.message)
+        keepDrafts()
         let session = session
         let result = await attempt { () async throws(APIError) in try await api.run(command) }
         guard session == self.session else { return }
@@ -453,6 +526,7 @@ public final class WorkspaceStore {
             if now.replyingTo == nil { now.replyingTo = draft.replyingTo }
             if now.attachments.isEmpty { now.attachments = draft.attachments }
             if self.snapshot?.channel(channel) != nil { drafts[channel] = now }
+            keepDrafts()
         }
     }
 
@@ -711,6 +785,12 @@ public final class WorkspaceStore {
             guard await run(command) != nil else { return false }
         }
         return true
+    }
+
+    /// Keep a chat at the top of the list, after the other pins, or let it go back among the
+    /// rest. Pins are each person's own.
+    public func pin(_ channel: ChannelID, _ pinned: Bool) async {
+        await run(.pinChat(channel: channel, pinned: pinned))
     }
 
     /// A chat in the list is read up to its last message, as its menu asks. Its messages are

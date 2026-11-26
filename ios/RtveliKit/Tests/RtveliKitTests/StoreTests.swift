@@ -160,6 +160,8 @@ final class FakeServer: WorkspaceAPI, EventSource {
         var refusal: APIError?
         var outcome: Outcome = .done
         var failing: APIError?
+        /// Attachments the server no longer has.
+        var goneFiles: Set<AttachmentID> = []
         var signals: AsyncStream<EventSignal>.Continuation?
     }
 
@@ -228,6 +230,10 @@ final class FakeServer: WorkspaceAPI, EventSource {
 
     func attachment(_ id: AttachmentID) async throws(APIError) -> Data { try answer("attachment \(id)") { _ in Data([1, 2]) } }
 
+    func attachmentExists(_ id: AttachmentID) async throws(APIError) -> Bool {
+        try answer("exists \(id)") { !$0.goneFiles.contains(id) }
+    }
+
     func exportChat(channel: ChannelID) async throws(APIError) -> Data {
         try answer("export \(channel)") { _ in Data("# Rusa\n".utf8) }
     }
@@ -265,7 +271,7 @@ final class FakeServer: WorkspaceAPI, EventSource {
 private let invite = "http://127.0.0.1:7420/#token=abc123"
 
 @MainActor
-private func signedIn() async throws -> (WorkspaceStore, FakeServer, MemoryCredentialStore) {
+private func signedIn(draftsFile: DraftsFile? = nil) async throws -> (WorkspaceStore, FakeServer, MemoryCredentialStore) {
     let server = FakeServer(try decode(Snapshot.self, "snapshot"))
     // Revision 117: the fake tells "since" by message id.
     var whole = try decode(ChannelMessages.self, "channel_complete")
@@ -273,7 +279,7 @@ private func signedIn() async throws -> (WorkspaceStore, FakeServer, MemoryCrede
     let harvest = whole
     server.change { $0.messages[1] = harvest }
     let credentials = MemoryCredentialStore()
-    let store = WorkspaceStore(credentials: credentials, wordsCache: nil) { _ in
+    let store = WorkspaceStore(credentials: credentials, wordsCache: nil, draftsFile: draftsFile) { _ in
         WorkspaceStore.Connection(api: server, events: server)
     }
     await store.signIn(invite)
@@ -299,7 +305,7 @@ private func until(_ done: @MainActor () -> Bool) async {
 
     // The next start carries on with the kept link.
     let server = FakeServer(try decode(Snapshot.self, "snapshot"))
-    let again = WorkspaceStore(credentials: credentials, wordsCache: nil) { _ in .init(api: server, events: server) }
+    let again = WorkspaceStore(credentials: credentials, wordsCache: nil, draftsFile: nil) { _ in .init(api: server, events: server) }
     again.start()
     #expect(again.phase == .ready)
     await until { again.snapshot != nil }
@@ -310,7 +316,7 @@ private func until(_ done: @MainActor () -> Bool) async {
 @Test func aBadLinkOrAServerOutOfReachSaysSo() async throws {
     let server = FakeServer(try decode(Snapshot.self, "snapshot"))
     let credentials = MemoryCredentialStore()
-    let store = WorkspaceStore(credentials: credentials, wordsCache: nil) { _ in .init(api: server, events: server) }
+    let store = WorkspaceStore(credentials: credentials, wordsCache: nil, draftsFile: nil) { _ in .init(api: server, events: server) }
     await store.signIn("hello")
     #expect(store.phase == .signedOut && store.signInError?.contains("invite link") == true)
     await store.signIn("http://rtveli.example.com/#token=ab")
@@ -702,4 +708,81 @@ private func until(_ done: @MainActor () -> Bool) async {
     #expect(await store.addApp(app, to: [1, 2]) == false)
     #expect(server.commands.count == 3, "after a refusal the rest aren't sent")
     #expect(store.banner == "No.")
+}
+
+@MainActor
+@Test func draftsAreKeptOnThePhoneAndComeBackWithoutWhatIsGone() async throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: "rtveli-drafts-\(UUID())", directoryHint: .isDirectory)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let file = DraftsFile(folder: folder)
+    let (store, server, credentials) = try await signedIn(draftsFile: file)
+    let log = Attachment(id: 9, name: "log.txt", size: 3)
+    // Words, a reply to a message deleted since, a file, and Plan first (for one send: not kept).
+    store.drafts[1, default: .init()].text = "Ship it\n  on Friday"
+    store.drafts[1]?.replyingTo = .init(message: 150, author: "Rusa", text: "Gone now", agent: 1)
+    store.drafts[1]?.attachments = [log]
+    store.drafts[1]?.plan = true
+    // Files only, one of them gone from the server since.
+    store.drafts[3, default: .init()].attachments = [log, Attachment(id: 12, name: "old.png", size: 5)]
+    // Whitespace alone is no draft.
+    store.drafts[4, default: .init()].text = "  \n "
+    store.keepDrafts()
+
+    // The app starts again.
+    server.change { $0.goneFiles = [12] }
+    let again = WorkspaceStore(credentials: credentials, wordsCache: nil, draftsFile: file) { _ in .init(api: server, events: server) }
+    again.start()
+    await until { again.drafts[1]?.replyingTo == nil && again.drafts[3]?.attachments.count == 1 }
+    #expect(again.drafts[1]?.text == "Ship it\n  on Friday" && again.drafts[1]?.attachments == [log])
+    #expect(again.drafts[1]?.replyingTo == nil && again.drafts[1]?.plan == false)
+    #expect(again.drafts[1]?.line == "Ship it on Friday")
+    #expect(again.drafts[3]?.attachments == [log] && again.drafts[3]?.line == "log.txt")
+    #expect(again.drafts[4] == nil)
+    #expect(!server.asked.contains { $0.hasPrefix("attachment ") }, "files are checked, not fetched")
+
+    // Sent, it's gone from the phone too; another server's chats are other chats.
+    let workspace = DraftsFile.workspace(server: try #require(again.link).server, person: 1)
+    await again.send(in: 1)
+    #expect(Set(file.load(workspace: workspace).keys) == [3])
+    #expect(file.load(workspace: DraftsFile.workspace(server: "https://other.example.com", person: 1)).isEmpty)
+}
+
+@Test func aDraftsLineIsItsWordsElseItsFilesElseWhomItAnswers() {
+    var draft = WorkspaceStore.Draft()
+    draft.replyingTo = .init(message: 107, author: "Rusa", text: "Fixed.", agent: 1)
+    #expect(draft.line == "Replying to Rusa")
+    draft.attachments = [Attachment(id: 9, name: "a.png", size: 1), Attachment(id: 10, name: "b.txt", size: 1)]
+    #expect(draft.line == "a.png, b.txt")
+    draft.text = "  two\n\nlines "
+    #expect(draft.line == "two lines")
+}
+
+@MainActor
+@Test func pinningAChatIsACommandForTheOneWhoAsks() async throws {
+    let (store, server, _) = try await signedIn()
+    #expect(store.snapshot?.isPinned(1) == true && store.snapshot?.isPinned(2) == false)
+    await store.pin(2, true)
+    await store.pin(1, false)
+    #expect(server.commands == [.pinChat(channel: 2, pinned: true), .pinChat(channel: 1, pinned: false)])
+}
+
+@MainActor
+@Test func someoneElseSigningInFindsNoneOfTheDraftsBefore() async throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: "rtveli-drafts-\(UUID())", directoryHint: .isDirectory)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let file = DraftsFile(folder: folder)
+    let (store, server, _) = try await signedIn(draftsFile: file)
+    store.drafts[1, default: .init()].text = "for my eyes"
+    let mine = DraftsFile.workspace(server: try #require(store.link).server, person: 1)
+
+    // Someone else's link, on the same server: the first person's draft is kept for them, and gone from the store.
+    server.change { $0.snapshot.me?.id = 2 }
+    await store.signIn("http://127.0.0.1:7420/#token=other")
+    await until { store.snapshot?.me?.id == 2 }
+    #expect(store.drafts.isEmpty)
+    #expect(file.load(workspace: mine)[1]?.text == "for my eyes")
+    store.drafts[3, default: .init()].text = "theirs"
+    store.keepDrafts()
+    #expect(file.load(workspace: mine).keys.sorted() == [1])
+    #expect(file.load(workspace: DraftsFile.workspace(server: try #require(store.link).server, person: 2)).keys.sorted() == [3])
 }

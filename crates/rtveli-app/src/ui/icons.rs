@@ -76,6 +76,8 @@ pub static GIT_FORK: Icon = Icon { name: "lucide-git-fork", view: 24.0, body: r#
 pub static MERGE: Icon = Icon { name: "lucide-merge", view: 24.0, body: r#"<path d="m8 6 4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 2v10.3a4 4 0 0 1-1.172 2.872L4 22" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><path d="m20 22-5-5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>"# };
 pub static CORNER_DOWN_RIGHT: Icon = Icon { name: "lucide-corner-down-right", view: 24.0, body: r#"<path d="M15 10 L20 15 L15 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 4v7a4 4 0 0 0 4 4h12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>"# };
 pub static MESSAGE_CIRCLE_QUESTION: Icon = Icon { name: "lucide-message-circle-question", view: 24.0, body: r#"<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 17h.01" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>"# };
+pub static PIN: Icon = Icon { name: "lucide-pin", view: 24.0, body: r#"<path d="M12 17v5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>"# };
+pub static PIN_OFF: Icon = Icon { name: "lucide-pin-off", view: 24.0, body: r#"<path d="M12 17v5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><path d="M15 9.34V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H7.89" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><path d="m2 2 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><path d="M9 9v1.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h11" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>"# };
 
 /// Every icon, for tests and previews.
 pub static ALL: &[&Icon] = &[
@@ -148,4 +150,6 @@ pub static ALL: &[&Icon] = &[
     &MERGE,
     &CORNER_DOWN_RIGHT,
     &MESSAGE_CIRCLE_QUESTION,
+    &PIN,
+    &PIN_OFF,
 ];

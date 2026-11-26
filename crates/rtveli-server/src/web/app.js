@@ -173,6 +173,8 @@ function start() {
     localStorage.setItem(TOKEN_KEY, hash.get("token"));
     history.replaceState(null, "", location.pathname);
   }
+  // Another link in this tab may sign in someone else.
+  if (state.data) leaveDrafts();
   state.token = localStorage.getItem(TOKEN_KEY);
   if (!state.token) return signOut("");
   $("signin").hidden = true;
@@ -190,6 +192,7 @@ window.addEventListener("hashchange", () => {
 });
 
 function signOut(message) {
+  if (state.data) leaveDrafts();
   localStorage.removeItem(TOKEN_KEY);
   state.token = null;
   $("app").hidden = true;
@@ -241,8 +244,13 @@ async function refresh() {
     if (!state.channel || !state.data.channels.some((c) => c.id === state.channel)) {
       state.channel = state.data.channels[0]?.id ?? null;
     }
-    // However the chat changed (a new agent's, one deleted), the message box follows it.
+    // However the chat changed (a new agent's, one deleted), the message box follows it, with
+    // the drafts this browser kept for the workspace. A deleted chat takes its draft with it.
+    loadDrafts();
+    const gone = [...drafts.keys()].filter((id) => !channelOf(id));
+    for (const id of gone) drafts.delete(id);
     swapDraft(state.channel);
+    if (gone.length) keepDrafts();
     const fresh = state.channel ? await fetchMessages(state.channel, state.view) : null;
     state.view = keepEarlier(fresh, state.view);
     // Back after losing the server: clear its banner (a command's error stays until the next command).
@@ -661,14 +669,24 @@ function previewLine(preview) {
 // How many news messages you haven't read, as a pill: "3", or "99+".
 const count = (n, cls = "count") => el("span", { class: cls }, n > 99 ? "99+" : String(n));
 
-// A row of the list. A chat with something written but not sent says so in its preview's place.
-function rowButton(current, onclick, face, name, tag, when, line, marker, unread = 0, chat = null) {
+// What a draft says in its chat's row: its words on one line, else its files, else whom it answers.
+const draftWords = (d) => d.text.trim().replace(/\s+/g, " ") || d.attaching.map((a) => a.name).join(", ")
+  || (d.replying ? trf("Replying to {name}", { name: d.replying.author }) : "");
+
+// A row of the list. A chat with something written but not sent says so in its preview's place;
+// a pinned one has a pin before its time.
+function rowButton(current, onclick, face, name, tag, when, line, marker, unread = 0, chat = null, pinned = false) {
   const draft = chat == null ? null : drafts.get(chat);
-  const words = draft && [el("strong", {}, tr("Draft"), ":"), " ", draft.text.trim().replace(/\s+/g, " ") || draft.attaching.map((a) => a.name).join(", ")];
+  const words = draft && [el("strong", { class: "draft" }, tr("Draft:")), " ", draftWords(draft)];
   return el("li", {}, el("button", { class: `row${unread ? " unread" : ""}`, onclick, "aria-current": String(current) },
     face,
     el("div", { class: "lines" },
-      el("div", { class: "top" }, el("span", { class: "name" }, name), tag ? el("span", { class: "tag" }, tag) : null,
+      el("div", { class: "top" },
+        // A screen reader hears that it's pinned with its name; the mark itself says nothing.
+        pinned ? [el("span", { class: "name", "aria-hidden": "true" }, name), el("span", { class: "sr-only" }, trf("{name}, pinned", { name }))]
+          : el("span", { class: "name" }, name),
+        tag ? el("span", { class: "tag" }, tag) : null,
+        pinned ? el("span", { class: "pin-mark", "aria-hidden": "true" }, icon("pin", 12)) : null,
         when ? el("span", { class: "when" }, when) : null),
       el("div", { class: "line" }, el("span", {}, words || line), marker ? el("span", { class: `dot ${marker}` }) : null,
         unread ? count(unread) : null))));
@@ -708,11 +726,14 @@ function renderSidebar(data) {
   const empty = (text) => [el("li", { class: "empty-note" }, query ? tr("Nothing matches.") : text)];
   let items = [];
   if (section === "chats") {
-    // Channels and agents' direct messages, the latest first; those with nothing yet last.
-    const chats = data.channels.filter((c) => c.kind === "group" && matches(c.name, c.topic)).map((c) => ({ at: c.preview?.at ?? -1, order: 0, row: channelRow(c) }))
-      .concat(data.agents.filter((a) => matches(a.name)).map((a) => ({ at: channelOf(a.direct_channel)?.preview?.at ?? -1, order: 1, row: agentRow(a) })));
-    chats.sort((x, y) => (y.at - x.at) || (x.order - y.order));
-    items = chats.map((c) => c.row);
+    // Pinned chats first, in the order they were pinned, then a line; then channels and agents'
+    // direct messages, the latest first, and those with nothing yet last.
+    const pins = data.pinned || [];
+    const chats = data.channels.filter((c) => c.kind === "group" && matches(c.name, c.topic)).map((c) => ({ id: c.id, at: c.preview?.at ?? -1, order: 0, row: channelRow(c) }))
+      .concat(data.agents.filter((a) => matches(a.name)).map((a) => ({ id: a.direct_channel, at: channelOf(a.direct_channel)?.preview?.at ?? -1, order: 1, row: agentRow(a) })));
+    const pinned = chats.filter((c) => pins.includes(c.id)).sort((x, y) => pins.indexOf(x.id) - pins.indexOf(y.id));
+    const rest = chats.filter((c) => !pins.includes(c.id)).sort((x, y) => (y.at - x.at) || (x.order - y.order));
+    items = [...pinned.map((c) => c.row), pinned.length && rest.length ? el("li", { class: "pinned-end", role: "separator", id: "sidebar-pinned-end" }) : null, ...rest.map((c) => c.row)].filter(Boolean);
     if (!items.length) items = empty(tr("No agents yet."));
   } else {
     items = data.workflows.filter((w) => matches(w.name)).flatMap(workflowRow);
@@ -728,13 +749,18 @@ function channelRow(c) {
     : el("span", { class: "cluster" }, agentFace(members[0], 22), agentFace(members[1], 22));
   const marker = c.asking ? "warn" : busyIn(c).length ? "info" : null;
   return withMenu(rowButton(!state.page && state.channel === c.id, () => openChannel(c.id), face, `# ${c.name}`, null,
-    c.preview ? short(c.preview.at) : null, previewLine(c.preview) || c.topic || "", marker, c.unread, c.id), () => chatMenu(c));
+    c.preview ? short(c.preview.at) : null, previewLine(c.preview) || c.topic || "", marker, c.unread, c.id, isPinned(c.id)), () => chatMenu(c));
 }
+
+// Pins are each person's own: the chats they keep at the top of the list.
+const isPinned = (channel) => (state.data?.pinned || []).includes(channel);
+const pinChat = (channel, pinned) => run({ command: "pin_chat", channel, pinned });
 
 // The menus a right-click opens, the same as the desktop app's (`ui/context.rs`).
 function chatMenu(c) {
   const items = [["message-square", tr("Open"), () => openChannel(c.id)]];
   if (c.unread) items.push(["check", tr("Mark as read"), () => markChatRead(c.id)]);
+  items.push(isPinned(c.id) ? ["pin-off", tr("Unpin"), () => pinChat(c.id, false)] : ["pin", tr("Pin"), () => pinChat(c.id, true)]);
   if (isOwner() && c.kind === "group") items.push(["pencil", tr("Edit channel…"), () => channelDialog(c)]);
   items.push(["file", tr("Export chat…"), () => exportChat(c)]);
   return items;
@@ -751,6 +777,10 @@ async function markChatRead(id) {
 function agentMenu(a) {
   const items = [["message-square", tr("Open chat"), () => openChannel(a.direct_channel)],
     ["message-circle-question", tr("Ask on the side…"), () => askAside(a.id)]];
+  // Its direct chat is what's pinned, so the words say so.
+  if (a.direct_channel != null) {
+    items.push(isPinned(a.direct_channel) ? ["pin-off", tr("Unpin chat"), () => pinChat(a.direct_channel, false)] : ["pin", tr("Pin chat"), () => pinChat(a.direct_channel, true)]);
+  }
   if (isOwner()) {
     items.push(["pencil", tr("Edit agent…"), () => agentDialog(a)]);
     items.push([null, a.paused ? tr("Resume") : tr("Pause"), () => run({ command: "pause_agent", agent: a.id, paused: !a.paused })]);
@@ -788,7 +818,7 @@ function agentRow(a) {
   // No program tag here: the chat's header says what it runs on, and the list stays calm.
   return withMenu(rowButton(!state.page && state.channel === a.direct_channel, () => openChannel(a.direct_channel), agentFace(a.id, 32, a.status), a.name, null,
     direct?.preview ? short(direct.preview.at) : null, previewLine(direct?.preview) || a.role || tr("No messages yet"), busy(a.status) ? "info" : null,
-    direct?.unread, a.direct_channel), () => agentMenu(a));
+    direct?.unread, a.direct_channel, isPinned(a.direct_channel)), () => agentMenu(a));
 }
 
 // An isolated agent's branch and what it changed: "rtveli/ada  +12 −3".
@@ -1775,13 +1805,15 @@ function details(data, channel) {
 // How an agent is, as a dot and a word in a tag.
 const statusTag = (status) => el("span", { class: "status-tag" }, el("span", { class: `dot ${status === "ready" ? "ok" : busy(status) ? "info" : status === "stopped" ? "bad" : ""}` }), statusWord(status));
 
-// The rest of what can be done with the chat, in a menu: saving it as Markdown.
+// The rest of what can be done with the chat, in a menu: pinning it, and saving it as Markdown.
 function moreButton(channel) {
   return el("button", { class: "ghost icon", id: "details-more", title: tr("More"), "aria-label": tr("More"), "aria-haspopup": "menu", onclick: (event) => {
     event.stopPropagation();
     const box = event.currentTarget.getBoundingClientRect();
     closeMessageMenu();
+    const pinned = isPinned(channel.id);
     messageMenu = el("div", { class: "message-menu", role: "menu", style: `right:${window.innerWidth - box.right}px;top:${box.bottom + 6}px;transform-origin:top right` },
+      el("button", { type: "button", role: "menuitem", id: "details-pin", onclick: () => { closeMessageMenu(); pinChat(channel.id, !pinned); } }, icon(pinned ? "pin-off" : "pin", 15), pinned ? tr("Unpin") : tr("Pin")),
       el("button", { type: "button", role: "menuitem", id: "export-chat", onclick: () => { closeMessageMenu(); exportChat(channel); } }, icon("file", 15), tr("Export chat…")));
     document.body.append(messageMenu);
   } }, icon("ellipsis", 16));
@@ -2149,11 +2181,13 @@ function startReply(id) {
   const text = [...words].length > QUOTE_CHARS ? `${[...words].slice(0, QUOTE_CHARS).join("")}…` : words;
   state.replying = { message: id, author: authorName(m.author), text, channel: state.channel, agent: m.author.kind === "agent" ? m.author.id : null };
   drawReplying();
+  keepDraftsSoon();
   $("text").focus();
 }
 function stopReplying() {
   state.replying = null;
   drawReplying();
+  keepDraftsSoon();
 }
 function drawReplying() {
   const r = state.replying && state.replying.channel === state.channel ? state.replying : null;
@@ -2804,21 +2838,142 @@ function inline(text) {
 }
 
 // Drafts: what's being written stays with its chat. While another chat is open its words, what
-// they answer and the files on them wait here (in memory: a reload forgets them); `composing`
-// is the chat the message box holds now.
+// they answer and the files on them wait here; `composing` is the chat the message box holds now.
+// They're kept in this browser too, by workspace (this server and you) and then chat, so a
+// reload finds them; the server never sees them. Plan first, a model and Ask several are for one
+// send and aren't kept.
 const drafts = new Map();
 let composing = null;
+// Whitespace alone is no draft.
+const hasDraft = (d) => Boolean(d && (d.text.trim() || d.replying || d.attaching.length));
+const composerDraft = () => ({ text: $("text").value, replying: state.replying?.channel === composing ? state.replying : null, attaching: state.attaching });
+// Where this workspace's drafts are kept, once they've been read.
+let draftsKey = null;
+let keepTimer = null;
+function keepDrafts() {
+  clearTimeout(keepTimer);
+  keepTimer = null;
+  if (!draftsKey || !state.data) return;
+  // The open chat's words count too: they're in the box, not in `drafts`.
+  const all = new Map(drafts);
+  if (composing != null) all.set(composing, composerDraft());
+  const kept = {};
+  for (const [id, d] of all) {
+    if (hasDraft(d) && channelOf(id)) kept[id] = { text: d.text, replying: d.replying, attaching: d.attaching };
+  }
+  try {
+    if (Object.keys(kept).length) localStorage.setItem(draftsKey, JSON.stringify(kept));
+    else localStorage.removeItem(draftsKey);
+  } catch { /* storage is off here: drafts last for this visit */ }
+}
+// Not on every keystroke: once the typing pauses.
+function keepDraftsSoon() {
+  clearTimeout(keepTimer);
+  keepTimer = setTimeout(keepDrafts, 2000);
+}
+addEventListener("beforeunload", keepDrafts);
+addEventListener("pagehide", keepDrafts);
+$("text").addEventListener("input", keepDraftsSoon);
+
+// Signing out, or in as someone else in this tab: what one person was writing is kept for them,
+// then nothing of it stays in the page for the next.
+function leaveDrafts() {
+  keepDrafts();
+  forgetDrafts();
+}
+function forgetDrafts() {
+  clearTimeout(keepTimer);
+  keepTimer = null;
+  draftsKey = null;
+  drafts.clear();
+  composing = null;
+  $("text").value = "";
+  state.replying = null;
+  state.attaching = [];
+  resize();
+  drawAttaching();
+  drawReplying();
+}
+
+// This workspace's kept drafts, read once its person is known and before a chat opens.
+function loadDrafts() {
+  const key = `rtveli.drafts.${location.origin}.${state.data.me.id}`;
+  if (draftsKey === key) return;
+  // Someone else's state arrived while another's drafts were held: they're not this person's.
+  if (draftsKey != null) forgetDrafts();
+  draftsKey = key;
+  let stored = {};
+  try { stored = JSON.parse(localStorage.getItem(key) || "{}") || {}; } catch { stored = {}; }
+  for (const [id, d] of Object.entries(stored)) {
+    const channel = Number(id);
+    if (!channelOf(channel) || drafts.has(channel) || !d || typeof d !== "object") continue;
+    const draft = {
+      text: typeof d.text === "string" ? d.text : "",
+      replying: d.replying?.message != null ? { ...d.replying, channel } : null,
+      attaching: Array.isArray(d.attaching) ? d.attaching.filter((a) => a?.id != null) : [],
+    };
+    if (hasDraft(draft)) drafts.set(channel, draft);
+  }
+  checkDrafts();
+}
+// What a kept draft refers to may have gone since: a reply to a deleted message, a file this
+// server no longer has. Both are dropped quietly; anything that can't be checked stays.
+async function checkDrafts() {
+  const replies = [...drafts].filter(([, d]) => d.replying).map(([channel, d]) => [channel, d.replying.message]);
+  const files = [...new Set([...drafts.values()].flatMap((d) => d.attaching.map((a) => a.id)))];
+  const goneReplies = new Set();
+  const goneFiles = new Set();
+  await Promise.all([
+    ...replies.map(async ([channel, message]) => {
+      try {
+        const view = await api(`/api/channels/${channel}`);
+        const first = view.messages[0]?.id;
+        // Only what's loaded can be missed: an older message may be further back.
+        if (!view.messages.some((m) => m.id === message) && (!view.earlier || first == null || message >= first)) goneReplies.add(`${channel}:${message}`);
+      } catch { /* kept */ }
+    }),
+    ...files.map(async (id) => {
+      try {
+        const answer = await fetch(`/api/attachments/${id}`, { method: "HEAD", headers: { "Authorization": `Bearer ${state.token}` } });
+        if (answer.status === 404) goneFiles.add(id);
+      } catch { /* kept */ }
+    }),
+  ]);
+  if (!goneReplies.size && !goneFiles.size) return;
+  const staleReply = (channel, r) => r && goneReplies.has(`${channel}:${r.message}`);
+  for (const [channel, d] of drafts) {
+    if (staleReply(channel, d.replying)) d.replying = null;
+    d.attaching = d.attaching.filter((a) => !goneFiles.has(a.id));
+    if (!hasDraft(d)) drafts.delete(channel);
+  }
+  // The first chat may have opened with its draft meanwhile.
+  if (composing != null) {
+    if (staleReply(composing, state.replying)) stopReplying();
+    if (state.attaching.some((a) => goneFiles.has(a.id))) {
+      state.attaching = state.attaching.filter((a) => !goneFiles.has(a.id));
+      drawAttaching();
+    }
+  }
+  renderSidebar(state.data);
+  keepDrafts();
+}
+
 function swapDraft(to) {
   if (to === composing) return;
-  // The first chat to open takes the box as it is: someone may have typed while the page loaded.
-  const adopt = composing == null && !drafts.has(to);
+  // The first chat to open takes the box as it is if someone typed while the page loaded.
+  const adopt = composing == null && (!drafts.has(to) || $("text").value.trim());
   if (composing != null) {
-    const draft = { text: $("text").value, replying: state.replying?.channel === composing ? state.replying : null, attaching: state.attaching };
-    if ((draft.text.trim() || draft.replying || draft.attaching.length) && channelOf(composing)) drafts.set(composing, draft);
+    const draft = composerDraft();
+    if (hasDraft(draft) && channelOf(composing)) drafts.set(composing, draft);
     else drafts.delete(composing);
   }
   composing = to;
-  if (adopt) return;
+  if (adopt) {
+    // The words typed take the place of a kept draft: storage says so too.
+    drafts.delete(to);
+    keepDrafts();
+    return;
+  }
   const draft = drafts.get(to) || { text: "", replying: null, attaching: [] };
   drafts.delete(to);
   $("text").value = draft.text;
@@ -2828,6 +2983,7 @@ function swapDraft(to) {
   drawAttaching();
   drawReplying();
   $("suggestions").hidden = true;
+  keepDrafts();
 }
 
 // Composer: the message clears at once; if the server refuses it, it comes back.
@@ -2845,6 +3001,8 @@ $("composer").addEventListener("submit", async (event) => {
   resize();
   const replying = state.replying?.channel === channel ? state.replying : null;
   stopReplying();
+  // Sent: the draft goes. A refusal brings it back.
+  keepDrafts();
   // A model picked for this message, while it goes to one agent.
   // Asked of several at once: each on its own, compared on a card.
   const several = state.several?.length >= 2 ? state.several : null;
@@ -2876,12 +3034,14 @@ function restoreDraft(channel, text, replying, attached) {
     if (!drafts.has(channel) && channelOf(channel)) {
       drafts.set(channel, { text, replying, attaching: attached });
       renderSidebar(state.data);
+      keepDrafts();
     }
     return;
   }
   if (replying && !state.replying) { state.replying = replying; drawReplying(); }
   if (!$("text").value.trim()) { $("text").value = text; resize(); }
   if (!state.attaching.length) { state.attaching = attached; drawAttaching(); }
+  keepDrafts();
 }
 function sayHint(text) {
   $("hint").textContent = text;
@@ -2962,6 +3122,7 @@ async function steerMessage() {
   const replying = state.replying?.channel === channel ? state.replying : null;
   stopReplying();
   drawChip();
+  keepDrafts();
   try {
     await api("/api/command", { method: "POST", body: JSON.stringify({ command: "steer", channel, text, attachments: attached.map((a) => a.id), reply_to: replying?.message ?? null }) });
     showError(null);
@@ -3022,6 +3183,7 @@ function askFromComposer() {
   $("text").value = "";
   resize();
   drawChip();
+  keepDraftsSoon();
   sendAside(agent, text);
 }
 async function sendAside(agent, text) {
@@ -3166,6 +3328,7 @@ async function attachFiles(list) {
         draft.attaching.push(body);
         drafts.set(channel, draft);
         renderSidebar(state.data);
+        keepDrafts();
       }
       showError(null);
     } catch (e) {
@@ -3181,6 +3344,7 @@ function drawAttaching() {
     drawAttaching();
   })));
   drawSteer();
+  keepDraftsSoon();
 }
 
 const isImage = (a) => /\.(png|jpe?g|gif|webp)$/i.test(a.name);

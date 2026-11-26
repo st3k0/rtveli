@@ -27,7 +27,7 @@ impl Core {
     }
 
     /// Who the command being run is for, as a reader.
-    fn reader(&self) -> Option<PersonId> {
+    pub(super) fn reader(&self) -> Option<PersonId> {
         match &self.actor {
             Author::Person(person) => Some(person.id),
             _ => None,

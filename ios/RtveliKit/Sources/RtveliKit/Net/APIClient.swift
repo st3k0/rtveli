@@ -39,6 +39,8 @@ public protocol WorkspaceAPI: Sendable {
     func attach(name: String, data: Data) async throws(APIError) -> Attachment
     /// An attached file's bytes.
     func attachment(_ id: AttachmentID) async throws(APIError) -> Data
+    /// Whether the server still has an attached file, without fetching it.
+    func attachmentExists(_ id: AttachmentID) async throws(APIError) -> Bool
     /// A chat as Markdown, as the server writes it for Export chat….
     func exportChat(channel: ChannelID) async throws(APIError) -> Data
     /// What was spent over the last thirty days, and the budgets.
@@ -115,6 +117,16 @@ public struct APIClient: WorkspaceAPI {
         var request = try request("GET", "/api/attachments/\(id)")
         request.timeoutInterval = 120
         return try await data(request)
+    }
+
+    public func attachmentExists(_ id: AttachmentID) async throws(APIError) -> Bool {
+        let (_, response) = try await transport.send(try request("HEAD", "/api/attachments/\(id)"))
+        switch response.statusCode {
+        case 200..<300: return true
+        case 404: return false
+        case 401: throw .unauthorized(tr("Please sign in again."))
+        default: throw .refused("HTTP \(response.statusCode)")
+        }
     }
 
     public func exportChat(channel: ChannelID) async throws(APIError) -> Data {

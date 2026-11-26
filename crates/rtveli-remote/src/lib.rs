@@ -408,6 +408,10 @@ impl Workspace for Remote {
         self.state.snapshot.side_questions.clone()
     }
 
+    fn pinned(&self) -> &[ChannelId] {
+        &self.state.snapshot.pinned
+    }
+
     fn page_sites(&self, channel: ChannelId) -> Vec<(AgentId, String)> {
         let asked = |n: &rtveli_core::Need| match n {
             rtveli_core::Need::PageSite { channel: c, agent, site } if *c == channel => Some((*agent, site.clone())),

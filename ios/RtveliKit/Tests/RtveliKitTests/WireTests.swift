@@ -106,6 +106,9 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
         SideQuestion(agent: 2, channel: 1, question: "Did anyone change the deploy script?", state: "failed", error: "Dato stopped before answering."),
     ])
     #expect(snapshot.sideQuestions[0].isAsking && !snapshot.sideQuestions[1].isAsking)
+
+    // Pins: only the reader's, in the order they pinned them.
+    #expect(snapshot.pinned == [1, 3])
 }
 
 @Test func theUsageReportReads() throws {
@@ -237,6 +240,8 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
         .forkChannel(channel: 1, message: 117),
         .editMessage(channel: 1, message: 102, text: "@Rusa fix it"),
         .markRead(channel: 1, message: 117),
+        .pinChat(channel: 1, pinned: true),
+        .pinChat(channel: 3, pinned: false),
         .answerPermission(channel: 1, agent: 1, optionID: "allow"),
         .answerPermission(channel: 1, agent: 1, optionID: nil),
         .addPermissionRule(agent: 1, pattern: "Run `cargo test`", allow: true),

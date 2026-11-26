@@ -90,6 +90,19 @@ impl App {
         self.post(Command::MarkRead { channel, message: last }, Followup::Chat);
     }
 
+    /// Pin a chat to the top of the list, or unpin it, from its menu or the details'. The row
+    /// moves when the answer comes back; on a server that takes a moment.
+    pub fn pin_chat(&mut self, channel: ChannelId, pinned: bool) {
+        self.menu = None;
+        self.details_menu = false;
+        self.post(Command::PinChat { channel, pinned }, Followup::Chat);
+    }
+
+    /// Whether the chat is pinned to the top of the list.
+    pub fn is_pinned(&self, channel: ChannelId) -> bool {
+        self.core.pinned().contains(&channel)
+    }
+
     /// The open channel is read up to its last message, while the window has focus.
     pub(super) fn mark_read(&mut self) {
         if !self.focused || self.pane != Pane::Chat {

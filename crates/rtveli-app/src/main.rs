@@ -139,10 +139,15 @@ fn setup(app: &mut App, wake: rune::Waker) {
     app.set_wake(wake);
 }
 
-fn poll(app: &mut App, _time: f64, _tx: &mut Tx) -> bool {
+fn poll(app: &mut App, time: f64, tx: &mut Tx) -> bool {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     start_pages(app);
-    app.poll()
+    let changed = app.poll();
+    // What's typed is kept a moment after typing stops: the window wakes then to write it.
+    if let Some(wait) = app.keep_drafts_soon(time) {
+        tx.wake_after(wait);
+    }
+    changed
 }
 
 /// The window and what wakes it, as Rune hands them over: the browser panel's pages are made
@@ -256,6 +261,7 @@ fn main() -> ExitCode {
         ..AppSpec::new(if demo_mode() { "Rtveli Demo" } else { "Rtveli" }, (1240.0, 760.0), init, ui::view)
     })
     .on_focus(on_focus)
+    .on_close(|app, _| app.closing())
     .on_window(|window| {
         #[cfg(any(target_os = "macos", target_os = "windows"))]
         NATIVE.with(|native| {

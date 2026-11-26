@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 
 use rtveli_agents::test_support::{fake_agent, rtveli_mcp};
 use rtveli_core::model::{
-    AgentId, AgentSpec, Attachment, ChannelKind, ChannelSpec, Effort, Look, MessageBody, Provider, ProviderKind, Shape,
-    Swatch,
+    AgentId, AgentSpec, Attachment, ChannelId, ChannelKind, ChannelSpec, Effort, Look, MessageBody, Provider,
+    ProviderKind, Shape, Swatch,
 };
 use rtveli_core::{Command, Core, Outcome};
 use rune::{Env, Runtime, TextEdit};
@@ -1602,23 +1602,139 @@ fn the_chat_list_moves_on_its_keys_and_opens_on_return() {
 fn a_message_being_written_waits_in_its_chat() {
     let said = |rt: &Runtime<App>, words: &str| rt.elements().into_iter().any(|e| e.text.as_deref() == Some(words));
     let mut rt = preview(scenes::team);
+    let dato = rt.state.core.direct_channel(AgentId(2)).unwrap();
     press(&mut rt, "channel-3");
-    set(&mut rt, |app| app.composer = TextEdit::new("Ship it on Friday"));
+    set(&mut rt, |app| app.composer = TextEdit::new("Ship it\n\non   Friday"));
     press(&mut rt, "agent-2");
     assert_eq!(rt.state.composer.text, "", "another chat starts with an empty box");
-    assert!(said(&rt, "Draft: Ship it on Friday"), "the list says what waits in #harvest");
+    assert!(visible(&rt, "draft-3") && said(&rt, "Draft:"), "the list marks what waits in #harvest");
+    assert!(said(&rt, "Ship it on Friday"), "on one line");
 
     set(&mut rt, |app| app.composer = TextEdit::new("Review it first"));
     press(&mut rt, "channel-3");
-    assert_eq!(rt.state.composer.text, "Ship it on Friday");
-    assert!(said(&rt, "Draft: Review it first"), "and what waits with Dato");
-    assert!(!said(&rt, "Draft: Ship it on Friday"), "the open chat's words are in its box, not in the list");
+    assert_eq!(rt.state.composer.text, "Ship it\n\non   Friday");
+    assert!(visible(&rt, &format!("draft-{}", dato.0)) && said(&rt, "Review it first"), "and what waits with Dato");
+    assert!(rt.find("draft-3").is_none(), "the open chat's words are in its box, not in the list");
 
     // Emptied, nothing waits.
     set(&mut rt, |app| app.composer = TextEdit::new(""));
     press(&mut rt, "agent-2");
     assert_eq!(rt.state.composer.text, "Review it first");
     assert!(rt.state.drafts.is_empty());
+}
+
+/// A reply with nothing written yet, or files alone, still show as a draft.
+#[test]
+fn a_draft_of_files_or_a_reply_says_so_in_the_list() {
+    let said = |rt: &Runtime<App>, words: &str| rt.elements().into_iter().any(|e| e.text.as_deref() == Some(words));
+    let mut rt = preview(scenes::drafts);
+    assert!(said(&rt, "deposit-rules.md, booking-form.png"), "every file's name");
+    let harvest = rt.state.core.channels().iter().find(|c| c.name() == "harvest").map(|c| c.id).unwrap();
+    let last = rt.state.core.messages(harvest).last().unwrap().id;
+    press(&mut rt, "channel-3");
+    set(&mut rt, |app| {
+        app.composer = TextEdit::new("");
+        app.reply_to(last);
+    });
+    press(&mut rt, "agent-1");
+    assert!(visible(&rt, "draft-3") && said(&rt, "Replying to Dato"));
+}
+
+/// Pinning from a row's menu puts the chat first, with a pin and a line under the pins, and ⌘1
+/// opens it; unpinning puts it back where activity has it.
+#[test]
+fn a_pinned_chat_comes_first_and_cmd_1_opens_it() {
+    use crate::app::ChatRef;
+    let mut rt = preview(scenes::team);
+    let before = rt.state.chat_order();
+    let dato = rt.state.core.direct_channel(AgentId(2)).unwrap();
+    assert_ne!(before.first(), Some(&ChatRef::Agent(AgentId(2))));
+    assert!(rt.find("sidebar-pinned-end").is_none());
+
+    right_click(&mut rt, "agent-2");
+    pick(&mut rt, "Pin chat");
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.core.pinned(), &[dato]);
+    assert_eq!(rt.state.chat_order().first(), Some(&ChatRef::Agent(AgentId(2))));
+    assert_on_screen(&rt, &[&format!("pinned-{}", dato.0), "sidebar-pinned-end"]);
+    let label = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("agent-2")).and_then(|e| e.label);
+    assert_eq!(label.as_deref(), Some("Dato, pinned"));
+    let (pin, row) = (rt.find(&format!("pinned-{}", dato.0)).unwrap(), rt.find("channel-3").unwrap());
+    assert!(pin.1 < row.1, "the pinned row is above the rest");
+
+    key(&mut rt, rune::Key::Command('1'), true);
+    assert_eq!(rt.state.selected, Some(dato), "⌘1 opens the first pin");
+
+    right_click(&mut rt, "agent-2");
+    pick(&mut rt, "Unpin chat");
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.core.pinned().is_empty());
+    assert_eq!(rt.state.chat_order(), before, "back in its place");
+    assert!(rt.find("sidebar-pinned-end").is_none() && rt.find(&format!("pinned-{}", dato.0)).is_none());
+}
+
+/// The details' ⋯ menu pins the open chat, and a channel's row menu unpins it.
+#[test]
+fn the_open_chat_is_pinned_from_the_details_menu() {
+    let mut rt = preview(scenes::team);
+    press(&mut rt, "channel-3");
+    press(&mut rt, "details-more");
+    press(&mut rt, "details-pin");
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.is_pinned(ChannelId(3)) && !rt.state.details_menu, "pinned, and the menu closed");
+    right_click(&mut rt, "channel-3");
+    pick(&mut rt, "Unpin");
+    rt.frame(1.0 / 60.0);
+    assert!(!rt.state.is_pinned(ChannelId(3)));
+}
+
+/// Drafts are kept in the data folder: what was written in a chat is there after a restart, the
+/// open chat's words in its box, and a message sent is no draft any more, in the file too.
+#[test]
+fn a_draft_survives_a_restart_and_sending_clears_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("rtveli.db");
+    let data = dir.path().join("data");
+    let open = || {
+        let core = Core::open(&db, Arc::new(|| {})).unwrap_or_else(|e| panic!("open: {e}"));
+        runtime(App::with(Box::new(core), Some(Places::new(data.clone(), false))))
+    };
+    let kept = || Places::new(data.clone(), false).drafts("local");
+
+    let mut rt = open();
+    let rusa = add_agent(&mut rt.state, "Rusa", fake(), dir.path());
+    let dato = add_agent(&mut rt.state, "Dato", fake(), dir.path());
+    let (rusa_chat, dato_chat) =
+        (rt.state.core.direct_channel(rusa).unwrap(), rt.state.core.direct_channel(dato).unwrap());
+    press(&mut rt, &format!("agent-{}", rusa.0));
+    set(&mut rt, |app| app.composer = TextEdit::new("hello from the window"));
+    press(&mut rt, &format!("agent-{}", dato.0));
+    assert_eq!(kept().get(&rusa_chat).map(|d| d.text.as_str()), Some("hello from the window"), "kept on switching");
+
+    // Typing in the open chat is kept once it stops for a moment.
+    set(&mut rt, |app| app.composer = TextEdit::new("Review it first"));
+    assert!(!kept().contains_key(&dato_chat), "not on every key");
+    rt.frame(2.5);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(kept().get(&dato_chat).map(|d| d.text.as_str()), Some("Review it first"));
+    drop(rt);
+
+    let mut rt = open();
+    assert_eq!(rt.state.selected, Some(rusa_chat), "the first chat opens");
+    assert_eq!(rt.state.composer.text, "hello from the window", "with its words in the box");
+    assert_on_screen(&rt, &[&format!("draft-{}", dato_chat.0)]);
+
+    press(&mut rt, "send");
+    assert!(rt.state.composer.text.is_empty(), "not sent: {:?}", rt.state.error);
+    assert!(!kept().contains_key(&rusa_chat), "sent, it's gone from the file");
+    assert!(kept().contains_key(&dato_chat), "the other chat's stays");
+    pump(&mut rt, Duration::from_secs(10), |app| !app.core.any_busy());
+    drop(rt);
+
+    // A file that can't be read starts the window without drafts.
+    std::fs::write(data.join("drafts.json"), "{ not json").unwrap();
+    let rt = open();
+    assert!(rt.state.drafts.is_empty() && rt.state.composer.text.is_empty());
 }
 
 /// Leaving a form that changed takes two tries, by any way out; one that didn't change, or was
@@ -3255,6 +3371,17 @@ fn a_backup_is_made_and_restored_from_settings() {
     });
     set(&mut rt, |app| app.pick_backup(dir.path().to_path_buf()));
     assert!(rt.state.backup.error.as_deref().is_some_and(|e| e.contains("isn't a Rtveli backup")));
+    // A draft here is for this workspace's chat; the restored one numbers its chats its own way.
+    let later = rt.state.core.agents().iter().find(|a| a.name() == "Later").map(|a| a.id).unwrap();
+    let later_chat = rt.state.core.direct_channel(later).unwrap();
+    press(&mut rt, "rail-chats");
+    press(&mut rt, &format!("agent-{}", later.0));
+    set(&mut rt, |app| app.composer = TextEdit::new("Only for Later"));
+    rt.frame(2.5);
+    rt.frame(1.0 / 60.0);
+    press(&mut rt, "rail-settings");
+    press(&mut rt, "settings-tab-workspace");
+    assert!(places.drafts("local").contains_key(&later_chat), "kept before the restore");
     set(&mut rt, |app| app.pick_backup(made.clone()));
     assert_on_screen(&rt, &["backup-confirm", "backup-cancel"]);
     assert_eq!(rt.state.core.agents().len(), 2, "nothing changes before the second press");
@@ -3267,6 +3394,8 @@ fn a_backup_is_made_and_restored_from_settings() {
         .find(|e| e.file_name().to_string_lossy().starts_with("before-restore-"));
     assert!(aside.is_some_and(|e| e.path().join("rtveli.db").exists()), "what was there is kept");
     assert_on_screen(&rt, &["backup-done"]);
+    assert!(places.drafts("local").is_empty(), "no draft lands in the restored workspace's chats");
+    assert!(rt.state.composer.text.is_empty());
 }
 
 /// Settings on a server you own: its people, an invite whose link copies and signs them in,

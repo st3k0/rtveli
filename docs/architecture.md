@@ -822,8 +822,29 @@ repository never touch each other's files or the user's checkout.
   The migration that added it counts what was there as read, and a newcomer starts with everything
   read. `MarkRead` moves a reader's place forward, never back; members may send it. The snapshot
   carries the asking reader's `unread` per channel (`Core::snapshot_for`).
+- **Pins are each reader's too.** `Command::PinChat { channel, pinned }` pins a chat for whoever
+  sends it, after their other pins, or unpins it; doing it twice changes nothing, and members may
+  send it. The store keeps them in `pins` (migration 31: reader, channel, position, with reader 0
+  the person at this computer, as in `reads`); a deleted chat or person takes their pins along
+  (`crates/rtveli-store/src/pins.rs`, `crates/rtveli-core/src/core/pins.rs`). The snapshot carries
+  the asking reader's in `pinned`, in the order they were pinned, and the desktop app reads them
+  with `Workspace::pinned()`, so they follow the person to every client. Phones paired with this
+  computer act as its owner, so they read and change the pins of the person at it. Each client
+  lists the pinned chats first, then a line, then the rest latest first, and ⌘1–⌘9 and the arrow
+  keys go by that list.
 - **Reading.** Clients mark the open channel read up to its last message while their window or tab
   is in front.
+- **Drafts never leave the device.** What's typed in a chat (words, attached files, the message it
+  replies to) is kept per chat and per workspace (this computer, or a server's address and the
+  person signed in), never sent to the core. The desktop app writes `drafts.json` in the data folder
+  when the open chat changes, when the window closes, and two seconds after typing stops
+  (`app/drafts.rs`); the web client keeps them in the browser's storage, the iOS app in a
+  `drafts.json` of its own in Application Support (`DraftsFile`). Files are already copied into the
+  workspace by the time they're attached, so a draft only names them. Sending clears a chat's draft,
+  and a draft whose chat is gone is dropped when drafts are read again. Restoring a backup drops
+  this computer's drafts, since they're keyed by chat number and the restored workspace numbers its
+  chats its own way. Model, Plan first and Ask
+  several are choices for one send, so a draft doesn't keep them.
 - **Notifications are the client's.** Each client compares what it sees after a poll with what it saw
   before: a new permission question, an agent waiting in the person's browser (`Need::Browser`), a
   run waiting for approval, or more unread news in a channel
@@ -1004,6 +1025,7 @@ One SQLite file, WAL mode, foreign keys on. Migrations are SQL strings applied i
 | `skills` | instructions used with a slash: a unique name, what it's for, the instructions |
 | `memories` | what agents remember: an agent's notes, or (NULL agent) the team's (deleted with the agent) |
 | `reads` | each reader's last-read message per channel; reader 0 is the person at this computer (deleted with the channel) |
+| `pins` | each reader's pinned chats, in the order pinned; reader 0 as in `reads` (deleted with the channel or the person) |
 
 Messages keep their author's name, so what a deleted agent said in a group channel still reads well.
 
