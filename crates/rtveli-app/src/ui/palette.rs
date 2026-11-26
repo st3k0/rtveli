@@ -5,9 +5,9 @@ use rtveli_core::model::SearchHit;
 use rtveli_i18n::tr;
 use rune::{El, Key, ScrollSpec, Span, col, el, icon, row, text};
 use rune_kit::glyphs::SEARCH;
-use rune_kit::{Kit, ScrollBar, TextInput, popover};
+use rune_kit::{Kit, Placement, ScrollBar, TextInput};
 
-use super::{avatar, icons};
+use super::{avatar, icons, style};
 use crate::app::{App, Item, Palette, Target};
 
 /// The most the list grows before it scrolls.
@@ -16,6 +16,9 @@ const LIST_HEIGHT: f32 = 380.0;
 /// The palette's layer: a scrim that closes it, and the panel near the top.
 pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
     let Some(palette) = &app.palette else { return Vec::new() };
+    // The panel floats on the window's kit; what's in it is drawn on the panel's own.
+    let outer = k;
+    let k = &style::on_float(outer);
     let items = app.palette_items();
     let mut list = col().key("palette-items").w_full().gap(2.0).padding(6.0);
     for (i, item) in items.iter().enumerate() {
@@ -52,7 +55,8 @@ pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
             .padding(16.0)
             .pt(72.0)
             .items_center()
-            .child(popover::raised(k, panel, 12.0)),
+            // It drops from the top of the window, so it grows down from its top edge.
+            .child(style::grow_in(style::floating(panel, outer), Placement::Bottom)),
     ]
 }
 

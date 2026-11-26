@@ -2,7 +2,7 @@
 
 use rtveli_i18n::{mark, tr};
 use rune::{El, el, row};
-use rune_kit::{Kit, SegmentedControl, Select, SelectAppearance, Switch};
+use rune_kit::{Kit, Placement, SegmentedControl, Select, SelectAppearance, Switch};
 
 use super::section;
 use crate::app::{Accent, App, TextSize, Theme};
@@ -19,7 +19,9 @@ pub fn view(app: &App, k: &Kit) -> Vec<El> {
 pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
     let mut layer = Vec::new();
     if app.language_list_open() {
-        let _ = language_select(app).build(&style::raised(k), &mut layer);
+        let _ = language_select(app).build(&style::floating_kit(k), &mut layer);
+        // A select's list drops below its field, lined up with its end.
+        style::finish_floating(&mut layer, Placement::BottomEnd);
     }
     layer
 }

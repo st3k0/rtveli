@@ -14,7 +14,6 @@ pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
         let menu = Menu::new("help")
             .label(tr("Help"))
             .open(true)
-            .placement(Placement::Right)
             .min_width(style::MENU)
             .item(
                 MenuItem::new(tr("Keyboard shortcuts"))
@@ -39,7 +38,7 @@ pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
                 MenuItem::new(tr("What's new")).key("help-whats-new").icon(&icons::GIFT).on_select(App::open_whats_new),
             )
             .on_close(App::close_help_menu);
-        out.extend(style::menu_layer(menu, k));
+        out.extend(style::menu_layer(menu, Placement::Right, k));
     }
     if app.whats_new {
         out.extend(whats_new(k));

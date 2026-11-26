@@ -1736,7 +1736,7 @@ function moreButton(channel) {
     event.stopPropagation();
     const box = event.currentTarget.getBoundingClientRect();
     closeMessageMenu();
-    messageMenu = el("div", { class: "message-menu", role: "menu", style: `right:${window.innerWidth - box.right}px;top:${box.bottom + 6}px` },
+    messageMenu = el("div", { class: "message-menu", role: "menu", style: `right:${window.innerWidth - box.right}px;top:${box.bottom + 6}px;transform-origin:top right` },
       el("button", { type: "button", role: "menuitem", id: "export-chat", onclick: () => { closeMessageMenu(); exportChat(channel); } }, icon("file", 15), tr("Export chat…")));
     document.body.append(messageMenu);
   } }, icon("ellipsis", 16));
@@ -2050,7 +2050,7 @@ $("model-chip").addEventListener("click", (event) => {
   const own = agent.provider?.model ? trf("Its own ({model})", { model: agent.provider.model }) : tr("Its own");
   const models = modelsOf(agent);
   const box = $("model-chip").getBoundingClientRect();
-  messageMenu = el("div", { class: "message-menu", role: "menu", id: "model-menu", style: `left:${box.left}px;bottom:${window.innerHeight - box.top + 6}px` },
+  messageMenu = el("div", { class: "message-menu", role: "menu", id: "model-menu", style: `left:${box.left}px;bottom:${window.innerHeight - box.top + 6}px;transform-origin:bottom left` },
     el("div", { class: "menu-caption" }, tr("Model for this message"), el("small", {}, trf("{name} goes back to its own after it.", { name: agent.name }))),
     el("button", { type: "button", role: "menuitem", id: "model-own", onclick: () => pick(null) }, icon(state.model ? "sparkles" : "check", 15), own),
     models.length ? null : el("div", { class: "menu-caption" }, tr("Its models show once it has started here.")),

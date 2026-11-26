@@ -238,6 +238,9 @@ fn larger(mut ty: rune_kit::Type) -> rune_kit::Type {
 
 pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     let k = kit(app.prefs.theme.is_dark(cx.system_dark()), app.prefs.text_size, app.prefs.accent);
+    // Tooltips (every `.help`) in the kit's look and theme, rather than the system's: they match
+    // the menus beside them, follow the app's light or dark, and show on keyboard focus too.
+    cx.help_look(rune_kit::TooltipStyle::from_kit(k, rune_kit::TooltipAppearance::Compact).help_look());
     // The window: the top bar across it, then the rail and the list on the window's colour, and
     // the chat (with its details) raised on a card.
     // The card keeps a gap to the window's right and bottom edges: padding here, so its own

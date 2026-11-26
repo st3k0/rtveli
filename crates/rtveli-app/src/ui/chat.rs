@@ -679,7 +679,6 @@ pub fn model_overlays(app: &App, k: &Kit) -> Vec<El> {
     let mut menu = Menu::new("model")
         .label(tr("Model for this message"))
         .open(true)
-        .placement(Placement::TopStart)
         .min_width(260.0)
         .group_label(tr("Model for this message"))
         .item(
@@ -704,7 +703,7 @@ pub fn model_overlays(app: &App, k: &Kit) -> Vec<El> {
                 .on_select(move |s: &mut App| s.pick_model(Some(id.clone()))),
         );
     }
-    style::menu_layer(menu, k)
+    style::menu_layer(menu, Placement::TopStart, k)
 }
 
 /// After an `@` or a `/`: the agents, files and skills it could be, the chosen one marked. The
@@ -748,16 +747,9 @@ fn suggestions(app: &App, k: &Kit) -> Option<El> {
             }
         })
         .build_list(k);
-    Some(
-        col()
-            .key("suggestions")
-            .w_full()
-            .padding(4.0)
-            .radius(12.0)
-            .fill(k.c.layer_01)
-            .border(1.0, k.c.border_weak)
-            .child(list),
-    )
+    // It sits on the composer and opens as you type, growing up out of it.
+    let surface = style::floating(col().key("suggestions").w_full().padding(4.0).child(list), k);
+    Some(style::grow_in(surface, Placement::Top))
 }
 
 /// The files attached to the message being written, each with a way to take it off.
