@@ -26,11 +26,14 @@ cd site && bun run build                    # the website, built and type-checke
 ## Rules
 
 - **Finish with all three checks.** A change isn't done until `cargo fmt`, clippy with
-  `-D warnings` and `cargo test` pass; CI runs the same and fails on any warning. The whole
-  workspace's `cargo test` takes many minutes: while working, and in every agent, test only the
-  crates touched (`cargo test -p <crate>`). Run the full suite once, just before opening the pull
-  request, and not again unless something changed after it; a change with no Rust in it needs
-  none of the cargo checks. After touching
+  `-D warnings` and `cargo test` pass; CI runs the same and fails on any warning. While working,
+  and in every agent, test only the crates touched (`cargo test -p <crate>`). Run the full suite
+  once, just before opening the pull request, and not again unless something changed after it; a
+  change with no Rust in it needs none of the cargo checks. A warm full `cargo test` takes about a
+  minute and a half (a first build after `cargo clean` or a Rune bump, about fifteen). If a warm
+  run starts recompiling crates nothing changed in, that's a bug: `cargo test -v --no-run` names
+  what's dirty and why. (It happened when the test helper that builds the fake agent passed the
+  test's own `CARGO_MANIFEST_DIR` to its inner `cargo build`.) After touching
   `ios/`, also run `swift test` and build the app (command in [ios/README.md](ios/README.md)).
   After touching `site/`, also run `bun run build` there.
 - **Never run the real-agent checks unasked.** Anything behind `--ignored`, `RTVELI_E2E_*` or

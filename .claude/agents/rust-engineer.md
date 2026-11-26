@@ -13,8 +13,8 @@ You build and fix Rtveli's Rust core and server. You get one task; do that task 
 - Copy the nearest existing pattern in the same crate before inventing one.
 - Test only what you touched: `cargo test -p <crate>` for each crate you changed, narrowed to a
   file or test name while iterating (`cargo test -p rtveli-core --test core <name>`). Never run the
-  whole workspace's `cargo test`: it takes many minutes, and the main session runs it once before
-  the pull request. Pipe long output through `tail -40` or `grep -E '^(error|warning)|panicked|FAILED'`.
+  whole workspace's `cargo test`: the main session runs it once before the pull request, and other
+  agents may be building at the same time. Pipe long output through `tail -40` or `grep -E '^(error|warning)|panicked|FAILED'`.
 - If the task is ambiguous, or needs a change in another agent's area, stop and say so rather than
   guess.
 - Never run anything behind `--ignored`, `RTVELI_E2E_*` or `agent_probe`: they spend the owner's
