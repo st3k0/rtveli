@@ -860,8 +860,8 @@ repository never touch each other's files or the user's checkout.
   provider left on its default model is priced as `<provider>/default`. Unpriced turns count tokens
   only, Ollama's cost nothing, and money is kept in millionths of a dollar so totals add up exactly.
 - **Reported.** `Workspace::usage_report` (on a server `GET /api/usage`, for anyone signed in) adds up
-  the last 30 days by day in the workspace's time zone, by agent, by channel and by model, for
-  Settings → Usage, with each budget and what's been spent against it.
+  the last 30 days by day in the workspace's time zone, by agent, by channel and by model, for the
+  Usage page on the rail, with each budget and what's been spent against it.
 - **Capped.** A budget (`budgets`, owners' `SetBudget`, `RemoveBudget`) is a `Limit` of tokens or
   millionths of a dollar: an agent's counts from the start of today, the workspace's from the first
   of the month, both in the workspace's time zone, summed from the ledger. `try_start_next` asks

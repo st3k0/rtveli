@@ -1,12 +1,12 @@
-//! Settings → Usage: the last 30 days' spending, day by day, by agent, channel and model, and
-//! each model's price (owners set them).
+//! Usage, from the rail: the last 30 days' spending, day by day, by agent, channel and model, the
+//! budgets that cap it, and each model's price (owners set them).
 
 use rtveli_core::model::{ModelPrice, Share, Spend};
 use rtveli_i18n::{mark, tr, trf};
 use rune::{El, col, el, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, Kit, SegmentedControl, TextInput};
 
-use super::{card, divided, list_card, section};
+use super::settings::{card, divided, list_card, section};
 use crate::app::{App, Confirm};
 use crate::ui::form;
 use crate::ui::style;
@@ -14,7 +14,11 @@ use crate::ui::style;
 /// The tallest a day's bar grows.
 const CHART_HEIGHT: f32 = 96.0;
 
-pub fn view(app: &App, k: &Kit) -> Vec<El> {
+pub fn view(app: &App, k: &Kit) -> El {
+    form::page("usage-page", mark("Usage"), parts(app, k), k)
+}
+
+fn parts(app: &App, k: &Kit) -> Vec<El> {
     let Some(report) = &app.usage.report else {
         let message = app.usage.error.clone().unwrap_or_else(|| tr("Loading…"));
         return vec![section(mark("Usage"), card(k).child(text(message).font(k.ty.small).color(k.c.text_muted)), k)];

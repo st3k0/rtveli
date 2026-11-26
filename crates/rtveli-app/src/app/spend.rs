@@ -1,12 +1,12 @@
-//! Settings → Usage: what agents spent lately, fetched when the part opens, and the form that
-//! prices a model (owners).
+//! Usage, from the rail: what agents spent lately, fetched when the page opens, the budgets that
+//! cap it, and the form that prices a model (owners).
 
 use rtveli_core::Command;
 use rtveli_core::model::{AgentId, Budget, Limit, ModelPrice, UsageReport};
 use rtveli_i18n::{mark, tr};
 use rune::TextEdit;
 
-use super::{App, Confirm};
+use super::{App, Confirm, Pane};
 
 #[derive(Default)]
 pub struct UsageView {
@@ -93,6 +93,17 @@ impl PriceForm {
 }
 
 impl App {
+    /// Show what was spent, fetched afresh each time the page opens.
+    pub fn open_usage(&mut self) {
+        if !self.may_leave() {
+            return;
+        }
+        self.pane = Pane::Usage;
+        self.error = None;
+        self.confirming = None;
+        self.load_usage();
+    }
+
     /// Fetch the report afresh (on a server, ask it).
     pub fn load_usage(&mut self) {
         match self.core.usage_report() {

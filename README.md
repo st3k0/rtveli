@@ -56,7 +56,7 @@ cargo run -p rtveli-app
   agents' direct messages, the latest first), Agents (every agent, with what each is on now), the
   task board and Workflows. Below them sit the providers your agents run on, each with a dot at
   its corner (green when ready, blue while working, amber when a plan ran out) and a ring around
-  its mark for how much of the plan is used; then the **Marketplace**, Settings, **Help** (the keyboard shortcuts, the
+  its mark for how much of the plan is used; then **Usage** (what the team spent and its budgets), the **Marketplace**, Settings, **Help** (the keyboard shortcuts, the
   documentation, reporting a problem, and what's new), and at the foot the **workspace**: this
   computer, or a server and who you are there, with a dot for whether it answers. Press it for
   the workspace's settings, connecting to a server, copying its address or going back to this
@@ -214,10 +214,10 @@ cargo run -p rtveli-app
   signed-in `gh`), and on a server make webhooks (Settings → Webhooks, in either client): point
   GitHub's issue events or a script at one and new tasks go up, started at once if you like.
 - **What agents spend.** Each turn shows its tokens (and cost, once its model has a price) beside
-  its time, and Settings → Usage adds up the last 30 days by day, agent, channel and model. Owners
-  set prices per model there.
+  its time, and Usage, on the rail, adds up the last 30 days by day, agent, channel and model.
+  Owners set prices per model there.
 - **Budgets that hold.** Cap an agent's spending in a day, or the workspace's in a month, in tokens
-  or dollars (Settings → Usage). An agent at its cap doesn't start its next turn: the work waits,
+  or dollars (Usage, on the rail). An agent at its cap doesn't start its next turn: the work waits,
   the chat says why, and it goes on when the day or month turns over, the budget is raised, or an
   owner presses Continue once to let one more turn through.
 - **Agents that get back up.** An agent whose program falls over mid-task is started again once and

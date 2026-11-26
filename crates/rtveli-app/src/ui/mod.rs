@@ -37,6 +37,7 @@ mod skills;
 pub mod style;
 pub mod time;
 mod topbar;
+mod usage;
 mod workflow_canvas;
 mod workflow_editor;
 mod workflow_kinds;
@@ -416,6 +417,7 @@ fn main_pane(app: &App, k: &Kit, cx: &Cx<App>) -> El {
         (Pane::Board, _) => board::view(app, k),
         (Pane::Needs, _) => needs::view(app, k),
         (Pane::Market, _) => market::view(app, k),
+        (Pane::Usage, _) => usage::view(app, k),
         // Only someone who can make agents gets the form for the first one.
         (Pane::Chat, _) if !app.core.place().can_manage() => nothing_yet(k),
         (Pane::AgentEditor | Pane::Chat, _) => agent_editor::view(app, k),

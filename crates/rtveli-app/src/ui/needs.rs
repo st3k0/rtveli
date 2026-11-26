@@ -12,7 +12,7 @@ use rune::{El, col, icon, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, Kit, Markdown, TextInput};
 
 use super::{avatar, chat, header_bar, icons, separator};
-use crate::app::{App, SettingsTab};
+use crate::app::App;
 
 pub fn view(app: &App, k: &Kit) -> El {
     let needs = app.core.needs();
@@ -368,7 +368,7 @@ fn held(app: &App, agent: AgentId, reason: &str, k: &Kit) -> El {
             .child(
                 Button::new(tr("Budgets"))
                     .variant(ButtonVariant::Neutral)
-                    .on_press(|s: &mut App| s.open_settings_tab(SettingsTab::Usage))
+                    .on_press(App::open_usage)
                     .build(k)
                     .key(format!("{key}-budgets")),
             );
