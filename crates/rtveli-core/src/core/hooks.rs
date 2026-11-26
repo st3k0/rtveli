@@ -43,6 +43,11 @@ impl Core {
         Ok(())
     }
 
+    /// Whether `token` is a webhook's address: to turn away a wrong one without changing anything.
+    pub fn knows_hook(&self, token: &str) -> bool {
+        matches!(self.store.hook_by_token(&hash(token)), Ok(Some(_)))
+    }
+
     /// A webhook was posted `payload`: put the task it asks for on the board (and start it, if
     /// the hook says so). `None` when the payload asks for nothing (GitHub's ping, a closed issue).
     /// The same source twice (a delivery GitHub sends again) is the task already there.

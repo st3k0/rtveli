@@ -11,7 +11,9 @@ use rtveli_core::{Command, Outcome, SessionEvent};
 use crate::app::App;
 
 pub(crate) mod kinds;
+pub(crate) mod triggers;
 pub use kinds::{workflow_kinds, workflow_kinds_narrow, workflow_split, workflow_split_live, workflow_waiting_wait};
+pub use triggers::{workflow_fields, workflow_github, workflow_github_problem, workflow_github_run, workflow_start};
 
 /// A named scene: it puts a fresh app in some state.
 pub type Scene = (&'static str, fn(&mut App));
@@ -169,6 +171,11 @@ pub const SCENES: &[Scene] = &[
     ("workflow-waiting-wait", workflow_waiting_wait),
     ("workflow-split", workflow_split),
     ("workflow-split-live", workflow_split_live),
+    ("workflow-start", workflow_start),
+    ("workflow-github", workflow_github),
+    ("workflow-github-run", workflow_github_run),
+    ("workflow-github-problem", workflow_github_problem),
+    ("workflow-fields", workflow_fields),
     ("approval", approval),
     ("approval-rejected", approval_rejected),
     ("palette", palette),
@@ -998,7 +1005,7 @@ pub fn workflow_many(app: &mut App) {
     let spec = WorkflowSpec {
         name: "Long harvest".into(),
         channel: harvest,
-        schedule: None,
+        trigger: None,
         steps,
         enabled: true,
         start_at: None,
@@ -1132,7 +1139,7 @@ fn release(app: &mut App) -> (rtveli_core::model::WorkflowId, ChannelId, AgentId
     let spec = WorkflowSpec {
         name: "Release".into(),
         channel: harvest,
-        schedule: None,
+        trigger: None,
         steps: vec![
             Step { id: StepId(1), ..Step::ask(rusa, "Fix anything failing before the release.") },
             Step { id: StepId(2), ..Step::ask(dato, "Review today's changes.") },
@@ -1201,7 +1208,11 @@ fn harvest_with_notes(app: &mut App) -> (ChannelId, AgentId) {
     let spec = WorkflowSpec {
         name: "Harvest notes".into(),
         channel: harvest,
-        schedule: Some(Schedule { days: vec![Weekday::Monday], hour: 9, minute: 0 }),
+        trigger: Some(rtveli_core::model::Trigger::Schedule(Schedule {
+            days: vec![Weekday::Monday],
+            hour: 9,
+            minute: 0,
+        })),
         steps: vec![
             Step::ask(rusa, "Write this week's harvest notes in `notes.md`, from the git log and the channel."),
             Step::approve("Read `notes.md`. Publish the notes?"),

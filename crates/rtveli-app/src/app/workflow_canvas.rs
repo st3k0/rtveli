@@ -378,7 +378,7 @@ impl WorkflowEditor {
         let spec = WorkflowSpec {
             name: String::new(),
             channel: ChannelId(0),
-            schedule: None,
+            trigger: None,
             steps,
             enabled: true,
             start_at: None,
@@ -582,11 +582,12 @@ impl WorkflowEditor {
         self.camera.moved = false;
     }
 
-    /// Select a card or a line, or nothing, and no other card. The panel opens on a step, docked
+    /// Select a card or a line, or nothing, and no other card. The panel opens on a card, docked
     /// or floating.
     pub fn select(&mut self, selected: Option<Selected>) {
         self.group.clear();
-        if matches!(selected, Some(Selected::Card(Node::Step(_)))) {
+        self.fields_menu = None;
+        if matches!(selected, Some(Selected::Card(_))) {
             self.panel_floating = true;
             self.panel_hidden = false;
         }
@@ -599,6 +600,11 @@ impl WorkflowEditor {
             Some(Selected::Card(Node::Step(i))) if i < self.steps.len() => Some(i),
             _ => None,
         }
+    }
+
+    /// Whether Start alone is selected, for the Start panel.
+    pub fn selected_start(&self) -> bool {
+        self.selected == Some(Selected::Card(Node::Start))
     }
 
     /// The box around every card, and the empty slot of a workflow with no steps.

@@ -1,7 +1,9 @@
 //! A run's path, every step it went through in order: how often the canvas's cards ran, the
 //! lines it took between them, and the panel's step-by-step list.
 
-use rtveli_core::model::{AgentId, Run, RunStep, StepKind, StepOutcome, ThreadStatus, Timestamp, line_letter};
+use rtveli_core::model::{
+    AgentId, Run, RunStep, RunTrigger, StepKind, StepOutcome, ThreadStatus, Timestamp, field_names, line_letter,
+};
 use rtveli_i18n::{tr, trf};
 use rune::{El, col, row, spacer, text};
 use rune_kit::Kit;
@@ -206,6 +208,63 @@ fn outcome_word(outcome: &StepOutcome, wait: bool, until: Option<String>) -> Str
     }
 }
 
+/// The row before a run's steps: what started it, and when. Pressing one started by GitHub opens
+/// the issue or pull request.
+fn start_row(app: &App, run: &Run, k: &Kit) -> El {
+    let summary = run.event.as_ref().map(|e| e.summary.trim()).unwrap_or_default();
+    let title = match run.trigger {
+        RunTrigger::GitHub if summary.is_empty() => tr("Started by GitHub"),
+        RunTrigger::GitHub => trf("Started by GitHub: {summary}", &[("summary", summary)]),
+        RunTrigger::Webhook if summary.is_empty() => tr("Started by a webhook"),
+        RunTrigger::Webhook => trf("Started by a webhook: {summary}", &[("summary", summary)]),
+        RunTrigger::Manual => tr("Started by hand"),
+        RunTrigger::Schedule => tr("Started on schedule"),
+        RunTrigger::Unknown => tr("Started some other way"),
+    };
+    let time = super::time::clock(run.started_at);
+    let key = format!("workflow-path-{}-start", run.id.0);
+    let url = run
+        .event
+        .as_ref()
+        .filter(|_| run.trigger == RunTrigger::GitHub)
+        .and_then(|e| e.fields.get("url"))
+        .filter(|u| u.starts_with("https://"))
+        .cloned();
+    let words =
+        text(title.clone()).font(k.ty.small_medium).color(if url.is_some() { k.c.text_accent } else { k.c.text_base });
+    let words = if url.is_some() { words.key(format!("{key}-link")) } else { words };
+    let line = row()
+        .w_full()
+        .gap(8.0)
+        .center_y()
+        .child(words.truncate().shrink())
+        .child(spacer())
+        .child(text(time.clone()).font(k.ty.small).color(k.c.text_faint));
+    let mut item = col().key(key).w_full().gap(2.0).px(8.0).py(6.0).radius(style::R_ROW).child(line);
+    // A run by hand of steps that read a trigger's fields had none to read.
+    let reads_fields = || {
+        app.workflow_editor.steps.iter().any(|s| field_names(&s.text.text).iter().any(|n| n.starts_with("trigger.")))
+    };
+    if run.trigger == RunTrigger::Manual && reads_fields() {
+        item = item.child(
+            text(tr("Run by hand: its trigger fields were empty."))
+                .font(k.ty.small)
+                .color(k.c.text_muted)
+                .wrap()
+                .w_full(),
+        );
+    }
+    match url {
+        Some(url) => item
+            .role("link")
+            .label(trf("{title}, {time}", &[("title", &title), ("time", &time)]))
+            .focusable(true)
+            .hover(style::hovered(k))
+            .on_press_tx(move |s: &mut App, tx| s.open_link(&url, tx)),
+        None => item,
+    }
+}
+
 /// The run's steps, one row each: "Step 2 · Dato" and when it started, then what became of it.
 /// A step on a line running at once has the line's letter after its number: "Step 3B · Eka".
 /// Pressing one selects its card. Nothing for a run from before paths were kept.
@@ -213,7 +272,7 @@ pub(super) fn list(app: &App, run: &Run, k: &Kit) -> Option<El> {
     if run.path.is_empty() {
         return None;
     }
-    let mut list = col().key(format!("workflow-path-{}", run.id.0)).w_full().gap(0.0);
+    let mut list = col().key(format!("workflow-path-{}", run.id.0)).w_full().gap(0.0).child(start_row(app, run, k));
     let last = run.path.len() - 1;
     let threads = run.live_threads();
     for (n, step) in run.path.iter().enumerate() {

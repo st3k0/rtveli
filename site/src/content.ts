@@ -43,8 +43,8 @@ export const PROVIDERS: { name: string; kind: "tried" | "untried" | "chat" }[] =
 /** The rest of what Rtveli does, each with the screenshot that shows it. */
 export const MORE: { title: string; text: string; shot: ShotName }[] = [
   {
-    title: "Workflows on a schedule",
-    text: "Lay out steps for agents on a canvas, with a stop for your approval where you want one, a yes-or-no question for an agent to decide, a wait until morning or a note to the channel, and connect them in the order they run, or on lines that run at once and meet again. Reject a step and it can go back to an agent with your note. See which step a run is on, approve it right on the card, and follow a past run step by step: where it went, how each step went, and where it stopped. Run them by hand, or every Monday at 9:00.",
+    title: "Workflows that start themselves",
+    text: "Lay out steps for agents on a canvas, with a stop for your approval where you want one, a yes-or-no question for an agent to decide, a wait until morning or a note to the channel, and connect them in the order they run, or on lines that run at once and meet again. Reject a step and it can go back to an agent with your note. See which step a run is on, approve it right on the card, and follow a past run step by step: where it went, how each step went, and where it stopped. Run them by hand, every Monday at 9:00, when an issue or pull request is opened on GitHub, or when their webhook is called, and a step can use what started it, like the issue's title.",
     shot: "workflow",
   },
   {

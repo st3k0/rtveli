@@ -20,8 +20,8 @@ mod workspace;
 
 pub use crate::command::{Command, CoreError, Outcome, PlanAnswer};
 pub use crate::core::{
-    BrowseWork, Core, MAX_HANDOFF_DEPTH, MAX_HANDOFFS_PER_HOUR, PageCall, SideQuestion, SideState, Status, Usage,
-    Waiting, WaitingKind, WorkId, site_of, site_rule,
+    BrowseWork, Core, GitHubItem, GitHubLister, GitHubQuery, HookPost, MAX_HANDOFF_DEPTH, MAX_HANDOFFS_PER_HOUR,
+    PageCall, SideQuestion, SideState, Status, Usage, Waiting, WaitingKind, WorkId, site_of, site_rule,
 };
 pub use crate::needs::Need;
 pub use crate::workspace::{

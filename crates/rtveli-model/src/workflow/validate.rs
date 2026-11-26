@@ -1,7 +1,9 @@
 //! Checking a workflow before it is saved: its name, its steps, and that its links make a path a
 //! run can follow.
 
-use super::{MAX_WORKFLOW_NAME_LEN, Next, StepId, StepKind, WaitFor, WorkflowSpec};
+use super::{
+    MAX_LABEL_LEN, MAX_WORKFLOW_NAME_LEN, Next, StepId, StepKind, Trigger, WaitFor, WorkflowSpec, is_repo_name,
+};
 
 impl WorkflowSpec {
     /// Check the fields a user typed. Whether the agents are in the channel is the core's job.
@@ -29,10 +31,15 @@ impl WorkflowSpec {
             }
         }
         self.validate_paths()?;
-        if let Some(schedule) = &self.schedule
-            && (schedule.hour > 23 || schedule.minute > 59)
-        {
-            return Err(WorkflowError::TimeInvalid);
+        match &self.trigger {
+            Some(Trigger::Schedule(schedule)) if schedule.hour > 23 || schedule.minute > 59 => {
+                return Err(WorkflowError::TimeInvalid);
+            }
+            Some(Trigger::GitHub { repo, .. }) if !is_repo_name(repo) => return Err(WorkflowError::RepoInvalid),
+            Some(Trigger::GitHub { label: Some(label), .. }) if label.chars().count() > MAX_LABEL_LEN => {
+                return Err(WorkflowError::LabelTooLong);
+            }
+            _ => {}
         }
         Ok(())
     }
@@ -109,6 +116,10 @@ pub enum WorkflowError {
     StepEmpty(usize),
     #[error("Choose a time between 00:00 and 23:59.")]
     TimeInvalid,
+    #[error("Write the repository as owner/name, like st3k0/rtveli.")]
+    RepoInvalid,
+    #[error("Keep the label to {MAX_LABEL_LEN} characters or fewer.")]
+    LabelTooLong,
     #[error("Step {0} goes on to a step that was removed.")]
     NextGone(usize),
     #[error("If step {0} is rejected, it goes to a step that was removed.")]

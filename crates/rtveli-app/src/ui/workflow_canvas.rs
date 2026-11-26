@@ -1,7 +1,7 @@
 //! The workflow's canvas: Start and the step cards, the lines that chain them, the palette that
 //! adds steps and the zoom controls, over a field of dots.
 
-use rtveli_core::model::{Schedule, Timestamp};
+use rtveli_core::model::Timestamp;
 use rtveli_i18n::{tr, trf};
 use rune::{Color, Cx, El, LineCap, Shape, canvas, col, el, icon, row, spacer, text};
 use rune_kit::Kit;
@@ -11,7 +11,7 @@ use super::workflow_live::{RunMark, marked, run_chip, waiting_rows};
 use super::workflow_path::{Path, counted};
 use super::{icons, style, workflow_split as split};
 use crate::app::workflow_canvas::{ARROW_GAP, CHIP_GAP, Camera, GRID, STEP_H, STEP_W, Undoable, branch_word, curve};
-use crate::app::{App, CanvasDrag, Node, Selected, StepType, WorkflowEditor, parse_time};
+use crate::app::{App, CanvasDrag, Node, Selected, StepType, WorkflowEditor};
 
 /// Dots this far apart at 100%, every second one below 60%.
 const DOTS: f32 = 2.0 * GRID;
@@ -388,20 +388,29 @@ fn node_card(editor: &WorkflowEditor, node: Node, key: String, grows: bool, edge
 /// Start: what sets the workflow off. It can't be removed; it moves as a step's card does.
 fn start_card(app: &App, k: &Kit) -> El {
     let editor = &app.workflow_editor;
-    let when = parse_time(&editor.time.text).filter(|_| editor.scheduled && !editor.days.is_empty()).map_or_else(
-        || tr("When you press Run now"),
-        |(hour, minute)| super::time::schedule(&Schedule { days: editor.days.clone(), hour, minute }),
-    );
+    let trigger = editor.trigger();
+    // What keeps the saved trigger from working, while the form still describes it.
+    let problem = editor
+        .workflow
+        .and_then(|id| app.core.workflow(id))
+        .filter(|w| w.spec.trigger == trigger)
+        .and_then(|w| super::workflow_start::start_problem(app, w));
+    let (line, ink) = match problem {
+        Some(problem) => (problem, k.c.warning.fg),
+        None => (super::workflow_start::start_words(trigger.as_ref()), k.c.text_muted),
+    };
+    let tile = style::icon_tile(super::workflow_start::start_icon(trigger.as_ref()), style::FACE_MEMBER, k);
     node_card(editor, Node::Start, "workflow-start".into(), false, k.c.border_weak, k)
         .label(tr("Start"))
         .justify_center()
         .child(
-            row().gap(10.0).center_y().w_full().child(style::icon_tile(&icons::WORKFLOW, style::FACE_MEMBER, k)).child(
+            row().gap(10.0).center_y().w_full().child(tile).child(
                 col()
                     .gap(2.0)
                     .shrink()
+                    .min_w(0.0)
                     .child(text(tr("Start")).font(k.ty.ui_medium).color(k.c.text_base))
-                    .child(text(when).font(k.ty.small).color(k.c.text_muted).truncate()),
+                    .child(text(line).key("workflow-start-line").font(k.ty.small).color(ink).truncate()),
             ),
         )
         .on_drag(|s: &mut App, d, tx| s.drag_card(Node::Start, d, tx))

@@ -967,6 +967,7 @@ impl Core {
         changed |= self.poll_checks();
         changed |= self.poll_browse();
         changed |= self.follow_pulls();
+        changed |= self.watch_github();
         changed |= self.run_due_workflows(rtveli_model::Timestamp::now());
         changed |= self.resume_waiting_runs(rtveli_model::Timestamp::now());
         changed |= self.recheck_budgets();

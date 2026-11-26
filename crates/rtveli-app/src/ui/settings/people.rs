@@ -205,7 +205,7 @@ pub fn webhooks(app: &App, k: &Kit) -> El {
 }
 
 /// A secret just made: what it is, then the address in one line with Copy.
-pub(super) fn shown_once(
+pub(in crate::ui) fn shown_once(
     key: &str,
     note: &str,
     secret: &Secret,

@@ -245,7 +245,7 @@ mod tests {
         WorkflowSpec {
             name: "Release".into(),
             channel: ChannelId(1),
-            schedule: None,
+            trigger: None,
             steps,
             enabled: true,
             start_at: None,
@@ -470,6 +470,7 @@ mod tests {
             resume_at: None,
             path: Vec::new(),
             threads,
+            event: None,
         }
     }
 

@@ -52,7 +52,7 @@ fn flow(channel: ChannelId, steps: Vec<(StepKind, Next)>) -> WorkflowSpec {
         .enumerate()
         .map(|(i, (kind, next))| Step { id: StepId(i as u32 + 1), at: None, kind, next })
         .collect();
-    WorkflowSpec { name: "Harvest".into(), channel, schedule: None, steps, enabled: true, start_at: None }
+    WorkflowSpec { name: "Harvest".into(), channel, trigger: None, steps, enabled: true, start_at: None }
 }
 
 /// Step 1 splits into lines at steps 2 and 3, which meet at step 4; step 5 posts "In."
@@ -624,7 +624,7 @@ fn a_run_saved_before_lines_ran_at_once_goes_on_as_one_thread() {
     // As an older build stored a run waiting for approval: no threads.
     {
         let mut store = rtveli_store::Store::open(&db).unwrap();
-        let mut run = store.create_run(flow_id, RunTrigger::Manual).unwrap();
+        let mut run = store.create_run(flow_id, RunTrigger::Manual, None).unwrap();
         run.status = RunStatus::AwaitingApproval;
         run.step_id = StepId(1);
         let started_at = run.started_at;

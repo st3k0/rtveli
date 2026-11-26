@@ -266,7 +266,7 @@
       "id": 1,
       "name": "Release",
       "channel": 1,
-      "schedule": null,
+      "trigger": null,
       "steps": [
         {
           "id": 1,
@@ -377,13 +377,15 @@
       "last_run": null,
       "next_run_at": null,
       "schedule_text": null,
-      "next_run_text": null
+      "next_run_text": null,
+      "deliveries": []
     },
     {
       "id": 2,
       "name": "Harvest notes",
       "channel": 1,
-      "schedule": {
+      "trigger": {
+        "type": "schedule",
         "days": [
           "monday"
         ],
@@ -412,13 +414,16 @@
       },
       "next_run_at": 1763460000000,
       "schedule_text": "Mondays at 09:00",
-      "next_run_text": "Mon 17 Nov 09:00"
+      "next_run_text": "Mon 17 Nov 09:00",
+      "deliveries": []
     },
     {
       "id": 3,
       "name": "Morning check",
       "channel": 1,
-      "schedule": null,
+      "trigger": {
+        "type": "webhook"
+      },
       "steps": [
         {
           "id": 1,
@@ -456,7 +461,7 @@
       "run": {
         "id": 6,
         "workflow": 3,
-        "trigger": "manual",
+        "trigger": "webhook",
         "status": "running",
         "step": 1,
         "step_id": 2,
@@ -492,18 +497,54 @@
             "status": "running",
             "resume_at": 1762857960000
           }
-        ]
+        ],
+        "event": {
+          "kind": "webhook",
+          "summary": "Frost tonight",
+          "fields": {
+            "low": "-2",
+            "title": "Frost tonight"
+          }
+        }
       },
       "last_run": null,
       "next_run_at": null,
       "schedule_text": null,
-      "next_run_text": null
+      "next_run_text": null,
+      "deliveries": [
+        {
+          "at": 1762856040000,
+          "outcome": {
+            "type": "started",
+            "run": 6
+          },
+          "summary": "Frost tonight",
+          "keys": [
+            "low",
+            "title"
+          ]
+        },
+        {
+          "at": 1762855320000,
+          "outcome": {
+            "type": "ignored",
+            "reason": {
+              "type": "not_json"
+            }
+          }
+        }
+      ]
     },
     {
       "id": 4,
       "name": "Harvest day",
       "channel": 1,
-      "schedule": null,
+      "trigger": {
+        "type": "github",
+        "repo": "st3k0/harvest",
+        "event": "issue_opened",
+        "label": "harvest"
+      },
       "steps": [
         {
           "id": 1,
@@ -538,7 +579,7 @@
       "run": {
         "id": 7,
         "workflow": 4,
-        "trigger": "manual",
+        "trigger": "github",
         "status": "running",
         "step": 1,
         "step_id": 2,
@@ -588,12 +629,52 @@
             "step": 2,
             "status": "awaiting_approval"
           }
-        ]
+        ],
+        "event": {
+          "kind": "github",
+          "summary": "#42 Pick the north rows",
+          "fields": {
+            "author": "nino",
+            "body": "They're ready.",
+            "labels": "harvest",
+            "number": "42",
+            "repo": "st3k0/harvest",
+            "title": "Pick the north rows",
+            "url": "https://github.com/st3k0/harvest/issues/42"
+          }
+        }
       },
       "last_run": null,
       "next_run_at": null,
       "schedule_text": null,
-      "next_run_text": null
+      "next_run_text": null,
+      "deliveries": [
+        {
+          "at": 1762856400000,
+          "outcome": {
+            "type": "started",
+            "run": 7
+          },
+          "summary": "#42 Pick the north rows"
+        },
+        {
+          "at": 1762856340000,
+          "outcome": {
+            "type": "ignored",
+            "reason": {
+              "type": "no_label",
+              "label": "harvest"
+            }
+          },
+          "summary": "#41 Typo on the label"
+        }
+      ],
+      "github": {
+        "checked_at": 1762856400000,
+        "problem": {
+          "type": "signed_out"
+        }
+      }
     }
   ],
   "models": [

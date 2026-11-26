@@ -45,7 +45,10 @@ pub use spend::{
 pub use task::{Hook, HookId, HookSpec, Task, TaskError, TaskId, TaskSpec, TaskStatus, task_from_payload};
 pub use time::Timestamp;
 pub use workflow::{
-    MAX_LINES, MAX_WAIT_MINUTES, MAX_WORKFLOW_NAME_LEN, Next, Point, Run, RunId, RunStatus, RunStep, RunTrigger,
-    Schedule, Step, StepId, StepKind, StepOutcome, Thread, ThreadStatus, WaitFor, Weekday, Workflow, WorkflowError,
-    WorkflowId, WorkflowSpec, line_letter,
+    DELIVERIES_KEPT, Delivery, DeliveryOutcome, GITHUB_FIELDS, GitHubEvent, GitHubItemFields, GitHubWatch,
+    IgnoreReason, MAX_DELIVERY_BYTES, MAX_FIELD_CHARS, MAX_FIELDS, MAX_FIELDS_CHARS, MAX_LABEL_LEN, MAX_LINES,
+    MAX_WAIT_MINUTES, MAX_WORKFLOW_NAME_LEN, Next, Point, RUN_FIELDS, Run, RunId, RunStatus, RunStep, RunTrigger,
+    Schedule, Step, StepId, StepKind, StepOutcome, Thread, ThreadStatus, Trigger, TriggerEvent, WaitFor, WatchProblem,
+    Weekday, Workflow, WorkflowError, WorkflowId, WorkflowSpec, event_from_payload, field_names, fill_fields,
+    fill_fields_quoted, github_fields, is_repo_name, line_letter,
 };

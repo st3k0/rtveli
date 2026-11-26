@@ -106,11 +106,17 @@ impl App {
             || self.menu.is_some()
             || self.agent_editor.picker.is_some()
             || self.add_step_menu_open()
+            || self.fields_menu_open()
     }
 
     /// Whether the workflow canvas's "Add a step" menu shows.
     pub fn add_step_menu_open(&self) -> bool {
         self.pane == Pane::WorkflowEditor && self.workflow_editor.add_menu
+    }
+
+    /// Whether a workflow step's Insert field menu shows.
+    pub fn fields_menu_open(&self) -> bool {
+        self.pane == Pane::WorkflowEditor && self.workflow_editor.fields_menu.is_some()
     }
 
     /// Put away the details floating over the chat in a narrow window. Whether they were there.

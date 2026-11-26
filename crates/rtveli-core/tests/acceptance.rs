@@ -249,7 +249,11 @@ fn m4_the_weekly_report_runs_on_schedule_and_waits_for_approval() {
         let spec = WorkflowSpec {
             name: "Weekly report".into(),
             channel: team,
-            schedule: Some(Schedule { days: vec![Weekday::Monday], hour: 9, minute: 0 }),
+            trigger: Some(rtveli_core::model::Trigger::Schedule(Schedule {
+                days: vec![Weekday::Monday],
+                hour: 9,
+                minute: 0,
+            })),
             steps: vec![
                 Step::ask(
                     ada,

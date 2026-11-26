@@ -41,12 +41,14 @@ mod topbar;
 mod usage;
 mod workflow_canvas;
 mod workflow_editor;
+mod workflow_fields;
 mod workflow_kinds;
 mod workflow_live;
 mod workflow_palette;
 pub(crate) mod workflow_path;
 mod workflow_run;
 mod workflow_split;
+mod workflow_start;
 
 use std::sync::OnceLock;
 
@@ -402,6 +404,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     overlays.extend(chat::model_overlays(app, k));
     overlays.extend(activity::overlays(app, k));
     overlays.extend(workflow_palette::overlays(app, k));
+    overlays.extend(workflow_fields::overlays(app, k));
     rune_kit::root(base, overlays)
 }
 

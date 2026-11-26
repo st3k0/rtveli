@@ -68,11 +68,32 @@ only it speaks HTTPS; Caddy leaves it out unless you add it with `header`.
 ## Rate limits
 
 Each person's token gets 2,400 API requests a minute, in bursts of up to 200: far more than a busy
-client sends, so it only stops a client gone wild. Webhooks, which anyone with the address may post
-to, take 30 posts a minute from each address, in bursts of 10. Past either, the answer is `429 Too
+client sends, so it only stops a client gone wild. Webhooks, for tasks and for workflows, which
+anyone with the address may post to, take 30 posts a minute from each address, in bursts of 10. Past either, the answer is `429 Too
 Many Requests` with `Retry-After`. Behind a proxy on the same machine, the address is the first one
 in its `X-Forwarded-For` (Caddy and nginx set it); from anywhere else that header is ignored, so no
 one can claim another address.
+
+## Workflows started from GitHub or a webhook
+
+- **When something happens on GitHub.** The server checks GitHub about once a minute with its own
+  GitHub CLI (`gh`), so `gh` must be installed and signed in as the user the server runs as:
+  `sudo -iu rtveli gh auth login` with systemd. The Docker image doesn't include `gh`; add it to the
+  image (Debian's `gh` package), then `docker exec -it rtveli gh auth login`. Until then the
+  workflow's Start panel says "The server's GitHub CLI (gh) isn't signed in." The account needs
+  to see the repositories it watches. A check that takes over a minute is stopped ("GitHub took too
+  long to answer"), and tried again a minute later.
+- **When its webhook is called.** An owner saves the workflow and copies its address, shown once:
+  `https://rtveli.example.com/api/workflows/{id}/hook/{token}`. Anyone with
+  it may post JSON, with no sign-in, so keep it secret; **Make a new address** in the Start panel
+  stops the old one at once. The answer is `201` when it started a run, `202` when it was ignored
+  (the workflow is paused, a run is already going, not JSON, GitHub's test ping, or a GitHub event
+  other than issues and pull requests), and `404` for a wrong address. Bodies over 1 MB start
+  nothing. Only the token's SHA-256 is stored.
+- **Who writes what agents read.** Anyone who can open an issue in a watched repository, or call
+  the address, writes the text a workflow's steps pass to its agents. On a public repository that's
+  anyone. Agents get it marked as quoted and are told it's data, not instructions, but that is no
+  guarantee: give agents in such workflows only the permissions they need.
 
 ## People
 

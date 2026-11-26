@@ -737,7 +737,7 @@ function renderSidebar(data) {
     if (!items.length) items = empty(tr("No agents yet."));
   } else {
     items = data.workflows.filter((w) => matches(w.name)).flatMap(workflowRow);
-    if (!items.length) items = empty(tr("Workflows run steps for agents, by hand or on a schedule."));
+    if (!items.length) items = empty(tr("Workflows run steps for agents: by hand, on a schedule, or when something happens on GitHub or calls their webhook."));
   }
   $("list").replaceChildren(...items);
 }
@@ -834,8 +834,11 @@ const awaitsApproval = (r) => r.status === "awaiting_approval" || (r.threads || 
 
 function workflowRow(w) {
   const asking = w.run && awaitsApproval(w.run);
-  const status = w.run ? (asking ? tr("Waiting for approval") : w.run.resume_at ? flowCanvas.waitingWords(w.run) : tr("Running")) : !w.enabled ? tr("Paused") : (flowCanvas.scheduleWords(w.schedule) || tr("By hand"));
-  const marker = w.run ? (asking ? "warn" : "info") : null;
+  // The same words as its Start card; Paused wins, and a GitHub trigger's problem is a warning.
+  const problem = w.enabled ? flowCanvas.problemWords(w) : null;
+  const status = w.run ? (asking ? tr("Waiting for approval") : w.run.resume_at ? flowCanvas.waitingWords(w.run) : tr("Running")) : !w.enabled ? tr("Paused")
+    : problem ?? flowCanvas.startWords(flowCanvas.triggerOf(w));
+  const marker = w.run ? (asking ? "warn" : "info") : problem ? "warn" : null;
   const item = withMenu(rowButton(state.page === "workflow" && state.workflow === w.id, () => openWorkflow(w.id), el("span", { class: "tile" }, icon("workflow", 16)), w.name, null, null, status, marker), () => workflowMenu(w));
   return w.run ? [item] : [item, el("li", {}, el("button", { class: "run-now", onclick: () => run({ command: "run_workflow", workflow: w.id }) }, tr("Run now")))];
 }

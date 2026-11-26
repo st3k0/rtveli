@@ -1,6 +1,6 @@
 use rtveli_model::{
     ChannelId, Point, Run, RunId, RunStatus, RunStep, RunTrigger, Schedule, Step, StepId, StepOutcome, Thread,
-    Timestamp, Workflow, WorkflowId, WorkflowSpec,
+    Timestamp, Trigger, TriggerEvent, Workflow, WorkflowId, WorkflowSpec,
 };
 use rusqlite::{OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
@@ -10,6 +10,10 @@ use crate::{Result, Store, StoreError};
 /// The parts of a workflow kept as JSON: nothing queries inside them.
 #[derive(Serialize, Deserialize)]
 struct Definition {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    trigger: Option<Trigger>,
+    /// Definitions saved before triggers kept only a schedule; it reads as the trigger.
+    #[serde(default, skip_serializing)]
     schedule: Option<Schedule>,
     steps: Vec<Step>,
     enabled: bool,
@@ -23,7 +27,7 @@ struct Definition {
 }
 
 const RUN_COLUMNS: &str =
-    "id, workflow_id, trigger, status, step, started_at, finished_at, step_id, resume_at, threads";
+    "id, workflow_id, trigger, status, step, started_at, finished_at, step_id, resume_at, threads, event";
 
 impl Store {
     /// Every workflow, in the order they were created.
@@ -41,7 +45,7 @@ impl Store {
                 spec: WorkflowSpec {
                     name,
                     channel: ChannelId(channel),
-                    schedule: definition.schedule,
+                    trigger: definition.trigger.or(definition.schedule.map(Trigger::Schedule)),
                     steps: definition.steps,
                     enabled: definition.enabled,
                     start_at: definition.start_at,
@@ -146,14 +150,17 @@ impl Store {
 
     // Runs
 
-    pub fn create_run(&self, workflow: WorkflowId, trigger: RunTrigger) -> Result<Run> {
+    /// A new run, started by `trigger`; `event` is what started one from GitHub or a webhook.
+    pub fn create_run(&self, workflow: WorkflowId, trigger: RunTrigger, event: Option<&TriggerEvent>) -> Result<Run> {
         let at = Timestamp::now();
         let status = RunStatus::Running;
+        let event_json = event.map(serde_json::to_string).transpose()?;
         self.conn
             .prepare_cached(
-                "INSERT INTO workflow_runs (workflow_id, trigger, status, step, started_at) VALUES (?1, ?2, ?3, 0, ?4)",
+                "INSERT INTO workflow_runs (workflow_id, trigger, status, step, started_at, event) \
+                 VALUES (?1, ?2, ?3, 0, ?4, ?5)",
             )?
-            .execute(params![workflow.0, trigger_text(trigger), status.as_str(), at.0])
+            .execute(params![workflow.0, trigger_text(trigger), status.as_str(), at.0, event_json])
             .map_err(|e| match e.sqlite_error_code() {
                 Some(rusqlite::ErrorCode::ConstraintViolation) => StoreError::NoSuchWorkflow(workflow),
                 _ => e.into(),
@@ -170,6 +177,7 @@ impl Store {
             resume_at: None,
             path: Vec::new(),
             threads: Vec::new(),
+            event: event.cloned(),
         })
     }
 
@@ -286,7 +294,8 @@ impl Store {
 /// its steps.
 fn definition_json(spec: &WorkflowSpec, last_step_id: u32) -> Result<String> {
     let definition = Definition {
-        schedule: spec.schedule.clone(),
+        trigger: spec.trigger.clone(),
+        schedule: None,
         steps: spec.steps.clone(),
         enabled: spec.enabled,
         start_at: spec.start_at,
@@ -295,10 +304,12 @@ fn definition_json(spec: &WorkflowSpec, last_step_id: u32) -> Result<String> {
     Ok(serde_json::to_string(&definition)?)
 }
 
+/// The column's word: runs from GitHub or a webhook are "manual" there, and their event says
+/// which (see migration 32).
 fn trigger_text(trigger: RunTrigger) -> &'static str {
     match trigger {
         RunTrigger::Schedule => "schedule",
-        RunTrigger::Manual => "manual",
+        RunTrigger::Manual | RunTrigger::GitHub | RunTrigger::Webhook | RunTrigger::Unknown => "manual",
     }
 }
 
@@ -313,6 +324,7 @@ struct RunRow {
     step_id: u32,
     resume_at: Option<i64>,
     threads: Option<String>,
+    event: Option<String>,
 }
 
 impl RunRow {
@@ -328,6 +340,7 @@ impl RunRow {
             step_id: row.get(7)?,
             resume_at: row.get(8)?,
             threads: row.get(9)?,
+            event: row.get(10)?,
         })
     }
 
@@ -335,10 +348,16 @@ impl RunRow {
         let status = RunStatus::parse(&self.status).ok_or_else(|| {
             serde_json::Error::io(std::io::Error::other(format!("unknown run status {}", self.status)))
         })?;
+        let event = self.event.as_deref().and_then(|e| read_event(self.id, e));
+        let trigger = match &event {
+            Some(event) => event.kind,
+            None if self.trigger == "schedule" => RunTrigger::Schedule,
+            None => RunTrigger::Manual,
+        };
         Ok(Run {
             id: RunId(self.id),
             workflow: WorkflowId(self.workflow),
-            trigger: if self.trigger == "schedule" { RunTrigger::Schedule } else { RunTrigger::Manual },
+            trigger,
             status,
             step: usize::try_from(self.step).unwrap_or(0),
             step_id: StepId(self.step_id),
@@ -348,8 +367,17 @@ impl RunRow {
             path: Vec::new(),
             // NULL for runs saved before steps could run at once: `Run::live_threads` reads them.
             threads: self.threads.as_deref().map(|t| read_threads(self.id, t)).unwrap_or_default(),
+            event,
         })
     }
+}
+
+/// What started a run from its trigger, or `None` when the column can't be read: the run then
+/// shows as started by hand, with empty fields, rather than stopping the workspace opening.
+fn read_event(run: i64, json: &str) -> Option<TriggerEvent> {
+    serde_json::from_str(json)
+        .map_err(|e| tracing::warn!(run, error = %e, "couldn't read what started a workflow run"))
+        .ok()
 }
 
 /// A run's threads, or none when the column can't be read (damaged, or holding a thread status

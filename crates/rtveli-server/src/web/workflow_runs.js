@@ -123,6 +123,35 @@ function flowRuns(C) {
       default: return "—";
     }
   }
+  // When a run started and how: "Mon 09:00 on schedule", "14:02 by hand", "14:02 from GitHub",
+  // as the desktop's run_when; `time` is the start, already in words.
+  function runWhen(r, time) {
+    switch (r.trigger) {
+      case "schedule": return trf("{time} on schedule", { time });
+      case "github": return trf("{time} from GitHub", { time });
+      case "webhook": return trf("{time} from a webhook", { time });
+      case "manual": return trf("{time} by hand", { time });
+      default: return trf("{time} some other way", { time });
+    }
+  }
+  // What started the run, first in its step list: GitHub's issue or pull request (pressed, it
+  // opens it), a webhook's title, by hand or on schedule, with the time it started. A run by hand
+  // of a workflow whose steps read trigger fields says they were empty.
+  function startedRow(f, r) {
+    const summary = r.event?.summary || "";
+    const words = r.trigger === "github" ? (summary ? trf("Started by GitHub: {summary}", { summary }) : tr("Started by GitHub"))
+      : r.trigger === "webhook" ? (summary ? trf("Started by a webhook: {summary}", { summary }) : tr("Started by a webhook"))
+      : r.trigger === "schedule" ? tr("Started on schedule") : r.trigger === "manual" ? tr("Started by hand") : tr("Started some other way");
+    const time = hhmm(r.started_at), url = r.trigger === "github" ? r.event?.fields?.url : null;
+    const empty = r.trigger === "manual" && (C.saved(f)?.steps ?? []).some((s) => C.T().fieldNames(s.text || s.question || "").some((n) => n.startsWith("trigger.")));
+    const parts = [el("span", { class: "wf-path-step" }, words), el("span", { class: "wf-path-time" }, time),
+      empty ? el("span", { class: "wf-path-how" }, tr("Run by hand: its trigger fields were empty.")) : null];
+    const id = `workflow-path-${r.id}-start`;
+    // Only a web address is opened.
+    return el("li", { id }, url && /^https:\/\//.test(url)
+      ? el("a", { class: "wf-path-row wf-path-start", id: `${id}-link`, href: url, target: "_blank", rel: "noopener noreferrer" }, ...parts)
+      : el("div", { class: "wf-path-row wf-path-start" }, ...parts));
+  }
   const hhmm = (at) => new Date(at).toLocaleTimeString(dateLocale(), { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   const OUTCOME_TONES = { running: "info", waiting: "warn", failed: "bad" };
   // The run's path, step by step, under its row in the panel, as the desktop's: each step's number,
@@ -133,7 +162,7 @@ function flowRuns(C) {
   function pathList(f, r) {
     if (!r?.path?.length) return null;
     const saved = C.saved(f);
-    return el("ol", { class: "wf-path", id: `workflow-path-${r.id}` }, r.path.map((e, i) => {
+    return el("ol", { class: "wf-path", id: `workflow-path-${r.id}` }, startedRow(f, r), r.path.map((e, i) => {
       const n = cardOfStep(f, e.step), gone = n == null ? saved?.steps.find((x) => x.id === e.step) : null;
       const s = n != null ? f.draft.steps[n] : gone ? C.K().fromWire(gone) : null;
       const who = !s ? tr("No longer in this workflow") : C.K().hasAgent(s.type) && s.agent == null ? tr("No agent") : C.stepName(s);
@@ -211,7 +240,7 @@ function flowRuns(C) {
     if (!r) { f.runPill.replaceChildren(); return; }
     const time = startedAt(r.started_at), clear = tr("Stop showing this run");
     f.runPill.replaceChildren(el("i", { class: RUN_WORDS[r.status]?.[1] ?? "" }),
-      el("span", {}, r.trigger === "schedule" ? trf("{time} on schedule", { time }) : trf("{time} by hand", { time })),
+      el("span", {}, runWhen(r, time)),
       el("button", { type: "button", class: "ghost icon", id: "workflow-run-clear", title: clear, "aria-label": clear, onclick: () => pickRun(f, null) }, icon("x", 14)));
   }
   // The chip: who (the agent working, or you), the word, and a spinner while it works; a clock
@@ -252,5 +281,5 @@ function flowRuns(C) {
     return true;
   }
 
-  return { stepOf, runShown, shownOn, chipWord, waiting, noting, overlayKey, pickRun, drawPill, runChip, waitingBody, escape, pathMarks, markVisit, pathList };
+  return { runWhen, stepOf, runShown, shownOn, chipWord, waiting, noting, overlayKey, pickRun, drawPill, runChip, waitingBody, escape, pathMarks, markVisit, pathList };
 }

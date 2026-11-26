@@ -73,7 +73,7 @@ fn nightly(app: &mut App) -> WorkflowId {
     let spec = WorkflowSpec {
         name: "Nightly check".into(),
         channel: harvest,
-        schedule: None,
+        trigger: None,
         steps,
         enabled: true,
         start_at: None,
@@ -125,7 +125,7 @@ fn release_day(app: &mut App) -> WorkflowId {
     let spec = WorkflowSpec {
         name: "Release day".into(),
         channel: harvest,
-        schedule: None,
+        trigger: None,
         steps,
         enabled: true,
         start_at: None,

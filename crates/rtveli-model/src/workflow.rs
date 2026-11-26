@@ -6,10 +6,17 @@ use crate::{AgentId, ChannelId};
 
 mod run;
 mod split;
+mod trigger;
 mod validate;
 
 pub use run::{Run, RunStatus, RunStep, RunTrigger, StepOutcome, Thread, ThreadStatus};
 pub use split::{MAX_LINES, line_letter};
+pub use trigger::{
+    DELIVERIES_KEPT, Delivery, DeliveryOutcome, GITHUB_FIELDS, GitHubEvent, GitHubItemFields, GitHubWatch,
+    IgnoreReason, MAX_DELIVERY_BYTES, MAX_FIELD_CHARS, MAX_FIELDS, MAX_FIELDS_CHARS, MAX_LABEL_LEN, RUN_FIELDS,
+    Trigger, TriggerEvent, WatchProblem, event_from_payload, field_names, fill_fields, fill_fields_quoted,
+    github_fields, is_repo_name,
+};
 pub use validate::WorkflowError;
 
 /// The longest workflow name we accept.
@@ -39,7 +46,7 @@ impl fmt::Display for RunId {
 }
 
 /// A saved process that runs in one channel: steps for agents, with approval gates between them,
-/// started by hand or on a schedule.
+/// started by hand, on a schedule, by something opened on GitHub or by its webhook.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Workflow {
     pub id: WorkflowId,
@@ -54,18 +61,66 @@ impl Workflow {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "SpecWire")]
 pub struct WorkflowSpec {
     pub name: String,
     /// Where it runs: steps are posted, and agents work, here.
     pub channel: ChannelId,
-    /// When it runs by itself; `None` runs only when started by hand.
-    pub schedule: Option<Schedule>,
+    /// What starts it by itself; `None` runs only when started by hand. Run now always works.
+    pub trigger: Option<Trigger>,
     pub steps: Vec<Step>,
-    /// A paused workflow keeps its schedule but doesn't run on it.
+    /// A paused workflow keeps its trigger but doesn't start from it.
     pub enabled: bool,
     /// Where the Start card sits on a canvas, if someone placed it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start_at: Option<Point>,
+}
+
+/// A workflow as clients send it. A client written before triggers sends `schedule` and no
+/// `trigger`: a schedule reads as a schedule trigger, and no schedule as [`Trigger::Unknown`], so
+/// saving keeps a GitHub or webhook trigger that client can't see.
+#[derive(Deserialize)]
+struct SpecWire {
+    name: String,
+    channel: ChannelId,
+    /// `None`: not sent; `Some(None)`: sent as null, by hand only.
+    #[serde(default, deserialize_with = "sent")]
+    trigger: Option<Option<Trigger>>,
+    #[serde(default)]
+    schedule: Option<Schedule>,
+    steps: Vec<Step>,
+    enabled: bool,
+    #[serde(default)]
+    start_at: Option<Point>,
+}
+
+impl From<SpecWire> for WorkflowSpec {
+    fn from(wire: SpecWire) -> WorkflowSpec {
+        WorkflowSpec {
+            name: wire.name,
+            channel: wire.channel,
+            trigger: match (wire.trigger, wire.schedule) {
+                (Some(trigger), _) => trigger,
+                (None, Some(schedule)) => Some(Trigger::Schedule(schedule)),
+                (None, None) => Some(Trigger::Unknown),
+            },
+            steps: wire.steps,
+            enabled: wire.enabled,
+            start_at: wire.start_at,
+        }
+    }
+}
+
+/// A field that was sent, even as null.
+fn sent<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
+
+impl WorkflowSpec {
+    /// Its schedule, if a schedule starts it.
+    pub fn schedule(&self) -> Option<&Schedule> {
+        self.trigger.as_ref().and_then(Trigger::schedule)
+    }
 }
 
 /// Some days of the week at a time of day, in the computer's local time zone.
@@ -443,11 +498,30 @@ mod tests {
     }
 
     #[test]
+    fn a_schedule_from_an_older_client_reads_as_its_trigger() {
+        let json =
+            r#"{"name":"Report","channel":1,"schedule":{"days":[],"hour":9,"minute":0},"steps":[],"enabled":true}"#;
+        let spec: WorkflowSpec = serde_json::from_str(json).unwrap();
+        assert_eq!(spec.schedule(), Some(&weekly(&[], 9, 0)));
+        let written = serde_json::to_value(&spec).unwrap();
+        assert_eq!(written["trigger"]["type"], "schedule");
+        assert!(written.get("schedule").is_none());
+        let none = r#"{"name":"Report","channel":1,"trigger":null,"schedule":null,"steps":[],"enabled":true}"#;
+        assert_eq!(serde_json::from_str::<WorkflowSpec>(none).unwrap().trigger, None);
+        let unsent = r#"{"name":"Report","channel":1,"schedule":null,"steps":[],"enabled":true}"#;
+        assert_eq!(
+            serde_json::from_str::<WorkflowSpec>(unsent).unwrap().trigger,
+            Some(Trigger::Unknown),
+            "no trigger sent: the core keeps what it has"
+        );
+    }
+
+    #[test]
     fn workflows_need_a_name_steps_and_a_real_time() {
         let spec = |steps: Vec<Step>, schedule: Option<Schedule>| WorkflowSpec {
             name: "Weekly report".into(),
             channel: ChannelId(1),
-            schedule,
+            trigger: schedule.map(Trigger::Schedule),
             steps,
             enabled: true,
             start_at: None,
@@ -587,7 +661,7 @@ mod tests {
         WorkflowSpec {
             name: "Release".into(),
             channel: ChannelId(1),
-            schedule: None,
+            trigger: None,
             steps,
             enabled: true,
             start_at: None,
@@ -646,6 +720,7 @@ mod tests {
             resume_at: None,
             path: Vec::new(),
             threads: Vec::new(),
+            event: None,
         };
         assert_eq!(spec.step_of(&run), Some(2), "by id, whatever the index says");
         assert_eq!(spec.step_of(&Run { step_id: StepId(9), ..run.clone() }), None, "removed");

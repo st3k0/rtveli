@@ -70,6 +70,20 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
     #expect(snapshot.workflows[0].enabled && snapshot.workflows[0].schedule == nil)
     #expect(snapshot.workflows[1].schedule == Schedule(days: ["monday"], hour: 9, minute: 0))
     #expect(snapshot.workflows[1].nextRunText == "Mon 17 Nov 09:00")
+    // What starts each: by hand, a schedule, a webhook, GitHub; with the deliveries and GitHub's checks.
+    #expect(snapshot.workflows[0].trigger == nil && snapshot.workflows[2].trigger == .webhook)
+    #expect(snapshot.workflows[3].trigger == .github(repo: "st3k0/harvest", event: "issue_opened", label: "harvest"))
+    let deliveries = snapshot.workflows[2].deliveries
+    #expect(deliveries.map(\.outcome) == [.started(run: 6), .ignored(IgnoreReason(type: "not_json"))])
+    #expect(deliveries[0].summary == "Frost tonight" && deliveries[0].keys == ["low", "title"] && deliveries[1].keys.isEmpty)
+    #expect(snapshot.workflows[3].deliveries[1].outcome == .ignored(IgnoreReason(type: "no_label", label: "harvest")))
+    #expect(snapshot.workflows[3].github == GitHubWatch(checkedAt: 1762856400000, problem: WatchProblem(type: "signed_out")))
+    #expect(snapshot.workflows[2].github == nil)
+    // A run says how it started, and what GitHub or the webhook brought.
+    #expect(snapshot.workflows[0].run?.trigger == "manual" && snapshot.workflows[0].run?.event == nil)
+    let event = snapshot.workflows[3].run?.event
+    #expect(snapshot.workflows[3].run?.trigger == "github" && event?.kind == "github" && event?.summary == "#42 Pick the north rows")
+    #expect(event?.fields["url"] == "https://github.com/st3k0/harvest/issues/42")
     #expect(snapshot.workflows[1].lastRun?.status == "done")
     // The live run's path, step by step; a run from before paths has none.
     let path = snapshot.workflows[0].run?.path ?? []
@@ -296,7 +310,8 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
     let outcomes = try decode([Outcome].self, "outcomes")
     #expect(
         outcomes == [
-            .done, .other("AgentCreated"), .channelCreated(8), .other("WorkflowCreated"), .other("RunStarted"),
+            .done, .other("AgentCreated"), .channelCreated(8), .other("WorkflowCreated"), .workflowHook(workflow: 3, token: "9c2e"),
+            .other("RunStarted"),
             .other("TaskCreated"), .other("HookCreated"), .other("Imported"), .sent(to: [1, 2]), .sent(to: []),
         ])
 }
