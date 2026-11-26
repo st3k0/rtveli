@@ -16,6 +16,7 @@ mod needs;
 pub mod paths;
 pub mod prompt;
 mod schedule;
+pub mod workflow_file;
 mod workspace;
 
 pub use crate::command::{Command, CoreError, Outcome, PlanAnswer};

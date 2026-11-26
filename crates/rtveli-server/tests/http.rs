@@ -167,6 +167,7 @@ fn the_web_client_is_served() {
         ("/workflow_select.js", "function flowSelect"),
         ("/workflow_kinds.js", "function flowKinds"),
         ("/workflow_split.js", "function flowSplit"),
+        ("/workflow_tools.js", "function flowTools"),
     ] {
         assert!(page.contains(path), "the page doesn't load {path}");
         let script = http().get(format!("{}{path}", server.url)).call().unwrap().body_mut().read_to_string().unwrap();
@@ -1247,4 +1248,153 @@ fn members_ask_several_and_owners_keep_one() {
     });
     assert!(view["messages"].as_array().unwrap().iter().any(|m| m["body"]["text"] == "Owner kept Dato's attempt."
         || m["body"]["text"].as_str().is_some_and(|t| t.ends_with("kept Dato's attempt."))));
+}
+
+impl Server {
+    /// POST JSON to `path` as the person with `token`; the status and the answer.
+    fn post_json(&self, token: &str, path: &str, body: Value) -> (u16, Value) {
+        let mut response = http()
+            .post(format!("{}{path}", self.url))
+            .header("Authorization", format!("Bearer {token}"))
+            .send_json(body)
+            .unwrap();
+        (response.status().as_u16(), response.body_mut().read_json().unwrap_or(Value::Null))
+    }
+
+    /// POST a file's text to `path` as the person with `token`; the status and the answer.
+    fn post_text(&self, token: &str, path: &str, body: &str) -> (u16, Value) {
+        let bearer = format!("Bearer {token}");
+        post_raw(&self.url, path, &[("Authorization", &bearer), ("Content-Type", "application/json")], body)
+    }
+}
+
+/// Download a workflow's file as the person with `token`: the status, its Content-Disposition and
+/// its text.
+fn download(server: &Server, token: &str, workflow: i64) -> (u16, String, String) {
+    let mut response = http()
+        .get(format!("{}/api/workflows/{workflow}/file", server.url))
+        .header("Authorization", format!("Bearer {token}"))
+        .call()
+        .unwrap();
+    let disposition =
+        response.headers().get("content-disposition").and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
+    (response.status().as_u16(), disposition, response.body_mut().read_to_string().unwrap())
+}
+
+#[test]
+fn owners_download_a_workflow_as_a_file() {
+    let server = server();
+    let (_, state) = server.get(&server.owner, "/api/state");
+    let notes = ids(&state, "workflows", "Harvest notes");
+    let (status, disposition, text) = download(&server, &server.owner, notes);
+    assert_eq!(status, 200, "{text}");
+    assert_eq!(
+        disposition,
+        "attachment; filename=\"harvest-notes.rtveli-workflow.json\"; filename*=UTF-8''harvest-notes.rtveli-workflow.json"
+    );
+    let file: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!((file["rtveli_workflow"].clone(), file["name"].clone()), (json!(1), json!("Harvest notes")));
+    assert_eq!((file["channel"].clone(), file["trigger"]["type"].clone()), (json!("cellar"), json!("schedule")));
+    let agents: Vec<&Value> = file["steps"].as_array().unwrap().iter().map(|s| &s["agent"]).collect();
+    assert_eq!(agents, [&json!("Eka"), &Value::Null, &json!("Eka")], "agents by name");
+    assert!(file.get("enabled").is_none());
+
+    assert_eq!(download(&server, &server.lela, notes).0, 403, "making workflows is the owner's");
+    assert_eq!(download(&server, &server.owner, 999).0, 404);
+}
+
+#[test]
+fn owners_import_a_file_and_create_it_paused_through_create_workflow() {
+    let server = server();
+    let (_, state) = server.get(&server.owner, "/api/state");
+    let notes = ids(&state, "workflows", "Harvest notes");
+    let (cellar, harvest) = (ids(&state, "channels", "cellar"), ids(&state, "channels", "harvest"));
+    let eka = ids(&state, "agents", "Eka");
+    let (_, _, text) = download(&server, &server.owner, notes);
+
+    assert_eq!(server.post_text(&server.lela, "/api/workflow-file", &text).0, 403, "members don't make workflows");
+    let (status, read) = server.post_text(&server.owner, "/api/workflow-file", &text);
+    assert_eq!(status, 200, "{read}");
+    assert_eq!(read["channel"], cellar, "the channel the file names");
+    assert_eq!(read["slots"], json!([{ "name": "Eka", "steps": 2 }]));
+    assert_eq!(read["suggestions"], json!([eka]));
+    let (_, elsewhere) = server.post_text(&server.owner, &format!("/api/workflow-file?channel={harvest}"), &text);
+    assert_eq!((elsewhere["channel"].clone(), elsewhere["suggestions"].clone()), (json!(harvest), json!([null])));
+
+    let matching = json!({ "file": read["file"], "channel": harvest });
+    assert_eq!(server.post_json(&server.lela, "/api/workflow-file/match", matching.clone()).0, 403);
+    let (status, matched) = server.post_json(&server.owner, "/api/workflow-file/match", matching);
+    assert_eq!((status, matched["suggestions"].clone()), (200, json!([null])), "no Eka in #harvest");
+
+    // The web fills its editor from the file as it does a template: agents by the picks, paused.
+    let mut spec = json!({ "name": read["file"]["name"], "channel": cellar, "trigger": read["file"]["trigger"],
+        "steps": read["file"]["steps"], "enabled": false });
+    for step in spec["steps"].as_array_mut().unwrap() {
+        if step.get("agent").is_some() {
+            step["agent"] = json!(eka);
+        }
+    }
+    let (status, created) = server.command(&server.owner, json!({ "command": "create_workflow", "spec": spec }));
+    assert_eq!(status, 200, "{created}");
+    let copy = created["outcome"]["WorkflowCreated"].as_i64().unwrap();
+
+    let (_, state) = server.get(&server.owner, "/api/state");
+    let workflow = |id: i64| state["workflows"].as_array().unwrap().iter().find(|w| w["id"] == id).unwrap().clone();
+    let (original, copied) = (workflow(notes), workflow(copy));
+    assert_eq!((copied["enabled"].clone(), copied["channel"].clone()), (json!(false), json!(cellar)));
+    assert_eq!(copied["steps"], original["steps"]);
+    assert_eq!(copied["trigger"], original["trigger"]);
+}
+
+#[test]
+fn a_file_that_isnt_a_workflow_too_new_or_too_big_is_refused_with_why() {
+    let server = server();
+    let refused = |text: &str| {
+        let (status, answer) = server.post_text(&server.owner, "/api/workflow-file", text);
+        (status, answer["error"].as_str().unwrap_or_default().to_string())
+    };
+    assert_eq!(refused("not json"), (400, "This isn't a Rtveli workflow file.".to_string()));
+    assert_eq!(
+        refused(r#"{"rtveli_workflow": 9, "name": "Later", "steps": []}"#),
+        (400, "This workflow was saved by a newer Rtveli. Update Rtveli to import it.".to_string())
+    );
+    assert_eq!(
+        refused(
+            r#"{"rtveli_workflow": 1, "name": "Notes", "steps": [{"id": 1, "type": "post", "text": "a", "next": 2}]}"#
+        ),
+        (400, "This workflow file is damaged: step 1 goes to a step that isn't in the file.".to_string())
+    );
+    let huge = format!(r#"{{"rtveli_workflow": 1, "name": "{}", "steps": []}}"#, "a".repeat(300 * 1024));
+    assert_eq!(
+        refused(&huge),
+        (413, "This file is too big to be a workflow: workflow files are up to 256 KB.".to_string())
+    );
+}
+
+#[test]
+fn anyone_signed_in_reads_the_workflow_templates() {
+    let server = server();
+    let (status, templates) = server.get(&server.lela, "/api/workflow-templates");
+    assert_eq!(status, 200);
+    let ids: Vec<&Value> = templates.as_array().unwrap().iter().map(|t| &t["id"]).collect();
+    assert_eq!(ids, [&json!("weekly-notes"), &json!("answer-issues"), &json!("review-prs"), &json!("release")]);
+    let release = &templates[3];
+    assert_eq!(release["title"], "Release");
+    assert_eq!(release["slots"], json!([{ "name": "Developer", "steps": 2 }, { "name": "Reviewer", "steps": 1 }]));
+    assert_eq!(templates[1]["file"]["trigger"], json!({ "type": "github", "repo": "", "event": "issue_opened" }));
+}
+
+#[test]
+fn members_run_a_workflow_from_a_step() {
+    let server = server();
+    let (_, state) = server.get(&server.owner, "/api/state");
+    let release = ids(&state, "workflows", "Release");
+    let missing = json!({ "command": "run_workflow", "workflow": release, "from_step": 9 });
+    let (status, refused) = server.command(&server.lela, missing);
+    assert_eq!((status, refused["error"].as_str()), (400, Some("That step isn't in the workflow any more.")));
+    let from_three = json!({ "command": "run_workflow", "workflow": release, "from_step": 3 });
+    assert_eq!(server.command(&server.lela, from_three).0, 200);
+    let (_, runs) = server.get(&server.lela, &format!("/api/workflows/{release}/runs"));
+    assert_eq!((runs[0]["from_step"].clone(), runs[0]["status"].clone()), (json!(3), json!("awaiting_approval")));
+    assert_eq!(runs[0]["path"][0]["number"], 3);
 }

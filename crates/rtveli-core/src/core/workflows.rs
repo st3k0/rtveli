@@ -224,19 +224,24 @@ impl Core {
         Ok(spec)
     }
 
-    /// Start a run now, with what started it from its trigger, if that did. One run per
-    /// workflow at a time.
+    /// Start a run now, with what started it from its trigger, if that did, at its first step or
+    /// at `from_step`. One run per workflow at a time.
     pub(super) fn start_run(
         &mut self,
         workflow: WorkflowId,
         trigger: RunTrigger,
         event: Option<TriggerEvent>,
+        from_step: Option<StepId>,
     ) -> Result<RunId, CoreError> {
         let flow = self.workflow(workflow).cloned().ok_or(StoreError::NoSuchWorkflow(workflow))?;
         if self.active_run(workflow).is_some() {
             return Err(CoreError::WorkflowBusy { name: flow.name().to_string() });
         }
-        let run = self.store.create_run(workflow, trigger, event.as_ref())?;
+        let (index, thread) = match from_step {
+            Some(step) => start_at(&flow.spec, step)?,
+            None => (0, 0),
+        };
+        let run = self.store.create_run(workflow, trigger, event.as_ref(), from_step)?;
         let summary = event.as_ref().map(|e| e.summary.as_str()).filter(|s| !s.is_empty());
         let how = match (trigger, summary) {
             (RunTrigger::Schedule, _) => "on schedule".to_string(),
@@ -247,13 +252,14 @@ impl Core {
             (RunTrigger::Webhook, None) => "by a webhook".to_string(),
             (RunTrigger::Unknown, _) => "by a way this version doesn't know".to_string(),
         };
-        tracing::info!(workflow = %workflow, run = %run.id, how, "workflow run started");
-        self.note(flow.spec.channel, format!("Workflow \u{201c}{}\u{201d} started {how}.", flow.name()));
+        let at = if from_step.is_some() { format!(" at step {}", index + 1) } else { String::new() };
+        tracing::info!(workflow = %workflow, run = %run.id, how, at, "workflow run started");
+        self.note(flow.spec.channel, format!("Workflow \u{201c}{}\u{201d} started {how}{at}.", flow.name()));
         let id = run.id;
-        let first =
-            Thread { id: 0, step_id: StepId::default(), step: 0, status: ThreadStatus::Running, resume_at: None };
+        let step_id = flow.spec.steps.get(index).map_or_else(StepId::default, |s| s.id);
+        let first = Thread { id: thread, step_id, step: index, status: ThreadStatus::Running, resume_at: None };
         self.runs.push(Run { threads: vec![first], ..run });
-        self.advance(id, 0, 0, None);
+        self.advance(id, thread, index, None);
         Ok(id)
     }
 
@@ -290,7 +296,7 @@ impl Core {
             match schedule::due(schedule, since, now, &self.tz) {
                 Some(Due::Now(_)) => {
                     let _ = self.store.set_last_fired(flow.id, now);
-                    match self.start_run(flow.id, RunTrigger::Schedule, None) {
+                    match self.start_run(flow.id, RunTrigger::Schedule, None, None) {
                         Ok(_) => started = true,
                         Err(CoreError::WorkflowBusy { .. }) => self.note(
                             flow.spec.channel,
@@ -406,6 +412,28 @@ impl Core {
     }
 }
 
+/// Where a run started at `step` begins: the step's place in the list, and its thread, which is
+/// the line's (1 to 4) when the step is on one line of a Run at once, so only that line runs and
+/// its Wait for all goes on once it arrives. A Wait for all, or a step nothing leads to, is no
+/// place to start.
+fn start_at(spec: &WorkflowSpec, step: StepId) -> Result<(usize, u32), CoreError> {
+    let index = spec.step_index(step).ok_or(CoreError::NoSuchStep)?;
+    if matches!(spec.steps[index].kind, StepKind::Join {}) {
+        return Err(CoreError::StartAtJoin);
+    }
+    if !spec.numbered().contains(&index) {
+        return Err(CoreError::StartUnconnected { number: index + 1 });
+    }
+    let splits = (0..spec.steps.len()).filter(|&i| matches!(spec.steps[i].kind, StepKind::Split { .. }));
+    let line = splits
+        .flat_map(|split| (0..spec.lines_of(split).len()).map(move |line| (split, line)))
+        .find(|&(split, line)| spec.line_steps(split, line).contains(&index))
+        .map(|(_, line)| line);
+    // Threads number lines from 1, as `split` does; there are at most four.
+    let thread = line.map_or(0, |line| line as u32 + 1);
+    Ok((index, thread))
+}
+
 /// Whether an edit changed the Run at once `run` is inside: its Split or Join removed or no
 /// longer one, its lines added, removed or reordered, or a thread's step moved out of its line.
 /// The run's threads are its lines, by number, so it can't carry on with others.
@@ -416,9 +444,15 @@ fn lines_changed(before: &WorkflowSpec, after: &WorkflowSpec, run: &Run) -> bool
     let split_at = |spec: &WorkflowSpec, id: StepId| {
         spec.step_index(id).filter(|&i| matches!(spec.steps[i].kind, StepKind::Split { .. }))
     };
-    // The run is inside the Split it last went through before its lines started.
-    let Some((split, old)) =
-        run.path.iter().rev().filter(|s| s.thread == 0).find_map(|s| Some((s.step, split_at(before, s.step)?)))
+    // The run is inside the Split it last went through before its lines started; a run started
+    // on one line never went through it, so it's inside the Split that line belongs to.
+    let Some((split, old)) = run
+        .path
+        .iter()
+        .rev()
+        .filter(|s| s.thread == 0)
+        .find_map(|s| Some((s.step, split_at(before, s.step)?)))
+        .or_else(|| split_of_start(before, run))
     else {
         return false;
     };
@@ -436,6 +470,18 @@ fn lines_changed(before: &WorkflowSpec, after: &WorkflowSpec, run: &Run) -> bool
             _ => true,
         }
     })
+}
+
+/// For a run started on one line, the Split that line belongs to, by id and place: the one
+/// whose line by the thread's number holds the step the thread is on now.
+fn split_of_start(spec: &WorkflowSpec, run: &Run) -> Option<(StepId, usize)> {
+    run.from_step?;
+    let thread = run.threads.iter().find(|t| t.id != 0 && t.status != ThreadStatus::Arrived)?;
+    let (at, line) = (spec.thread_step(thread)?, (thread.id as usize).checked_sub(1)?);
+    (0..spec.steps.len())
+        .filter(|&i| matches!(spec.steps[i].kind, StepKind::Split { .. }))
+        .find(|&i| line < spec.lines_of(i).len() && spec.line_steps(i, line).contains(&at))
+        .map(|i| (spec.steps[i].id, i))
 }
 
 /// Give each step that isn't one of the `saved` ones but has an id the workflow used before (at

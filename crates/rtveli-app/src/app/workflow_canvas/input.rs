@@ -51,9 +51,12 @@ impl App {
         self.workflow_editor.remove_step(step);
     }
 
+    /// The step panel's agent: picked for this step alone, it's no longer tied to the role a
+    /// template or a file named, so the Agents group and a new channel leave it be.
     pub fn set_step_agent(&mut self, step: usize, agent: rtveli_core::model::AgentId) {
         if let Some(step) = self.workflow_editor.steps.get_mut(step) {
             step.agent = Some(agent);
+            step.slot = None;
         }
     }
 

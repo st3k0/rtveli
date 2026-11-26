@@ -129,7 +129,9 @@ function flowKinds(C) {
       return [who(avatar("person", me.id, me.name, 20), tr("You")), what(first, tr("No instructions yet"))];
     }
     const face = s.agent != null ? agentFace(s.agent, 20) : tile("bot");
-    return [who(face, s.agent != null ? agentName(s.agent) : ghost ? words(s.type)[1] : tr("No agent yet")),
+    // A step whose role (from a template or a file) has no agent yet says the role.
+    const role = C.U().unfilled(f.draft, s);
+    return [who(face, s.agent != null ? agentName(s.agent) : role ?? (ghost ? words(s.type)[1] : tr("No agent yet"))),
       what(first, s.type === "decide" ? tr("No question yet") : tr("No instructions yet"))];
   }
 

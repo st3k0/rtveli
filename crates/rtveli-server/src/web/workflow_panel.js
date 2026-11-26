@@ -59,6 +59,9 @@ function flowPanel(C) {
       // On a phone it's the icon alone, so the name keeps its room.
       w ? el("button", { type: "button", class: "ghost wf-open", id: "workflow-open-channel", title: tr("Open channel"), "aria-label": tr("Open channel"), onclick: () => openChannel(w.channel) },
         icon("message-square", 16), el("span", {}, tr("Open channel"))) : null,
+      // The saved workflow as a file (workflow_tools.js); the server lets owners have it.
+      w && editing() ? el("button", { type: "button", class: "ghost icon", id: "workflow-export", title: tr("Export…"), "aria-label": tr("Export…"), onclick: () => C.U().exportFile(w) },
+        icon("download", 18)) : null,
       el("button", { type: "button", class: "ghost icon", id: "workflow-panel-toggle", title: tr("Show or hide the panel"), "aria-label": tr("Show or hide the panel"), onclick: () => togglePanel(f) }, icon("panel-right", 18))].filter(Boolean));
   }
 
@@ -82,6 +85,7 @@ function flowPanel(C) {
         el("button", { type: "button", class: "ghost", id: "workflow-reload", onclick: () => C.load(f, C.saved(f), true) }, tr("Reload")));
     }
     if (f.error) parts.push(el("span", { class: "wf-error", id: "workflow-error", role: "alert" }, f.error));
+    else if (f.status) parts.push(el("span", { class: "note wf-status", id: "workflow-status", role: "status" }, f.status));
     if (w) {
       parts.push(el("button", { type: "button", class: owner ? null : "primary", id: "workflow-run", disabled: Boolean(w.run) || changed,
         title: w.run ? tr("It's running") : changed ? tr("Save your changes first") : null,
@@ -99,6 +103,7 @@ function flowPanel(C) {
   // goes first and every `next` is written out; the core puts the steps in order.
   function specOf(d) {
     if (d.channel == null) throw new Error(tr("Choose the channel it runs in."));
+    C.U().slotProblem(d);
     const trigger = C.T().triggerSpec(d);
     const ord = C.order(d);
     const loose = d.steps.find((_, i) => !ord.includes(i));
@@ -128,15 +133,16 @@ function flowPanel(C) {
     state.workflow = back.workflow;
     render();
   }
+  // Whether it saved.
   async function save(f) {
-    let spec;
+    let spec, done = false;
     try {
       C.renumber(f);
       spec = specOf(f.draft);
     } catch (e) {
       f.error = e.message;
       drawFoot(f);
-      return;
+      return false;
     }
     // What's sent counts as saved, not what's typed while it goes.
     const sent = C.print(f.draft);
@@ -161,6 +167,7 @@ function flowPanel(C) {
       f.base = sent;
       f.mine = true;
       f.stale = false;
+      done = true;
     } catch (e) {
       f.error = e.message;
     }
@@ -169,6 +176,7 @@ function flowPanel(C) {
     drawFoot(f);
     C.guard();
     refresh();
+    return done;
   }
   async function removeWorkflow(f, w) {
     try {
@@ -234,7 +242,7 @@ function flowPanel(C) {
       const members = channelOf(d.channel)?.members ?? [];
       parts.push(group(tr("Agent"), !members.length ? el("p", { class: "wf-warn" }, tr("This channel has no agents yet."))
         : el("div", { class: "chips", id: "step-agents" }, members.map((id) => el("button", { type: "button", class: "chip", id: `step-agent-${id}`, "aria-pressed": String(s.agent === id),
-          onclick: pick(() => { s.agent = id; }) }, agentFace(id, 16), el("span", {}, agentName(id)))))));
+          onclick: pick(() => { s.agent = id; s.slot = null; }) }, agentFace(id, 16), el("span", {}, agentName(id)))))));
     }
     if (s.type === "wait") {
       const [control, help] = K.waitControl(f, s);
@@ -266,9 +274,11 @@ function flowPanel(C) {
     }
     // A copy of a Run at once or a Wait for all alone could never be saved, so there's none.
     const pair = s.type === "split" || s.type === "join";
-    parts.push(el("div", { class: "wf-actions" },
+    // Run from this step goes first, and says under the row why it can't run now.
+    const [runFrom, why] = C.U().runFromButton(f, i);
+    parts.push(el("div", { class: "wf-field" }, el("div", { class: "wf-actions" }, runFrom,
       pair ? null : action("step-duplicate", "copy", tr("Duplicate step"), () => C.S().duplicate(f)),
-      action("step-remove", "trash-2", tr("Remove step"), () => { C.removeStep(d, i); C.select(f, null, false); C.changed(f); })));
+      action("step-remove", "trash-2", tr("Remove step"), () => { C.removeStep(d, i); C.select(f, null, false); C.changed(f); })), why));
     return parts;
   }
   const action = (id, glyph, word, onclick) => el("button", { type: "button", class: "ghost", id, onclick }, icon(glyph, 14), word);
@@ -280,7 +290,7 @@ function flowPanel(C) {
     const count = C.cardsOf(f.selected).filter((n) => n >= 0).length;
     return [el("div", { class: "wf-panel-top" }, back, close), el("h3", { id: "selection-title" }, trn(count, "{count} step selected", "{count} steps selected", { count })),
       el("div", { class: "wf-field" }, el("div", { class: "wf-actions" },
-        action("workflow-duplicate", "copy", tr("Duplicate"), () => C.S().duplicate(f)),
+        C.S().lone(f) ? null : action("workflow-duplicate", "copy", tr("Duplicate"), () => C.S().duplicate(f)),
         action("workflow-remove-selected", "trash-2", tr("Remove steps"), () => C.removeSelected(f))),
       el("p", { class: "help", id: "selection-help" }, tr("Drag one to move them all. Shift-click a step to add it or take it away.")))].filter(Boolean);
   }
@@ -297,7 +307,7 @@ function flowPanel(C) {
     paused.checked = d.paused;
     paused.addEventListener("change", () => { d.paused = paused.checked; C.changed(f); });
     const pausedField = el("div", { class: "wf-field" }, el("label", { class: "check" }, paused, " ", tr("Paused")),
-      el("p", { class: "help" }, tr("A paused workflow keeps how it starts but doesn't start by itself. Run now still works.")));
+      el("p", { class: "help", id: "workflow-paused-help" }, C.U().pausedHelp(f) ?? tr("A paused workflow keeps how it starts but doesn't start by itself. Run now still works.")));
     if (!owner) {
       const channel = channelOf(d.channel);
       return [top, f.live, fact(tr("Channel"), channel ? `#${channel.name}` : "", "workflow-channel"),
@@ -308,6 +318,8 @@ function flowPanel(C) {
     name.addEventListener("input", () => { d.name = name.value; C.changed(f, "typing"); });
     const groups = groupChannels();
     const pickChannel = (id) => {
+      // Roles from a template or a file are matched in the new channel (workflow_tools.js).
+      if (C.U().matching(f)) return C.U().changeChannel(f, id);
       d.channel = id;
       // Agents from another channel can't do steps here.
       const members = channelOf(id)?.members ?? [];
@@ -320,7 +332,7 @@ function flowPanel(C) {
     return [top, f.live,
       group(tr("Name"), name, tr("What it does, in a few words."), "workflow-name"),
       group(tr("Channel"), channels, tr("Its steps are posted, and its agents work, here.")),
-      C.T().summary(f), pausedField, runs].filter(Boolean);
+      C.U().agentsGroup(f, group), C.T().summary(f), pausedField, runs].filter(Boolean);
   }
 
   // The run going on now, at the top of the panel as the desktop's is under its status line: how
@@ -374,7 +386,7 @@ function flowPanel(C) {
     if (keep) document.getElementById(keep)?.focus({ preventScroll: true });
   }
 
-  return { layout, showPanel, togglePanel, closePanel, drawHead, drawFoot, drawPanel, drawRuns };
+  return { layout, showPanel, togglePanel, closePanel, drawHead, drawFoot, drawPanel, drawRuns, save, specOf };
 }
 
 function renderWorkflow(data) {

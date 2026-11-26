@@ -62,8 +62,9 @@ public enum Command: Encodable, Equatable, Sendable {
     case continueOnce(agent: AgentID)
     /// Stop everything, everywhere (owners).
     case stopAll
-    /// Start a workflow now.
-    case runWorkflow(workflow: WorkflowID)
+    /// Start a workflow now: at its first step, or at `fromStep` (the desktop and web canvases
+    /// offer that; this app has no canvas to choose a step on).
+    case runWorkflow(workflow: WorkflowID, fromStep: StepID? = nil)
     /// A new agent, with its own chat (owners).
     case createAgent(spec: AgentSpec)
     /// Change an agent's settings, sent whole (owners).
@@ -77,6 +78,7 @@ public enum Command: Encodable, Equatable, Sendable {
         case command, channel, text, attachments, message, agent, pattern, allow, run, approve, answer, workflow
         case item, paused, kind, note, model, plan, agents, merge, up, spec, site, always, step, pinned
         case replyTo = "reply_to"
+        case fromStep = "from_step"
         case optionID = "option_id"
     }
 
@@ -211,9 +213,10 @@ public enum Command: Encodable, Equatable, Sendable {
             try c.encode(agent, forKey: .agent)
         case .stopAll:
             try c.encode("stop_all", forKey: .command)
-        case .runWorkflow(let workflow):
+        case .runWorkflow(let workflow, let fromStep):
             try c.encode("run_workflow", forKey: .command)
             try c.encode(workflow, forKey: .workflow)
+            try c.encodeIfPresent(fromStep, forKey: .fromStep)
         case .createAgent(let spec):
             try c.encode("create_agent", forKey: .command)
             try c.encode(spec, forKey: .spec)

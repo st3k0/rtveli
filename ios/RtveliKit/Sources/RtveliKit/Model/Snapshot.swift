@@ -790,10 +790,14 @@ public struct Run: Decodable, Hashable, Sendable {
     public var event: TriggerEvent?
     /// When it started.
     public var startedAt: Timestamp?
+    /// The step someone started it at by hand, when not the first; nil otherwise. Its number then
+    /// is the first step in `path`.
+    public var fromStep: StepID?
 
     enum CodingKeys: String, CodingKey {
         case id, status, path, threads, trigger, event
         case startedAt = "started_at"
+        case fromStep = "from_step"
         case resumeAt = "resume_at"
         case stepID = "step_id"
     }
@@ -827,6 +831,7 @@ extension Run {
         trigger = try? c.decodeIfPresent(String.self, forKey: .trigger)
         event = try? c.decodeIfPresent(TriggerEvent.self, forKey: .event)
         startedAt = try? c.decodeIfPresent(Timestamp.self, forKey: .startedAt)
+        fromStep = try? c.decodeIfPresent(StepID.self, forKey: .fromStep)
     }
 }
 

@@ -28,7 +28,7 @@ pub(crate) fn nightly_running(app: &mut App) -> WorkflowId {
     for agent in [rusa, dato] {
         event(app, agent, harvest, SessionEvent::Ready { session_id: "preview".into(), resumed: false });
     }
-    if let Err(e) = app.core.execute(Command::RunWorkflow { workflow }) {
+    if let Err(e) = app.core.execute(Command::RunWorkflow { workflow, from_step: None }) {
         panic!("preview run: {e}");
     }
     workflow
@@ -100,7 +100,7 @@ pub fn workflow_split_live(app: &mut App) {
     for agent in [rusa, dato] {
         event(app, agent, harvest, SessionEvent::Ready { session_id: "preview".into(), resumed: false });
     }
-    if let Err(e) = app.core.execute(Command::RunWorkflow { workflow }) {
+    if let Err(e) = app.core.execute(Command::RunWorkflow { workflow, from_step: None }) {
         panic!("preview run: {e}");
     }
     turn(app, dato, harvest, "The changes look right. Two small fixes are in.");

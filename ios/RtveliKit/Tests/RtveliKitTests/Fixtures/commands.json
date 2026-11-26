@@ -202,6 +202,11 @@
     "workflow": 2
   },
   {
+    "command": "run_workflow",
+    "workflow": 1,
+    "from_step": 3
+  },
+  {
     "command": "create_agent",
     "spec": {
       "name": "Fixer",

@@ -58,7 +58,8 @@ pub fn view(app: &App, k: &Kit, cx: &Cx<App>) -> El {
         world.live_offset(&camera.live_pan).live_scale(&camera.live_zoom)
     }
     .child(lines(editor, &path, k));
-    if editor.steps.is_empty() {
+    let starter = editor.shows_starter();
+    if editor.steps.is_empty() && !starter {
         world = world.child(slot(editor, k));
     }
     // Tab goes through the cards in the order they're numbered, loose ones last.
@@ -122,6 +123,7 @@ pub fn view(app: &App, k: &Kit, cx: &Cx<App>) -> El {
         world = world.child(ghost(kind, k).absolute(x - STEP_W / 2.0, y - STEP_H / 2.0).opacity(0.6));
     }
     let wide = super::workflow_palette::fits(shown.size[0], k);
+    let size = cx.layout_size("workflow-canvas").unwrap_or(shown.size);
     let mut canvas = el()
         .key("workflow-canvas")
         .grow(1.0)
@@ -136,8 +138,17 @@ pub fn view(app: &App, k: &Kit, cx: &Cx<App>) -> El {
         .no_focus_ring()
         .child(dots(&shown, k))
         // The palette comes first for Tab and draws over the cards.
-        .child(super::workflow_palette::palette(app, wide, k).absolute(style::M, style::M).raise())
-        .child(world);
+        .child(super::workflow_palette::palette(app, wide, k).absolute(style::M, style::M).raise());
+    // The chooser stands in for the cards until something is chosen: Start would show through it.
+    if !starter {
+        canvas = canvas.child(world);
+    } else {
+        canvas = canvas.child(
+            col()
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .child(super::workflow_starter::starter(app, size[0], k)),
+        );
+    }
     if let Some([x, y, w, h]) = editor.select_box() {
         canvas = canvas.child(
             el().key("workflow-select-box")
@@ -148,7 +159,10 @@ pub fn view(app: &App, k: &Kit, cx: &Cx<App>) -> El {
                 .border_dash(4.0, 3.0),
         );
     }
-    canvas = canvas.child(controls(app, shown.zoom, k).pin(Some(style::M), None, None, Some(style::M)).raise());
+    // Zoom and undo have nothing to act on under the chooser, and would cover its cards.
+    if !starter {
+        canvas = canvas.child(controls(app, shown.zoom, k).pin(Some(style::M), None, None, Some(style::M)).raise());
+    }
     // The run's pill in the corner: the past run picked, or where the live one is when its card is
     // out of view.
     let corner = match (app.shown_run(), marked.first().copied()) {
@@ -451,7 +465,9 @@ fn step_card(app: &App, i: usize, number: Option<usize>, mark: Option<RunMark>, 
         Some(n) => text(n.to_string()).font(k.ty.small).color(k.c.text_faint),
         None => icon(&icons::CIRCLE_ALERT, 12.0).color(k.c.warning.fg),
     };
-    let edge = if number.is_some() { k.c.border_weak } else { k.c.warning.border };
+    // A step left unconnected, or with nobody for the agent a template or a file named.
+    let unpicked = step.slot.is_some() && step.agent.is_none() && editor.workflow.is_none();
+    let edge = if number.is_some() && !unpicked { k.c.border_weak } else { k.c.warning.border };
     let label = match (mark, number) {
         (Some(RunMark::Until(at)), Some(n)) => trf(
             "Step {number}, waiting until {time}",
@@ -491,6 +507,7 @@ fn step_card(app: &App, i: usize, number: Option<usize>, mark: Option<RunMark>, 
         card = card.child(part);
     }
     card.on_drag(move |s: &mut App, d, tx| s.drag_card(Node::Step(i), d, tx))
+        .on_secondary_press(move |s: &mut App, at, _| s.open_step_menu(i, at))
 }
 
 /// A step from the palette under the pointer, before it's dropped.

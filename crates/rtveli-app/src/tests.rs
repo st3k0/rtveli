@@ -21,6 +21,7 @@ mod run_path;
 mod split;
 mod triggers;
 mod workflow_kinds;
+mod workflow_tools;
 
 const SIZE: (f32, f32) = (1240.0, 760.0);
 /// Wide enough that the workflow canvas beside its panel has room for every palette chip.
@@ -128,6 +129,15 @@ fn the_workflow_scenes_lay_out_their_parts() {
         ],
     );
     assert_on_screen(&canvas(scenes::workflow_new), &["workflow-start", "workflow-slot", "palette-ask"]);
+    assert_on_screen(
+        &canvas(scenes::workflow_starter),
+        &["workflow-starter", "workflow-template-release", "workflow-import"],
+    );
+    assert_on_screen(
+        &canvas(scenes::workflow_match),
+        &["workflow-match", "workflow-match-1", "workflow-match-2-note", "workflow-step-1"],
+    );
+    assert_on_screen(&canvas(scenes::workflow_run_from), &["workflow-export", "workflow-path-1-start-note"]);
     assert_on_screen(&preview(scenes::workflow_many), &["workflow-step-39", "workflow-zoom"]);
     assert_on_screen(
         &preview(scenes::workflow_multi),
@@ -824,7 +834,9 @@ fn two_approvals(rt: &mut Runtime<App>) -> (rtveli_core::model::WorkflowId, rtve
         let Ok(Outcome::WorkflowCreated(workflow)) = app.core.execute(Command::CreateWorkflow { spec }) else {
             panic!("workflow")
         };
-        let Ok(Outcome::RunStarted(run)) = app.core.execute(Command::RunWorkflow { workflow }) else { panic!("run") };
+        let Ok(Outcome::RunStarted(run)) = app.core.execute(Command::RunWorkflow { workflow, from_step: None }) else {
+            panic!("run")
+        };
         app.poll();
         ids = Some((workflow, run));
     });
@@ -902,7 +914,7 @@ fn escape_on_the_canvas_keeps_a_note_it_doesnt_show() {
     });
     let mut started = None;
     set(&mut rt, |app| {
-        if let Ok(Outcome::RunStarted(run)) = app.core.execute(Command::RunWorkflow { workflow }) {
+        if let Ok(Outcome::RunStarted(run)) = app.core.execute(Command::RunWorkflow { workflow, from_step: None }) {
             started = Some(run);
         }
     });
@@ -2955,7 +2967,9 @@ fn every_screen_shows_its_words_translated() {
     // workflows (also used as placeholder examples), a permission's options (the agent's own
     // words), and who did what as the activity log keeps it.
     let data = |scene: &str, said: &str| {
-        ["Open the autumn bookings by Friday", "Weekly report", "Fix the failing sign-in test"].contains(&said)
+        // "Release" is the demo's workflow, and a template's title too.
+        ["Open the autumn bookings by Friday", "Weekly report", "Fix the failing sign-in test", "Release"]
+            .contains(&said)
             || (scene, said) == ("permission", "Reject")
             || (scene, said) == ("activity", "You")
             // The Marketplace's listings are the catalog's names, as written there.
@@ -5299,7 +5313,7 @@ fn steer_is_off_during_a_workflow_step() {
     };
     app.open_channel(launch);
     let mut rt = runtime(app);
-    rt.state.core.execute(Command::RunWorkflow { workflow: check }).unwrap();
+    rt.state.core.execute(Command::RunWorkflow { workflow: check, from_step: None }).unwrap();
     pump(&mut rt, Duration::from_secs(10), |app| !app.core.permissions(launch).is_empty());
 
     set(&mut rt, |app| {

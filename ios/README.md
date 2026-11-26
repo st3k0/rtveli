@@ -23,14 +23,16 @@ step it's on while it works, with Pause and **Export chat…** in its … menu; 
 and how each is. A drawer over the chats opens the workflows (how each starts, such as **Mondays at 09:00** or
 **New issues in st3k0/rtveli**, or what's wrong, such as **GitHub isn't signed in**; how a run
 stands, such as **Waiting until 09:12** on a Wait step, and what started it, **Started by GitHub:
-#42 Fix the booking time**, with **Open on GitHub** in its menu; and a button to start it), usage (the last thirty days, budgets, who spent it) and the people
+#42 Fix the booking time**, with **Open on GitHub** in its menu, or **Started at step 3 by hand**
+for a run started part-way on the desktop or the web; and a button to start it, always at the first step), usage (the last thirty days, budgets, who spent it) and the people
 here; the rings at the top of the list show how much of each provider's plan is left, and open
 every window of it. The drawer also opens the **Marketplace** (apps to add to agents, ready-made
 agents to start from, skills), and Settings has **Help**: the documentation, reporting a problem,
 and what's new. Holding a chat, an agent or a workflow opens its menu, as a right-click does on the
 desktop; owners can edit an agent (its look, name, instructions, provider, model, folder, branch
 and planning; the rest stays as it was) or a channel from that menu or the details' … menu. Not yet: the task board, branch
-review, and editing workflows, budgets and people.
+review, editing workflows (and their templates, import, export and **Run from this step**), budgets
+and people.
 
 ## Layout
 

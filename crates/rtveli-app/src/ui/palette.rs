@@ -113,6 +113,7 @@ fn line(app: &App, i: usize, item: &Item, chosen: bool, k: &Kit) -> El {
             .center()
             .child(icon(&icons::HASH, 14.0).color(k.c.text_muted)),
         Target::Workflow(_) | Target::NewWorkflow => glyph(&icons::WORKFLOW, k),
+        Target::ImportWorkflow => glyph(&icons::UPLOAD, k),
         Target::NewAgent => glyph(&icons::BOT, k),
         Target::NewChannel => glyph(&icons::HASH, k),
         Target::NewTask => glyph(&icons::LIST_TODO, k),

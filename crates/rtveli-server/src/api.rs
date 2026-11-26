@@ -19,7 +19,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use rtveli_core::model::{Author, ChannelId, MessageId, Person, PersonId, Role};
-use rtveli_core::{ChannelMessages, Command, EarlierMessages, Seen, Snapshot};
+use rtveli_core::{ChannelMessages, Command, EarlierMessages, Seen, Snapshot, workflow_file};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -82,6 +82,10 @@ pub fn router_with(engine: Engine, rates: crate::limits::Rates) -> Router {
             "/workflow_start.js",
             get(|| async { file("text/javascript; charset=utf-8", include_str!("web/workflow_start.js")) }),
         )
+        .route(
+            "/workflow_tools.js",
+            get(|| async { file("text/javascript; charset=utf-8", include_str!("web/workflow_tools.js")) }),
+        )
         .route("/icons.js", get(|| async { file("text/javascript; charset=utf-8", include_str!("web/icons.js")) }))
         .route("/style.css", get(|| async { file("text/css; charset=utf-8", include_str!("web/style.css")) }))
         .route("/workflow.css", get(|| async { file("text/css; charset=utf-8", include_str!("web/workflow.css")) }))
@@ -111,6 +115,14 @@ pub fn router_with(engine: Engine, rates: crate::limits::Rates) -> Router {
         .route("/api/search", get(search))
         .route("/api/usage", get(usage))
         .route("/api/workflows/{id}/runs", get(workflow_runs))
+        .route("/api/workflows/{id}/file", get(workflow_file))
+        .route("/api/workflow-templates", get(workflow_templates))
+        .route(
+            "/api/workflow-file",
+            post(read_workflow_file)
+                .layer(axum::extract::DefaultBodyLimit::max(rtveli_core::workflow_file::MAX_FILE_BYTES)),
+        )
+        .route("/api/workflow-file/match", post(match_workflow_file))
         .route("/api/activity", get(activity))
         .route("/api/hooks/{token}", post(hook))
         .route(
@@ -389,6 +401,133 @@ async fn workflow_runs(
         .map_err(|_| gone())?
         .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "There's no such workflow.".into()))?;
     runs.map(Json).map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+}
+
+/// A workflow as a file to download, `{slug}.rtveli-workflow.json`: owners only, like
+/// everything about making workflows.
+async fn workflow_file(State(engine): State<Engine>, Me(me): Me, Path(id): Path<i64>) -> Result<Response, ApiError> {
+    owner_only(&me)?;
+    let id = rtveli_core::model::WorkflowId(id);
+    let file = engine
+        .read(move |core| {
+            let workflow = core.workflow(id)?;
+            let channel = core.channel(workflow.spec.channel).map(|c| c.name());
+            let file = workflow_file::to_file(&workflow.spec, core.agents(), channel);
+            Some(file.map(|file| (workflow_file::file_name(workflow.name()), file)))
+        })
+        .await
+        .map_err(|_| gone())?
+        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "There's no such workflow.".into()))?;
+    let (name, file) = file.map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/json; charset=utf-8".to_string()),
+            (header::CONTENT_DISPOSITION, attachment_named(&name)),
+        ],
+        file.to_json(),
+    )
+        .into_response())
+}
+
+/// `attachment` under `name`: as UTF-8 for browsers (RFC 6266), and with what isn't plain ASCII
+/// as `_` for anything older.
+fn attachment_named(name: &str) -> String {
+    let plain: String = name
+        .chars()
+        .map(|c| if (c.is_ascii_graphic() || c == ' ') && c != '"' && c != '\\' { c } else { '_' })
+        .collect();
+    let mut encoded = String::new();
+    for byte in name.bytes() {
+        if byte.is_ascii_alphanumeric() || b"!#$&+-.^_`|~".contains(&byte) {
+            encoded.push(char::from(byte));
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    format!("attachment; filename=\"{plain}\"; filename*=UTF-8''{encoded}")
+}
+
+/// The ready-made workflows a new one can start from, each with its slots, for anyone signed in.
+async fn workflow_templates(Me(_): Me) -> Json<Value> {
+    let templates: Vec<Value> = workflow_file::workflow_templates()
+        .into_iter()
+        .map(|t| {
+            let slots = t.file.slots();
+            json!({ "id": t.id, "title": t.title, "description": t.description, "file": t.file, "slots": slots })
+        })
+        .collect();
+    Json(json!(templates))
+}
+
+#[derive(Deserialize)]
+struct FileQuery {
+    channel: Option<i64>,
+}
+
+/// An uploaded workflow file, read: the file, its slots, and a first pick for each from the
+/// channel's agents. The channel is `?channel=…`, or else the group channel the file names. Owners
+/// only; up to [`workflow_file::MAX_FILE_BYTES`].
+async fn read_workflow_file(
+    State(engine): State<Engine>,
+    Me(me): Me,
+    Query(query): Query<FileQuery>,
+    body: Result<axum::body::Bytes, axum::extract::rejection::BytesRejection>,
+) -> Result<Json<Value>, ApiError> {
+    owner_only(&me)?;
+    let too_big = || ApiError(StatusCode::PAYLOAD_TOO_LARGE, workflow_file::FileError::TooBig.to_string());
+    let body = body.map_err(|_| too_big())?;
+    let text = std::str::from_utf8(&body)
+        .map_err(|_| ApiError(StatusCode::BAD_REQUEST, workflow_file::FileError::NotAWorkflow.to_string()))?;
+    let file = workflow_file::from_file(text).map_err(|e| match e {
+        workflow_file::FileError::TooBig => too_big(),
+        e => ApiError(StatusCode::BAD_REQUEST, e.to_string()),
+    })?;
+    let (channel, read) = (query.channel.map(ChannelId), file.clone());
+    let (channel, slots, suggestions) = engine
+        .read(move |core| {
+            let channel = channel.or_else(|| workflow_file::hinted_channel(&read, core.channels()));
+            let (slots, suggestions) = matched(core, &read, channel);
+            (channel, slots, suggestions)
+        })
+        .await
+        .map_err(|_| gone())?;
+    Ok(Json(json!({ "file": file, "slots": slots, "suggestions": suggestions, "channel": channel })))
+}
+
+/// A file's slots, and a first pick for each from `channel`'s agents (none without a channel).
+fn matched(
+    core: &rtveli_core::Core,
+    file: &workflow_file::WorkflowFile,
+    channel: Option<ChannelId>,
+) -> (Vec<workflow_file::Slot>, Vec<Option<rtveli_core::model::AgentId>>) {
+    let slots = file.slots();
+    let members = channel.and_then(|c| core.channel(c)).map(|c| workflow_file::members_of(c, core.agents()));
+    let suggestions = workflow_file::suggest(&slots, members.unwrap_or_default());
+    (slots, suggestions)
+}
+
+#[derive(Deserialize)]
+struct MatchRequest {
+    file: Value,
+    channel: Option<i64>,
+}
+
+/// A file's (or template's) slots and first picks again, for another channel: owners only.
+async fn match_workflow_file(
+    State(engine): State<Engine>,
+    Me(me): Me,
+    Json(request): Json<MatchRequest>,
+) -> Result<Json<Value>, ApiError> {
+    owner_only(&me)?;
+    let file = sent_file(&request.file)?;
+    let channel = request.channel.map(ChannelId);
+    let (slots, suggestions) = engine.read(move |core| matched(core, &file, channel)).await.map_err(|_| gone())?;
+    Ok(Json(json!({ "slots": slots, "suggestions": suggestions })))
+}
+
+/// A file a client sent back, checked as an upload is.
+fn sent_file(file: &Value) -> Result<workflow_file::WorkflowFile, ApiError> {
+    workflow_file::from_file(&file.to_string()).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))
 }
 
 /// What an isolated agent's branch changed, file by file. Anyone may look; only owners merge.

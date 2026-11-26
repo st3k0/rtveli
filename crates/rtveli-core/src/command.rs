@@ -281,9 +281,13 @@ pub enum Command {
     CheckGitHub {
         workflow: WorkflowId,
     },
-    /// Start a workflow now.
+    /// Start a workflow now: at its first step, or at `from_step` (not a Wait for all). From a
+    /// step on one line of a Run at once, only that line runs, and its Wait for all goes on once
+    /// the line arrives. Trigger fields are empty in such a run, as in any run by hand.
     RunWorkflow {
         workflow: WorkflowId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from_step: Option<StepId>,
     },
     /// Approve (go on to the next step) or reject (to the step's `on_reject`, or stop the run) a
     /// waiting approval step. `note` says why; it shows on the approval, and the step a rejection
@@ -476,6 +480,12 @@ pub enum CoreError {
     NotInChannel { agent: String, channel: String },
     #[error("\u{201c}{name}\u{201d} is already running. Wait for it to finish, or stop it.")]
     WorkflowBusy { name: String },
+    #[error("That step isn't in the workflow any more.")]
+    NoSuchStep,
+    #[error("A run can't start at a Wait for all. Start it at a step on one of the lines before it, or after it.")]
+    StartAtJoin,
+    #[error("Nothing leads to step {number}, so a run can't start there. Connect it first.")]
+    StartUnconnected { number: usize },
     #[error("That run isn't waiting for an answer any more.")]
     NoSuchRun,
     #[error("That approval was already answered.")]

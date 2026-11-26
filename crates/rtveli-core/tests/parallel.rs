@@ -97,7 +97,7 @@ fn create_workflow(core: &mut Core, spec: WorkflowSpec) -> WorkflowId {
 }
 
 fn start(core: &mut Core, workflow: WorkflowId) -> rtveli_core::model::RunId {
-    match core.execute(Command::RunWorkflow { workflow }) {
+    match core.execute(Command::RunWorkflow { workflow, from_step: None }) {
         Ok(Outcome::RunStarted(run)) => run,
         other => panic!("run: {other:?}"),
     }
@@ -624,7 +624,7 @@ fn a_run_saved_before_lines_ran_at_once_goes_on_as_one_thread() {
     // As an older build stored a run waiting for approval: no threads.
     {
         let mut store = rtveli_store::Store::open(&db).unwrap();
-        let mut run = store.create_run(flow_id, RunTrigger::Manual, None).unwrap();
+        let mut run = store.create_run(flow_id, RunTrigger::Manual, None, None).unwrap();
         run.status = RunStatus::AwaitingApproval;
         run.step_id = StepId(1);
         let started_at = run.started_at;

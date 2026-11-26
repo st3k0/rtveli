@@ -657,7 +657,7 @@ impl WorkflowEditor {
         camera.set(offset, camera.zoom);
     }
 
-    fn fit(&mut self) {
+    pub(super) fn fit(&mut self) {
         if let Some((offset, zoom)) = self.framed(self.camera.size) {
             self.camera.set(offset, zoom);
             self.camera.moved = false;

@@ -721,6 +721,7 @@ mod tests {
             path: Vec::new(),
             threads: Vec::new(),
             event: None,
+            from_step: None,
         };
         assert_eq!(spec.step_of(&run), Some(2), "by id, whatever the index says");
         assert_eq!(spec.step_of(&Run { step_id: StepId(9), ..run.clone() }), None, "removed");

@@ -396,7 +396,9 @@ fn a_hand_run_leaves_the_trigger_fields_empty() {
     let ask = Step::ask(ada, "Triage [{{trigger.title}}], started {{run.started}}.");
     let (flow, _) = webhook_workflow(&mut core, workflow(triage, Trigger::Webhook {}, vec![ask]));
 
-    let Ok(Outcome::RunStarted(_)) = core.execute(Command::RunWorkflow { workflow: flow }) else { panic!("run") };
+    let Ok(Outcome::RunStarted(_)) = core.execute(Command::RunWorkflow { workflow: flow, from_step: None }) else {
+        panic!("run")
+    };
     settle(&mut core);
     let run = core.last_run(flow).cloned().unwrap();
     assert_eq!((run.trigger, run.event), (RunTrigger::Manual, None));

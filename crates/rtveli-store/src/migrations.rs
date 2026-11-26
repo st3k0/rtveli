@@ -417,6 +417,11 @@ const MIGRATIONS: &[&str] = &[
     CREATE INDEX workflow_deliveries_by_workflow ON workflow_deliveries(workflow_id, id);
     ALTER TABLE workflow_runs ADD COLUMN event TEXT;
     "#,
+    // 33: the step a run started by hand at, when someone started it there rather than at the
+    // first (NULL: the first).
+    r#"
+    ALTER TABLE workflow_runs ADD COLUMN from_step INTEGER;
+    "#,
 ];
 
 /// The schema version this build writes.

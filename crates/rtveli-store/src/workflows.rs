@@ -27,7 +27,7 @@ struct Definition {
 }
 
 const RUN_COLUMNS: &str =
-    "id, workflow_id, trigger, status, step, started_at, finished_at, step_id, resume_at, threads, event";
+    "id, workflow_id, trigger, status, step, started_at, finished_at, step_id, resume_at, threads, event, from_step";
 
 impl Store {
     /// Every workflow, in the order they were created.
@@ -150,17 +150,31 @@ impl Store {
 
     // Runs
 
-    /// A new run, started by `trigger`; `event` is what started one from GitHub or a webhook.
-    pub fn create_run(&self, workflow: WorkflowId, trigger: RunTrigger, event: Option<&TriggerEvent>) -> Result<Run> {
+    /// A new run, started by `trigger`; `event` is what started one from GitHub or a webhook, and
+    /// `from_step` the step one started by hand at, if not the first.
+    pub fn create_run(
+        &self,
+        workflow: WorkflowId,
+        trigger: RunTrigger,
+        event: Option<&TriggerEvent>,
+        from_step: Option<StepId>,
+    ) -> Result<Run> {
         let at = Timestamp::now();
         let status = RunStatus::Running;
         let event_json = event.map(serde_json::to_string).transpose()?;
         self.conn
             .prepare_cached(
-                "INSERT INTO workflow_runs (workflow_id, trigger, status, step, started_at, event) \
-                 VALUES (?1, ?2, ?3, 0, ?4, ?5)",
+                "INSERT INTO workflow_runs (workflow_id, trigger, status, step, started_at, event, from_step) \
+                 VALUES (?1, ?2, ?3, 0, ?4, ?5, ?6)",
             )?
-            .execute(params![workflow.0, trigger_text(trigger), status.as_str(), at.0, event_json])
+            .execute(params![
+                workflow.0,
+                trigger_text(trigger),
+                status.as_str(),
+                at.0,
+                event_json,
+                from_step.map(|s| s.0)
+            ])
             .map_err(|e| match e.sqlite_error_code() {
                 Some(rusqlite::ErrorCode::ConstraintViolation) => StoreError::NoSuchWorkflow(workflow),
                 _ => e.into(),
@@ -178,6 +192,7 @@ impl Store {
             path: Vec::new(),
             threads: Vec::new(),
             event: event.cloned(),
+            from_step,
         })
     }
 
@@ -325,6 +340,7 @@ struct RunRow {
     resume_at: Option<i64>,
     threads: Option<String>,
     event: Option<String>,
+    from_step: Option<u32>,
 }
 
 impl RunRow {
@@ -341,6 +357,7 @@ impl RunRow {
             resume_at: row.get(8)?,
             threads: row.get(9)?,
             event: row.get(10)?,
+            from_step: row.get(11)?,
         })
     }
 
@@ -368,6 +385,7 @@ impl RunRow {
             // NULL for runs saved before steps could run at once: `Run::live_threads` reads them.
             threads: self.threads.as_deref().map(|t| read_threads(self.id, t)).unwrap_or_default(),
             event,
+            from_step: self.from_step.map(StepId),
         })
     }
 }

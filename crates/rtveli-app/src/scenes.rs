@@ -13,7 +13,9 @@ use crate::app::App;
 pub(crate) mod kinds;
 pub(crate) mod triggers;
 pub use kinds::{workflow_kinds, workflow_kinds_narrow, workflow_split, workflow_split_live, workflow_waiting_wait};
-pub use triggers::{workflow_fields, workflow_github, workflow_github_problem, workflow_github_run, workflow_start};
+pub use triggers::{
+    workflow_fields, workflow_github, workflow_github_problem, workflow_github_run, workflow_run_from, workflow_start,
+};
 
 /// A named scene: it puts a fresh app in some state.
 pub type Scene = (&'static str, fn(&mut App));
@@ -176,6 +178,9 @@ pub const SCENES: &[Scene] = &[
     ("workflow-github-run", workflow_github_run),
     ("workflow-github-problem", workflow_github_problem),
     ("workflow-fields", workflow_fields),
+    ("workflow-starter", workflow_starter),
+    ("workflow-match", workflow_match),
+    ("workflow-run-from", workflow_run_from),
     ("approval", approval),
     ("approval-rejected", approval_rejected),
     ("palette", palette),
@@ -987,10 +992,28 @@ pub fn workflow_undo(app: &mut App) {
     app.workflow_editor.record();
 }
 
-/// A new workflow in #harvest: Start and an empty slot for the first step.
+/// A new workflow in #harvest, Blank chosen: Start and an empty slot for the first step.
 pub fn workflow_new(app: &mut App) {
     team(app);
     app.new_workflow();
+    app.start_blank();
+}
+
+/// A new workflow in #harvest, before anything is chosen: the start chooser on the canvas.
+pub fn workflow_starter(app: &mut App) {
+    team(app);
+    app.new_workflow();
+}
+
+/// The Release template in #harvest: nobody there is called Developer or Reviewer, so the
+/// Agents group asks for both; Rusa is picked for Developer by hand.
+pub fn workflow_match(app: &mut App) {
+    team(app);
+    app.new_workflow();
+    app.start_from_template("release");
+    if let Some(rusa) = agent_named(app, "Rusa") {
+        app.pick_slot_agent("Developer", rusa);
+    }
 }
 
 /// A workflow of 40 steps in a chain, to see the canvas keep up.
@@ -1040,7 +1063,7 @@ pub fn workflow_running(app: &mut App) {
     let (workflow, harvest, rusa, dato) = release(app);
     event(app, rusa, harvest, SessionEvent::Ready { session_id: "preview".into(), resumed: false });
     event(app, dato, harvest, SessionEvent::Ready { session_id: "preview".into(), resumed: false });
-    if let Err(e) = app.core.execute(Command::RunWorkflow { workflow }) {
+    if let Err(e) = app.core.execute(Command::RunWorkflow { workflow, from_step: None }) {
         panic!("preview run: {e}");
     }
     app.edit_workflow(workflow);
@@ -1065,7 +1088,7 @@ pub fn workflow_past_run(app: &mut App) {
     let Some(workflow) = app.core.workflows().first().map(|w| w.id) else { return };
     event(app, rusa, harvest, SessionEvent::Ready { session_id: "preview".into(), resumed: false });
     for approve in [true, false] {
-        if let Err(e) = app.core.execute(Command::RunWorkflow { workflow }) {
+        if let Err(e) = app.core.execute(Command::RunWorkflow { workflow, from_step: None }) {
             panic!("preview run: {e}");
         }
         turn(app, rusa, harvest, "The notes are in `notes.md`.");
@@ -1182,7 +1205,7 @@ pub fn approval(app: &mut App) {
     let (harvest, rusa) = harvest_with_notes(app);
     let Some(workflow) = app.core.workflows().first().map(|w| w.id) else { return };
     event(app, rusa, harvest, SessionEvent::Ready { session_id: "preview".into(), resumed: false });
-    if let Err(e) = app.core.execute(Command::RunWorkflow { workflow }) {
+    if let Err(e) = app.core.execute(Command::RunWorkflow { workflow, from_step: None }) {
         panic!("preview run: {e}");
     }
     event(app, rusa, harvest, tool("w1", "Run `git log --since=1.week`", "execute", ToolStatus::Completed, vec![]));

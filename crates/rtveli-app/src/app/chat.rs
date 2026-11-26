@@ -45,6 +45,8 @@ pub enum MenuTarget {
     Chat(ChannelId),
     Agent(AgentId),
     Workflow(WorkflowId),
+    /// A step's card in the open workflow, by its serial.
+    WorkflowStep(u32),
     Task(TaskId),
     Provider(ProviderKind),
     /// A file a message names or carries.
@@ -400,7 +402,7 @@ impl App {
     /// Start a workflow from its menu in the list, and show its channel.
     pub fn run_workflow_now(&mut self, workflow: WorkflowId) {
         self.menu = None;
-        match self.core.execute(Command::RunWorkflow { workflow }) {
+        match self.core.execute(Command::RunWorkflow { workflow, from_step: None }) {
             Ok(_) => {
                 if let Some(channel) = self.core.workflow(workflow).map(|w| w.spec.channel) {
                     self.open_channel(channel);

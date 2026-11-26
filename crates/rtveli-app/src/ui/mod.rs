@@ -49,6 +49,7 @@ pub(crate) mod workflow_path;
 mod workflow_run;
 mod workflow_split;
 mod workflow_start;
+mod workflow_starter;
 
 use std::sync::OnceLock;
 

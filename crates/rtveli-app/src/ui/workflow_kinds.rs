@@ -34,7 +34,8 @@ pub(super) fn body(app: &App, step: &StepFields, k: &Kit) -> (El, String, El) {
             avatar::agent(app, agent, style::FACE_CHIP),
             app.core.agent(agent).map(|a| a.name().to_string()).unwrap_or_default(),
         ),
-        None => (style::icon_tile(empty, style::FACE_CHIP, k), tr("No agent yet")),
+        // A template's or a file's agent nobody was picked for yet: the name it gave.
+        None => (style::icon_tile(empty, style::FACE_CHIP, k), step.slot.clone().unwrap_or_else(|| tr("No agent yet"))),
     };
     let line = |empty: String| first_line(&step.text.text, empty, k);
     match step.kind {

@@ -1127,12 +1127,14 @@ fn a_workflow_runs_its_steps_and_waits_for_approval() {
     let launch = group(&mut core, "launch", &[ada]);
     let report = create_workflow(&mut core, report_workflow(launch, ada, None));
 
-    let Ok(Outcome::RunStarted(run)) = core.execute(Command::RunWorkflow { workflow: report }) else { panic!("run") };
+    let Ok(Outcome::RunStarted(run)) = core.execute(Command::RunWorkflow { workflow: report, from_step: None }) else {
+        panic!("run")
+    };
     settle(&mut core);
     assert_eq!(status_of(&core, report), Some(RunStatus::AwaitingApproval));
     let first = replies(&core, launch, ada).pop().unwrap_or_default();
     assert!(first.contains("The workflow “Weekly report” asks you to do this:\nWrite this week's report."), "{first}");
-    let again = core.execute(Command::RunWorkflow { workflow: report });
+    let again = core.execute(Command::RunWorkflow { workflow: report, from_step: None });
     assert!(matches!(again, Err(CoreError::WorkflowBusy { .. })), "one run at a time");
 
     core.execute(Command::AnswerApproval { run, step: None, approve: true, note: None }).unwrap();
@@ -1152,7 +1154,9 @@ fn a_rejected_approval_ends_the_run() {
     let ada = create(&mut core, spec("Ada", dir.path(), ""));
     let launch = group(&mut core, "launch", &[ada]);
     let report = create_workflow(&mut core, report_workflow(launch, ada, None));
-    let Ok(Outcome::RunStarted(run)) = core.execute(Command::RunWorkflow { workflow: report }) else { panic!("run") };
+    let Ok(Outcome::RunStarted(run)) = core.execute(Command::RunWorkflow { workflow: report, from_step: None }) else {
+        panic!("run")
+    };
     settle(&mut core);
     core.execute(Command::AnswerApproval { run, step: None, approve: false, note: None }).unwrap();
     settle(&mut core);
@@ -1178,7 +1182,9 @@ fn a_rejection_names_the_teammate_who_answered() {
     let launch = group(&mut core, "launch", &[ada]);
     let report = create_workflow(&mut core, report_workflow(launch, ada, None));
     let (nino, _) = core.invite("Nino", Role::Member).unwrap();
-    let Ok(Outcome::RunStarted(run)) = core.execute(Command::RunWorkflow { workflow: report }) else { panic!("run") };
+    let Ok(Outcome::RunStarted(run)) = core.execute(Command::RunWorkflow { workflow: report, from_step: None }) else {
+        panic!("run")
+    };
     settle(&mut core);
     let answer = Command::AnswerApproval { run, step: None, approve: false, note: None };
     core.execute_as(Author::Person(nino.as_ref()), answer).unwrap();
@@ -1233,8 +1239,8 @@ fn a_step_that_fails_stops_the_run_unless_a_fallback_carries_on() {
         |agent| WorkflowSpec { steps: vec![Step::ask(agent, "Write it.")], ..report_workflow(launch, agent, None) };
     let failing = create_workflow(&mut core, WorkflowSpec { name: "Stuck".into(), ..one_step(stuck) });
     let carried = create_workflow(&mut core, WorkflowSpec { name: "Rescued".into(), ..one_step(rescued) });
-    core.execute(Command::RunWorkflow { workflow: failing }).unwrap();
-    core.execute(Command::RunWorkflow { workflow: carried }).unwrap();
+    core.execute(Command::RunWorkflow { workflow: failing, from_step: None }).unwrap();
+    core.execute(Command::RunWorkflow { workflow: carried, from_step: None }).unwrap();
     settle(&mut core);
     assert_eq!(status_of(&core, failing), Some(RunStatus::Failed));
     assert_eq!(status_of(&core, carried), Some(RunStatus::Done), "the run went with Grace to the fallback");
@@ -1254,7 +1260,7 @@ fn workflows_only_ask_agents_in_their_channel_and_stop_with_it() {
     );
 
     let report = create_workflow(&mut core, report_workflow(launch, ada, None));
-    core.execute(Command::RunWorkflow { workflow: report }).unwrap();
+    core.execute(Command::RunWorkflow { workflow: report, from_step: None }).unwrap();
     core.execute(Command::Cancel { channel: launch }).unwrap();
     settle(&mut core);
     assert_eq!(status_of(&core, report), Some(RunStatus::Cancelled));
@@ -1347,7 +1353,9 @@ fn a_rejection_with_a_note_goes_back_and_the_step_hears_why() {
     let ada = create(&mut core, spec("Ada", dir.path(), ""));
     let launch = group(&mut core, "launch", &[ada]);
     let report = create_workflow(&mut core, report_with_rework(launch, ada));
-    let Ok(Outcome::RunStarted(run)) = core.execute(Command::RunWorkflow { workflow: report }) else { panic!("run") };
+    let Ok(Outcome::RunStarted(run)) = core.execute(Command::RunWorkflow { workflow: report, from_step: None }) else {
+        panic!("run")
+    };
     settle(&mut core);
 
     let note = Some("  Add the numbers.  ".to_string());
@@ -1399,7 +1407,7 @@ fn a_failed_step_goes_on_to_its_branch() {
         Step { id: StepId(3), next: Next::Step(StepId(2)), ..Step::ask(grace, "Write it instead.") },
     ];
     let flow = create_workflow(&mut core, WorkflowSpec { steps, ..report_workflow(launch, stuck, None) });
-    core.execute(Command::RunWorkflow { workflow: flow }).unwrap();
+    core.execute(Command::RunWorkflow { workflow: flow, from_step: None }).unwrap();
     settle(&mut core);
 
     assert_eq!(core.active_run(flow).map(|r| (r.status, r.step)), Some((RunStatus::AwaitingApproval, 1)));
@@ -1426,7 +1434,7 @@ fn a_step_that_keeps_coming_round_stops_the_run() {
         ..Step::ask(stuck, "")
     };
     let flow = create_workflow(&mut core, WorkflowSpec { steps: vec![retry], ..report_workflow(launch, stuck, None) });
-    core.execute(Command::RunWorkflow { workflow: flow }).unwrap();
+    core.execute(Command::RunWorkflow { workflow: flow, from_step: None }).unwrap();
     settle(&mut core);
     assert_eq!(status_of(&core, flow), Some(RunStatus::Failed));
     let said = notices(&core, launch);
@@ -1462,7 +1470,9 @@ fn a_runs_path_records_each_step_and_how_it_went() {
     let ada = create(&mut core, spec("Ada", dir.path(), ""));
     let launch = group(&mut core, "launch", &[ada]);
     let report = create_workflow(&mut core, report_workflow(launch, ada, None));
-    let Ok(Outcome::RunStarted(run)) = core.execute(Command::RunWorkflow { workflow: report }) else { panic!("run") };
+    let Ok(Outcome::RunStarted(run)) = core.execute(Command::RunWorkflow { workflow: report, from_step: None }) else {
+        panic!("run")
+    };
     settle(&mut core);
     assert_eq!(path_of(core.active_run(report)), [(1, 1, StepOutcome::Done), (2, 2, StepOutcome::Waiting)]);
 
@@ -1481,7 +1491,9 @@ fn a_rejection_loop_is_kept_in_the_path_with_its_note() {
     let ada = create(&mut core, spec("Ada", dir.path(), ""));
     let launch = group(&mut core, "launch", &[ada]);
     let report = create_workflow(&mut core, report_with_rework(launch, ada));
-    let Ok(Outcome::RunStarted(run)) = core.execute(Command::RunWorkflow { workflow: report }) else { panic!("run") };
+    let Ok(Outcome::RunStarted(run)) = core.execute(Command::RunWorkflow { workflow: report, from_step: None }) else {
+        panic!("run")
+    };
     settle(&mut core);
     let note = Some("  Add the numbers.  ".to_string());
     core.execute(Command::AnswerApproval { run, step: None, approve: false, note }).unwrap();
@@ -1520,7 +1532,7 @@ fn a_failed_step_and_the_branch_it_took_are_both_in_the_path() {
         Step { id: StepId(3), next: Next::Step(StepId(2)), ..Step::ask(grace, "Write it instead.") },
     ];
     let flow = create_workflow(&mut core, WorkflowSpec { steps, ..report_workflow(launch, stuck, None) });
-    core.execute(Command::RunWorkflow { workflow: flow }).unwrap();
+    core.execute(Command::RunWorkflow { workflow: flow, from_step: None }).unwrap();
     settle(&mut core);
 
     let path = path_of(core.active_run(flow));
@@ -1538,7 +1550,7 @@ fn a_cancelled_run_ends_its_step_stopped() {
     let ada = create(&mut core, spec("Ada", dir.path(), ""));
     let launch = group(&mut core, "launch", &[ada]);
     let report = create_workflow(&mut core, report_workflow(launch, ada, None));
-    core.execute(Command::RunWorkflow { workflow: report }).unwrap();
+    core.execute(Command::RunWorkflow { workflow: report, from_step: None }).unwrap();
     core.execute(Command::Cancel { channel: launch }).unwrap();
     settle(&mut core);
     assert_eq!(path_of(core.last_run(report)), [(1, 1, StepOutcome::Stopped)]);
@@ -1553,13 +1565,13 @@ fn a_restart_keeps_the_path_and_fails_a_step_it_cut_short() {
         let ada = create(&mut core, spec("Ada", dir.path(), ""));
         let launch = group(&mut core, "launch", &[ada]);
         let waiting = create_workflow(&mut core, report_workflow(launch, ada, None));
-        core.execute(Command::RunWorkflow { workflow: waiting }).unwrap();
+        core.execute(Command::RunWorkflow { workflow: waiting, from_step: None }).unwrap();
         settle(&mut core);
         assert_eq!(status_of(&core, waiting), Some(RunStatus::AwaitingApproval));
         // Started as Rtveli closes: its first step is under way.
         let cut_short =
             create_workflow(&mut core, WorkflowSpec { name: "Notes".into(), ..report_workflow(launch, ada, None) });
-        core.execute(Command::RunWorkflow { workflow: cut_short }).unwrap();
+        core.execute(Command::RunWorkflow { workflow: cut_short, from_step: None }).unwrap();
         (waiting, cut_short)
     };
 
@@ -1594,7 +1606,7 @@ fn a_restart_between_one_step_ending_and_the_next_starting_fails_the_run_on_its_
     // as started: the run still on step 1, its path's last step closed.
     {
         let mut store = rtveli_store::Store::open(&db).unwrap();
-        let mut run = store.create_run(report, RunTrigger::Manual, None).unwrap();
+        let mut run = store.create_run(report, RunTrigger::Manual, None, None).unwrap();
         run.step_id = first;
         run.path.push(RunStep {
             step: first,
@@ -1629,7 +1641,7 @@ fn a_restart_keeps_count_of_how_often_each_step_ran() {
         let ada = create(&mut core, spec("Ada", dir.path(), ""));
         let launch = group(&mut core, "launch", &[ada]);
         let report = create_workflow(&mut core, report_with_rework(launch, ada));
-        core.execute(Command::RunWorkflow { workflow: report }).unwrap();
+        core.execute(Command::RunWorkflow { workflow: report, from_step: None }).unwrap();
         settle(&mut core);
         for _ in 0..3 {
             reject(&mut core, report);
@@ -1681,7 +1693,7 @@ fn decided(question: &str) -> (Core, ChannelId, WorkflowId, tempfile::TempDir) {
     );
     spec.steps[1].next = Next::End;
     let flow = create_workflow(&mut core, spec);
-    core.execute(Command::RunWorkflow { workflow: flow }).unwrap();
+    core.execute(Command::RunWorkflow { workflow: flow, from_step: None }).unwrap();
     settle(&mut core);
     (core, launch, flow, dir)
 }
@@ -1714,7 +1726,7 @@ fn a_decide_step_answered_no_without_a_branch_stops_the_run() {
     let launch = group(&mut core, "launch", &[ada]);
     let decide = StepKind::Decide { agent: ada, question: "answer n".into(), on_no: None };
     let flow = create_workflow(&mut core, gate(launch, vec![decide]));
-    core.execute(Command::RunWorkflow { workflow: flow }).unwrap();
+    core.execute(Command::RunWorkflow { workflow: flow, from_step: None }).unwrap();
     settle(&mut core);
     assert_eq!(status_of(&core, flow), Some(RunStatus::Cancelled));
     assert_eq!(path_of(core.last_run(flow)), [(1, 1, StepOutcome::Decided { yes: false })]);
@@ -1775,8 +1787,8 @@ fn a_decide_step_that_falls_back_mid_turn_is_still_asked_and_still_branches() {
         &mut core,
         WorkflowSpec { name: "Answered".into(), ..decides(review, grace, "Is it ready?\nanswer No, not yet.") },
     );
-    core.execute(Command::RunWorkflow { workflow: echoed }).unwrap();
-    core.execute(Command::RunWorkflow { workflow: answered }).unwrap();
+    core.execute(Command::RunWorkflow { workflow: echoed, from_step: None }).unwrap();
+    core.execute(Command::RunWorkflow { workflow: answered, from_step: None }).unwrap();
     settle(&mut core);
 
     let resumed = replies(&core, launch, ada).pop().unwrap_or_default();
@@ -1802,7 +1814,7 @@ fn a_decide_reads_the_turn_of_the_agent_it_asked_when_the_step_changes_agent_mid
     let launch = group(&mut core, "launch", &[ada, grace]);
     let decide = |agent| StepKind::Decide { agent, question: "answer Yes, ship it.".into(), on_no: None };
     let flow = create_workflow(&mut core, gate(launch, vec![decide(ada)]));
-    core.execute(Command::RunWorkflow { workflow: flow }).unwrap();
+    core.execute(Command::RunWorkflow { workflow: flow, from_step: None }).unwrap();
     // Ada's turn is under way when the step is given to Grace.
     let mut edited = core.workflow(flow).unwrap().spec.clone();
     edited.steps[0].kind = decide(grace);
@@ -1827,8 +1839,8 @@ fn two_decides_for_one_agent_each_read_only_their_own_turn() {
     // The fake agent echoes this one, which is no answer; Ship's yes comes after this step was
     // posted, but in another turn.
     let ready = create_workflow(&mut core, asks("Ready", "Is it ready?"));
-    core.execute(Command::RunWorkflow { workflow: ship }).unwrap();
-    core.execute(Command::RunWorkflow { workflow: ready }).unwrap();
+    core.execute(Command::RunWorkflow { workflow: ship, from_step: None }).unwrap();
+    core.execute(Command::RunWorkflow { workflow: ready, from_step: None }).unwrap();
     settle(&mut core);
     assert_eq!(status_of(&core, ship), Some(RunStatus::Done));
     assert_eq!(status_of(&core, ready), Some(RunStatus::Failed));
@@ -1868,7 +1880,7 @@ fn a_no_tells_the_step_it_leads_to_what_was_answered() {
     );
     spec.steps[1].next = Next::End;
     let flow = create_workflow(&mut core, spec);
-    core.execute(Command::RunWorkflow { workflow: flow }).unwrap();
+    core.execute(Command::RunWorkflow { workflow: flow, from_step: None }).unwrap();
     settle(&mut core);
     assert_eq!(status_of(&core, flow), Some(RunStatus::Done));
     // The fake agent echoes the step's prompt.
@@ -1888,7 +1900,7 @@ fn start_waiting(core: &mut Core, launch: ChannelId, wait: WaitFor) -> (Workflow
         core,
         gate(launch, vec![StepKind::Wait { wait }, StepKind::Post { text: "Time's up.".into() }]),
     );
-    core.execute(Command::RunWorkflow { workflow: flow }).unwrap();
+    core.execute(Command::RunWorkflow { workflow: flow, from_step: None }).unwrap();
     settle(core);
     let run = core.active_run(flow).unwrap_or_else(|| panic!("the run didn't wait"));
     assert_eq!(run.status, RunStatus::Running);
@@ -2007,7 +2019,7 @@ fn a_post_step_posts_its_text_and_goes_on_at_once() {
     let post = StepKind::Post { text: "  @Ada, the release starts at noon.  ".into() };
     let approve = StepKind::Approve { text: "Start the release?".into(), on_reject: None };
     let flow = create_workflow(&mut core, gate(launch, vec![post, approve]));
-    core.execute(Command::RunWorkflow { workflow: flow }).unwrap();
+    core.execute(Command::RunWorkflow { workflow: flow, from_step: None }).unwrap();
     assert_eq!(status_of(&core, flow), Some(RunStatus::AwaitingApproval), "on to the next step in one go");
     assert_eq!(path_of(core.active_run(flow)), [(1, 1, StepOutcome::Done), (2, 2, StepOutcome::Waiting)]);
     assert!(notices(&core, launch).contains(&"@Ada, the release starts at noon.".to_string()));
@@ -2022,7 +2034,9 @@ fn a_run_follows_its_step_through_an_edit() {
     let ada = create(&mut core, spec("Ada", dir.path(), ""));
     let launch = group(&mut core, "launch", &[ada]);
     let report = create_workflow(&mut core, report_workflow(launch, ada, None));
-    let Ok(Outcome::RunStarted(run)) = core.execute(Command::RunWorkflow { workflow: report }) else { panic!("run") };
+    let Ok(Outcome::RunStarted(run)) = core.execute(Command::RunWorkflow { workflow: report, from_step: None }) else {
+        panic!("run")
+    };
     settle(&mut core);
 
     // A step goes in before the approval the run waits on.
@@ -2045,7 +2059,9 @@ fn a_run_follows_its_step_through_an_edit() {
     assert!(asked[1].contains("Publish it."), "{}", asked[1]);
 
     // Removing the step a run waits on ends the run.
-    let Ok(Outcome::RunStarted(run)) = core.execute(Command::RunWorkflow { workflow: report }) else { panic!("run") };
+    let Ok(Outcome::RunStarted(run)) = core.execute(Command::RunWorkflow { workflow: report, from_step: None }) else {
+        panic!("run")
+    };
     settle(&mut core);
     let mut edited = core.workflow(report).unwrap().spec.clone();
     edited.steps.remove(2);
@@ -2096,7 +2112,7 @@ fn a_run_stops_when_the_step_it_waits_on_becomes_another_kind() {
     let ada = create(&mut core, spec("Ada", dir.path(), ""));
     let launch = group(&mut core, "launch", &[ada]);
     let report = create_workflow(&mut core, report_workflow(launch, ada, None));
-    core.execute(Command::RunWorkflow { workflow: report }).unwrap();
+    core.execute(Command::RunWorkflow { workflow: report, from_step: None }).unwrap();
     settle(&mut core);
     assert_eq!(core.active_run(report).map(|r| (r.status, r.step_id)), Some((RunStatus::AwaitingApproval, StepId(2))));
 
@@ -2191,7 +2207,7 @@ fn a_step_id_a_past_run_ended_at_is_never_handed_out_again() {
     // A run that ended on step 5, from before the workflow kept its highest id.
     {
         let mut store = rtveli_store::Store::open(&db).unwrap();
-        let mut run = store.create_run(report, RunTrigger::Manual, None).unwrap();
+        let mut run = store.create_run(report, RunTrigger::Manual, None, None).unwrap();
         run.status = RunStatus::Done;
         run.step_id = StepId(5);
         store.update_run(&run).unwrap();
@@ -2232,7 +2248,9 @@ fn an_answer_naming_another_step_is_refused_and_changes_nothing() {
     let ada = create(&mut core, spec("Ada", dir.path(), ""));
     let launch = group(&mut core, "launch", &[ada]);
     let flow = create_workflow(&mut core, two_approvals(launch, ada));
-    let Ok(Outcome::RunStarted(run)) = core.execute(Command::RunWorkflow { workflow: flow }) else { panic!("run") };
+    let Ok(Outcome::RunStarted(run)) = core.execute(Command::RunWorkflow { workflow: flow, from_step: None }) else {
+        panic!("run")
+    };
     settle(&mut core);
     assert_eq!(approvals(&core, launch), [(Some(2), None)], "the card names its step");
 
@@ -2254,7 +2272,9 @@ fn a_second_answer_to_an_approval_the_run_moved_past_is_refused() {
     let ada = create(&mut core, spec("Ada", dir.path(), ""));
     let launch = group(&mut core, "launch", &[ada]);
     let flow = create_workflow(&mut core, two_approvals(launch, ada));
-    let Ok(Outcome::RunStarted(run)) = core.execute(Command::RunWorkflow { workflow: flow }) else { panic!("run") };
+    let Ok(Outcome::RunStarted(run)) = core.execute(Command::RunWorkflow { workflow: flow, from_step: None }) else {
+        panic!("run")
+    };
     settle(&mut core);
 
     let answer = Command::AnswerApproval { run, step: Some(StepId(2)), approve: true, note: None };
@@ -2289,7 +2309,7 @@ fn taking_a_workflow_step_out_of_the_queue_stops_the_run_without_its_branch() {
     ];
     let flow = create_workflow(&mut core, WorkflowSpec { steps, ..report_workflow(launch, ada, None) });
     send(&mut core, launch, "@Ada one [slow]");
-    core.execute(Command::RunWorkflow { workflow: flow }).unwrap();
+    core.execute(Command::RunWorkflow { workflow: flow, from_step: None }).unwrap();
     let step = core.waiting(ada, launch).last().map(|w| w.id).unwrap_or_else(|| panic!("the step isn't waiting"));
     core.execute(Command::CancelQueued { channel: launch, item: step }).unwrap();
     assert_eq!(status_of(&core, flow), Some(RunStatus::Cancelled));
@@ -2309,7 +2329,9 @@ fn a_note_with_an_approval_is_dropped() {
     let ada = create(&mut core, spec("Ada", dir.path(), ""));
     let launch = group(&mut core, "launch", &[ada]);
     let report = create_workflow(&mut core, report_workflow(launch, ada, None));
-    let Ok(Outcome::RunStarted(run)) = core.execute(Command::RunWorkflow { workflow: report }) else { panic!("run") };
+    let Ok(Outcome::RunStarted(run)) = core.execute(Command::RunWorkflow { workflow: report, from_step: None }) else {
+        panic!("run")
+    };
     settle(&mut core);
     core.execute(Command::AnswerApproval { run, step: None, approve: true, note: Some("Lovely charts.".into()) })
         .unwrap();
@@ -2370,7 +2392,7 @@ fn workflows_are_saved_and_numbered_by_the_chain_then_the_branches() {
     let saved: Vec<_> = saved.iter().map(|(t, n)| (t.as_str(), *n)).collect();
     assert_eq!(saved, [("A", Next::Following), ("B", Next::End), ("D", Next::End), ("C", Next::Step(StepId(4)))]);
 
-    core.execute(Command::RunWorkflow { workflow: flow }).unwrap();
+    core.execute(Command::RunWorkflow { workflow: flow, from_step: None }).unwrap();
     settle(&mut core);
     let said = notices(&core, launch);
     assert!(said.iter().any(|n| n.contains("goes on to step 3: step 1 didn't finish")), "{said:?}");
@@ -3838,7 +3860,7 @@ fn a_workflows_step_cant_be_steered() {
             start_at: None,
         },
     );
-    core.execute(Command::RunWorkflow { workflow: check }).unwrap();
+    core.execute(Command::RunWorkflow { workflow: check, from_step: None }).unwrap();
     wait_until(&mut core, |c| !c.permissions(launch).is_empty());
     let before = core.messages(launch).len();
 

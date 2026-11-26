@@ -19,6 +19,7 @@ fn the_web_client_parses() {
         "workflow_kinds.js",
         "workflow_split.js",
         "workflow_start.js",
+        "workflow_tools.js",
     ] {
         let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/web").join(file);
         let Ok(out) = Command::new("node").arg("--check").arg(&script).output() else {

@@ -250,8 +250,8 @@ extension WorkflowState {
 
 extension Run {
     /// What started it, first in its steps on the desktop and the web client: "Started by GitHub:
-    /// #42 Fix the booking time", "Started by a webhook", "Started by hand", "Started on schedule".
-    /// Nil from servers that don't say.
+    /// #42 Fix the booking time", "Started by a webhook", "Started by hand", "Started at step 3 by
+    /// hand", "Started on schedule". Nil from servers that don't say.
     public var startedWords: String? { startedWords(tr) }
 
     func startedWords(_ say: (String) -> String) -> String? {
@@ -262,7 +262,10 @@ extension Run {
         case "webhook":
             return summary.isEmpty ? say(mark("Started by a webhook")) : fill(say(mark("Started by a webhook: {summary}")), ["summary": summary])
         case "schedule": return say(mark("Started on schedule"))
-        case "manual": return say(mark("Started by hand"))
+        case "manual":
+            // Started at a later step: its number then is the first on the path.
+            guard fromStep != nil, let number = path?.first?.number else { return say(mark("Started by hand")) }
+            return fill(say(mark("Started at step {number} by hand")), ["number": String(number)])
         case nil: return nil
         default: return say(mark("Started some other way"))
         }

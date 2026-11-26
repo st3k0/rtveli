@@ -406,7 +406,8 @@ none).
   lines and keys; `web/workflow_pointer.js` for the mouse, pen and touch; `web/workflow_panel.js` for
   the panel, the footer and saving; `web/workflow_runs.js` for runs on the cards; `web/workflow_undo.js`
   for undo and redo; `web/workflow_select.js` for selecting several and duplicating;
-  `web/workflow_start.js` for the Start panel and the Insert field menu; `web/workflow.css`
+  `web/workflow_start.js` for the Start panel and the Insert field menu; `web/workflow_tools.js`
+  for the start chooser, the Agents group, Export and Run from this step; `web/workflow.css`
   for their styles). Pressing Start on either canvas opens the Start panel (`ui/workflow_start.rs`
   on the desktop), where the trigger is chosen and its words for the Start card, the sidebar and the
   phone come from (`start_words`, `startWords()`, the iOS `Trigger.words`). Under each step's text,
@@ -451,6 +452,43 @@ none).
   A run on a Wait step shows "Waiting until 09:12" on its card, from its thread's `resume_at`; a
   live run marks every thread's card (`ui/workflow_live.rs`), a Join with its arrived lines ("1 of
   2 here"), and the step list adds the line's letter to a step on one ("Step 3B").
+- **Files and templates** (`rtveli_core::workflow_file`). A workflow file
+  (`<name>.rtveli-workflow.json`, `file_name`) is a spec with nothing that only means something in
+  the workspace it came from: agents by name rather than id, the channel's name only as a hint
+  (`hinted_channel`), no paused state, and a webhook trigger without its address. It keeps the
+  steps' ids, links and places, and a version (`FILE_VERSION`). `to_file` writes one from a saved
+  workflow (refusing a step with no agent); `from_file` reads one and checks it whole, so every
+  error is one sentence for the person: not a workflow file, saved by a newer Rtveli, damaged
+  (a `Damage` saying where, which the desktop words itself), over 256 KB (`MAX_FILE_BYTES`, also
+  the server's body limit for it), or over 200 steps (`MAX_FILE_STEPS`). A Run at once inside
+  another is damage there, before laying the steps out goes into it, and cards placed further out
+  than `MAX_FILE_PLACE` are brought in. A trigger this build
+  doesn't know reads as none, with `trigger_unknown` set so the editor says so.
+  Each distinct agent name is a `Slot`; `suggest` picks a first agent for each from the channel's
+  members (`members_of`): the one with that name, ignoring case, else the channel's only agent,
+  else none. `into_spec` turns the file and the picks into a spec for `CreateWorkflow`, refusing
+  while a slot is empty ("Choose an agent for “Writer”."); an import starts paused
+  (`Origin::Import`), a template not. Templates (`workflow_templates`, in
+  `workflow_file/templates.rs`) are files built in, with roles (Writer, Reviewer, Developer) as
+  their agent names, so one path serves both. The core never reads or writes files: the desktop
+  app does (`app/workflow_tools.rs`, with the chooser and the Agents group in
+  `ui/workflow_starter.rs`). The web client asks the server, which runs the same functions, for
+  the templates, to read an uploaded file and to match slots to a channel; it fills its editor
+  from the file and the picks itself (`web/workflow_tools.js`) and saves with `create_workflow`.
+  A new workflow's editor starts on the chooser; choosing is one undo step, so Undo brings it back.
+  An import opens in the channel the file names when there's a group by that name. Changing the
+  channel calls `suggest` again, keeping a pick made by hand while the new channel has that agent.
+- **Running from a step.** `Command::RunWorkflow { from_step }` starts a run at that step instead
+  of the first (`start_at` in `core/workflows.rs`). It refuses a Wait for all ("A run can't start
+  at a Wait for all. …") and a step nothing leads to ("Nothing leads to step 3, so a run can't
+  start there. Connect it first."). A step on one line of a Run at once starts the run on that
+  line's thread alone, so the Join waits only for it and then goes on. The run is by hand, with
+  no event, so trigger fields are empty; it keeps the step in `Run.from_step`, and clients say
+  "Started at step 3 by hand" (its number is the first in the path) and "{time} by hand, from step
+  3" in Past runs, and, when a step it reaches reads a trigger field of a workflow GitHub or a
+  webhook starts, "Trigger fields such as {{trigger.title}} are empty in this run." The editors
+  offer it in a step's panel and the card's right-click menu (with Duplicate and Remove), saving
+  first when the draft has changes, and not while a run is going.
 - **Undo.** Both editors keep a history of whole drafts (at most 100) for the workflow being edited:
   each change to the draft is one step, typing in one field is one step per visit, and arrow moves of
   the selected cards join until the selection changes. The camera, the selection and runs aren't in
@@ -468,7 +506,8 @@ none).
   waiting, done, approved, rejected with the note, failed with why, stopped). They're stored in
   `workflow_run_steps` (migration 28), written with the run in one transaction, so a branch or a
   loop is just the next entry; runs from before have an empty path. A run on a `Wait` step keeps
-  when it goes on in `Run.resume_at` (migration 29), so the wait outlasts a restart. Its threads are
+  when it goes on in `Run.resume_at` (migration 29), so the wait outlasts a restart. A run started
+  part-way keeps that step in `Run.from_step` (migration 33). Its threads are
   in `Run.threads`, stored as JSON in `workflow_runs.threads`, and each path entry names its thread
   (`RunStep.thread`, both migration 30); `step`, `step_id`, `status` and `resume_at` sum them up for
   clients that show one place: the first line still going, and awaiting approval only when every
@@ -558,7 +597,13 @@ client of it like the window.
   `CreateHook` answers its token once, as saving a workflow that starts from its webhook, or
   `RenewWorkflowHook`, does the workflow's), `POST /api/workflows/{id}/hook/{token}` takes a
   workflow webhook's delivery with no sign-in (`201` with the run it started, `202` with why it was
-  ignored, `404` for a wrong token; over 1 MB, up to 2 MB, it's kept as ignored), `/api/people` invites and removes people (the owner's;
+  ignored, `404` for a wrong token; over 1 MB, up to 2 MB, it's kept as ignored),
+  `GET /api/workflow-templates` the templates with their slots (anyone signed in), and, for owners
+  only, workflow files: `GET /api/workflows/{id}/file` downloads one, `POST /api/workflow-file`
+  reads an upload (up to 256 KB) into the file, its slots and first picks, `POST
+  /api/workflow-file/match` matches a file's slots to another channel (the same `workflow_file`
+  functions the desktop app calls; the web fills its editor from the file itself and saves with
+  `create_workflow`), `/api/people` invites and removes people (the owner's;
   everyone reads the people in the `Snapshot`, so the desktop app's `Workspace::team` is always
   current, and `invite_member` and `remove_member` call this; this computer's `Core` has neither),
   and `GET /api/events` is a WebSocket that sends the version and pings every 25 seconds so proxies
@@ -576,8 +621,8 @@ client of it like the window.
   never send to the server.
 - **Who wrote it.** Each command runs with `Core::execute_as(Author::Person(..), command)`, so
   messages carry their author and agents' prompts say "Lela wrote, mentioning you".
-- **Roles.** Members may send, answer permission questions and approvals, run workflows and stop
-  work. Budgets and letting a held agent continue are the owner's, since they spend the
+- **Roles.** Members may send, answer permission questions and approvals, run workflows (from a
+  step too, though the clients offer that to owners) and stop work. Budgets and letting a held agent continue are the owner's, since they spend the
   workspace's money. Everything else (agents, channels, workflows, people) is the owner's, because an agent's
   command and folder run on the server: whoever can make an agent can run any program there.
 - **The web client** (`src/web`) is three files compiled into the binary: no build step, no
@@ -1079,7 +1124,7 @@ One SQLite file, WAL mode, foreign keys on. Migrations are SQL strings applied i
 | `channel_members` | channel, agent, position |
 | `messages` | channel, author (JSON, with the agent's name at the time), kind, body (JSON), time |
 | `workflows` | name, channel (deleted with it), definition (JSON: trigger, steps, paused), last fired |
-| `workflow_runs` | workflow, trigger (schedule or by hand), status, step, start and end; what started one from GitHub or a webhook (`event`, JSON, migration 32; those runs keep "by hand" in `trigger`, and the event's kind says which) |
+| `workflow_runs` | workflow, trigger (schedule or by hand), status, step, start and end; what started one from GitHub or a webhook (`event`, JSON, migration 32; those runs keep "by hand" in `trigger`, and the event's kind says which); the step a run by hand started at (`from_step`, migration 33) |
 | `workflow_hooks` | a workflow's webhook: the token's hash (deleted with the workflow) |
 | `workflow_watches` | a GitHub trigger's watching: since when, and the highest issue or pull request number seen (deleted with the workflow) |
 | `workflow_deliveries` | each workflow's latest deliveries or items seen on GitHub and what came of each (JSON; deleted with the workflow) |
