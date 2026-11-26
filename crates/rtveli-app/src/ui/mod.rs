@@ -132,6 +132,11 @@ fn retone(kit: &mut Kit, dark: bool, accent: Accent) {
     // A neutral button on a card (or on a card's subtle fill) needs a face of its own in the dark:
     // the card's colour with only a hairline made "Edit agent" and "Remember" look like labels.
     c.bg_button_neutral = if dark { oklch(0.29, 0.008, 300.0) } else { card };
+    // A switch that's off is drawn on `layer_04`, which the neutral light kit makes white: its
+    // white knob on that showed no track at all. A grey as the system's own.
+    if !dark {
+        c.layer_04 = oklch(0.88, 0.005, 300.0);
+    }
     if dark {
         c.border_weak = Color::WHITE.alpha(0.08);
         c.border_muted = Color::WHITE.alpha(0.08);
