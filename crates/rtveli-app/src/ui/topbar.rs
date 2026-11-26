@@ -126,6 +126,7 @@ pub fn workspace_tile(app: &App, k: &Kit) -> El {
         .role("button")
         .label(name.clone())
         .help(format!("{name}\n{state}"))
+        .help_side(rune::Side::Right)
         .focusable(true)
         .expanded(app.workspace_menu)
         .size(40.0, 40.0)

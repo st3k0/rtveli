@@ -1433,6 +1433,26 @@ fn the_rail_switches_the_list_and_shows_providers_and_settings() {
 }
 
 #[test]
+fn a_rail_button_names_itself_beside_it_on_hover() {
+    let mut rt = preview(scenes::chat);
+    let Some(button) = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("rail-agents")).map(|e| e.rect)
+    else {
+        panic!("no `rail-agents` on screen")
+    };
+    let (x, y) = (button[0] + button[2] / 2.0, button[1] + button[3] / 2.0);
+    rt.pointer_move(x, y);
+    // Past the tooltip's delay.
+    for _ in 0..60 {
+        rt.frame(1.0 / 60.0);
+    }
+    let Some((words, [tx, ty, _, th])) = rt.help_tooltip() else { panic!("no tooltip after resting on the button") };
+    assert_eq!(words, "Agents");
+    // On a vertical rail it opens to the right, not over the button below.
+    assert!(tx >= button[0] + button[2], "the tooltip starts right of the button ({tx} vs {button:?})");
+    assert!(ty < y && ty + th > y, "the tooltip lines up with the button ({ty}+{th} around {y})");
+}
+
+#[test]
 fn the_side_panes_fold_away_and_come_back() {
     let mut rt = preview(scenes::chat);
     assert_on_screen(&rt, &["left", "sidebar", "right", "details", "details-agent", "edit-agent", "usage"]);

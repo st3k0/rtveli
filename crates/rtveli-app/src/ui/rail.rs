@@ -5,7 +5,7 @@
 use rtveli_core::Status;
 use rtveli_core::model::ProviderKind;
 use rtveli_i18n::{mark, tr, trf};
-use rune::{Color, El, Icon, col, el, icon, row, spacer};
+use rune::{Color, El, Icon, Side, col, el, icon, row, spacer};
 use rune_kit::{Kit, Menu, MenuItem, Placement};
 
 use super::{icons, logos};
@@ -81,6 +81,7 @@ fn create_button(app: &App, k: &Kit) -> El {
         .role("button")
         .label(label.clone())
         .help(label)
+        .help_side(Side::Right)
         .focusable(true)
         .expanded(app.create_menu)
         .size(TILE, TILE)
@@ -222,6 +223,7 @@ fn tile(key: &str, label: &str, face: El, chosen: bool, press: impl Fn(&mut App)
         .role("button")
         .label(label.to_string())
         .help(label.to_string())
+        .help_side(Side::Right)
         .focusable(true)
         .size(TILE, TILE)
         .radius(10.0)
@@ -286,6 +288,7 @@ fn provider(app: &App, kind: ProviderKind, k: &Kit) -> El {
         .role("button")
         .label(help.clone())
         .help(help)
+        .help_side(Side::Right)
         .focusable(true)
         .size(TILE, TILE)
         .radius(10.0)
