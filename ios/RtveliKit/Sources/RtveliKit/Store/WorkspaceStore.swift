@@ -84,6 +84,14 @@ public final class WorkspaceStore {
     /// A note under the composer of one chat: nobody was mentioned.
     public private(set) var hint: (channel: ChannelID, text: String)?
     public var drafts: [ChannelID: Draft] = [:]
+    /// Side questions' cards opened in each chat that haven't been asked yet (the server holds
+    /// those that have), and the one in front: in memory, as the other clients keep them.
+    public private(set) var asidesOpen: [ChannelID: [AgentID]] = [:]
+    public private(set) var asideFront: [ChannelID: AgentID] = [:]
+    /// Why the server refused a side question just asked, by agent.
+    public private(set) var asideRefused: [AgentID: String] = [:]
+    /// The agents asked on the side, the latest last, as asked here (the server doesn't say when).
+    @ObservationIgnored private var asideRecent: [AgentID] = []
     public private(set) var loadingEarlier = false
     /// Files on their way to the server.
     public private(set) var uploading = 0
@@ -406,6 +414,143 @@ public final class WorkspaceStore {
         if case .sent(let to) = outcome, to.isEmpty, snapshot?.channel(channel)?.kind == .group {
             hint = (channel, tr("No agent was mentioned, so nobody will answer. Type @ and a name, or @all."))
         }
+    }
+
+    /// Send what's written in a chat as steering: into the turn its one agent is on, which carries
+    /// on with it in mind. Where nothing runs to steer it's sent as usual. Refused, the words come
+    /// back to the box with why under it.
+    public func steer(in channel: ChannelID) async {
+        guard let snapshot, let state = snapshot.channel(channel), let draft = drafts[channel], draft.canSend else { return }
+        guard let steering = snapshot.steering(in: state, draft: draft) else { return await send(in: channel) }
+        if case .step = steering {
+            hint = (channel, tr("You can't steer a workflow step. Send puts this in the queue."))
+            return
+        }
+        if let why = steering.why(snapshot) {
+            hint = (channel, why)
+            return
+        }
+        guard let api else { return }
+        let name = snapshot.agentName(steering.agent)
+        let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        drafts[channel] = nil
+        hint = nil
+        let command = Command.steer(
+            channel: channel, text: text, attachments: draft.attachments.map(\.id), replyTo: draft.replyingTo?.message)
+        let session = session
+        let result = await attempt { () async throws(APIError) in try await api.run(command) }
+        guard session == self.session else { return }
+        switch result {
+        case .success:
+            banner = nil
+            loop?.request()
+        case .failure(.unauthorized(let message)):
+            signOut(message)
+        case .failure(let error):
+            hint = (channel, trf("Couldn't steer {name}: {reason}", ["name": name, "reason": error.message]))
+            var now = drafts[channel] ?? Draft()
+            if now.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { now.text = text }
+            if now.replyingTo == nil { now.replyingTo = draft.replyingTo }
+            if now.attachments.isEmpty { now.attachments = draft.attachments }
+            if self.snapshot?.channel(channel) != nil { drafts[channel] = now }
+        }
+    }
+
+    // Side questions: ask an agent about a chat without adding to it. Only the one who asks sees
+    // the answer, on a card over the composer, and it isn't kept.
+
+    /// The agents with a card in `channel`: those asked (the server's), then those opened here.
+    public func asideAgents(in channel: ChannelID) -> [AgentID] {
+        var out = snapshot?.sideQuestions(in: channel).map(\.agent) ?? []
+        for id in asidesOpen[channel] ?? [] where !out.contains(id) { out.append(id) }
+        // Only agents still in the chat.
+        let members = snapshot?.channel(channel)?.members ?? []
+        return out.filter { members.contains($0) }
+    }
+
+    /// The agent whose card shows in `channel`, if any: the one brought to the front, otherwise
+    /// the one asked most lately.
+    public func shownAside(in channel: ChannelID) -> AgentID? {
+        let agents = asideAgents(in: channel)
+        if let front = asideFront[channel], agents.contains(front) { return front }
+        let recent = { (id: AgentID) in self.asideRecent.firstIndex(of: id) ?? -1 }
+        return agents.reduce(nil) { best, id in best.map { recent(id) >= recent($0) ? id : $0 } ?? id }
+    }
+
+    /// Open `agent`'s card: in the open chat if it's there, otherwise in its own chat, which
+    /// opens. A card it has already comes to the front. Returns the chat it's in.
+    @discardableResult
+    public func openAside(_ agent: AgentID) -> ChannelID? {
+        let here = channel.flatMap { $0.members.contains(agent) ? $0.id : nil }
+        guard let target = here ?? snapshot?.agent(agent)?.directChannel else { return nil }
+        if target != selected { open(target) }
+        if !(asidesOpen[target] ?? []).contains(agent) { asidesOpen[target, default: []].append(agent) }
+        asideFront[target] = agent
+        return target
+    }
+
+    /// Bring another card in `channel` to the front.
+    public func frontAside(_ agent: AgentID, in channel: ChannelID) {
+        asideFront[channel] = agent
+    }
+
+    /// Ask `agent`, on the side, about `channel`. A refusal shows on its card.
+    public func askAside(_ agent: AgentID, in channel: ChannelID, text: String) async {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let api, !text.isEmpty else { return }
+        asideRefused[agent] = nil
+        asideRecent.removeAll { $0 == agent }
+        asideRecent.append(agent)
+        if !(asidesOpen[channel] ?? []).contains(agent) { asidesOpen[channel, default: []].append(agent) }
+        asideFront[channel] = agent
+        let session = session
+        let result = await attempt { () async throws(APIError) in
+            try await api.run(.askSideQuestion(channel: channel, agent: agent, text: text))
+        }
+        guard session == self.session else { return }
+        switch result {
+        case .success: loop?.request()
+        case .failure(.unauthorized(let message)): signOut(message)
+        case .failure(let error): asideRefused[agent] = error.message
+        }
+    }
+
+    /// Ask on the side from the box: what's written is asked of the one agent it goes to, and the
+    /// box clears. Returns that agent, whose card is open now; nil when it goes to several or none.
+    @discardableResult
+    public func askAsideFromComposer(in channel: ChannelID) async -> AgentID? {
+        guard let snapshot, let state = snapshot.channel(channel) else { return nil }
+        guard drafts[channel]?.several == nil else {
+            hint = (channel, tr("Ask on the side needs one agent: type @ and a name."))
+            return nil
+        }
+        let draft = drafts[channel] ?? Draft()
+        guard let agent = chipAgent(in: state, text: draft.text, replyingTo: draft.replyingTo, snapshot: snapshot) else {
+            hint = (channel, tr("Ask on the side needs one agent: type @ and a name."))
+            return nil
+        }
+        openAside(agent)
+        let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let asking = snapshot.sideQuestions(in: channel).contains { $0.agent == agent && $0.isAsking }
+        guard !text.isEmpty, !asking else { return agent }
+        drafts[channel]?.text = ""
+        await askAside(agent, in: channel, text: text)
+        return agent
+    }
+
+    /// Stop the answer coming; the card keeps what came, marked stopped.
+    public func stopAside(_ agent: AgentID) async {
+        await run(.stopSideQuestion(agent: agent))
+    }
+
+    /// Put the card away, stopping an answer still coming: the answer isn't kept.
+    public func closeAside(_ agent: AgentID, in channel: ChannelID) async {
+        asidesOpen[channel]?.removeAll { $0 == agent }
+        if asideFront[channel] == agent { asideFront[channel] = nil }
+        asideRefused[agent] = nil
+        guard snapshot?.sideQuestions(in: channel).contains(where: { $0.agent == agent }) == true else { return }
+        snapshot?.sideQuestions.removeAll { $0.agent == agent }
+        await run(.dismissSideQuestion(agent: agent))
     }
 
     /// Ask several, or stop: the message then goes to the first two agents here at once, each on

@@ -97,8 +97,9 @@ public struct AgentRef: Decodable, Hashable, Sendable {
 
 /// What an entry holds, tagged by `type`.
 public enum MessageBody: Decodable, Hashable, Sendable {
-    /// Something a person wrote, with the files they attached.
-    case user(text: String, attachments: [Attachment], replyTo: Reply?, edited: Timestamp?)
+    /// Something a person wrote, with the files they attached; `steered`, the agents that took it
+    /// into the turn they were already on, as guidance for that work, rather than as a turn of its own.
+    case user(text: String, attachments: [Attachment], replyTo: Reply?, edited: Timestamp?, steered: [AgentID] = [])
     /// An agent's visible reply.
     case agent(text: String)
     /// An agent's reasoning.
@@ -128,7 +129,7 @@ public enum MessageBody: Decodable, Hashable, Sendable {
     case unknown(type: String, text: String?)
 
     enum CodingKeys: String, CodingKey {
-        case type, text, attachments, edited, to, task, branch, commit, files, insertions, deletions, workflow, run
+        case type, text, attachments, edited, steered, to, task, branch, commit, files, insertions, deletions, workflow, run
         case approved, note, options, answer, steps, state, by, attempts, kept, step
         case replyTo = "reply_to"
     }
@@ -143,7 +144,8 @@ public enum MessageBody: Decodable, Hashable, Sendable {
                 text: try text(),
                 attachments: try c.decodeIfPresent(Lossy<Attachment>.self, forKey: .attachments)?.items ?? [],
                 replyTo: try? c.decodeIfPresent(Reply.self, forKey: .replyTo),
-                edited: try? c.decodeIfPresent(Timestamp.self, forKey: .edited))
+                edited: try? c.decodeIfPresent(Timestamp.self, forKey: .edited),
+                steered: (try? c.decodeIfPresent([AgentID].self, forKey: .steered)) ?? [])
         case "agent": self = .agent(text: try text())
         case "thought": self = .thought(text: try text())
         case "tool": self = .tool(try ToolCall(from: decoder))
@@ -218,7 +220,7 @@ public enum MessageBody: Decodable, Hashable, Sendable {
     /// The words of an entry that has words (a handoff's task); nil for a tool call.
     public var text: String? {
         switch self {
-        case .user(let text, _, _, _), .agent(let text), .thought(let text), .notice(let text), .error(let text),
+        case .user(let text, _, _, _, _), .agent(let text), .thought(let text), .notice(let text), .error(let text),
             .handoff(_, let text, _), .workflowStep(_, _, _, let text), .approval(_, _, _, let text, _, _),
             .question(let text, _, _), .plan(let text, _, _, _), .attempts(let text, _, _, _):
             text

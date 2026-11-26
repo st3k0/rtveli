@@ -11,10 +11,10 @@ use rune_kit::{
 };
 
 use super::{avatar, header_bar, message, separator, status_label, style};
-use crate::app::{App, Suggestion};
+use crate::app::{App, Steering, Suggestion};
 
 /// The widest the conversation gets.
-const COLUMN: f32 = super::style::READING;
+pub(super) const COLUMN: f32 = super::style::READING;
 
 pub fn view(app: &App, channel: &Channel, k: &Kit) -> El {
     let mut pane = col()
@@ -25,7 +25,8 @@ pub fn view(app: &App, channel: &Channel, k: &Kit) -> El {
         .child(header(app, channel, k))
         .child(separator(k))
         .child(conversation(app, channel, k))
-        .child(jump_line(app, k));
+        .child(jump_line(app, k))
+        .child(super::aside::line(app, channel, k));
     for (agent, request) in app.core.permissions(channel.id) {
         if let Some(agent) = app.core.agent(agent) {
             pane = pane.child(column(permission(app, agent, request, k)));
@@ -170,6 +171,7 @@ fn conversation(app: &App, channel: &Channel, k: &Kit) -> El {
         .child(list)
         .scroll(ScrollSpec { stick_bottom: true })
         .on_at_bottom(|s: &mut App, at| s.scrolled(at))
+        .on_layout(|s: &mut App, [_, _, _, height]| s.conversation_resized(height))
         .grow(1.0)
         .min_h(0.0)
         .scroll_bar(k)
@@ -448,8 +450,25 @@ fn page_site(app: &App, agent: &Agent, channel: rtveli_core::model::ChannelId, s
         )
 }
 
-/// Who a message here goes to, in a word.
+/// Who a message here goes to, in a word; while it goes to an agent at work, what Return and
+/// ⌘Return do with it.
 fn route_hint(app: &App, channel: &Channel) -> String {
+    let name = |agent: AgentId| app.core.agent(agent).map(|a| a.name().to_string()).unwrap_or_default();
+    match app.steering() {
+        Some(Steering::Ready(agent)) => {
+            return trf(
+                "{name} is working: Return puts this in the queue, {keys} adds it to the work under way.",
+                &[("name", &name(agent)), ("keys", &super::shortcuts::keys("⌘Return"))],
+            );
+        }
+        Some(Steering::Step(agent, workflow)) => {
+            return trf(
+                "{name} is on a step of “{workflow}”, so this waits its turn.",
+                &[("name", &name(agent)), ("workflow", &workflow)],
+            );
+        }
+        Some(Steering::Off(_)) | None => {}
+    }
     // A reply to an agent here goes to it, unless the message names someone.
     if channel.kind == ChannelKind::Group
         && let Some(reply) = &app.replying
@@ -552,6 +571,24 @@ fn composer(app: &App, channel: &Channel, k: &Kit) -> El {
         actions = actions
             .child(Button::new(tr("Stop")).variant(ButtonVariant::GhostMuted).on_press(App::stop).build(k).key("stop"));
     }
+    if let Some(agent) = app.chip_agent().filter(|_| app.asking_several.is_none()).and_then(|a| app.core.agent(a)) {
+        let help = trf(
+            "Ask {name} on the side: only you see the answer ({keys})",
+            &[("name", agent.name()), ("keys", &super::shortcuts::keys("⌥Return"))],
+        );
+        actions = actions.child(
+            IconButton::new(&super::icons::MESSAGE_CIRCLE_QUESTION)
+                .variant(IconButtonVariant::Ghost)
+                .label(tr("Ask on the side"))
+                .help(help)
+                .on_press(App::aside_from_composer)
+                .build(k)
+                .key("aside-send"),
+        );
+    }
+    if let Some(steering) = app.steering() {
+        actions = actions.child(steer_button(app, &steering, empty, k));
+    }
     actions = actions.child(
         IconButton::new(&super::icons::ARROW_UP)
             .variant(IconButtonVariant::Submit)
@@ -597,6 +634,43 @@ fn composer(app: &App, channel: &Channel, k: &Kit) -> El {
             .w_full()
             .px(style::XS),
     )
+}
+
+/// Steer, beside Send while the message goes to one agent at work: it adds the message to that
+/// work. Off, saying why, for a workflow's step or a message that plans first or picks a model.
+/// In a narrow window it keeps only its icon.
+fn steer_button(app: &App, steering: &Steering, empty: bool, k: &Kit) -> El {
+    let name = app.core.agent(steering.agent()).map(|a| a.name().to_string()).unwrap_or_default();
+    let help = match steering {
+        Steering::Ready(_) => trf(
+            "Add this to what {name} is doing now, without stopping it ({keys})",
+            &[("name", &name), ("keys", &super::shortcuts::keys("⌘Return"))],
+        ),
+        Steering::Off(_) => tr("Steering joins the work under way, so it can't plan first or use another model."),
+        Steering::Step(_, workflow) => trf(
+            "{name} is on a step of “{workflow}”. Steering waits until it's done.",
+            &[("name", &name), ("workflow", workflow)],
+        ),
+    };
+    let disabled = empty || !matches!(steering, Steering::Ready(_));
+    if app.is_narrow() {
+        return IconButton::new(&super::icons::CORNER_DOWN_RIGHT)
+            .variant(IconButtonVariant::Ghost)
+            .label(tr("Steer"))
+            .help(help)
+            .disabled(disabled)
+            .on_press(App::steer)
+            .build(k)
+            .key("steer-send");
+    }
+    Button::new(tr("Steer"))
+        .icon(&super::icons::CORNER_DOWN_RIGHT)
+        .variant(ButtonVariant::Ghost)
+        .help(help)
+        .disabled(disabled)
+        .on_press(App::steer)
+        .build(k)
+        .key("steer-send")
 }
 
 /// Whether the message being written asks for a plan first: the agents it goes to propose their

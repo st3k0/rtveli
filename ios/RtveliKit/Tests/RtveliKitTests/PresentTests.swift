@@ -24,7 +24,7 @@ private func tool(_ id: MessageID, _ title: String, at: Timestamp, status: ToolS
 
 @Test func historyIsGroupedIntoDaysMineTurnsAndEvents() {
     let messages = [
-        Message(id: 1, author: me, at: noon, body: .user(text: "@Rusa fix it", attachments: [], replyTo: nil, edited: nil)),
+        Message(id: 1, author: me, at: noon, body: .user(text: "@Rusa fix it", attachments: [], replyTo: nil, edited: nil, steered: [1])),
         Message(id: 2, author: rusa, at: noon + minute, body: .thought(text: "Hm.")),
         tool(3, "Read src/session.rs", at: noon + minute),
         tool(4, "Edit src/session.rs", at: noon + 2 * minute),
@@ -317,6 +317,42 @@ private func snapshotFixture() throws -> Snapshot { try decode(Snapshot.self, "s
     #expect(snapshot.models(for: 2) == [ModelOption(id: "gpt-6-luna", name: "GPT-6-Luna")])
     #expect(snapshot.models(for: 1).isEmpty)
     #expect(snapshot.agent(1)?.providerModel == "claude-sonnet-4-5" && snapshot.agent(2)?.providerModel == nil)
+}
+
+@Test func steeringIsForOneAgentAtWorkAndNotForAWorkflowsStep() throws {
+    var snapshot = try snapshotFixture()
+    let harvest = try #require(snapshot.channel(1))
+    var draft = WorkspaceStore.Draft()
+    draft.text = "@Rusa use staging"
+    // Rusa works in #harvest, on a step of "Harvest day": that turn can't be steered.
+    #expect(snapshot.steering(in: harvest, draft: draft) == .step(1, "Harvest day"))
+    #expect(snapshot.steering(in: harvest, draft: draft)?.why(snapshot) == "Rusa is on a step of “Harvest day”. Steering waits until it's done.")
+    // Once that run is over, it can; not with a plan first or another model.
+    snapshot.workflows = snapshot.workflows.filter { $0.name != "Harvest day" }
+    #expect(snapshot.steering(in: harvest, draft: draft) == .ready(1))
+    draft.plan = true
+    #expect(snapshot.steering(in: harvest, draft: draft) == .off(1))
+    // An agent that always plans first takes it as a turn of its own too.
+    draft.plan = false
+    snapshot.agents[0].spec?.planFirst = true
+    #expect(snapshot.steering(in: harvest, draft: draft) == .off(1))
+    snapshot.agents[0].spec?.planFirst = false
+    // Nothing to steer: Dato is ready, not working; and two agents are more than one.
+    draft.plan = false
+    draft.text = "@Dato check it"
+    #expect(snapshot.steering(in: harvest, draft: draft) == nil)
+    draft.text = "@Rusa @Dato check it"
+    #expect(snapshot.steering(in: harvest, draft: draft) == nil)
+
+    // Who a steered message went into, as the core says: by name.
+    let both = Message(id: 1, author: me, at: noon, body: .user(text: "@all use staging", attachments: [], replyTo: nil, edited: nil, steered: [1, 2]))
+    let none = Message(id: 2, author: me, at: noon, body: .user(text: "Use staging", attachments: [], replyTo: nil, edited: nil))
+    #expect(snapshot.steeredNames(both) == "Rusa and Dato")
+    #expect(snapshot.steeredNames(none) == nil)
+    // A waiting message with a plan or a model of its own can't be steered in.
+    let waiting = try #require(harvest.sessions.first { $0.agent == 1 }?.waiting)
+    #expect(waiting.map(\.steerable) == [false, false])
+    #expect(waiting.last?.plan == true && waiting.last?.model == "claude-opus-5-5")
 }
 
 @Test func whatIsTypedAtAPairedComputerIsTheComputers() throws {

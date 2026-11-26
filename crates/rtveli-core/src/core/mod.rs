@@ -2,6 +2,7 @@
 //! and agent and channel changes; `turns` runs agent sessions; `team` serves the team tools.
 
 mod activity;
+mod asides;
 mod attachments;
 mod attempts;
 mod branches;
@@ -45,6 +46,7 @@ use rtveli_model::{
 };
 use rtveli_store::{Store, StoreError};
 
+pub use self::asides::{SideQuestion, SideState};
 pub use self::browse::BrowseWork;
 pub use self::pages::{PageCall, site_of, site_rule};
 pub use self::queue::{Waiting, WaitingKind, WorkId};
@@ -110,6 +112,8 @@ pub struct Core {
     crashes: HashMap<SessionKey, u8>,
     /// Sessions asking a provider for its models ([`Core::load_models`]).
     probes: HashMap<ProviderKind, rtveli_agents::Session>,
+    /// Side questions people asked agents, with their sessions while they answer.
+    asides: asides::Asides,
     /// Providers' programs checked for being installed and signed in.
     checks: checks::Checks,
     /// Browse, the person's own browser for agents: where it stands, and setting it up.
@@ -198,6 +202,7 @@ impl Core {
             waking: Vec::new(),
             crashes: HashMap::new(),
             probes: HashMap::new(),
+            asides: HashMap::new(),
             checks: checks::Checks::default(),
             pages: pages::Pages::default(),
             browse: browse::Browse::default(),
@@ -396,6 +401,11 @@ impl Core {
 
     /// Whether anything runs or waits anywhere.
     pub fn any_busy(&self) -> bool {
+        self.work_busy() || self.side_questions_running()
+    }
+
+    /// Whether agents' turns run or wait anywhere, side questions aside.
+    pub(super) fn work_busy(&self) -> bool {
         // Waiting work counts when it's about to run: not held by a budget, nor kept for an
         // agent that stopped and waits to be restarted.
         let about_to_run = |key: &SessionKey| {
@@ -441,6 +451,25 @@ impl Core {
             Command::DeleteChannel { channel } => self.delete_channel(channel).map(done),
             Command::Send { channel, text, attachments, reply_to, model, plan } => {
                 self.send(channel, &text, &attachments, reply_to, model, plan)
+            }
+            Command::Steer { channel, text, attachments, reply_to } => {
+                let outcome = self.steer(channel, &text, &attachments, reply_to)?;
+                self.flush();
+                Ok(outcome)
+            }
+            Command::SteerQueued { channel, item } => {
+                let outcome = self.steer_queued(channel, item)?;
+                self.flush();
+                Ok(outcome)
+            }
+            Command::AskSideQuestion { channel, agent, text } => self.ask_side_question(channel, agent, &text),
+            Command::StopSideQuestion { agent } => {
+                self.stop_side_question(agent);
+                Ok(Outcome::Done)
+            }
+            Command::DismissSideQuestion { agent } => {
+                self.dismiss_side_question(agent);
+                Ok(Outcome::Done)
             }
             Command::SendAttempts { channel, text, attachments, agents } => {
                 self.send_attempts(channel, &text, &attachments, &agents)
@@ -508,6 +537,7 @@ impl Core {
             Command::StopAll => {
                 self.cancel_runs(None);
                 self.cancel_where(|_| true);
+                self.stop_all_side_questions();
                 self.flush();
                 Ok(Outcome::Done)
             }
@@ -623,6 +653,7 @@ impl Core {
 
     fn delete_agent(&mut self, id: AgentId) -> Result<(), CoreError> {
         self.end_sessions_where(|k| k.agent == id);
+        self.drop_side_questions_where(|_, agent, _| agent == id);
         self.queue.retain(|k| k.agent != id);
         self.paused.remove(&id);
         self.drop_worktree(id);
@@ -646,6 +677,7 @@ impl Core {
         self.store.update_channel(id, &spec)?;
         // Agents who left stop working here; those who stay keep their sessions.
         self.end_sessions_where(|k| k.channel == id && !spec.members.contains(&k.agent));
+        self.drop_side_questions_where(|_, agent, channel| channel == id && !spec.members.contains(&agent));
         self.queue.retain(|k| k.channel != id || spec.members.contains(&k.agent));
         self.reload_channels()?;
         Ok(())
@@ -658,6 +690,7 @@ impl Core {
         self.workflows.retain(|w| w.spec.channel != id);
         self.end_sessions_where(|k| k.channel == id);
         self.queue.retain(|k| k.channel != id);
+        self.drop_side_questions_where(|_, _, channel| channel == id);
         self.reload_channels()?;
         Ok(())
     }

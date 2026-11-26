@@ -19,6 +19,15 @@ impl App {
         self.post(Command::RunQueuedNow { channel, item }, Followup::Chat);
     }
 
+    /// Open or close a waiting turn's menu (its row's buttons, in a narrow window).
+    pub fn toggle_queue_menu(&mut self, channel: ChannelId, item: WorkId) {
+        self.queue_menu = if self.queue_menu == Some((channel, item)) { None } else { Some((channel, item)) };
+    }
+
+    pub fn close_queue_menu(&mut self) {
+        self.queue_menu = None;
+    }
+
     pub fn pause_agent(&mut self, agent: AgentId, paused: bool) {
         self.post(Command::PauseAgent { agent, paused }, Followup::Chat);
     }

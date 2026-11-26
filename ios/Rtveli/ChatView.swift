@@ -105,6 +105,9 @@ struct ChatView: View {
         .safeAreaInset(edge: .top, spacing: 0) { Banner().animation(.default, value: store.banner) }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
+                if let agent = store.shownAside(in: channel.id) {
+                    AsideCard(channel: channel, agent: agent).id(agent)
+                }
                 Asks(channel: channel)
                 Composer(channel: channel)
             }
@@ -334,6 +337,8 @@ private struct QueueList: View {
         let snapshot = store.snapshot
         let name = snapshot?.agentName(session.agent) ?? ""
         let items = session.waiting
+        // A person's message waiting can go into the turn under way, except a workflow's step.
+        let onStep = session.status.isBusy ? snapshot?.stepWorkflow(agent: session.agent, channel: channel.id) : nil
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 agentFace(session.agent, in: snapshot, size: 18)
@@ -367,6 +372,22 @@ private struct QueueList: View {
                                 Label(tr("Later"), systemImage: "arrow.down")
                             }
                         }
+                        if session.status.isBusy, item.kind == "message" {
+                            Button { steer(.steerQueued(channel: channel.id, item: item.id)) } label: {
+                                Label {
+                                    Text(tr("Steer"))
+                                    Text(
+                                        !item.steerable
+                                            ? tr("Steering joins the work under way, so it can't plan first or use another model.")
+                                            : onStep.map { trf("{name} is on a step of “{workflow}”. Steering waits until it's done.", ["name": name, "workflow": $0]) }
+                                                ?? trf("Add this to what {name} is doing now, without stopping it", ["name": name]))
+                                } icon: {
+                                    Image(systemName: "arrow.turn.down.right")
+                                }
+                            }
+                            .disabled(onStep != nil || !item.steerable)
+                            .accessibilityIdentifier("queued-\(item.id)-steer")
+                        }
                         Button { steer(.runQueuedNow(channel: channel.id, item: item.id)) } label: {
                             Label {
                                 Text(tr("Run now"))
@@ -378,8 +399,8 @@ private struct QueueList: View {
                     } label: {
                         Image(systemName: "ellipsis.circle").frame(minWidth: 28, minHeight: 28)
                     }
-                    .accessibilityLabel(tr("Steer"))
-                    .accessibilityIdentifier("queued-\(item.id)-steer")
+                    .accessibilityLabel(tr("More"))
+                    .accessibilityIdentifier("queued-\(item.id)-more")
                     Button {
                         steer(.cancelQueued(channel: channel.id, item: item.id))
                     } label: {

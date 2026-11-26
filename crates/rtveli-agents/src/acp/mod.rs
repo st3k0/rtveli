@@ -87,11 +87,12 @@ fn drive(conn: &Arc<Conn>, emit: &Emit, setup: &Setup, commands: &Receiver<Sessi
         "clientCapabilities": { "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false },
         "clientInfo": { "name": "rtveli", "version": env!("CARGO_PKG_VERSION") },
     });
-    let (auth_methods, can_resume, reaches_addresses) = match wait(conn.request("initialize", init)) {
+    let (auth_methods, can_resume, reaches_addresses, steers) = match wait(conn.request("initialize", init)) {
         Ok(reply) => (
             reply.get("authMethods").and_then(Value::as_array).cloned().unwrap_or_default(),
             reply.pointer("/agentCapabilities/sessionCapabilities/resume").is_some(),
             reply.pointer("/agentCapabilities/mcpCapabilities/http").and_then(Value::as_bool) == Some(true),
+            takes_steering(&reply),
         ),
         Err(e) => return emit.send(SessionEvent::Error(format!("The agent did not start: {e}"))),
     };
@@ -166,8 +167,43 @@ fn drive(conn: &Arc<Conn>, emit: &Emit, setup: &Setup, commands: &Receiver<Sessi
             }
             SessionCommand::UseModel(wanted) => model.switch(conn, emit, &session_id, wanted),
             SessionCommand::ReadOnly(on) => mode.read_only(conn, emit, &session_id, on),
+            SessionCommand::Steer { id, text } if steers => {
+                // If the turn ended meanwhile, the agent leaves the words to us (`promptRequired`)
+                // rather than starting a turn of its own we'd know nothing about.
+                let params = json!({
+                    "sessionId": session_id,
+                    "prompt": [{ "type": "text", "text": text }],
+                    "_meta": { "steering": { "idleBehavior": "promptRequired" } },
+                });
+                let reply = conn.request(STEER_METHOD, params);
+                let emit = emit.clone();
+                // Off this thread, like a prompt: permission answers and cancels still go through.
+                thread::spawn(move || match wait(reply) {
+                    Err(e) if e == crate::rpc::PROGRAM_STOPPED => {}
+                    Ok(r) => emit.send(SessionEvent::Steered { id, injected: steer_injected(&r) }),
+                    Err(e) => {
+                        tracing::info!("the agent did not take the steering: {e}");
+                        emit.send(SessionEvent::Steered { id, injected: false });
+                    }
+                });
+            }
+            SessionCommand::Steer { id, .. } => emit.send(SessionEvent::Steered { id, injected: false }),
         }
     }
+}
+
+/// The ACP steering extension's request: words for the turn under way, instead of a prompt that
+/// waits behind it. Agents that have it say so in `initialize` (`_meta.steering.supported`).
+const STEER_METHOD: &str = "_session/steering";
+
+/// Whether the agent's `initialize` answer says it takes [`STEER_METHOD`].
+fn takes_steering(reply: &Value) -> bool {
+    reply.pointer("/_meta/steering/supported").and_then(Value::as_bool) == Some(true)
+}
+
+/// Whether a [`STEER_METHOD`] answer means the words went into the running turn.
+fn steer_injected(reply: &Value) -> bool {
+    reply.get("outcome").and_then(Value::as_str) == Some("injected")
 }
 
 /// The session's modes, where the agent has a `plan` one to look without changing anything.
@@ -456,6 +492,15 @@ mod tests {
                 ModelOption { id: "haiku".into(), name: "haiku".into() }
             ]
         );
+    }
+
+    #[test]
+    fn steering_goes_in_only_where_the_agent_says_it_takes_it() {
+        assert!(takes_steering(&json!({ "protocolVersion": 1, "_meta": { "steering": { "supported": true } } })));
+        assert!(!takes_steering(&json!({ "protocolVersion": 1, "agentCapabilities": {} })));
+        assert!(steer_injected(&json!({ "outcome": "injected" })));
+        assert!(!steer_injected(&json!({ "outcome": "promptRequired", "reason": "noRunningTurn" })));
+        assert!(!steer_injected(&json!({ "outcome": "startedNewTurn" })));
     }
 
     #[test]

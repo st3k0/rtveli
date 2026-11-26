@@ -5,7 +5,7 @@
 //! Two personas:
 //! - [`Persona::Echo`] for tests: it echoes the prompt, and keywords trigger behaviours
 //!   ("permission", "edit", `write <file> <text>`, `mcp <tool> <json>` and `answer <text>` lines,
-//!   `[slow]`, and `[crash]` or `[crash:N]` to fall over mid-turn).
+//!   `[slow]`, `[hold]` to run until stopped, and `[crash]` or `[crash:N]` to fall over mid-turn).
 //! - [`Persona::Demo`] for trying Rtveli without spending a plan: it answers like a teammate
 //!   (fixes a bug, reviews, writes the weekly notes, asks before deploying, hands work on).
 
@@ -38,11 +38,15 @@ pub struct Options {
     pub resumable: bool,
     /// It says it can reach MCP servers at an address (`mcpCapabilities.http`).
     pub mcp_http: bool,
+    /// It takes words into a running turn (ACP's `_session/steering`), as Claude Code's adapter
+    /// does. Only while it waits for a permission answer does it read them mid-turn; the echo
+    /// persona then ends its reply with ` Steered: <words>`.
+    pub steerable: bool,
 }
 
 /// Serve ACP on `input`/`output` until `input` closes.
 pub fn run(input: impl BufRead, output: impl Write, options: &Options) -> io::Result<()> {
-    let mut agent = Agent { out: output, delay: options.delay };
+    let mut agent = Agent { out: output, delay: options.delay, steerable: options.steerable, steered: Vec::new() };
     let mut lines = input.lines();
     let cwd = std::env::current_dir()?;
     let mut state = State {
@@ -65,10 +69,11 @@ pub fn run(input: impl BufRead, output: impl Write, options: &Options) -> io::Re
                 if options.mcp_http {
                     capabilities["mcpCapabilities"] = json!({ "http": true });
                 }
-                agent.reply(
-                    &id,
-                    json!({ "protocolVersion": 1, "agentCapabilities": capabilities, "authMethods": [] }),
-                )?;
+                let mut reply = json!({ "protocolVersion": 1, "agentCapabilities": capabilities, "authMethods": [] });
+                if options.steerable {
+                    reply["_meta"] = json!({ "steering": { "supported": true } });
+                }
+                agent.reply(&id, reply)?;
             }
             Some("session/new" | "session/resume") => {
                 state.mcp_servers =
@@ -110,6 +115,10 @@ pub fn run(input: impl BufRead, output: impl Write, options: &Options) -> io::Re
                 let usage = json!({ "inputTokens": 1200, "outputTokens": 300, "cachedReadTokens": 200 });
                 agent.reply(&id, json!({ "stopReason": stop, "usage": usage }))?;
             }
+            // Between turns there's nothing to steer: the words are the client's to send.
+            Some("_session/steering") if options.steerable => {
+                agent.reply(&id, json!({ "outcome": "promptRequired", "reason": "noRunningTurn" }))?;
+            }
             Some(_) if !id.is_null() => agent.send(
                 &json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": "unknown method" } }),
             )?,
@@ -141,6 +150,9 @@ fn crashes(cwd: &std::path::Path, text: &str) -> bool {
 struct Agent<W: Write> {
     out: W,
     delay: Duration,
+    steerable: bool,
+    /// Words steered into the running turn, not yet acted on.
+    steered: Vec<String>,
 }
 
 impl<W: Write> Agent<W> {
@@ -236,6 +248,16 @@ fn echo_turn<W: Write>(
     }
     agent.say("You said: ")?;
     agent.say(text)?;
+    // `[hold]`: a turn that says what it was told, then runs until it's stopped.
+    if text.contains("[hold]") {
+        for line in &mut *lines {
+            let Ok(msg) = serde_json::from_str::<Value>(&line?) else { continue };
+            if msg.get("method").and_then(Value::as_str) == Some("session/cancel") {
+                return Ok("cancelled");
+            }
+        }
+        return Ok("cancelled");
+    }
     if text.contains("edit") {
         let path = cwd.join("notes.txt").to_string_lossy().into_owned();
         agent.update(json!({ "sessionUpdate": "tool_call", "toolCallId": "e1", "title": "Edit notes.txt",
@@ -281,6 +303,9 @@ fn echo_turn<W: Write>(
     let mut stop = "end_turn";
     if text.contains("permission") {
         stop = run_with_permission(agent, lines, "t1", "Run `ls`", " Ran it.", " Skipped it.")?;
+    }
+    for words in std::mem::take(&mut agent.steered) {
+        agent.say(&format!(" Steered: {words}"))?;
     }
     for line in text.lines().filter_map(|l| l.strip_prefix("mcp ")) {
         let (tool, arguments) = line.split_once(' ').unwrap_or((line, "{}"));
@@ -578,6 +603,12 @@ fn ask<W: Write>(
         if reply.get("method").and_then(Value::as_str) == Some("session/cancel") {
             return Ok(None);
         }
+        if agent.steerable && reply.get("method").and_then(Value::as_str) == Some("_session/steering") {
+            let words = reply.pointer("/params/prompt/0/text").and_then(Value::as_str).unwrap_or_default();
+            agent.steered.push(words.to_string());
+            let id = reply.get("id").cloned().unwrap_or(Value::Null);
+            agent.reply(&id, json!({ "outcome": "injected" }))?;
+        }
     }
     Ok(None)
 }
@@ -687,6 +718,7 @@ mod tests {
                 limited: false,
                 resumable: false,
                 mcp_http: false,
+                steerable: false,
             },
         )
         .unwrap();

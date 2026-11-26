@@ -419,7 +419,42 @@ fn mine(app: &App, message: &Message, k: &Kit) -> El {
             .help(trf("Changed {time}", &[("time", &app.core.local_time(at))])),
         None => text(time::clock(message.at)).help(app.core.local_time(message.at)),
     };
-    out.child(clock.key(format!("time-{}", message.id.0)).font(k.ty.small).color(k.c.text_faint).pr(6.0))
+    let clock = clock.key(format!("time-{}", message.id.0)).font(k.ty.small).color(k.c.text_faint);
+    match steered_label(app, message, k) {
+        Some(label) => out.child(row().gap(4.0).center_y().pr(6.0).child(label).child(clock)),
+        None => out.child(clock.pr(6.0)),
+    }
+}
+
+/// "↳ steered Ada ·" before your message's time, when it went into the work Ada was doing.
+fn steered_label(app: &App, message: &Message, k: &Kit) -> Option<El> {
+    let MessageBody::User { steered, .. } = &message.body else { return None };
+    if steered.is_empty() {
+        return None;
+    }
+    let names: Vec<String> =
+        steered.iter().map(|&a| app.core.agent(a).map_or_else(|| tr("an agent"), |a| a.name().to_string())).collect();
+    let name = match names.split_last() {
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => trf("{names} and {last}", &[("names", &rest.join(", ")), ("last", last)]),
+        None => String::new(),
+    };
+    let help = trn(
+        names.len() as u64,
+        "Added to what {name} was doing, without stopping it",
+        "Added to what {name} were doing, without stopping it",
+        &[("name", &name)],
+    );
+    let label = trf("steered {name}", &[("name", &name)]);
+    Some(
+        row()
+            .key(format!("steered-{}", message.id.0))
+            .gap(3.0)
+            .center_y()
+            .help(help)
+            .child(rune::icon(&icons::CORNER_DOWN_RIGHT, 12.0).color(k.c.info.fg))
+            .child(text(format!("{label} \u{b7}")).font(k.ty.small).color(k.c.text_muted)),
+    )
 }
 
 /// When its writer last changed it, if they did.
@@ -1156,17 +1191,24 @@ fn step_details(id: MessageId, call: &ToolCall, indented: bool, k: &Kit) -> El {
 /// An agent's words: markdown whose links open (agents' names open their chats) and whose code
 /// blocks have Copy.
 fn agent_text(app: &App, channel: &Channel, id: MessageId, said: &str, k: &Kit) -> El {
+    agent_words(app, &format!("code-{}", id.0), said, app.core.is_streaming(channel.id, id), k)
+}
+
+/// An agent's words as markdown, wherever they show: its code blocks' buttons are keyed
+/// `{code_key}-{n}-copy`.
+pub fn agent_words(app: &App, code_key: &str, said: &str, streaming: bool, k: &Kit) -> El {
     let agents: Vec<(String, AgentId)> = app.core.agents().iter().map(|a| (a.name().to_string(), a.id)).collect();
     let copied = app.copied.clone();
     // The same kit, for building the code blocks' buttons later.
     let kit = super::window_kit(app, k.dark);
+    let code_key = code_key.to_string();
     Markdown::new(link_addresses(&link_mentions(said, &agents)))
         .style(super::markdown_style(k))
-        .streaming(app.core.is_streaming(channel.id, id))
+        .streaming(streaming)
         .selectable(true)
         .on_link_tx(|s: &mut App, url, tx| s.open_link(url, tx))
         .code_frame(move |frame, code| {
-            let key = format!("code-{}-{}", id.0, code.index);
+            let key = format!("{code_key}-{}", code.index);
             let done = copied.as_deref() == Some(key.as_str());
             let source = code.source.to_string();
             // A dev server's address in what it printed opens beside the chat.

@@ -113,7 +113,7 @@
         {
           "agent": 1,
           "status": "Working",
-          "queued": 1,
+          "queued": 2,
           "waiting": [
             {
               "id": 7,
@@ -121,6 +121,15 @@
               "from": "Dato",
               "preview": "Add a test for the last slot of the day.",
               "message": 118
+            },
+            {
+              "id": 8,
+              "kind": "message",
+              "from": "Lela",
+              "preview": "Plan the deposit refunds",
+              "message": 102,
+              "plan": true,
+              "model": "claude-opus-5-5"
             }
           ],
           "usage": {
@@ -719,6 +728,23 @@
       "task": 3,
       "title": "Fix the booking test",
       "agent": 1
+    }
+  ],
+  "side_questions": [
+    {
+      "agent": 1,
+      "channel": 1,
+      "question": "Which test failed first?",
+      "answer": "`sign_in::expires`, at 9:02",
+      "state": "asking"
+    },
+    {
+      "agent": 2,
+      "channel": 1,
+      "question": "Did anyone change the deploy script?",
+      "answer": "",
+      "state": "failed",
+      "error": "Dato stopped before answering."
     }
   ],
   "agents_folder": "/srv/rtveli/agents",

@@ -404,6 +404,10 @@ impl Workspace for Remote {
         self.state.snapshot.needs.clone()
     }
 
+    fn side_questions(&self) -> Vec<rtveli_core::SideQuestion> {
+        self.state.snapshot.side_questions.clone()
+    }
+
     fn page_sites(&self, channel: ChannelId) -> Vec<(AgentId, String)> {
         let asked = |n: &rtveli_core::Need| match n {
             rtveli_core::Need::PageSite { channel: c, agent, site } if *c == channel => Some((*agent, site.clone())),
@@ -525,6 +529,7 @@ impl Workspace for Remote {
                         .and_then(|id| self.held.iter().find(|m| m.id == id))
                         .map(rtveli_core::model::Reply::to),
                     edited: None,
+                    steered: Vec::new(),
                 },
                 spent: None,
                 model: None,

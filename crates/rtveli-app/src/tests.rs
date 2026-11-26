@@ -100,6 +100,8 @@ fn every_scene_lays_out_its_parts() {
         &preview(scenes::channel_editor),
         &["channel-name", "channel-topic", "member-1", "member-2", "channel-delete"],
     );
+    assert_on_screen(&preview(scenes::steer), &["steered-6", "steer-send", "aside-send", "route"]);
+    assert_on_screen(&preview(scenes::aside), &["aside-1", "aside-1-head", "aside-1-answer", "aside-1-close"]);
     assert_on_screen(
         &preview(scenes::phones),
         &["phones-switch", "phones-warning", "phones-address", "phone-1", "phone-2", "phone-pair", "phone-code"],
@@ -4942,4 +4944,296 @@ fn members_have_no_undo() {
     chord(&mut rt, 'z', rune::Mods { cmd: true, ..rune::Mods::default() });
     assert_eq!(rt.state.workflow_editor.steps.len(), steps, "⌘Z does nothing");
     assert!(rt.find("workflow-undo").is_none());
+}
+
+// Steering and side questions
+
+/// Whether your message saying `text` in `channel` went into the work under way.
+fn steered(app: &App, channel: rtveli_core::model::ChannelId, text: &str) -> bool {
+    app.core
+        .messages(channel)
+        .iter()
+        .any(|m| matches!(&m.body, MessageBody::User { text: t, steered, .. } if t == text && !steered.is_empty()))
+}
+
+/// A preview session's answer to steer `id`: the words went into the turn.
+fn land_steer(rt: &mut Runtime<App>, agent: AgentId, channel: rtveli_core::model::ChannelId, id: u64) {
+    let Some(core) = rt.state.core.local() else { panic!("a local core") };
+    core.apply_event(agent, channel, rtveli_core::SessionEvent::Steered { id, injected: true }).unwrap();
+    rt.frame(1.0 / 60.0);
+}
+
+fn enter(rt: &mut Runtime<App>, mods: rune::Mods) {
+    rt.key(rune::KeyEvent { key: rune::Key::Enter, mods });
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+}
+
+/// An agent at work, waiting for a permission answer mid-turn: Steer beside Send adds the message
+/// to that turn, which carries on with it.
+#[test]
+fn steer_in_the_message_box_adds_to_the_work_under_way() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = open(&dir.path().join("rtveli.db"));
+    let steerable = Provider::Custom { command: format!("\"{}\" --steerable", fake_agent().display()) };
+    let ada = add_agent(&mut app, "Ada", steerable, dir.path());
+    app.open_agent(ada);
+    let channel = app.selected.unwrap_or_else(|| panic!("no chat"));
+    let mut rt = runtime(app);
+    assert!(rt.find("steer-send").is_none(), "nothing runs to steer");
+
+    rt.state.core.execute(Command::send(channel, "permission please")).unwrap();
+    pump(&mut rt, Duration::from_secs(10), |app| !app.core.permissions(channel).is_empty());
+    rt.frame(1.0 / 60.0);
+    assert_on_screen(&rt, &["steer-send", "aside-send"]);
+    assert!(text_of(&rt, "route").is_some_and(|t| t.contains("Ada is working")), "{:?}", text_of(&rt, "route"));
+
+    set(&mut rt, |app| app.composer = TextEdit::new("Use the blue one."));
+    press(&mut rt, "steer-send");
+    assert!(rt.state.composer.text.is_empty(), "the box clears");
+    assert!(rt.state.error.is_none(), "error: {:?}", rt.state.error);
+    assert_eq!(rt.state.core.queued(ada, channel), 0, "it doesn't wait its turn");
+    // Marked once the agent says it took the words.
+    pump(&mut rt, Duration::from_secs(10), |app| steered(app, channel, "Use the blue one."));
+    rt.frame(1.0 / 60.0);
+    assert_on_screen(&rt, &[&format!("steered-{}", rt.state.core.messages(channel).last().unwrap().id.0)]);
+
+    let allow = rt.state.core.permissions(channel)[0].1.options.iter().find(|o| o.kind.allows()).map(|o| o.id.clone());
+    rt.state.core.execute(Command::AnswerPermission { channel, agent: ada, option_id: allow }).unwrap();
+    pump(&mut rt, Duration::from_secs(10), |app| !app.core.any_busy());
+    let said: String = rt
+        .state
+        .core
+        .messages(channel)
+        .iter()
+        .filter_map(|m| match &m.body {
+            MessageBody::Agent { text } => Some(text.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(said.contains("Steered: ") && said.contains("Use the blue one."), "{said}");
+}
+
+/// ⌘Return steers what's written; with nothing at work it sends as usual.
+#[test]
+fn command_return_steers_and_otherwise_sends() {
+    let mut rt = preview(scenes::steer);
+    let channel = rt.state.selected.unwrap_or_else(|| panic!("no chat"));
+    let dato = rt.state.core.agents()[1].id;
+    set(&mut rt, |app| app.composer.focused = true);
+    enter(&mut rt, rune::Mods { cmd: true, ..rune::Mods::default() });
+    assert!(rt.state.error.is_none(), "error: {:?}", rt.state.error);
+    assert_eq!(rt.state.core.queued(dato, channel), 0, "it doesn't wait its turn");
+    assert!(rt.state.composer.text.is_empty());
+    // The scene steered once already (steer 0); the preview session takes this one (steer 1).
+    land_steer(&mut rt, dato, channel, 1);
+    assert!(steered(&rt.state, channel, "@Dato and keep the old test names"));
+
+    // Asked for a plan first, it can't steer, and says why rather than sending.
+    set(&mut rt, |app| {
+        app.composer = TextEdit::new("@Dato plan it first");
+        app.composer.focused = true;
+        app.composer_plan = true;
+    });
+    let before = rt.state.core.messages(channel).len();
+    enter(&mut rt, rune::Mods { cmd: true, ..rune::Mods::default() });
+    assert_eq!(rt.state.core.messages(channel).len(), before, "nothing went");
+    assert!(text_of(&rt, "send-hint").is_some_and(|t| t.contains("can't plan first")), "{:?}", rt.state.hint);
+    assert_eq!(rt.state.composer.text, "@Dato plan it first", "the words stay");
+
+    // So with an agent that always plans first: Steer is off, and Return only queues.
+    set(&mut rt, |app| {
+        app.composer_plan = false;
+        app.hint = None;
+        let spec = AgentSpec { plan_first: true, ..app.core.agent(dato).unwrap().spec.clone() };
+        app.core.execute(Command::UpdateAgent { agent: dato, spec }).unwrap();
+        app.composer = TextEdit::new("@Dato one more thing");
+        app.composer.focused = true;
+    });
+    assert!(rt.state.core.agent(dato).unwrap().spec.plan_first);
+    assert_eq!(rt.state.steering(), Some(crate::app::Steering::Off(dato)));
+    assert!(text_of(&rt, "route").is_some_and(|t| !t.contains("adds it to the work")), "{:?}", text_of(&rt, "route"));
+    enter(&mut rt, rune::Mods { cmd: true, ..rune::Mods::default() });
+    assert_eq!(rt.state.core.messages(channel).len(), before, "nothing went");
+    assert!(text_of(&rt, "send-hint").is_some_and(|t| t.contains("can't plan first")), "{:?}", rt.state.hint);
+}
+
+/// A waiting message steered in from the strip: out of the queue, into the turn, marked.
+#[test]
+fn steer_in_the_queue_moves_a_waiting_message_into_the_work() {
+    let mut rt = preview(scenes::queue);
+    let channel = rt.state.selected.unwrap_or_else(|| panic!("no chat"));
+    let dato = rt.state.core.agents()[1].id;
+    let waiting = |rt: &Runtime<App>| rt.state.core.waiting(dato, channel).iter().map(|w| w.id).collect::<Vec<_>>();
+    let [first, second] = waiting(&rt)[..] else { panic!("two waiting: {:?}", waiting(&rt)) };
+    assert_on_screen(&rt, &[&format!("queued-{}-steer", first.0), &format!("queued-{}-steer", second.0)]);
+
+    press(&mut rt, &format!("queued-{}-steer", second.0));
+    assert_eq!(waiting(&rt), [first], "error: {:?}", rt.state.error);
+    land_steer(&mut rt, dato, channel, 0);
+    assert!(steered(&rt.state, channel, "@Dato and check the group bookings page on a phone."));
+    assert!(!steered(&rt.state, channel, "@Dato then add a test for the last slot of the day."));
+}
+
+/// ⌥Return asks the agent on the side: a card shows the answer, the chat gets nothing, and
+/// Close puts it away.
+#[test]
+fn option_return_asks_on_the_side_and_close_dismisses() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = open(&dir.path().join("rtveli.db"));
+    let ada = add_agent(&mut app, "Ada", fake(), dir.path());
+    app.open_agent(ada);
+    let channel = app.selected.unwrap_or_else(|| panic!("no chat"));
+    let mut rt = runtime(app);
+    rt.state.core.execute(Command::send(channel, "hello")).unwrap();
+    pump(&mut rt, Duration::from_secs(10), |app| !app.core.any_busy());
+    let before = rt.state.core.messages(channel).len();
+
+    set(&mut rt, |app| {
+        app.composer = TextEdit::new("answer Forty-two.");
+        app.composer.focused = true;
+    });
+    enter(&mut rt, rune::Mods { alt: true, ..rune::Mods::default() });
+    assert!(rt.state.composer.text.is_empty(), "the question moves into the card");
+    let card = format!("aside-{}", ada.0);
+    assert_on_screen(&rt, &[card.as_str(), &format!("{card}-head"), &format!("{card}-close")]);
+    pump(&mut rt, Duration::from_secs(10), |app| {
+        app.core.side_questions().iter().any(|q| q.state == rtveli_core::SideState::Answered)
+    });
+    rt.frame(1.0 / 60.0);
+    assert_on_screen(&rt, &[&format!("{card}-answer"), &format!("{card}-copy"), &format!("{card}-text")]);
+    let answer = rt.state.side_answer(channel, ada).map(|q| q.answer);
+    assert_eq!(answer.as_deref(), Some("Forty-two."));
+    assert_eq!(rt.state.core.messages(channel).len(), before, "nothing new in the chat");
+
+    press(&mut rt, &format!("{card}-close"));
+    assert!(rt.state.core.side_questions().is_empty(), "closing puts the answer away");
+    assert!(rt.find(&card).is_none());
+}
+
+/// Ask on the side with nothing written opens the card to ask in; Return there asks, and Escape
+/// in its field closes it.
+#[test]
+fn the_side_card_asks_from_its_own_field() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = open(&dir.path().join("rtveli.db"));
+    let ada = add_agent(&mut app, "Ada", fake(), dir.path());
+    app.open_agent(ada);
+    let channel = app.selected.unwrap_or_else(|| panic!("no chat"));
+    let mut rt = runtime(app);
+    let card = format!("aside-{}", ada.0);
+
+    press(&mut rt, "aside-send");
+    assert_on_screen(&rt, &[&format!("{card}-text"), &format!("{card}-ask")]);
+    assert!(rt.state.asides.field.focused && !rt.state.composer.focused, "the keyboard goes to the card");
+    type_text(&mut rt, "answer Yes.");
+    rt.frame(1.0 / 60.0);
+    enter(&mut rt, rune::Mods::default());
+    pump(&mut rt, Duration::from_secs(10), |app| {
+        app.side_answer(channel, ada).is_some_and(|q| q.state == rtveli_core::SideState::Answered)
+    });
+    assert!(rt.state.core.messages(channel).is_empty(), "the chat stays empty");
+
+    set(&mut rt, |app| app.asides.field.focused = true);
+    key(&mut rt, rune::Key::Escape, false);
+    assert!(rt.find(&card).is_none(), "Escape closes it");
+    assert!(rt.state.core.side_questions().is_empty());
+}
+
+/// An agent on a workflow's step can't be steered: Steer stays, off, and says so.
+#[test]
+fn steer_is_off_during_a_workflow_step() {
+    use rtveli_core::model::{Step, WorkflowSpec};
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = open(&dir.path().join("rtveli.db"));
+    let ada = add_agent(&mut app, "Ada", fake(), dir.path());
+    let spec = ChannelSpec { name: "launch".into(), topic: String::new(), members: vec![ada], lead: None };
+    let Ok(Outcome::ChannelCreated(launch)) = app.core.execute(Command::CreateChannel { spec }) else {
+        panic!("channel")
+    };
+    let spec = WorkflowSpec {
+        name: "Check".into(),
+        channel: launch,
+        schedule: None,
+        steps: vec![Step::ask(ada, "Look, with permission please.")],
+        enabled: true,
+        start_at: None,
+    };
+    let Ok(Outcome::WorkflowCreated(check)) = app.core.execute(Command::CreateWorkflow { spec }) else {
+        panic!("workflow")
+    };
+    app.open_channel(launch);
+    let mut rt = runtime(app);
+    rt.state.core.execute(Command::RunWorkflow { workflow: check }).unwrap();
+    pump(&mut rt, Duration::from_secs(10), |app| !app.core.permissions(launch).is_empty());
+
+    set(&mut rt, |app| {
+        app.composer = TextEdit::new("Faster, please.");
+        app.composer.focused = true;
+    });
+    assert_on_screen(&rt, &["steer-send"]);
+    assert!(text_of(&rt, "route").is_some_and(|t| t.contains("on a step of “Check”")), "{:?}", text_of(&rt, "route"));
+    let before = rt.state.core.messages(launch).len();
+    press(&mut rt, "steer-send");
+    assert_eq!(rt.state.core.messages(launch).len(), before, "the button is off");
+    set(&mut rt, |app| app.composer.focused = true);
+    enter(&mut rt, rune::Mods { cmd: true, ..rune::Mods::default() });
+    assert_eq!(rt.state.core.messages(launch).len(), before, "and so is ⌘Return");
+    assert!(
+        text_of(&rt, "send-hint").is_some_and(|t| t.contains("can't steer a workflow step")),
+        "{:?} {:?}",
+        rt.state.hint,
+        rt.state.error
+    );
+    assert_eq!(rt.state.composer.text, "Faster, please.", "the words stay");
+    rt.state.core.execute(Command::StopAll).unwrap();
+    pump(&mut rt, Duration::from_secs(10), |app| !app.core.any_busy());
+}
+
+/// In a narrow window a waiting turn keeps ✕ and puts its other buttons, Steer among them, in a
+/// menu; the message box's Steer keeps only its icon.
+#[test]
+fn a_narrow_window_puts_the_queue_buttons_in_a_menu() {
+    let mut app = App::new(Core::in_memory(Arc::new(|| {})).unwrap());
+    scenes::queue(&mut app);
+    let mut rt = Runtime::new(app, ui::view, (900.0, 700.0), Env::new(true, 2.0));
+    rt.poll = Some(poll);
+    rt.on_key = Some(crate::on_key);
+    rt.frame(0.0);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.is_narrow());
+    let channel = rt.state.selected.unwrap_or_else(|| panic!("no chat"));
+    let dato = rt.state.core.agents()[1].id;
+    let second = rt.state.core.waiting(dato, channel)[1].id;
+    let row = format!("queued-{}", second.0);
+    assert_on_screen(&rt, &[&format!("{row}-more"), &format!("{row}-cancel")]);
+    assert!(rt.find(&format!("{row}-now")).is_none() && rt.find(&format!("{row}-steer")).is_none());
+
+    press(&mut rt, &format!("{row}-more"));
+    assert_on_screen(&rt, &[&format!("{row}-up"), &format!("{row}-steer"), &format!("{row}-now")]);
+    press(&mut rt, &format!("{row}-steer"));
+    assert!(rt.state.queue_menu.is_none());
+    land_steer(&mut rt, dato, channel, 0);
+    assert!(steered(&rt.state, channel, "@Dato and check the group bookings page on a phone."));
+
+    set(&mut rt, |app| app.composer = TextEdit::new("@Dato one more thing"));
+    assert_on_screen(&rt, &["steer-send"]);
+    let width = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("steer-send")).map(|e| e.visible[2]);
+    assert!(width.is_some_and(|w| w < 40.0), "only its icon shows: {width:?}");
+}
+
+/// ⌥Return is always the side question's: with no one agent to ask, it says so and posts nothing.
+#[test]
+fn option_return_without_one_agent_posts_nothing() {
+    let mut rt = preview(scenes::team);
+    let channel = rt.state.selected.unwrap_or_else(|| panic!("no chat"));
+    set(&mut rt, |app| {
+        app.composer = TextEdit::new("@all is this private?");
+        app.composer.focused = true;
+    });
+    let before = rt.state.core.messages(channel).len();
+    enter(&mut rt, rune::Mods { alt: true, ..rune::Mods::default() });
+    assert_eq!(rt.state.core.messages(channel).len(), before, "nothing went to the chat");
+    assert_eq!(rt.state.composer.text, "@all is this private?");
+    assert!(text_of(&rt, "send-hint").is_some_and(|t| t.contains("needs one agent")), "{:?}", rt.state.hint);
 }

@@ -545,9 +545,25 @@ impl App {
         tx.scroll_to_bottom("messages");
     }
 
-    /// The composer's own keys, after the `@` list's: Escape stops the agents when there's
-    /// nothing written, and Up brings back your last message.
+    /// The composer's own keys: ⌘Return steers and ⌥Return asks on the side, ahead of the `@`
+    /// list, which takes Return whatever is held; then the list's; then Escape stops the agents
+    /// when there's nothing written, and Up brings back your last message.
     pub fn composer_key(&mut self, key: &KeyEvent) -> bool {
+        if key.key == Key::Enter && !key.mods.shift {
+            if key.mods.cmd && !key.mods.alt {
+                self.steer();
+                return true;
+            }
+            // Always taken: falling through, Return would post the private question to the chat.
+            if key.mods.alt && !key.mods.cmd {
+                if self.chip_agent().is_some() {
+                    self.aside_from_composer();
+                } else {
+                    self.hint = Some(tr("Ask on the side needs one agent: type @ and a name."));
+                }
+                return true;
+            }
+        }
         if self.suggest_key(key) {
             return true;
         }
@@ -556,6 +572,10 @@ impl App {
         // Escape leaves a reply before it stops anything.
         if key.key == Key::Escape && self.replying.is_some() {
             self.replying = None;
+            return true;
+        }
+        // Then closes a side card: while one is open, Escape stops nothing.
+        if key.key == Key::Escape && self.close_shown_aside() {
             return true;
         }
         // And puts away details lying over the chat before it stops the agents under them.

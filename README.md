@@ -73,13 +73,37 @@ cargo run -p rtveli-app
   stands: working, waiting, in review, done. It counts the plan's tasks done, folds to one line, and
   has Stop.
 - **A queue you can steer.** What you ask a busy agent waits its turn, and the strip lists it under
-  the agent: who asked and what. Move a waiting turn sooner or later, **Run now** (the agent's turn
-  here stops and this one starts; not while a workflow's step runs), or take it out. **Pause** an
+  the agent: who asked and what. Move a waiting turn sooner or later, **Steer** it into the work
+  under way (below), **Run now** (the agent's turn here stops and this one starts; not while a
+  workflow's step runs), or take it out. **Pause** an
   agent (on its row, or its details) and it finishes the turn it's on, then starts nothing new
   until you resume it; Waiting on you lists a paused agent with work waiting. In both clients and on
   the phone. Anyone signed in to a server steers the queue;
   pausing is the owners'. The queue lives in memory: after a restart, only work that was interrupted
   carries on.
+- **Steer the work under way.** While the one agent your message goes to is working, press
+  **Steer** beside **Send** (or ⌘Return) and the message joins what it's doing instead of waiting
+  in the queue: the agent carries on with the same task, taking your words into account. The line
+  under the box says which is which: "Dato is working: Return puts this in the queue, ⌘Return adds
+  it to the work under way." Codex takes it into the turn as it runs, and so does Claude Code when
+  its adapter offers steering (the one Rtveli starts today does); any other agent stops and at once
+  picks the same task up again with your message, and the stopped work isn't queued a second time.
+  Once the words reach the agent, the history marks the message "↳ steered Dato · 10:16"; if they
+  can't (the agent hit its plan's limit or fell over), the turn says "Stopped." and the message waits
+  its turn as usual. Steering can't plan first or pick another model, so a message for an agent that
+  plans before acting waits its turn instead, and it waits while the agent is on a workflow's step
+  ("Dato is on a step of “Release”. Steering waits until it's done."); if the agent finished
+  meanwhile, it goes as a new message. In both clients and on the phone, for anyone signed in to a server.
+- **Ask on the side.** Ask an agent about the chat without adding to it: the bubble with a question
+  mark in the message box, ⌥Return, **Ask on the side…** in the agent's menu, or "Ask Dato on the
+  side…" in the palette. The answer streams into a card above the box that only you see ("Only you
+  see this, and it isn't kept in the chat."): nothing goes into the history or into the agent's own
+  conversation, and it works while the agent is busy. A fresh copy of the same agent answers (its
+  provider, model and folder) after reading the chat's last 30 messages, and it can only look: it
+  has no team tools, browser or MCP servers, what it asks permission for is refused, and it's
+  stopped if it starts changing files. Each person has one at a time with each agent; the card has
+  **Copy**, **Quote**, **Stop**, **Try again** and **Close** (Esc). What it spends counts in Usage
+  like any turn; an agent its budget holds can't be asked, and Stop all stops side answers too. In both clients and on the phone.
 - **Two side panes fold away.** The list beside the rail (⇧⌘B) and the **details** beside a chat
   (⌥⌘I), which share the chat's card: for an agent, how it is and what it's on now, an About card
   (what it runs on, its folder, its context and each plan window as a bar), its branch, tasks,
@@ -261,8 +285,9 @@ cargo run -p rtveli-app
   its name, start a new agent or channel, open Settings, or find what was said in any chat: the
   matched words are in bold, and choosing a message opens its chat there, marked.
 - **Keys.** ⌘/ lists them all (`?` in the web client). ⌘1–⌘9 open the list's first nine chats, ⌘0 what waits on you, ⌘N
-  makes an agent, ⌘F searches what was said, and Esc goes back from a page (from a field, press it
-  twice: the first leaves the field). Ctrl instead of ⌘ off macOS.
+  makes an agent, ⌘F searches what was said, ⌘Return steers the agent at work and ⌥Return asks on
+  the side. Esc closes a side answer first, then goes back from a page (from a field, press it
+  twice: the first leaves the field). Ctrl instead of ⌘, and Alt instead of ⌥, off macOS.
 - **Colours.** Grape, the logo's violet, is the accent, over greys with a trace of the same hue.
   Settings → General → **Accent** picks another (wine, vine, amber, sky or graphite) in all three
   clients, kept on each device. On a Mac, **Transparency** shows the desktop, blurred, behind the
@@ -413,7 +438,7 @@ Or on an iPhone or iPad, with the app in [`ios`](ios/README.md): paste the link 
 code, or open it as `rtveli://rtveli.example.com/#token=…`. (Without a server, the phone pairs
 with the desktop app instead: Settings → Workspace → Let phones connect.) The phone has the chats: replies as
 they stream in, steps and diffs, agents' permission questions and workflows' approvals to answer,
-attachments, and Stop; and beside them how much of each plan is left, what was spent, the people
+attachments, Stop, steering and asking on the side; and beside them how much of each plan is left, what was spent, the people
 here, workflows to start, and the Marketplace. Owners can also make agents there and change agents
 and channels. The task board, reviewing branches and editing workflows stay on the desktop and the
 web for now.

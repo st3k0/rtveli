@@ -188,6 +188,36 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         plan: bool,
     },
+    /// Post the person's message as steering, to the agents `Send` would give it to: an agent at
+    /// work takes it into the turn it's on and carries on with that work, taking it into account;
+    /// an agent that isn't working gets it as an ordinary message. Refused while the turn is a
+    /// workflow's step.
+    Steer {
+        channel: ChannelId,
+        text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<AttachmentId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reply_to: Option<MessageId>,
+    },
+    /// Ask an agent something about the channel's conversation without adding to it. A fresh
+    /// session of the agent, that only looks, answers from the conversation so far; the answer
+    /// shows only to the one who asked (`side_questions` in their snapshot) and isn't kept in the
+    /// channel. One at a time per agent for each person; it doesn't wait for the agent's turn.
+    AskSideQuestion {
+        channel: ChannelId,
+        agent: AgentId,
+        text: String,
+    },
+    /// Stop the asker's side question to the agent while it's answered: it stays, `stopped`,
+    /// with the answer as far as it came. One that isn't running is left as it is.
+    StopSideQuestion {
+        agent: AgentId,
+    },
+    /// Put the asker's side question to the agent away, stopping it first if it's running.
+    DismissSideQuestion {
+        agent: AgentId,
+    },
     /// Ask two or three of the channel's agents the same thing at once, each on its own, and
     /// compare what they do side by side. Each must be free, and no two may work in one folder.
     SendAttempts {
@@ -278,6 +308,13 @@ pub enum Command {
     /// Run a waiting turn next, stopping the agent's running turn for it. Not while a workflow's
     /// step runs.
     RunQueuedNow {
+        channel: ChannelId,
+        item: WorkId,
+    },
+    /// Take a waiting message out of its agent's queue and into the turn the agent is on, as
+    /// steering: the agent carries on with that work, taking it into account. An agent that isn't
+    /// working starts it next. Not while a workflow's step runs.
+    SteerQueued {
         channel: ChannelId,
         item: WorkId,
     },
@@ -447,6 +484,18 @@ pub enum CoreError {
     NoSuchModel { name: String, model: String },
     #[error("A workflow's step is running. Wait for it to finish, or stop the run.")]
     WorkflowStepRunning,
+    #[error("{name} is doing a workflow's step, which can't be steered. Wait for it to finish, or stop the run.")]
+    StepNotSteerable { name: String },
+    #[error("Only a message someone wrote can be steered in.")]
+    NotSteerable,
+    #[error("Steering joins the work under way, so it can't plan first or use another model.")]
+    SteerCantPlan,
+    #[error("Type a question first.")]
+    EmptyQuestion,
+    #[error("You're already asking {name} something on the side. Wait for the answer, or stop it.")]
+    SideQuestionRunning { name: String },
+    #[error("{reason} Raise the budget in Usage, on the rail, to ask it something on the side.")]
+    SideQuestionHeld { reason: String },
     /// A remote workspace's server refused the command, or couldn't be reached; the message is
     /// its own.
     #[error("{0}")]

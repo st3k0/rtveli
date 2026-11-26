@@ -1,5 +1,5 @@
 //! What turns spend: each turn's tokens, priced where its model has a price, recorded in the
-//! ledger and shown on the turn's last message; and the report Settings → Usage shows.
+//! ledger and shown on the turn's last message; and the report Usage, on the rail, shows.
 
 use std::collections::HashMap;
 
@@ -25,10 +25,27 @@ impl Core {
         let after = live.seen;
         // A model picked for this turn alone answered it, and is priced as itself.
         let picked = live.turn_model.clone();
-        let Some(agent) = self.agent(key.agent).cloned() else { return };
-        let provider = self.provider_of(&agent).clone();
+        let Some(mut record) = self.priced(key.agent, key.channel, tokens, picked.clone()) else { return };
+        record.message =
+            self.conversations.get_mut(&key.channel).and_then(|c| c.mark_spent(key.agent, after, record.spend, picked));
+        if let Err(e) = self.store.record_usage(&record) {
+            tracing::error!("could not record a turn's spending: {e}");
+        }
+    }
+
+    /// What `tokens` an agent's turn in `channel` spent cost, priced as the model that answered
+    /// (`picked` for this turn alone, else the agent's), as a ledger entry for no message yet.
+    pub(super) fn priced(
+        &self,
+        agent: rtveli_model::AgentId,
+        channel: rtveli_model::ChannelId,
+        tokens: rtveli_model::Tokens,
+        picked: Option<String>,
+    ) -> Option<UsageRecord> {
+        let agent = self.agent(agent)?;
+        let provider = self.provider_of(agent);
         // A provider left on its own choice of model: priced per provider, not all at once.
-        let model = match picked.clone().or_else(|| provider.model().filter(|m| !m.is_empty()).map(String::from)) {
+        let model = match picked.or_else(|| provider.model().filter(|m| !m.is_empty()).map(String::from)) {
             Some(model) => model,
             None => format!("{}/default", provider.kind().id()),
         };
@@ -42,22 +59,16 @@ impl Core {
             (None, rtveli_model::ProviderKind::Ollama) => Some(0),
             (None, _) => None,
         };
-        let spend = Spend { tokens, cost_micros };
-        let message =
-            self.conversations.get_mut(&key.channel).and_then(|c| c.mark_spent(key.agent, after, spend, picked));
-        let record = UsageRecord {
-            agent: key.agent,
+        Some(UsageRecord {
+            agent: agent.id,
             agent_name: agent.name().to_string(),
-            channel: key.channel,
-            message,
+            channel,
+            message: None,
             provider: provider.kind().id().to_string(),
             model,
-            spend,
+            spend: Spend { tokens, cost_micros },
             at: Timestamp::now(),
-        };
-        if let Err(e) = self.store.record_usage(&record) {
-            tracing::error!("could not record a turn's spending: {e}");
-        }
+        })
     }
 
     /// Record a turn's spending as of `at`, priced as turns are, without a turn: for previews.

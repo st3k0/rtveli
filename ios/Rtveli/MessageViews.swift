@@ -53,7 +53,7 @@ struct BlockView: View {
     private func replyTarget(_ turn: Turn) -> Message? {
         turn.messages.last { message in
             switch message.body {
-            case .agent(let text), .user(let text, _, _, _): !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            case .agent(let text), .user(let text, _, _, _, _): !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             default: false
             }
         }
@@ -67,12 +67,19 @@ private struct MineView: View {
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 4) {
-            if case .user(let text, let attachments, let reply, let edited) = message.body {
+            if case .user(let text, let attachments, let reply, let edited, let steered) = message.body {
                 if let reply { ReplyQuote(reply: reply) }
                 if !text.isEmpty { bubble(text) }
                 Files(attachments: attachments)
                 HStack(spacing: 6) {
-                    if edited != nil { Text(tr("edited")) }
+                    if !steered.isEmpty {
+                        SteeredMark(message: message)
+                        Text(verbatim: "·")
+                    }
+                    if edited != nil {
+                        Text(tr("edited"))
+                        Text(verbatim: "·")
+                    }
                     Text(Clock.time(message.at))
                 }
                 .font(Theme.small).foregroundStyle(.secondary)
@@ -90,6 +97,24 @@ private struct MineView: View {
             .foregroundStyle(Theme.ink)
             .padding(.horizontal, 14).padding(.vertical, 9)
             .background(Theme.bubble, in: RoundedRectangle(cornerRadius: 16))
+    }
+}
+
+/// A message that went into the turn an agent was on, as guidance, rather than waiting its turn:
+/// "steered Rusa", as the desktop's and the web's time line say it: the agents that took it.
+private struct SteeredMark: View {
+    @Environment(WorkspaceStore.self) private var store
+    let message: Message
+
+    var body: some View {
+        let name = store.snapshot?.steeredNames(message) ?? ""
+        HStack(spacing: 3) {
+            Image(systemName: "arrow.turn.down.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.info)
+            Text(trf("steered {name}", ["name": name]))
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityHint(trn(store.snapshot?.steeredCount(message) ?? 1, "Added to what {name} was doing, without stopping it", "Added to what {name} were doing, without stopping it", ["name": name]))
+        .accessibilityIdentifier("steered-\(message.id)")
     }
 }
 
@@ -164,7 +189,7 @@ private struct EntryView: View {
         switch message.body {
         case .agent(let text):
             MarkdownView(text: text, streaming: channel.streaming.contains(message.id)).font(Theme.text).lineSpacing(Theme.reading)
-        case .user(let text, let attachments, let reply, let edited):
+        case .user(let text, let attachments, let reply, let edited, let steered):
             VStack(alignment: .leading, spacing: 4) {
                 if let reply { ReplyQuote(reply: reply) }
                 if !text.isEmpty {
@@ -172,7 +197,14 @@ private struct EntryView: View {
                         .background(Theme.tone, in: RoundedRectangle(cornerRadius: 16))
                 }
                 Files(attachments: attachments)
-                if edited != nil { Text(tr("edited")).font(Theme.small).foregroundStyle(.secondary) }
+                if !steered.isEmpty || edited != nil {
+                    HStack(spacing: 6) {
+                        if !steered.isEmpty { SteeredMark(message: message) }
+                        if !steered.isEmpty, edited != nil { Text(verbatim: "·") }
+                        if edited != nil { Text(tr("edited")) }
+                    }
+                    .font(Theme.small).foregroundStyle(.secondary)
+                }
             }
         case .thought(let text):
             ThoughtView(id: message.id, text: text, arriving: channel.streaming.contains(message.id))

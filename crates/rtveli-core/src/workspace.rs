@@ -228,6 +228,12 @@ pub trait Workspace {
         Vec::new()
     }
 
+    /// The side questions this client's person asked and hasn't put away, with their answers
+    /// as far as they've come ([`Command::AskSideQuestion`]).
+    fn side_questions(&self) -> Vec<crate::SideQuestion> {
+        Vec::new()
+    }
+
     /// Sites agents in `channel` asked to open in the browser panel, waiting for a person:
     /// (agent, site) ([`Command::AllowSite`]).
     fn page_sites(&self, _channel: ChannelId) -> Vec<(AgentId, String)> {
@@ -377,6 +383,9 @@ impl Workspace for Core {
     }
     fn needs(&self) -> Vec<crate::Need> {
         Core::needs(self)
+    }
+    fn side_questions(&self) -> Vec<crate::SideQuestion> {
+        Core::side_questions_for(self, None)
     }
     fn page_sites(&self, channel: ChannelId) -> Vec<(AgentId, String)> {
         Core::page_sites(self, channel)
@@ -546,6 +555,9 @@ pub struct Snapshot {
     /// What waits for a person, in every channel: what holds work up first.
     #[serde(default)]
     pub needs: Vec<crate::Need>,
+    /// The side questions the person asking asked and hasn't put away: only theirs.
+    #[serde(default)]
+    pub side_questions: Vec<crate::SideQuestion>,
     /// Where new agents' folders go by default, on the server.
     pub agents_folder: PathBuf,
     /// Whether anything runs or waits anywhere.
@@ -801,8 +813,10 @@ impl Core {
             tasks: Core::tasks(self).to_vec(),
             hooks: Core::hooks(self).to_vec(),
             needs: Core::needs(self),
+            side_questions: Core::side_questions_for(self, reader),
             agents_folder: paths::agents_folder(),
-            busy: Core::any_busy(self),
+            // Someone else's side question is theirs alone: it doesn't make this reader busy.
+            busy: self.work_busy() || self.side_questions_running_for(reader),
             desktop: false,
         }
     }

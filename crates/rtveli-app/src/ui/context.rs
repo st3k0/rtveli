@@ -63,6 +63,12 @@ fn agent_items(app: &App, agent: AgentId, manage: bool) -> Vec<MenuItem> {
         s.close_menu();
         s.open_agent(agent);
     })];
+    items.push(
+        MenuItem::new(tr("Ask on the side…"))
+            .key("menu-aside")
+            .icon(&icons::MESSAGE_CIRCLE_QUESTION)
+            .on_select(move |s: &mut App| s.ask_on_the_side(agent)),
+    );
     if manage {
         items.push(MenuItem::new(tr("Edit agent…")).icon(&icons::PENCIL).on_select(move |s: &mut App| {
             s.close_menu();

@@ -251,6 +251,11 @@ fn members_may(command: &Command) -> bool {
             | Command::CancelQueued { .. }
             | Command::MoveQueued { .. }
             | Command::RunQueuedNow { .. }
+            | Command::SteerQueued { .. }
+            | Command::Steer { .. }
+            | Command::AskSideQuestion { .. }
+            | Command::StopSideQuestion { .. }
+            | Command::DismissSideQuestion { .. }
             | Command::RestartAgent { .. }
             | Command::AnswerQuestion { .. }
             | Command::AnswerPlan { .. }

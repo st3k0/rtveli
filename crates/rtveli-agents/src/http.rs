@@ -114,6 +114,11 @@ fn run(launch: &HttpLaunch, emit: &Emit, commands: &Receiver<SessionCommand>) {
                 model = wanted;
                 continue;
             }
+            // A chat API takes nothing mid-reply: the caller sends it as the next prompt.
+            SessionCommand::Steer { id, .. } => {
+                emit.send(SessionEvent::Steered { id, injected: false });
+                continue;
+            }
             // Permission answers and cancels only mean something during a turn.
             _ => continue,
         };
@@ -208,6 +213,7 @@ fn turn(api: &Api<'_>, model: &str, history: &[Value], emit: &Emit, commands: &R
     for line in BufReader::new(reader).lines() {
         match commands.try_recv() {
             Ok(SessionCommand::Cancel) => return Turn::Done { reply, cancelled: true },
+            Ok(SessionCommand::Steer { id, .. }) => emit.send(SessionEvent::Steered { id, injected: false }),
             Err(TryRecvError::Disconnected) => return Turn::Abandoned,
             Ok(_) | Err(TryRecvError::Empty) => {}
         }

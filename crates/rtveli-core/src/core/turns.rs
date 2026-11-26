@@ -52,6 +52,15 @@ pub(crate) struct SessionKey {
     pub channel: ChannelId,
 }
 
+/// How a person's message is posted: with a model for it alone, planning first, or as steering
+/// for the turns its agents are on.
+#[derive(Default)]
+struct Posting {
+    model: Option<String>,
+    plan: bool,
+    steer: bool,
+}
+
 /// A turn waiting to run.
 #[derive(Clone, Debug)]
 pub(crate) enum Work {
@@ -214,6 +223,38 @@ pub(crate) struct Live {
     pub(super) plan_card: Option<MessageId>,
     /// The card of the attempts the running turn is one of.
     pub(super) attempt_card: Option<MessageId>,
+    /// What people steered the running turn with.
+    steering: Steering,
+    /// Messages after `seen` the session already has, steered into a turn as it ran: the next
+    /// prompt doesn't bring them again.
+    pub(super) told: Vec<MessageId>,
+}
+
+/// What people steered an agent's running turn with: words sent into it that the provider hasn't
+/// answered for yet, and words it couldn't take, which the agent carries on with once the turn has
+/// stopped.
+#[derive(Default)]
+struct Steering {
+    /// The next [`SessionCommand::Steer`] id.
+    next: u64,
+    /// Sent into the turn, waiting for [`SessionEvent::Steered`].
+    asked: Vec<(u64, Steer)>,
+    /// Not taken: the turn stops for them, and the agent carries on with them as its next prompt.
+    carry: Vec<Steer>,
+    /// The turn ended while a steer was unanswered: what follows waits for the answer, since the
+    /// agent may still have to carry on with it.
+    turn_over: bool,
+}
+
+/// One person's steering of a running turn.
+#[derive(Clone, Debug)]
+pub(super) struct Steer {
+    /// The message it is, in the channel.
+    pub message: MessageId,
+    /// What it says to the agent.
+    pub text: String,
+    /// Who steered, on a shared workspace.
+    pub from: Option<String>,
 }
 
 impl Live {
@@ -247,6 +288,8 @@ impl Live {
             tripped: false,
             plan_card: None,
             attempt_card: None,
+            steering: Steering::default(),
+            told: Vec::new(),
         }
     }
 
@@ -254,8 +297,14 @@ impl Live {
         self.working
     }
 
+    /// A turn is running, or has ended and waits on a steer's answer to know whether it goes on.
+    pub(super) fn holds_turn(&self) -> bool {
+        self.working || self.steering.turn_over
+    }
+
     pub(super) fn status(&self) -> Status {
-        match (self.phase, self.working) {
+        // A turn whose end waits on a steer's answer may yet carry on.
+        match (self.phase, self.working || self.steering.turn_over) {
             (Phase::Starting, _) => Status::Starting,
             (Phase::Ready, true) => Status::Working,
             (Phase::Ready, false) => Status::Ready,
@@ -267,6 +316,15 @@ impl Live {
     /// (no program) takes every command and does nothing with it.
     pub(super) fn send(&self, command: SessionCommand) -> bool {
         self.session.as_ref().is_none_or(|s| s.send(command))
+    }
+
+    /// Stop the running turn. Its open permission question is answered as cancelled first, as
+    /// ACP asks of a cancelled turn.
+    fn stop_turn(&mut self) {
+        if let Some(request) = self.permission.take() {
+            self.send(SessionCommand::Permission { request_id: request.request_id, option_id: None });
+        }
+        self.send(SessionCommand::Cancel);
     }
 }
 
@@ -284,7 +342,22 @@ impl Core {
         if let Some(model) = &model {
             self.check_model_for(channel_id, text, reply_to, model)?;
         }
-        let (_, to) = self.post_with_model(channel_id, text, attachments, reply_to, model, plan)?;
+        let how = Posting { model, plan, steer: false };
+        let (_, to) = self.post_with_model(channel_id, text, attachments, reply_to, how)?;
+        Ok(Outcome::Sent { to })
+    }
+
+    /// Post the person's message as steering: the agents it's for that are working take it into
+    /// the turn they're on; the others get it as an ordinary message.
+    pub(super) fn steer(
+        &mut self,
+        channel_id: ChannelId,
+        text: &str,
+        attachments: &[rtveli_model::AttachmentId],
+        reply_to: Option<MessageId>,
+    ) -> Result<Outcome, CoreError> {
+        let how = Posting { steer: true, ..Posting::default() };
+        let (_, to) = self.post_with_model(channel_id, text, attachments, reply_to, how)?;
         Ok(Outcome::Sent { to })
     }
 
@@ -342,19 +415,19 @@ impl Core {
         attachments: &[rtveli_model::AttachmentId],
         reply_to: Option<MessageId>,
     ) -> Result<(MessageId, Vec<AgentId>), CoreError> {
-        self.post_with_model(channel_id, text, attachments, reply_to, None, false)
+        self.post_with_model(channel_id, text, attachments, reply_to, Posting::default())
     }
 
-    /// [`Core::post_from_actor`], with a model picked for the work it asks for.
+    /// [`Core::post_from_actor`], with a model picked for the work it asks for, or as steering.
     fn post_with_model(
         &mut self,
         channel_id: ChannelId,
         text: &str,
         attachments: &[rtveli_model::AttachmentId],
         reply_to: Option<MessageId>,
-        model: Option<String>,
-        plan: bool,
+        how: Posting,
     ) -> Result<(MessageId, Vec<AgentId>), CoreError> {
+        let Posting { model, plan, steer } = how;
         let text = text.trim();
         if text.is_empty() && attachments.is_empty() {
             return Err(CoreError::EmptyMessage);
@@ -371,6 +444,23 @@ impl Core {
         {
             targets.push(answered);
         }
+        // Who takes it into the turn they're on; a workflow's step can't be steered.
+        let mut steered = Vec::new();
+        if steer {
+            for &agent in &targets {
+                let key = SessionKey { agent, channel: channel_id };
+                match self.live.get(&key) {
+                    Some(live) if live.working && live.run.is_some() => {
+                        return Err(CoreError::StepNotSteerable { name: self.agent_ref(agent).name });
+                    }
+                    // An agent that plans first takes it as an ordinary message: steering can't plan.
+                    Some(live) if live.working && !self.agent(agent).is_some_and(|a| a.spec.plan_first) => {
+                        steered.push(agent);
+                    }
+                    _ => {}
+                }
+            }
+        }
         let texts: Vec<(AgentId, String)> =
             targets.iter().map(|&a| (a, self.work_text(a, text, reply.as_ref(), &attachments))).collect();
         let conversation = self.conversations.get_mut(&channel_id).ok_or(StoreError::NoSuchChannel(channel_id))?;
@@ -379,7 +469,14 @@ impl Core {
             Author::Person(person) => Some(person.name.clone()),
             _ => None,
         };
-        let body = MessageBody::User { text: text.to_string(), attachments, reply_to: reply, edited: None };
+        let body = MessageBody::User {
+            text: text.to_string(),
+            attachments,
+            reply_to: reply,
+            edited: None,
+            // Marked agent by agent, as the words reach each.
+            steered: Vec::new(),
+        };
         let id = conversation.push(&self.store, author, body)?.id;
         for name in outsiders {
             let text =
@@ -388,6 +485,10 @@ impl Core {
         }
         for (agent, text) in texts {
             let key = SessionKey { agent, channel: channel_id };
+            if steered.contains(&agent) {
+                self.steer_turn(key, Steer { message: id, text, from: from.clone() });
+                continue;
+            }
             let plan = plan || self.agent(agent).is_some_and(|a| a.spec.plan_first);
             self.queue.push_back(key, Work::Message { id, text, from: from.clone(), model: model.clone(), plan });
             self.start_next(key);
@@ -466,7 +567,7 @@ impl Core {
     }
 
     fn try_start_next(&mut self, key: SessionKey) -> Result<(), CoreError> {
-        if self.live.get(&key).is_some_and(|l| l.working) {
+        if self.live.get(&key).is_some_and(|l| l.working || l.steering.turn_over) {
             return Ok(());
         }
         if !self.queue.has_waiting(&key)
@@ -531,6 +632,7 @@ impl Core {
         live.task = Some(work.summary());
         live.origin = work.origin();
         live.seen = seen;
+        live.told.clear();
         self.store.session_seen(key.agent, key.channel, seen)?;
         if let Work::Attempt { card, .. } = work {
             self.attempt_started(key, card);
@@ -539,20 +641,6 @@ impl Core {
     }
 
     fn prompt_for(&self, key: SessionKey, work: &Work) -> Result<String, CoreError> {
-        let agent = self.agent(key.agent).ok_or(StoreError::NoSuchAgent(key.agent))?;
-        let channel = self.channel(key.channel).ok_or(StoreError::NoSuchChannel(key.channel))?;
-        let live = self.live.get(&key).ok_or(StoreError::NoSuchAgent(key.agent))?;
-        let others: Vec<&Agent> =
-            channel.spec.members.iter().filter(|&&m| m != key.agent).filter_map(|&m| self.agent(m)).collect();
-        let trigger_id = work.message();
-        let unseen = |m: &&Message| live.seen.is_none_or(|seen| m.id > seen) && m.author.agent() != Some(key.agent);
-        let history: Vec<Message> = self
-            .messages(key.channel)
-            .iter()
-            .filter(|m| Some(m.id) != trigger_id)
-            .filter(|m| live.fresh || unseen(m))
-            .cloned()
-            .collect();
         let trigger = match work {
             Work::Message { text, from, .. } => Trigger::Message { text, from: from.as_deref() },
             Work::Handoff { from, task, .. } => Trigger::Handoff { from, task },
@@ -565,6 +653,25 @@ impl Core {
             Work::Plan { text, .. } => Trigger::Plan(text),
             Work::Attempt { text, from, .. } => Trigger::Message { text, from: from.as_deref() },
         };
+        self.prompt_with(key, trigger, work.message().as_slice())
+    }
+
+    /// The prompt for a turn `trigger` starts, leaving the messages that are its trigger out of
+    /// the history it carries.
+    fn prompt_with(&self, key: SessionKey, trigger: Trigger<'_>, triggers: &[MessageId]) -> Result<String, CoreError> {
+        let agent = self.agent(key.agent).ok_or(StoreError::NoSuchAgent(key.agent))?;
+        let channel = self.channel(key.channel).ok_or(StoreError::NoSuchChannel(key.channel))?;
+        let live = self.live.get(&key).ok_or(StoreError::NoSuchAgent(key.agent))?;
+        let others: Vec<&Agent> =
+            channel.spec.members.iter().filter(|&&m| m != key.agent).filter_map(|&m| self.agent(m)).collect();
+        let unseen = |m: &&Message| live.seen.is_none_or(|seen| m.id > seen) && m.author.agent() != Some(key.agent);
+        let history: Vec<Message> = self
+            .messages(key.channel)
+            .iter()
+            .filter(|m| !triggers.contains(&m.id))
+            .filter(|m| live.fresh || (unseen(m) && !live.told.contains(&m.id)))
+            .cloned()
+            .collect();
         let memory = self.memory_of(agent.id);
         let has_tools = self.provider_of(agent).has_tools();
         let folder = has_tools.then(|| self.place_of(agent));
@@ -681,17 +788,140 @@ impl Core {
 
     /// Stop the running turns matching `which`, leaving the work waiting for them.
     pub(super) fn stop_turns_where(&mut self, which: impl Fn(&SessionKey) -> bool) {
-        for (key, live) in self.live.iter_mut().filter(|(k, _)| which(k)) {
-            if !live.working {
-                continue;
+        let keys: Vec<SessionKey> = self.live.keys().filter(|k| which(k)).copied().collect();
+        let mut ended = Vec::new();
+        for key in keys {
+            // Stopped for good: what steered it doesn't carry on either, and a turn that ended
+            // waiting for a steer's answer waits no longer.
+            if self.live.get_mut(&key).is_some_and(|l| std::mem::take(&mut l.steering.turn_over)) {
+                ended.push(key);
             }
-            // ACP: a cancelled turn's open permission questions must be answered as cancelled.
-            if let Some(request) = live.permission.take() {
-                live.send(SessionCommand::Permission { request_id: request.request_id, option_id: None });
-            }
-            live.send(SessionCommand::Cancel);
+            self.drop_steering(key, Requeue::Nothing);
+            let Some(live) = self.live.get_mut(&key).filter(|l| l.working) else { continue };
+            live.stop_turn();
             tracing::info!(agent = %key.agent, channel = %key.channel, "turn cancelled");
         }
+        for key in ended {
+            self.after_turn(key);
+        }
+    }
+
+    /// Give up on what people steered the agent's turn with: it won't carry on with it. A turn
+    /// that ended for it says it stopped, as it would have unsteered. The words `requeue` says
+    /// wait first in line as an ordinary message, so they still reach the agent.
+    pub(super) fn drop_steering(&mut self, key: SessionKey, requeue: Requeue) {
+        let author = Author::Agent(self.agent_ref(key.agent));
+        let Some(live) = self.live.get_mut(&key) else { return };
+        let asked: Vec<Steer> = live.steering.asked.drain(..).map(|(_, steer)| steer).collect();
+        let carried = !live.steering.carry.is_empty();
+        let mut steers = if requeue == Requeue::All { asked } else { Vec::new() };
+        steers.append(&mut live.steering.carry);
+        // Its end left "Stopped." out, for carrying on.
+        let note = if carried && !live.working { live.last_stop.as_deref().and_then(turn_note) } else { None };
+        if let Some(note) = note
+            && let Some(conversation) = self.conversations.get_mut(&key.channel)
+            && let Err(e) = conversation.push(&self.store, author, MessageBody::Notice { text: note.into() })
+        {
+            tracing::error!("could not store a notice: {e}");
+        }
+        if requeue != Requeue::Nothing {
+            for steer in steers.into_iter().rev() {
+                let work =
+                    Work::Message { id: steer.message, text: steer.text, from: steer.from, model: None, plan: false };
+                self.queue.push_front(key, work);
+            }
+        }
+    }
+
+    /// Send `steer` into the turn the agent is on. Its provider answers whether it went in
+    /// ([`SessionEvent::Steered`]); if it didn't, the turn stops and the agent carries on with it
+    /// as its next prompt, in the same session.
+    pub(super) fn steer_turn(&mut self, key: SessionKey, steer: Steer) {
+        let Some(live) = self.live.get_mut(&key) else { return };
+        let id = live.steering.next;
+        live.steering.next += 1;
+        let words = crate::prompt::steer_now(&steer.text, steer.from.as_deref());
+        live.steering.asked.push((id, steer));
+        live.send(SessionCommand::Steer { id, text: words });
+        // What the agent says from now on shows after the steering.
+        if let Some(conversation) = self.conversations.get_mut(&key.channel) {
+            conversation.end_stream(key.agent);
+        }
+        tracing::info!(agent = %key.agent, channel = %key.channel, "turn steered");
+    }
+
+    /// Whether the session's turn ended and only waited for its last steer's answer, which just
+    /// came: what follows a turn can happen now.
+    fn steer_answered(&self, key: SessionKey) -> bool {
+        self.live.get(&key).is_some_and(|l| l.steering.turn_over && l.steering.asked.is_empty())
+    }
+
+    /// The turn ended with steering to see to. `true` when it isn't over after all: a steer's
+    /// answer is still to come, or the agent carries on with words the turn couldn't take.
+    fn steered_on(&mut self, key: SessionKey) -> bool {
+        let Some(live) = self.live.get_mut(&key) else { return false };
+        if live.working {
+            return true;
+        }
+        if !live.steering.asked.is_empty() {
+            live.steering.turn_over = true;
+            return true;
+        }
+        live.steering.turn_over = false;
+        if live.steering.carry.is_empty() {
+            return false;
+        }
+        let blocked = live.limit.is_some() || live.tripped || live.phase == Phase::Exited;
+        let carry = live.steering.carry.clone();
+        let interrupted = live.last_stop.as_deref() == Some("cancelled");
+        if !blocked {
+            match self.carry_on(key, &carry, interrupted) {
+                Ok(()) => {
+                    if let Some(live) = self.live.get_mut(&key) {
+                        live.steering.carry.clear();
+                    }
+                    return true;
+                }
+                Err(e) => {
+                    tracing::warn!(agent = %key.agent, channel = %key.channel, "could not carry on after steering: {e}");
+                }
+            }
+        }
+        // It can't carry on here: the words wait as a message of their own.
+        self.drop_steering(key, Requeue::All);
+        false
+    }
+
+    /// The agent carries on with its task in the same session, told what the steering said. What
+    /// its turn did so far stays where it is: in the session, and in the history replayed to
+    /// providers that keep none.
+    fn carry_on(&mut self, key: SessionKey, carry: &[Steer], interrupted: bool) -> Result<(), CoreError> {
+        // The part before it stopped spent what it spent.
+        self.record_spend(key);
+        let text = carry.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join("\n\n");
+        let from = carry.iter().find_map(|s| s.from.as_deref());
+        let messages: Vec<MessageId> = carry.iter().map(|s| s.message).collect();
+        let prompt = self.prompt_with(key, Trigger::Steer { text: &text, from, interrupted }, &messages)?;
+        let seen = self.conversations.get(&key.channel).and_then(Conversation::last_id);
+        let name = self.agent_ref(key.agent).name;
+        let live = self.live.get_mut(&key).ok_or(StoreError::NoSuchAgent(key.agent))?;
+        let edits = std::mem::take(&mut live.edits);
+        let prompt = if edits.is_empty() { prompt } else { format!("{}\n\n{prompt}", edits.join("\n")) };
+        if !live.send(SessionCommand::Prompt(prompt)) {
+            return Err(CoreError::Io(format!("{name} has stopped.")));
+        }
+        live.working = true;
+        live.last_stop = None;
+        live.seen = seen;
+        live.told.clear();
+        if let Some(conversation) = self.conversations.get_mut(&key.channel) {
+            for message in messages {
+                mark_steered(conversation, message, key.agent);
+            }
+        }
+        self.store.session_seen(key.agent, key.channel, seen)?;
+        tracing::info!(agent = %key.agent, channel = %key.channel, interrupted, "carrying on after steering");
+        Ok(())
     }
 
     /// Stop the running turns doing a step of workflow run `run`, as Stop does: the run ended,
@@ -733,6 +963,7 @@ impl Core {
     pub fn poll(&mut self) -> bool {
         let mut changed = self.serve_team_calls();
         changed |= self.poll_probes();
+        changed |= self.poll_asides();
         changed |= self.poll_checks();
         changed |= self.poll_browse();
         changed |= self.follow_pulls();
@@ -745,14 +976,21 @@ impl Core {
             while let Some(event) = self.live.get(&key).and_then(|l| l.session.as_ref()?.try_event()) {
                 changed = true;
                 let ends_turn = matches!(event, SessionEvent::TurnEnded { .. });
+                let steered = matches!(event, SessionEvent::Steered { .. });
                 let exits = matches!(event, SessionEvent::Exited(_));
+                let over = exits && self.before_exit(key);
                 if let Err(e) = self.apply(key, event) {
                     tracing::error!(agent = %key.agent, channel = %key.channel, "could not store an agent event: {e}");
                 }
-                if ends_turn {
+                if (ends_turn || (steered && self.steer_answered(key))) && !finished.contains(&key) {
                     finished.push(key);
                 }
                 if exits {
+                    if over {
+                        // Its end is seen to here, once: not again with the turns that finished.
+                        finished.retain(|k| *k != key);
+                        self.end_turn(key, false);
+                    }
                     self.after_exit(key);
                     break;
                 }
@@ -769,9 +1007,26 @@ impl Core {
         changed
     }
 
+    /// The program is about to be reported gone: steering it had won't be answered, so its words
+    /// wait as messages of their own. `true` when its turn had ended and waited on a steer's
+    /// answer: that turn's end still has to be seen to.
+    fn before_exit(&mut self, key: SessionKey) -> bool {
+        let over = self.live.get_mut(&key).is_some_and(|l| std::mem::take(&mut l.steering.turn_over));
+        self.drop_steering(key, Requeue::All);
+        over
+    }
+
     /// A turn ended: fall back if it hit the plan's limit; else move its workflow run on, if it
     /// was a step, and start the next waiting turn.
     fn after_turn(&mut self, key: SessionKey) {
+        self.end_turn(key, true);
+    }
+
+    /// [`Core::after_turn`]; `next: false` starts nothing after it (its program has gone).
+    fn end_turn(&mut self, key: SessionKey, next: bool) {
+        if self.steered_on(key) {
+            return;
+        }
         // A turn that ends as turns do: the program is well again.
         self.crashes.remove(&key);
         self.record_spend(key);
@@ -809,7 +1064,9 @@ impl Core {
                 if stop == "cancelled" { "it was stopped".to_string() } else { format!("the turn ended with {stop}") };
             self.step_done(run, stop == "end_turn", &why, Some(turn));
         }
-        self.start_next(key);
+        if next {
+            self.start_next(key);
+        }
     }
 
     /// The program stopped mid-work. Its work goes back first in line, and it's started again
@@ -855,13 +1112,18 @@ impl Core {
     pub fn apply_event(&mut self, agent: AgentId, channel: ChannelId, event: SessionEvent) -> Result<(), CoreError> {
         let key = SessionKey { agent, channel };
         let ends_turn = matches!(event, SessionEvent::TurnEnded { .. });
+        let steered = matches!(event, SessionEvent::Steered { .. });
         let exits = matches!(event, SessionEvent::Exited(_));
         self.live.entry(key).or_insert_with(Live::new);
+        let over = exits && self.before_exit(key);
         self.apply(key, event)?;
-        if ends_turn {
+        if ends_turn || (steered && self.steer_answered(key)) {
             self.after_turn(key);
         }
         if exits {
+            if over {
+                self.end_turn(key, false);
+            }
             self.after_exit(key);
         }
         self.flush();
@@ -1010,8 +1272,25 @@ impl Core {
                 live.working = false;
                 live.permission = None;
                 conversation.end_stream(key.agent);
-                if let Some(note) = turn_note(&stop_reason) {
+                // Stopped to carry on with someone's steering: not stopped, as far as people go.
+                if let Some(note) = turn_note(&stop_reason).filter(|_| live.steering.carry.is_empty()) {
                     conversation.push(store, by_agent(), MessageBody::Notice { text: note.into() })?;
+                }
+            }
+            SessionEvent::Steered { id, injected } => {
+                if let Some(at) = live.steering.asked.iter().position(|(asked, _)| *asked == id) {
+                    let (_, steer) = live.steering.asked.remove(at);
+                    if injected {
+                        // It has the words now: they're steering, and not news at its next turn.
+                        live.told.push(steer.message);
+                        mark_steered(conversation, steer.message, key.agent);
+                    } else {
+                        // The turn couldn't take it as it ran: it stops, and the agent carries on.
+                        live.steering.carry.push(steer);
+                        if live.working {
+                            live.stop_turn();
+                        }
+                    }
                 }
             }
             SessionEvent::Models(models) => {
@@ -1062,6 +1341,29 @@ impl Core {
         let name = self.agent(id).map_or_else(|| "A deleted agent".to_string(), |a| a.name().to_string());
         AgentRef { id, name }
     }
+}
+
+/// Which of the words people steered a turn with wait as messages of their own when the turn
+/// won't carry on with them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Requeue {
+    /// None: the turn was stopped for good.
+    Nothing,
+    /// Those the provider refused. Those still unanswered may yet have gone in.
+    Carry,
+    /// All of them: the provider won't answer any more.
+    All,
+}
+
+/// Name `agent` on message `message` as one whose running turn took it.
+fn mark_steered(conversation: &mut Conversation, message: MessageId, agent: AgentId) {
+    conversation.edit(message, |body| {
+        if let MessageBody::User { steered, .. } = body
+            && !steered.contains(&agent)
+        {
+            steered.push(agent);
+        }
+    });
 }
 
 /// How many times in a row an agent that stops mid-work is started again without asking.

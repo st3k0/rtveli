@@ -14,8 +14,10 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     (mark("⌘0"), mark("See what waits on you, from every chat")),
     (mark("⌘N"), mark("New agent")),
     (mark("Return"), mark("Send; ⇧Return starts a new line")),
+    (mark("⌘Return"), mark("While the one agent a message goes to is working, add the message to what it's doing")),
+    (mark("⌥Return"), mark("Ask the agent on the side; only you see the answer")),
     (mark("↑"), mark("In an empty message box, bring back your last message")),
-    (mark("Esc"), mark("Close a menu or the open page. In an empty message box, stop the agents")),
+    (mark("Esc"), mark("Close a menu, a side answer or the open page. In an empty message box, stop the agents")),
     (mark("⇧⌘B"), mark("Show or hide the list")),
     (mark("⌥⌘I"), mark("Show or hide the details")),
     (mark("⌥⌘B"), mark("Show or hide the browser")),
@@ -83,6 +85,7 @@ impl App {
             || self.help_menu
             || self.language_list_open()
             || self.model_menu
+            || self.queue_menu.is_some()
             || self.menu.is_some()
             || self.agent_editor.picker.is_some()
             || self.add_step_menu_open()
@@ -124,6 +127,9 @@ impl App {
             self.workspace_menu = false;
             self.details_menu = false;
             self.help_menu = false;
+            return true;
+        }
+        if self.pane == Pane::Chat && self.close_shown_aside() {
             return true;
         }
         if self.close_floating_details() {
