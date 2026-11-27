@@ -6,7 +6,7 @@
 
 use rtveli_model::{
     AgentId, ChannelId, Checks, MessageBody, MessageId, PermissionRequest, PullState, RunId, Step, StepId, StepKind,
-    TaskId, TaskStatus, ThreadStatus, WorkflowId,
+    TaskId, TaskStatus, ThreadId, ThreadStatus, WorkflowId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -18,7 +18,14 @@ use crate::core::Core;
 pub enum Need {
     /// An agent asks before doing something, and its turn waits for the answer
     /// ([`Command::AnswerPermission`](crate::Command::AnswerPermission)).
-    Permission { channel: ChannelId, agent: AgentId, request: PermissionRequest },
+    Permission {
+        channel: ChannelId,
+        agent: AgentId,
+        request: PermissionRequest,
+        /// The thread it was asked in; answer it there.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread: Option<ThreadId>,
+    },
     /// An agent asked the people in a channel something
     /// ([`Command::AnswerQuestion`](crate::Command::AnswerQuestion)).
     Question {
@@ -30,6 +37,9 @@ pub enum Need {
         /// Answers to pick from, if the agent offered some.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         options: Vec<String>,
+        /// The thread it was asked in.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread: Option<ThreadId>,
     },
     /// An agent proposed a plan and waits for it to be approved, changed or discarded
     /// ([`Command::AnswerPlan`](crate::Command::AnswerPlan)).
@@ -41,6 +51,9 @@ pub enum Need {
         text: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         steps: Vec<String>,
+        /// The thread it was proposed in.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread: Option<ThreadId>,
     },
     /// An agent handed the person a tab in their browser (a sign-in, a code, a payment) and waits
     /// for them to press Continue there. Nothing to answer here.
@@ -90,6 +103,14 @@ impl Need {
             | Need::PageSite { channel, .. }
             | Need::Approval { channel, .. } => Some(*channel),
             Need::Held { .. } | Need::Paused { .. } | Need::Checks { .. } | Need::Review { .. } => None,
+        }
+    }
+
+    /// The thread it is answered in, for one asked in a thread.
+    pub fn thread(&self) -> Option<ThreadId> {
+        match self {
+            Need::Permission { thread, .. } | Need::Question { thread, .. } | Need::Plan { thread, .. } => *thread,
+            _ => None,
         }
     }
 
@@ -144,30 +165,45 @@ impl Core {
         let mut needs = Vec::new();
         for channel in Core::channels(self) {
             for (agent, request) in Core::permissions(self, channel.id) {
-                needs.push(Need::Permission { channel: channel.id, agent, request: request.clone() });
+                needs.push(Need::Permission { channel: channel.id, agent, request: request.clone(), thread: None });
+            }
+            for thread in self.threads_in(channel.id) {
+                for (agent, request) in self.thread_permissions(thread.id) {
+                    let request = request.clone();
+                    needs.push(Need::Permission { channel: channel.id, agent, request, thread: Some(thread.id) });
+                }
             }
         }
         for channel in Core::channels(self) {
-            for message in Core::messages(self, channel.id) {
-                if let MessageBody::Question { text, options, answer: None } = &message.body {
-                    needs.push(Need::Question {
-                        channel: channel.id,
-                        agent: message.author.agent().filter(|&a| Core::agent(self, a).is_some()),
-                        message: message.id,
-                        text: text.clone(),
-                        options: options.clone(),
-                    });
-                }
-                if let (MessageBody::Plan { text, steps, state: rtveli_model::PlanState::Proposed, .. }, Some(agent)) =
-                    (&message.body, message.author.agent())
-                {
-                    needs.push(Need::Plan {
-                        channel: channel.id,
-                        agent,
-                        message: message.id,
-                        text: text.clone(),
-                        steps: steps.iter().map(|s| s.text.clone()).collect(),
-                    });
+            let threads = self.threads_in(channel.id);
+            let places = std::iter::once((None, Core::messages(self, channel.id)))
+                .chain(threads.iter().map(|t| (Some(t.id), self.thread_messages(t.id))));
+            for (thread, messages) in places {
+                for message in messages {
+                    if let MessageBody::Question { text, options, answer: None } = &message.body {
+                        needs.push(Need::Question {
+                            channel: channel.id,
+                            agent: message.author.agent().filter(|&a| Core::agent(self, a).is_some()),
+                            message: message.id,
+                            text: text.clone(),
+                            options: options.clone(),
+                            thread,
+                        });
+                    }
+                    if let (
+                        MessageBody::Plan { text, steps, state: rtveli_model::PlanState::Proposed, .. },
+                        Some(agent),
+                    ) = (&message.body, message.author.agent())
+                    {
+                        needs.push(Need::Plan {
+                            channel: channel.id,
+                            agent,
+                            message: message.id,
+                            text: text.clone(),
+                            steps: steps.iter().map(|s| s.text.clone()).collect(),
+                            thread,
+                        });
+                    }
                 }
             }
             for (agent, text) in self.browser_waits(channel.id) {
@@ -200,7 +236,8 @@ impl Core {
             if let Some(reason) = Core::budget_hold(self, agent.id) {
                 needs.push(Need::Held { agent: agent.id, reason: reason.to_string() });
             }
-            let waiting: usize = Core::channels(self).iter().map(|c| Core::queued(self, agent.id, c.id)).sum();
+            let waiting: usize = Core::channels(self).iter().map(|c| Core::queued(self, agent.id, c.id)).sum::<usize>()
+                + self.all_threads().map(|t| self.thread_waiting(agent.id, t.id).len()).sum::<usize>();
             if Core::is_paused(self, agent.id) && waiting > 0 {
                 needs.push(Need::Paused { agent: agent.id, waiting });
             }

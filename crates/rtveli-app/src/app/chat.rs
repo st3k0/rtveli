@@ -35,6 +35,9 @@ pub struct Said {
     pub reply: Option<MessageId>,
     /// Its last entry: a fork from here takes the history up to and including it.
     pub last: MessageId,
+    /// Its thread: one to open, one to start, or none to have. `None` inside a thread, where
+    /// there are no threads (and no forks).
+    pub thread: Option<super::ThreadItem>,
 }
 
 /// What a right-click opened a menu on.
@@ -165,6 +168,7 @@ impl App {
     /// Send the message being written to several agents at once, or not: the channel's first two
     /// are picked to start with.
     pub fn toggle_ask_several(&mut self) {
+        self.composer_thread = false;
         self.asking_several = match self.asking_several.take() {
             Some(_) => None,
             None => Some(
@@ -195,7 +199,7 @@ impl App {
 
     /// Start an agent that stopped mid-work again, with what it was doing.
     pub fn restart_agent(&mut self, agent: AgentId, channel: ChannelId) {
-        self.post(Command::RestartAgent { agent, channel }, Followup::Chat);
+        self.post(Command::RestartAgent { agent, channel, thread: None }, Followup::Chat);
     }
 
     /// Ask the open chat again what you asked before.
@@ -211,6 +215,7 @@ impl App {
             reply_to: None,
             model: None,
             plan: false,
+            thread: None,
         };
         self.post(command, Followup::Send { channel, text, attachments: Vec::new() });
     }
@@ -551,6 +556,11 @@ impl App {
     /// list, which takes Return whatever is held; then the list's; then Escape stops the agents
     /// when there's nothing written, and Up brings back your last message.
     pub fn composer_key(&mut self, key: &KeyEvent) -> bool {
+        // ⇧⌘Return: the message starts a thread of its own.
+        if key.key == Key::Enter && key.mods.shift && key.mods.cmd && !key.mods.alt {
+            self.send_in_thread();
+            return true;
+        }
         if key.key == Key::Enter && !key.mods.shift {
             if key.mods.cmd && !key.mods.alt {
                 self.steer();

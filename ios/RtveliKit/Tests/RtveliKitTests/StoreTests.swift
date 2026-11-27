@@ -34,9 +34,9 @@ private func changed(_ messages: [Message], epoch: UInt64 = 7, rev: UInt64) -> C
 @Test func theFixturesChangesMergeAsTheCoresDo() throws {
     let view = ChannelView(try decode(ChannelMessages.self, "channel_complete"))
     let merged = try #require(view.merging(try decode(ChannelMessages.self, "channel_changes")))
-    #expect(merged.messages.count == 21 && merged.rev == 42)
+    #expect(merged.messages.count == 22 && merged.rev == 42)
     #expect(merged.messages[17].body.text == "Reading the diff. It looks right.")
-    #expect(merged.messages[20].id == 130)
+    #expect(merged.messages[21].id == 130)
 }
 
 @Test func anotherRunOfTheServerStartsOver() throws {
@@ -153,6 +153,7 @@ final class FakeServer: WorkspaceAPI, EventSource {
     struct State: Sendable {
         var snapshot: Snapshot
         var messages: [ChannelID: ChannelMessages] = [:]
+        var threadMessages: [ThreadID: ChannelMessages] = [:]
         var commands: [Command] = []
         var usage: UsageReport?
         var asked: [String] = []
@@ -208,6 +209,14 @@ final class FakeServer: WorkspaceAPI, EventSource {
         try answer("earlier \(channel) before \(before)") { _ in
             EarlierMessages(messages: [said(before - 2, "older"), said(before - 1, "old")], more: false)
         }
+    }
+
+    func messages(thread: ThreadID, seen: Seen?) async throws(APIError) -> ChannelMessages {
+        try answer("thread \(thread) \(seen.map { "since \($0.rev)" } ?? "whole")") { state in state.threadMessages[thread] }
+    }
+
+    func earlier(thread: ThreadID, before: MessageID) async throws(APIError) -> EarlierMessages {
+        try answer("thread earlier \(thread) before \(before)") { _ in EarlierMessages(messages: [], more: false) }
     }
 
     func run(_ command: Command) async throws(APIError) -> Outcome {
@@ -336,19 +345,21 @@ private func until(_ done: @MainActor () -> Bool) async {
     let (store, server, _) = try await signedIn()
     store.open(1)
     await until { store.views[1] != nil }
-    #expect(store.views[1]?.messages.count == 20)
+    #expect(store.views[1]?.messages.count == 21)
     #expect(store.channel?.name == "harvest")
 
     // The streamed reply grows and another entry arrives: only what changed is asked for.
     let changes = try decode(ChannelMessages.self, "channel_changes")
     server.change { state in
-        state.messages[1]?.messages.removeLast()
-        state.messages[1]?.messages += [said(119, "Reading the diff. It looks right."), changes.messages[1]]
+        let streaming = state.messages[1]?.messages.firstIndex { $0.id == 119 }
+        if let streaming { state.messages[1]?.messages[streaming] = said(119, "Reading the diff. It looks right.") }
+        state.messages[1]?.messages += [changes.messages[1]]
         state.messages[1]?.rev = 131
     }
     server.signal()
-    await until { store.views[1]?.messages.count == 21 }
-    #expect(store.views[1]?.messages.suffix(2).map(\.id) == [119, 130])
+    await until { store.views[1]?.messages.count == 22 }
+    #expect(store.views[1]?.messages.suffix(3).map(\.id) == [119, 120, 130])
+    #expect(store.views[1]?.messages.first { $0.id == 119 }?.body.text == "Reading the diff. It looks right.")
     #expect(server.asked.contains("messages 1 since 117"))
 
     // The server starts again: its changes are against a run we don't have, so everything is asked for anew.
@@ -361,6 +372,40 @@ private func until(_ done: @MainActor () -> Bool) async {
 }
 
 @MainActor
+@Test func aThreadStartsFromAMessageAndOpensOverItsChat() async throws {
+    let (store, server, _) = try await signedIn()
+    let thread = try decode(ChannelMessages.self, "thread_complete")
+    server.change { $0.threadMessages[4] = thread }
+    // Not looking: nothing is marked read meanwhile, so the commands below are all there is.
+    store.isLooking = false
+    store.open(1)
+    await until { store.views[1] != nil }
+
+    // Reply in thread from Dato's message: what's written first starts it, and it opens.
+    store.replyInThread(117, in: 1, agent: 2)
+    let target = WorkspaceStore.ThreadTarget.new(channel: 1, parent: 117, agent: 2)
+    #expect(store.threadOpen == target)
+    store.threadDrafts[target] = "Check the other bookings too"
+    server.change { $0.outcome = .threadStarted(4) }
+    await store.send(in: target)
+    #expect(server.commands.last == .startThread(channel: 1, parent: 117, agent: 2, text: "Check the other bookings too"))
+    #expect(store.threadOpen == .thread(4) && store.threadDrafts[target] == nil)
+    await until { store.threadViews[4] != nil }
+    #expect(store.threadViews[4]?.messages.map(\.id) == [131, 132])
+
+    // What's written there goes into the thread; the open chat stays open under it.
+    store.threadDrafts[.thread(4)] = "Quote the commas too"
+    server.change { $0.outcome = .done }
+    await store.send(in: .thread(4))
+    #expect(server.commands.last == .send(channel: 1, text: "Quote the commas too", thread: 4))
+    #expect(store.selected == 1)
+
+    // Opening another chat closes the thread.
+    store.open(2)
+    #expect(store.threadOpen == nil)
+}
+
+@MainActor
 @Test func theOpenChatIsReadWhileLooking() async throws {
     let (store, server, _) = try await signedIn()
     store.isLooking = false
@@ -369,7 +414,7 @@ private func until(_ done: @MainActor () -> Bool) async {
     #expect(server.commands.isEmpty, "not while the app is in the background")
     store.isLooking = true
     await until { !server.commands.isEmpty }
-    #expect(server.commands == [.markRead(channel: 1, message: 119)])
+    #expect(server.commands == [.markRead(channel: 1, message: 120)])
     server.signal()
     await until { server.asked.filter { $0 == "state" }.count > 3 }
     #expect(server.commands.count == 1, "once per message")
@@ -688,7 +733,7 @@ private func until(_ done: @MainActor () -> Bool) async {
     let (store, server, _) = try await signedIn()
     #expect(store.views[1] == nil)
     await store.markChatRead(1)
-    #expect(server.commands.last == .markRead(channel: 1, message: 119))
+    #expect(server.commands.last == .markRead(channel: 1, message: 120))
     #expect(server.asked.contains("messages 1 whole"), "a chat not held is fetched for its last message")
 }
 

@@ -1,0 +1,40 @@
+{
+  "channel": 1,
+  "thread": 4,
+  "epoch": 17293822569102704642,
+  "rev": 6,
+  "complete": true,
+  "messages": [
+    {
+      "id": 131,
+      "channel": 1,
+      "thread": 4,
+      "author": {
+        "kind": "agent",
+        "id": 1,
+        "name": "Rusa"
+      },
+      "at": 1762856400000,
+      "body": {
+        "type": "agent",
+        "text": "Fix the CSV export: quote fields with commas."
+      }
+    },
+    {
+      "id": 132,
+      "channel": 1,
+      "thread": 4,
+      "author": {
+        "kind": "agent",
+        "id": 1,
+        "name": "Rusa"
+      },
+      "at": 1762856640000,
+      "body": {
+        "type": "agent",
+        "text": "Export now quotes fields with commas."
+      }
+    }
+  ],
+  "earlier": false
+}

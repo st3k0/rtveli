@@ -28,6 +28,12 @@ public struct AgentSpec: Codable, Hashable, Sendable {
     public var browser: Bool
     /// The person's own browser, through Browse, rather than the panel.
     public var browse: Bool
+    /// How many threads it works on at the same time, 1 to 8; more wait their turn. Without a
+    /// branch of its own its threads run one at a time anyway.
+    public var threadsAtOnce: Int
+
+    /// How many threads an agent works on at once unless told otherwise.
+    public static let threadsAtOnceDefault = 3
 
     enum CodingKeys: String, CodingKey {
         case name, instructions, provider, folder, fallback, effort, look, isolated
@@ -35,12 +41,14 @@ public struct AgentSpec: Codable, Hashable, Sendable {
         case needsReview = "needs_review"
         case planFirst = "plan_first"
         case browser, browse
+        case threadsAtOnce = "threads_at_once"
     }
 
     public init(
         name: String, instructions: String, provider: JSONValue, folder: String, fallback: JSONValue? = nil,
         effort: String? = nil, look: Look? = nil, isolated: Bool = false, mcpServers: [McpServer] = [],
-        needsReview: Bool = false, planFirst: Bool = false, browser: Bool = false, browse: Bool = false
+        needsReview: Bool = false, planFirst: Bool = false, browser: Bool = false, browse: Bool = false,
+        threadsAtOnce: Int = AgentSpec.threadsAtOnceDefault
     ) {
         self.name = name
         self.instructions = instructions
@@ -55,6 +63,7 @@ public struct AgentSpec: Codable, Hashable, Sendable {
         self.planFirst = planFirst
         self.browser = browser
         self.browse = browse
+        self.threadsAtOnce = threadsAtOnce
     }
 
     public init(from decoder: Decoder) throws {
@@ -72,6 +81,7 @@ public struct AgentSpec: Codable, Hashable, Sendable {
         planFirst = try c.decodeIfPresent(Bool.self, forKey: .planFirst) ?? false
         browser = try c.decodeIfPresent(Bool.self, forKey: .browser) ?? false
         browse = try c.decodeIfPresent(Bool.self, forKey: .browse) ?? false
+        threadsAtOnce = (try? c.decodeIfPresent(Int.self, forKey: .threadsAtOnce)) ?? AgentSpec.threadsAtOnceDefault
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -89,6 +99,8 @@ public struct AgentSpec: Codable, Hashable, Sendable {
         if planFirst { try c.encode(planFirst, forKey: .planFirst) }
         if browser { try c.encode(browser, forKey: .browser) }
         if browse { try c.encode(browse, forKey: .browse) }
+        // The core always writes it.
+        try c.encode(threadsAtOnce, forKey: .threadsAtOnce)
     }
 
     /// The kind of provider it runs on (`claude_code`, `open_ai`…).

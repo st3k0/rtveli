@@ -13,7 +13,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use rtveli_agents::ToolCallUpdate;
-use rtveli_model::{AgentId, AgentRef, Author, ChannelId, Message, MessageBody, MessageId, ToolCall};
+use rtveli_model::{AgentId, AgentRef, Author, ChannelId, Message, MessageBody, MessageId, ThreadId, ToolCall};
 use rtveli_store::{Store, StoreError};
 
 /// How much history is loaded for display.
@@ -30,6 +30,8 @@ pub(crate) enum Stream {
 
 pub(crate) struct Conversation {
     channel: ChannelId,
+    /// The thread it is, or `None`: the channel's main chat.
+    thread: Option<ThreadId>,
     messages: Vec<Message>,
     /// Per agent, the entry receiving its streamed text, while the last thing it sent was text.
     streaming: HashMap<AgentId, usize>,
@@ -46,10 +48,16 @@ pub(crate) struct Conversation {
 }
 
 impl Conversation {
-    pub(crate) fn load(store: &Store, channel: ChannelId) -> Result<Conversation, StoreError> {
-        let messages = store.recent_messages(channel, LOADED_MESSAGES)?;
+    /// The channel's main chat (`thread: None`), or one of its threads.
+    pub(crate) fn load(
+        store: &Store,
+        channel: ChannelId,
+        thread: Option<ThreadId>,
+    ) -> Result<Conversation, StoreError> {
+        let messages = store.recent_messages(channel, thread, LOADED_MESSAGES)?;
         Ok(Conversation {
             channel,
+            thread,
             earlier: messages.len() == LOADED_MESSAGES,
             revs: vec![0; messages.len()],
             messages,
@@ -76,7 +84,7 @@ impl Conversation {
             self.earlier = false;
             return Ok(0);
         };
-        let older = store.messages_before(self.channel, first, EARLIER_PAGE)?;
+        let older = store.messages_before(self.channel, self.thread, first, EARLIER_PAGE)?;
         let n = older.len();
         self.earlier = n == EARLIER_PAGE;
         if n == 0 {
@@ -210,7 +218,7 @@ impl Conversation {
     }
 
     fn append(&mut self, store: &Store, author: Author, body: MessageBody) -> Result<usize, StoreError> {
-        let message = store.append_message(self.channel, author, body)?;
+        let message = store.append_message(self.channel, self.thread, author, body)?;
         self.messages.push(message);
         self.rev += 1;
         self.revs.push(self.rev);

@@ -14,13 +14,13 @@ const SUMMARY_CHARS: usize = 160;
 impl Core {
     /// A plan from the agent waits for an answer in the channel: nothing else starts for it there.
     pub(super) fn plan_waiting(&self, key: SessionKey) -> bool {
-        self.conversations.get(&key.channel).is_some_and(|c| c.messages().iter().any(|m| proposed_by(m, key)))
+        self.conversations.get(&key.at()).is_some_and(|c| c.messages().iter().any(|m| proposed_by(m, key)))
     }
 
-    /// The plans waiting for an answer, everywhere: (channel, agent, card, summary).
+    /// The plans waiting for an answer, everywhere, threads too: (channel, agent, card, summary).
     pub fn plans_waiting(&self) -> Vec<(ChannelId, rtveli_model::AgentId, MessageId, String)> {
         let mut out = Vec::new();
-        for (channel, conversation) in &self.conversations {
+        for ((channel, _), conversation) in &self.conversations {
             for m in conversation.messages() {
                 if let (MessageBody::Plan { text, state: PlanState::Proposed, .. }, Some(agent)) =
                     (&m.body, m.author.agent())
@@ -60,7 +60,7 @@ impl Core {
 
     fn post_plan(&mut self, key: SessionKey, summary: &str, steps: Vec<PlanStep>) -> Result<(), CoreError> {
         let author = Author::Agent(self.agent_ref(key.agent));
-        let conversation = self.conversations.get_mut(&key.channel).ok_or(CoreError::NoSuchPlan)?;
+        let conversation = self.conversations.get_mut(&key.at()).ok_or(CoreError::NoSuchPlan)?;
         let text = cut(summary.trim(), SUMMARY_CHARS);
         conversation.push(
             &self.store,
@@ -79,7 +79,7 @@ impl Core {
         }
         let said: Vec<String> = self
             .conversations
-            .get(&key.channel)
+            .get(&key.at())
             .map(|c| {
                 c.messages()
                     .iter()
@@ -102,7 +102,7 @@ impl Core {
     /// nothing can take them back, and the chat says so.
     pub(super) fn undo_planning(&mut self, key: SessionKey) {
         let name = self.agent_ref(key.agent).name;
-        let text = match self.branches.get(&key.agent).map(|(branch, _)| branch.worktree.clone()) {
+        let text = match self.tree_of(key) {
             Some(tree) => match crate::git::reset_to(&tree, "HEAD") {
                 Ok(()) => format!("What {name} changed while planning is undone: its branch is as it was."),
                 Err(e) => {
@@ -112,12 +112,12 @@ impl Core {
             },
             None => format!("{name} has no branch of its own, so what it changed while planning stays. Check it."),
         };
-        self.note(key.channel, text);
+        self.note_at(key.at(), text);
     }
 
     /// The turn that carried out the plan on `card` ended: done, or stopped.
-    pub(super) fn plan_carried_out(&mut self, channel: ChannelId, card: MessageId, ok: bool) {
-        if let Some(conversation) = self.conversations.get_mut(&channel) {
+    pub(super) fn plan_carried_out(&mut self, at: super::turns::At, card: MessageId, ok: bool) {
+        if let Some(conversation) = self.conversations.get_mut(&at) {
             conversation.edit(card, |body| {
                 if let MessageBody::Plan { state, steps, .. } = body {
                     *state = if ok { PlanState::Done } else { PlanState::Stopped };
@@ -137,9 +137,10 @@ impl Core {
         message: MessageId,
         answer: PlanAnswer,
     ) -> Result<(), CoreError> {
+        let at = self.holding(channel, message).ok_or(CoreError::NoSuchPlan)?;
         let card = self
             .conversations
-            .get(&channel)
+            .get(&at)
             .and_then(|c| c.messages().iter().find(|m| m.id == message))
             .filter(|m| matches!(m.body, MessageBody::Plan { state: PlanState::Proposed, .. }))
             .cloned()
@@ -150,7 +151,7 @@ impl Core {
             Author::Person(person) => person.name.clone(),
             _ => "The user".to_string(),
         };
-        let key = SessionKey { agent, channel };
+        let key = SessionKey { agent, channel, thread: at.1 };
         let (state, work) = match &answer {
             PlanAnswer::Approve => {
                 let list: Vec<String> =
@@ -168,7 +169,7 @@ impl Core {
             }
             PlanAnswer::Discard => (PlanState::Discarded, None),
         };
-        if let Some(conversation) = self.conversations.get_mut(&channel) {
+        if let Some(conversation) = self.conversations.get_mut(&at) {
             conversation.edit(message, |body| {
                 if let MessageBody::Plan { state: shown, by: who, .. } = body {
                     *shown = state;
@@ -195,6 +196,10 @@ impl Core {
             }
         }
         self.start_next(key);
+        // A thread whose plan was discarded, with nothing else to do, stops there.
+        if let Some(thread) = key.thread {
+            self.thread_turn_ended(thread, Some("cancelled"));
+        }
         Ok(())
     }
 }

@@ -29,6 +29,7 @@ mod skills;
 mod spend;
 mod tasks;
 mod team;
+mod threads;
 mod triggers;
 mod turns;
 mod workflow_runs;
@@ -55,7 +56,7 @@ pub use self::queue::{Waiting, WaitingKind, WorkId};
 use self::team::Team;
 pub use self::team::{MAX_HANDOFF_DEPTH, MAX_HANDOFFS_PER_HOUR};
 pub use self::triggers::{GitHubItem, GitHubLister, GitHubQuery, HookPost};
-use self::turns::{Live, SessionKey};
+use self::turns::{At, Live, SessionKey};
 pub use self::turns::{Status, Usage};
 use crate::command::{Command, CoreError, Outcome};
 use crate::conversation::Conversation;
@@ -69,7 +70,20 @@ pub struct Core {
     store: Store,
     agents: Vec<Agent>,
     channels: Vec<Channel>,
-    conversations: HashMap<ChannelId, Conversation>,
+    /// Each channel's main chat and each thread's conversation.
+    conversations: HashMap<At, Conversation>,
+    /// Every thread, oldest first, with what only the core keeps of it.
+    threads: Vec<rtveli_store::SavedThread>,
+    /// The latest `start_threads` call's number; calls count up from it.
+    last_batch: u64,
+    /// Each `start_threads` call's threads, as a whole: open, waiting to combine, or closed.
+    batches: HashMap<u64, rtveli_store::SavedBatch>,
+    /// How far each reader (`None`: the person at this computer) has read each thread.
+    thread_reads: HashMap<(Option<rtveli_model::PersonId>, rtveli_model::ThreadId), MessageId>,
+    /// What each thread's branch has changed, as of its last turn.
+    thread_changes: HashMap<rtveli_model::ThreadId, crate::git::DiffStat>,
+    /// Isolated agents whose folders are in a git repository: their threads get branches.
+    in_repo: HashSet<AgentId>,
     live: HashMap<SessionKey, Live>,
     queue: self::queue::Queues,
     /// Agents that finish their turn and start nothing new until resumed.
@@ -203,6 +217,12 @@ impl Core {
             store,
             channels: Vec::new(),
             conversations: HashMap::new(),
+            last_batch: 0,
+            batches: HashMap::new(),
+            threads: Vec::new(),
+            thread_reads: HashMap::new(),
+            thread_changes: HashMap::new(),
+            in_repo: HashSet::new(),
             live: HashMap::new(),
             queue: self::queue::Queues::default(),
             paused: HashSet::new(),
@@ -232,11 +252,14 @@ impl Core {
             wake: Arc::new(Mutex::new(wake)),
         };
         core.reload_channels()?;
+        core.load_threads()?;
         core.load_branches();
+        core.find_repos();
         core.load_pulls();
         core.load_workflows()?;
         core.load_deliveries()?;
         core.restore_runs()?;
+        core.recover_threads();
         core.flush();
         core.start_clock();
         Ok(core)
@@ -320,22 +343,23 @@ impl Core {
         self.epoch
     }
 
-    pub(crate) fn conversation(&self, channel: ChannelId) -> Option<&Conversation> {
-        self.conversations.get(&channel)
+    /// A channel's main chat (`None`) or one of its threads.
+    pub(crate) fn conversation_at(&self, at: At) -> Option<&Conversation> {
+        self.conversations.get(&at)
     }
 
     pub fn messages(&self, channel: ChannelId) -> &[Message] {
-        self.conversations.get(&channel).map_or(&[], Conversation::messages)
+        self.conversations.get(&(channel, None)).map_or(&[], Conversation::messages)
     }
 
     /// Whether the channel has older messages than those loaded.
     pub fn has_earlier(&self, channel: ChannelId) -> bool {
-        self.conversations.get(&channel).is_some_and(Conversation::has_earlier)
+        self.conversations.get(&(channel, None)).is_some_and(Conversation::has_earlier)
     }
 
     /// Load a page of the channel's older messages in front of those loaded; how many came.
     pub fn load_earlier(&mut self, channel: ChannelId) -> Result<usize, CoreError> {
-        let Some(conversation) = self.conversations.get_mut(&channel) else { return Ok(0) };
+        let Some(conversation) = self.conversations.get_mut(&(channel, None)) else { return Ok(0) };
         Ok(conversation.load_earlier(&self.store)?)
     }
 
@@ -347,7 +371,7 @@ impl Core {
         from: MessageId,
         before: MessageId,
     ) -> Result<usize, CoreError> {
-        Ok(self.store.count_messages_between(channel, from, before)?)
+        Ok(self.store.count_messages_between(channel, None, from, before)?)
     }
 
     /// Up to `limit` of the channel's messages from before `before`, oldest first, and whether
@@ -358,7 +382,7 @@ impl Core {
         before: MessageId,
         limit: usize,
     ) -> Result<(Vec<Message>, bool), CoreError> {
-        let mut page = self.store.messages_before(channel, before, limit + 1)?;
+        let mut page = self.store.messages_before(channel, None, before, limit + 1)?;
         let more = page.len() > limit;
         if more {
             page.remove(0);
@@ -368,17 +392,17 @@ impl Core {
 
     /// Whether `message` is still receiving streamed text.
     pub fn is_streaming(&self, channel: ChannelId, message: MessageId) -> bool {
-        self.conversations.get(&channel).is_some_and(|c| c.is_streaming(message))
+        self.conversations.get(&(channel, None)).is_some_and(|c| c.is_streaming(message))
     }
 
     /// Whether the agent's streamed text is arriving in the channel right now.
     pub fn is_streaming_from(&self, channel: ChannelId, agent: AgentId) -> bool {
-        self.conversations.get(&channel).is_some_and(|c| c.is_streaming_from(agent))
+        self.conversations.get(&(channel, None)).is_some_and(|c| c.is_streaming_from(agent))
     }
 
     /// The agent's session in this channel.
     pub fn status(&self, agent: AgentId, channel: ChannelId) -> Status {
-        self.live.get(&SessionKey { agent, channel }).map_or(Status::Idle, Live::status)
+        self.live.get(&SessionKey::main(agent, channel)).map_or(Status::Idle, Live::status)
     }
 
     /// The agent's busiest session anywhere, for an overview.
@@ -394,7 +418,7 @@ impl Core {
 
     /// Tasks and messages waiting for the agent in the channel.
     pub fn queued(&self, agent: AgentId, channel: ChannelId) -> usize {
-        self.queue.len(&SessionKey { agent, channel })
+        self.queue.len(&SessionKey::main(agent, channel))
     }
 
     /// The channel's pending permission questions, in member order.
@@ -403,14 +427,20 @@ impl Core {
         members
             .iter()
             .filter_map(|&agent| {
-                let request = self.live.get(&SessionKey { agent, channel })?.permission.as_ref()?;
+                let request = self.live.get(&SessionKey::main(agent, channel))?.permission.as_ref()?;
                 Some((agent, request))
             })
             .collect()
     }
 
     pub fn usage(&self, agent: AgentId, channel: ChannelId) -> Option<Usage> {
-        self.live.get(&SessionKey { agent, channel }).and_then(|l| l.usage)
+        self.live.get(&SessionKey::main(agent, channel)).and_then(|l| l.usage)
+    }
+
+    /// The agent's context window use in a thread.
+    pub fn thread_usage(&self, agent: AgentId, thread: rtveli_model::ThreadId) -> Option<Usage> {
+        let channel = self.thread(thread)?.channel;
+        self.live.get(&SessionKey { agent, channel, thread: Some(thread) }).and_then(|l| l.usage)
     }
 
     /// Whether anything runs or waits anywhere.
@@ -463,20 +493,23 @@ impl Core {
             Command::CreateChannel { spec } => self.create_channel(&spec).map(Outcome::ChannelCreated),
             Command::UpdateChannel { channel, spec } => self.update_channel(channel, &spec).map(done),
             Command::DeleteChannel { channel } => self.delete_channel(channel).map(done),
-            Command::Send { channel, text, attachments, reply_to, model, plan } => {
-                self.send(channel, &text, &attachments, reply_to, model, plan)
+            Command::Send { channel, text, attachments, reply_to, model, plan, thread } => {
+                let how = self::turns::Posting { model, plan, thread, steer: false };
+                self.send(channel, &text, &attachments, reply_to, how)
             }
-            Command::Steer { channel, text, attachments, reply_to } => {
-                let outcome = self.steer(channel, &text, &attachments, reply_to)?;
+            Command::Steer { channel, text, attachments, reply_to, thread } => {
+                let outcome = self.steer(channel, &text, &attachments, reply_to, thread)?;
                 self.flush();
                 Ok(outcome)
             }
-            Command::SteerQueued { channel, item } => {
-                let outcome = self.steer_queued(channel, item)?;
+            Command::SteerQueued { channel, item, thread } => {
+                let outcome = self.steer_queued(channel, item, thread)?;
                 self.flush();
                 Ok(outcome)
             }
-            Command::AskSideQuestion { channel, agent, text } => self.ask_side_question(channel, agent, &text),
+            Command::AskSideQuestion { channel, agent, text, thread } => {
+                self.ask_side_question(channel, agent, &text, thread)
+            }
             Command::StopSideQuestion { agent } => {
                 self.stop_side_question(agent);
                 Ok(Outcome::Done)
@@ -499,19 +532,21 @@ impl Core {
                 Ok(Outcome::Done)
             }
             Command::EditMessage { channel, message, text } => self.edit_message(channel, message, &text).map(done),
-            Command::AnswerPermission { channel, agent, option_id } => {
-                self.answer(SessionKey { agent, channel }, option_id).map(done)
+            Command::AnswerPermission { channel, agent, option_id, thread } => {
+                self.answer(SessionKey { agent, channel, thread }, option_id).map(done)
             }
             Command::Cancel { channel } => {
                 self.cancel_runs(Some(channel));
+                // Stop means its threads too: their batches close without combining.
+                self.close_batches_where(&|k: &SessionKey| k.channel == channel);
                 self.cancel_where(|k| k.channel == channel);
                 self.flush();
                 Ok(Outcome::Done)
             }
-            Command::CancelQueued { channel, item } => self.cancel_queued(channel, item),
-            Command::MoveQueued { channel, item, up } => self.move_queued(channel, item, up),
-            Command::RunQueuedNow { channel, item } => {
-                let outcome = self.run_queued_now(channel, item)?;
+            Command::CancelQueued { channel, item, thread } => self.cancel_queued(channel, item, thread),
+            Command::MoveQueued { channel, item, up, thread } => self.move_queued(channel, item, up, thread),
+            Command::RunQueuedNow { channel, item, thread } => {
+                let outcome = self.run_queued_now(channel, item, thread)?;
                 self.flush();
                 Ok(outcome)
             }
@@ -540,9 +575,9 @@ impl Core {
                 self.remove_price(&model)?;
                 Ok(Outcome::Done)
             }
-            Command::RestartAgent { agent, channel } => {
+            Command::RestartAgent { agent, channel, thread } => {
                 self.agent(agent).ok_or(StoreError::NoSuchAgent(agent))?;
-                let key = SessionKey { agent, channel };
+                let key = SessionKey { agent, channel, thread };
                 self.crashes.remove(&key);
                 self.start_next(key);
                 self.flush();
@@ -550,6 +585,7 @@ impl Core {
             }
             Command::StopAll => {
                 self.cancel_runs(None);
+                self.close_batches_where(&|_: &SessionKey| true);
                 self.cancel_where(|_| true);
                 self.stop_all_side_questions();
                 self.flush();
@@ -605,7 +641,10 @@ impl Core {
             Command::OpenPullRequest { agent } => self.open_pull_request(agent).map(done),
             Command::AddPermissionRule { agent, pattern, allow } => self.add_rule(agent, &pattern, allow).map(done),
             Command::RemovePermissionRule { rule } => self.remove_rule(rule).map(done),
-            Command::MarkRead { channel, message } => self.mark_read(channel, message).map(done),
+            Command::MarkRead { channel, message, thread } => match thread {
+                Some(thread) => self.mark_thread_read(thread, message).map(done),
+                None => self.mark_read(channel, message).map(done),
+            },
             Command::PinChat { channel, pinned } => self.pin_chat(channel, pinned).map(done),
             Command::Remember { agent, text } => self.remember(agent, &text).map(|_| Outcome::Done),
             Command::Forget { memory } => self.forget(memory).map(done),
@@ -626,6 +665,25 @@ impl Core {
             }
             Command::DeleteHook { hook } => self.delete_hook(hook).map(done),
             Command::ImportIssues { agent } => self.import_issues(agent).map(|count| Outcome::Imported { count }),
+            Command::StartThread { channel, parent, agent, text, attachments } => {
+                let thread = self.start_thread(channel, parent, agent, &text, &attachments)?;
+                self.flush();
+                Ok(Outcome::ThreadStarted(thread))
+            }
+            Command::StopThread { thread } => {
+                self.stop_thread(thread)?;
+                self.flush();
+                Ok(Outcome::Done)
+            }
+            Command::RenameThread { thread, title } => self.rename_thread(thread, &title).map(done),
+            Command::ArchiveThread { thread } => self.archive_thread(thread, true).map(done),
+            Command::RestoreThread { thread } => self.archive_thread(thread, false).map(done),
+            Command::DeleteThread { thread } => self.delete_thread(thread).map(done),
+            Command::MergeThread { thread } => {
+                self.merge_thread(thread)?;
+                self.flush();
+                Ok(Outcome::Done)
+            }
         }
     }
 
@@ -638,6 +696,7 @@ impl Core {
         let id = agent.id;
         self.agents.push(agent);
         self.reload_channels()?;
+        self.find_repos();
         Ok(id)
     }
 
@@ -659,6 +718,7 @@ impl Core {
             *agent = updated;
         }
         self.reload_channels()?;
+        self.find_repos();
         if current.provider != spec.provider {
             self.provider_changed(id, &current.provider);
         } else if !busy {
@@ -675,6 +735,8 @@ impl Core {
         if current.fallback != spec.fallback && !busy {
             self.on_fallback.remove(&id);
         }
+        // More threads at once (or a branch of its own): those waiting may start.
+        self.start_waiting_threads(id);
         Ok(())
     }
 
@@ -686,7 +748,10 @@ impl Core {
         self.drop_worktree(id);
         self.store.delete_agent(id)?;
         self.agents.retain(|a| a.id != id);
+        // Its threads went with it in the store.
+        self.threads.retain(|t| t.thread.agent != id);
         self.reload_channels()?;
+        self.prune_batches();
         tracing::info!(agent = %id, "agent deleted");
         Ok(())
     }
@@ -707,11 +772,14 @@ impl Core {
         self.drop_side_questions_where(|_, agent, channel| channel == id && !spec.members.contains(&agent));
         self.queue.retain(|k| k.channel != id || spec.members.contains(&k.agent));
         self.reload_channels()?;
+        // A combining turn of one who left went with its queue.
+        self.close_orphaned_batches();
         Ok(())
     }
 
     fn delete_channel(&mut self, id: ChannelId) -> Result<(), CoreError> {
         self.cancel_runs(Some(id));
+        self.drop_channel_worktrees(id);
         self.store.delete_channel(id)?;
         // Its workflows went with it.
         self.workflows.retain(|w| w.spec.channel != id);
@@ -719,20 +787,26 @@ impl Core {
         self.queue.retain(|k| k.channel != id);
         self.drop_side_questions_where(|_, _, channel| channel == id);
         self.reload_channels()?;
+        self.prune_batches();
         Ok(())
     }
 
     /// Re-read the channel list (names, members) and load conversations for new channels.
     fn reload_channels(&mut self) -> Result<(), StoreError> {
         self.channels = self.store.channels()?;
-        self.conversations.retain(|id, _| self.channels.iter().any(|c| c.id == *id));
+        // A deleted channel's threads went with it in the store.
+        self.threads.retain(|t| self.channels.iter().any(|c| c.id == t.thread.channel));
+        self.conversations.retain(|(id, thread), _| {
+            self.channels.iter().any(|c| c.id == *id)
+                && thread.is_none_or(|t| self.threads.iter().any(|s| s.thread.id == t))
+        });
         // A deleted channel's pins went with it in the store.
         for pins in self.pins.values_mut() {
             pins.retain(|id| self.channels.iter().any(|c| c.id == *id));
         }
         for channel in &self.channels {
-            if !self.conversations.contains_key(&channel.id) {
-                self.conversations.insert(channel.id, Conversation::load(&self.store, channel.id)?);
+            if !self.conversations.contains_key(&(channel.id, None)) {
+                self.conversations.insert((channel.id, None), Conversation::load(&self.store, channel.id, None)?);
             }
         }
         Ok(())
@@ -783,6 +857,7 @@ fn normalized_agent(spec: &AgentSpec) -> AgentSpec {
         plan_first: spec.plan_first,
         browser: spec.browser,
         browse: spec.browse,
+        threads_at_once: spec.threads_at_once,
     }
 }
 

@@ -1,29 +1,36 @@
-use rtveli_model::{Author, ChannelId, Message, MessageBody, MessageId, Timestamp};
+use rtveli_model::{Author, ChannelId, Message, MessageBody, MessageId, ThreadId, Timestamp};
 use rusqlite::{Row, params};
 
 use crate::{Result, Store, StoreError};
 
-const COLUMNS: &str = "id, channel_id, author, created_at, body, spent";
+const COLUMNS: &str = "id, channel_id, author, created_at, body, spent, thread";
 
 impl Store {
-    /// The channel's last `limit` messages, oldest first.
-    pub fn recent_messages(&self, channel: ChannelId, limit: usize) -> Result<Vec<Message>> {
+    /// The last `limit` messages of the channel's main chat (`thread: None`) or of one of its
+    /// threads, oldest first.
+    pub fn recent_messages(&self, channel: ChannelId, thread: Option<ThreadId>, limit: usize) -> Result<Vec<Message>> {
         let mut stmt = self.conn.prepare_cached(&format!(
-            "SELECT {COLUMNS} FROM (SELECT * FROM messages WHERE channel_id = ?1 ORDER BY id DESC LIMIT ?2) ORDER BY id"
+            "SELECT {COLUMNS} FROM (SELECT * FROM messages WHERE channel_id = ?1 AND thread IS ?3 ORDER BY id DESC LIMIT ?2) ORDER BY id"
         ))?;
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
-        let rows = stmt.query_map(params![channel.0, limit], MessageRow::read)?;
+        let rows = stmt.query_map(params![channel.0, limit, thread.map(|t| t.0)], MessageRow::read)?;
         rows.map(|row| row?.into_message()).collect()
     }
 
-    /// Up to `limit` of the channel's messages from before `before`, oldest first: a page further
-    /// back than what's shown.
-    pub fn messages_before(&self, channel: ChannelId, before: MessageId, limit: usize) -> Result<Vec<Message>> {
+    /// Up to `limit` of the main chat's (or a thread's) messages from before `before`, oldest
+    /// first: a page further back than what's shown.
+    pub fn messages_before(
+        &self,
+        channel: ChannelId,
+        thread: Option<ThreadId>,
+        before: MessageId,
+        limit: usize,
+    ) -> Result<Vec<Message>> {
         let mut stmt = self.conn.prepare_cached(&format!(
-            "SELECT {COLUMNS} FROM (SELECT * FROM messages WHERE channel_id = ?1 AND id < ?2 ORDER BY id DESC LIMIT ?3) ORDER BY id"
+            "SELECT {COLUMNS} FROM (SELECT * FROM messages WHERE channel_id = ?1 AND thread IS ?4 AND id < ?2 ORDER BY id DESC LIMIT ?3) ORDER BY id"
         ))?;
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
-        let rows = stmt.query_map(params![channel.0, before.0, limit], MessageRow::read)?;
+        let rows = stmt.query_map(params![channel.0, before.0, limit, thread.map(|t| t.0)], MessageRow::read)?;
         rows.map(|row| row?.into_message()).collect()
     }
 
@@ -35,20 +42,27 @@ impl Store {
         rows.next().transpose()?.map(MessageRow::into_message).transpose()
     }
 
-    /// How many of the channel's messages are from `from` on and before `before`.
-    pub fn count_messages_between(&self, channel: ChannelId, from: MessageId, before: MessageId) -> Result<usize> {
+    /// How many of the main chat's (or a thread's) messages are from `from` on and before
+    /// `before`.
+    pub fn count_messages_between(
+        &self,
+        channel: ChannelId,
+        thread: Option<ThreadId>,
+        from: MessageId,
+        before: MessageId,
+    ) -> Result<usize> {
         let count: i64 = self.conn.query_row(
-            "SELECT COUNT(*) FROM messages WHERE channel_id = ?1 AND id >= ?2 AND id < ?3",
-            params![channel.0, from.0, before.0],
+            "SELECT COUNT(*) FROM messages WHERE channel_id = ?1 AND thread IS ?4 AND id >= ?2 AND id < ?3",
+            params![channel.0, from.0, before.0, thread.map(|t| t.0)],
             |row| row.get(0),
         )?;
         Ok(usize::try_from(count).unwrap_or(0))
     }
 
-    /// Every message in the channel up to and including `through`, oldest first.
+    /// Every message in the channel's main chat up to and including `through`, oldest first.
     pub fn messages_through(&self, channel: ChannelId, through: MessageId) -> Result<Vec<Message>> {
         let mut stmt = self.conn.prepare_cached(&format!(
-            "SELECT {COLUMNS} FROM messages WHERE channel_id = ?1 AND id <= ?2 ORDER BY id"
+            "SELECT {COLUMNS} FROM messages WHERE channel_id = ?1 AND thread IS NULL AND id <= ?2 ORDER BY id"
         ))?;
         let rows = stmt.query_map(params![channel.0, through.0], MessageRow::read)?;
         rows.map(|row| row?.into_message()).collect()
@@ -85,12 +99,19 @@ impl Store {
         Ok(())
     }
 
-    pub fn append_message(&self, channel: ChannelId, author: Author, body: MessageBody) -> Result<Message> {
+    /// Add a message to the channel's main chat (`thread: None`) or to one of its threads.
+    pub fn append_message(
+        &self,
+        channel: ChannelId,
+        thread: Option<ThreadId>,
+        author: Author,
+        body: MessageBody,
+    ) -> Result<Message> {
         let at = Timestamp::now();
         self.conn
             .prepare_cached(
-                "INSERT INTO messages (channel_id, author, author_agent, kind, body, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                "INSERT INTO messages (channel_id, author, author_agent, kind, body, created_at, thread)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             )?
             .execute(params![
                 channel.0,
@@ -98,7 +119,8 @@ impl Store {
                 author.agent().map(|a| a.0),
                 body.kind(),
                 serde_json::to_string(&body)?,
-                at.0
+                at.0,
+                thread.map(|t| t.0)
             ])
             .map_err(|e| match e.sqlite_error_code() {
                 Some(rusqlite::ErrorCode::ConstraintViolation) => StoreError::NoSuchChannel(channel),
@@ -107,6 +129,7 @@ impl Store {
         Ok(Message {
             id: MessageId(self.conn.last_insert_rowid()),
             channel,
+            thread,
             author,
             at,
             body,
@@ -143,6 +166,7 @@ struct MessageRow {
     at: i64,
     body: String,
     spent: Option<String>,
+    thread: Option<i64>,
 }
 
 impl MessageRow {
@@ -154,6 +178,7 @@ impl MessageRow {
             at: row.get(3)?,
             body: row.get(4)?,
             spent: row.get(5)?,
+            thread: row.get(6)?,
         })
     }
 
@@ -163,6 +188,7 @@ impl MessageRow {
         Ok(Message {
             id: MessageId(self.id),
             channel: ChannelId(self.channel),
+            thread: self.thread.map(ThreadId),
             author: serde_json::from_str(&self.author)?,
             at: Timestamp(self.at),
             body: serde_json::from_str(&self.body)?,

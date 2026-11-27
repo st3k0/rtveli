@@ -134,9 +134,23 @@ impl App {
 
     fn ask_aside(&mut self, agent: AgentId, text: String) {
         let Some(channel) = self.selected else { return };
+        self.ask_aside_about(channel, agent, text, None);
+    }
+
+    /// Ask `agent` on the side about the chat, or about one of its threads.
+    pub(super) fn ask_aside_about(
+        &mut self,
+        channel: ChannelId,
+        agent: AgentId,
+        text: String,
+        thread: Option<rtveli_core::model::ThreadId>,
+    ) {
         self.bring_forward(channel, agent);
         self.asides.refused.remove(&agent);
-        self.post(Command::AskSideQuestion { channel, agent, text: text.clone() }, Followup::Aside { agent, text });
+        self.post(
+            Command::AskSideQuestion { channel, agent, text: text.clone(), thread },
+            Followup::Aside { agent, text },
+        );
     }
 
     /// The core refused a side question: the card says why, and the question comes back.

@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use rtveli_agents::{Launch, Session, SessionCommand, SessionEvent};
-use rtveli_model::{Agent, AgentId, Author, ChannelId, PersonId, Tokens};
+use rtveli_model::{Agent, AgentId, Author, ChannelId, Message, PersonId, ThreadId, Tokens};
 use rtveli_store::StoreError;
 use serde::{Deserialize, Serialize};
 
@@ -34,6 +34,9 @@ pub struct SideQuestion {
     pub agent: AgentId,
     /// The channel whose conversation it's about.
     pub channel: ChannelId,
+    /// The thread it's about, when it was asked in one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<ThreadId>,
     pub question: String,
     /// The answer so far.
     pub answer: String,
@@ -80,12 +83,18 @@ impl Core {
         channel_id: ChannelId,
         agent_id: AgentId,
         text: &str,
+        thread: Option<ThreadId>,
     ) -> Result<Outcome, CoreError> {
         let text = text.trim();
         if text.is_empty() {
             return Err(CoreError::EmptyQuestion);
         }
         let channel = self.channel(channel_id).cloned().ok_or(StoreError::NoSuchChannel(channel_id))?;
+        if let Some(thread) = thread
+            && self.thread(thread).is_none_or(|t| t.channel != channel_id)
+        {
+            return Err(CoreError::NoSuchThread);
+        }
         let agent = self.agent(agent_id).cloned().ok_or(StoreError::NoSuchAgent(agent_id))?;
         if !channel.spec.members.contains(&agent_id) {
             return Err(CoreError::NotInChannel {
@@ -104,13 +113,13 @@ impl Core {
         }
         let provider = self.provider_of(&agent).clone();
         // Where the agent works, making nothing: a side question doesn't make a worktree.
-        let place = self.place_of(&agent);
+        let place = self.place_for(super::turns::SessionKey { agent: agent_id, channel: channel_id, thread }, &agent);
         super::ensure_folder(&place)?;
         let from = match &self.actor {
             Author::Person(person) => Some(person.name.clone()),
             _ => None,
         };
-        let prompt = self.side_prompt(&agent, channel_id, text, from.as_deref(), provider.has_tools());
+        let prompt = self.side_prompt(&agent, (channel_id, thread), text, from.as_deref(), provider.has_tools());
         // No team tools, Browse or MCP servers of its own: it only reads, and posts nothing.
         let launch = Launch::for_provider(&provider, &place)?.with_effort(agent.spec.effort);
         let session =
@@ -121,6 +130,7 @@ impl Core {
         let shown = SideQuestion {
             agent: agent_id,
             channel: channel_id,
+            thread,
             question: text.to_string(),
             answer: String::new(),
             state: SideState::Asking,
@@ -191,6 +201,17 @@ impl Core {
         }
     }
 
+    /// Put away every side question about a thread that's going.
+    pub(super) fn drop_thread_side_questions(&mut self, thread: ThreadId) {
+        let gone: Vec<(Asker, AgentId)> =
+            self.asides.iter().filter(|(_, a)| a.shown.thread == Some(thread)).map(|(k, _)| *k).collect();
+        for key in gone {
+            if let Some(aside) = self.asides.remove(&key) {
+                self.record_side_spend(aside.shown.agent, aside.shown.channel, aside.tokens);
+            }
+        }
+    }
+
     /// Put the asker's side question to `agent` away, stopping it first if it's running.
     pub(super) fn dismiss_side_question(&mut self, agent: AgentId) {
         let asker = self.asker();
@@ -201,13 +222,27 @@ impl Core {
     }
 
     /// A fresh session's first prompt, as a fork's agents get it: the agent, the channel and its
-    /// conversation so far, then the question.
-    fn side_prompt(&self, agent: &Agent, channel_id: ChannelId, text: &str, from: Option<&str>, tools: bool) -> String {
+    /// conversation so far, then the question. About a thread: the message it started from, and
+    /// the thread's latest.
+    fn side_prompt(&self, agent: &Agent, at: super::turns::At, text: &str, from: Option<&str>, tools: bool) -> String {
+        let (channel_id, thread) = at;
         let Some(channel) = self.channel(channel_id) else { return text.to_string() };
+        let parent: Vec<Message> = thread
+            .and_then(|t| self.thread(t))
+            .and_then(|t| self.original(channel_id, t.parent).ok().flatten())
+            .into_iter()
+            .collect();
+        let in_thread =
+            thread.and_then(|t| self.thread(t)).map(|t| crate::prompt::InThread { title: &t.title, before: &parent });
+        let history = match thread {
+            Some(t) => self.thread_messages(t),
+            None => self.messages(channel_id),
+        };
         let others: Vec<&Agent> =
             channel.spec.members.iter().filter(|&&m| m != agent.id).filter_map(|&m| self.agent(m)).collect();
         let memory = self.memory_of(agent.id);
-        let folder = tools.then(|| self.place_of(agent));
+        let folder = tools
+            .then(|| self.place_for(super::turns::SessionKey { agent: agent.id, channel: channel_id, thread }, agent));
         Prompt {
             agent,
             channel,
@@ -218,9 +253,10 @@ impl Core {
             pages: false,
             branch: self.branches.get(&agent.id).map(|(branch, _)| branch),
             fresh: true,
-            history: self.messages(channel_id),
+            history,
             trigger: Trigger::Aside { text, from },
             folder: folder.as_deref(),
+            thread: in_thread,
         }
         .render()
     }

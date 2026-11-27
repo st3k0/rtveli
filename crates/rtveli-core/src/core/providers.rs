@@ -71,7 +71,7 @@ impl Core {
                     "{name}'s {current} plan hit its limit, so {name} stopped. Give {name} a fallback provider in \
                      the agent's settings, and Rtveli will carry on there next time."
                 );
-                self.note(key.channel, text);
+                self.note_at(key.at(), text);
                 if let Some(run) = run {
                     self.step_done(run, false, "the plan hit its limit", None);
                 }
@@ -95,7 +95,7 @@ impl Core {
         }
         self.end_sessions_where(|k| k.agent == agent);
         for &(key, depth, run, origin) in &again {
-            self.note(key.channel, note.to_string());
+            self.note_at(key.at(), note.to_string());
             let work = Work::Resume { reason: reason.to_string(), depth, run, origin };
             self.queue.push_front(key, work);
         }
@@ -105,7 +105,12 @@ impl Core {
     }
 
     pub(super) fn note(&mut self, channel: rtveli_model::ChannelId, text: String) {
-        if let Some(conversation) = self.conversations.get_mut(&channel)
+        self.note_at((channel, None), text);
+    }
+
+    /// A note from Rtveli in a chat or one of its threads.
+    pub(super) fn note_at(&mut self, at: super::turns::At, text: String) {
+        if let Some(conversation) = self.conversations.get_mut(&at)
             && let Err(e) = conversation.push(&self.store, Author::System, MessageBody::Notice { text })
         {
             tracing::error!("could not store a notice: {e}");

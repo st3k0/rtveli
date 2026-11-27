@@ -239,3 +239,88 @@ fn attachments_are_brought_here_to_show_and_open() {
     let gone = rtveli_core::model::Attachment { id: rtveli_core::model::AttachmentId(9_999), ..notes };
     assert!(member.attachment_file(&gone).is_err());
 }
+
+#[test]
+fn a_threads_messages_come_off_the_window_thread_and_its_sends_show_in_it() {
+    let server = demo_server();
+    let (mut remote, _) = connect(&server, &server.member);
+    let rusa = remote.agents().iter().find(|a| a.name() == "Rusa").unwrap().id;
+    let direct = remote.direct_channel(rusa).unwrap();
+    remote.show(Some(direct));
+    let start = Command::StartThread {
+        channel: direct,
+        parent: None,
+        agent: None,
+        text: "Look at the bookings".into(),
+        attachments: Vec::new(),
+    };
+    let Outcome::ThreadStarted(thread) = remote.execute(start).unwrap() else { panic!("no thread") };
+    wait(&mut remote, "the thread to settle", |r| {
+        r.thread(thread).is_some_and(|t| t.state == rtveli_core::model::ThreadState::Done)
+    });
+
+    // Showing it asks the fetcher; nothing is fetched on the window's thread.
+    remote.show_thread(Some(thread));
+    assert!(remote.thread_messages(thread).is_empty(), "nothing yet: it comes with a wake");
+    wait(&mut remote, "the thread's messages", |r| {
+        r.thread_messages(thread).iter().any(|m| matches!(m.body, MessageBody::Agent { .. }))
+    });
+    let before = remote.thread_messages(thread).len();
+
+    // A message sent in the thread shows there at once, never in the chat, and once only.
+    let send = Command::Send {
+        channel: direct,
+        text: "And the cellar ones".into(),
+        attachments: Vec::new(),
+        reply_to: None,
+        model: None,
+        plan: false,
+        thread: Some(thread),
+    };
+    assert!(matches!(remote.post(send), Posted::Pending(_)));
+    let is_mine = |m: &rtveli_core::model::Message| m.body.text() == Some("And the cellar ones");
+    assert!(remote.thread_messages(thread).iter().any(is_mine));
+    assert!(!remote.messages(direct).iter().any(is_mine));
+    wait(&mut remote, "the server's copy", |r| {
+        let copies: Vec<_> = r.thread_messages(thread).iter().filter(|m| is_mine(m)).collect();
+        copies.len() == 1 && copies[0].id.0 < i64::MAX / 2 && !r.any_busy()
+    });
+    assert!(remote.thread_messages(thread).len() > before, "merged by id onto what was held");
+    assert!(!remote.messages(direct).iter().any(is_mine));
+}
+
+#[test]
+fn a_thread_deleted_while_shown_closes_and_the_state_keeps_coming() {
+    let server = demo_server();
+    let (mut remote, _) = connect(&server, &server.owner);
+    let rusa = remote.agents().iter().find(|a| a.name() == "Rusa").unwrap().id;
+    let direct = remote.direct_channel(rusa).unwrap();
+    remote.show(Some(direct));
+    let start = Command::StartThread {
+        channel: direct,
+        parent: None,
+        agent: None,
+        text: "Look at the bookings".into(),
+        attachments: Vec::new(),
+    };
+    let Outcome::ThreadStarted(thread) = remote.execute(start).unwrap() else { panic!("no thread") };
+    remote.show_thread(Some(thread));
+    wait(&mut remote, "the thread to settle", |r| {
+        r.thread(thread).is_some_and(|t| t.state == rtveli_core::model::ThreadState::Done)
+            && !r.thread_messages(thread).is_empty()
+    });
+
+    remote.execute(Command::DeleteThread { thread }).unwrap();
+    wait(&mut remote, "the thread to go", |r| r.thread(thread).is_none() && r.thread_messages(thread).is_empty());
+    // The state goes on updating: a new message in the chat gets its answer.
+    let said = |r: &Remote| {
+        r.messages(direct)
+            .iter()
+            .filter(|m| m.author.agent() == Some(rusa) && matches!(m.body, MessageBody::Agent { .. }))
+            .count()
+    };
+    let before = said(&remote);
+    remote.execute(Command::send(direct, "Thanks")).unwrap();
+    wait(&mut remote, "the answer", |r| said(r) > before && !r.any_busy());
+    assert!(matches!(remote.place(), Place::Server { problem: None, .. }));
+}

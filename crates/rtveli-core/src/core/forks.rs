@@ -37,7 +37,7 @@ impl Core {
         let copied: Vec<Message> = history.into_iter().map(frozen).collect();
         self.store.copy_messages(id, &copied)?;
         // Read again with its history, as any channel is.
-        self.conversations.remove(&id);
+        self.conversations.remove(&(id, None));
         self.reload_channels()?;
         let text = format!(
             "Forked from #{} at {at}'s message. What came after stays there. The agents here start afresh \
@@ -47,7 +47,7 @@ impl Core {
             source.name()
         );
         self.note(id, text);
-        if let Some(latest) = self.conversations.get(&id).and_then(crate::conversation::Conversation::last_id) {
+        if let Some(latest) = self.conversations.get(&(id, None)).and_then(crate::conversation::Conversation::last_id) {
             self.mark_read(id, latest)?;
         }
         tracing::info!(from = %channel, to = %id, "channel forked");
@@ -81,6 +81,10 @@ fn frozen(message: Message) -> Message {
         }
         MessageBody::Question { text, answer: None, .. } => {
             MessageBody::Notice { text: format!("Asked: {text} (left unanswered where this was forked)") }
+        }
+        // Threads aren't forked: their reports stay as lines.
+        MessageBody::ThreadReport { title, summary, outcome, .. } => {
+            MessageBody::Notice { text: outcome.line(message.author.name(), &title, &summary) }
         }
         body => body,
     };

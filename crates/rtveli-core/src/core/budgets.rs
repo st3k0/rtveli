@@ -56,7 +56,7 @@ impl Core {
             return true;
         }
         if self.held.insert(key.agent, reason.clone()).is_none()
-            && let Some(conversation) = self.conversations.get_mut(&key.channel)
+            && let Some(conversation) = self.conversations.get_mut(&key.at())
         {
             let text = format!(
                 "{reason} What it was asked waits: raise the budget in Settings \u{2192} Usage, or let it continue once."

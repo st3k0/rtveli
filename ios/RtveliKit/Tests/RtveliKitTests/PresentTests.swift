@@ -62,6 +62,53 @@ private func tool(_ id: MessageID, _ title: String, at: Timestamp, status: ToolS
     #expect(lela.author == .person(id: 2, name: "Lela"))
 }
 
+@Test func reportsInARowFoldAndAMessageBetweenSplitsThem() {
+    let report = { (id: MessageID, author: Author, outcome: String) in
+        Message(
+            id: id, author: author, at: noon + id * minute,
+            body: .threadReport(thread: id, title: "T\(id)", summary: outcome == "done" ? "Done it." : "", outcome: outcome))
+    }
+    let grouped = blocks(
+        [
+            report(1, rusa, "done"), report(2, dato, "stopped"),
+            Message(id: 3, author: rusa, at: noon + 3 * minute, body: .agent(text: "Both in.")),
+            report(4, rusa, "failed"),
+        ], me: 1, calendar: utc)
+    #expect(grouped.map(\.id) == ["day-\(noon + minute)", "reports-1", "turn-3", "reports-4"])
+    #expect(grouped[1].messageIDs == [1, 2] && grouped[3].messageIDs == [4])
+    #expect(reportLine(report(1, rusa, "done")) == "Rusa finished “T1”: Done it.")
+    #expect(reportLine(report(2, dato, "stopped")) == "Dato stopped “T2”.")
+    #expect(reportLine(report(4, rusa, "failed")) == "Rusa ran into a problem in “T4”.")
+    // A day line between two reports splits them too.
+    let night = Message(
+        id: 5, author: rusa, at: noon + 13 * 60 * minute,
+        body: .threadReport(thread: 5, title: "T5", summary: "", outcome: "done"))
+    let overnight = blocks([report(4, rusa, "done"), night], me: 1, calendar: utc)
+    #expect(overnight.map(\.id) == ["day-\(noon + 4 * minute)", "reports-4", "day-\(night.at)", "reports-5"])
+}
+
+@Test func threadLinesSayWhereEachThreadStands() {
+    let snapshot = Snapshot(
+        me: nil, agents: [AgentState(id: 1, name: "Rusa", threadLimit: 3)],
+        channels: [ChannelState(id: 1, kind: .group, name: "harvest")],
+        threads: [
+            ThreadInfo(id: 1, parent: 10, agent: 1, title: "Fix CSV export", state: .working, replies: 3),
+            ThreadInfo(id: 2, parent: 10, agent: 1, title: "Add a test", state: .waiting),
+            ThreadInfo(id: 3, parent: 10, agent: 1, title: "Ask", state: .asking, replies: 1),
+            ThreadInfo(id: 4, parent: 11, agent: 1, title: "Docs", state: .done, replies: 4, unread: 2),
+            ThreadInfo(id: 5, parent: 11, agent: 1, title: "Old", archived: true, state: .stopped, replies: 2),
+        ])
+    let line = { (id: ThreadID) in snapshot.threadLine(snapshot.thread(id)!) }
+    #expect(line(1) == "3 replies · Rusa is working")
+    #expect(line(2) == "Waiting its turn · Rusa works on 3 threads at once")
+    #expect(line(3) == "Rusa asks you something")
+    #expect(line(4) == "Done · 4 replies · 2 new")
+    #expect(line(5) == "Stopped · 2 replies")
+    #expect(snapshot.threads(under: [10, 11], in: 1).map(\.id) == [1, 2, 3, 4], "archived ones show only in the details")
+    #expect(snapshot.thread(from: 11, agent: 1)?.id == 4 && snapshot.thread(from: 12, agent: 1) == nil)
+    #expect(snapshot.threadPlace(snapshot.thread(1)!) == "Rusa · in #harvest")
+}
+
 @Test func aLongPauseStartsANewTurn() {
     let said = { (id: MessageID, at: Timestamp) in Message(id: id, author: rusa, at: at, body: .agent(text: "…")) }
     let near = blocks([said(1, noon), said(2, noon + 9 * minute)], me: 1, calendar: utc)

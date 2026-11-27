@@ -36,7 +36,7 @@ impl Core {
             Err(e) => {
                 tracing::warn!(agent = %agent.id, "no branch of its own: {e}");
                 let text = format!("{} works in its folder, not on a branch of its own: {e}", agent.name());
-                if let Some(conversation) = self.conversations.get_mut(&channel) {
+                if let Some(conversation) = self.conversations.get_mut(&(channel, None)) {
                     let _ = conversation.push(&self.store, Author::System, MessageBody::Notice { text });
                 }
                 folder
@@ -58,7 +58,7 @@ impl Core {
 
     /// The agent's worktree: the one it has, or a new one on a new branch from the repository's
     /// current branch.
-    fn worktree_for(&mut self, agent: &Agent, repo: &Repo) -> Result<PathBuf, GitError> {
+    pub(super) fn worktree_for(&mut self, agent: &Agent, repo: &Repo) -> Result<PathBuf, GitError> {
         if let Some((branch, _)) = self.branches.get(&agent.id)
             && same_folder(&branch.repo, &repo.root)
         {
@@ -160,12 +160,12 @@ impl Core {
         let Some(here) = here else { return Ok(()) };
         let posted = self
             .conversations
-            .get_mut(&here)
+            .get_mut(&(here, None))
             .map(|c| c.push(&self.store, Author::System, MessageBody::Notice { text: text.clone() }))
             .transpose()?
             .map(|m| m.id);
         if !approve && let Some(id) = posted {
-            let key = super::turns::SessionKey { agent, channel: here };
+            let key = super::turns::SessionKey::main(agent, here);
             let work = format!(
                 "{by} reviewed your branch and asked for changes:\n{note}\n\nMake them on your branch, then say what you changed."
             );
@@ -251,8 +251,7 @@ impl Core {
     /// After a turn: save what it changed as a commit on the agent's branch, and say so in the
     /// channel with a way back to it.
     pub(super) fn checkpoint(&mut self, key: super::turns::SessionKey) {
-        let Some((branch, _)) = self.branches.get(&key.agent) else { return };
-        let tree = branch.worktree.clone();
+        let Some(tree) = self.tree_of(key) else { return };
         let task = self.live.get(&key).and_then(|l| l.task.clone()).unwrap_or_else(|| "a turn".into());
         let before = match git::head_of(&tree) {
             Ok(head) => head,
@@ -271,7 +270,7 @@ impl Core {
             deletions: stat.deletions,
         };
         let author = Author::Agent(self.agent_ref(key.agent));
-        if let Some(conversation) = self.conversations.get_mut(&key.channel)
+        if let Some(conversation) = self.conversations.get_mut(&key.at())
             && let Err(e) = conversation.push(&self.store, author, body)
         {
             tracing::error!("could not store a checkpoint: {e}");
@@ -342,7 +341,7 @@ impl Core {
     /// A note from Rtveli in the agent's direct channel.
     pub(super) fn say(&mut self, agent: AgentId, text: String) {
         let Some(channel) = self.direct_channel(agent) else { return };
-        if let Some(conversation) = self.conversations.get_mut(&channel) {
+        if let Some(conversation) = self.conversations.get_mut(&(channel, None)) {
             let _ = conversation.push(&self.store, Author::System, MessageBody::Notice { text });
         }
     }
@@ -386,6 +385,7 @@ impl Core {
     /// The agent is going: remove its worktree. Its branch stays in the repository, so no
     /// work is lost.
     pub(super) fn drop_worktree(&mut self, agent: AgentId) {
+        self.drop_thread_worktrees(agent);
         let Some((branch, _)) = self.branches.remove(&agent) else { return };
         if let Err(e) = (Repo { root: branch.repo.clone() }).remove_worktree(&branch.worktree) {
             tracing::warn!(agent = %agent, "could not remove the worktree: {e}");
@@ -394,7 +394,7 @@ impl Core {
 }
 
 /// The worktree's counterpart of `folder`, which is `repo` or a folder inside it.
-fn inside(tree: &Path, repo: &Repo, folder: &Path) -> PathBuf {
+pub(super) fn inside(tree: &Path, repo: &Repo, folder: &Path) -> PathBuf {
     let canonical = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
     match canonical(folder).strip_prefix(canonical(&repo.root)) {
         Ok(rel) if !rel.as_os_str().is_empty() => tree.join(rel),
@@ -408,7 +408,7 @@ fn same_folder(a: &Path, b: &Path) -> bool {
 
 /// A folder name for a repository's worktrees: its name and a short hash of where it is, so two
 /// repositories with one name don't share.
-fn repo_folder(root: &Path) -> String {
+pub(super) fn repo_folder(root: &Path) -> String {
     let name = root.file_name().map_or_else(|| "repo".into(), |n| n.to_string_lossy().into_owned());
     let hash = Sha256::digest(root.to_string_lossy().as_bytes());
     let short: String = hash.iter().take(4).map(|b| format!("{b:02x}")).collect();

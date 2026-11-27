@@ -13,12 +13,12 @@ use rune_kit::glyphs::SPARKLE;
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit, Markdown, ScrollBar};
 
 use super::{avatar, diff, icons, time};
-use crate::app::{AGENT_LINK, App, ApprovalAt, Said};
+use crate::app::{AGENT_LINK, App, ApprovalAt, Said, ThreadItem};
 
 /// Entries by the same author this close together read as one turn.
 const TURN_GAP_MS: i64 = 10 * 60 * 1000;
 /// The widest a bubble of yours gets.
-const BUBBLE_WIDTH: f32 = 560.0;
+pub(super) const BUBBLE_WIDTH: f32 = 560.0;
 
 /// Something drawn in the history.
 #[derive(Debug, PartialEq)]
@@ -31,6 +31,8 @@ pub enum Block<'a> {
     Turn { author: &'a Author, at: Timestamp, items: Vec<Item<'a>> },
     /// A handoff, a workflow step or approval, or a note from Rtveli.
     Event(&'a Message),
+    /// Threads' reports back to the chat, one after another: a batch reads as one event.
+    Reports(Vec<&'a Message>),
 }
 
 #[derive(Debug, PartialEq)]
@@ -76,6 +78,16 @@ pub fn blocks(history: &[Message], me: Option<PersonId>, now: Timestamp) -> Vec<
             day = date;
             out.push(Block::Day(time::day(message.at, now)));
         }
+        // Reports one after another fold together; anything between them (a day line too)
+        // starts a new card.
+        if matches!(message.body, MessageBody::ThreadReport { .. }) {
+            match out.last_mut() {
+                Some(Block::Reports(reports)) => reports.push(message),
+                _ => out.push(Block::Reports(vec![message])),
+            }
+            last_at = message.at;
+            continue;
+        }
         let event = matches!(
             message.body,
             MessageBody::Handoff { .. } | MessageBody::WorkflowStep { .. } | MessageBody::Approval { .. }
@@ -111,6 +123,7 @@ pub fn ids(block: &Block<'_>) -> Vec<MessageId> {
     match block {
         Block::Day(_) => Vec::new(),
         Block::Mine(message) | Block::Event(message) => vec![message.id],
+        Block::Reports(reports) => reports.iter().map(|m| m.id).collect(),
         Block::Turn { items, .. } => items
             .iter()
             .flat_map(|item| match item {
@@ -128,6 +141,7 @@ pub fn anchor_key(blocks: &[Block<'_>]) -> Option<String> {
     blocks.iter().find_map(|block| match block {
         Block::Day(_) => None,
         Block::Mine(message) | Block::Event(message) => Some(format!("message-{}", message.id.0)),
+        Block::Reports(reports) => reports.first().map(|m| format!("thread-reports-{}", m.id.0)),
         Block::Turn { items, .. } => items.iter().find_map(|item| match item {
             Item::Entry(message) => Some(format!("message-{}", message.id.0)),
             Item::Steps(_) => None,
@@ -141,6 +155,7 @@ pub fn view(app: &App, channel: &Channel, block: &Block<'_>, said: Option<Said>,
         Block::Mine(message) => marked(app, message, mine(app, message, k), k),
         Block::Turn { author, at, items } => turn(app, channel, author, *at, items, k),
         Block::Event(message) => marked(app, message, event(app, message, k), k),
+        Block::Reports(reports) => super::thread::reports(app, reports, k),
     };
     match said {
         Some(said) => actionable(app, said, drawn, k),
@@ -151,6 +166,7 @@ pub fn view(app: &App, channel: &Channel, block: &Block<'_>, said: Option<Said>,
 /// What each block offers: copy and quote its words; ask again on an agent's latest turn
 /// while it rests; edit your latest message.
 pub fn said(app: &App, channel: &Channel, blocks: &[Block<'_>]) -> Vec<Option<Said>> {
+    let threads = app.core.threads(channel.id);
     let last_turn = blocks.iter().rposition(|b| matches!(b, Block::Turn { author: Author::Agent(_), .. }));
     let words = |m: &Message| match &m.body {
         MessageBody::Agent { text } | MessageBody::User { text, .. } => Some(text.clone()),
@@ -163,7 +179,16 @@ pub fn said(app: &App, channel: &Channel, blocks: &[Block<'_>]) -> Vec<Option<Sa
             Block::Mine(message) => {
                 let text = words(message).filter(|t| !t.trim().is_empty())?;
                 let edit = Some(text.clone());
-                Some(Said { anchor: message.id, text, retry: None, edit, reply: Some(message.id), last: message.id })
+                let thread = Some(app.thread_item(channel, &threads, &[message.id], message));
+                Some(Said {
+                    anchor: message.id,
+                    text,
+                    retry: None,
+                    edit,
+                    reply: Some(message.id),
+                    last: message.id,
+                    thread,
+                })
             }
             Block::Turn { author, items, .. } => {
                 let first = match items.first()? {
@@ -197,9 +222,30 @@ pub fn said(app: &App, channel: &Channel, blocks: &[Block<'_>]) -> Vec<Option<Sa
                 if text.is_empty() && retry.is_none() {
                     return None;
                 }
-                Some(Said { anchor: first, text: text.join("\n\n"), retry, edit: None, reply, last })
+                // A thread starts from the turn's words, else its first entry.
+                let entries = || {
+                    items.iter().filter_map(|item| match item {
+                        Item::Entry(m) => Some(*m),
+                        Item::Steps(_) => None,
+                    })
+                };
+                let parent = entries().find(|m| Some(m.id) == reply).or_else(|| entries().next());
+                let thread = parent.map(|parent| app.thread_item(channel, &threads, &ids(block), parent));
+                Some(Said { anchor: first, text: text.join("\n\n"), retry, edit: None, reply, last, thread })
             }
-            Block::Day(_) | Block::Event(_) => None,
+            Block::Day(_) | Block::Event(_) | Block::Reports(_) => None,
+        })
+        .collect()
+}
+
+/// What each block in a thread offers: copying and quoting its words. Threads are one level
+/// deep, and asking again, editing, replying and forking are the main chat's.
+pub fn said_in_thread(app: &App, channel: &Channel, blocks: &[Block<'_>]) -> Vec<Option<Said>> {
+    said(app, channel, blocks)
+        .into_iter()
+        .map(|said| {
+            let said = said?;
+            (!said.text.is_empty()).then_some(Said { retry: None, edit: None, reply: None, thread: None, ..said })
         })
         .collect()
 }
@@ -262,6 +308,18 @@ fn actions(app: &App, said: &Said, k: &Kit) -> El {
                 .key(format!("reply-{}", anchor.0)),
         );
     }
+    if let Some(item) = said.thread.clone() {
+        let (label, help) = thread_words(&item);
+        let mut thread = IconButton::new(&icons::MESSAGES_SQUARE)
+            .variant(IconButtonVariant::GhostMuted)
+            .label(label)
+            .help(help)
+            .disabled(item == ThreadItem::Nobody);
+        if item != ThreadItem::Nobody {
+            thread = thread.on_press(move |s: &mut App| s.reply_in_thread(item.clone()));
+        }
+        bar = bar.child(thread.build(k).key(format!("thread-{}", anchor.0)));
+    }
     if let Some(again) = said.retry.clone() {
         bar = bar.child(
             button(&icons::ROTATE_CCW, tr("Ask again"))
@@ -278,7 +336,7 @@ fn actions(app: &App, said: &Said, k: &Kit) -> El {
                 .key(format!("edit-{}", anchor.0)),
         );
     }
-    if app.core.place().can_manage() {
+    if app.core.place().can_manage() && said.thread.is_some() {
         let last = said.last;
         bar = bar.child(
             button(&icons::GIT_BRANCH, tr("Fork from here"))
@@ -288,6 +346,15 @@ fn actions(app: &App, said: &Said, k: &Kit) -> El {
         );
     }
     bar
+}
+
+/// A message's thread item, in words: its label, and what its tooltip says.
+pub fn thread_words(item: &ThreadItem) -> (String, String) {
+    match item {
+        ThreadItem::Open(_) => (tr("Open thread"), tr("Open thread")),
+        ThreadItem::Start { .. } => (tr("Reply in thread"), tr("Reply in thread")),
+        ThreadItem::Nobody => (tr("Reply in thread"), tr("Mention an agent to start a thread.")),
+    }
 }
 
 /// How wide a reply's quote may get: a glance, not the message again.
@@ -612,6 +679,11 @@ fn entry_body(app: &App, channel: &Channel, message: &Message, k: &Kit) -> El {
         MessageBody::Thought { text: thought } => thought_view(app, channel, message.id, thought, k).key(key),
         MessageBody::Notice { text: note } => {
             text(note.clone()).key(key).font(k.ty.small).color(k.c.text_muted).wrap().w_full()
+        }
+        // Reports draw as their own block (`Block::Reports`); this is the same line, in case.
+        MessageBody::ThreadReport { title, summary, outcome, .. } => {
+            let line = super::thread::report_line(message.author.name(), title, summary, *outcome);
+            text(line).key(key).font(k.ty.small).color(k.c.text_muted).wrap().w_full()
         }
         MessageBody::Error { text: error } => text(error.clone())
             .key(key)
@@ -1679,7 +1751,16 @@ mod tests {
     }
 
     fn message(id: i64, author: Author, body: MessageBody, at: i64) -> Message {
-        Message { id: MessageId(id), channel: ChannelId(1), author, at: Timestamp(at), body, spent: None, model: None }
+        Message {
+            id: MessageId(id),
+            channel: ChannelId(1),
+            author,
+            at: Timestamp(at),
+            body,
+            spent: None,
+            model: None,
+            thread: None,
+        }
     }
 
     #[test]
@@ -1722,9 +1803,41 @@ mod tests {
                     format!("turn {}", items.join(" "))
                 }
                 Block::Event(m) => format!("event {}", m.id.0),
+                Block::Reports(r) => format!("reports {:?}", r.iter().map(|m| m.id.0).collect::<Vec<_>>()),
             })
             .collect();
         assert_eq!(shape, ["day Today", "mine 1", "turn steps[2, 3] 4", "event 5", "turn 6", "turn 7"]);
+    }
+
+    /// Threads' reports one after another fold into one block, whoever wrote them; a message
+    /// between them splits them.
+    #[test]
+    fn two_reports_in_a_row_fold_and_a_message_between_splits_them() {
+        use rtveli_core::model::{ThreadId, ThreadOutcome};
+        let now = 1_781_524_800_000;
+        let ada = Author::Agent(AgentRef { id: AgentId(1), name: "Ada".into() });
+        let linus = Author::Agent(AgentRef { id: AgentId(2), name: "Linus".into() });
+        let report = |thread: i64| MessageBody::ThreadReport {
+            thread: ThreadId(thread),
+            title: "Fix it".into(),
+            summary: "Done.".into(),
+            outcome: ThreadOutcome::Done,
+        };
+        let history = [
+            message(1, ada.clone(), report(1), now),
+            message(2, linus, report(2), now + 1),
+            message(3, ada.clone(), MessageBody::Agent { text: "Both in.".into() }, now + 2),
+            message(4, ada, report(3), now + 3),
+        ];
+        let shape: Vec<Vec<i64>> = blocks(&history, None, Timestamp(now))
+            .iter()
+            .filter_map(|b| match b {
+                Block::Reports(r) => Some(r.iter().map(|m| m.id.0).collect()),
+                Block::Turn { .. } => Some(Vec::new()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(shape, [vec![1, 2], vec![], vec![4]]);
     }
 
     #[test]

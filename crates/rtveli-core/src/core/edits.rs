@@ -57,14 +57,16 @@ impl Core {
                 }
             }
         }
-        // Agents that already had it hear of the change at their next turn.
+        // Agents that already had it, in the conversation it's in, hear of the change at their
+        // next turn.
+        let at = self.holding(channel, message).unwrap_or((channel, None));
         let who = original.author.name().to_string();
         let mut told: String = text.chars().take(TOLD_CHARS).collect();
         if text.chars().count() > TOLD_CHARS {
             told.push('…');
         }
         let note = format!("{who} changed an earlier message. It now says: \u{201c}{told}\u{201d}");
-        for (_, live) in self.live.iter_mut().filter(|(k, _)| k.channel == channel && !waiting.contains(k)) {
+        for (_, live) in self.live.iter_mut().filter(|(k, _)| k.at() == at && !waiting.contains(k)) {
             if live.seen.is_some_and(|seen| seen >= message)
                 || live.origin == Some(message)
                 || live.told.contains(&message)
@@ -74,11 +76,8 @@ impl Core {
         }
 
         let body = original.body.clone();
-        let held = self
-            .conversations
-            .get_mut(&channel)
-            .ok_or(StoreError::NoSuchChannel(channel))?
-            .edit(message, |b| *b = body);
+        let held =
+            self.conversations.get_mut(&at).ok_or(StoreError::NoSuchChannel(channel))?.edit(message, |b| *b = body);
         if !held {
             self.store.update_messages([&original])?;
         }

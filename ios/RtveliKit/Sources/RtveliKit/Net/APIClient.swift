@@ -32,6 +32,10 @@ public protocol WorkspaceAPI: Sendable {
     func messages(channel: ChannelID, seen: Seen?) async throws(APIError) -> ChannelMessages
     /// The page of messages before `before`.
     func earlier(channel: ChannelID, before: MessageID) async throws(APIError) -> EarlierMessages
+    /// A thread's messages, as a channel's: only what changed since `seen`, when the server can tell.
+    func messages(thread: ThreadID, seen: Seen?) async throws(APIError) -> ChannelMessages
+    /// The page of a thread's messages before `before`.
+    func earlier(thread: ThreadID, before: MessageID) async throws(APIError) -> EarlierMessages
     func run(_ command: Command) async throws(APIError) -> Outcome
     /// The files people can mention with `@` in a channel.
     func files(channel: ChannelID) async throws(APIError) -> [String]
@@ -87,6 +91,18 @@ public struct APIClient: WorkspaceAPI {
 
     public func earlier(channel: ChannelID, before: MessageID) async throws(APIError) -> EarlierMessages {
         try await json(request("GET", "/api/channels/\(channel)/earlier", query: [.init(name: "before", value: String(before))]))
+    }
+
+    public func messages(thread: ThreadID, seen: Seen?) async throws(APIError) -> ChannelMessages {
+        var query: [URLQueryItem] = []
+        if let seen {
+            query = [.init(name: "epoch", value: String(seen.epoch)), .init(name: "since", value: String(seen.rev))]
+        }
+        return try await json(request("GET", "/api/threads/\(thread)", query: query))
+    }
+
+    public func earlier(thread: ThreadID, before: MessageID) async throws(APIError) -> EarlierMessages {
+        try await json(request("GET", "/api/threads/\(thread)/earlier", query: [.init(name: "before", value: String(before))]))
     }
 
     public func run(_ command: Command) async throws(APIError) -> Outcome {

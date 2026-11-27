@@ -8,7 +8,7 @@ use rune::{El, PointerPress};
 use rune_kit::{Kit, MenuItem, context_menu};
 
 use super::icons;
-use crate::app::{App, MenuTarget, Said, SettingsTab};
+use crate::app::{App, MenuTarget, Said, SettingsTab, ThreadItem};
 
 /// The open menu, if a right-click opened one.
 pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
@@ -252,6 +252,16 @@ fn message(said: &Said, at: PointerPress, can_manage: bool, k: &Kit) -> Vec<El> 
             rune_kit::MenuItem::new(tr("Reply")).icon(&icons::REPLY).on_select(move |s: &mut App| s.reply_to(message)),
         );
     }
+    if let Some(item) = said.thread.clone() {
+        let (label, help) = super::message::thread_words(&item);
+        let mut entry = rune_kit::MenuItem::new(label).key("menu-thread").icon(&icons::MESSAGES_SQUARE);
+        entry = if item == ThreadItem::Nobody {
+            entry.disabled(true).description(help)
+        } else {
+            entry.on_select(move |s: &mut App| s.reply_in_thread(item.clone()))
+        };
+        m = m.item(entry);
+    }
     if let Some(again) = said.retry.clone() {
         m = m.item(
             rune_kit::MenuItem::new(tr("Ask again"))
@@ -266,7 +276,7 @@ fn message(said: &Said, at: PointerPress, can_manage: bool, k: &Kit) -> Vec<El> 
                 .on_select(move |s: &mut App| s.begin_edit(anchor, &mine)),
         );
     }
-    if can_manage {
+    if can_manage && said.thread.is_some() {
         let last = said.last;
         m = m.item(
             rune_kit::MenuItem::new(tr("Fork from here"))

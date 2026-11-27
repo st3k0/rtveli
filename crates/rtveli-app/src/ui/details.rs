@@ -206,6 +206,7 @@ fn agent_parts(app: &App, agent: &Agent, channel: &Channel, k: &Kit) -> Vec<El> 
     if !tasks.is_empty() {
         parts.push(section(app, mark("Tasks"), Some(tasks.len()), task_list(app, &tasks, k), k));
     }
+    parts.extend(threads_part(app, channel, k));
     parts.push(section(app, mark("Memory"), None, memory::view(app, Some(id), k), k));
     parts.push(section(app, mark("Permissions"), None, rules::list(app, Some(id), k), k));
     parts
@@ -280,6 +281,7 @@ fn channel_parts(app: &App, channel: &Channel, k: &Kit) -> Vec<El> {
     if !tasks.is_empty() {
         parts.push(section(app, mark("Tasks"), Some(tasks.len()), task_list(app, &tasks, k), k));
     }
+    parts.extend(threads_part(app, channel, k));
     let workflows: Vec<_> = app.core.workflows().iter().filter(|w| w.spec.channel == channel.id).collect();
     if !workflows.is_empty() {
         let count = workflows.len();
@@ -356,6 +358,68 @@ fn task_list(app: &App, tasks: &[&Task], k: &Kit) -> El {
         );
     }
     list
+}
+
+/// The chat's threads: each with where it stands and a dot while it has news, then the
+/// archived ones folded under "Archived 2", each with Restore. Nothing without threads.
+fn threads_part(app: &App, channel: &Channel, k: &Kit) -> Option<El> {
+    let threads = app.core.threads(channel.id);
+    if threads.is_empty() {
+        return None;
+    }
+    let (archived, open): (Vec<_>, Vec<_>) = threads.iter().partition(|t| t.thread.archived);
+    let mut list = col().w_full().gap(2.0);
+    for info in &open {
+        let id = info.thread.id;
+        let color = super::thread::state_color(info.state, k);
+        let mut row = link_row(
+            format!("details-thread-{}", id.0),
+            icon(&icons::MESSAGES_SQUARE, 15.0).color(k.c.icon_muted),
+            &info.thread.title,
+            move |s: &mut App| s.show_thread(id),
+            k,
+        )
+        .help(super::thread::state_words(app, info));
+        if info.unread > 0 {
+            row = row.child(super::dot(k.c.text_accent, 6.0));
+        }
+        list = list.child(row.child(text(super::thread::state_word(info.state)).font(k.ty.small).color(color)));
+    }
+    if !archived.is_empty() {
+        let shown = app.thread.archived_open;
+        let toggle = style::list_row("details-threads-archived".into(), tr("Archived"), false, k)
+            .expanded(shown)
+            .child(style::chevron(shown, k))
+            .child(
+                text(trn(archived.len() as u64, "Archived {n}", "Archived {n}", &[]))
+                    .font(k.ty.small_medium)
+                    .color(k.c.text_muted),
+            )
+            .on_press(App::toggle_archived_threads);
+        list = list.child(toggle);
+        if shown {
+            for info in &archived {
+                let id = info.thread.id;
+                list = list.child(
+                    link_row(
+                        format!("details-thread-{}", id.0),
+                        icon(&icons::MESSAGES_SQUARE, 15.0).color(k.c.icon_faint),
+                        &info.thread.title,
+                        move |s: &mut App| s.show_thread(id),
+                        k,
+                    )
+                    .child(
+                        Button::new(tr("Restore"))
+                            .variant(ButtonVariant::GhostMuted)
+                            .on_press(move |s: &mut App| s.archive_thread(id, false))
+                            .build(k)
+                            .key(format!("details-thread-restore-{}", id.0)),
+                    ),
+                );
+            }
+        }
+    }
+    Some(section(app, mark("Threads"), Some(open.len()), list, k))
 }
 
 /// A part that folds, with how many things it holds; its open state is kept per title.

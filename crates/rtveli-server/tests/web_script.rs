@@ -20,6 +20,7 @@ fn the_web_client_parses() {
         "workflow_split.js",
         "workflow_start.js",
         "workflow_tools.js",
+        "threads.js",
     ] {
         let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/web").join(file);
         let Ok(out) = Command::new("node").arg("--check").arg(&script).output() else {
@@ -28,4 +29,43 @@ fn the_web_client_parses() {
         };
         assert!(out.status.success(), "{file} doesn't parse:\n{}", String::from_utf8_lossy(&out.stderr));
     }
+}
+
+/// The web client's `blocks()`, run in Node on `messages` (JSON); the kinds of block it makes, or
+/// `None` where Node isn't installed.
+fn web_blocks(messages: &str) -> Option<String> {
+    let script = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/web/app.js")).unwrap();
+    let start = script.find("function blocks(messages) {").expect("app.js has blocks()");
+    let end = start + script[start..].find("\n}\n").expect("blocks() ends") + 2;
+    let program = format!(
+        "const EVENTS = [\"handoff\", \"workflow_step\", \"approval\"]; const TURN_GAP = 600000;\n\
+         const sameDay = (a, b) => Math.floor(a / 100) === Math.floor(b / 100); const dayLabel = () => \"Today\"; const isMine = (m) => m.author.kind === \"person\";\n\
+         {}\n\
+         console.log(blocks({messages}).map((b) => b.type + (b.items ? b.items.length : \"\")).join(\" \"));",
+        &script[start..end]
+    );
+    let out = Command::new("node").arg("-e").arg(program).output().ok()?;
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+#[test]
+fn reports_in_a_row_fold_and_a_message_between_splits_them() {
+    let report = |id: i64, agent: i64| {
+        format!(
+            r#"{{"id":{id},"at":{id},"author":{{"kind":"agent","id":{agent},"name":"A{agent}"}},"body":{{"type":"thread_report","thread":{id},"title":"T","summary":"","outcome":"done"}}}}"#
+        )
+    };
+    let said =
+        r#"{"id":3,"at":3,"author":{"kind":"person","id":1,"name":"Mirian"},"body":{"type":"user","text":"ok"}}"#;
+    let Some(folded) = web_blocks(&format!("[{},{}]", report(1, 1), report(2, 2))) else {
+        eprintln!("node isn't installed: not checked");
+        return;
+    };
+    assert_eq!(folded, "day reports2");
+    let split = web_blocks(&format!("[{},{said},{}]", report(1, 1), report(4, 1))).unwrap();
+    assert_eq!(split, "day reports1 mine reports1");
+    // A day line between two reports splits them too (a day here is 100 of `at`).
+    let overnight = web_blocks(&format!("[{},{}]", report(1, 1), report(150, 1))).unwrap();
+    assert_eq!(overnight, "day reports1 day reports1");
 }

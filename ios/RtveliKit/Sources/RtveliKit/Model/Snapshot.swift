@@ -20,6 +20,8 @@ public typealias StepID = Int64
 public typealias AttachmentID = Int64
 /// A waiting turn's number, for steering it.
 public typealias WorkID = Int64
+/// A thread in a chat: a side conversation with one agent, started from a message.
+public typealias ThreadID = Int64
 /// Milliseconds since 1970, UTC.
 public typealias Timestamp = Int64
 
@@ -60,9 +62,11 @@ public struct Snapshot: Decodable, Equatable, Sendable {
     public var sideQuestions: [SideQuestion]
     /// The chats the person pinned, in the order they pinned them: only theirs.
     public var pinned: [ChannelID]
+    /// Every chat's threads, oldest first, archived ones too; `unread` is the person's.
+    public var threads: [ThreadInfo]
 
     enum CodingKeys: String, CodingKey {
-        case me, people, agents, channels, workflows, skills, busy, desktop, models, needs, pinned
+        case me, people, agents, channels, workflows, skills, busy, desktop, models, needs, pinned, threads
         case planUsage = "plan_usage"
         case agentsFolder = "agents_folder"
         case sideQuestions = "side_questions"
@@ -85,13 +89,14 @@ public struct Snapshot: Decodable, Equatable, Sendable {
         pageSites = try c.decodeIfPresent(Lossy<PageSite>.self, forKey: .needs)?.items ?? []
         sideQuestions = (try? c.decodeIfPresent(Lossy<SideQuestion>.self, forKey: .sideQuestions))?.items ?? []
         pinned = (try? c.decodeIfPresent([ChannelID].self, forKey: .pinned)) ?? []
+        threads = (try? c.decodeIfPresent(Lossy<ThreadInfo>.self, forKey: .threads))?.items ?? []
     }
 
     init(
         me: Person?, people: [Person] = [], agents: [AgentState] = [], channels: [ChannelState] = [],
         workflows: [WorkflowState] = [], skills: [Skill] = [], models: [ProviderModels] = [], planUsage: [ProviderUsage] = [], busy: Bool = false,
         desktop: Bool = false, agentsFolder: String? = nil, browserWaits: [BrowserWait] = [],
-        pageSites: [PageSite] = [], sideQuestions: [SideQuestion] = [], pinned: [ChannelID] = []
+        pageSites: [PageSite] = [], sideQuestions: [SideQuestion] = [], pinned: [ChannelID] = [], threads: [ThreadInfo] = []
     ) {
         self.me = me
         self.people = people
@@ -108,6 +113,7 @@ public struct Snapshot: Decodable, Equatable, Sendable {
         self.pageSites = pageSites
         self.sideQuestions = sideQuestions
         self.pinned = pinned
+        self.threads = threads
     }
 
     public var isOwner: Bool { me?.role == .owner }
@@ -115,6 +121,7 @@ public struct Snapshot: Decodable, Equatable, Sendable {
     public func agent(_ id: AgentID) -> AgentState? { agents.first { $0.id == id } }
     public func channel(_ id: ChannelID) -> ChannelState? { channels.first { $0.id == id } }
     public func isPinned(_ channel: ChannelID) -> Bool { pinned.contains(channel) }
+    public func thread(_ id: ThreadID) -> ThreadInfo? { threads.first { $0.id == id } }
 
     /// The models an agent's provider offers, as the server last heard.
     public func models(for agent: AgentID) -> [ModelOption] {
@@ -206,9 +213,16 @@ public struct AgentState: Decodable, Hashable, Sendable, Identifiable {
     public var paused: Bool
     /// Its settings, to edit and send back whole; nil from a server that didn't send them.
     public var spec: AgentSpec?
+    /// How many threads it works on at once: its `threadsAtOnce`, or 1 when `threadsShareFolder`.
+    public var threadLimit: Int
+    /// It has no branch of its own, so its threads would change the same files: they run one at
+    /// a time.
+    public var threadsShareFolder: Bool
 
     enum CodingKeys: String, CodingKey {
         case id, name, role, status, face, branch, held, provider, paused
+        case threadLimit = "thread_limit"
+        case threadsShareFolder = "threads_share_folder"
         case runsOn = "runs_on"
         case directChannel = "direct_channel"
     }
@@ -233,6 +247,8 @@ public struct AgentState: Decodable, Hashable, Sendable, Identifiable {
         branch = try? c.decodeIfPresent(BranchState.self, forKey: .branch)
         held = try c.decodeIfPresent(String.self, forKey: .held)
         paused = try c.decodeIfPresent(Bool.self, forKey: .paused) ?? false
+        threadLimit = (try? c.decodeIfPresent(Int.self, forKey: .threadLimit)) ?? 1
+        threadsShareFolder = (try? c.decodeIfPresent(Bool.self, forKey: .threadsShareFolder)) ?? false
         // The agent's own fields sit beside its state, so they read from the same object.
         spec = try? AgentSpec(from: decoder)
     }
@@ -240,7 +256,7 @@ public struct AgentState: Decodable, Hashable, Sendable, Identifiable {
     init(
         id: AgentID, name: String, role: String = "", runsOn: String = "", providerKind: String? = nil,
         providerModel: String? = nil, status: Status = .idle, directChannel: ChannelID? = nil, face: Look? = nil, held: String? = nil,
-        paused: Bool = false, spec: AgentSpec? = nil
+        paused: Bool = false, spec: AgentSpec? = nil, threadLimit: Int = 1, threadsShareFolder: Bool = false
     ) {
         self.id = id
         self.name = name
@@ -255,6 +271,8 @@ public struct AgentState: Decodable, Hashable, Sendable, Identifiable {
         self.held = held
         self.paused = paused
         self.spec = spec
+        self.threadLimit = threadLimit
+        self.threadsShareFolder = threadsShareFolder
     }
 }
 
@@ -508,10 +526,16 @@ public struct SideQuestion: Decodable, Hashable, Sendable {
     public var state: String
     /// What went wrong, for the person.
     public var error: String?
+    /// The thread it's about, when it was asked in one.
+    public var thread: ThreadID?
 
-    public init(agent: AgentID, channel: ChannelID, question: String, answer: String = "", state: String, error: String? = nil) {
+    public init(
+        agent: AgentID, channel: ChannelID, question: String, answer: String = "", state: String, error: String? = nil,
+        thread: ThreadID? = nil
+    ) {
         self.agent = agent
         self.channel = channel
+        self.thread = thread
         self.question = question
         self.answer = answer
         self.state = state

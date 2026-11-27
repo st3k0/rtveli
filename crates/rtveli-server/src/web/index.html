@@ -69,7 +69,7 @@
 
     <!-- The chat and its details, raised on a card beside the list. -->
     <div class="card-pane">
-    <main class="main">
+    <main id="main" class="main">
       <header id="chat-head" class="chat-head">
         <div id="head-face"></div>
         <div class="titles">
@@ -97,6 +97,7 @@
             <button id="attach" type="button" class="ghost icon attach" data-icon="paperclip" title="Attach a file (or drop or paste it here)" aria-label="Attach a file"></button>
             <input id="attach-input" type="file" multiple hidden>
             <button id="several-chip" type="button" class="chip" title="Ask two or three agents at once, each on its own, and keep the best" aria-pressed="false" hidden></button>
+            <button id="thread-chip" type="button" class="chip" title="Start a thread with the agent this goes to; the chat stays free" aria-pressed="false" hidden></button>
             <button id="plan-chip" type="button" class="chip" title="The agents propose a plan and wait for your approval before they change anything" aria-pressed="false"></button>
             <button id="model-chip" type="button" class="chip" hidden></button>
             <span class="grow"></span>
@@ -115,6 +116,8 @@
     <aside id="details" class="details" aria-label="Details" hidden>
       <div id="details-body" class="details-body"></div>
     </aside>
+    <!-- A thread, in the details' place while it's open; in a narrow window, in the chat's. -->
+    <aside id="thread-pane" class="thread-pane" aria-label="Thread" hidden></aside>
     </div>
     </div>
   </div>
@@ -143,5 +146,7 @@
   <script src="/workflow_start.js"></script>
   <script src="/workflow_tools.js"></script>
   <script src="/app.js"></script>
+  <!-- After app.js, whose helpers it builds on; app.js calls into it only once the state is in. -->
+  <script src="/threads.js"></script>
 </body>
 </html>

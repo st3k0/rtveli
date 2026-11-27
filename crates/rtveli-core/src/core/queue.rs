@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, VecDeque};
 
-use rtveli_model::{AgentId, Author, ChannelId, MessageBody};
+use rtveli_model::{AgentId, Author, ChannelId, MessageBody, ThreadId};
 use serde::{Deserialize, Serialize};
 
 use super::Core;
@@ -115,6 +115,8 @@ pub enum WaitingKind {
     Resume,
     /// A plan answered: to carry out, or to change.
     Plan,
+    /// The agent's threads all reported: it combines what they did.
+    Threads,
 }
 
 /// A turn waiting for its agent, as clients show it.
@@ -150,6 +152,8 @@ impl Waiting {
             Work::Resume { .. } => (WaitingKind::Resume, None),
             Work::Plan { .. } => (WaitingKind::Plan, None),
             Work::Attempt { from, .. } => (WaitingKind::Message, from.clone()),
+            Work::Brief { .. } => (WaitingKind::Handoff, None),
+            Work::Combine { .. } => (WaitingKind::Threads, None),
         };
         let text = queued.work.request();
         let line = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
@@ -167,9 +171,14 @@ impl Waiting {
 }
 
 impl Core {
-    /// What waits for `agent` in `channel`, first in line first.
+    /// What waits for `agent` in `channel`'s main chat, first in line first.
     pub fn waiting(&self, agent: AgentId, channel: ChannelId) -> Vec<Waiting> {
-        self.queue.get(&SessionKey { agent, channel }).into_iter().flatten().map(Waiting::of).collect()
+        self.waiting_in(SessionKey::main(agent, channel))
+    }
+
+    /// What waits for the session, first in line first.
+    pub(super) fn waiting_in(&self, key: SessionKey) -> Vec<Waiting> {
+        self.queue.get(&key).into_iter().flatten().map(Waiting::of).collect()
     }
 
     /// Whether `agent` is paused: it finishes the turn it's on and starts nothing new.
@@ -177,22 +186,41 @@ impl Core {
         self.paused.contains(&agent)
     }
 
-    pub(super) fn cancel_queued(&mut self, channel: ChannelId, item: WorkId) -> Result<Outcome, CoreError> {
-        let (key, at) = self.queued_in(channel, item)?;
+    pub(super) fn cancel_queued(
+        &mut self,
+        channel: ChannelId,
+        item: WorkId,
+        thread: Option<ThreadId>,
+    ) -> Result<Outcome, CoreError> {
+        let (key, at) = self.queued_in(channel, item, thread)?;
         let Some(gone) = self.queue.lines.get_mut(&key).and_then(|line| line.remove(at)) else {
             return Err(CoreError::NotWaiting);
         };
         if let Some(at) = gone.work.run() {
             self.cancel_run(at, "its step was taken out of the queue");
         }
+        // A thread whose only work that was stops there; a batch whose combining turn it was
+        // closes.
+        if let Some(thread) = key.thread {
+            self.settle_dropped(vec![thread]);
+        }
+        if let super::turns::Work::Combine { batch, .. } = gone.work {
+            self.batch_combined(batch);
+        }
         let name = self.agent_ref(key.agent).name;
         let text = format!("Took \u{201c}{}\u{201d} out of {name}'s queue.", Waiting::of(&gone).preview);
-        self.note(channel, text);
+        self.note_at(key.at(), text);
         Ok(Outcome::Done)
     }
 
-    pub(super) fn move_queued(&mut self, channel: ChannelId, item: WorkId, up: bool) -> Result<Outcome, CoreError> {
-        let (key, at) = self.queued_in(channel, item)?;
+    pub(super) fn move_queued(
+        &mut self,
+        channel: ChannelId,
+        item: WorkId,
+        up: bool,
+        thread: Option<ThreadId>,
+    ) -> Result<Outcome, CoreError> {
+        let (key, at) = self.queued_in(channel, item, thread)?;
         let Some(line) = self.queue.lines.get_mut(&key) else { return Err(CoreError::NotWaiting) };
         let to = if up { at.checked_sub(1) } else { Some(at + 1).filter(|&to| to < line.len()) };
         if let Some(to) = to {
@@ -202,8 +230,13 @@ impl Core {
     }
 
     /// Move `item` to the front and stop the agent's running turn, so it starts next.
-    pub(super) fn run_queued_now(&mut self, channel: ChannelId, item: WorkId) -> Result<Outcome, CoreError> {
-        let (key, _) = self.queued_in(channel, item)?;
+    pub(super) fn run_queued_now(
+        &mut self,
+        channel: ChannelId,
+        item: WorkId,
+        thread: Option<ThreadId>,
+    ) -> Result<Outcome, CoreError> {
+        let (key, _) = self.queued_in(channel, item, thread)?;
         if self.live.get(&key).is_some_and(|l| l.is_working() && l.run.is_some()) {
             return Err(CoreError::WorkflowStepRunning);
         }
@@ -211,7 +244,7 @@ impl Core {
         // refused wait as messages of their own, after it. Those still unanswered may have gone
         // into the turn already, so they aren't sent again.
         self.drop_steering(key, Requeue::Carry);
-        let (key, at) = self.queued_in(channel, item)?;
+        let (key, at) = self.queued_in(channel, item, thread)?;
         if let Some(line) = self.queue.lines.get_mut(&key)
             && let Some(queued) = line.remove(at)
         {
@@ -219,7 +252,7 @@ impl Core {
         }
         if self.live.get(&key).is_some_and(|l| l.holds_turn()) {
             let name = self.agent_ref(key.agent).name;
-            self.note(channel, format!("Stopped {name}'s turn to start the next one now."));
+            self.note_at(key.at(), format!("Stopped {name}'s turn to start the next one now."));
             self.stop_turns_where(|k| *k == key);
         } else {
             self.start_next(key);
@@ -229,8 +262,13 @@ impl Core {
 
     /// Take `item`, a person's message, out of the queue and into the turn its agent is on, as
     /// steering. An agent that isn't working starts it next instead: there's nothing to steer.
-    pub(super) fn steer_queued(&mut self, channel: ChannelId, item: WorkId) -> Result<Outcome, CoreError> {
-        let (key, at) = self.queued_in(channel, item)?;
+    pub(super) fn steer_queued(
+        &mut self,
+        channel: ChannelId,
+        item: WorkId,
+        thread: Option<ThreadId>,
+    ) -> Result<Outcome, CoreError> {
+        let (key, at) = self.queued_in(channel, item, thread)?;
         let live = self.live.get(&key);
         let working = live.is_some_and(|l| l.is_working());
         if working && live.is_some_and(|l| l.run.is_some()) {
@@ -269,9 +307,9 @@ impl Core {
         } else {
             format!("{name} is back at work.")
         };
-        let channels: Vec<ChannelId> = self.live.keys().filter(|k| k.agent == agent).map(|k| k.channel).collect();
-        for channel in channels {
-            if let Some(conversation) = self.conversations.get_mut(&channel)
+        let places: Vec<super::turns::At> = self.live.keys().filter(|k| k.agent == agent).map(|k| k.at()).collect();
+        for at in places {
+            if let Some(conversation) = self.conversations.get_mut(&at)
                 && let Err(e) =
                     conversation.push(&self.store, Author::System, MessageBody::Notice { text: text.clone() })
             {
@@ -286,8 +324,17 @@ impl Core {
         Ok(Outcome::Done)
     }
 
-    /// Where `item` waits, if that's in `channel`.
-    fn queued_in(&self, channel: ChannelId, item: WorkId) -> Result<(SessionKey, usize), CoreError> {
-        self.queue.find(item).filter(|(k, _)| k.channel == channel).ok_or(CoreError::NotWaiting)
+    /// Where `item` waits, if that's in `channel` (and in `thread`, when one is named: the
+    /// number alone says where).
+    fn queued_in(
+        &self,
+        channel: ChannelId,
+        item: WorkId,
+        thread: Option<ThreadId>,
+    ) -> Result<(SessionKey, usize), CoreError> {
+        self.queue
+            .find(item)
+            .filter(|(k, _)| k.channel == channel && thread.is_none_or(|t| k.thread == Some(t)))
+            .ok_or(CoreError::NotWaiting)
     }
 }

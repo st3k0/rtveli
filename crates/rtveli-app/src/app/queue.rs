@@ -8,15 +8,15 @@ use super::{App, Followup};
 
 impl App {
     pub fn cancel_queued(&mut self, channel: ChannelId, item: WorkId) {
-        self.post(Command::CancelQueued { channel, item }, Followup::Chat);
+        self.post(Command::CancelQueued { channel, item, thread: None }, Followup::Chat);
     }
 
     pub fn move_queued(&mut self, channel: ChannelId, item: WorkId, up: bool) {
-        self.post(Command::MoveQueued { channel, item, up }, Followup::Chat);
+        self.post(Command::MoveQueued { channel, item, up, thread: None }, Followup::Chat);
     }
 
     pub fn run_queued_now(&mut self, channel: ChannelId, item: WorkId) {
-        self.post(Command::RunQueuedNow { channel, item }, Followup::Chat);
+        self.post(Command::RunQueuedNow { channel, item, thread: None }, Followup::Chat);
     }
 
     /// Open or close a waiting turn's menu (its row's buttons, in a narrow window).

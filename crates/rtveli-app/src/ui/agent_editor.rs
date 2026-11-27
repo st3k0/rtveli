@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use rtveli_core::Place;
-use rtveli_core::model::{ProviderKind, Shape, Swatch};
+use rtveli_core::model::{AgentSpec, ProviderKind, Shape, Swatch};
 use rtveli_i18n::{mark, tr, trf, trn};
 use rune::{El, FileDialogOptions, col, icon, row, spacer, text};
 use rune_kit::glyphs::CHEVRON_DOWN;
@@ -343,6 +343,7 @@ fn more(app: &App, k: &Kit) -> El {
                 },
                 k,
             ))
+            .child(threads_at_once(app, k))
             .children(editor.provider.provider().has_tools().then(|| browser(app, k)))
             .child(model_button(app, Which::Fallback, k))
             .child(
@@ -356,6 +357,56 @@ fn more(app: &App, k: &Kit) -> El {
             .child(mcp_servers(app, k));
     }
     out
+}
+
+/// Threads at once: how many threads it works on at the same time. Off at 1, saying why, for
+/// an agent without a branch of its own, whose threads would change the same files.
+fn threads_at_once(app: &App, k: &Kit) -> El {
+    let editor = &app.agent_editor;
+    let name = if editor.name.text.trim().is_empty() { tr("It") } else { editor.name.text.trim().to_string() };
+    let shared = !editor.isolated || editor.agent.is_some_and(|a| app.core.thread_limit(a).1);
+    let count = if shared { 1 } else { editor.threads_at_once.clamp(1, AgentSpec::MAX_THREADS_AT_ONCE) };
+    let step = |glyph: &str, label: String, more: bool, off: bool, key: &str| {
+        Button::new(glyph.to_string())
+            .variant(ButtonVariant::Neutral)
+            .help(label.clone())
+            .disabled(off)
+            .on_press(move |s: &mut App| s.step_threads_at_once(more))
+            .build(k)
+            .label(label)
+            .key(key.to_string())
+    };
+    let stepper = row()
+        .key("agent-threads-at-once")
+        .gap(4.0)
+        .center_y()
+        .child(text(tr("Threads at once")).font(k.ty.ui).color(k.c.text_base))
+        .child(spacer())
+        .child(step("\u{2212}", tr("Fewer"), false, shared || count <= 1, "agent-threads-at-once-less"))
+        .child(
+            text(count.to_string())
+                .key("agent-threads-at-once-count")
+                .font(k.ty.ui_medium)
+                .color(if shared { k.c.text_muted } else { k.c.text_base })
+                .px(8.0),
+        )
+        .child(step(
+            "+",
+            tr("More"),
+            true,
+            shared || count >= AgentSpec::MAX_THREADS_AT_ONCE,
+            "agent-threads-at-once-more",
+        ));
+    let hint = if shared {
+        trf(
+            "{name} works without a branch of its own, so its threads run one at a time: they'd change the same \
+             files.",
+            &[("name", &name)],
+        )
+    } else {
+        trf("How many threads {name} works on at the same time. More wait their turn.", &[("name", &name)])
+    };
+    form::described(stepper, &hint, k)
 }
 
 /// Whether it may use the person's browser, and what that takes: Browse and its extension.

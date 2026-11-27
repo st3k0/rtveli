@@ -23,8 +23,15 @@ pub const ENV_ADDR: &str = "RTVELI_HUB_ADDR";
 pub const ENV_TOKEN: &str = "RTVELI_HUB_TOKEN";
 /// Set to `1` for a session that may use the browser panel: its tools are listed too.
 pub const ENV_PAGES: &str = "RTVELI_HUB_PAGES";
+/// Set to `1` for a session inside a thread: tools that start threads aren't listed.
+pub const ENV_THREAD: &str = "RTVELI_HUB_THREAD";
 
 /// Whether this `rtveli-mcp` lists the browser panel's tools ([`ENV_PAGES`]).
 pub fn pages_from_env() -> bool {
     std::env::var(ENV_PAGES).is_ok_and(|v| v == "1")
+}
+
+/// Whether this `rtveli-mcp` serves a session inside a thread ([`ENV_THREAD`]).
+pub fn thread_from_env() -> bool {
+    std::env::var(ENV_THREAD).is_ok_and(|v| v == "1")
 }

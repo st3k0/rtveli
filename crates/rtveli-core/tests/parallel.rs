@@ -345,7 +345,7 @@ fn a_line_that_fails_stops_another_lines_turn_mid_way() {
     let said = replies(&core, harvest, beka);
 
     // Dismissing Ada's question cancels her turn, which fails line A and so the run.
-    core.execute(Command::AnswerPermission { channel: harvest, agent: ada, option_id: None }).unwrap();
+    core.execute(Command::AnswerPermission { channel: harvest, agent: ada, option_id: None, thread: None }).unwrap();
     settle(&mut core);
 
     let over = run_of(&core, flow);

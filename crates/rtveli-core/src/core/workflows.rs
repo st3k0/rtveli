@@ -401,7 +401,7 @@ impl Core {
         author: Author,
         body: MessageBody,
     ) -> Option<rtveli_model::MessageId> {
-        let conversation = self.conversations.get_mut(&channel)?;
+        let conversation = self.conversations.get_mut(&(channel, None))?;
         match conversation.push(&self.store, author, body) {
             Ok(message) => Some(message.id),
             Err(e) => {

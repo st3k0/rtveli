@@ -5,6 +5,8 @@ import Foundation
 /// `ChannelMessages::merge_into` in the core).
 public struct ChannelView: Equatable, Sendable {
     public let channel: ChannelID
+    /// The thread they're from; nil: the main chat.
+    public let thread: ThreadID?
     /// The run of the server these are from; revisions start again with a new one.
     public private(set) var epoch: UInt64
     public private(set) var rev: UInt64
@@ -21,6 +23,7 @@ public struct ChannelView: Equatable, Sendable {
     /// A channel's latest messages, as the server sent them whole.
     public init(_ answer: ChannelMessages) {
         channel = answer.channel
+        thread = answer.thread
         epoch = answer.epoch
         rev = answer.rev
         messages = answer.messages
@@ -33,7 +36,7 @@ public struct ChannelView: Equatable, Sendable {
     /// This view brought up to date with `answer`. Nil when the answer is changes against a run
     /// of the server this view isn't from: ask again for everything.
     public func merging(_ answer: ChannelMessages) -> ChannelView? {
-        guard answer.channel == channel else { return nil }
+        guard answer.channel == channel, answer.thread == thread else { return nil }
         if answer.complete {
             var fresh = ChannelView(answer)
             // Older pages loaded before the server started over on the same run stay in front.

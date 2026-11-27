@@ -241,6 +241,12 @@ impl App {
 
     /// Show the panel, with a new tab when it has none; or hide it.
     pub fn toggle_panel(&mut self) {
+        // The thread has the panel's place: asking for the browser puts it back, and the thread
+        // closes.
+        if self.thread_shown() {
+            self.close_thread();
+            self.browser.open = false;
+        }
         self.browser.open = !self.browser.open;
         if self.browser.open && self.browser.tabs.is_empty() {
             self.browser.add("");
@@ -343,6 +349,7 @@ impl App {
     pub fn page_covered(&self) -> bool {
         self.palette.is_some()
             || self.menu.is_some()
+            || self.thread_menu_open()
             || self.shortcuts
             || self.help_menu
             || self.language_list_open()
@@ -392,8 +399,12 @@ impl App {
     }
 
     /// Whether the panel shows: open, and the window wide enough for it beside the main pane.
+    /// An open thread takes its place, and the pages stay alive under it: agents' page tools
+    /// keep working, and the panel comes back as the thread closes.
     pub fn browser_fits(&self) -> bool {
-        self.browser.open && !matches!(self.pane, super::Pane::Market | super::Pane::Board | super::Pane::Usage)
+        self.browser.open
+            && !self.thread_shown()
+            && !matches!(self.pane, super::Pane::Market | super::Pane::Board | super::Pane::Usage)
     }
 }
 

@@ -6,8 +6,9 @@
 //! above, speaks for it. It folds to its header.
 //! Also what an agent is on, for the list and the details.
 
+use rtveli_core::model::ThreadState;
 use rtveli_core::model::{AgentId, Channel, MessageBody, Task, TaskId, TaskStatus, ToolStatus};
-use rtveli_core::{Status, Waiting, WaitingKind};
+use rtveli_core::{Status, ThreadInfo, Waiting, WaitingKind};
 use rtveli_i18n::{tr, trf, trn};
 use rune::{Color, El, col, icon, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit, Spinner};
@@ -87,6 +88,8 @@ enum State {
     Paused,
     Waiting(usize),
     Task(TaskStatus),
+    /// Idle in the main chat, at work in this many threads.
+    Threads(usize),
 }
 
 impl State {
@@ -103,6 +106,7 @@ impl State {
             State::Paused => tr("Paused"),
             State::Waiting(n) => trn(n as u64, "{n} waiting", "{n} waiting", &[]),
             State::Task(status) => super::plan::status_word(status),
+            State::Threads(n) => trn(n as u64, "{n} thread", "{n} threads", &[]),
         }
     }
 
@@ -113,6 +117,7 @@ impl State {
             State::Stopped => k.c.danger.fg,
             State::Task(TaskStatus::Done) => k.c.success.fg,
             State::Waiting(_) | State::Task(TaskStatus::Todo) => k.c.text_muted,
+            State::Threads(_) => k.c.info.fg,
         }
     }
 }
@@ -136,8 +141,18 @@ fn latest_plan<'a>(app: &'a App, channel: &Channel) -> Vec<&'a Task> {
     tasks.iter().filter(|t| t.asked_in == Some(latest)).collect()
 }
 
+/// The channel's threads under way or waiting their turn.
+fn active_threads(app: &App, channel: &Channel) -> Vec<ThreadInfo> {
+    app.core
+        .threads(channel.id)
+        .into_iter()
+        .filter(|t| matches!(t.state, ThreadState::Working | ThreadState::Waiting | ThreadState::Asking))
+        .collect()
+}
+
 fn lines(app: &App, channel: &Channel, plan: &[&Task]) -> Vec<Line> {
     let core = &app.core;
+    let threads = active_threads(app, channel);
     let asking: Vec<AgentId> = core
         .permissions(channel.id)
         .iter()
@@ -169,6 +184,8 @@ fn lines(app: &App, channel: &Channel, plan: &[&Task]) -> Vec<Line> {
             State::Waiting(waiting)
         } else if let Some(task) = task {
             State::Task(task.status)
+        } else if threads.iter().any(|t| t.thread.agent == agent) {
+            State::Threads(threads.iter().filter(|t| t.thread.agent == agent).count())
         } else {
             continue;
         };
@@ -190,7 +207,9 @@ fn lines(app: &App, channel: &Channel, plan: &[&Task]) -> Vec<Line> {
 /// Whether the strip carries the chat's Stop: it does while an agent it lists is at work. The
 /// message box shows its own only when this one isn't there.
 pub fn has_stop(app: &App, channel: &Channel) -> bool {
-    lines(app, channel, &latest_plan(app, channel)).iter().any(|l| matches!(l.state, State::Working | State::Starting))
+    lines(app, channel, &latest_plan(app, channel))
+        .iter()
+        .any(|l| matches!(l.state, State::Working | State::Starting | State::Threads(_)))
 }
 
 /// The strip, while something in the channel is under way or waits.
@@ -200,13 +219,29 @@ pub fn strip(app: &App, channel: &Channel, k: &Kit) -> Option<El> {
     if !lines.iter().any(|l| l.state.active()) {
         return None;
     }
-    let busy = lines.iter().filter(|l| matches!(l.state, State::Working | State::Starting)).count();
+    let threads = active_threads(app, channel);
+    let busy = lines.iter().filter(|l| matches!(l.state, State::Working | State::Starting | State::Threads(_))).count();
     let open = !app.activity_folded;
-    let title = if busy > 0 {
+    let in_threads = threads.len() as u64;
+    let mut title = if busy > 0 {
         trn(busy as u64, "{n} agent at work", "{n} agents at work", &[])
     } else {
         tr("Waiting on the team")
     };
+    // Folded, one agent busy only in threads reads as that: "Rusa in 3 threads".
+    let only = match lines.as_slice() {
+        [line] if matches!(line.state, State::Threads(_)) => app.core.agent(line.agent).map(|a| a.name().to_string()),
+        _ => None,
+    };
+    match only {
+        Some(name) if !open => {
+            title = trn(in_threads, "{name} in {n} thread", "{name} in {n} threads", &[("name", &name)]);
+        }
+        _ if in_threads > 0 => {
+            title = format!("{title} \u{b7} {}", trn(in_threads, "{n} thread", "{n} threads", &[]));
+        }
+        _ => {}
+    }
     let lead: El = if busy > 0 {
         Spinner::new().size(13.0).color(k.c.info.fg).build(k)
     } else {
@@ -244,7 +279,7 @@ pub fn strip(app: &App, channel: &Channel, k: &Kit) -> Option<El> {
         top = top.child(
             Button::new(tr("Stop"))
                 .variant(ButtonVariant::GhostMuted)
-                .help(tr("Stop the agents here (Esc)"))
+                .help(tr("Stop everything in this chat, threads too (Esc)"))
                 .on_press(App::stop)
                 .build(k)
                 .key("team-stop")
@@ -268,6 +303,10 @@ pub fn strip(app: &App, channel: &Channel, k: &Kit) -> Option<El> {
             rows += 1;
             for (place, item) in app.core.waiting(line.agent, channel.id).iter().enumerate() {
                 list = list.child(waiting_view(app, line, channel, item, place, k));
+                rows += 1;
+            }
+            for info in threads.iter().filter(|t| t.thread.agent == line.agent) {
+                list = list.child(thread_view(app, info, k));
                 rows += 1;
             }
         }
@@ -368,6 +407,48 @@ fn line_view(app: &App, line: &Line, channel: &Channel, k: &Kit) -> El {
         Some(task) => row.on_press(move |s: &mut App| s.edit_task(task)),
         None => row.on_press(move |s: &mut App| s.open_agent(id)),
     };
+    k.interactive(row)
+}
+
+/// One of the agent's threads, under its row: where, what it's on, and × to stop only it.
+/// Pressing it opens the thread.
+fn thread_view(app: &App, info: &ThreadInfo, k: &Kit) -> El {
+    let (agent, id) = (info.thread.agent, info.thread.id);
+    let key = format!("team-{}-thread-{}", agent.0, id.0);
+    let place = trf("in \u{201c}{title}\u{201d}", &[("title", &info.thread.title)]);
+    let (doing, word, color) = match info.state {
+        ThreadState::Waiting => (String::new(), tr("waits its turn"), k.c.text_muted),
+        ThreadState::Asking => (String::new(), tr("asks you something"), k.c.warning.fg),
+        _ => (super::thread::doing_in_thread(app, info, agent).unwrap_or_default(), tr("Working"), k.c.info.fg),
+    };
+    let row = row()
+        .key(key.clone())
+        .role("button")
+        .label(format!("{place} \u{b7} {word}"))
+        .focusable(true)
+        .w_full()
+        .h(28.0)
+        .pl(34.0)
+        .pr(4.0)
+        .gap(6.0)
+        .radius(8.0)
+        .center_y()
+        .child(icon(&icons::MESSAGES_SQUARE, 13.0).color(k.c.icon_muted))
+        .child(
+            text(place).key(format!("{key}-title")).font(k.ty.small_medium).color(k.c.text_muted).truncate().shrink(),
+        )
+        .child(text(doing).font(k.ty.small).color(k.c.text_base).truncate().grow(1.0).shrink())
+        .child(text(word).font(k.ty.small).color(color))
+        .child(
+            IconButton::new(&icons::X)
+                .variant(IconButtonVariant::GhostMuted)
+                .label(tr("Stop this thread"))
+                .help(tr("Stop this thread; the rest goes on"))
+                .on_press(move |s: &mut App| s.stop_thread(id))
+                .build(k)
+                .key(format!("{key}-stop")),
+        )
+        .on_press(move |s: &mut App| s.show_thread(id));
     k.interactive(row)
 }
 

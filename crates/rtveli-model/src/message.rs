@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{AgentId, ChannelId, PersonId, PersonRef, RunId, StepId, Timestamp};
+use crate::{AgentId, ChannelId, PersonId, PersonRef, RunId, StepId, ThreadId, ThreadOutcome, Timestamp};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -11,6 +11,9 @@ pub struct MessageId(pub i64);
 pub struct Message {
     pub id: MessageId,
     pub channel: ChannelId,
+    /// The thread it's in; `None` in the main chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<ThreadId>,
     pub author: Author,
     pub at: Timestamp,
     pub body: MessageBody,
@@ -45,6 +48,7 @@ impl Message {
                     | MessageBody::Approval { .. }
                     | MessageBody::Question { .. }
                     | MessageBody::Plan { .. }
+                    | MessageBody::ThreadReport { .. }
             )
     }
 }
@@ -211,6 +215,15 @@ pub enum MessageBody {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         by: Option<String>,
     },
+    /// A thread's first run ended: one line in the main chat, by the thread's agent. `title` is
+    /// kept so the line still reads once the thread is deleted.
+    ThreadReport {
+        thread: ThreadId,
+        title: String,
+        /// The first line of the thread's last answer; empty when it stopped or failed.
+        summary: String,
+        outcome: ThreadOutcome,
+    },
     /// A note from Rtveli ("Stopped.").
     Notice { text: String },
     /// Something went wrong ("Claude Code stopped (exit code 1)").
@@ -251,6 +264,7 @@ impl MessageBody {
             MessageBody::Question { .. } => "question",
             MessageBody::Plan { .. } => "plan",
             MessageBody::Attempts { .. } => "attempts",
+            MessageBody::ThreadReport { .. } => "thread_report",
             MessageBody::Notice { .. } => "notice",
             MessageBody::Error { .. } => "error",
         }
@@ -269,7 +283,8 @@ impl MessageBody {
             | MessageBody::Approval { text, .. }
             | MessageBody::Question { text, .. }
             | MessageBody::Plan { text, .. }
-            | MessageBody::Attempts { text, .. } => Some(text),
+            | MessageBody::Attempts { text, .. }
+            | MessageBody::ThreadReport { summary: text, .. } => Some(text),
             MessageBody::Tool(_) | MessageBody::Checkpoint { .. } => None,
         }
     }
@@ -293,6 +308,12 @@ impl MessageBody {
                 let names: Vec<&str> = attempts.iter().map(|a| a.agent.name.as_str()).collect();
                 format!("{} are trying", names.join(", "))
             }
+            MessageBody::ThreadReport { title, summary, outcome, .. } => match outcome {
+                ThreadOutcome::Done if summary.is_empty() => format!("finished \u{201c}{title}\u{201d}"),
+                ThreadOutcome::Done => format!("finished \u{201c}{title}\u{201d}: {summary}"),
+                ThreadOutcome::Stopped => format!("stopped \u{201c}{title}\u{201d}"),
+                ThreadOutcome::Failed => format!("ran into a problem in \u{201c}{title}\u{201d}"),
+            },
             other => other.text().unwrap_or_default().to_string(),
         };
         let line = line.split_whitespace().collect::<Vec<_>>().join(" ");

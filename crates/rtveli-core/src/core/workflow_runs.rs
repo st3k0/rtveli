@@ -144,7 +144,7 @@ impl Core {
                 let Some(id) = self.post(channel, Author::System, body) else {
                     return self.finish_from(run_id, thread, RunStatus::Failed, "its step could not be saved");
                 };
-                let key = SessionKey { agent, channel };
+                let key = SessionKey::main(agent, channel);
                 let at = RunAt { run: run_id, step: step.id };
                 let work = Work::Workflow { id, at, workflow: flow.name().to_string(), text: asked, branched, decide };
                 self.queue.push_back(key, work);
@@ -345,7 +345,7 @@ impl Core {
         turn: Option<StepTurn>,
     ) {
         let (number, channel) = (index + 1, flow.spec.channel);
-        let answer = turn.zip(self.conversations.get(&channel)).and_then(|(turn, conversation)| {
+        let answer = turn.zip(self.conversations.get(&(channel, None))).and_then(|(turn, conversation)| {
             conversation
                 .messages()
                 .iter()
@@ -438,7 +438,7 @@ impl Core {
         let verb = if approve { "Approved" } else { "Rejected" };
         let number = run.threads.iter().find(|t| t.id == thread).map_or(run.step, |t| t.step) + 1;
         self.log(ActivityKind::Approval, format!("{verb} step {number} of \u{201c}{name}\u{201d}"));
-        if let Some(conversation) = channel.and_then(|c| self.conversations.get_mut(&c)) {
+        if let Some(conversation) = channel.and_then(|c| self.conversations.get_mut(&(c, None))) {
             conversation.edit_last(
                 |body| {
                     matches!(body, MessageBody::Approval { run, step, approved: None, .. }

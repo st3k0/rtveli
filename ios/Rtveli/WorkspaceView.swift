@@ -28,7 +28,8 @@ struct WorkspaceView: View {
             } detail: {
                 if let channel = store.channel {
                     // A chat of its own each time, so one chat's scrolling and folds don't leak into the next.
-                    ChatView(channel: channel).id(channel.id)
+                    // In a stack of its own, so a thread can open over the chat.
+                    NavigationStack { ChatView(channel: channel) }.id(channel.id)
                 } else {
                     ContentUnavailableView {
                         Label(tr("No chat open"), systemImage: "bubble.left.and.bubble.right")

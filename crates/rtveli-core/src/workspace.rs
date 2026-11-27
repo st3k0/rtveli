@@ -5,8 +5,8 @@
 use std::path::PathBuf;
 
 use rtveli_model::{
-    Agent, AgentId, Author, Channel, ChannelId, ChannelKind, Message, MessageBody, MessageId, ModelOption,
-    PermissionRequest, Person, Provider, ProviderKind, Run, Timestamp, Workflow, WorkflowId,
+    Agent, AgentId, Author, Channel, ChannelId, ChannelKind, ChatThread, Message, MessageBody, MessageId, ModelOption,
+    PermissionRequest, Person, Provider, ProviderKind, Run, ThreadId, ThreadState, Timestamp, Workflow, WorkflowId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -88,6 +88,46 @@ pub trait Workspace {
     /// The channel's latest entry, as one line for a list of conversations.
     fn preview(&self, channel: ChannelId) -> Option<Preview> {
         Preview::of(self.messages(channel))
+    }
+
+    /// The channel's threads, oldest first, archived ones too, as clients show them.
+    fn threads(&self, _channel: ChannelId) -> Vec<ThreadInfo> {
+        Vec::new()
+    }
+
+    /// One thread, as clients show it.
+    fn thread(&self, thread: ThreadId) -> Option<ThreadInfo> {
+        self.channels().iter().flat_map(|c| self.threads(c.id)).find(|t| t.thread.id == thread)
+    }
+
+    /// The thread's messages held, oldest first. A remote workspace holds only those of the
+    /// thread it was told to [`show_thread`](Self::show_thread).
+    fn thread_messages(&self, _thread: ThreadId) -> &[Message] {
+        &[]
+    }
+
+    /// Whether the thread has older messages than [`thread_messages`](Self::thread_messages)
+    /// holds.
+    fn thread_has_earlier(&self, _thread: ThreadId) -> bool {
+        false
+    }
+
+    /// Bring a page of the thread's older messages in front of those held; how many came. On a
+    /// server this asks it, and waits.
+    fn load_earlier_in_thread(&mut self, _thread: ThreadId) -> Result<usize, CoreError> {
+        Ok(0)
+    }
+
+    /// The thread the client shows. A remote workspace fetches its messages; others ignore it.
+    fn show_thread(&mut self, _thread: Option<ThreadId>) {}
+
+    /// How many threads the agent works on at once, and whether that's one at a time because it
+    /// has no branch of its own, so its threads would change the same files.
+    fn thread_limit(&self, agent: AgentId) -> (u8, bool) {
+        match self.agent(agent) {
+            Some(a) if a.spec.isolated => (a.spec.threads_at_once, false),
+            _ => (1, true),
+        }
     }
 
     /// The agents in the channel that are working or starting, in member order.
@@ -400,6 +440,27 @@ impl Workspace for Core {
     fn needs(&self) -> Vec<crate::Need> {
         Core::needs(self)
     }
+    fn preview(&self, channel: ChannelId) -> Option<Preview> {
+        Core::preview_for(self, channel)
+    }
+    fn threads(&self, channel: ChannelId) -> Vec<ThreadInfo> {
+        Core::threads_in(self, channel).into_iter().filter_map(|t| self.thread_info(t.id, None)).collect()
+    }
+    fn thread(&self, thread: ThreadId) -> Option<ThreadInfo> {
+        self.thread_info(thread, None)
+    }
+    fn thread_messages(&self, thread: ThreadId) -> &[Message] {
+        Core::thread_messages(self, thread)
+    }
+    fn thread_has_earlier(&self, thread: ThreadId) -> bool {
+        Core::thread_has_earlier(self, thread)
+    }
+    fn load_earlier_in_thread(&mut self, thread: ThreadId) -> Result<usize, CoreError> {
+        Core::load_earlier_in_thread(self, thread)
+    }
+    fn thread_limit(&self, agent: AgentId) -> (u8, bool) {
+        (Core::thread_limit(self, agent), Core::threads_share_folder(self, agent))
+    }
     fn side_questions(&self) -> Vec<crate::SideQuestion> {
         Core::side_questions_for(self, None)
     }
@@ -586,6 +647,9 @@ pub struct Snapshot {
     /// The chats the person asking pinned, in the order they pinned them: only theirs.
     #[serde(default)]
     pub pinned: Vec<ChannelId>,
+    /// Every chat's threads, oldest first, archived ones too; `unread` is the asker's.
+    #[serde(default)]
+    pub threads: Vec<ThreadInfo>,
     /// Where new agents' folders go by default, on the server.
     pub agents_folder: PathBuf,
     /// Whether anything runs or waits anywhere.
@@ -618,6 +682,45 @@ pub struct AgentState {
     /// It finishes its turn and starts nothing new until resumed.
     #[serde(default)]
     pub paused: bool,
+    /// How many threads it works on at once: its `threads_at_once`, or 1 when
+    /// `threads_share_folder`.
+    #[serde(default = "one")]
+    pub thread_limit: u8,
+    /// It has no branch of its own, so its threads would change the same files: they run one at
+    /// a time.
+    #[serde(default)]
+    pub threads_share_folder: bool,
+}
+
+fn one() -> u8 {
+    1
+}
+
+/// A thread, as clients show it: the thread, where it stands, and its sessions.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ThreadInfo {
+    #[serde(flatten)]
+    pub thread: ChatThread,
+    pub state: ThreadState,
+    /// What people and agents said in it.
+    pub replies: usize,
+    /// News the person asking hasn't read in it.
+    #[serde(default)]
+    pub unread: usize,
+    /// What its branch changed since it forked, for a thread on a branch of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changes: Option<crate::git::DiffStat>,
+    /// The first line of its last answer, once nothing runs or waits in it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    /// Each agent's session in it: its own agent first, then any brought in.
+    pub sessions: Vec<SessionState>,
+    /// Pending permission questions in it.
+    #[serde(default)]
+    pub permissions: Vec<Asking>,
+    /// Its messages still receiving streamed text.
+    #[serde(default)]
+    pub streaming: Vec<MessageId>,
 }
 
 /// An isolated agent's branch, as clients show it.
@@ -730,10 +833,14 @@ pub struct ProviderUsage {
     pub windows: Vec<rtveli_model::UsageWindow>,
 }
 
-/// One channel's messages, oldest first: its latest, or those that changed since a revision.
+/// One channel's messages, oldest first: its latest, or those that changed since a revision. The
+/// main chat's, or one thread's.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ChannelMessages {
     pub channel: ChannelId,
+    /// The thread they're from; `None`: the main chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<ThreadId>,
     /// Which run of the core this is from. Revisions start again with a new one.
     pub epoch: u64,
     /// The revision these messages bring the client up to.
@@ -801,6 +908,8 @@ impl Core {
                 branch: Workspace::branch_of(self, agent.id),
                 held: Core::budget_hold(self, agent.id).map(String::from),
                 paused: Core::is_paused(self, agent.id),
+                thread_limit: Core::thread_limit(self, agent.id),
+                threads_share_folder: Core::threads_share_folder(self, agent.id),
                 agent: agent.clone(),
             })
             .collect();
@@ -851,6 +960,7 @@ impl Core {
             needs: Core::needs(self),
             side_questions: Core::side_questions_for(self, reader),
             pinned: Core::pinned_for(self, reader).to_vec(),
+            threads: Core::all_threads(self).filter_map(|t| self.thread_info(t.id, reader)).collect(),
             agents_folder: paths::agents_folder(),
             // Someone else's side question is theirs alone: it doesn't make this reader busy.
             busy: self.work_busy() || self.side_questions_running_for(reader),
@@ -891,7 +1001,7 @@ impl Core {
                 || plan_waits
                 || !self.browser_waits(id).is_empty()
                 || !self.page_sites(id).is_empty(),
-            preview: Preview::of(Core::messages(self, id)),
+            preview: self.preview_for(id),
             unread: self.unread_for(reader, id),
             channel: channel.clone(),
             sessions,
@@ -904,13 +1014,29 @@ impl Core {
     /// this run of the core; otherwise the latest `limit`.
     pub fn channel_messages(&self, channel: ChannelId, seen: Option<Seen>, limit: usize) -> Option<ChannelMessages> {
         Core::channel(self, channel)?;
-        let conversation = self.conversation(channel)?;
+        self.messages_of((channel, None), seen, limit)
+    }
+
+    /// A thread's messages for a server to send, as [`Core::channel_messages`] does a channel's.
+    pub fn thread_messages_since(&self, thread: ThreadId, seen: Option<Seen>, limit: usize) -> Option<ChannelMessages> {
+        let channel = Core::thread(self, thread)?.channel;
+        self.messages_of((channel, Some(thread)), seen, limit)
+    }
+
+    fn messages_of(
+        &self,
+        (channel, thread): (ChannelId, Option<ThreadId>),
+        seen: Option<Seen>,
+        limit: usize,
+    ) -> Option<ChannelMessages> {
+        let conversation = self.conversation_at((channel, thread))?;
         let (epoch, rev) = (self.epoch(), conversation.rev());
         let messages = match seen.filter(|s| s.epoch == epoch && s.rev <= rev) {
             Some(seen) => {
                 let changed: Vec<Message> = conversation.changed_since(seen.rev).cloned().collect();
                 return Some(ChannelMessages {
                     channel,
+                    thread,
                     epoch,
                     rev,
                     complete: false,
@@ -923,7 +1049,53 @@ impl Core {
         let start = messages.len().saturating_sub(limit);
         let earlier = start > 0 || conversation.has_earlier();
         let latest = messages[start..].to_vec();
-        Some(ChannelMessages { channel, epoch, rev, complete: true, messages: latest, earlier })
+        Some(ChannelMessages { channel, thread, epoch, rev, complete: true, messages: latest, earlier })
+    }
+
+    /// The channel's latest entry worth listing, in its main chat or a thread that isn't
+    /// archived, as one line.
+    pub fn preview_for(&self, channel: ChannelId) -> Option<Preview> {
+        let threads = Core::threads_in(self, channel);
+        let latest = std::iter::once(Core::messages(self, channel))
+            .chain(threads.iter().filter(|t| !t.archived).map(|t| Core::thread_messages(self, t.id)))
+            .filter_map(|messages| messages.iter().rev().find(|m| !matches!(m.body, MessageBody::Thought { .. })))
+            .max_by_key(|m| m.id)?;
+        Preview::of(std::slice::from_ref(latest))
+    }
+
+    /// A thread as `reader` sees it.
+    pub fn thread_info(&self, thread: ThreadId, reader: Option<rtveli_model::PersonId>) -> Option<ThreadInfo> {
+        let t = Core::thread(self, thread)?;
+        let at = (t.channel, Some(thread));
+        let sessions = Core::thread_agents(self, thread)
+            .into_iter()
+            .map(|agent| SessionState {
+                agent,
+                status: Core::thread_status(self, agent, thread),
+                queued: Core::thread_waiting(self, agent, thread).len(),
+                waiting: Core::thread_waiting(self, agent, thread),
+                usage: self.thread_usage(agent, thread),
+                streaming: self.conversation_at(at).is_some_and(|c| c.is_streaming_from(agent)),
+            })
+            .collect();
+        let streaming = self
+            .conversation_at(at)
+            .map(|c| c.messages().iter().map(|m| m.id).filter(|&m| c.is_streaming(m)).collect())
+            .unwrap_or_default();
+        Some(ThreadInfo {
+            state: Core::thread_state(self, thread),
+            replies: Core::thread_replies(self, thread),
+            unread: Core::thread_unread_for(self, reader, thread),
+            changes: Core::thread_changes(self, thread),
+            summary: Core::thread_summary(self, thread),
+            sessions,
+            permissions: Core::thread_permissions(self, thread)
+                .into_iter()
+                .map(|(agent, request)| Asking { agent, request: request.clone() })
+                .collect(),
+            streaming,
+            thread: t.clone(),
+        })
     }
 }
 

@@ -145,6 +145,39 @@ opens read. There are no sessions there yet, so each agent's first turn is fresh
 copied history (the last 30 messages, as any fresh session's does). Attachments are shared by id;
 nothing deletes them with a channel. Files aren't forked: an agent has one branch, shared by both.
 
+**Threads** (`core/threads.rs`, the model's `ChatThread`) are side conversations with one agent,
+started from a message in a channel and kept with it, one level deep. A session is keyed by
+`SessionKey { agent, channel, thread }`, with `thread: None` for the main chat, so a thread has its
+own sessions, queue, Stop, steering, plans, `told`, checkpoints and permission prompts, and its
+messages carry `Message.thread`. `Command::StartThread` starts one from a message (`parent`, with
+`text` as the thread's first message) or from the composer (`parent: None`: `text` is posted in the
+main chat as the message it starts from); its agent is the one named, else the one the message went
+to, or its author. `Send`, `Steer`, `CancelQueued`, `MoveQueued`, `RunQueuedNow`,
+`AskSideQuestion` and the rest take an optional `thread`. A thread's first prompt carries the chat
+up to its parent (the last 30 messages, as a fresh session's does) and what it's for; a handoff or a
+mention inside a thread runs that agent in the same thread. An agent works on at most
+`AgentSpec.threads_at_once` threads at a time (1–8, default 3; effectively 1 without `isolated`,
+or in a repository with no commits yet, since they'd share a folder); the main chat doesn't
+count, and the rest wait in order. A waiting thread starts as soon as a place frees: a thread
+finishing, stopping, failing for good (its program stopped twice) or being deleted, or the limit
+being raised. Pause covers threads; the channel's Stop and Stop all stop its threads too, and
+`StopThread` stops one and leaves the chat alone. When a thread's first run ends (nothing runs,
+waits or asks there), a `MessageBody::ThreadReport` goes to the main chat: the first line of its
+last answer, cut at 140 characters, or that it stopped (stopped, its waiting work dropped, or its
+plan discarded) or ran into a problem. Later runs don't report again; they make it unread.
+Threads from one `start_threads` call share a `batch` (stored in `thread_batches`), and once all
+of them have reported, the agent gets one turn in the main chat with their reports, to combine
+them; a batch cut short by Stop or Stop all closes without it. After a restart
+(`Core::recover_threads`), a thread that was working or waiting when Rtveli closed is settled as
+stopped and posts its report, so its batch can still combine, and a combining turn that was
+waiting runs once. `RenameThread`, `ArchiveThread` and `RestoreThread` are open to members;
+`DeleteThread` (its messages and worktree go, its branch and its report's text stay; deleting
+the channel removes its threads' worktrees the same way) and
+`MergeThread` are the owners'. Archiving and deleting wait until it's idle. `Need`s carry the
+thread they're in, so Waiting on you and notifications open it. Clients draw a thread's history
+with the same `blocks()` as the main chat over its own messages, and consecutive reports fold into
+one block.
+
 ## A turn's prompt
 
 Provider sessions are disposable: a restart, a crash or an edited agent all start a new one. The prompt
@@ -188,6 +221,12 @@ Every ACP session (and Codex, through its `mcp_servers` setting) gets an MCP ser
 | `remember(note, team?)`, `list_memories()`, `forget(id)` | Notes, as described under Memory |
 | `read_branch(agent?)` | An isolated agent's changes since it forked, as diffs (cut at 12,000 characters) |
 | `review_branch(agent, approve, note?)` | A verdict on another agent's branch as it is now |
+| `start_threads(threads)` | Starts 1–8 threads in this channel, each a `{ title, brief }`, and returns at once with which run now and which wait |
+| `list_threads()` | This channel's threads: id, title, whose, state and what each said |
+
+A session in a thread gets every tool but `start_threads`, since threads are one level deep. The
+calling turn carries on after `start_threads`; each thread starts from that turn's message, so the
+thread lines draw under it.
 
 `ask_person` doesn't wait for the answer: a person may take minutes or days, longer than the hub
 (60 seconds) or an agent program will hold a tool call open. The card is a `MessageBody::Question`;
@@ -588,11 +627,15 @@ client of it like the window.
   because clients read when the version moves and would otherwise read forever.
 - **The API** (`api.rs`) is small and typed: `GET /api/state` answers a `Snapshot` (agents with
   their status, channels with each member's session and the pending questions, workflows with their
-  runs, people, who you are, each channel's latest entry as one line, and the reader's own side
-  questions, never anyone else's), `GET /api/channels/{id}` a
+  runs, people, who you are, each channel's latest entry as one line, the reader's own side
+  questions, never anyone else's, and every channel's threads as `ThreadInfo`: the thread, its
+  state, replies, the reader's unread, its branch's changes, its summary, sessions and pending
+  questions), `GET /api/channels/{id}` a
   channel's latest 300 messages (and whether older ones exist), or with `?epoch=…&since=…` only
   those added or changed since, `GET /api/channels/{id}/earlier?before=…` a page of 100 older ones
   (with `&to=…`, reaching back to that message at once, for a search hit),
+  `GET /api/threads/{id}` and `GET /api/threads/{id}/earlier` the same for one thread's messages
+  (the channel's history leaves them out),
   `POST /api/command` takes a serialized `Command`, the same enum the window uses (a webhook's
   `CreateHook` answers its token once, as saving a workflow that starts from its webhook, or
   `RenewWorkflowHook`, does the workflow's), `POST /api/workflows/{id}/hook/{token}` takes a
@@ -629,7 +672,8 @@ client of it like the window.
   framework. It builds the page with DOM calls, never `innerHTML`, so nothing an agent writes is ever
   markup. Every answer carries a Content Security Policy as a second line of defence (only the
   server's own scripts run, no frames from other sites), so the page has no inline scripts. It draws the same things as the window: streaming text, tool calls with diffs, handoffs,
-  permission and approval cards.
+  permission and approval cards. Threads (their lines, the pane, the strip's rows, the details'
+  section and the folded reports) are in `web/threads.js`.
 - **The server's tests** run it over real HTTP with the demo team: two people and three scripted
   agents in one channel, with a handoff. `rtveli_server::test_support::demo_server()` (feature
   `test-support`) starts the same server in-process for other crates' tests.
@@ -647,7 +691,9 @@ client of it like the window.
 - **Two threads** keep the mirror fresh. One listens on `/api/events` (reconnecting every 2 seconds
   when it drops) and marks the state stale; the other fetches when it's stale (only the shown channel's changes), at most every 150 ms,
   and hands the result to the window's thread through `poll`. Changes during a fetch make one more
-  fetch, not one each, so a streaming agent costs a few fetches a second.
+  fetch, not one each, so a streaming agent costs a few fetches a second. The open thread's
+  messages (`Workspace::show_thread`) are fetched the same way, in the background, from
+  `/api/threads/{id}`, and earlier pages loaded in it are kept as new messages arrive.
 - **Chat commands don't wait.** Sending, answering questions and approvals, and stopping go through
   `Workspace::post`: a third thread sends them in order, and each answer comes back through `poll`
   and `Workspace::answers` with its ticket. A message you send shows at once, until the server's
@@ -802,6 +848,19 @@ repository never touch each other's files or the user's checkout.
   they do in a terminal. A repository without commits can't be branched from: the agent works in
   its folder, and the channel says why.
 - **Deleting an agent** removes its worktree; its branch stays in the repository.
+- **Threads' branches.** Threads run at the same time, so they can't share one worktree (the same
+  reason attempts need one each). The first turn of an isolated agent's own thread makes the
+  branch `rtveli-threads/<agent>/<slug of the title>` from the agent's branch as it is then, in a
+  worktree under `<data>/worktrees/<repo>-<hash>/.threads/<agent>/<slug>`. It sits outside
+  `rtveli/`, because `rtveli/rusa` is already a branch and git can't put one inside another. A
+  name already taken gets the thread's number added. An agent whose worktree can't be made (the
+  thread says so) works where it always does. An isolated agent brought into another agent's
+  thread works there in its own worktree, one turn at a time with its other work in it
+  (`tree_free`). `MergeThread` needs the thread idle and none of the agent's sessions at work in
+  its worktree (its main chat, or another agent's thread it was brought into): it commits the thread's work, then
+  merges it into the agent's branch in the agent's worktree, not into your checkout, so review
+  and Merge stay as they are; a conflict names the files. The thread's branch then starts again
+  from the merge. Deleting a thread removes its worktree and keeps its branch.
 - **Review.** `Core::changes` gives the branch's files as unified diffs against where it forked
   (`git diff <base>` in the worktree, new files marked intend-to-add so they show; git's per-file
   headers left out). On a server it's `GET /api/agents/{id}/changes`, which members may read.
@@ -930,7 +989,9 @@ repository never touch each other's files or the user's checkout.
 - **Where each reader is.** The store keeps each reader's last-read message per channel (`reads`).
   The migration that added it counts what was there as read, and a newcomer starts with everything
   read. `MarkRead` moves a reader's place forward, never back; members may send it. The snapshot
-  carries the asking reader's `unread` per channel (`Core::snapshot_for`).
+  carries the asking reader's `unread` per channel (`Core::snapshot_for`). Threads keep their own
+  places (`thread_reads`, `MarkRead` with a `thread`); a channel's unread count and preview include
+  its threads, and each `ThreadInfo` carries its own `unread`.
 - **Pins are each reader's too.** `Command::PinChat { channel, pinned }` pins a chat for whoever
   sends it, after their other pins, or unpins it; doing it twice changes nothing, and members may
   send it. The store keeps them in `pins` (migration 31: reader, channel, position, with reader 0
@@ -957,7 +1018,8 @@ repository never touch each other's files or the user's checkout.
 - **Notifications are the client's.** Each client compares what it sees after a poll with what it saw
   before: a new permission question, an agent waiting in the person's browser (`Need::Browser`), a
   run waiting for approval, or more unread news in a channel
-  (told once no agent there is still working, so a turn is one notification). Nothing is told for
+  (told once no agent there is still working, so a turn is one notification). One from a thread
+  is titled "Rusa in #harvest › Fix CSV export" and opens the thread. Nothing is told for
   what was there when the workspace opened, or while the window is in front. The desktop app shows
   system notifications (`notify-rust`, off a background thread; off in Settings, kept as a file in
   the data folder); the web client uses the browser's, once the person turns them on.
@@ -1139,6 +1201,10 @@ One SQLite file, WAL mode, foreign keys on. Migrations are SQL strings applied i
 | `memories` | what agents remember: an agent's notes, or (NULL agent) the team's (deleted with the agent) |
 | `reads` | each reader's last-read message per channel; reader 0 is the person at this computer (deleted with the channel) |
 | `pins` | each reader's pinned chats, in the order pinned; reader 0 as in `reads` (deleted with the channel or the person) |
+| `threads` | a chat's threads (migration 34): channel, the message it started from, agent, title, who started it, the `start_threads` call it came from, branch, worktree and base commit, archived, whether it has reported and how its run ended (deleted with the channel or the agent); `messages.thread` says which thread a message is in, and `agents.threads_at_once` how many an agent works on at once |
+| `thread_batches` | each `start_threads` call: its agent and channel, the handoff depth, and whether it is open, waiting to combine or closed (deleted with the agent or the channel) |
+| `thread_sessions` | each agent's session in a thread, as `sessions` is per channel (deleted with either) |
+| `thread_reads` | each reader's last-read message per thread, as `reads` (deleted with the thread or the person) |
 
 Messages keep their author's name, so what a deleted agent said in a group channel still reads well.
 

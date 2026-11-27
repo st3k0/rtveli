@@ -157,7 +157,8 @@ fn the_web_client_is_served() {
     let script = http().get(format!("{}/app.js", server.url)).call().unwrap().body_mut().read_to_string().unwrap();
     assert!(script.contains("/api/events"));
     // The workflow canvas, its panel, the runs on it, its pointers, its undo history, its
-    // selection, its kinds of step and its steps run at once are files of their own, loaded beside it.
+    // selection, its kinds of step and its steps run at once, and threads, are files of their own,
+    // loaded beside it.
     for (path, inside) in [
         ("/workflow.js", "const flowCanvas"),
         ("/workflow_panel.js", "function renderWorkflow"),
@@ -168,6 +169,7 @@ fn the_web_client_is_served() {
         ("/workflow_kinds.js", "function flowKinds"),
         ("/workflow_split.js", "function flowSplit"),
         ("/workflow_tools.js", "function flowTools"),
+        ("/threads.js", "function renderThreadPane"),
     ] {
         assert!(page.contains(path), "the page doesn't load {path}");
         let script = http().get(format!("{}{path}", server.url)).call().unwrap().body_mut().read_to_string().unwrap();
@@ -1397,4 +1399,46 @@ fn members_run_a_workflow_from_a_step() {
     let (_, runs) = server.get(&server.lela, &format!("/api/workflows/{release}/runs"));
     assert_eq!((runs[0]["from_step"].clone(), runs[0]["status"].clone()), (json!(3), json!("awaiting_approval")));
     assert_eq!(runs[0]["path"][0]["number"], 3);
+}
+
+#[test]
+fn members_start_and_read_threads_and_owners_delete_them() {
+    let server = server();
+    let (_, state) = server.get(&server.owner, "/api/state");
+    let rusa = ids(&state, "agents", "Rusa");
+    let direct = state["agents"].as_array().unwrap().iter().find(|a| a["id"] == rusa).unwrap()["direct_channel"]
+        .as_i64()
+        .unwrap();
+    let start = json!({ "command": "start_thread", "channel": direct, "text": "Look at the bookings" });
+    let (status, answer) = server.command(&server.lela, start);
+    assert_eq!(status, 200, "{answer}");
+    let thread = answer["outcome"]["ThreadStarted"].as_i64().unwrap();
+
+    // Its messages come from the thread's own address, like a channel's; the state lists it.
+    let start = Instant::now();
+    let view = loop {
+        let (status, view) = server.get(&server.lela, &format!("/api/threads/{thread}"));
+        assert_eq!(status, 200);
+        let (_, state) = server.get(&server.lela, "/api/state");
+        let done = state["threads"].as_array().unwrap().iter().any(|t| t["id"] == thread && t["state"] == "done");
+        if done && view["messages"].as_array().unwrap().iter().any(|m| m["body"]["type"] == "agent") {
+            break view;
+        }
+        assert!(start.elapsed() < Duration::from_secs(20), "timed out: {view:#}");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!((view["thread"].as_i64(), view["complete"].as_bool()), (Some(thread), Some(true)));
+    assert!(view["messages"].as_array().unwrap().iter().all(|m| m["thread"] == thread));
+    let first = view["messages"][0]["id"].as_i64().unwrap();
+    let (status, page) = server.get(&server.lela, &format!("/api/threads/{thread}/earlier?before={first}"));
+    assert_eq!((status, page["messages"].as_array().map(Vec::len)), (200, Some(0)));
+    assert_eq!(server.get(&server.lela, "/api/threads/999").0, 404);
+
+    let rename = json!({ "command": "rename_thread", "thread": thread, "title": "Bookings" });
+    assert_eq!(server.command(&server.lela, rename).0, 200);
+    let delete = json!({ "command": "delete_thread", "thread": thread });
+    assert_eq!(server.command(&server.lela, delete.clone()).0, 403);
+    assert_eq!(server.command(&server.lela, json!({ "command": "merge_thread", "thread": thread })).0, 403);
+    assert_eq!(server.command(&server.owner, delete).0, 200);
+    assert_eq!(server.get(&server.owner, &format!("/api/threads/{thread}")).0, 404);
 }

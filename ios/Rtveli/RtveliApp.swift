@@ -22,7 +22,11 @@ struct RtveliApp: App {
                     Task { await store.signIn(url.absoluteString) }
                 }
                 .task {
-                    Notifier.shared.open = { channel in store.open(channel) }
+                    Notifier.shared.open = { channel, thread in
+                        store.open(channel)
+                        // A thread's news opens the thread, over its chat.
+                        if let thread { store.openThread(thread) }
+                    }
                     store.onAlert = { alert in Notifier.shared.show(alert) }
                     store.isLooking = scenePhase == .active
                     await store.setLanguage(chosen: language.isEmpty ? nil : language, system: Locale.preferredLanguages)
@@ -81,8 +85,8 @@ struct RootView: View {
 final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     static let shared = Notifier()
 
-    /// Opens a chat, when its notification is pressed.
-    var open: ((ChannelID) -> Void)?
+    /// Opens a chat, or a thread over it, when its notification is pressed.
+    var open: ((ChannelID, ThreadID?) -> Void)?
 
     override private init() {
         super.init()
@@ -100,7 +104,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         content.title = alert.title
         content.body = alert.body
         content.sound = .default
-        content.userInfo = ["channel": alert.channel]
+        content.userInfo = alert.thread.map { ["channel": alert.channel, "thread": $0] } ?? ["channel": alert.channel]
         // One per chat: the latest replaces the one before.
         let request = UNNotificationRequest(identifier: "rtveli-\(alert.channel)", content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request)
@@ -125,8 +129,10 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
     ) async {
-        guard let channel = response.notification.request.content.userInfo["channel"] as? ChannelID else { return }
-        await MainActor.run { Notifier.shared.open?(channel) }
+        let info = response.notification.request.content.userInfo
+        guard let channel = info["channel"] as? ChannelID else { return }
+        let thread = info["thread"] as? ThreadID
+        await MainActor.run { Notifier.shared.open?(channel, thread) }
     }
 
     nonisolated func userNotificationCenter(

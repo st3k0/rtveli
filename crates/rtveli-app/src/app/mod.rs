@@ -48,6 +48,7 @@ mod steer;
 mod suggest;
 mod tasks;
 mod templates;
+mod threads;
 mod workflow;
 pub mod workflow_canvas;
 mod workflow_tools;
@@ -78,6 +79,7 @@ use suggest::Suggest;
 pub use suggest::Suggestion;
 pub use tasks::{Import, TaskForm};
 pub use templates::templates as offered_templates;
+pub use threads::{Opened, ThreadItem, ThreadPane};
 pub use workflow::{StepFields, StepType, WORKFLOW_HOOK_COPIED, When, WorkflowEditor};
 pub use workflow_canvas::{CanvasDrag, Node, Selected};
 
@@ -223,6 +225,10 @@ pub struct App {
     pub composer_plan: bool,
     /// The message being written goes to these agents at once, each on its own (Ask several).
     pub asking_several: Option<Vec<AgentId>>,
+    /// The message being written starts a thread (In a thread).
+    pub composer_thread: bool,
+    /// The thread open beside the chat, and what's typed there.
+    pub thread: ThreadPane,
     /// Side questions' cards over the chat.
     pub asides: Asides,
     pub memory_form: MemoryForm,
@@ -364,6 +370,8 @@ pub(super) enum Followup {
     Steer { channel: ChannelId, text: String, attachments: Vec<rtveli_core::model::Attachment>, name: String },
     /// A side question: if it's refused, its card says why and the question comes back.
     Aside { agent: AgentId, text: String },
+    /// A message in a thread: if it fails, its words come back to the thread's message box.
+    Thread { thread: rtveli_core::model::ThreadId, text: String },
     /// Anything else: only a failure shows.
     Chat,
     /// An approval's answer: if it fails, its buttons come back.
@@ -417,6 +425,8 @@ impl App {
             answering: HashSet::new(),
             composer_plan: false,
             asking_several: None,
+            composer_thread: false,
+            thread: ThreadPane::default(),
             asides: Asides::default(),
             memory_form: MemoryForm::default(),
             skill_form: SkillForm::default(),
@@ -556,6 +566,12 @@ impl App {
         if changed && self.selected.is_some() && self.selected_channel().is_none() {
             self.select(self.core.channels().first().map(|c| c.id));
         }
+        // A thread deleted elsewhere (on a server, by someone else) closes its pane here.
+        // One lookup, so it runs on every poll: a change applied without news counts too.
+        if self.open_thread().is_some_and(|id| self.core.thread(id).is_none()) {
+            self.close_thread();
+            changed = true;
+        }
         if changed {
             // A deleted chat takes its draft with it.
             let drafts = self.drafts.len();
@@ -626,6 +642,12 @@ impl App {
                 }
             }
             (Followup::Aside { agent, text }, Err(e)) => self.aside_refused(agent, text, e.to_string()),
+            (Followup::Thread { thread, text }, Err(e)) => {
+                if self.open_thread() == Some(thread) && self.thread.composer.text.trim().is_empty() {
+                    self.thread.composer = focused(&text);
+                }
+                self.error = Some(e.to_string());
+            }
             (Followup::Chat, Err(e)) => self.error = Some(e.to_string()),
             (Followup::Answer(at), Err(e)) => {
                 self.answering.remove(&at);
@@ -673,7 +695,9 @@ impl App {
             self.composer_plan = false;
             self.changing_plan = None;
             self.asking_several = None;
+            self.composer_thread = false;
             self.asides.field = TextEdit::default();
+            self.close_thread();
         }
         self.select(Some(id));
         self.pane = Pane::Chat;
@@ -723,6 +747,17 @@ impl App {
 
     /// Show or hide the details beside the chat; in a narrow window they float over it.
     pub fn toggle_right(&mut self) {
+        // The thread has the details' place: asking for them closes it.
+        if self.thread_shown() {
+            self.close_thread();
+            if self.is_narrow() {
+                self.right_floating = true;
+            } else if !self.right.is_open() {
+                self.right.toggle();
+                self.keep_panes();
+            }
+            return;
+        }
         // The browser has the details' place: asking for them puts them back.
         if self.browser_fits() {
             self.browser.open = false;
@@ -878,6 +913,9 @@ impl App {
     // Chat
 
     pub fn submit(&mut self) {
+        if self.composer_thread {
+            return self.send_in_thread();
+        }
         let Some(channel) = self.selected else { return };
         let text = self.composer.text.trim().to_string();
         if text.is_empty() && self.attaching.is_empty() {
@@ -901,7 +939,8 @@ impl App {
         // A model picked for this message, while it goes to one agent.
         let model = self.composer_model.take().filter(|_| self.chip_agent().is_some());
         let plan = std::mem::take(&mut self.composer_plan);
-        let command = Command::Send { channel, text: text.clone(), attachments: ids, reply_to, model, plan };
+        let command =
+            Command::Send { channel, text: text.clone(), attachments: ids, reply_to, model, plan, thread: None };
         self.post(command, Followup::Send { channel, text, attachments });
     }
 

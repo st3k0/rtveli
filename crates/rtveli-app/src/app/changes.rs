@@ -122,7 +122,7 @@ impl App {
 }
 
 /// Whether a merge failed on a conflict: a git error here, or a server's words for one.
-fn is_conflict(error: &rtveli_core::CoreError) -> bool {
+pub(super) fn is_conflict(error: &rtveli_core::CoreError) -> bool {
     use rtveli_core::git::GitError;
     matches!(error, rtveli_core::CoreError::Git(GitError::Conflict(_)))
         || error.to_string().starts_with("These files changed on both sides")
