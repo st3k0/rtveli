@@ -160,6 +160,15 @@ public final class WorkspaceStore {
     /// A chat just made (a fork), to open as soon as the state has it.
     @ObservationIgnored private var opening: ChannelID?
     @ObservationIgnored private var pictures: [AttachmentID: Task<Data?, Never>] = [:]
+    /// Diagrams and maths being drawn, with how many views wait for each; and those drawn, the
+    /// last few megabytes of them (nil: they don't draw).
+    @ObservationIgnored private var drawings: [RenderRequest: (task: Task<Drawing?, Never>, waiting: Int)] = [:]
+    @ObservationIgnored private var drawn = DrawingCache()
+    /// Drawings being asked for, and those waiting their turn: the server draws two at a time.
+    @ObservationIgnored private var drawingNow = 0
+    @ObservationIgnored private var drawingQueue: [(id: UUID, turn: CheckedContinuation<Bool, Never>)] = []
+    /// When the server said to wait: nothing is asked before then.
+    @ObservationIgnored private var drawingPausedUntil = ContinuousClock.now
     @ObservationIgnored private var chosenLanguage: String?
     @ObservationIgnored private var systemLanguages: [String] = []
 
@@ -266,6 +275,9 @@ public final class WorkspaceStore {
         marked = [:]
         opening = nil
         pictures = [:]
+        for fetching in drawings.values { fetching.task.cancel() }
+        drawings = [:]
+        drawn.removeAll()
         offline = false
         banner = nil
         hint = nil
@@ -793,6 +805,112 @@ public final class WorkspaceStore {
         // One that didn't come is asked for again next time.
         if data == nil { pictures[id] = nil }
         return data
+    }
+
+    /// A diagram or maths already drawn: `.some(nil)` when it doesn't draw, nil when not asked yet
+    /// (or let go since).
+    public func drawnNow(_ request: RenderRequest) -> Drawing?? {
+        drawn[request]
+    }
+
+    /// A diagram or maths drawn by the server, fetched once however many views ask; nil when it
+    /// doesn't draw (it shows as its source), or when the server is busy or out of reach, or the
+    /// view went away (asked again next time). A drawing no view waits for any more isn't asked.
+    public func drawing(_ request: RenderRequest) async -> Drawing? {
+        if let settled = drawn[request] { return settled }
+        if Task.isCancelled { return nil }
+        let fetching: Task<Drawing?, Never>
+        if let known = drawings[request] {
+            fetching = known.task
+            drawings[request]?.waiting += 1
+        } else {
+            guard api != nil else { return nil }
+            fetching = Task { await self.fetchDrawing(request, session: session) }
+            drawings[request] = (fetching, 1)
+        }
+        return await withTaskCancellationHandler {
+            let drawing = await fetching.value
+            if drawings[request]?.task == fetching { drawings[request] = nil }
+            return drawing
+        } onCancel: {
+            Task { @MainActor in self.stopWaiting(request, for: fetching) }
+        }
+    }
+
+    private func stopWaiting(_ request: RenderRequest, for fetching: Task<Drawing?, Never>) {
+        guard let known = drawings[request], known.task == fetching else { return }
+        if known.waiting > 1 {
+            drawings[request]?.waiting -= 1
+        } else {
+            drawings[request] = nil
+            fetching.cancel()
+        }
+    }
+
+    private func fetchDrawing(_ request: RenderRequest, session: Int) async -> Drawing? {
+        for tries in 0..<4 {
+            guard await drawingTurn() else { return nil }
+            // Signed out, or on another server, since it was asked for: nothing goes out.
+            guard session == self.session, !Task.isCancelled, let api else {
+                drawingDone()
+                return nil
+            }
+            let result = await attempt { () async throws(APIError) in try await api.render(request) }
+            drawingDone()
+            guard session == self.session else { return nil }
+            switch result {
+            case .success(let drawing):
+                drawn[request] = .some(drawing)
+                return drawing
+            case .failure(.rateLimited(let seconds)) where tries < 3:
+                // The wait the server gave, or one that doubles; nothing else is asked meanwhile.
+                let wait = Duration.seconds(max(seconds, 1 << tries))
+                drawingPausedUntil = max(drawingPausedUntil, .now + wait)
+            case .failure:
+                return nil
+            }
+        }
+        return nil
+    }
+
+    /// Waits for one of the two drawings at a time, and for any wait the server asked for: false
+    /// when the drawing stopped being wanted meanwhile.
+    private func drawingTurn() async -> Bool {
+        if Task.isCancelled { return false }
+        if drawingNow < 2 {
+            drawingNow += 1
+        } else {
+            let id = UUID()
+            let granted = await withTaskCancellationHandler {
+                await withCheckedContinuation { (turn: CheckedContinuation<Bool, Never>) in
+                    drawingQueue.append((id, turn))
+                }
+            } onCancel: {
+                Task { @MainActor in self.dropTurn(id) }
+            }
+            if !granted { return false }
+        }
+        if drawingPausedUntil > .now {
+            do {
+                try await Task.sleep(until: drawingPausedUntil)
+            } catch {
+                drawingDone()
+                return false
+            }
+        }
+        if Task.isCancelled {
+            drawingDone()
+            return false
+        }
+        return true
+    }
+
+    private func dropTurn(_ id: UUID) {
+        if let index = drawingQueue.firstIndex(where: { $0.id == id }) { drawingQueue.remove(at: index).turn.resume(returning: false) }
+    }
+
+    private func drawingDone() {
+        if drawingQueue.isEmpty { drawingNow -= 1 } else { drawingQueue.removeFirst().turn.resume(returning: true) }
     }
 
     /// A chat saved as Markdown in a file of its own, named after it, for the share sheet; nil

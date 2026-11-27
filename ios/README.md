@@ -52,6 +52,13 @@ from this step**), budgets and people; adding and editing accounts; renaming a s
 missing keys as you add it (the phone points to Settings → Secrets); for threads, the **Threads at once** setting, the threads
 in a chat's details and the strip's rows for them.
 
+Diagrams (```` ```mermaid ````) and maths (`$…$`, `$$…$$` and the rest, with the same rules as the
+desktop, so "$5 to $10" stays words) show drawn in agents' words, in light or dark with the app.
+The phone can't draw them itself, so it asks the Rtveli it's connected to (`POST /api/render`,
+the server's or the desktop app's) for a picture at the screen's scale, and keeps it for the next
+time. Until it arrives, and when it can't be drawn, you see the source. Hold a diagram to copy
+its source.
+
 ## Layout
 
 | Folder | What's in it |

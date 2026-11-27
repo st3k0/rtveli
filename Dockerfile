@@ -8,10 +8,11 @@ COPY . .
 # rust-toolchain.toml pins the toolchain; rustup installs it here.
 RUN cargo build --release --locked -p rtveli-server
 
-# Node: Claude Code's and Gemini's adapters run on it (through npx).
+# Node: Claude Code's and Gemini's adapters run on it (through npx). DejaVu: the labels in
+# diagrams the server draws as pictures for the iOS app.
 FROM node:22-bookworm-slim
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates git \
+ && apt-get install -y --no-install-recommends ca-certificates git fonts-dejavu-core \
  && rm -rf /var/lib/apt/lists/*
 # The agents' own CLIs, to sign in with. Codex also runs from here.
 RUN npm install -g @anthropic-ai/claude-code @openai/codex && npm cache clean --force

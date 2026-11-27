@@ -139,6 +139,423 @@ fn dictation_listens_in_the_browsers_region_of_the_pages_language() {
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "en-GB en ka en de-DE");
 }
 
+/// app.js from `start` up to the line `end`, which must follow it.
+fn app_js_between(start: &str, end: &str) -> String {
+    let script = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/web/app.js")).unwrap();
+    let from = script.find(start).unwrap_or_else(|| panic!("app.js has {start:?}"));
+    let to = from + script[from..].find(end).unwrap_or_else(|| panic!("app.js has {end:?} after {start:?}"));
+    script[from..to].to_string()
+}
+
+/// What `markdown()` made of a source: inline maths as written, display maths and diagrams, and
+/// the text shown.
+type Shown = (Vec<String>, Vec<String>, String);
+
+/// What the web client's `markdown()` makes of each source, run in Node with a stand-in DOM: the
+/// inline maths it found (as written), its display maths (as TeX) and diagrams, and the text it
+/// shows while nothing is drawn. `None` where Node isn't installed.
+fn web_maths(sources: &[&str]) -> Option<Vec<Shown>> {
+    web_maths_as(sources, false)
+}
+
+/// `web_maths`, for replies still `streaming`.
+fn web_maths_as(sources: &[&str], streaming: bool) -> Option<Vec<Shown>> {
+    let rules = app_js_between("function markdown(", "// End of the maths rules.");
+    let program = format!(
+        "function el(tag, props = {{}}, ...children) {{ return {{ tag, children: children.flat(), append(...c) {{ this.children.push(...c); }}, addEventListener() {{}} }}; }}\n\
+         const icon = () => null, tr = (s) => s, copyText = () => {{}}, state = {{ data: null }};\n\
+         let found = [], blocks = [];\n\
+         function mathNode(source, tex, display, block) {{ if (block) blocks.push(tex); else found.push(source); return source; }}\n\
+         function diagramNode(source) {{ blocks.push(`diagram:${{source}}`); return source; }}\n\
+         const text = (n) => n == null ? \"\" : typeof n === \"string\" ? n : n.tag === \"br\" ? \"\\n\" : n.children.map(text).join(\"\");\n\
+         {rules}\n\
+         const sources = JSON.parse(require(\"fs\").readFileSync(0, \"utf8\"));\n\
+         console.log(JSON.stringify(sources.map((s) => {{ found = []; blocks = []; const t = text(markdown(s, {streaming})); return [found, blocks, t]; }})));"
+    );
+    let mut child = Command::new("node")
+        .arg("-e")
+        .arg(program)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .ok()?;
+    use std::io::Write;
+    child.stdin.take().unwrap().write_all(serde_json::to_string(sources).unwrap().as_bytes()).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    Some(serde_json::from_slice(&out.stdout).unwrap())
+}
+
+/// The inline maths the web client finds in `source`, or `None` where Node isn't installed.
+fn web_inline_maths(sources: &[&str]) -> Option<Vec<Vec<String>>> {
+    Some(web_maths(sources)?.into_iter().map(|(found, _, _)| found).collect())
+}
+
+// The cases below are rune-kit's (`markdown/parser/math_tests.rs` at the pinned commit), which the
+// desktop draws by, so the clients find the same maths. The web client reads `*` as text, not
+// italics, but finds emphasis's edges as the desktop does.
+
+#[test]
+fn web_maths_dollars_around_tex_are_maths_and_keep_their_source() {
+    let cases: &[(&str, &[&str])] = &[
+        ("so $e^x$ grows", &["$e^x$"]),
+        (r"where $e \approx 2.71828$ holds", &[r"$e \approx 2.71828$"]),
+        (r"paren \(a+b\) and display $$x^2$$ inline", &[r"\(a+b\)", "$$x^2$$"]),
+        (r"$a\$b$ ok", &[r"$a\$b$"]),
+        ("$HOME/$USER and $x$", &["$x$"]),
+        // A bare web address is text, as on the desktop: maths in it is maths.
+        ("see https://x.com/?q=$x$ now", &["$x$"]),
+    ];
+    let sources: Vec<&str> = cases.iter().map(|c| c.0).collect();
+    let Some(got) = web_maths(&sources) else {
+        eprintln!("node isn't installed: not checked");
+        return;
+    };
+    for ((source, want), (found, _, text)) in cases.iter().zip(got) {
+        assert_eq!(found, *want, "{source:?}");
+        // The source shows as written, backslashes and all, until the maths is drawn.
+        assert_eq!(text, *source);
+    }
+    let shown = web_maths(&[r"paren \(a_1\) here", "$5.00/$6.00", "$a$ **b**", "$a*b*c$ d", "Using $e^x"]).unwrap();
+    let shown: Vec<String> = shown.into_iter().map(|(_, _, text)| text).collect();
+    assert_eq!(shown, [r"paren \(a_1\) here", "$5.00/$6.00", "$a$ b", "$a*b*c$ d", "Using $e^x"]);
+}
+
+#[test]
+fn web_maths_the_synthetic_paragraph_finds_its_four_equations_and_no_prices() {
+    let src = r"Using math.exp(x) computes $e^x$, where $e \approx 2.71828$ (Euler's number). For logits $z_i$, softmax is $\frac{e^{z_i}}{\sum_j e^{z_j}}$, and costs stay at $0.60 to $12.50 with $HOME unchanged.";
+    let Some(got) = web_maths(&[src]) else {
+        eprintln!("node isn't installed: not checked");
+        return;
+    };
+    assert_eq!(got[0].0, ["$e^x$", r"$e \approx 2.71828$", "$z_i$", r"$\frac{e^{z_i}}{\sum_j e^{z_j}}$"]);
+    assert_eq!(got[0].2, src);
+}
+
+#[test]
+fn web_maths_prices_shell_variables_and_lone_dollars_stay_text() {
+    let sources = [
+        "$0.60",
+        "$11,884.62",
+        "$10 to $20",
+        "costs $5 and $6.",
+        "$HOME",
+        "$1",
+        "$5.00/$6.00",
+        "$HOME/$USER",
+        "a$x$ b",
+        "$x$y",
+        "$ x$",
+        "$x $",
+        "$$",
+        "$$$x$$$",
+        r"\$x$ and \$y\$",
+    ];
+    let Some(got) = web_inline_maths(&sources) else {
+        eprintln!("node isn't installed: not checked");
+        return;
+    };
+    for (source, found) in sources.iter().zip(got) {
+        assert!(found.is_empty(), "{source:?}: {found:?}");
+    }
+}
+
+#[test]
+fn web_maths_code_spans_and_fences_hold_none() {
+    let Some(got) = web_maths(&["run `$x$` now", "`$a` then $b$", "$a `b$`", "```\n$x$\n```\n"]) else {
+        eprintln!("node isn't installed: not checked");
+        return;
+    };
+    assert!(got[0].0.is_empty());
+    assert_eq!(got[1].0, ["$b$"]);
+    // A span can't reach into code either.
+    assert!(got[2].0.is_empty());
+    assert!(got[3].0.is_empty() && got[3].1.is_empty());
+}
+
+#[test]
+fn web_maths_still_arriving_stays_text() {
+    let Some(got) = web_inline_maths(&["Using $e^x", r"so \(a+b", "so $$x^2", "so *a $e^x", "so $e^x$ and *b"]) else {
+        eprintln!("node isn't installed: not checked");
+        return;
+    };
+    assert!(got[..4].iter().all(Vec::is_empty), "{got:?}");
+    assert_eq!(got[4], ["$e^x$"]);
+}
+
+#[test]
+fn web_maths_several_in_a_line_and_around_emphasis_and_links() {
+    let cases: &[(&str, &[&str])] = &[
+        (r"$a$ and $b$, then \(c\)", &["$a$", "$b$", r"\(c\)"]),
+        ("*$a$* and **b $c$**", &["$a$", "$c$"]),
+        ("[$x$](https://a.b)", &["$x$"]),
+        // Never across an emphasis's edge.
+        ("*x $a* b$", &[]),
+        ("_x $a_ b$", &[]),
+        // Emphasis markers inside maths are TeX.
+        ("$a*b*c$ d", &["$a*b*c$"]),
+        ("$a_1 + b_2$ x", &["$a_1 + b_2$"]),
+        ("$a_1$ and $b_2$", &["$a_1$", "$b_2$"]),
+    ];
+    let sources: Vec<&str> = cases.iter().map(|c| c.0).collect();
+    let Some(got) = web_inline_maths(&sources) else {
+        eprintln!("node isn't installed: not checked");
+        return;
+    };
+    for ((source, want), found) in cases.iter().zip(got) {
+        assert_eq!(found, *want, "{source:?}");
+    }
+    // Bold and links holding maths still show their words.
+    let shown = web_maths(&["**b $c$** and [$x$](https://a.b)"]).unwrap();
+    assert_eq!(shown[0].2, "b $c$ and $x$");
+}
+
+#[test]
+fn web_maths_headings_lists_quotes_and_tables_find_maths() {
+    // The web client draws no quotes or tables: their lines are a paragraph's, maths and all.
+    let cases: &[(&str, &[&str])] = &[
+        ("# Euler $e^{i\\pi}$", &[r"$e^{i\pi}$"]),
+        ("- one $a$\n- two $b$\n", &["$a$", "$b$"]),
+        ("> quoted $q$\n", &["$q$"]),
+        ("| a | b |\n|---|---|\n| $x$ | $y$ |\n", &["$x$", "$y$"]),
+    ];
+    let sources: Vec<&str> = cases.iter().map(|c| c.0).collect();
+    let Some(got) = web_inline_maths(&sources) else {
+        eprintln!("node isn't installed: not checked");
+        return;
+    };
+    for ((source, want), found) in cases.iter().zip(got) {
+        assert_eq!(found, *want, "{source:?}");
+    }
+}
+
+#[test]
+fn web_maths_ending_a_reply_still_streaming_waits_for_what_comes_next() {
+    // `$x$` cut there could still become `$x$y`, and `$$x$$` the start of a sentence.
+    let sources =
+        ["so $a$ and $x$", "so $a$ and $x$ ", "# so $x$", "- one $a$\n- two $x$", "$$x^2$$", "$$x^2$$\n\nnext"];
+    let Some(got) = web_maths_as(&sources, true) else {
+        eprintln!("node isn't installed: not checked");
+        return;
+    };
+    let found: Vec<(&Vec<String>, &Vec<String>)> = got.iter().map(|(found, blocks, _)| (found, blocks)).collect();
+    assert_eq!(found[0].0, &["$a$"]);
+    assert_eq!(found[1].0, &["$a$", "$x$"]);
+    assert!(found[2].0.is_empty());
+    assert_eq!(found[3].0, &["$a$"]);
+    assert!(found[4].1.is_empty());
+    assert_eq!(found[5].1, &["x^2"]);
+    // Once it's done, all of it is drawn.
+    let done = web_maths(&sources[..1]).unwrap();
+    assert_eq!(done[0].0, ["$a$", "$x$"]);
+}
+
+#[test]
+fn web_maths_a_paragraph_that_is_one_equation_and_fences_are_drawn_as_blocks() {
+    let cases: &[(&str, &[&str])] = &[
+        ("$$\nx^2 + y^2\n$$\n", &["x^2 + y^2"]),
+        ("before\n\n$$\na\nb\n$$\n\nafter", &["a\nb"]),
+        ("\\[\n\\int_0^1 x\\,dx\n\\]\n", &[r"\int_0^1 x\,dx"]),
+        ("$$x^2$$\n", &["x^2"]),
+        ("```math\n\\frac{a}{b}\n```\n", &[r"\frac{a}{b}"]),
+        ("```latex\nE = mc^2\n```\n", &["E = mc^2"]),
+        ("```mermaid\ngraph TD\n  A --> B\n```\n", &["diagram:graph TD\n  A --> B"]),
+        // Not closed, or with words around it: text.
+        ("$$\nx^2\n", &[]),
+        ("so $$x^2$$ here", &[]),
+        ("$$\nx\n$$ more", &[]),
+        // A diagram still arriving is code.
+        ("```mermaid\ngraph TD\n  A -->", &[]),
+    ];
+    let sources: Vec<&str> = cases.iter().map(|c| c.0).collect();
+    let Some(got) = web_maths(&sources) else {
+        eprintln!("node isn't installed: not checked");
+        return;
+    };
+    for ((source, want), (found, blocks, _)) in cases.iter().zip(got) {
+        assert_eq!(blocks, *want, "{source:?}");
+        // No inline maths left behind.
+        if !want.is_empty() {
+            assert!(found.is_empty(), "{source:?}: {found:?}");
+        }
+    }
+}
+
+#[test]
+fn web_maths_many_code_spans_and_long_lines_keep_their_maths() {
+    let mut many = String::from("Add it to your $PATH first.\n\n");
+    for k in 0..1000 {
+        many.push_str(&format!("- call `f_{k}($a$)` then \\(a_{k}\\) done.\n"));
+    }
+    // A line of `\(` that never closes, a line where only a later one closes, then a closed one.
+    // (A paragraph's text starts after an escape's backslash, so its first `\(` opens nothing.)
+    let parens = format!("{}\n\n\\( \\( b \\) and \\( \\)\n\nthen \\(x\\) here", "\\( ".repeat(1000));
+    let mut spans = String::from("Set $HOME first.\n\n");
+    let mut k = 0;
+    while spans.len() < 1 << 20 {
+        spans.push_str(&format!("- item {k}: call `fn_{k}(arg)` and keep going with prose here.\n"));
+        k += 1;
+    }
+    let mebibyte = "\\( ".repeat((1 << 20) / 3);
+    let sources = [
+        "It costs $5 today, `x` and $7 tomorrow, `$y$` is code, $12 later; $x^2$ is math.",
+        &many,
+        &parens,
+        &spans,
+        &mebibyte,
+    ];
+    let started = std::time::Instant::now();
+    let Some(got) = web_inline_maths(&sources) else {
+        eprintln!("node isn't installed: not checked");
+        return;
+    };
+    assert_eq!(got[0], ["$x^2$"]);
+    let expected: Vec<String> = (0..1000).map(|k| format!("\\(a_{k}\\)")).collect();
+    assert_eq!(got[1], expected);
+    assert_eq!(got[2], ["\\( b \\)", "\\(x\\)"]);
+    assert!(got[3].is_empty() && got[4].is_empty());
+    assert!(started.elapsed() < std::time::Duration::from_secs(30), "{:?}", started.elapsed());
+}
+
+/// The web client's drawing of diagrams and maths, run in Node against a stand-in server whose
+/// answers `scenario` sets in `answer(body)`, with a clock of its own (`fire()` runs the timers
+/// due, moving the clock on) and a stand-in DOM. The JSON `scenario` prints, or `None` where Node
+/// isn't installed.
+fn web_drawing(scenario: &str) -> Option<serde_json::Value> {
+    let rules = app_js_between("function markdown(", "// End of the maths rules.");
+    let drawing = app_js_between("// Diagrams and maths, drawn by the server", "// Drafts: what's being written");
+    let program = format!(
+        "function el(tag, props = {{}}, ...children) {{\n\
+           const node = {{ tag, props, style: {{}}, children: [], parent: null,\n\
+             append(...c) {{ for (const x of c) {{ if (x && typeof x === \"object\") x.parent = node; node.children.push(x); }} }},\n\
+             replaceChildren(...c) {{ node.children = []; node.append(...c); }},\n\
+             replaceWith(x) {{ const p = node.parent; p.children[p.children.indexOf(node)] = x; x.parent = p; }},\n\
+             addEventListener() {{}}, classList: {{ add(c) {{ node.props.class += ` ${{c}}`; }} }} }};\n\
+           node.append(...children.flat().filter((c) => c != null && c !== false));\n\
+           return node;\n\
+         }}\n\
+         const icon = () => null, tr = (s) => s, copyText = () => {{}}, state = {{ data: {{}}, token: \"t\" }};\n\
+         const look = {{ theme: \"light\" }}, render = () => {{}};\n\
+         globalThis.matchMedia = () => ({{ matches: false, addEventListener() {{}} }});\n\
+         let clock = 1000000; Date.now = () => clock;\n\
+         const timers = [];\n\
+         globalThis.setTimeout = (f, ms) => timers.push([ms, f]);\n\
+         const fire = () => {{ for (const [ms, f] of timers.splice(0)) {{ clock += ms; f(); }} }};\n\
+         let urls = 0; const revoked = [];\n\
+         URL.createObjectURL = () => `blob:${{++urls}}`; URL.revokeObjectURL = (u) => revoked.push(u);\n\
+         globalThis.Image = class {{ set src(u) {{ this.naturalWidth = 80; this.naturalHeight = 20; Promise.resolve().then(() => this.onload()); }} }};\n\
+         const asked = [];\n\
+         let now = 0, most = 0, answer = () => [200, {{}}];\n\
+         globalThis.fetch = async (path, options) => {{\n\
+           const body = JSON.parse(options.body);\n\
+           asked.push(`${{body.kind}}:${{body.source}}:${{body.dark ? \"dark\" : \"light\"}}`);\n\
+           now++; most = Math.max(most, now);\n\
+           await new Promise((r) => r());\n\
+           now--;\n\
+           const [status, headers] = answer(body);\n\
+           return new Response(status === 200 ? \"<svg/>\" : \"{{}}\", {{ status, headers: {{ \"X-Baseline\": \"0.75\", ...headers }} }});\n\
+         }};\n\
+         {rules}\n{drawing}\n\
+         const text = (n) => n == null ? \"\" : typeof n === \"string\" ? n : n.tag === \"img\" ? `[img ${{n.style.verticalAlign || \"\"}}]` : n.children.map(text).join(\"\");\n\
+         const settle = async (timed, n = 300) => {{ for (let i = 0; i < n; i++) {{ if (timed) fire(); await new Promise((r) => r()); }} }};\n\
+         (async () => {{\n{scenario}\n}})();"
+    );
+    let out = Command::new("node").arg("-e").arg(program).output().ok()?;
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    Some(serde_json::from_slice(&out.stdout).unwrap())
+}
+
+/// Maths drawn on the baseline, the source kept where nothing is drawn, failures kept and busy
+/// answers asked again.
+#[test]
+fn web_drawings_show_the_source_until_drawn_and_when_they_cannot_be() {
+    let Some(got) = web_drawing(
+        r#"answer = (body) => [body.kind === "mermaid" ? 503 : body.source.includes("bad") ? 422 : 200, {}];
+           const source = "so $x$ and $\\bad$ and $y$ and $z$\n\n```mermaid\ngraph TD\n```\n";
+           const first = markdown(source);
+           const loading = text(first);
+           await settle(true);
+           const shown = text(first);
+           const asks = asked.length;
+           const again = text(markdown(source));
+           await settle(true);
+           look.theme = "dark";
+           markdown(source);
+           await settle(true);
+           console.log(JSON.stringify({ loading, shown, again, asks, asked, most }));"#,
+    ) else {
+        eprintln!("node isn't installed: not checked");
+        return;
+    };
+    // While loading: the source, as written.
+    assert_eq!(got["loading"], "so $x$ and $\\bad$ and $y$ and $z$graph TD");
+    // Drawn maths sits on the baseline: a quarter of its 20 px below it, at 1.21/16 em a pixel.
+    let em = format!("[img {}em]", -0.25 * 20.0 * 1.21 / 16.0);
+    let shown = format!("so {em} and $\\bad$ and {em} and {em}graph TD");
+    assert_eq!(got["shown"], shown.as_str(), "maths that doesn't draw and a busy server leave the source");
+    // Drawn again, what's kept shows at once; what doesn't draw isn't asked again, and busy is.
+    assert_eq!(got["again"], shown.as_str());
+    let asked: Vec<&str> = got["asked"].as_array().unwrap().iter().map(|a| a.as_str().unwrap()).collect();
+    let asks = got["asks"].as_u64().unwrap() as usize;
+    assert_eq!(asked[..asks].iter().filter(|a| a.starts_with("mermaid")).count(), 4, "{asked:?}");
+    assert_eq!(
+        asked[asks..].iter().filter(|a| a.ends_with(":light")).copied().collect::<Vec<_>>(),
+        ["mermaid:graph TD:light"; 4]
+    );
+    // Another theme is drawn again.
+    assert!(asked.contains(&"math:x:dark") && asked.contains(&"mermaid:graph TD:dark"), "{asked:?}");
+    assert!(got["most"].as_u64().unwrap() <= 2, "{}", got["most"]);
+}
+
+#[test]
+fn web_drawings_wait_as_long_as_the_server_says_before_asking_again() {
+    let Some(got) = web_drawing(
+        r#"let refused = 0;
+           answer = (body) => body.source === "x" && refused++ === 0 ? [429, { "Retry-After": "3" }] : [200, {}];
+           const node = markdown("so $x$ and $y$");
+           await settle(false);
+           const before = [...asked];
+           const waits = timers.map(([ms]) => ms);
+           // Asked for meanwhile: it waits too.
+           markdown("then $z$");
+           await settle(false);
+           const meanwhile = [...asked];
+           fire();
+           await settle(false);
+           console.log(JSON.stringify({ before, waits, meanwhile, after: asked, shown: text(node) }));"#,
+    ) else {
+        eprintln!("node isn't installed: not checked");
+        return;
+    };
+    assert_eq!(got["before"], serde_json::json!(["math:x:light", "math:y:light"]));
+    assert_eq!(got["waits"], serde_json::json!([3000]));
+    assert_eq!(got["meanwhile"], got["before"]);
+    assert_eq!(got["after"], serde_json::json!(["math:x:light", "math:y:light", "math:x:light", "math:z:light"]));
+    let em = format!("[img {}em]", -0.25 * 20.0 * 1.21 / 16.0);
+    assert_eq!(got["shown"], format!("so {em} and {em}").as_str());
+}
+
+#[test]
+fn web_drawings_keep_the_last_few_hundred_and_give_back_the_others() {
+    let Some(got) = web_drawing(
+        r#"const many = Array.from({ length: 301 }, (_, k) => `$x_{${k}}$`).join(" ");
+           markdown(many);
+           await settle(false, 20000);
+           const kept = drawings.size, gone = [...revoked];
+           markdown("$x_{0}$");
+           await settle(false);
+           console.log(JSON.stringify({ kept, gone, asked: asked.length }));"#,
+    ) else {
+        eprintln!("node isn't installed: not checked");
+        return;
+    };
+    assert_eq!(got["kept"], 300);
+    assert_eq!(got["gone"], serde_json::json!(["blob:1"]));
+    // The one let go is fetched again when it shows again.
+    assert_eq!(got["asked"], 302);
+}
+
 #[test]
 fn accounts_show_for_providers_agents_use_or_that_have_some() {
     let script = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/web/app.js")).unwrap();

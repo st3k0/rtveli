@@ -802,6 +802,38 @@ client of it like the window.
   server's own scripts run, no frames from other sites), so the page has no inline scripts. It draws the same things as the window: streaming text, tool calls with diffs, handoffs,
   permission and approval cards. Threads (their lines, the pane, the strip's rows, the details'
   section and the folded reports) are in `web/threads.js`.
+- **Diagrams and maths for the web and the phone** (`render.rs`). The desktop draws Mermaid and
+  LaTeX itself with rune-kit; the web client and the iOS app can't, so they ask the server.
+  `POST /api/render`, for anyone signed in, takes `{"kind": "mermaid" | "math", "source": "…",
+  "display": false, "dark": false, "format": "svg" | "png", "scale": 1}` (only `kind` and `source`
+  are required; `display` matters for maths, `scale`, from 1 to 4, for PNGs). It answers
+  `image/svg+xml` or `image/png`; for maths, `X-Baseline` is where the baseline is, as a fraction
+  of the height from the top, so inline maths sits on the line; for PNGs, `X-Scale` is the scale it
+  was drawn at, less than asked when the picture would have been over 4,096 pixels a side or 4
+  million in all. Maths is set at 16 CSS pixels to
+  the em at scale 1, its glyphs as paths, in the theme's ink. Diagrams use the web client's
+  colours (`style.css`'s ink, muted lines, tone fills) on a transparent background. A source that
+  doesn't draw answers `422 {"error": "…"}`, and clients show the source as text; one over 16 KB
+  `413`, a scale outside 1 to 4 `400`. Mermaid is `mermaid-rs-renderer`, maths `ratex` (KaTeX's
+  layout, fonts embedded), PNGs `resvg` with the system's fonts (the Docker image installs DejaVu).
+  The renderers copy some of a diagram's text into the SVG unescaped (a `style` value lands in an
+  attribute as written), so sources whose `style`, `classDef` or `linkStyle` lines hold `"`, `<`,
+  `>` or `&` are refused, `click` lines are dropped, and every SVG is parsed into usvg's tree and
+  written out again from it before it's answered or rasterised: only shapes, text (kept as text,
+  so browsers use their own font; usvg drops text it has no font for, hence DejaVu in the image)
+  and pictures embedded in the drawing survive, never scripts, links or the server's files.
+  The work is bounded: a diagram may have at most 400 parts, 150 edges and 40 groups, and edges²
+  ÷ nodes at most 120, because the layout's time grows with crossings (twenty nodes all joined
+  took it 18 s, the worst within the limits about 1 s); ratex has its own limits on nesting,
+  macro expansion and output. Drawing needs nothing from `Core`, so it doesn't go through the
+  engine: two drawings run at a time on blocking threads. A request that waits over 5 seconds for
+  one, or whose drawing takes over 5 seconds, gets `503` with `Retry-After: 2`, never `422`
+  (clients keep that as "doesn't draw"). A thread can't be stopped, so a slow drawing keeps its
+  slot until it ends (the limits above are what bound it, and a warning is logged) and then
+  caches its answer, which the client's next ask gets. The last
+  256 answers (up to 32 MB) are cached, including sources that don't draw but never a timeout.
+  Drawings have their own rate limit (below). The desktop's phone server is the same router, so
+  phones paired with a computer get it too.
 - **The server's tests** run it over real HTTP with the demo team: two people and three scripted
   agents in one channel, with a handoff. `rtveli_server::test_support::demo_server()` (feature
   `test-support`) starts the same server in-process for other crates' tests.
@@ -1296,7 +1328,8 @@ schedule line, the activity log's summaries, Rtveli's notes in a chat), and the 
 ## Rate limits
 
 `limits.rs` puts a token bucket in front of the API: per token for `/api` (2,400 a minute, bursts of
-200), per address for `/api/hooks/{token}` and `/api/workflows/{id}/hook/{token}` (30 a minute,
+200), per token again for `/api/render` in a bucket of its own (1,200 a minute, bursts of 600, so a
+chat full of formulas doesn't use up the budget for reading the workspace), per address for `/api/hooks/{token}` and `/api/workflows/{id}/hook/{token}` (30 a minute,
 bursts of 10). Over it, `429` with
 `Retry-After`. The address is the peer's, or, when the peer is loopback (a proxy on the same
 machine), the first in `X-Forwarded-For`. Above 10,000 keys, buckets that have filled up again are
@@ -1516,6 +1549,21 @@ marked dirty and written in one transaction per poll.
   `--text`, `--title` and `--mono` in `style.css`, and Large raises each by 2px there too; the iOS
   app maps them to Dynamic Type styles in `Theme` (`.caption`, `.subheadline`, `.headline`,
   `.footnote.monospaced()`).
+- **Diagrams and maths are rune-kit's.** The workspace turns on rune-kit's `mermaid` and `math`
+  features. `mermaid` brings `rune-mermaid`, which parses and lays out ```` ```mermaid ```` fences
+  in Rust and draws them as shapes and text, so they theme with the window; `math` brings `wasmi`,
+  which runs a KaTeX-compatible typesetter (`ratex-math.wasm`) off the UI thread in a sandbox, each
+  equation held to 16 KiB of source and 250 ms. `App::math` is the window's part in it: `poll`
+  redraws when an equation is ready. `ui::markdown_style` typesets at twice the size in points
+  (`math_scale(2.0)`), sharp on a Retina screen and scaled down cleanly on any other. The
+  delimiter rules are rune-kit's (`markdown/parser/math.rs`), so `$5 to $10` stays text. Every
+  agent's words go through `ui::message::agent_words` (replies, plan summaries, questions,
+  handoffs, workflow steps, and their cards in Waiting on you), which frames each diagram with
+  **Copy diagram source** (keyed `{code_key}-{n}-copy`, the diagram `{code_key}-{n}-diagram`) and
+  lays it out for the width those words had last time (`App::diagram_widths`), less room for the
+  button, so it fits the column. A diagram or equation that doesn't draw shows as its source. The
+  web client and the iOS app ask the server for the same pictures (`POST /api/render`, under
+  Server).
 - **A tool call keeps its input and output.** `ToolCall::input` (the command, or its arguments) and
   `output` (text content or `rawOutput` from ACP, `aggregatedOutput` from Codex) are optional fields,
   so stored messages need no migration. `ToolCall::keep_output` keeps the last 16 KB from a line

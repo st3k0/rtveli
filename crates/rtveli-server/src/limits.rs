@@ -30,13 +30,22 @@ pub struct Rates {
     pub api: Rate,
     /// Each address posting to webhooks.
     pub hooks: Rate,
+    /// Each person's token asking for diagrams and maths to be drawn (`/api/render`), apart from
+    /// the rest, so a chat full of formulas doesn't use up the budget for reading the workspace.
+    pub renders: Rate,
 }
 
 impl Default for Rates {
     fn default() -> Rates {
         // A busy web client refetches at most ten times a second while agents stream, two
         // requests each. These only stop floods.
-        Rates { api: Rate { per_minute: 2_400, burst: 200 }, hooks: Rate { per_minute: 30, burst: 10 } }
+        // A long chat may hold a few hundred formulas, all asked for when it opens, and again in
+        // the other theme; answers the server already has are cheap.
+        Rates {
+            api: Rate { per_minute: 2_400, burst: 200 },
+            hooks: Rate { per_minute: 30, burst: 10 },
+            renders: Rate { per_minute: 1_200, burst: 600 },
+        }
     }
 }
 
@@ -44,7 +53,7 @@ impl Rates {
     /// No limit to speak of: for tests and scripts that send many requests on purpose.
     pub fn unlimited() -> Rates {
         let open = Rate { per_minute: u32::MAX, burst: u32::MAX };
-        Rates { api: open, hooks: open }
+        Rates { api: open, hooks: open, renders: open }
     }
 }
 
@@ -85,28 +94,31 @@ impl Limiter {
     }
 }
 
-/// The two limiters the router uses.
+/// The limiters the router uses.
 #[derive(Clone)]
 pub struct Limits {
     pub api: Limiter,
     pub hooks: Limiter,
+    pub renders: Limiter,
 }
 
 impl Limits {
     pub fn new(rates: Rates) -> Limits {
-        Limits { api: Limiter::new(rates.api), hooks: Limiter::new(rates.hooks) }
+        Limits { api: Limiter::new(rates.api), hooks: Limiter::new(rates.hooks), renders: Limiter::new(rates.renders) }
     }
 }
 
-/// Middleware: webhooks by address, everything else under `/api` by token.
+/// Middleware: webhooks by address, drawings by token in a bucket of their own, everything else
+/// under `/api` by token.
 pub async fn limit(limits: Limits, request: Request, next: Next) -> Response {
     let path = request.uri().path();
     let verdict = if is_hook(path) {
         let address = client_address(&request).map_or_else(|| "unknown".to_string(), |a| a.to_string());
         limits.hooks.take(&address, Instant::now())
     } else if path.starts_with("/api/") {
+        let limiter = if path == "/api/render" { &limits.renders } else { &limits.api };
         match token_of(request.headers(), request.uri().query()) {
-            Some(token) => limits.api.take(&token, Instant::now()),
+            Some(token) => limiter.take(&token, Instant::now()),
             // No token: the handler refuses it anyway.
             None => Ok(()),
         }

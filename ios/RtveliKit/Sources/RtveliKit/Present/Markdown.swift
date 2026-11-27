@@ -1,7 +1,8 @@
 import Foundation
 
 // Markdown, as much of it as agents write: paragraphs, headings, lists, fenced code, quotes,
-// tables and rules, with Foundation reading what's inside a line (bold, italics, code, links).
+// tables and rules, with Foundation reading what's inside a line (bold, italics, code, links);
+// diagrams and maths are found in `Maths.swift`.
 // Blocks compare equal when their text does, so while a reply streams in only its last block
 // is drawn again.
 
@@ -32,7 +33,12 @@ public func markdownBlocks(_ text: String) -> [MarkdownBlock] {
     var paragraph: [String] = []
     func flush() {
         if !paragraph.isEmpty {
-            out.append(.paragraph(paragraph.joined(separator: "\n")))
+            // A paragraph that is one display equation is drawn, as a ```math fence is.
+            if let tex = displayMath(paragraph) {
+                out.append(.code(language: "math", text: tex))
+            } else {
+                out.append(.paragraph(paragraph.joined(separator: "\n")))
+            }
             paragraph = []
         }
     }

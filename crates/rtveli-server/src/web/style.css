@@ -606,6 +606,11 @@ button.step { width: 100%; text-align: left; color: inherit; }
 .code-wrap { position: relative; }
 .code-wrap .code-copy { position: absolute; top: 6px; right: 6px; opacity: 0; }
 .code-wrap:hover .code-copy, .code-copy:focus { opacity: 1; }
+/* Diagrams and maths drawn by the server; until then, their source as code. */
+.diagram.drawn { border: 1px solid var(--border); border-radius: 8px; padding: 10px; margin: 8px 0; overflow-x: auto; }
+.diagram.drawn img { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+.math-block:has(img) { text-align: center; overflow-x: auto; margin: 6px 0; }
+.math img, .math-block img { max-width: none; }
 .text a { color: var(--accent-ink); }
 button.mention { background: none; border: none; padding: 0; color: var(--accent-ink); font: inherit; font-weight: 600; }
 .diff .path-name { background: none; border: none; padding: 0; font: inherit; color: inherit; flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

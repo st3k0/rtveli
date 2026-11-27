@@ -20,6 +20,7 @@ mod access;
 mod accounts;
 mod canvas_multi;
 mod compaction;
+mod diagrams;
 mod run_path;
 mod secrets;
 mod split;
@@ -115,6 +116,7 @@ fn every_scene_lays_out_its_parts() {
     );
     assert_on_screen(&preview(scenes::steer), &["steered-6", "steer-send", "aside-send", "route"]);
     assert_on_screen(&preview(scenes::aside), &["aside-1", "aside-1-head", "aside-1-answer", "aside-1-close"]);
+    assert_on_screen(&preview(scenes::diagrams), &["messages", "message-2", "code-2-0-diagram", "code-2-0-copy"]);
     assert_on_screen(
         &preview(scenes::threads),
         &["thread-line-1", "thread-line-3", "thread-line-4", "details-threads", "composer-thread", "team-strip"],

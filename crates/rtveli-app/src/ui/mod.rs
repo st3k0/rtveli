@@ -254,6 +254,8 @@ pub fn title(k: &Kit) -> rune::TextStyle {
 
 /// Markdown on the type scale: body as text, h1 as `title`, the rest as text at weight 600,
 /// and code blocks as mono. Built from the kit, so the Large text size reaches it too.
+/// Diagrams label in the body's face, and equations are typeset at twice their size in points:
+/// sharp on a Retina screen, and scaled down cleanly on any other.
 pub fn markdown_style(k: &Kit) -> rune_kit::MarkdownStyle {
     let heading = rune::TextStyle { weight: 600.0, ..k.ty.ui };
     rune_kit::MarkdownStyle::from_kit(k)
@@ -262,6 +264,7 @@ pub fn markdown_style(k: &Kit) -> rune_kit::MarkdownStyle {
         .heading_font(2, heading)
         .heading_font(3, heading)
         .code_block_font(k.ty.mono)
+        .math_scale(2.0)
 }
 
 /// Every text style a little bigger: 13 points become 15.
