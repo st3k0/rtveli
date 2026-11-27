@@ -86,6 +86,7 @@ pub fn router_with(engine: Engine, rates: crate::limits::Rates) -> Router {
             "/workflow_tools.js",
             get(|| async { file("text/javascript; charset=utf-8", include_str!("web/workflow_tools.js")) }),
         )
+        .route("/threads.js", get(|| async { file("text/javascript; charset=utf-8", include_str!("web/threads.js")) }))
         .route("/icons.js", get(|| async { file("text/javascript; charset=utf-8", include_str!("web/icons.js")) }))
         .route("/style.css", get(|| async { file("text/css; charset=utf-8", include_str!("web/style.css")) }))
         .route("/workflow.css", get(|| async { file("text/css; charset=utf-8", include_str!("web/workflow.css")) }))
@@ -110,6 +111,8 @@ pub fn router_with(engine: Engine, rates: crate::limits::Rates) -> Router {
         .route("/api/state", get(state))
         .route("/api/channels/{id}", get(channel))
         .route("/api/channels/{id}/earlier", get(earlier))
+        .route("/api/threads/{id}", get(thread))
+        .route("/api/threads/{id}/earlier", get(thread_earlier))
         .route("/api/channels/{id}/export", get(export_chat))
         .route("/api/agents/{id}/changes", get(changes))
         .route("/api/search", get(search))
@@ -289,6 +292,13 @@ fn members_may(command: &Command) -> bool {
             | Command::UpdateTask { .. }
             | Command::MoveTask { .. }
             | Command::StartTask { .. }
+            // Threads: members start, write in and look after them as in chats; deleting and
+            // merging stay the owners'.
+            | Command::StartThread { .. }
+            | Command::StopThread { .. }
+            | Command::RenameThread { .. }
+            | Command::ArchiveThread { .. }
+            | Command::RestoreThread { .. }
     )
 }
 
@@ -327,6 +337,39 @@ async fn channel(
     let seen = seen.epoch.zip(seen.since).map(|(epoch, rev)| Seen { epoch, rev });
     let messages = engine.read(move |core| core.channel_messages(ChannelId(id), seen, CHANNEL_MESSAGES)).await;
     messages.map_err(|_| gone())?.map(Json).ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "No such channel.".into()))
+}
+
+/// A thread's messages, as `GET /api/channels/{id}` sends a channel's: what changed since the
+/// client's revision, or the latest.
+async fn thread(
+    State(engine): State<Engine>,
+    Me(_): Me,
+    Path(id): Path<i64>,
+    Query(seen): Query<SeenQuery>,
+) -> Result<Json<ChannelMessages>, ApiError> {
+    let seen = seen.epoch.zip(seen.since).map(|(epoch, rev)| Seen { epoch, rev });
+    let thread = rtveli_core::model::ThreadId(id);
+    let messages = engine.read(move |core| core.thread_messages_since(thread, seen, CHANNEL_MESSAGES)).await;
+    messages
+        .map_err(|_| gone())?
+        .map(Json)
+        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "That thread is gone.".into()))
+}
+
+/// A page of a thread's messages from before `before`, oldest first, and whether there are more.
+async fn thread_earlier(
+    State(engine): State<Engine>,
+    Me(_): Me,
+    Path(id): Path<i64>,
+    Query(query): Query<EarlierQuery>,
+) -> Result<Json<EarlierMessages>, ApiError> {
+    let limit = query.limit.unwrap_or(EARLIER_PAGE).clamp(1, CHANNEL_MESSAGES);
+    let (thread, before) = (rtveli_core::model::ThreadId(id), MessageId(query.before));
+    let page = engine.read(move |core| core.thread_messages_before(thread, before, limit)).await.map_err(|_| gone())?;
+    page.map(|(messages, more)| Json(EarlierMessages { messages, more })).map_err(|e| match e {
+        rtveli_core::CoreError::NoSuchThread => ApiError(StatusCode::NOT_FOUND, e.to_string()),
+        e => ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    })
 }
 
 #[derive(Deserialize)]

@@ -403,6 +403,23 @@
           }
         ]
       }
+    },
+    {
+      "id": 120,
+      "channel": 1,
+      "author": {
+        "kind": "agent",
+        "id": 1,
+        "name": "Rusa"
+      },
+      "at": 1762856700000,
+      "body": {
+        "type": "thread_report",
+        "thread": 4,
+        "title": "Fix CSV export",
+        "summary": "Export now quotes fields with commas.",
+        "outcome": "done"
+      }
     }
   ],
   "earlier": true

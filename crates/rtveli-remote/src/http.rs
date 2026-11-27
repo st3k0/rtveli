@@ -36,6 +36,18 @@ impl Http {
         self.read(request.call())
     }
 
+    /// `GET path`, or `None` when the server says it isn't there (a deleted thread).
+    pub fn get_found<T: DeserializeOwned>(&self, path: &str) -> Result<Option<T>, RemoteError> {
+        let request = self.agent.get(format!("{}{path}", self.link.server)).header("Authorization", self.bearer());
+        let response = request.call();
+        if let Ok(found) = &response
+            && found.status() == ureq::http::StatusCode::NOT_FOUND
+        {
+            return Ok(None);
+        }
+        self.read(response).map(Some)
+    }
+
     /// `GET path?key=value`, the value encoded.
     pub fn get_with<T: DeserializeOwned>(&self, path: &str, key: &str, value: &str) -> Result<T, RemoteError> {
         let request = self

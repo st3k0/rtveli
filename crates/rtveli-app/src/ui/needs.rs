@@ -5,7 +5,7 @@
 
 use rtveli_core::Need;
 use rtveli_core::model::{
-    AgentId, ChannelId, ChannelKind, MessageId, PermissionRequest, RunId, StepId, TaskId, TaskStatus,
+    AgentId, ChannelId, ChannelKind, MessageId, PermissionRequest, RunId, StepId, TaskId, TaskStatus, ThreadId,
 };
 use rtveli_i18n::{tr, trf, trn};
 use rune::{El, col, icon, row, spacer, text};
@@ -58,12 +58,14 @@ fn nothing(app: &App, k: &Kit) -> El {
 
 fn card(app: &App, need: &Need, k: &Kit) -> El {
     match need {
-        Need::Permission { channel, agent, request } => permission(app, *channel, *agent, request, k),
-        Need::Question { channel, agent, message, text, options } => {
-            question(app, *channel, *agent, *message, text, options, k)
+        Need::Permission { channel, agent, request, thread } => permission(app, *channel, *agent, request, *thread, k),
+        Need::Question { channel, agent, message, text, options, thread } => {
+            question(app, (*channel, *thread), *agent, *message, text, options, k)
         }
         Need::Approval { channel, run, name, text, step, .. } => approval(app, *channel, (*run, *step), name, text, k),
-        Need::Plan { channel, agent, message, text, steps } => plan(app, *channel, *agent, *message, text, steps, k),
+        Need::Plan { channel, agent, message, text, steps, thread } => {
+            plan(app, (*channel, *thread), *agent, *message, text, steps, k)
+        }
         Need::Browser { channel, agent, text } => in_browser(app, *channel, *agent, text, k),
         Need::PageSite { channel, agent, site } => page_site(app, *channel, *agent, site, k),
         Need::Held { agent, reason } => held(app, *agent, reason, k),
@@ -106,6 +108,17 @@ fn frame(app: &App, key: &str, who: Option<AgentId>, heading: String, place: Opt
 }
 
 /// `#launch` for a group channel; nothing for an agent's own chat, which its name already says.
+/// Where a need from a thread waits: "#harvest › Fix CSV export" (or the thread alone in an
+/// agent's own chat).
+fn place_in(app: &App, channel: ChannelId, thread: Option<ThreadId>) -> Option<String> {
+    let place = place_of(app, channel);
+    let Some(title) = thread.and_then(|t| app.core.thread(t)).map(|t| t.thread.title) else { return place };
+    Some(match place {
+        Some(place) => format!("{place} \u{203a} {title}"),
+        None => title,
+    })
+}
+
 fn place_of(app: &App, channel: ChannelId) -> Option<String> {
     let channel = app.core.channel(channel)?;
     (channel.kind == ChannelKind::Group).then(|| format!("#{}", channel.name()))
@@ -116,9 +129,15 @@ fn name_of(app: &App, agent: Option<AgentId>) -> String {
 }
 
 fn open_chat(key: &str, channel: Option<ChannelId>, agent: Option<AgentId>, k: &Kit) -> El {
-    Button::new(tr("Open chat"))
+    open_in(key, channel, agent, None, k)
+}
+
+/// Open chat, or Open thread for what was asked in a thread.
+fn open_in(key: &str, channel: Option<ChannelId>, agent: Option<AgentId>, thread: Option<ThreadId>, k: &Kit) -> El {
+    let words = if thread.is_some() { tr("Open thread") } else { tr("Open chat") };
+    Button::new(words)
         .variant(ButtonVariant::GhostMuted)
-        .on_press(move |s: &mut App| s.open_need_chat(channel, agent))
+        .on_press(move |s: &mut App| s.open_need(channel, agent, thread))
         .build(k)
         .key(format!("{key}-chat"))
 }
@@ -136,11 +155,21 @@ fn see_changes(app: &App, key: &str, agent: Option<AgentId>, k: &Kit) -> Option<
     )
 }
 
-fn permission(app: &App, channel: ChannelId, agent: AgentId, request: &PermissionRequest, k: &Kit) -> El {
-    let key = format!("need-permission-{}-{}", channel.0, agent.0);
+fn permission(
+    app: &App,
+    channel: ChannelId,
+    agent: AgentId,
+    request: &PermissionRequest,
+    thread: Option<ThreadId>,
+    k: &Kit,
+) -> El {
+    let key = match thread {
+        Some(thread) => format!("need-permission-{}-{}-{}", channel.0, agent.0, thread.0),
+        None => format!("need-permission-{}-{}", channel.0, agent.0),
+    };
     let name = name_of(app, Some(agent));
     let (outer, mut body) =
-        frame(app, &key, Some(agent), trf("{name} asks to", &[("name", &name)]), place_of(app, channel), k);
+        frame(app, &key, Some(agent), trf("{name} asks to", &[("name", &name)]), place_in(app, channel, thread), k);
     body = body.child(text(request.title.clone()).font(k.ty.mono).color(k.c.text_base).wrap().w_full());
     let mut buttons = row().gap(8.0).flex_wrap();
     let first_allow = request.options.iter().position(|o| o.kind.allows());
@@ -150,7 +179,7 @@ fn permission(app: &App, channel: ChannelId, agent: AgentId, request: &Permissio
         buttons = buttons.child(
             Button::new(option.name.clone())
                 .variant(variant)
-                .on_press(move |s: &mut App| s.answer_in(channel, agent, Some(option_id.clone())))
+                .on_press(move |s: &mut App| s.answer_at(channel, agent, Some(option_id.clone()), thread))
                 .build(k)
                 .key(format!("{key}-{}", option.id)),
         );
@@ -166,7 +195,7 @@ fn permission(app: &App, channel: ChannelId, agent: AgentId, request: &Permissio
                 .key(format!("{key}-rule")),
         );
     }
-    outer.child(body.child(buttons.child(open_chat(&key, Some(channel), Some(agent), k))))
+    outer.child(body.child(buttons.child(open_in(&key, Some(channel), Some(agent), thread, k))))
 }
 
 /// An agent handed the person a tab in their browser. Continue is pressed there, not here.
@@ -224,7 +253,7 @@ pub fn site_buttons(app: &App, key: &str, channel: ChannelId, agent: AgentId, si
 /// in its chat, where the field for what to change is.
 fn plan(
     app: &App,
-    channel: ChannelId,
+    (channel, thread): (ChannelId, Option<ThreadId>),
     agent: AgentId,
     message: MessageId,
     summary: &str,
@@ -234,7 +263,7 @@ fn plan(
     let key = format!("need-plan-{}", message.0);
     let name = name_of(app, Some(agent));
     let (outer, mut body) =
-        frame(app, &key, Some(agent), trf("{name} plans", &[("name", &name)]), place_of(app, channel), k);
+        frame(app, &key, Some(agent), trf("{name} plans", &[("name", &name)]), place_in(app, channel, thread), k);
     body = body.child(Markdown::new(summary.to_string()).style(super::markdown_style(k)).selectable(true).build(k));
     if !steps.is_empty() {
         let lines: Vec<String> = steps.iter().enumerate().map(|(i, s)| format!("{}. {s}", i + 1)).collect();
@@ -257,13 +286,13 @@ fn plan(
                 .build(k)
                 .key(format!("{key}-discard")),
         )
-        .child(open_chat(&key, Some(channel), Some(agent), k));
+        .child(open_in(&key, Some(channel), Some(agent), thread, k));
     outer.child(body.child(buttons))
 }
 
 fn question(
     app: &App,
-    channel: ChannelId,
+    (channel, thread): (ChannelId, Option<ThreadId>),
     agent: Option<AgentId>,
     message: MessageId,
     asks: &str,
@@ -273,7 +302,7 @@ fn question(
     let key = format!("need-question-{}", message.0);
     let name = name_of(app, agent);
     let (outer, mut body) =
-        frame(app, &key, agent, trf("{name} asks you", &[("name", &name)]), place_of(app, channel), k);
+        frame(app, &key, agent, trf("{name} asks you", &[("name", &name)]), place_in(app, channel, thread), k);
     body = body.child(Markdown::new(asks.to_string()).style(super::markdown_style(k)).selectable(true).build(k));
     if !options.is_empty() {
         let mut picks = row().gap(8.0).flex_wrap();
@@ -310,7 +339,7 @@ fn question(
                 .build(k)
                 .key(format!("{key}-answer")),
         )
-        .child(open_chat(&key, Some(channel), agent, k));
+        .child(open_in(&key, Some(channel), agent, thread, k));
     outer.child(body.child(answer))
 }
 

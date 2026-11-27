@@ -41,6 +41,7 @@ pub fn seed(core: &mut Core, program: &Path, folder: &Path) -> Result<(), CoreEr
             plan_first: false,
             browser: false,
             browse: false,
+            threads_at_once: AgentSpec::THREADS_AT_ONCE,
         };
         match core.execute(Command::CreateAgent { spec })? {
             Outcome::AgentCreated(id) => Ok(id),
@@ -191,6 +192,7 @@ mod tests {
             plan_first: false,
             browser: false,
             browse: false,
+            threads_at_once: AgentSpec::THREADS_AT_ONCE,
         }
     }
 
@@ -279,7 +281,7 @@ mod tests {
         settle(&mut core, |c| !c.permissions(harvest).is_empty());
         let (agent, request) = core.permissions(harvest)[0];
         let allow = request.options.iter().find(|o| o.kind.allows()).map(|o| o.id.clone());
-        core.execute(Command::AnswerPermission { channel: harvest, agent, option_id: allow }).unwrap();
+        core.execute(Command::AnswerPermission { channel: harvest, agent, option_id: allow, thread: None }).unwrap();
         settle(&mut core, |c| c.active_run(release).is_none());
         assert_eq!(core.last_run(release).map(|r| r.status), Some(RunStatus::Done));
         assert!(said(&core, rusa).contains("Deployed **v3.1.0**"));

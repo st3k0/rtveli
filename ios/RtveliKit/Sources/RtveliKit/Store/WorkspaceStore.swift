@@ -66,6 +66,12 @@ public final class WorkspaceStore {
         }
     }
 
+    /// What a thread screen shows: a thread, or one about to start from `parent` with `agent`.
+    public enum ThreadTarget: Hashable, Sendable {
+        case thread(ThreadID)
+        case new(channel: ChannelID, parent: MessageID, agent: AgentID)
+    }
+
     /// The message a draft answers.
     public struct ReplyTarget: Equatable, Sendable {
         public var message: MessageID
@@ -85,6 +91,14 @@ public final class WorkspaceStore {
     public private(set) var selected: ChannelID?
     /// Each chat's messages, as far as they were fetched.
     public private(set) var views: [ChannelID: ChannelView] = [:]
+    /// What's held of each thread's messages, as `views` holds a chat's.
+    public private(set) var threadViews: [ThreadID: ChannelView] = [:]
+    /// The thread shown over the open chat, or one about to start from a message.
+    public private(set) var threadOpen: ThreadTarget?
+    /// What's being written in each thread (or thread about to start).
+    public var threadDrafts: [ThreadTarget: String] = [:]
+    /// A line under a thread's box saying why what was written didn't go.
+    public private(set) var threadHint: (target: ThreadTarget, text: String)?
     /// The server can't be reached; it is being tried again.
     public private(set) var offline = false
     /// Something went wrong, in words: a refused command, or the server out of reach.
@@ -142,6 +156,7 @@ public final class WorkspaceStore {
     @ObservationIgnored private var watch = NotificationWatch()
     /// The last message each chat was marked read at.
     @ObservationIgnored private var marked: [ChannelID: MessageID] = [:]
+    @ObservationIgnored private var markedThreads: [ThreadID: MessageID] = [:]
     /// A chat just made (a fork), to open as soon as the state has it.
     @ObservationIgnored private var opening: ChannelID?
     @ObservationIgnored private var pictures: [AttachmentID: Task<Data?, Never>] = [:]
@@ -240,6 +255,11 @@ public final class WorkspaceStore {
         snapshot = nil
         selected = nil
         views = [:]
+        threadViews = [:]
+        threadOpen = nil
+        threadDrafts = [:]
+        threadHint = nil
+        markedThreads = [:]
         drafts = [:]
         files = [:]
         usage = nil
@@ -261,17 +281,20 @@ public final class WorkspaceStore {
     func refresh() async {
         guard let api else { return }
         let session = session
-        let result = await attempt { () async throws(APIError) -> (Snapshot, ChannelMessages?) in
+        let result = await attempt { () async throws(APIError) -> (Snapshot, ChannelMessages?, ChannelMessages?) in
             let snapshot = try await api.state()
             let open = self.selected.flatMap { id in snapshot.channel(id) != nil ? id : nil }
-            guard let open else { return (snapshot, nil) }
-            return (snapshot, try await self.fetchMessages(api, open))
+            guard let open else { return (snapshot, nil, nil) }
+            let messages = try await self.fetchMessages(api, open)
+            guard case .thread(let thread)? = self.threadOpen, snapshot.thread(thread) != nil else { return (snapshot, messages, nil) }
+            return (snapshot, messages, try await self.fetchMessages(api, thread: thread))
         }
         guard session == self.session else { return }
         switch result {
-        case .success(let (snapshot, messages)):
+        case .success(let (snapshot, messages, inThread)):
             apply(snapshot)
             if let messages { merge(messages) }
+            if let inThread { merge(thread: inThread) }
             // Back after losing the server: its banner goes (a command's stays until the next command).
             if offline { banner = nil }
             offline = false
@@ -299,6 +322,14 @@ public final class WorkspaceStore {
             loop?.request()
         }
         if let selected, snapshot.channel(selected) == nil { self.selected = nil }
+        // A thread deleted (or its chat gone) closes, and what was held of it goes.
+        let threads = Set(snapshot.threads.map(\.id))
+        for id in threadViews.keys where !threads.contains(id) { threadViews[id] = nil }
+        switch threadOpen {
+        case .thread(let id)? where !threads.contains(id): threadOpen = nil
+        case .new(let channel, _, _)? where snapshot.channel(channel) == nil: threadOpen = nil
+        default: break
+        }
         if draftsKey == nil, let me = snapshot.me, let link {
             restoreDrafts(DraftsFile.workspace(server: link.server, person: me.id))
         }
@@ -365,6 +396,20 @@ public final class WorkspaceStore {
         return try await api.messages(channel: channel, seen: nil)
     }
 
+    /// A thread's messages, as `fetchMessages` fetches a chat's.
+    private func fetchMessages(_ api: any WorkspaceAPI, thread: ThreadID) async throws(APIError) -> ChannelMessages {
+        let held = threadViews[thread]
+        let answer = try await api.messages(thread: thread, seen: held?.seen)
+        if answer.complete || held?.merging(answer) != nil { return answer }
+        return try await api.messages(thread: thread, seen: nil)
+    }
+
+    private func merge(thread answer: ChannelMessages) {
+        guard let thread = answer.thread else { return }
+        let fresh = threadViews[thread]?.merging(answer) ?? (answer.complete ? ChannelView(answer) : nil)
+        if let fresh, fresh != threadViews[thread] { threadViews[thread] = fresh }
+    }
+
     private func merge(_ answer: ChannelMessages) {
         let fresh = views[answer.channel]?.merging(answer) ?? (answer.complete ? ChannelView(answer) : nil)
         if let fresh, fresh != views[answer.channel] { views[answer.channel] = fresh }
@@ -376,6 +421,7 @@ public final class WorkspaceStore {
     public func open(_ channel: ChannelID?) {
         guard channel != selected else { return }
         selected = channel
+        threadOpen = nil
         if channel != nil { loop?.request() }
     }
 
@@ -402,6 +448,7 @@ public final class WorkspaceStore {
 
     /// The open chat is read up to its last message, while the person is looking.
     public func markRead() {
+        markThreadRead()
         guard isLooking, let api, let channel, channel.unread > 0, let last = views[channel.id]?.messages.last?.id,
             marked[channel.id] ?? -1 < last
         else { return }
@@ -814,6 +861,130 @@ public final class WorkspaceStore {
         guard let last else { return }
         marked[channel] = max(marked[channel] ?? -1, last)
         await run(.markRead(channel: channel, message: last))
+    }
+
+    // Threads: a side conversation with one agent, started from a message in a chat, in a
+    // session of its own beside the main chat. It shows on a screen of its own over the chat.
+
+    /// Show a thread over its chat, opening the chat first; nil closes it.
+    public func openThread(_ thread: ThreadID?) {
+        guard let thread else {
+            threadOpen = nil
+            return
+        }
+        if let channel = snapshot?.thread(thread)?.channel, channel != selected { open(channel) }
+        guard threadOpen != .thread(thread) else { return }
+        threadOpen = .thread(thread)
+        loop?.request()
+    }
+
+    /// Show the screen for a thread about to start from `message`, with `agent`: what's written
+    /// there first starts it. One that already started from it opens instead.
+    public func replyInThread(_ message: MessageID, in channel: ChannelID, agent: AgentID) {
+        if let thread = snapshot?.thread(from: message, agent: agent) { return openThread(thread.id) }
+        if channel != selected { open(channel) }
+        threadOpen = .new(channel: channel, parent: message, agent: agent)
+    }
+
+    /// Older messages of a thread, a page in front of those held.
+    public func loadEarlier(thread: ThreadID) async {
+        guard let api, !loadingEarlier, let view = threadViews[thread], view.earlier, let before = view.messages.first?.id
+        else { return }
+        loadingEarlier = true
+        defer { loadingEarlier = false }
+        let session = session
+        let result = await attempt { () async throws(APIError) in try await api.earlier(thread: thread, before: before) }
+        guard session == self.session else { return }
+        switch result {
+        case .success(let page):
+            if var now = threadViews[thread], now.prepend(page, before: before) { threadViews[thread] = now }
+        case .failure(let error): fail(error)
+        }
+    }
+
+    /// The open thread is read up to its last message, while the person is looking.
+    private func markThreadRead() {
+        guard isLooking, let api, case .thread(let id)? = threadOpen, let thread = snapshot?.thread(id), thread.unread > 0,
+            let last = threadViews[id]?.messages.last?.id, markedThreads[id] ?? -1 < last
+        else { return }
+        markedThreads[id] = last
+        let channel = thread.channel
+        Task {
+            _ = await attempt { () async throws(APIError) in try await api.run(.markRead(channel: channel, message: last, thread: id)) }
+            loop?.request()
+        }
+    }
+
+    /// Send what's written in a thread to its agent; in a thread about to start, start it, and
+    /// show it once it has. Refused, the words come back.
+    public func send(in target: ThreadTarget) async {
+        let text = (threadDrafts[target] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        threadDrafts[target] = nil
+        threadHint = nil
+        let command: Command
+        switch target {
+        case .thread(let id):
+            guard let thread = snapshot?.thread(id) else { return }
+            command = .send(channel: thread.channel, text: text, thread: id)
+        case .new(let channel, let parent, let agent):
+            command = .startThread(channel: channel, parent: parent, agent: agent, text: text)
+        }
+        let outcome = await run(command)
+        guard let outcome else {
+            if (threadDrafts[target] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { threadDrafts[target] = text }
+            return
+        }
+        if case .threadStarted(let id) = outcome, threadOpen == target { threadOpen = .thread(id) }
+    }
+
+    /// Send what's written in a thread as steering, into the turn its agent is on there. Where
+    /// nothing runs it's sent as usual.
+    public func steer(in target: ThreadTarget) async {
+        guard case .thread(let id) = target, let snapshot, let thread = snapshot.thread(id),
+            thread.sessions.first(where: { $0.agent == thread.agent })?.status.isBusy == true
+        else { return await send(in: target) }
+        guard let api else { return }
+        let text = (threadDrafts[target] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        threadDrafts[target] = nil
+        threadHint = nil
+        let session = session
+        let result = await attempt { () async throws(APIError) in try await api.run(.steer(channel: thread.channel, text: text, thread: id)) }
+        guard session == self.session else { return }
+        switch result {
+        case .success:
+            banner = nil
+            loop?.request()
+        case .failure(.unauthorized(let message)):
+            signOut(message)
+        case .failure(let error):
+            threadHint = (target, trf("Couldn't steer {name}: {reason}", ["name": snapshot.agentName(thread.agent), "reason": error.message]))
+            if (threadDrafts[target] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { threadDrafts[target] = text }
+        }
+    }
+
+    /// Ask the thread's agent something on the side about the thread, with what's written; the
+    /// box clears and the answer shows on a card in the thread.
+    public func askAside(in thread: ThreadID) async {
+        guard let api, let info = snapshot?.thread(thread) else { return }
+        let target = ThreadTarget.thread(thread)
+        let text = (threadDrafts[target] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        threadDrafts[target] = nil
+        asideRefused[info.agent] = nil
+        let session = session
+        let result = await attempt { () async throws(APIError) in
+            try await api.run(.askSideQuestion(channel: info.channel, agent: info.agent, text: text, thread: thread))
+        }
+        guard session == self.session else { return }
+        switch result {
+        case .success: loop?.request()
+        case .failure(.unauthorized(let message)): signOut(message)
+        case .failure(let error):
+            asideRefused[info.agent] = error.message
+            threadDrafts[target] = text
+        }
     }
 
     // Languages

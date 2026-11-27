@@ -198,6 +198,78 @@
     "command": "stop_all"
   },
   {
+    "command": "start_thread",
+    "channel": 1,
+    "parent": 117,
+    "agent": 2,
+    "text": "Check the other bookings too"
+  },
+  {
+    "command": "start_thread",
+    "channel": 1,
+    "text": "@Rusa fix the CSV export",
+    "attachments": [
+      9
+    ]
+  },
+  {
+    "command": "send",
+    "channel": 1,
+    "text": "Quote the commas too",
+    "thread": 4
+  },
+  {
+    "command": "steer",
+    "channel": 1,
+    "text": "Skip the empty rows",
+    "thread": 4
+  },
+  {
+    "command": "ask_side_question",
+    "channel": 1,
+    "agent": 1,
+    "text": "Which rows broke it?",
+    "thread": 4
+  },
+  {
+    "command": "answer_permission",
+    "channel": 1,
+    "agent": 1,
+    "option_id": "allow",
+    "thread": 4
+  },
+  {
+    "command": "mark_read",
+    "channel": 1,
+    "message": 132,
+    "thread": 4
+  },
+  {
+    "command": "stop_thread",
+    "thread": 4
+  },
+  {
+    "command": "rename_thread",
+    "thread": 4,
+    "title": "Fix the CSV export"
+  },
+  {
+    "command": "archive_thread",
+    "thread": 4
+  },
+  {
+    "command": "restore_thread",
+    "thread": 4
+  },
+  {
+    "command": "delete_thread",
+    "thread": 4
+  },
+  {
+    "command": "merge_thread",
+    "thread": 4
+  },
+  {
     "command": "run_workflow",
     "workflow": 2
   },
@@ -219,7 +291,8 @@
         "shape": "triangle",
         "color": "sky"
       },
-      "isolated": true
+      "isolated": true,
+      "threads_at_once": 3
     }
   },
   {
@@ -254,7 +327,8 @@
       "needs_review": true,
       "plan_first": true,
       "browser": true,
-      "browse": true
+      "browse": true,
+      "threads_at_once": 3
     }
   },
   {

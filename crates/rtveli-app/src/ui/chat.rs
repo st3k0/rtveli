@@ -154,10 +154,17 @@ fn conversation(app: &App, channel: &Channel, k: &Kit) -> El {
     let me = app.core.place().me().map(|p| p.id);
     let blocks = message::blocks(history, me, Timestamp::now());
     let said = message::said(app, channel, &blocks);
+    let threads = app.core.threads(channel.id);
     for (block, said) in blocks.iter().zip(said) {
         list = list.child(message::view(app, channel, block, said, k));
-        if let Some(plan) = super::plan::view(app, &message::ids(block), k) {
+        let ids = message::ids(block);
+        if let Some(plan) = super::plan::view(app, &ids, k) {
             list = list.child(plan);
+        }
+        // Threads that started from it, as the plan is drawn from its tasks.
+        let mine = matches!(block, message::Block::Mine(_));
+        if let Some(lines) = super::thread::lines(app, &threads, &ids, mine, k) {
+            list = list.child(lines.mt(-8.0));
         }
     }
     // Past what the window holds the list scrolls, following new text as it streams in. The list
@@ -454,11 +461,23 @@ fn page_site(app: &App, agent: &Agent, channel: rtveli_core::model::ChannelId, s
 /// ⌘Return do with it.
 fn route_hint(app: &App, channel: &Channel) -> String {
     let name = |agent: AgentId| app.core.agent(agent).map(|a| a.name().to_string()).unwrap_or_default();
+    if app.composer_thread {
+        return match (app.composer_thread_blocked(), app.chip_agent()) {
+            (Some(why), _) => tr(why),
+            (None, Some(agent)) => trf("Starts a thread with {name}. The chat stays free.", &[("name", &name(agent))]),
+            (None, None) => String::new(),
+        };
+    }
     match app.steering() {
         Some(Steering::Ready(agent)) => {
             return trf(
-                "{name} is working: Return puts this in the queue, {keys} adds it to the work under way.",
-                &[("name", &name(agent)), ("keys", &super::shortcuts::keys("⌘Return"))],
+                "{name} is working: Return puts this in the queue, {keys} adds it to the work under way, {thread} \
+                 starts a thread.",
+                &[
+                    ("name", &name(agent)),
+                    ("keys", &super::shortcuts::keys("⌘Return")),
+                    ("thread", &super::shortcuts::keys("⇧⌘Return")),
+                ],
             );
         }
         Some(Steering::Step(agent, workflow)) => {
@@ -563,6 +582,7 @@ fn composer(app: &App, channel: &Channel, k: &Kit) -> El {
         )
         .child(plan_chip(app, k))
         .children(several_chip(app, channel, k))
+        .children(thread_chip(app, channel, k))
         .children(model_chip(app, k).filter(|_| app.asking_several.is_none()))
         .child(spacer());
     // Messages sent while agents work wait their turn, so Send stays. The chat has one Stop: the
@@ -693,6 +713,36 @@ fn several_chip(app: &App, channel: &Channel, k: &Kit) -> Option<El> {
         .role("switch")
         .help(tr("Ask two or three agents at once, each on its own, and keep the best"))
         .on_press(App::toggle_ask_several);
+    Some(chip)
+}
+
+/// In a thread: the message starts a thread with the one agent it goes to, and the chat stays
+/// free. It can't be combined with Ask several.
+fn thread_chip(app: &App, channel: &Channel, k: &Kit) -> Option<El> {
+    if channel.spec.members.is_empty() {
+        return None;
+    }
+    // Where the chat is narrow (a small window, or a thread open beside it) only its icon shows.
+    // So does it beside the details while Steer takes its place in the row.
+    let compact = app.is_narrow() || app.thread_shown() || (app.right_shown() && app.steering().is_some());
+    let words = if compact { String::new() } else { tr("In a thread") };
+    let chip = style::toggle_chip(
+        "composer-thread".into(),
+        words,
+        Some(&super::icons::MESSAGES_SQUARE),
+        None,
+        app.composer_thread,
+        k,
+    )
+    .label(tr("In a thread"))
+    .shrink()
+    .min_w(26.0)
+    .role("switch")
+    .help(trf(
+        "Start a thread with the agent this goes to; the chat stays free ({keys})",
+        &[("keys", &super::shortcuts::keys("⇧⌘Return"))],
+    ))
+    .on_press(App::toggle_composer_thread);
     Some(chip)
 }
 

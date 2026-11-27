@@ -89,12 +89,12 @@ impl App {
         let ids = attachments.iter().map(|a| a.id).collect();
         let reply_to = self.replying.take().map(|r| r.message);
         self.keep_drafts();
-        let command = Command::Steer { channel, text: text.clone(), attachments: ids, reply_to };
+        let command = Command::Steer { channel, text: text.clone(), attachments: ids, reply_to, thread: None };
         self.post(command, Followup::Steer { channel, text, attachments, name });
     }
 
     /// A waiting message of yours, added to what its agent is doing now instead of waiting.
     pub fn steer_queued(&mut self, channel: ChannelId, item: WorkId) {
-        self.post(Command::SteerQueued { channel, item }, Followup::Chat);
+        self.post(Command::SteerQueued { channel, item, thread: None }, Followup::Chat);
     }
 }

@@ -8,14 +8,14 @@ public enum Command: Encodable, Equatable, Sendable {
     /// to one agent); with `plan`, the agents propose a plan and wait for approval before they act.
     case send(
         channel: ChannelID, text: String, attachments: [AttachmentID] = [], replyTo: MessageID? = nil, model: String? = nil,
-        plan: Bool = false)
+        plan: Bool = false, thread: ThreadID? = nil)
     /// Post a message as steering, routed as `send` routes it: an agent at work takes it into the
     /// turn it's on and carries on with that work; one that isn't working gets an ordinary
     /// message. Refused while the turn is a workflow's step.
-    case steer(channel: ChannelID, text: String, attachments: [AttachmentID] = [], replyTo: MessageID? = nil)
+    case steer(channel: ChannelID, text: String, attachments: [AttachmentID] = [], replyTo: MessageID? = nil, thread: ThreadID? = nil)
     /// Ask an agent something about the chat without adding to it: only the one who asks sees
     /// the answer (`Snapshot.sideQuestions`), and it isn't kept.
-    case askSideQuestion(channel: ChannelID, agent: AgentID, text: String)
+    case askSideQuestion(channel: ChannelID, agent: AgentID, text: String, thread: ThreadID? = nil)
     /// Stop the side question to an agent, keeping the answer so far (`stopped`).
     case stopSideQuestion(agent: AgentID)
     /// Stop the side question to an agent, or put its answer away.
@@ -28,11 +28,11 @@ public enum Command: Encodable, Equatable, Sendable {
     case forkChannel(channel: ChannelID, message: MessageID)
     case editMessage(channel: ChannelID, message: MessageID, text: String)
     /// The one who asks has read the channel up to `message`.
-    case markRead(channel: ChannelID, message: MessageID)
+    case markRead(channel: ChannelID, message: MessageID, thread: ThreadID? = nil)
     /// Pin a chat for the one who asks, after their other pins (`pinned: false` unpins it).
     case pinChat(channel: ChannelID, pinned: Bool)
     /// Answer an agent's permission question: an option's id, or nil to dismiss it.
-    case answerPermission(channel: ChannelID, agent: AgentID, optionID: String?)
+    case answerPermission(channel: ChannelID, agent: AgentID, optionID: String?, thread: ThreadID? = nil)
     /// Answer questions titled like `pattern` without asking, from now on (owners).
     case addPermissionRule(agent: AgentID?, pattern: String, allow: Bool)
     /// Let an agent open pages on `site` in the desktop app's browser panel, once or always, or not.
@@ -45,23 +45,38 @@ public enum Command: Encodable, Equatable, Sendable {
     /// Stop every turn and workflow run in the channel.
     case cancel(channel: ChannelID)
     /// Take one waiting turn out of its agent's queue.
-    case cancelQueued(channel: ChannelID, item: WorkID)
+    case cancelQueued(channel: ChannelID, item: WorkID, thread: ThreadID? = nil)
     /// Move a waiting turn one place sooner (`up`) or later in its agent's queue.
-    case moveQueued(channel: ChannelID, item: WorkID, up: Bool)
+    case moveQueued(channel: ChannelID, item: WorkID, up: Bool, thread: ThreadID? = nil)
     /// Run a waiting turn next, stopping the agent's running turn for it.
-    case runQueuedNow(channel: ChannelID, item: WorkID)
+    case runQueuedNow(channel: ChannelID, item: WorkID, thread: ThreadID? = nil)
     /// Take a waiting message into the turn its agent is on, as steering.
-    case steerQueued(channel: ChannelID, item: WorkID)
+    case steerQueued(channel: ChannelID, item: WorkID, thread: ThreadID? = nil)
     /// Pause an agent, or let it carry on (owners).
     case pauseAgent(agent: AgentID, paused: Bool)
     /// Answer an agent's plan: carry it out, change it (with what to change), or drop it.
     case answerPlan(channel: ChannelID, message: MessageID, answer: PlanAnswer)
     /// Start an agent that stopped again, with the work it kept.
-    case restartAgent(agent: AgentID, channel: ChannelID)
+    case restartAgent(agent: AgentID, channel: ChannelID, thread: ThreadID? = nil)
     /// Let an agent held by a budget start one more turn (owners).
     case continueOnce(agent: AgentID)
     /// Stop everything, everywhere (owners).
     case stopAll
+    /// Start a thread with one agent: from a message in the main chat (`parent`), with `text` as
+    /// the first message in the thread; or with no parent, `text` posted in the main chat as the
+    /// message it starts from. The agent is `agent`, or the one the message goes to.
+    case startThread(channel: ChannelID, parent: MessageID? = nil, agent: AgentID? = nil, text: String, attachments: [AttachmentID] = [])
+    /// Stop the turns in a thread and drop what waits there.
+    case stopThread(thread: ThreadID)
+    case renameThread(thread: ThreadID, title: String)
+    /// Put a thread away: it shows only in the chat's details.
+    case archiveThread(thread: ThreadID)
+    case restoreThread(thread: ThreadID)
+    /// Delete a thread and its messages (owners). Its branch stays.
+    case deleteThread(thread: ThreadID)
+    /// Merge a thread's branch into its agent's (owners). The phone doesn't offer it; it's here
+    /// so every command reads as the core writes it.
+    case mergeThread(thread: ThreadID)
     /// Start a workflow now: at its first step, or at `fromStep` (the desktop and web canvases
     /// offer that; this app has no canvas to choose a step on).
     case runWorkflow(workflow: WorkflowID, fromStep: StepID? = nil)
@@ -76,7 +91,7 @@ public enum Command: Encodable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case command, channel, text, attachments, message, agent, pattern, allow, run, approve, answer, workflow
-        case item, paused, kind, note, model, plan, agents, merge, up, spec, site, always, step, pinned
+        case item, paused, kind, note, model, plan, agents, merge, up, spec, site, always, step, pinned, thread, parent, title
         case replyTo = "reply_to"
         case fromStep = "from_step"
         case optionID = "option_id"
@@ -85,7 +100,7 @@ public enum Command: Encodable, Equatable, Sendable {
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         switch self {
-        case .send(let channel, let text, let attachments, let replyTo, let model, let plan):
+        case .send(let channel, let text, let attachments, let replyTo, let model, let plan, let thread):
             try c.encode("send", forKey: .command)
             try c.encode(channel, forKey: .channel)
             try c.encode(text, forKey: .text)
@@ -93,6 +108,7 @@ public enum Command: Encodable, Equatable, Sendable {
             try c.encodeIfPresent(replyTo, forKey: .replyTo)
             try c.encodeIfPresent(model, forKey: .model)
             if plan { try c.encode(plan, forKey: .plan) }
+            try c.encodeIfPresent(thread, forKey: .thread)
         case .sendAttempts(let channel, let text, let attachments, let agents):
             try c.encode("send_attempts", forKey: .command)
             try c.encode(channel, forKey: .channel)
@@ -114,20 +130,22 @@ public enum Command: Encodable, Equatable, Sendable {
             try c.encode(channel, forKey: .channel)
             try c.encode(message, forKey: .message)
             try c.encode(text, forKey: .text)
-        case .markRead(let channel, let message):
+        case .markRead(let channel, let message, let thread):
             try c.encode("mark_read", forKey: .command)
             try c.encode(channel, forKey: .channel)
             try c.encode(message, forKey: .message)
+            try c.encodeIfPresent(thread, forKey: .thread)
         case .pinChat(let channel, let pinned):
             try c.encode("pin_chat", forKey: .command)
             try c.encode(channel, forKey: .channel)
             try c.encode(pinned, forKey: .pinned)
-        case .answerPermission(let channel, let agent, let optionID):
+        case .answerPermission(let channel, let agent, let optionID, let thread):
             try c.encode("answer_permission", forKey: .command)
             try c.encode(channel, forKey: .channel)
             try c.encode(agent, forKey: .agent)
             // The core wants the field there, null to dismiss.
             try c.encode(optionID, forKey: .optionID)
+            try c.encodeIfPresent(thread, forKey: .thread)
         case .addPermissionRule(let agent, let pattern, let allow):
             try c.encode("add_permission_rule", forKey: .command)
             try c.encode(agent, forKey: .agent)
@@ -154,34 +172,40 @@ public enum Command: Encodable, Equatable, Sendable {
         case .cancel(let channel):
             try c.encode("cancel", forKey: .command)
             try c.encode(channel, forKey: .channel)
-        case .cancelQueued(let channel, let item):
+        case .cancelQueued(let channel, let item, let thread):
             try c.encode("cancel_queued", forKey: .command)
             try c.encode(channel, forKey: .channel)
             try c.encode(item, forKey: .item)
-        case .moveQueued(let channel, let item, let up):
+            try c.encodeIfPresent(thread, forKey: .thread)
+        case .moveQueued(let channel, let item, let up, let thread):
             try c.encode("move_queued", forKey: .command)
             try c.encode(channel, forKey: .channel)
             try c.encode(item, forKey: .item)
             try c.encode(up, forKey: .up)
-        case .runQueuedNow(let channel, let item):
+            try c.encodeIfPresent(thread, forKey: .thread)
+        case .runQueuedNow(let channel, let item, let thread):
             try c.encode("run_queued_now", forKey: .command)
             try c.encode(channel, forKey: .channel)
             try c.encode(item, forKey: .item)
-        case .steerQueued(let channel, let item):
+            try c.encodeIfPresent(thread, forKey: .thread)
+        case .steerQueued(let channel, let item, let thread):
             try c.encode("steer_queued", forKey: .command)
             try c.encode(channel, forKey: .channel)
             try c.encode(item, forKey: .item)
-        case .steer(let channel, let text, let attachments, let replyTo):
+            try c.encodeIfPresent(thread, forKey: .thread)
+        case .steer(let channel, let text, let attachments, let replyTo, let thread):
             try c.encode("steer", forKey: .command)
             try c.encode(channel, forKey: .channel)
             try c.encode(text, forKey: .text)
             if !attachments.isEmpty { try c.encode(attachments, forKey: .attachments) }
             try c.encodeIfPresent(replyTo, forKey: .replyTo)
-        case .askSideQuestion(let channel, let agent, let text):
+            try c.encodeIfPresent(thread, forKey: .thread)
+        case .askSideQuestion(let channel, let agent, let text, let thread):
             try c.encode("ask_side_question", forKey: .command)
             try c.encode(channel, forKey: .channel)
             try c.encode(agent, forKey: .agent)
             try c.encode(text, forKey: .text)
+            try c.encodeIfPresent(thread, forKey: .thread)
         case .stopSideQuestion(let agent):
             try c.encode("stop_side_question", forKey: .command)
             try c.encode(agent, forKey: .agent)
@@ -204,15 +228,42 @@ public enum Command: Encodable, Equatable, Sendable {
                 try nested.encode("edit", forKey: .kind)
                 try nested.encode(note, forKey: .note)
             }
-        case .restartAgent(let agent, let channel):
+        case .restartAgent(let agent, let channel, let thread):
             try c.encode("restart_agent", forKey: .command)
             try c.encode(agent, forKey: .agent)
             try c.encode(channel, forKey: .channel)
+            try c.encodeIfPresent(thread, forKey: .thread)
         case .continueOnce(let agent):
             try c.encode("continue_once", forKey: .command)
             try c.encode(agent, forKey: .agent)
         case .stopAll:
             try c.encode("stop_all", forKey: .command)
+        case .startThread(let channel, let parent, let agent, let text, let attachments):
+            try c.encode("start_thread", forKey: .command)
+            try c.encode(channel, forKey: .channel)
+            try c.encodeIfPresent(parent, forKey: .parent)
+            try c.encodeIfPresent(agent, forKey: .agent)
+            try c.encode(text, forKey: .text)
+            if !attachments.isEmpty { try c.encode(attachments, forKey: .attachments) }
+        case .stopThread(let thread):
+            try c.encode("stop_thread", forKey: .command)
+            try c.encode(thread, forKey: .thread)
+        case .renameThread(let thread, let title):
+            try c.encode("rename_thread", forKey: .command)
+            try c.encode(thread, forKey: .thread)
+            try c.encode(title, forKey: .title)
+        case .archiveThread(let thread):
+            try c.encode("archive_thread", forKey: .command)
+            try c.encode(thread, forKey: .thread)
+        case .restoreThread(let thread):
+            try c.encode("restore_thread", forKey: .command)
+            try c.encode(thread, forKey: .thread)
+        case .deleteThread(let thread):
+            try c.encode("delete_thread", forKey: .command)
+            try c.encode(thread, forKey: .thread)
+        case .mergeThread(let thread):
+            try c.encode("merge_thread", forKey: .command)
+            try c.encode(thread, forKey: .thread)
         case .runWorkflow(let workflow, let fromStep):
             try c.encode("run_workflow", forKey: .command)
             try c.encode(workflow, forKey: .workflow)
@@ -252,6 +303,8 @@ public enum Outcome: Decodable, Equatable, Sendable {
     /// A workflow's webhook address was made; its token, in `/api/workflows/{workflow}/hook/{token}`,
     /// is shown once.
     case workflowHook(workflow: WorkflowID, token: String)
+    /// A thread was started: the one to open.
+    case threadStarted(ThreadID)
     /// One this app has no use for (or doesn't know yet), by its name.
     case other(String)
 
@@ -285,6 +338,8 @@ public enum Outcome: Decodable, Equatable, Sendable {
             self = .sent(to: sent.to)
         } else if name.stringValue == "ChannelCreated", let id = try? c.decode(ChannelID.self, forKey: name) {
             self = .channelCreated(id)
+        } else if name.stringValue == "ThreadStarted", let id = try? c.decode(ThreadID.self, forKey: name) {
+            self = .threadStarted(id)
         } else if name.stringValue == "WorkflowHook", let hook = try? c.decode(Hook.self, forKey: name) {
             self = .workflowHook(workflow: hook.workflow, token: hook.token)
         } else {

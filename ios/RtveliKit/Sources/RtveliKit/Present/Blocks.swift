@@ -2,7 +2,7 @@ import Foundation
 
 // The history, grouped as the desktop app (`ui::message::blocks`) and the web client (`blocks()`
 // in `app.js`) group it: day lines, your own messages, each author's turn with its tool calls
-// folded into steps, and events. Change all three together.
+// folded into steps, events, and threads' reports in a row folded into one. Change all three together.
 
 /// One piece of a chat's history.
 public enum Block: Equatable, Identifiable, Sendable {
@@ -14,12 +14,16 @@ public enum Block: Equatable, Identifiable, Sendable {
     case event(Message)
     /// What one author said and did in a row.
     case turn(Turn)
+    /// Threads' reports back to the main chat, in a row whoever wrote them: one when a thread
+    /// finished, several when a batch did. Never empty.
+    case reports([Message])
 
     public var id: String {
         switch self {
         case .day(let at): "day-\(at)"
         case .mine(let message), .event(let message): "message-\(message.id)"
         case .turn(let turn): "turn-\(turn.id)"
+        case .reports(let reports): "reports-\(reports.first?.id ?? 0)"
         }
     }
 
@@ -29,6 +33,7 @@ public enum Block: Equatable, Identifiable, Sendable {
         case .day: []
         case .mine(let message), .event(let message): [message.id]
         case .turn(let turn): turn.messages.map(\.id)
+        case .reports(let reports): reports.map(\.id)
         }
     }
 }
@@ -102,7 +107,13 @@ public func blocks(_ messages: [Message], me: PersonID?, calendar: Calendar = .c
             day = message.at
             out.append(.day(message.at))
         }
-        if ["handoff", "workflow_step", "approval"].contains(message.body.type) || message.author == .system {
+        if case .threadReport = message.body {
+            if case .reports(let reports) = out.last {
+                out[out.count - 1] = .reports(reports + [message])
+            } else {
+                out.append(.reports([message]))
+            }
+        } else if ["handoff", "workflow_step", "approval"].contains(message.body.type) || message.author == .system {
             out.append(.event(message))
         } else if isMine(message, me: me) {
             out.append(.mine(message))

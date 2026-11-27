@@ -377,7 +377,7 @@ impl Provider {
 }
 
 /// Everything the user chooses about an agent: what [`Agent`] holds besides its id.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentSpec {
     /// A short handle, unique per workspace (case-insensitive).
     pub name: String,
@@ -415,6 +415,43 @@ pub struct AgentSpec {
     /// (named [`McpServerSpec::BROWSE`]), rather than the browser panel.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub browse: bool,
+    /// How many threads it works on at the same time, 1 to 8; more wait their turn. Its main
+    /// chat doesn't count. Without a branch of its own, its threads run one at a time anyway:
+    /// they'd change the same files.
+    #[serde(default = "default_threads_at_once")]
+    pub threads_at_once: u8,
+}
+
+impl AgentSpec {
+    /// How many threads an agent works on at once unless told otherwise.
+    pub const THREADS_AT_ONCE: u8 = 3;
+    /// The most threads an agent may work on at once.
+    pub const MAX_THREADS_AT_ONCE: u8 = 8;
+}
+
+fn default_threads_at_once() -> u8 {
+    AgentSpec::THREADS_AT_ONCE
+}
+
+impl Default for AgentSpec {
+    fn default() -> AgentSpec {
+        AgentSpec {
+            name: String::new(),
+            instructions: String::new(),
+            provider: Provider::default(),
+            folder: PathBuf::new(),
+            fallback: None,
+            effort: None,
+            look: None,
+            isolated: false,
+            mcp_servers: Vec::new(),
+            needs_review: false,
+            plan_first: false,
+            browser: false,
+            browse: false,
+            threads_at_once: AgentSpec::THREADS_AT_ONCE,
+        }
+    }
 }
 
 /// A verdict on an isolated agent's branch, as it was at one commit: someone (a person, or
@@ -523,6 +560,9 @@ impl AgentSpec {
         if !self.folder.is_absolute() {
             return Err(SpecError::FolderNotAbsolute);
         }
+        if !(1..=AgentSpec::MAX_THREADS_AT_ONCE).contains(&self.threads_at_once) {
+            return Err(SpecError::ThreadsAtOnce);
+        }
         for (i, server) in self.mcp_servers.iter().enumerate() {
             server.validate()?;
             if self.mcp_servers[..i].iter().any(|s| s.name.trim().eq_ignore_ascii_case(server.name.trim())) {
@@ -566,6 +606,8 @@ pub enum SpecError {
     McpNameBrowse,
     #[error("Enter the command that starts the MCP server, or its address.")]
     McpSourceEmpty,
+    #[error("An agent works on 1 to {} threads at once.", AgentSpec::MAX_THREADS_AT_ONCE)]
+    ThreadsAtOnce,
 }
 
 /// A named AI worker with a role.

@@ -20,7 +20,18 @@ impl App {
 
     /// Answer an agent's permission question in `channel`, which needn't be the open one.
     pub fn answer_in(&mut self, channel: ChannelId, agent: AgentId, option_id: Option<String>) {
-        self.post(Command::AnswerPermission { channel, agent, option_id }, Followup::Chat);
+        self.answer_at(channel, agent, option_id, None);
+    }
+
+    /// Answer a permission question asked in `channel`'s main chat, or in one of its threads.
+    pub fn answer_at(
+        &mut self,
+        channel: ChannelId,
+        agent: AgentId,
+        option_id: Option<String>,
+        thread: Option<rtveli_core::model::ThreadId>,
+    ) {
+        self.post(Command::AnswerPermission { channel, agent, option_id, thread }, Followup::Chat);
     }
 
     /// Answer an agent's ask to open pages on `site` in the browser panel.

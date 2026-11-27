@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use rtveli_agents::{McpServer, Wake};
-use rtveli_hub::{ENV_ADDR, ENV_PAGES, ENV_TOKEN, Hub, SERVER_NAME, tools};
+use rtveli_hub::{ENV_ADDR, ENV_PAGES, ENV_THREAD, ENV_TOKEN, Hub, SERVER_NAME, tools};
 use rtveli_model::{AgentRef, Author, ChannelKind, MessageBody};
 use serde_json::Value;
 
@@ -43,11 +43,15 @@ impl Team {
     }
 
     /// The MCP server entry for a session holding `token`; with `pages`, it lists the browser
-    /// panel's tools too.
-    pub(super) fn server(&self, token: &str, pages: bool) -> McpServer {
+    /// panel's tools too; `in_thread`, it leaves out starting threads, since threads are one
+    /// level deep.
+    pub(super) fn server(&self, token: &str, pages: bool, in_thread: bool) -> McpServer {
         let mut env = vec![(ENV_ADDR.into(), self.hub.addr().to_string()), (ENV_TOKEN.into(), token.into())];
         if pages {
             env.push((ENV_PAGES.into(), "1".into()));
+        }
+        if in_thread {
+            env.push((ENV_THREAD.into(), "1".into()));
         }
         McpServer::Stdio { name: SERVER_NAME.into(), command: self.program.clone(), args: self.args.clone(), env }
     }
@@ -160,6 +164,21 @@ impl Core {
                 let whose = args.get("agent").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
                 self.read_branch(key, whose)
             }
+            tools::START_THREADS => {
+                let pieces: Vec<(String, String)> = args
+                    .get("threads")
+                    .and_then(Value::as_array)
+                    .ok_or("Give `threads`: a list of { title, brief }.")?
+                    .iter()
+                    .map(|piece| {
+                        let field =
+                            |name: &str| piece.get(name).and_then(Value::as_str).unwrap_or_default().to_string();
+                        (field("title"), field("brief"))
+                    })
+                    .collect();
+                self.start_threads_by_agent(key, pieces)
+            }
+            tools::LIST_THREADS => Ok(self.list_threads(key)),
             other => Err(format!("There is no tool called {other}.")),
         }
     }
@@ -185,25 +204,7 @@ impl Core {
         }
         let target = AgentRef { id: target.id, name: target.name().to_string() };
         let depth = self.live.get(&key).map_or(0, |l| l.depth) + 1;
-        if depth > MAX_HANDOFF_DEPTH {
-            return Err(format!(
-                "This work has been handed on {MAX_HANDOFF_DEPTH} times already, Rtveli's limit. Finish it yourself, \
-                 or tell the user what is left."
-            ));
-        }
-        let team = self.team.as_mut().ok_or("Team tools are off.")?;
-        let recent = team.handoffs.entry(channel.id).or_default();
-        let now = Instant::now();
-        while recent.front().is_some_and(|&t| now.duration_since(t) > HOUR) {
-            recent.pop_front();
-        }
-        if recent.len() >= MAX_HANDOFFS_PER_HOUR {
-            return Err(format!(
-                "{here} has had {MAX_HANDOFFS_PER_HOUR} handoffs in the last hour, Rtveli's limit. Finish the work \
-                 yourself, or tell the user what is left."
-            ));
-        }
-        recent.push_back(now);
+        self.allow_handoffs(channel.id, depth, 1)?;
 
         let from = self.agent_ref(key.agent);
         // Handing changes over for review: the task says where they are.
@@ -213,15 +214,48 @@ impl Core {
         };
         let task = format!("{task}{note}");
         let task = task.as_str();
-        let conversation = self.conversations.get_mut(&key.channel).ok_or("This channel no longer exists.")?;
+        let conversation = self.conversations.get_mut(&key.at()).ok_or("This channel no longer exists.")?;
         let body = MessageBody::Handoff { to: target.clone(), task: task.to_string(), branch };
         let id = conversation.push(&self.store, Author::Agent(from.clone()), body).map_err(|e| e.to_string())?.id;
-        let target_key = SessionKey { agent: target.id, channel: key.channel };
-        let busy = self.status(target.id, key.channel).is_busy();
+        // From inside a thread, the work stays in that thread.
+        let target_key = SessionKey { agent: target.id, ..key };
+        let busy = self.session_status(target_key).is_busy();
         self.queue.push_back(target_key, Work::Handoff { id, from: from.name, task: task.to_string(), depth });
         self.start_next(target_key);
         let when = if busy { "They are busy, so it waits until they finish." } else { "They are starting on it." };
         Ok(format!("Handed to {}. {when} They will reply in {here}; you don't need to wait for them.", target.name))
+    }
+
+    /// Whether `count` more pieces of work may be handed on in the channel, `depth` handoffs deep
+    /// in their chain; if so, they're counted against its hourly limit. A thread an agent starts
+    /// counts as a handoff.
+    pub(super) fn allow_handoffs(
+        &mut self,
+        channel: rtveli_model::ChannelId,
+        depth: u8,
+        count: usize,
+    ) -> Result<(), String> {
+        if depth > MAX_HANDOFF_DEPTH {
+            return Err(format!(
+                "This work has been handed on {MAX_HANDOFF_DEPTH} times already, Rtveli's limit. Finish it yourself, \
+                 or tell the user what is left."
+            ));
+        }
+        let here = self.channel(channel).map(|c| format!("#{}", c.name())).unwrap_or_default();
+        let team = self.team.as_mut().ok_or("Team tools are off.")?;
+        let recent = team.handoffs.entry(channel).or_default();
+        let now = Instant::now();
+        while recent.front().is_some_and(|&t| now.duration_since(t) > HOUR) {
+            recent.pop_front();
+        }
+        if recent.len() + count > MAX_HANDOFFS_PER_HOUR {
+            return Err(format!(
+                "{here} has had {MAX_HANDOFFS_PER_HOUR} handoffs in the last hour, Rtveli's limit. Finish the work \
+                 yourself, or tell the user what is left."
+            ));
+        }
+        recent.extend(std::iter::repeat_n(now, count));
+        Ok(())
     }
 
     /// An agent keeps a note; the channel says so, so people know what it will remember.
@@ -234,7 +268,7 @@ impl Core {
             format!("{name} will remember: {}", memory.text)
         };
         let author = Author::Agent(self.agent_ref(key.agent));
-        if let Some(conversation) = self.conversations.get_mut(&key.channel) {
+        if let Some(conversation) = self.conversations.get_mut(&key.at()) {
             conversation.push(&self.store, author, MessageBody::Notice { text }).map_err(|e| e.to_string())?;
         }
         Ok(if team { "Noted for the whole team.".into() } else { "Noted. Your next sessions start with it.".into() })
@@ -244,7 +278,7 @@ impl Core {
     fn ask_person(&mut self, key: SessionKey, question: &str, options: Vec<String>) -> Result<String, String> {
         let author = Author::Agent(self.agent_ref(key.agent));
         let here = self.channel(key.channel).map(|c| c.name().to_string()).unwrap_or_default();
-        let conversation = self.conversations.get_mut(&key.channel).ok_or("This channel no longer exists.")?;
+        let conversation = self.conversations.get_mut(&key.at()).ok_or("This channel no longer exists.")?;
         let body = MessageBody::Question { text: question.into(), options, answer: None };
         conversation.push(&self.store, author, body).map_err(|e| e.to_string())?;
         Ok(format!(
@@ -272,12 +306,13 @@ impl Core {
             Author::Person(person) => Some(person.name.clone()),
             _ => None,
         };
-        let conversation = self.conversations.get_mut(&channel).ok_or(crate::CoreError::NoSuchQuestion)?;
+        let at = self.holding(channel, message).ok_or(crate::CoreError::NoSuchQuestion)?;
+        let conversation = self.conversations.get_mut(&at).ok_or(crate::CoreError::NoSuchQuestion)?;
         let (asker, question) = conversation
             .answer_question(message, rtveli_model::Answer { text: answer.into(), by: by.clone() })
             .ok_or(crate::CoreError::NoSuchQuestion)?;
         let text = format!("{by} answered your question (\"{question}\"): {answer}");
-        let key = SessionKey { agent: asker, channel };
+        let key = SessionKey { agent: asker, channel, thread: at.1 };
         self.queue.push_back(key, Work::Message { id: message, text, from, model: None, plan: false });
         self.start_next(key);
         Ok(())
@@ -333,7 +368,7 @@ impl Core {
         let name = self.agent_name(key.agent);
         let text = format!("{name} forgot: {}", memory.text);
         let author = Author::Agent(self.agent_ref(key.agent));
-        if let Some(conversation) = self.conversations.get_mut(&key.channel) {
+        if let Some(conversation) = self.conversations.get_mut(&key.at()) {
             conversation.push(&self.store, author, MessageBody::Notice { text }).map_err(|e| e.to_string())?;
         }
         Ok("Forgotten.".into())
@@ -399,7 +434,7 @@ impl Core {
     fn post_message(&mut self, key: SessionKey, text: &str) -> Result<String, String> {
         let author = Author::Agent(self.agent_ref(key.agent));
         let name = self.channel(key.channel).map(|c| c.name().to_string()).unwrap_or_default();
-        let conversation = self.conversations.get_mut(&key.channel).ok_or("This channel no longer exists.")?;
+        let conversation = self.conversations.get_mut(&key.at()).ok_or("This channel no longer exists.")?;
         conversation.push(&self.store, author, MessageBody::Agent { text: text.into() }).map_err(|e| e.to_string())?;
         Ok(format!("Posted in #{name}."))
     }
@@ -407,7 +442,8 @@ impl Core {
     fn read_channel(&self, key: SessionKey, limit: u64) -> String {
         let Some(reader) = self.agent(key.agent) else { return String::new() };
         let limit = usize::try_from(limit.clamp(1, 100)).unwrap_or(20);
-        let messages = self.messages(key.channel);
+        // In a thread, the thread's.
+        let messages = self.conversations.get(&key.at()).map_or(&[][..], crate::conversation::Conversation::messages);
         let lines: Vec<String> = messages[messages.len().saturating_sub(limit)..]
             .iter()
             .filter_map(|m| prompt::history_line(m, reader))

@@ -105,6 +105,50 @@ cargo run -p rtveli-app
   stopped if it starts changing files. Each person has one at a time with each agent; the card has
   **Copy**, **Quote**, **Stop**, **Try again** and **Close** (Esc). What it spends counts in Usage
   like any turn; an agent its budget holds can't be asked, and Stop all stops side answers too. In both clients and on the phone.
+- **Threads.** Give one agent a piece of work to do beside the chat, and the chat stays free for
+  the rest. **Reply in thread** on a message (point at it, or open its menu) starts one with the
+  agent the message went to; in the message box, **In a thread** (or ⇧⌘Return) sends your message
+  and starts a thread from it. An agent can split its work too: it starts one to eight threads at
+  once, each with a title and what to do, and it can't from inside a thread (threads are one level
+  deep). Under the message it started from, a line says how each thread stands ("1 reply · Rusa is
+  working", "Waiting its turn · Rusa works on 3 threads at once", "Rusa asks you something",
+  "Done · 4 replies"). Press it and the thread opens in a pane beside the chat, with its own
+  history, queue, **Stop**, **Steer**, Ask on the side and message box ("Message Rusa in this
+  thread"); in a narrow window it takes the chat's place, and **‹ #harvest** or Esc goes back. Its
+  **…** menu renames, archives, restores and deletes it, and the chat's details list its threads,
+  archived ones under **Archived**. Members start, stop, rename, archive and restore threads;
+  deleting and merging are the owners'.
+
+  An agent works on up to **Threads at once** of them at the same time (its page, More options: 1
+  to 8, 3 at first). The main chat doesn't count, and the rest wait their turn: one starts as soon
+  as another finishes, stops or is deleted, or when you raise the number. An agent without a
+  branch of its own (or in a repository with no commits yet) works its threads one at a time,
+  since they'd change the same files. One on a
+  branch of its own gets a copy for each thread, on a branch like
+  `rtveli-threads/rusa/fix-csv-export`, forked from its own: **Merge into rtveli/rusa** puts the thread's work into the agent's branch, not into
+  yours, so you review and merge it as usual, and a conflict names the files; it's refused while the
+  agent is at work on its own branch. Deleting a thread, or its chat, removes its messages and its
+  copy, and keeps its branch.
+
+  When a thread's first run ends, it posts one line in the main chat ("Rusa finished “Fix CSV
+  export”: Export now quotes fields with commas.", with **Open thread**); several in a row fold
+  into "3 threads finished". A thread that's stopped, or whose plan is discarded, reports that it
+  stopped. When every thread an agent started in one go has reported, it gets one turn in the
+  main chat to put them together, unless you stopped them. The strip lists each thread at work
+  under its agent, with a × that stops just that one; the header's **Stop**, Stop all and
+  **Pause** cover threads too. A thread that was at work or waiting when Rtveli closed counts as
+  stopped when it opens again, and reports so; a turn to put threads together that was waiting
+  runs then. A chat's unread count and preview include its threads, and a notification reads
+  "Rusa in #harvest › Fix CSV export" and opens the thread, as Waiting on you does in the desktop
+  app. In both clients (the web client's thread pane has no attachments, `@` suggestions or
+  actions on its messages yet). On the phone, the lines open a thread screen without Merge,
+  holding a message offers **Reply in thread**, and notifications open the thread; it has no
+  Threads at once, no threads in the details and no strip rows yet.
+
+  How it differs: a **fork** is a new chat, to try another way; **Ask on the side** is a private
+  answer that isn't kept and can't change anything; a **task** is a work item on the board that
+  someone moves, and its work waits in the main chat's queue. A thread is real work, done at the
+  same time and kept with the chat.
 - **Two side panes fold away.** The list beside the rail (⇧⌘B) and the **details** beside a chat
   (⌥⌘I), which share the chat's card: for an agent, how it is and what it's on now, an About card
   (what it runs on, its folder, its context and each plan window as a bar), its branch, tasks,
@@ -138,7 +182,8 @@ cargo run -p rtveli-app
   stays as it was. The agents start afresh there with the conversation so far (its last 30
   messages). Their files aren't forked: they work in the same folders and on the same branches. A
   question or approval still waiting is copied as a note, so it can't be answered twice. In both
-  clients and on the phone (hold a message).
+  clients and on the phone (hold a message). A fork is a new chat; for parallel work in the same
+  chat, start a thread.
 - **Plan first, then act.** Turn on **Plan before acting** for an agent (its page, More options),
   or press **Plan first** in the message box for one message. The agent first works out how it
   would do it and posts a plan: what it does, and its steps. It changes nothing until someone
@@ -302,8 +347,8 @@ cargo run -p rtveli-app
   its name, start a new agent or channel, open Settings, or find what was said in any chat: the
   matched words are in bold, and choosing a message opens its chat there, marked.
 - **Keys.** ⌘/ lists them all (`?` in the web client). ⌘1–⌘9 open the list's first nine chats (pinned ones first), ⌘0 what waits on you, ⌘N
-  makes an agent, ⌘F searches what was said, ⌘Return steers the agent at work and ⌥Return asks on
-  the side. Esc closes a side answer first, then goes back from a page (from a field, press it
+  makes an agent, ⌘F searches what was said, ⌘Return steers the agent at work, ⇧⌘Return starts a
+  thread and ⌥Return asks on the side. Esc closes a side answer first, then goes back from a page (from a field, press it
   twice: the first leaves the field). Ctrl instead of ⌘, and Alt instead of ⌥, off macOS.
 - **Colours.** Grape, the logo's violet, is the accent, over greys with a trace of the same hue.
   Settings → General → **Accent** picks another (wine, vine, amber, sky or graphite) in all three
@@ -523,7 +568,7 @@ Or on an iPhone or iPad, with the app in [`ios`](ios/README.md): paste the link 
 code, or open it as `rtveli://rtveli.example.com/#token=…`. (Without a server, the phone pairs
 with the desktop app instead: Settings → Workspace → Let phones connect.) The phone has the chats: replies as
 they stream in, steps and diffs, agents' permission questions and workflows' approvals to answer,
-attachments, Stop, steering and asking on the side; and beside them how much of each plan is left, what was spent, the people
+attachments, Stop, steering, asking on the side and threads (without Merge); and beside them how much of each plan is left, what was spent, the people
 here, workflows to start (with how each starts, and what started a running one), and the Marketplace. Owners can also make agents there and change agents
 and channels. The task board, reviewing branches and editing workflows stay on the desktop and the
 web for now.
@@ -603,5 +648,8 @@ How the pieces fit, and why: [docs/architecture.md](docs/architecture.md). Conve
 - **Check sign-in** reads each CLI's own status where it has one (`claude auth status`, `codex login
   status`, `cursor-agent status`, `grok models`, `opencode auth list`, `hermes acp --check`); Gemini's is
   its saved Google sign-in or a key in the environment, and Cline's can't be told without starting it.
+- **Threads** aren't everywhere yet: a search hit doesn't say which thread it's in, **Export
+  chat…** leaves threads out, and an agent waiting for you in your browser from inside a thread
+  isn't listed in Waiting on you.
 - Only tested on macOS so far. The server's Docker image and systemd unit are written but not yet
   tried on a real Linux machine.

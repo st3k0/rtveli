@@ -73,14 +73,14 @@ fn a_permission_question_waits_until_it_is_answered() {
     core.execute(Command::send(channel, "permission please")).unwrap();
     wait_until(&mut core, |c| !c.permissions(channel).is_empty());
     let needs = core.needs();
-    let [Need::Permission { channel: where_, agent: who, request }] = needs.as_slice() else {
+    let [Need::Permission { channel: where_, agent: who, request, thread: None }] = needs.as_slice() else {
         panic!("one permission question: {needs:?}")
     };
     assert_eq!((*where_, *who, request.title.as_str()), (channel, ada, "Run `ls`"));
     assert!(needs[0].blocks(), "its turn stands still");
 
     let allow = request.options.iter().find(|o| o.kind.allows()).map(|o| o.id.clone());
-    core.execute(Command::AnswerPermission { channel, agent: ada, option_id: allow }).unwrap();
+    core.execute(Command::AnswerPermission { channel, agent: ada, option_id: allow, thread: None }).unwrap();
     settle(&mut core);
     assert_eq!(core.needs(), []);
 }

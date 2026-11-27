@@ -9,7 +9,10 @@ const state = { token: null, data: null, channel: null, view: null, socket: null
   marked: {}, watch: { primed: false, asked: new Set(), approvals: new Set(), unread: new Map(), pending: new Set() },
   // The reject note being written, for one approval ({ run, step, text }), and the approvals
   // answered here that the run hasn't moved on from yet (by approvalKey).
-  rejecting: null, answering: new Set() };
+  rejecting: null, answering: new Set(),
+  // The thread open in the pane (threads.js), or the one about to start from a message
+  // ({ channel, parent, agent }); its messages, as a channel's; the messages whose threads all show.
+  thread: null, threadDraft: null, threadView: null, threadsMore: new Set(), archivedOpen: false, renamingThread: false };
 const $ = (id) => document.getElementById(id);
 
 // Small DOM helper: el("div", { class: "x", onclick }, child, "text", …)
@@ -153,6 +156,7 @@ function translatePage() {
   set($("attach"), tr("Attach a file (or drop or paste it here)"), "title");
   set($("attach"), tr("Attach a file"), "aria-label");
   set($("stop"), tr("Stop"));
+  $("stop").title = tr("Stop everything in this chat, threads too (Esc)");
   set($("aside-send"), tr("Ask on the side"), "aria-label");
   set($("send"), tr("Send (Return)"), "title");
   set($("send"), tr("Send"), "aria-label");
@@ -169,6 +173,10 @@ async function setLanguage(id) {
 
 function start() {
   const hash = new URLSearchParams(location.hash.slice(1));
+  if (hash.get("thread")) {
+    state.linkedThread = Number(hash.get("thread"));
+    history.replaceState(null, "", location.pathname);
+  }
   if (hash.get("token")) {
     localStorage.setItem(TOKEN_KEY, hash.get("token"));
     history.replaceState(null, "", location.pathname);
@@ -241,9 +249,22 @@ async function refresh() {
       state.channel = made.direct_channel;
       state.opening = null;
     }
+    // A thread's link opens its chat with the thread.
+    const linked = state.linkedThread != null && threadOf(state.linkedThread);
+    if (linked) {
+      state.channel = linked.channel;
+      state.thread = linked.id;
+      state.linkedThread = null;
+    }
     if (!state.channel || !state.data.channels.some((c) => c.id === state.channel)) {
       state.channel = state.data.channels[0]?.id ?? null;
     }
+    // A thread that's gone (deleted, or its chat's) closes its pane.
+    if (state.thread != null && threadOf(state.thread)?.channel !== state.channel) {
+      state.thread = null;
+      state.threadView = null;
+    }
+    if (state.threadDraft && state.threadDraft.channel !== state.channel) state.threadDraft = null;
     // However the chat changed (a new agent's, one deleted), the message box follows it, with
     // the drafts this browser kept for the workspace. A deleted chat takes its draft with it.
     loadDrafts();
@@ -253,6 +274,9 @@ async function refresh() {
     if (gone.length) keepDrafts();
     const fresh = state.channel ? await fetchMessages(state.channel, state.view) : null;
     state.view = keepEarlier(fresh, state.view);
+    // The thread open in the pane, fetched the same way.
+    const thread = state.thread != null && !state.page ? await fetchThread(state.thread, state.threadView).catch(() => null) : null;
+    state.threadView = keepEarlier(thread, state.threadView);
     // Back after losing the server: clear its banner (a command's error stays until the next command).
     if (state.offline) showError(null);
     state.offline = false;
@@ -282,12 +306,18 @@ const REFRESH_GAP = 100;
 const KEPT_MESSAGES = 300;
 
 async function fetchMessages(channel, held) {
-  const ours = held && held.channel === channel;
-  const since = ours ? `?epoch=${held.epoch}&since=${held.rev}` : "";
-  const answer = await api(`/api/channels/${channel}${since}`);
-  if (answer.complete || !ours || answer.epoch !== held.epoch) {
+  return fetchFrom(`/api/channels/${channel}`, held && held.channel === channel && held.thread == null ? held : null);
+}
+// A thread's, from its own address, the same way.
+async function fetchThread(thread, held) {
+  return fetchFrom(`/api/threads/${thread}`, held && held.thread === thread ? held : null);
+}
+async function fetchFrom(path, held) {
+  const since = held ? `?epoch=${held.epoch}&since=${held.rev}` : "";
+  const answer = await api(`${path}${since}`);
+  if (answer.complete || !held || answer.epoch !== held.epoch) {
     // A full set, or changes against a run of the server we don't have: start over if needed.
-    return answer.complete ? answer : fetchMessages(channel, null);
+    return answer.complete ? answer : fetchFrom(path, null);
   }
   const messages = held.messages.slice();
   for (const message of answer.messages) {
@@ -306,7 +336,7 @@ async function fetchMessages(channel, held) {
 // A fetch that started before older pages came in still keeps them: what's in `held` from
 // before the fetched messages goes in front, unless the server started over.
 function keepEarlier(fresh, held) {
-  if (!fresh || !held?.loadedEarlier || held.channel !== fresh.channel || held.epoch !== fresh.epoch) return fresh;
+  if (!fresh || !held?.loadedEarlier || held.channel !== fresh.channel || held.thread !== fresh.thread || held.epoch !== fresh.epoch) return fresh;
   if ((fresh.loadedEarlier || 0) >= held.loadedEarlier) return fresh;
   const first = fresh.messages[0]?.id;
   const older = first === undefined ? [] : held.messages.filter((m) => m.id < first);
@@ -1484,11 +1514,22 @@ function looking() {
 }
 
 function markRead() {
+  markThreadRead();
   const channel = channelOf(state.channel);
   const last = state.view?.channel === state.channel ? state.view.messages.at(-1)?.id : null;
   if (!looking() || state.page || !channel?.unread || last == null || (state.marked[channel.id] ?? -1) >= last) return;
   state.marked[channel.id] = last;
   api("/api/command", { method: "POST", body: JSON.stringify({ command: "mark_read", channel: channel.id, message: last }) })
+    .catch((e) => console.warn("could not mark read", e));
+}
+// The thread open in the pane, read as far as it's shown.
+function markThreadRead() {
+  const t = threadOf(state.thread);
+  const last = t && state.threadView?.thread === t.id ? state.threadView.messages.at(-1)?.id : null;
+  const key = `thread-${t?.id}`;
+  if (!looking() || state.page || !t?.unread || !threadOpen() || last == null || (state.marked[key] ?? -1) >= last) return;
+  state.marked[key] = last;
+  api("/api/command", { method: "POST", body: JSON.stringify({ command: "mark_read", channel: t.channel, message: last, thread: t.id }) })
     .catch((e) => console.warn("could not mark read", e));
 }
 window.addEventListener("focus", markRead);
@@ -1524,7 +1565,32 @@ function watch(data) {
       }
       asked.add(key);
     }
-    const unread = c.unread || 0;
+    // A thread's questions, and news in a thread once its turn is over: "Rusa in #harvest › Fix
+    // CSV export". Opening one goes to the thread.
+    for (const t of threadsIn(c.id)) {
+      const where = trf("{name} in #{channel} › {thread}", { name: agentName(t.agent), channel: c.name, thread: t.title });
+      for (const p of t.permissions || []) {
+        const key = `${c.id}:${t.id}:${p.agent}:${p.request.title}`;
+        if (!w.asked.has(key)) alerts.push({ channel: c.id, thread: t.id, title: where, body: trf("{name} asks to {what}", { name: agentName(p.agent), what: p.request.title }) });
+        asked.add(key);
+      }
+      for (const n of (data.needs || []).filter((n) => n.thread === t.id && n.kind === "question")) {
+        const key = `${c.id}:${t.id}:question:${n.message}`;
+        if (!w.asked.has(key)) alerts.push({ channel: c.id, thread: t.id, title: where, body: n.text || "" });
+        asked.add(key);
+      }
+      const key = `thread-${t.id}`;
+      const news = t.unread || 0;
+      if (news > (w.unread.get(key) ?? 0)) w.pending.add(key);
+      else if (!news) w.pending.delete(key);
+      w.unread.set(key, news);
+      if (w.pending.has(key) && !threadBusy(t)) {
+        w.pending.delete(key);
+        alerts.push({ channel: c.id, thread: t.id, title: where, body: t.summary || trn(news, "{n} new", "{n} new") });
+      }
+    }
+    // The chat's own news: its count has its threads' in it, told of above.
+    const unread = Math.max(0, (c.unread || 0) - threadsIn(c.id).filter((t) => !t.archived).reduce((sum, t) => sum + (t.unread || 0), 0));
     if (unread > (w.unread.get(c.id) ?? 0)) w.pending.add(c.id);
     else if (!unread) w.pending.delete(c.id);
     w.unread.set(c.id, unread);
@@ -1560,8 +1626,8 @@ function watch(data) {
   }
   if (looking() || !notifying()) return;
   for (const alert of alerts) {
-    const shown = new Notification(alert.title, { body: alert.body, tag: `rtveli-${alert.channel}` });
-    shown.onclick = () => { window.focus(); openChannel(alert.channel); shown.close(); };
+    const shown = new Notification(alert.title, { body: alert.body, tag: alert.thread != null ? `rtveli-thread-${alert.thread}` : `rtveli-${alert.channel}` });
+    shown.onclick = () => { window.focus(); if (alert.thread != null) openThread(alert.thread); else openChannel(alert.channel); shown.close(); };
   }
 }
 
@@ -1680,7 +1746,14 @@ function setPane(side, open) {
 const rightShown = () => (narrow() ? floating : panes.right);
 const togglePane = (side) => setPane(side, side === "left" ? !panes.left : !rightShown());
 for (const node of document.querySelectorAll(".toggle-left")) node.addEventListener("click", () => togglePane("left"));
-$("toggle-right").addEventListener("click", () => togglePane("right"));
+// With a thread open, the details come back in its place.
+$("toggle-right").addEventListener("click", () => {
+  if (!threadOpen()) return togglePane("right");
+  state.thread = null;
+  state.threadDraft = null;
+  state.threadView = null;
+  setPane("right", true);
+});
 $("topbar-find").addEventListener("click", () => togglePalette());
 $("rail-market").addEventListener("click", () => openMarket());
 // Help, beside the rail's ?: the shortcuts, the documentation, reporting a problem, What's new.
@@ -1717,6 +1790,7 @@ $("workspace-menu").addEventListener("click", (event) => {
 $("find-key").textContent = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl+K";
 window.addEventListener("resize", () => { if (!narrow()) floating = false; if (state.data) renderPanes(state.data); });
 
+let chatScroll = null;
 function renderPanes(data) {
   // The board takes the list's place; it has room for every column then.
   // The board, the Marketplace and Usage take the list's place, and the whole width of the page.
@@ -1730,11 +1804,23 @@ function renderPanes(data) {
   $("toggle-left").setAttribute("aria-label", open ? tr("Hide the list") : tr("Show the list"));
   const view = state.view;
   const channel = !state.page && view ? channelOf(view.channel) : null;
-  const shown = Boolean(channel) && rightShown();
+  // A thread takes the details' place while it's open; in a narrow window it takes the chat's,
+  // and the list folds to leave it the room.
+  const thread = Boolean(channel) && threadOpen();
+  const shown = Boolean(channel) && rightShown() && !thread;
   $("details").hidden = !shown;
   $("details").classList.toggle("floating", shown && narrow());
   $("toggle-right").setAttribute("aria-expanded", String(shown));
   if (shown) $("details-body").replaceChildren(...details(data, channel));
+  // Back from the thread, the chat is where it was left.
+  const replaced = thread && narrow();
+  if (replaced) $("sidebar").hidden = true;
+  if (replaced && !$("main").hidden) chatScroll = $("scroller").scrollTop;
+  const back = !replaced && $("main").hidden;
+  $("main").hidden = replaced;
+  if (back && chatScroll != null) $("scroller").scrollTop = chatScroll;
+  $("thread-pane").classList.toggle("full", thread && narrow());
+  renderThreadPane(data);
 }
 
 // A part of the details, by its English title (mark it), which also keeps whether it's closed.
@@ -1783,6 +1869,7 @@ function details(data, channel) {
     }
     const mine = tasks((t) => t.assignee === agent.id || t.channel === channel.id);
     if (mine.length) out.push(part(mark("Tasks"), ...taskList(mine)));
+    out.push(...detailsThreads(channel));
     out.push(part(mark("Memory"), ...memories(data, agent.id)));
     out.push(part(mark("Permissions"), ...rules(data, agent.id)));
     return out;
@@ -1803,6 +1890,7 @@ function details(data, channel) {
   }) : [el("p", { class: "note" }, tr("No agents here yet."))])));
   const here = tasks((t) => t.channel === channel.id);
   if (here.length) out.push(part(mark("Tasks"), ...taskList(here)));
+  out.push(...detailsThreads(channel));
   const flows = data.workflows.filter((w) => w.channel === channel.id);
   if (flows.length) out.push(part(mark("Workflows"), ...flows.map((w) => linkRow(el("span", { class: "tile small" }, icon("workflow", 14)), w.name, () => openChannel(w.channel)))));
   return out;
@@ -1887,13 +1975,15 @@ function renderChannel(data, view) {
   // Another channel opens at its latest message.
   const switched = renderedChannel !== view.channel;
   renderedChannel = view.channel;
-  const atBottom = switched || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
+  // While a thread has the chat's place, the chat keeps where it was.
+  const atBottom = !$("main").hidden && (switched || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40);
   if (atBottom) seenCount = view.messages.length;
   drawJump(view.messages.length, atBottom);
   const list = blocks(view.messages);
   const said = saidOf(list, channel);
   // Each block, then the plan an agent made answering it, if any.
-  const nodes = list.flatMap((b, i) => [actionable(block(b, channel), said[i]), plan(blockIds(b))].filter(Boolean));
+  // …and the threads started from it, a line each.
+  const nodes = list.flatMap((b, i) => [actionable(block(b, channel), said[i]), plan(blockIds(b)), threadLines(blockIds(b))].filter(Boolean));
   if (view.earlier) {
     nodes.unshift(el("button", { type: "button", id: "earlier", class: "earlier", onclick: () => loadEarlier() }, icon("arrow-up", 14), tr("Earlier messages")));
   }
@@ -1981,10 +2071,13 @@ function blocks(messages) {
   const key = (a) => `${a.kind}:${a.id ?? ""}`;
   for (const m of messages) {
     if (!day || !sameDay(day, m.at)) { day = m.at; out.push({ type: "day", label: dayLabel(m.at) }); }
-    if (EVENTS.includes(m.body.type) || m.author.kind === "system") out.push({ type: "event", m });
+    const last = out[out.length - 1];
+    // Threads' reports in a row, whoever wrote them, are one block: a batch reads as one event.
+    if (m.body.type === "thread_report") {
+      if (last?.type === "reports") last.items.push({ m }); else out.push({ type: "reports", items: [{ m }] });
+    } else if (EVENTS.includes(m.body.type) || m.author.kind === "system") out.push({ type: "event", m });
     else if (isMine(m)) out.push({ type: "mine", m });
     else {
-      const last = out[out.length - 1];
       if (!(last?.type === "turn" && key(last.author) === key(m.author) && m.at - lastAt < TURN_GAP)) {
         out.push({ type: "turn", author: m.author, at: m.at, items: [] });
       }
@@ -2008,7 +2101,7 @@ function saidOf(list, channel) {
   return list.map((b, i) => {
     if (b.type === "mine") {
       const text = words(b.m);
-      return text.trim() ? { anchor: b.m.id, text, edit: text, reply: b.m.id, last: b.m.id } : null;
+      return text.trim() ? { anchor: b.m.id, text, edit: text, reply: b.m.id, last: b.m.id, ids: [b.m.id] } : null;
     }
     if (b.type !== "turn") return null;
     const text = b.items.filter((item) => item.m).map((item) => words(item.m)).filter((t) => t.trim()).join("\n\n");
@@ -2022,15 +2115,15 @@ function saidOf(list, channel) {
     const reply = [...b.items].reverse().find((item) => item.m && words(item.m).trim())?.m.id ?? null;
     const lastItem = b.items[b.items.length - 1];
     const last = lastItem?.m?.id ?? lastItem?.steps?.[lastItem.steps.length - 1]?.id;
-    return text || retry ? { anchor: first, text, retry, reply, last } : null;
+    return text || retry ? { anchor: first, text, retry, reply, last, ids: blockIds(b) } : null;
   });
 }
 
 // A message with its actions: a strip that shows on hover, and the same on a right-click.
 function actionable(node, said) {
   if (!said) return node;
-  const bar = el("div", { class: "actions-bar", id: `actions-${said.anchor}` }, ...messageActions(said).map(([name, label, act]) =>
-    el("button", { type: "button", class: "ghost icon", title: label, "aria-label": label, onclick: (event) => act(event.currentTarget) }, icon(name, 15))));
+  const bar = el("div", { class: "actions-bar", id: `actions-${said.anchor}` }, ...messageActions(said).map(([name, label, act, off, id]) =>
+    el("button", { type: "button", class: "ghost icon", id, title: off || label, "aria-label": label, disabled: Boolean(off), onclick: (event) => act(event.currentTarget) }, icon(name, 15))));
   const wrap = el("div", { class: "said" }, node, bar);
   wrap.addEventListener("contextmenu", (event) => { event.preventDefault(); openMessageMenu(said, event.clientX, event.clientY); });
   return wrap;
@@ -2043,10 +2136,26 @@ function messageActions(said) {
     out.push(["quote", tr("Quote"), () => quote(said.text)]);
   }
   if (said.reply != null) out.push(["reply", tr("Reply"), () => startReply(said.reply)]);
+  const thread = threadAction(said);
+  if (thread) out.push(thread);
   if (said.retry) out.push(["rotate-ccw", tr("Ask again"), () => send(said.retry)]);
   if (said.edit) out.push(["pencil", tr("Edit"), () => editDialog(said.anchor, said.edit)]);
   if (isOwner() && said.last != null) out.push(["git-branch", tr("Fork from here"), () => forkFrom(said.last)]);
   return out;
+}
+
+// Reply in thread: the thread with the agent the message went to (or its author), or Open thread
+// once there is one. Off for a message that went to no agent.
+function threadAction(said) {
+  const channel = channelOf(state.channel);
+  const m = channel && state.view?.messages.find((x) => x.id === (said.reply ?? said.anchor));
+  if (!m || m.thread != null) return null;
+  const id = `thread-${said.anchor}`;
+  const agent = threadAgentFor(m, channel);
+  if (agent == null) return ["messages-square", tr("Reply in thread"), () => {}, tr("Mention an agent to start a thread."), id];
+  const open = (state.data.threads || []).find((t) => !t.archived && t.agent === agent && (said.ids || [m.id]).includes(t.parent));
+  return open ? ["messages-square", tr("Open thread"), () => openThread(open.id), null, id]
+    : ["messages-square", tr("Reply in thread"), () => replyInThread(m), null, id];
 }
 
 // A new chat with this one's agents and its history up to `message`, opened.
@@ -2101,6 +2210,16 @@ function drawChip() {
     }), el("span", { class: "faint" }, state.several.length < 2 ? tr("Pick two or three.") : trn(state.several.length, "Each of the {n} tries on its own.", "Each of the {n} tries on its own.")));
   }
   drawSteer();
+  // In a thread: what's sent starts a thread with the one agent it goes to; never with Ask several.
+  const threadChip = $("thread-chip");
+  threadChip.hidden = !channel || !channel.members.length;
+  const many = mentionsSeveral(channel);
+  if (many) state.inThread = false;
+  threadChip.disabled = many;
+  threadChip.title = many ? tr("A thread is with one agent. Mention just one.") : trf("Start a thread with the agent this goes to; the chat stays free ({keys})", { keys: keyLabel("⇧⌘Return") });
+  threadChip.classList.toggle("picked", Boolean(state.inThread));
+  threadChip.setAttribute("aria-pressed", String(Boolean(state.inThread)));
+  threadChip.replaceChildren(icon("messages-square", 13), el("span", {}, tr("In a thread")));
   const planChip = $("plan-chip");
   planChip.classList.toggle("picked", Boolean(state.plan));
   planChip.setAttribute("aria-pressed", String(Boolean(state.plan)));
@@ -2115,9 +2234,22 @@ function drawChip() {
   chip.replaceChildren(icon("sparkles", 13), el("span", {}, label));
 }
 
+// Whether the message being written mentions more than one agent (or @all).
+function mentionsSeveral(channel) {
+  if (!channel) return false;
+  const named = [...$("text").value.matchAll(/(?:^|[^\w-])@([A-Za-z][\w.-]*)/g)].map((m) => m[1].toLowerCase());
+  return named.includes("all") || channel.members.filter((id) => named.includes((agentName(id) || "").toLowerCase())).length > 1;
+}
+$("thread-chip").addEventListener("click", () => {
+  state.inThread = !state.inThread;
+  if (state.inThread) state.several = null;
+  drawChip();
+  $("text").focus();
+});
 $("several-chip").addEventListener("click", () => {
   const channel = channelOf(state.channel);
   state.several = state.several ? null : (channel?.members || []).slice(0, 2);
+  if (state.several) state.inThread = false;
   drawChip();
   $("text").focus();
 });
@@ -2205,12 +2337,17 @@ function drawReplying() {
 // Where what's being written goes: as the core routes it.
 function routeText(channel) {
   if (!channel) return "";
+  if (state.inThread) {
+    if (mentionsSeveral(channel)) return tr("A thread is with one agent. Mention just one.");
+    const agent = chipAgent(channel);
+    return agent != null ? trf("Starts a thread with {name}. The chat stays free.", { name: agentName(agent) }) : tr("Mention an agent to start a thread.");
+  }
   const target = steerTarget(channel);
   // As the desktop: the steering line only while it can steer, or on a workflow's step.
   const workflow = target != null ? stepWorkflow(channel, target) : null;
   if (target != null && (workflow || !steerBlock(channel, target))) {
     return workflow ? trf("{name} is on a step of “{workflow}”, so this waits its turn.", { name: agentName(target), workflow })
-      : trf("{name} is working: Return puts this in the queue, {keys} adds it to the work under way.", { name: agentName(target), keys: keyLabel("⌘Return") });
+      : trf("{name} is working: Return puts this in the queue, {keys} adds it to the work under way, {thread} starts a thread.", { name: agentName(target), keys: keyLabel("⌘Return"), thread: keyLabel("⇧⌘Return") });
   }
   const r = state.replying?.channel === channel.id ? state.replying : null;
   if (channel.kind === "group" && r?.agent != null && channel.members.includes(r.agent)) {
@@ -2271,7 +2408,7 @@ function openMenu(items, x, y) {
   closeMessageMenu();
   messageMenu = el("div", { class: "message-menu", role: "menu", style: `left:${x}px;top:${y}px` },
     items.map((item) => item == null ? el("div", { class: "menu-line", role: "separator" })
-      : el("button", { type: "button", role: "menuitem", id: item[3], onclick: () => { closeMessageMenu(); item[2](); } }, item[0] ? icon(item[0], 15) : el("span", { class: "menu-gap" }), item[1])));
+      : el("button", { type: "button", role: "menuitem", id: item[3], disabled: Boolean(item[4]), title: item[4] || null, onclick: () => { closeMessageMenu(); item[2](); } }, item[0] ? icon(item[0], 15) : el("span", { class: "menu-gap" }), item[1])));
   document.body.append(messageMenu);
   // Kept inside the window.
   const box = messageMenu.getBoundingClientRect();
@@ -2279,7 +2416,7 @@ function openMenu(items, x, y) {
   if (box.bottom > innerHeight) messageMenu.style.top = `${Math.max(4, innerHeight - box.height - 4)}px`;
 }
 function openMessageMenu(said, x, y) {
-  openMenu(messageActions(said).map(([name, label, act]) => [name, label, () => act(null)]), x, y);
+  openMenu(messageActions(said).map(([name, label, act, off, id]) => [name, label, () => act(null), id && `menu-${id}`, off]), x, y);
 }
 // A right-click on `node` opens `items()` there.
 function withMenu(node, items) {
@@ -2304,9 +2441,13 @@ document.addEventListener("click", (event) => { if (messageMenu && !messageMenu.
 // a Remove button waiting for its second press.
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;
+  const open = Boolean(messageMenu) || palette.open || state.confirmRemove != null;
   closeMessageMenu();
   if (palette.open) closePalette();
   if (state.confirmRemove != null) confirmRemove(null);
+  // Then an open thread closes (in a narrow window: back to the chat), unless the Escape was
+  // someone's typing.
+  if (!open && !$("dialog").open && !typing(event.target) && threadOpen()) closeThread();
 });
 
 function block(b, channel) {
@@ -2315,6 +2456,7 @@ function block(b, channel) {
     case "mine": return tag(el("div", { class: "mine" }, replyQuote(b.m), b.m.body.text ? el("div", { class: "bubble" }, b.m.body.text) : null,
       files(b.m.body.attachments), el("span", { class: "time-row" }, steeredMark(b.m), editedMark(b.m), el("span", { class: "time", title: new Date(b.m.at).toLocaleString(dateLocale()) }, clock(b.m.at)))), b.m);
     case "event": return tag(event(b.m), b.m);
+    case "reports": return reportsBlock(b.items.map((item) => item.m));
     default: {
       const a = b.author;
       const face = a.kind === "agent" ? agentFace(a.id, 32) : a.kind === "person" ? avatar("person", a.id, a.name, 32) : avatar("person", 0, "?", 32);
@@ -2674,7 +2816,7 @@ function working(channel) {
       s.queued ? trn(s.queued, "{name} is paused. {n} thing waits.", "{name} is paused. {n} things wait.", { name: agentName(s.agent) })
         : trf("{name} is paused.", { name: agentName(s.agent) }),
       isOwner() ? el("button", { type: "button", id: `resume-${s.agent}`, onclick: () => run({ command: "pause_agent", agent: s.agent, paused: false }) }, tr("Resume")) : null)));
-  return [...busyRows, ...heldRows, ...stoppedRows, ...pausedRows, ...channel.sessions.map((s) => queueList(channel, s)).filter(Boolean)];
+  return [...busyRows, ...threadRows(channel), ...heldRows, ...stoppedRows, ...pausedRows, ...channel.sessions.map((s) => queueList(channel, s)).filter(Boolean)];
 }
 
 // What waits for an agent here, first in line first: move it, run it now, or take it out.
@@ -2682,7 +2824,8 @@ function queueList(channel, session) {
   const items = session.waiting || [];
   if (!items.length) return null;
   const agent = agentOf(session.agent);
-  const steer = (command, item, extra = {}) => run({ command, channel: channel.id, item, ...extra });
+  // In a thread's pane, `channel` is the thread's place (threads.js), and the commands say which.
+  const steer = (command, item, extra = {}) => run({ command, channel: channel.id, item, thread: channel.thread ?? undefined, ...extra });
   const from = (w) => w.kind === "handoff" && w.from ? trf("From {name}", { name: w.from })
     : w.kind === "resume" ? tr("Carrying on") : (w.from || tr("You"));
   const busy = session.status === "Working" || session.status === "Starting";
@@ -2694,7 +2837,7 @@ function queueList(channel, session) {
     ? el("button", { type: "button", class: "ghost", id: `pause-${session.agent}`, title: agent?.paused ? null : tr("Let it finish this turn, then start nothing new until resumed"),
       onclick: () => run({ command: "pause_agent", agent: session.agent, paused: !agent?.paused }) }, agent?.paused ? tr("Resume") : tr("Pause"))
     : null;
-  return el("div", { class: "queue", id: `queue-${session.agent}` },
+  return el("div", { class: "queue", id: channel.thread != null ? `queue-${session.agent}-thread-${channel.thread}` : `queue-${session.agent}` },
     el("div", { class: "queue-head" }, agentFace(session.agent, 18),
       el("span", {}, trn(items.length, "{n} waits for {name}", "{n} wait for {name}", { name: agentName(session.agent) })), pause),
     items.map((w, i) => el("div", { class: "queue-item", id: `queued-${w.id}` },
@@ -3010,6 +3153,20 @@ $("composer").addEventListener("submit", async (event) => {
   keepDrafts();
   // A model picked for this message, while it goes to one agent.
   // Asked of several at once: each on its own, compared on a card.
+  // In a thread: the message goes in the chat as where the thread starts, and its pane opens.
+  if (state.inThread) {
+    state.inThread = false;
+    drawChip();
+    const outcome = await run({ command: "start_thread", channel, text, attachments: attached.map((a) => a.id), agent: chipAgent(channelOf(channel)) ?? undefined });
+    if (!outcome) return restoreDraft(channel, text, replying, attached);
+    if (outcome.ThreadStarted) {
+      state.thread = outcome.ThreadStarted;
+      state.threadDraft = null;
+      state.threadView = null;
+      refresh();
+    }
+    return;
+  }
   const several = state.several?.length >= 2 ? state.several : null;
   if (several) {
     state.several = null;
@@ -3144,7 +3301,8 @@ async function steerMessage() {
 // The cards opened here but not asked yet, and the one in front, by chat (in memory).
 // `recent`: the agents asked, the latest last, as seen here (the server doesn't say when).
 const asides = { open: new Map(), front: new Map(), refused: new Map(), recent: [] };
-const sideQuestions = (channel) => (state.data?.side_questions || []).filter((q) => q.channel === channel);
+// Those asked about a thread show in its pane instead (threads.js).
+const sideQuestions = (channel) => (state.data?.side_questions || []).filter((q) => q.channel === channel && q.thread == null);
 // The agents with a card in `channel`: asked (the server's), then opened here.
 function asideAgents(channel) {
   const out = sideQuestions(channel).map((q) => q.agent);
@@ -3543,6 +3701,7 @@ const SHORTCUTS = [
   [mark("Return"), mark("Send; ⇧Return starts a new line")],
   [mark("⌘Return"), mark("While the one agent a message goes to is working, add the message to what it's doing")],
   [mark("⌥Return"), mark("Ask the agent on the side; only you see the answer")],
+  [mark("⇧⌘Return"), mark("Start a thread with the agent the message goes to; the chat stays free")],
   [mark("↑"), mark("In an empty message box, bring back your last message")],
   [mark("Esc"), mark("Close a menu or a side answer. In an empty message box, stop the agents working here")],
   [mark("⇧⌘B"), mark("Show or hide the list")],
@@ -3620,6 +3779,14 @@ $("text").addEventListener("keydown", (event) => {
   if (event.key === "ArrowUp" && empty && state.view) {
     const last = [...state.view.messages].reverse().find((m) => isMine(m) && m.body.type === "user" && m.body.text?.trim());
     if (last) { event.preventDefault(); putInComposer(last.body.text); }
+    return;
+  }
+  if (event.key === "Enter" && event.shiftKey && !event.isComposing && (event.metaKey || event.ctrlKey)) {
+    event.preventDefault();
+    if (mentionsSeveral(channel)) return sayHint(tr("A thread is with one agent. Mention just one."));
+    state.inThread = true;
+    state.several = null;
+    $("composer").requestSubmit();
     return;
   }
   if (event.key === "Enter" && !event.shiftKey && !event.isComposing && (event.metaKey || event.ctrlKey)) {
@@ -4026,6 +4193,21 @@ function agentDialog(agent, preset) {
     showBrowser();
   });
   showBrowser();
+  // How many threads it works on at once: on a branch of its own only, since threads in one
+  // folder would change the same files.
+  const atOnce = el("input", { id: "agent-threads-at-once", type: "number", min: 1, max: 8, step: 1, value: agent?.threads_at_once ?? 3 });
+  const atOnceHelp = el("p", { class: "help", id: "agent-threads-at-once-help" });
+  const showAtOnce = () => {
+    const who = name.value.trim() || tr("It");
+    atOnce.disabled = !isolated.checked;
+    if (!isolated.checked) atOnce.value = 1;
+    else if (Number(atOnce.value) < 1 || atOnce.value === "") atOnce.value = agent?.threads_at_once > 1 ? agent.threads_at_once : 3;
+    atOnceHelp.textContent = isolated.checked ? trf("How many threads {name} works on at the same time. More wait their turn.", { name: who })
+      : trf("{name} works without a branch of its own, so its threads run one at a time: they'd change the same files.", { name: who });
+  };
+  isolated.addEventListener("change", showAtOnce);
+  name.addEventListener("input", showAtOnce);
+  showAtOnce();
   const showReview = () => { reviewPart.hidden = !isolated.checked; };
   isolated.addEventListener("change", showReview);
   showReview();
@@ -4049,6 +4231,7 @@ function agentDialog(agent, preset) {
     el("label", { class: "check" }, isolated, " ", tr("Work on a branch of its own")),
     el("p", { class: "help" }, tr("When the folder is in a git repository, the agent works on its own branch, in a copy of its own, so agents never touch each other's files. You merge its work when it's ready.")),
     reviewPart,
+    el("label", { for: atOnce.id }, tr("Threads at once")), atOnce, atOnceHelp,
     el("label", { class: "check" }, planFirst, " ", tr("Plan before acting")),
     el("p", { class: "help" }, tr("What people ask, it first answers with a plan, and changes nothing until someone approves it.")),
     el("label", { class: "check" }, browser, " ", tr("Can use the browser")),
@@ -4070,6 +4253,8 @@ function agentDialog(agent, preset) {
       // Chat-only providers take no tools, so no browser.
       browser: browser.checked && !["ollama", "open_ai"].includes(k),
       browse: browser.checked && browse.checked,
+      // Kept as it was while it has no branch of its own: it runs one at a time then anyway.
+      threads_at_once: isolated.checked ? Math.min(8, Math.max(1, Math.round(Number(atOnce.value) || 3))) : (agent?.threads_at_once ?? 3),
     };
     const command = agent ? { command: "update_agent", agent: agent.id, spec } : { command: "create_agent", spec };
     const answer = await api("/api/command", { method: "POST", body: JSON.stringify(command) });
@@ -4139,7 +4324,7 @@ async function addApp(app) {
     const spec = {
       name: a.name, instructions: a.instructions, provider: a.provider, folder: a.folder, fallback: a.fallback ?? null,
       effort: a.effort ?? null, look: a.look, isolated: a.isolated, needs_review: a.needs_review, plan_first: a.plan_first,
-      mcp_servers: [...(a.mcp_servers || []), app.mcp],
+      threads_at_once: a.threads_at_once ?? 3, mcp_servers: [...(a.mcp_servers || []), app.mcp],
     };
     if (!(await run({ command: "update_agent", agent: id, spec }))) return;
   }

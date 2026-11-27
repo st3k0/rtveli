@@ -173,11 +173,11 @@ impl Core {
             )
         };
         // Said in the chat, and heard by the agent as that message.
-        let conversation = self.conversations.get_mut(&channel).ok_or(CoreError::NoSuchQuestion)?;
+        let conversation = self.conversations.get_mut(&(channel, None)).ok_or(CoreError::NoSuchQuestion)?;
         let id = conversation
             .push(&self.store, rtveli_model::Author::System, rtveli_model::MessageBody::Notice { text: said })?
             .id;
-        let key = SessionKey { agent, channel };
+        let key = SessionKey::main(agent, channel);
         self.queue.push_back(key, Work::Message { id, text, from: None, model: None, plan: false });
         self.start_next(key);
         Ok(())

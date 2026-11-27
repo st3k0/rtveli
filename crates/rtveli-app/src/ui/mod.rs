@@ -36,6 +36,7 @@ mod shortcuts;
 mod sidebar;
 mod skills;
 pub mod style;
+mod thread;
 pub mod time;
 mod topbar;
 mod usage;
@@ -297,11 +298,19 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     // the chat (with its details) raised on a card.
     // The card keeps a gap to the window's right and bottom edges: padding here, so its own
     // height (all that's left) never runs past the window.
+    // The window's width as layout gives it, on the first frame too (before `window_resized`
+    // hears of it), so a narrow window never lays out a frame as a wide one.
+    let narrow = cx.layout_with("root", |r| r[2]).map_or_else(|| app.is_narrow(), |w| w < crate::app::NARROW);
+    let thread = app.thread_shown();
+    let right_shown = if narrow { app.right_floating } else { app.right.is_open() };
+    // In a narrow window the list folds away while the details or a thread are open, so the
+    // chat (or the thread in its place) keeps the room to be read.
+    let fold_list = narrow && app.pane == Pane::Chat && (thread || app.right_floating);
     let mut panes =
         row().key("panes").w_full().grow(1.0).min_h(0.0).pr(CARD_GAP).pb(CARD_GAP).child(rail::view(app, k));
     // The board, the Marketplace and Usage take the list's place: they have room for every column
     // then.
-    if app.left.is_open() && !matches!(app.pane, Pane::Board | Pane::Market | Pane::Usage) {
+    if app.left.is_open() && !matches!(app.pane, Pane::Board | Pane::Market | Pane::Usage) && !fold_list {
         let list = if app.pane == Pane::Settings { settings::nav(app, k) } else { sidebar::view(app, k) };
         // With Transparency on the list has a tint of its own, so it's a card as the chat is:
         // rounded, edged, and kept the chat's gap from it (the row keeps the bottom one).
@@ -328,12 +337,12 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
         ));
     }
     let details = match (app.pane, app.selected_channel()) {
-        (Pane::Chat, Some(channel)) if app.right_shown() => {
+        (Pane::Chat, Some(channel)) if right_shown && !thread => {
             Some(details::view(app, channel, k).fill(style::side_fill(k)))
         }
         _ => None,
     };
-    let main = main_pane(app, k, cx);
+    let main = main_pane(app, k, cx, narrow && thread);
     // The browser takes the details' place beside whatever's open, and stays as chats change.
     let inside = if app.browser_fits() {
         let panel = browser::view(app, k);
@@ -346,9 +355,21 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
             panel,
             k,
         ))
+    } else if let (true, false, Some(channel)) = (thread, narrow, app.selected_channel()) {
+        // The thread takes the details' place while it's open.
+        let pane = thread::pane(app, channel, false, k).fill(style::side_fill(k));
+        row().w_full().grow(1.0).min_h(0.0).child(main).child(panes::docked(
+            "thread-pane",
+            tr("Width of the thread"),
+            &app.thread.pane,
+            |s: &mut App| &mut s.thread.pane,
+            false,
+            pane,
+            k,
+        ))
     } else {
         match details {
-            Some(details) if app.is_narrow() => {
+            Some(details) if narrow => {
                 // Floating over the chat from the right edge, under its header, so the header's
                 // button that hides it stays in reach.
                 let float = style::float(el())
@@ -404,6 +425,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     overlays.extend(context::overlays(app, k));
     overlays.extend(chat::model_overlays(app, k));
     overlays.extend(activity::overlays(app, k));
+    overlays.extend(thread::overlays(app, k));
     overlays.extend(workflow_palette::overlays(app, k));
     overlays.extend(workflow_fields::overlays(app, k));
     rune_kit::root(base, overlays)
@@ -413,8 +435,10 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
 const CARD_GAP: f32 = 8.0;
 const CARD_RADIUS: f32 = 12.0;
 
-fn main_pane(app: &App, k: &Kit, cx: &Cx<App>) -> El {
+/// The card's main pane. `thread_here`: a narrow window's open thread, in the chat's place.
+fn main_pane(app: &App, k: &Kit, cx: &Cx<App>, thread_here: bool) -> El {
     let body = match (app.pane, app.selected_channel()) {
+        (Pane::Chat, Some(channel)) if thread_here => thread::pane(app, channel, true, k),
         (Pane::Chat, Some(channel)) => chat::view(app, channel, k),
         (Pane::ChannelEditor, _) => channel_editor::view(app, k),
         (Pane::WorkflowEditor, _) => workflow_editor::view(app, k, cx),

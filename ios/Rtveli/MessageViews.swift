@@ -6,6 +6,9 @@ struct BlockView: View {
     @Environment(WorkspaceStore.self) private var store
     let block: Block
     let channel: ChannelState
+    /// The thread it's in; nil in the main chat. Threads are one level deep, so a thread's
+    /// messages offer no thread of their own, and no quote or fork from the main chat.
+    var thread: ThreadID? = nil
 
     var body: some View {
         switch block {
@@ -14,12 +17,23 @@ struct BlockView: View {
                 .frame(maxWidth: .infinity).padding(.top, 4)
         case .mine(let message):
             MineView(message: message)
-                .contextMenu { actions(text: message.body.text ?? "", reply: message, last: message.id) }
+                .contextMenu {
+                    actions(text: message.body.text ?? "", reply: message, last: message.id)
+                    threadAction(from: [message.id], parent: message.id, agent: agentFor(message))
+                }
         case .event(let message):
             EventView(message: message, channel: channel)
         case .turn(let turn):
             TurnView(turn: turn, channel: channel)
-                .contextMenu { actions(text: turn.words, reply: replyTarget(turn), last: turn.messages.last?.id) }
+                .contextMenu {
+                    actions(text: turn.words, reply: replyTarget(turn), last: turn.messages.last?.id)
+                    if let parent = replyTarget(turn) ?? turn.messages.last {
+                        threadAction(
+                            from: turn.messages.map(\.id), parent: parent.id, agent: turn.author.agentID ?? agentFor(parent))
+                    }
+                }
+        case .reports(let reports):
+            ReportsView(reports: reports)
         }
     }
 
@@ -33,20 +47,62 @@ struct BlockView: View {
                 Label(tr("Copy"), systemImage: "doc.on.doc")
             }
         }
-        if let reply {
+        if let reply, thread == nil {
             Button {
                 store.reply(to: reply)
             } label: {
                 Label(tr("Reply"), systemImage: "arrowshape.turn.up.left")
             }
         }
-        if let last, store.snapshot?.isOwner == true {
+        if let last, thread == nil, store.snapshot?.isOwner == true {
             Button {
                 Task { await store.fork(channel.id, from: last) }
             } label: {
                 Label(tr("Fork from here"), systemImage: "arrow.triangle.branch")
             }
         }
+    }
+
+    /// Reply in thread: a side conversation with `agent` from `parent`, or Open thread when one
+    /// with it already started from any of `messages`. Off, saying why, when the message went to
+    /// no agent. Only in the main chat.
+    @ViewBuilder private func threadAction(from messages: [MessageID], parent: MessageID, agent: AgentID?) -> some View {
+        if thread == nil {
+            let open = agent.flatMap { agent in messages.lazy.compactMap { store.snapshot?.thread(from: $0, agent: agent) }.first }
+            if let open {
+                Button {
+                    store.openThread(open.id)
+                } label: {
+                    Label(tr("Open thread"), systemImage: "bubble.left.and.text.bubble.right")
+                }
+                .accessibilityIdentifier("open-thread-\(open.id)")
+            } else if let agent {
+                Button {
+                    store.replyInThread(parent, in: channel.id, agent: agent)
+                } label: {
+                    Label(tr("Reply in thread"), systemImage: "bubble.left.and.text.bubble.right")
+                }
+                .accessibilityIdentifier("thread-\(parent)")
+            } else {
+                Button {} label: {
+                    Label {
+                        Text(tr("Reply in thread"))
+                        Text(tr("Mention an agent to start a thread."))
+                    } icon: {
+                        Image(systemName: "bubble.left.and.text.bubble.right")
+                    }
+                }
+                .disabled(true)
+            }
+        }
+    }
+
+    /// The agent a person's message went to, as the box works it out: the one it mentions, the
+    /// only one here, or the lead. Nil when it went to several, or nobody.
+    private func agentFor(_ message: Message) -> AgentID? {
+        if let agent = message.author.agentID { return agent }
+        guard let snapshot = store.snapshot else { return nil }
+        return chipAgent(in: channel, text: message.body.text ?? "", replyingTo: nil, snapshot: snapshot)
     }
 
     /// A reply answers the turn's last words.
@@ -57,6 +113,114 @@ struct BlockView: View {
             default: false
             }
         }
+    }
+}
+
+/// Threads' reports back to the main chat: one muted line each, with Open thread while the
+/// thread is there. Several in a row are one card, "3 threads finished", so a batch reads as one
+/// event.
+private struct ReportsView: View {
+    @Environment(WorkspaceStore.self) private var store
+    let reports: [Message]
+
+    var body: some View {
+        if reports.count == 1, let report = reports.first {
+            line(report)
+                .padding(.leading, 42)
+                .accessibilityIdentifier("thread-report-\(report.id)")
+        } else {
+            HeadedCard {
+                Image(systemName: "bubble.left.and.text.bubble.right")
+                Text(trn(reports.count, "{n} thread finished", "{n} threads finished"))
+                Spacer(minLength: 4)
+                if let last = reports.last { Text(Clock.time(last.at)).foregroundStyle(Theme.faint) }
+            } content: {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(reports) { report in line(report) }
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("thread-reports-\(reports.first?.id ?? 0)")
+        }
+    }
+
+    private func line(_ report: Message) -> some View {
+        let thread: ThreadID? = if case .threadReport(let id, _, _, _) = report.body, store.snapshot?.thread(id) != nil { id } else { nil }
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
+            if let agent = report.author.agentID { agentFace(agent, in: store.snapshot, size: 16) }
+            Text(inlineMarkdown(reportLine(report))).font(Theme.small).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            if let thread {
+                Button(tr("Open thread")) { store.openThread(thread) }
+                    .font(Theme.smallStrong).buttonStyle(.borderless)
+                    .accessibilityIdentifier("thread-report-open-\(report.id)")
+            }
+        }
+    }
+}
+
+/// The threads that started from a message, under it: what each is about and how it stands.
+/// Three show; the rest fold into "2 more threads". Pressing one opens it.
+struct ThreadLines: View {
+    @Environment(WorkspaceStore.self) private var store
+    let channel: ChannelState
+    let messages: [MessageID]
+
+    @State private var all = false
+
+    var body: some View {
+        let threads = store.snapshot?.threads(under: messages, in: channel.id) ?? []
+        if !threads.isEmpty {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(all ? threads : Array(threads.prefix(3))) { thread in
+                    ThreadLine(thread: thread)
+                }
+                if !all, threads.count > 3 {
+                    Button {
+                        all = true
+                    } label: {
+                        Text(trn(threads.count - 3, "{n} more thread", "{n} more threads"))
+                            .font(Theme.small).foregroundStyle(Theme.accentInk)
+                            .padding(.horizontal, 10).frame(minHeight: 32)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("thread-lines-more-\(messages.first ?? 0)")
+                }
+            }
+            .padding(.leading, 42)
+        }
+    }
+}
+
+private struct ThreadLine: View {
+    @Environment(WorkspaceStore.self) private var store
+    let thread: ThreadInfo
+
+    var body: some View {
+        let snapshot = store.snapshot
+        let asking = thread.state == .asking
+        Button {
+            store.openThread(thread.id)
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "bubble.left.and.text.bubble.right").font(.system(size: 13)).foregroundStyle(Theme.muted)
+                Text(thread.title).font(Theme.text).foregroundStyle(Theme.ink).lineLimit(1)
+                if asking { Circle().fill(Theme.waiting).frame(width: 6, height: 6) }
+                Text(snapshot?.threadLine(thread) ?? "").font(Theme.small)
+                    .foregroundStyle(asking ? Theme.warn : Theme.muted).lineLimit(1)
+                Spacer(minLength: 0)
+                if thread.state == .working {
+                    ProgressView().controlSize(.mini)
+                    agentFace(thread.agent, in: snapshot, size: 16)
+                }
+            }
+            .padding(.horizontal, 10).frame(minHeight: 32)
+            .background(Theme.tone.opacity(0.6), in: RoundedRectangle(cornerRadius: Theme.rowRadius))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("thread-line-\(thread.id)")
     }
 }
 

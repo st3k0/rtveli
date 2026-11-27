@@ -166,7 +166,7 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
     #expect(channel.channel == 1 && channel.complete && channel.earlier && channel.rev == 40)
     // A run of the server is a number over the whole 64 bits: more than a signed one holds.
     #expect(channel.epoch == 17_293_822_569_102_704_642)
-    #expect(channel.messages.map(\.id) == Array(100...119))
+    #expect(channel.messages.map(\.id) == Array(100...120))
 
     // Nothing the server sends today is unknown to the app.
     for message in channel.messages {
@@ -177,7 +177,7 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
     #expect(
         kinds == [
             "user", "agent", "thought", "tool", "handoff", "checkpoint", "workflow_step", "approval", "question",
-            "plan", "attempts", "notice", "error",
+            "plan", "attempts", "notice", "error", "thread_report",
         ])
     #expect(channel.messages.first { $0.id == 118 }?.body == .plan(
         text: "Open group bookings for the autumn",
@@ -237,6 +237,34 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
     #expect(byID[114]?.body == .question(text: "Which branch?", options: [], answer: Answer(text: "main", by: "Mirian")))
     #expect(byID[115]?.body == .notice(text: "Stopped."))
     #expect(byID[116]?.body == .error(text: "Claude Code stopped (exit code 1)"))
+    #expect(
+        byID[120]?.body
+            == .threadReport(thread: 4, title: "Fix CSV export", summary: "Export now quotes fields with commas.", outcome: "done"))
+    #expect(channel.thread == nil && channel.messages.allSatisfy { $0.thread == nil })
+}
+
+@Test func aThreadsMessagesReadAsAChannels() throws {
+    let thread = try decode(ChannelMessages.self, "thread_complete")
+    #expect(thread.channel == 1 && thread.thread == 4 && thread.complete && !thread.earlier)
+    #expect(thread.messages.map(\.id) == [131, 132] && thread.messages.allSatisfy { $0.thread == 4 })
+    let view = ChannelView(thread)
+    #expect(view.thread == 4)
+    #expect(view.merging(try decode(ChannelMessages.self, "channel_changes")) == nil, "the main chat's changes aren't the thread's")
+}
+
+@Test func threadsInTheStateRead() throws {
+    let snapshot = try decode(Snapshot.self, "snapshot")
+    #expect(snapshot.threads.map(\.id) == [4, 5])
+    let csv = try #require(snapshot.thread(4))
+    #expect(csv.channel == 1 && csv.parent == 117 && csv.agent == 1 && csv.title == "Fix CSV export")
+    #expect(csv.startedBy == .agent(id: 1, name: "Rusa") && csv.branch == "rtveli-threads/rusa/fix-csv-export")
+    #expect(csv.state == .done && csv.replies == 2 && csv.unread == 1 && !csv.archived)
+    #expect(csv.changes == DiffStat(files: 2, insertions: 12, deletions: 3) && csv.summary == "Export now quotes fields with commas.")
+    #expect(csv.sessions.map(\.agent) == [1])
+    let test = try #require(snapshot.thread(5))
+    #expect(test.archived && test.state == .asking && test.streaming == [134] && test.sessions.first?.queued == 1)
+    #expect(snapshot.agent(1)?.threadLimit == 1 && snapshot.agent(1)?.threadsShareFolder == true)
+    #expect(snapshot.agent(1)?.spec?.threadsAtOnce == 3)
 }
 
 @Test func changesAndEarlierPagesRead() throws {
@@ -281,6 +309,19 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
         .restartAgent(agent: 3, channel: 4),
         .continueOnce(agent: 3),
         .stopAll,
+        .startThread(channel: 1, parent: 117, agent: 2, text: "Check the other bookings too"),
+        .startThread(channel: 1, text: "@Rusa fix the CSV export", attachments: [9]),
+        .send(channel: 1, text: "Quote the commas too", thread: 4),
+        .steer(channel: 1, text: "Skip the empty rows", thread: 4),
+        .askSideQuestion(channel: 1, agent: 1, text: "Which rows broke it?", thread: 4),
+        .answerPermission(channel: 1, agent: 1, optionID: "allow", thread: 4),
+        .markRead(channel: 1, message: 132, thread: 4),
+        .stopThread(thread: 4),
+        .renameThread(thread: 4, title: "Fix the CSV export"),
+        .archiveThread(thread: 4),
+        .restoreThread(thread: 4),
+        .deleteThread(thread: 4),
+        .mergeThread(thread: 4),
         .runWorkflow(workflow: 2),
         .runWorkflow(workflow: 1, fromStep: 3),
         .createAgent(
@@ -317,6 +358,7 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
             .done, .other("AgentCreated"), .channelCreated(8), .other("WorkflowCreated"), .workflowHook(workflow: 3, token: "9c2e"),
             .other("RunStarted"),
             .other("TaskCreated"), .other("HookCreated"), .other("Imported"), .sent(to: [1, 2]), .sent(to: []),
+            .threadStarted(4),
         ])
 }
 

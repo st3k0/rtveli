@@ -5,6 +5,8 @@ public struct Alert: Equatable, Sendable {
     public var channel: ChannelID
     public var title: String
     public var body: String
+    /// The thread it's about, to open over its chat.
+    public var thread: ThreadID? = nil
 }
 
 /// What changed between one state and the next that's worth telling: an agent asking before it
@@ -17,6 +19,8 @@ public struct NotificationWatch: Sendable {
     private var approvals: Set<String> = []
     private var unread: [ChannelID: Int] = [:]
     private var pending: Set<ChannelID> = []
+    private var threadUnread: [ThreadID: Int] = [:]
+    private var threadPending: Set<ThreadID> = []
 
     public init() {}
 
@@ -75,6 +79,30 @@ public struct NotificationWatch: Sendable {
                 alerts.append(Alert(channel: channel.id, title: title, body: channel.preview?.text ?? ""))
             }
         }
+        // Threads: an agent asking in one, and news once its turn there is over. The chat's own
+        // alert for the same news, if any, is replaced by the thread's, which opens it.
+        for thread in snapshot.threads {
+            let place = snapshot.channel(thread.channel).map { $0.kind == .direct ? $0.name : "#" + $0.name } ?? ""
+            let name = snapshot.agentName(thread.agent)
+            let title = trf("{name} in {place} › {title}", ["name": name, "place": place, "title": thread.title])
+            for ask in thread.permissions {
+                let key = "thread \(thread.id):\(ask.agent):\(ask.request.title)"
+                if !asked.contains(key) {
+                    alerts.append(Alert(channel: thread.channel, title: title, body: ask.request.title, thread: thread.id))
+                }
+                asking.insert(key)
+            }
+            if thread.unread > threadUnread[thread.id] ?? 0 {
+                threadPending.insert(thread.id)
+            } else if thread.unread == 0 {
+                threadPending.remove(thread.id)
+            }
+            threadUnread[thread.id] = thread.unread
+            if threadPending.contains(thread.id), !thread.sessions.contains(where: { $0.status.isBusy }) {
+                threadPending.remove(thread.id)
+                alerts.append(Alert(channel: thread.channel, title: title, body: thread.summary ?? "", thread: thread.id))
+            }
+        }
         var waiting: Set<String> = []
         for workflow in snapshot.workflows {
             guard let run = workflow.run else { continue }
@@ -97,6 +125,7 @@ public struct NotificationWatch: Sendable {
         if !primed {
             primed = true
             pending.removeAll()
+            threadPending.removeAll()
             return []
         }
         return alerts

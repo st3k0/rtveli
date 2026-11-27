@@ -18,7 +18,12 @@ working, **Steer** beside Send adds it to the work under way instead of queueing
 the side** (the bubble with a question mark, or the agent's menu) asks an agent about the chat
 with the answer in a card only you see. What waits for a busy agent can go sooner or later, be
 steered in, run now or be taken out, and owners can pause the agent; holding a message offers
-**Fork from here** to owners. The chat's title opens its details: an agent's face, status and the
+**Fork from here** to owners, and **Reply in thread** (or **Open thread**) to anyone. Under a
+message, a line says how each of its threads stands ("1 reply · Rusa is working", "Done · 4
+replies"), and tapping it opens the thread's screen: its history, a message box with **Steer**,
+**Stop** and **Ask on the side**, and a **…** menu to rename, archive or restore it (and, for
+owners, delete it). The reports threads post show in the chat, and a notification from a thread
+opens it. The chat's title opens its details: an agent's face, status and the
 step it's on while it works, with Pause and **Export chat…** in its … menu; a channel's members
 and how each is. A drawer over the chats opens the workflows (how each starts, such as **Mondays at 09:00** or
 **New issues in st3k0/rtveli**, or what's wrong, such as **GitHub isn't signed in**; how a run
@@ -31,8 +36,9 @@ agents to start from, skills), and Settings has **Help**: the documentation, rep
 and what's new. Holding a chat, an agent or a workflow opens its menu, as a right-click does on the
 desktop; owners can edit an agent (its look, name, instructions, provider, model, folder, branch
 and planning; the rest stays as it was) or a channel from that menu or the details' … menu. Not yet: the task board, branch
-review, editing workflows (and their templates, import, export and **Run from this step**), budgets
-and people.
+review (and merging a thread), editing workflows (and their templates, import, export and **Run
+from this step**), budgets and people; for threads, the **Threads at once** setting, the threads
+in a chat's details and the strip's rows for them.
 
 ## Layout
 

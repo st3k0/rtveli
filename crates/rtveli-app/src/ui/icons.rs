@@ -81,6 +81,7 @@ pub static PIN_OFF: Icon = Icon { name: "lucide-pin-off", view: 24.0, body: r#"<
 pub static DOWNLOAD: Icon = Icon { name: "lucide-download", view: 24.0, body: r#"<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><path d="M7 10 L12 15 L17 10" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><line x1="12" x2="12" y1="15" y2="3" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>"# };
 pub static UPLOAD: Icon = Icon { name: "lucide-upload", view: 24.0, body: r#"<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><path d="M17 8 L12 3 L7 8" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><line x1="12" x2="12" y1="3" y2="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>"# };
 pub static PLAY: Icon = Icon { name: "lucide-play", view: 24.0, body: r#"<path d="M6 3 L20 12 L6 21 L6 3Z" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>"# };
+pub static MESSAGES_SQUARE: Icon = Icon { name: "lucide-messages-square", view: 24.0, body: r#"<path d="M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><path d="M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>"# };
 
 /// Every icon, for tests and previews.
 pub static ALL: &[&Icon] = &[
@@ -158,4 +159,5 @@ pub static ALL: &[&Icon] = &[
     &DOWNLOAD,
     &UPLOAD,
     &PLAY,
+    &MESSAGES_SQUARE,
 ];

@@ -13,7 +13,7 @@ impl Core {
     /// The whole chat, as Markdown.
     pub fn export_chat(&self, channel: ChannelId) -> Result<String, CoreError> {
         let chat = self.channel(channel).ok_or(StoreError::NoSuchChannel(channel))?;
-        let messages = self.store.recent_messages(channel, usize::MAX)?;
+        let messages = self.store.recent_messages(channel, None, usize::MAX)?;
         Ok(chat_markdown(chat, &messages, &self.tz, Timestamp::now()))
     }
 }
@@ -113,6 +113,7 @@ fn body(message: &Message, who: &str) -> String {
             }
             out
         }
+        MessageBody::ThreadReport { title, summary, outcome, .. } => format!("*{}*", outcome.line(who, title, summary)),
         MessageBody::Attempts { text, attempts, kept, by } => {
             let mut out = format!("**Asked of several:** {}", text.trim());
             for attempt in attempts {

@@ -47,6 +47,19 @@ pub enum Trigger<'a> {
     /// A person asks the agent something on the side, in a session of its own: the answer goes
     /// to them alone.
     Aside { text: &'a str, from: Option<&'a str> },
+    /// The agent split its work with `start_threads`, and this thread's piece is this.
+    Brief(&'a str),
+    /// Every thread of the agent's `start_threads` call is done: their reports, a line each.
+    ThreadsDone(&'a str),
+}
+
+/// What a session in a thread is told about where it is.
+#[derive(Clone, Copy, Debug)]
+pub struct InThread<'a> {
+    /// What the thread is for.
+    pub title: &'a str,
+    /// The chat's messages up to the one the thread started from, for its first prompt.
+    pub before: &'a [Message],
 }
 
 /// What a person's steering says to an agent whose turn takes it as it runs.
@@ -111,6 +124,10 @@ pub const PAGES: &str = "\nYou have a web browser beside the chat, where the use
      why one fails. Pages on this computer (localhost) open at once; another site needs the user's yes, which \
      open_page asks for. Never type passwords or card numbers: ask the user to.\n";
 
+/// What an agent in a chat's main conversation is told about threads, with the team tools.
+pub const THREADS: &str = "For unrelated pieces of work that can run at the same time, start_threads starts each \
+     in a thread of its own here, and list_threads shows them; each reports back when done.\n";
+
 /// Everything a turn's prompt is built from.
 pub struct Prompt<'a> {
     pub agent: &'a Agent,
@@ -136,6 +153,8 @@ pub struct Prompt<'a> {
     /// what the agent hasn't seen. The trigger's own message is left out by the caller.
     pub history: &'a [Message],
     pub trigger: Trigger<'a>,
+    /// The thread the session works in; `None` in the main chat.
+    pub thread: Option<InThread<'a>>,
 }
 
 impl Prompt<'_> {
@@ -149,6 +168,7 @@ impl Prompt<'_> {
             return self.trigger_text();
         }
         if direct
+            && self.thread.is_none()
             && !self.browser
             && !self.pages
             && instructions.is_empty()
@@ -184,6 +204,18 @@ impl Prompt<'_> {
                 );
             }
             self.describe_memory(&mut prompt);
+            if let Some(thread) = &self.thread {
+                let place =
+                    if direct { "your chat with the user".to_string() } else { format!("#{}", self.channel.name()) };
+                let _ = write!(
+                    prompt,
+                    "\nYou're in a thread of {place}, \u{201c}{}\u{201d}: a side conversation that runs beside the \
+                     main chat, in a session of its own. Keep to what the thread is for; your replies stay in it. When \
+                     you're done, the main chat gets one line from you, the first line of your last reply, so make it \
+                     say what you did.\n",
+                    thread.title
+                );
+            }
             if !direct {
                 self.describe_channel(&mut prompt);
             } else if self.team_tools {
@@ -194,6 +226,9 @@ impl Prompt<'_> {
                      They come from the MCP server named rtveli; your program may show them under a longer name \
                      with rtveli in it.\n",
                 );
+                if self.thread.is_none() {
+                    prompt.push_str(THREADS);
+                }
             }
             if self.browser {
                 prompt.push_str(BROWSER);
@@ -202,13 +237,29 @@ impl Prompt<'_> {
                 prompt.push_str(PAGES);
             }
         }
+        let before: Vec<String> = match &self.thread {
+            Some(thread) if self.fresh => thread.before.iter().filter_map(|m| history_line(m, self.agent)).collect(),
+            _ => Vec::new(),
+        };
+        if !before.is_empty() {
+            let chat = if direct { "your chat with the user".to_string() } else { format!("#{}", self.channel.name()) };
+            let _ = write!(prompt, "\nThe conversation in {chat} up to where this thread started:\n");
+            for line in &before {
+                prompt.push_str(line);
+                prompt.push('\n');
+            }
+        }
         if !lines.is_empty() {
-            let heading = match (self.fresh, direct) {
-                (true, true) => "Your conversation with the user so far, restored from Rtveli's history:".to_string(),
-                (true, false) => {
+            let heading = match (self.fresh, direct, self.thread.is_some()) {
+                (true, _, true) => "This thread so far:".to_string(),
+                (false, _, true) => "New in this thread since your last turn:".to_string(),
+                (true, true, false) => {
+                    "Your conversation with the user so far, restored from Rtveli's history:".to_string()
+                }
+                (true, false, false) => {
                     format!("The conversation in #{} so far, restored from Rtveli's history:", self.channel.name())
                 }
-                (false, _) => format!("New in #{} since your last turn:", self.channel.name()),
+                (false, _, false) => format!("New in #{} since your last turn:", self.channel.name()),
             };
             let skip = lines.len().saturating_sub(HISTORY_MESSAGES);
             let _ = write!(prompt, "\n{heading}\n");
@@ -269,6 +320,9 @@ impl Prompt<'_> {
                  with rtveli in it. Hand off work that fits another agent's role better than yours, with a task that stands on its \
                  own. Don't hand work back and forth. Your reply at the end of each turn is posted in the channel.\n",
             );
+            if self.thread.is_none() {
+                prompt.push_str(THREADS);
+            }
             if self.leads() {
                 prompt.push_str(
                     "You lead this channel: messages that mention nobody come to you. Do small things yourself. \
@@ -329,6 +383,14 @@ impl Prompt<'_> {
                 "While you were working, {} added this to the task:\n{text}\n\nTake it into account, and carry on \
                  with the same task if anything is left to do.",
                 from.unwrap_or("the user")
+            ),
+            Trigger::Brief(text) => format!(
+                "You split your work into threads, and this one is yours:\n{text}\n\nDo it here, then reply with \
+                 what you did."
+            ),
+            Trigger::ThreadsDone(reports) => format!(
+                "Your threads are done. Their reports:\n{reports}\n\nCombine them for the people here: what got \
+                 done, what didn't, and anything that doesn't fit together."
             ),
             Trigger::Aside { text, from } => format!(
                 "{} asks you a side question. Answer it from the conversation above and what you can read. \
@@ -400,6 +462,10 @@ pub(crate) fn history_line(message: &Message, reader: &Agent) -> Option<String> 
                 .unwrap_or_default();
             format!("[{} were each asked: {}{kept}]", names.join(", "), clip(text))
         }
+        MessageBody::ThreadReport { title, summary, outcome, .. } => {
+            let line = outcome.line(&who, title, summary);
+            format!("[{} (in its thread)]", clip(&line))
+        }
         MessageBody::Question { text, answer, .. } => match answer {
             Some(answer) => format!("[{who} asked: {} ({} answered: {})]", clip(text), answer.by, clip(&answer.text)),
             None => format!("[{who} asked: {} (no answer yet)]", clip(text)),
@@ -447,7 +513,16 @@ mod tests {
     }
 
     fn message(author: Author, body: MessageBody) -> Message {
-        Message { id: MessageId(0), channel: ChannelId(1), author, at: Timestamp(0), body, spent: None, model: None }
+        Message {
+            id: MessageId(0),
+            channel: ChannelId(1),
+            author,
+            at: Timestamp(0),
+            body,
+            spent: None,
+            model: None,
+            thread: None,
+        }
     }
 
     fn by(agent: &Agent) -> Author {
@@ -471,6 +546,7 @@ mod tests {
             history: &[],
             trigger: Trigger::Message { text: "Fix the test", from: None },
             folder: None,
+            thread: None,
         };
         assert_eq!(prompt.render(), "Fix the test");
         assert_eq!(Prompt { fresh: false, ..prompt }.render(), "Fix the test");
@@ -516,6 +592,7 @@ mod tests {
             history: &[],
             trigger: Trigger::Workflow { workflow: "Release", text: "Fix it.", branched: Some(&failed), decide: false },
             folder: None,
+            thread: None,
         };
         assert!(prompt.render().ends_with(
             "asks you to do this:\nFix it.\n\nYou're here because step 2 didn't finish: the agent stopped\n\nWhen you \
@@ -545,6 +622,7 @@ mod tests {
                 decide: true,
             },
             folder: None,
+            thread: None,
         };
         assert_eq!(
             prompt.render(),
@@ -587,6 +665,7 @@ mod tests {
             history: &history,
             trigger: Trigger::Message { text: "Fix it", from: None },
             folder: None,
+            thread: None,
         };
         let expected = "You are Ada, an AI agent working for the user in the Rtveli app.\n\
             \nYour instructions:\nYou fix bugs. Be brief.\n\
@@ -612,6 +691,7 @@ mod tests {
             pages: false,
             branch: None,
             folder: Some(folder),
+            thread: None,
             memory: &[],
             fresh: true,
             history: &[],
@@ -654,6 +734,7 @@ mod tests {
             history: &[],
             trigger: Trigger::Message { text: "Fix it", from: None },
             folder: None,
+            thread: None,
         };
         let expected = "You are Ada, an AI agent working for the user in the Rtveli app.\n\
             \nWhat you remember from earlier sessions:\n- Tests run with cargo test\n\
@@ -687,6 +768,7 @@ mod tests {
             history: &history,
             trigger: Trigger::Message { text: "@Ada fix the sign-in test", from: None },
             folder: None,
+            thread: None,
         };
         let text = prompt.render();
         assert!(text.starts_with("You are Ada, an AI agent working with the user and other agents in the Rtveli app."));
@@ -717,6 +799,7 @@ mod tests {
             history: &[],
             trigger: Trigger::Message { text: "Check the dashboard", from: None },
             folder: None,
+            thread: None,
         };
         let expected = "You are Ada, an AI agent working for the user in the Rtveli app.\n\
             \nYou can use the user's web browser through the MCP server named browse. When a page needs a sign-in, \
@@ -745,6 +828,7 @@ mod tests {
             history: &[],
             trigger: Trigger::Message { text: "Check the booking page", from: None },
             folder: None,
+            thread: None,
         };
         let text = prompt.render();
         assert!(text.contains(
@@ -786,6 +870,7 @@ mod tests {
             history: &unseen,
             trigger: Trigger::Handoff { from: "Ada", task: "Review src/session.rs" },
             folder: None,
+            thread: None,
         };
         let expected = "\nNew in #launch since your last turn:\n\
             Ada: Fixed the expiry check.\n\
@@ -820,6 +905,7 @@ mod tests {
             history: &history,
             trigger: Trigger::Message { text: "next", from: None },
             folder: None,
+            thread: None,
         };
         let text = prompt.render();
         assert!(text.contains("(10 earlier messages left out)"));
@@ -848,6 +934,7 @@ mod tests {
             history: &[],
             trigger: Trigger::Steer { text: "Use the blue one.", from: None, interrupted },
             folder: None,
+            thread: None,
         };
         assert_eq!(
             prompt(true).render(),
@@ -880,6 +967,7 @@ mod tests {
             history: &history,
             trigger: Trigger::Aside { text: "Which test?", from: Some("Lela") },
             folder: None,
+            thread: None,
         };
         assert_eq!(
             prompt.render(),

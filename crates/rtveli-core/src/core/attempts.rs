@@ -90,7 +90,8 @@ impl Core {
                 start: None,
             })
             .collect();
-        let conversation = self.conversations.get_mut(&channel_id).ok_or(StoreError::NoSuchChannel(channel_id))?;
+        let conversation =
+            self.conversations.get_mut(&(channel_id, None)).ok_or(StoreError::NoSuchChannel(channel_id))?;
         let body = MessageBody::User {
             text: text.to_string(),
             attachments,
@@ -102,7 +103,7 @@ impl Core {
         let card = MessageBody::Attempts { text: text.to_string(), attempts, kept: None, by: None };
         let card = conversation.push(&self.store, Author::System, card)?.id;
         for (agent, text) in texts {
-            let key = SessionKey { agent, channel: channel_id };
+            let key = SessionKey::main(agent, channel_id);
             self.queue.push_back(key, Work::Attempt { id, card, text, from: from.clone() });
             self.start_next(key);
         }
@@ -119,7 +120,7 @@ impl Core {
     pub(super) fn attempt_ended(&mut self, key: SessionKey, card: MessageId, seen: Option<MessageId>, ok: bool) {
         let mine: Vec<&rtveli_model::Message> = self
             .conversations
-            .get(&key.channel)
+            .get(&key.at())
             .map(|c| {
                 c.messages()
                     .iter()
@@ -160,12 +161,13 @@ impl Core {
         agent: AgentId,
         merge: bool,
     ) -> Result<(), CoreError> {
-        let attempts = match self.conversations.get(&channel).and_then(|c| c.messages().iter().find(|m| m.id == card)) {
-            Some(rtveli_model::Message { body: MessageBody::Attempts { attempts, kept: None, .. }, .. }) => {
-                attempts.clone()
-            }
-            _ => return Err(CoreError::NoSuchAttempts),
-        };
+        let attempts =
+            match self.conversations.get(&(channel, None)).and_then(|c| c.messages().iter().find(|m| m.id == card)) {
+                Some(rtveli_model::Message { body: MessageBody::Attempts { attempts, kept: None, .. }, .. }) => {
+                    attempts.clone()
+                }
+                _ => return Err(CoreError::NoSuchAttempts),
+            };
         if !attempts.iter().any(|a| a.agent.id == agent) {
             return Err(CoreError::NoSuchAttempts);
         }
@@ -192,12 +194,12 @@ impl Core {
                 _ => format!("{name}'s attempt wasn't kept. It has no branch of its own, so what it changed stays."),
             };
             self.note(channel, note);
-            if let Some(live) = self.live.get_mut(&SessionKey { agent: other.agent.id, channel }) {
+            if let Some(live) = self.live.get_mut(&SessionKey::main(other.agent.id, channel)) {
                 live.edits
                     .push(format!("{by} kept {kept}'s attempt, not yours, so what you changed for it was taken back."));
             }
         }
-        if let Some(conversation) = self.conversations.get_mut(&channel) {
+        if let Some(conversation) = self.conversations.get_mut(&(channel, None)) {
             conversation.edit(card, |body| {
                 if let MessageBody::Attempts { kept, by: who, .. } = body {
                     *kept = Some(agent);
@@ -207,7 +209,7 @@ impl Core {
         }
         self.log(
             rtveli_model::ActivityKind::Merge,
-            format!("Kept {kept}'s attempt ({})", self.place_label(SessionKey { agent, channel })),
+            format!("Kept {kept}'s attempt ({})", self.place_label(SessionKey::main(agent, channel))),
         );
         self.note(channel, format!("{by} kept {kept}'s attempt."));
         if merge {
@@ -217,13 +219,13 @@ impl Core {
     }
 
     fn attempt_of(&self, channel: ChannelId, card: MessageId, agent: AgentId) -> Option<Attempt> {
-        let message = self.conversations.get(&channel)?.messages().iter().find(|m| m.id == card)?;
+        let message = self.conversations.get(&(channel, None))?.messages().iter().find(|m| m.id == card)?;
         let MessageBody::Attempts { attempts, .. } = &message.body else { return None };
         attempts.iter().find(|a| a.agent.id == agent).cloned()
     }
 
     fn edit_attempt(&mut self, key: SessionKey, card: MessageId, change: impl FnOnce(&mut Attempt)) {
-        if let Some(conversation) = self.conversations.get_mut(&key.channel) {
+        if let Some(conversation) = self.conversations.get_mut(&key.at()) {
             conversation.edit(card, |body| {
                 if let MessageBody::Attempts { attempts, .. } = body
                     && let Some(attempt) = attempts.iter_mut().find(|a| a.agent.id == key.agent)

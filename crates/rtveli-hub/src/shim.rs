@@ -14,8 +14,22 @@ const PROTOCOL_VERSION: &str = "2025-06-18";
 const KNOWN_VERSIONS: &[&str] = &["2024-11-05", "2025-03-26", "2025-06-18"];
 
 /// Serve MCP on `input`/`output` until `input` closes, relaying tool calls to the hub at `addr`
-/// with `token`. With `pages`, the browser panel's tools are listed too.
-pub fn run(input: impl BufRead, mut output: impl Write, addr: &str, token: &str, pages: bool) -> io::Result<()> {
+/// with `token`. With `pages`, the browser panel's tools are listed too. A session inside a
+/// thread ([`crate::thread_from_env`]) isn't offered starting threads.
+pub fn run(input: impl BufRead, output: impl Write, addr: &str, token: &str, pages: bool) -> io::Result<()> {
+    serve(input, output, addr, token, Listing { pages, in_thread: crate::thread_from_env() })
+}
+
+/// Which tools a session is offered.
+#[derive(Clone, Copy, Debug, Default)]
+struct Listing {
+    /// The browser panel's.
+    pages: bool,
+    /// It's inside a thread: no starting threads.
+    in_thread: bool,
+}
+
+fn serve(input: impl BufRead, mut output: impl Write, addr: &str, token: &str, listing: Listing) -> io::Result<()> {
     for line in input.lines() {
         let line = line?;
         let Ok(msg) = serde_json::from_str::<Value>(&line) else { continue };
@@ -24,7 +38,7 @@ pub fn run(input: impl BufRead, mut output: impl Write, addr: &str, token: &str,
         let reply = match msg.get("method").and_then(Value::as_str).unwrap_or_default() {
             "initialize" => Ok(initialize(&params)),
             "ping" => Ok(json!({})),
-            "tools/list" => Ok(json!({ "tools": listed(pages) })),
+            "tools/list" => Ok(json!({ "tools": listed(listing) })),
             "tools/call" => Ok(call(addr, token, &params)),
             other => Err(json!({ "code": -32601, "message": format!("unknown method `{other}`") })),
         };
@@ -38,10 +52,18 @@ pub fn run(input: impl BufRead, mut output: impl Write, addr: &str, token: &str,
     Ok(())
 }
 
-/// The team's tools, and the browser panel's for a session that may use it.
-fn listed(pages: bool) -> Value {
+/// The team's tools (but starting threads inside a thread), and the browser panel's for a
+/// session that may use it.
+fn listed(listing: Listing) -> Value {
     let mut all = tools::definitions();
-    if pages && let (Some(all), Value::Array(more)) = (all.as_array_mut(), tools::page_definitions()) {
+    if listing.in_thread
+        && let Some(all) = all.as_array_mut()
+    {
+        all.retain(|tool| !tools::NOT_IN_THREADS.iter().any(|name| tool["name"] == *name));
+    }
+    if listing.pages
+        && let (Some(all), Value::Array(more)) = (all.as_array_mut(), tools::page_definitions())
+    {
         all.extend(more);
     }
     all
@@ -94,7 +116,7 @@ mod tests {
     fn exchange(requests: &[Value], addr: &str) -> Vec<Value> {
         let input: String = requests.iter().map(|r| format!("{r}\n")).collect();
         let mut output = Vec::new();
-        run(input.as_bytes(), &mut output, addr, "secret", false).unwrap();
+        serve(input.as_bytes(), &mut output, addr, "secret", Listing::default()).unwrap();
         String::from_utf8(output).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect()
     }
 
@@ -132,7 +154,9 @@ mod tests {
                 tools::LIST_MEMORIES,
                 tools::FORGET,
                 tools::READ_BRANCH,
-                tools::REVIEW_BRANCH
+                tools::REVIEW_BRANCH,
+                tools::START_THREADS,
+                tools::LIST_THREADS
             ]
         );
         assert_eq!(replies[2]["error"]["code"], -32601);
@@ -143,7 +167,8 @@ mod tests {
         let list = |pages: bool| {
             let mut output = Vec::new();
             let request = format!("{}\n", json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }));
-            run(request.as_bytes(), &mut output, "127.0.0.1:9", "secret", pages).unwrap();
+            serve(request.as_bytes(), &mut output, "127.0.0.1:9", "secret", Listing { pages, in_thread: false })
+                .unwrap();
             let reply: Value = serde_json::from_slice(&output).unwrap();
             reply["result"]["tools"]
                 .as_array()
@@ -155,6 +180,19 @@ mod tests {
         let (without, with) = (list(false), list(true));
         assert!(tools::PAGE_TOOLS.iter().all(|t| !without.iter().any(|n| n == t)));
         assert_eq!(with[without.len()..], tools::PAGE_TOOLS.map(String::from));
+    }
+
+    #[test]
+    fn a_session_in_a_thread_is_not_offered_starting_threads() {
+        let mut output = Vec::new();
+        let request = format!("{}\n", json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }));
+        serve(request.as_bytes(), &mut output, "127.0.0.1:9", "secret", Listing { pages: false, in_thread: true })
+            .unwrap();
+        let reply: Value = serde_json::from_slice(&output).unwrap();
+        let names: Vec<&str> =
+            reply["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+        assert!(!names.contains(&tools::START_THREADS));
+        assert!(names.contains(&tools::LIST_THREADS) && names.contains(&tools::HANDOFF));
     }
 
     #[test]

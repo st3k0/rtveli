@@ -422,6 +422,61 @@ const MIGRATIONS: &[&str] = &[
     r#"
     ALTER TABLE workflow_runs ADD COLUMN from_step INTEGER;
     "#,
+    // 34: threads, side conversations with one agent started from a message in a chat. Each
+    // keeps where it started, whose it is, what it's for and who started it (JSON Author, which
+    // nothing queries); the start_threads call it came from; an isolated agent's branch for it,
+    // the worktree and the commit it forked at; whether it reported back to the chat once, and
+    // how its last run ended. A message in one names it (NULL: the main chat, as everything
+    // before was), and goes with it. A thread's sessions are kept beside the channels' ones, and
+    // each reader's place in it beside theirs in channels (reader 0 as in `reads`). How many
+    // threads an agent works on at once. Each start_threads call (a batch): whose, where, how deep
+    // in a chain of handoffs, and whether it's open, waiting to be combined, or closed.
+    r#"
+    CREATE TABLE threads (
+        id          INTEGER PRIMARY KEY,
+        channel_id  INTEGER NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+        parent      INTEGER NOT NULL,
+        agent_id    INTEGER NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+        title       TEXT    NOT NULL,
+        started_by  TEXT    NOT NULL,
+        batch       INTEGER,
+        branch      TEXT,
+        worktree    TEXT,
+        base_commit TEXT,
+        archived    INTEGER NOT NULL DEFAULT 0,
+        reported    INTEGER NOT NULL DEFAULT 0,
+        outcome     TEXT CHECK (outcome IN ('done', 'stopped', 'failed')),
+        created_at  INTEGER NOT NULL
+    ) STRICT;
+    CREATE INDEX threads_by_channel ON threads(channel_id, id);
+    ALTER TABLE messages ADD COLUMN thread INTEGER REFERENCES threads(id) ON DELETE CASCADE;
+    CREATE INDEX messages_by_thread ON messages(channel_id, thread, id);
+    CREATE TABLE thread_sessions (
+        agent_id    INTEGER NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+        thread_id   INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+        provider    TEXT    NOT NULL,
+        session_id  TEXT    NOT NULL,
+        seen        INTEGER,
+        PRIMARY KEY (agent_id, thread_id)
+    ) STRICT, WITHOUT ROWID;
+    CREATE TABLE thread_batches (
+        id          INTEGER PRIMARY KEY,
+        agent_id    INTEGER NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+        channel_id  INTEGER NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+        depth       INTEGER NOT NULL,
+        state       TEXT    NOT NULL CHECK (state IN ('open', 'combine', 'closed'))
+    ) STRICT;
+    CREATE TABLE thread_reads (
+        reader      INTEGER NOT NULL,
+        thread_id   INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+        message_id  INTEGER NOT NULL,
+        PRIMARY KEY (reader, thread_id)
+    ) STRICT, WITHOUT ROWID;
+    CREATE TRIGGER thread_reads_person_delete AFTER DELETE ON people BEGIN
+        DELETE FROM thread_reads WHERE reader = old.id;
+    END;
+    ALTER TABLE agents ADD COLUMN threads_at_once INTEGER NOT NULL DEFAULT 3;
+    "#,
 ];
 
 /// The schema version this build writes.

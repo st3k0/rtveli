@@ -11,8 +11,10 @@ use rtveli_core::{Command, Outcome, SessionEvent};
 use crate::app::App;
 
 pub(crate) mod kinds;
+pub(crate) mod threads;
 pub(crate) mod triggers;
 pub use kinds::{workflow_kinds, workflow_kinds_narrow, workflow_split, workflow_split_live, workflow_waiting_wait};
+pub use threads::{thread_narrow, thread_pane, threads};
 pub use triggers::{
     workflow_fields, workflow_github, workflow_github_problem, workflow_github_run, workflow_run_from, workflow_start,
 };
@@ -39,6 +41,7 @@ pub fn steer(app: &mut App) {
         text: "@Dato skip the calendar test, it's flaky on CI.".into(),
         attachments: Vec::new(),
         reply_to: None,
+        thread: None,
     };
     if let Err(e) = app.core.execute(steering) {
         panic!("preview steering: {e}");
@@ -64,6 +67,7 @@ pub fn aside(app: &mut App) {
             .into(),
         state: rtveli_core::SideState::Answered,
         error: None,
+        thread: None,
     };
     app.asides.preview.push(answered);
     app.asides.field = rune::TextEdit::default();
@@ -143,6 +147,9 @@ pub const SCENES: &[Scene] = &[
     ("steps", steps),
     ("files", files),
     ("plan", plan),
+    ("threads", threads),
+    ("thread-pane", thread_pane),
+    ("thread-narrow", thread_narrow),
     ("at-work", at_work),
     ("settings", settings),
     ("language-menu", language_menu),
@@ -494,6 +501,7 @@ pub fn reply(app: &mut App) {
         reply_to: Some(fix),
         model: None,
         plan: false,
+        thread: None,
     }) {
         panic!("preview reply: {e}");
     }
@@ -586,6 +594,7 @@ pub fn files(app: &mut App) {
         reply_to: None,
         model: None,
         plan: false,
+        thread: None,
     }) {
         panic!("preview message: {e}");
     }
@@ -1290,6 +1299,7 @@ fn add_agent(app: &mut App, name: &str, provider: Provider, instructions: &str) 
         plan_first: false,
         browser: false,
         browse: false,
+        threads_at_once: AgentSpec::THREADS_AT_ONCE,
     };
     match app.core.execute(Command::CreateAgent { spec }) {
         Ok(Outcome::AgentCreated(id)) => id,

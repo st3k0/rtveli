@@ -70,7 +70,7 @@ fn run(core: &mut Core, channel: ChannelId) -> usize {
         for (agent, title, allow) in asks {
             eprintln!("approving for {agent}: {title}");
             approvals += 1;
-            core.execute(Command::AnswerPermission { channel, agent, option_id: allow }).unwrap();
+            core.execute(Command::AnswerPermission { channel, agent, option_id: allow, thread: None }).unwrap();
         }
         std::thread::sleep(Duration::from_millis(50));
     }

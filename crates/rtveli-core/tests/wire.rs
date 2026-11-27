@@ -20,12 +20,13 @@ use rtveli_core::model::{
     Swatch, TaskId, Thread, ThreadStatus, Timestamp, Tokens, ToolCall, ToolStatus, UsageReport, UsageWindow, WaitFor,
     Weekday, Workflow, WorkflowId, WorkflowSpec,
 };
+use rtveli_core::model::{ChatThread, ThreadId, ThreadOutcome, ThreadState};
 use rtveli_core::model::{
     Delivery, DeliveryOutcome, GitHubEvent, GitHubWatch, IgnoreReason, Trigger, TriggerEvent, WatchProblem,
 };
 use rtveli_core::{
     AgentState, Asking, BranchState, ChannelMessages, ChannelState, Command, EarlierMessages, Need, Outcome, Preview,
-    ProviderModels, ProviderUsage, SessionState, Snapshot, Status, Usage, WorkflowState,
+    ProviderModels, ProviderUsage, SessionState, Snapshot, Status, ThreadInfo, Usage, WorkflowState,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -70,7 +71,16 @@ fn lela() -> Person {
 }
 
 fn message(id: i64, author: Author, minutes: i64, body: MessageBody) -> Message {
-    Message { id: MessageId(id), channel: LAUNCH, author, at: at(minutes), body, spent: None, model: None }
+    Message {
+        id: MessageId(id),
+        channel: LAUNCH,
+        author,
+        at: at(minutes),
+        body,
+        spent: None,
+        model: None,
+        thread: None,
+    }
 }
 
 fn agent(id: AgentId, name: &str, instructions: &str, provider: Provider, look: Option<Look>) -> Agent {
@@ -88,7 +98,11 @@ fn agent(id: AgentId, name: &str, instructions: &str, provider: Provider, look: 
 }
 
 fn agent_state(agent: Agent, status: Status, direct: i64) -> AgentState {
+    let (thread_limit, threads_share_folder) =
+        if agent.spec.isolated { (agent.spec.threads_at_once, false) } else { (1, true) };
     AgentState {
+        thread_limit,
+        threads_share_folder,
         role: agent.role().to_string(),
         runs_on: agent.spec.provider.describe(),
         on_fallback: false,
@@ -347,13 +361,27 @@ fn snapshot() -> Snapshot {
 
     // One of each kind of thing that waits for a person.
     let needs = vec![
-        Need::Permission { channel: LAUNCH, agent: RUSA, request: harvest.permissions[0].request.clone() },
+        Need::Permission {
+            channel: LAUNCH,
+            agent: RUSA,
+            request: harvest.permissions[0].request.clone(),
+            thread: None,
+        },
         Need::Question {
             channel: LAUNCH,
             agent: Some(DATO),
             message: MessageId(112),
             text: "Squash the commits?".into(),
             options: vec!["Squash".into(), "Keep them".into()],
+            thread: None,
+        },
+        Need::Question {
+            channel: LAUNCH,
+            agent: Some(RUSA),
+            message: MessageId(133),
+            text: "Quote every field, or only those with commas?".into(),
+            options: Vec::new(),
+            thread: Some(ThreadId(5)),
         },
         Need::Browser { channel: LAUNCH, agent: RUSA, text: "Sign in to GitHub, then press Continue.".into() },
         Need::PageSite { channel: LAUNCH, agent: DATO, site: "example.com".into() },
@@ -610,6 +638,7 @@ fn snapshot() -> Snapshot {
                 answer: "`sign_in::expires`, at 9:02".into(),
                 state: rtveli_core::SideState::Asking,
                 error: None,
+                thread: None,
             },
             rtveli_core::SideQuestion {
                 agent: DATO,
@@ -618,9 +647,56 @@ fn snapshot() -> Snapshot {
                 answer: String::new(),
                 state: rtveli_core::SideState::Failed,
                 error: Some("Dato stopped before answering.".into()),
+                thread: None,
             },
         ],
         pinned: vec![LAUNCH, ChannelId(3)],
+        threads: vec![
+            ThreadInfo {
+                thread: ChatThread {
+                    id: ThreadId(4),
+                    channel: LAUNCH,
+                    parent: MessageId(117),
+                    agent: RUSA,
+                    title: "Fix CSV export".into(),
+                    started_by: rusa(),
+                    batch: Some(2),
+                    branch: Some("rtveli-threads/rusa/fix-csv-export".into()),
+                    archived: false,
+                    created_at: at(20),
+                },
+                state: ThreadState::Done,
+                replies: 2,
+                unread: 1,
+                changes: Some(DiffStat { files: 2, insertions: 12, deletions: 3 }),
+                summary: Some("Export now quotes fields with commas.".into()),
+                sessions: vec![session(RUSA, Status::Ready, 0, false)],
+                permissions: Vec::new(),
+                streaming: Vec::new(),
+            },
+            ThreadInfo {
+                thread: ChatThread {
+                    id: ThreadId(5),
+                    channel: LAUNCH,
+                    parent: MessageId(117),
+                    agent: RUSA,
+                    title: "Add a test".into(),
+                    started_by: Author::Person(mirian().as_ref()),
+                    batch: None,
+                    branch: None,
+                    archived: true,
+                    created_at: at(21),
+                },
+                state: ThreadState::Asking,
+                replies: 1,
+                unread: 0,
+                changes: None,
+                summary: None,
+                sessions: vec![session(RUSA, Status::Working, 1, true)],
+                permissions: Vec::new(),
+                streaming: vec![MessageId(134)],
+            },
+        ],
         agents_folder: PathBuf::from("/srv/rtveli/agents"),
         busy: true,
         desktop: false,
@@ -863,6 +939,17 @@ fn messages() -> Vec<Message> {
                 by: None,
             },
         ),
+        message(
+            120,
+            rusa(),
+            25,
+            MessageBody::ThreadReport {
+                thread: ThreadId(4),
+                title: "Fix CSV export".into(),
+                summary: "Export now quotes fields with commas.".into(),
+                outcome: ThreadOutcome::Done,
+            },
+        ),
     ]
 }
 
@@ -881,12 +968,13 @@ fn kind(body: &MessageBody) -> &'static str {
         MessageBody::Question { .. } => "question",
         MessageBody::Plan { .. } => "plan",
         MessageBody::Attempts { .. } => "attempts",
+        MessageBody::ThreadReport { .. } => "thread_report",
         MessageBody::Notice { .. } => "notice",
         MessageBody::Error { .. } => "error",
     }
 }
 
-const KINDS: [&str; 13] = [
+const KINDS: [&str; 14] = [
     "user",
     "agent",
     "thought",
@@ -898,12 +986,21 @@ const KINDS: [&str; 13] = [
     "question",
     "plan",
     "attempts",
+    "thread_report",
     "notice",
     "error",
 ];
 
 fn complete() -> ChannelMessages {
-    ChannelMessages { channel: LAUNCH, epoch: EPOCH, rev: 40, complete: true, messages: messages(), earlier: true }
+    ChannelMessages {
+        channel: LAUNCH,
+        epoch: EPOCH,
+        rev: 40,
+        complete: true,
+        messages: messages(),
+        earlier: true,
+        thread: None,
+    }
 }
 
 /// What a client that saw revision 40 gets next: the streamed entry grown, and a new one.
@@ -916,6 +1013,37 @@ fn changes() -> ChannelMessages {
         messages: vec![
             message(117, dato(), 17, MessageBody::Agent { text: "Reading the diff. It looks right.".into() }),
             message(130, Author::System, 30, MessageBody::Notice { text: "Dato finished the review.".into() }),
+        ],
+        earlier: false,
+        thread: None,
+    }
+}
+
+/// The thread Rusa started for the CSV export: its messages, as `GET /api/threads/{id}` sends them.
+fn thread_complete() -> ChannelMessages {
+    let in_thread = |mut m: Message| {
+        m.thread = Some(ThreadId(4));
+        m
+    };
+    ChannelMessages {
+        channel: LAUNCH,
+        thread: Some(ThreadId(4)),
+        epoch: EPOCH,
+        rev: 6,
+        complete: true,
+        messages: vec![
+            in_thread(message(
+                131,
+                rusa(),
+                20,
+                MessageBody::Agent { text: "Fix the CSV export: quote fields with commas.".into() },
+            )),
+            in_thread(message(
+                132,
+                rusa(),
+                24,
+                MessageBody::Agent { text: "Export now quotes fields with commas.".into() },
+            )),
         ],
         earlier: false,
     }
@@ -942,6 +1070,7 @@ fn commands() -> Vec<Command> {
             reply_to: Some(MessageId(107)),
             model: None,
             plan: false,
+            thread: None,
         },
         Command::Send {
             channel: LAUNCH,
@@ -950,6 +1079,7 @@ fn commands() -> Vec<Command> {
             reply_to: None,
             model: Some("claude-opus-5-5".into()),
             plan: true,
+            thread: None,
         },
         Command::SendAttempts {
             channel: LAUNCH,
@@ -961,11 +1091,11 @@ fn commands() -> Vec<Command> {
         Command::KeepAttempt { channel: LAUNCH, message: MessageId(119), agent: RUSA, merge: false },
         Command::ForkChannel { channel: LAUNCH, message: MessageId(117), name: None },
         Command::EditMessage { channel: LAUNCH, message: MessageId(102), text: "@Rusa fix it".into() },
-        Command::MarkRead { channel: LAUNCH, message: MessageId(117) },
+        Command::MarkRead { channel: LAUNCH, message: MessageId(117), thread: None },
         Command::PinChat { channel: LAUNCH, pinned: true },
         Command::PinChat { channel: ChannelId(3), pinned: false },
-        Command::AnswerPermission { channel: LAUNCH, agent: RUSA, option_id: Some("allow".into()) },
-        Command::AnswerPermission { channel: LAUNCH, agent: RUSA, option_id: None },
+        Command::AnswerPermission { channel: LAUNCH, agent: RUSA, option_id: Some("allow".into()), thread: None },
+        Command::AnswerPermission { channel: LAUNCH, agent: RUSA, option_id: None, thread: None },
         Command::AddPermissionRule { agent: Some(RUSA), pattern: "Run `cargo test`".into(), allow: true },
         Command::AllowSite { channel: LAUNCH, agent: RUSA, site: "example.com".into(), allow: true, always: false },
         Command::AnswerApproval {
@@ -976,17 +1106,23 @@ fn commands() -> Vec<Command> {
         },
         Command::AnswerQuestion { channel: LAUNCH, message: MessageId(112), answer: "Squash".into() },
         Command::Cancel { channel: LAUNCH },
-        Command::CancelQueued { channel: LAUNCH, item: rtveli_core::WorkId(7) },
-        Command::MoveQueued { channel: LAUNCH, item: rtveli_core::WorkId(7), up: true },
-        Command::RunQueuedNow { channel: LAUNCH, item: rtveli_core::WorkId(7) },
-        Command::SteerQueued { channel: LAUNCH, item: rtveli_core::WorkId(7) },
+        Command::CancelQueued { channel: LAUNCH, item: rtveli_core::WorkId(7), thread: None },
+        Command::MoveQueued { channel: LAUNCH, item: rtveli_core::WorkId(7), up: true, thread: None },
+        Command::RunQueuedNow { channel: LAUNCH, item: rtveli_core::WorkId(7), thread: None },
+        Command::SteerQueued { channel: LAUNCH, item: rtveli_core::WorkId(7), thread: None },
         Command::Steer {
             channel: LAUNCH,
             text: "Use the staging database".into(),
             attachments: Vec::new(),
             reply_to: None,
+            thread: None,
         },
-        Command::AskSideQuestion { channel: LAUNCH, agent: RUSA, text: "Which test failed first?".into() },
+        Command::AskSideQuestion {
+            channel: LAUNCH,
+            agent: RUSA,
+            text: "Which test failed first?".into(),
+            thread: None,
+        },
         Command::StopSideQuestion { agent: RUSA },
         Command::DismissSideQuestion { agent: RUSA },
         Command::PauseAgent { agent: EKA, paused: true },
@@ -997,9 +1133,59 @@ fn commands() -> Vec<Command> {
             answer: rtveli_core::PlanAnswer::Edit { note: "Ask about deposits first".into() },
         },
         Command::AnswerPlan { channel: LAUNCH, message: MessageId(118), answer: rtveli_core::PlanAnswer::Discard },
-        Command::RestartAgent { agent: EKA, channel: ChannelId(4) },
+        Command::RestartAgent { agent: EKA, channel: ChannelId(4), thread: None },
         Command::ContinueOnce { agent: EKA },
         Command::StopAll,
+        // Threads: started from a message, or from the composer; written in, and looked after.
+        Command::StartThread {
+            channel: LAUNCH,
+            parent: Some(MessageId(117)),
+            agent: Some(DATO),
+            text: "Check the other bookings too".into(),
+            attachments: Vec::new(),
+        },
+        Command::StartThread {
+            channel: LAUNCH,
+            parent: None,
+            agent: None,
+            text: "@Rusa fix the CSV export".into(),
+            attachments: vec![AttachmentId(9)],
+        },
+        Command::Send {
+            channel: LAUNCH,
+            text: "Quote the commas too".into(),
+            attachments: Vec::new(),
+            reply_to: None,
+            model: None,
+            plan: false,
+            thread: Some(ThreadId(4)),
+        },
+        Command::Steer {
+            channel: LAUNCH,
+            text: "Skip the empty rows".into(),
+            attachments: Vec::new(),
+            reply_to: None,
+            thread: Some(ThreadId(4)),
+        },
+        Command::AskSideQuestion {
+            channel: LAUNCH,
+            agent: RUSA,
+            text: "Which rows broke it?".into(),
+            thread: Some(ThreadId(4)),
+        },
+        Command::AnswerPermission {
+            channel: LAUNCH,
+            agent: RUSA,
+            option_id: Some("allow".into()),
+            thread: Some(ThreadId(4)),
+        },
+        Command::MarkRead { channel: LAUNCH, message: MessageId(132), thread: Some(ThreadId(4)) },
+        Command::StopThread { thread: ThreadId(4) },
+        Command::RenameThread { thread: ThreadId(4), title: "Fix the CSV export".into() },
+        Command::ArchiveThread { thread: ThreadId(4) },
+        Command::RestoreThread { thread: ThreadId(4) },
+        Command::DeleteThread { thread: ThreadId(4) },
+        Command::MergeThread { thread: ThreadId(4) },
         Command::RunWorkflow { workflow: WorkflowId(2), from_step: None },
         Command::RunWorkflow { workflow: WorkflowId(1), from_step: Some(StepId(3)) },
         // The Marketplace's: an agent made from a ready-made one, an app added to an agent, a skill.
@@ -1114,6 +1300,7 @@ fn outcomes() -> Vec<Outcome> {
         Outcome::Imported { count: 3 },
         Outcome::Sent { to: vec![RUSA, DATO] },
         Outcome::Sent { to: Vec::new() },
+        Outcome::ThreadStarted(ThreadId(4)),
     ];
     for outcome in &all {
         match outcome {
@@ -1126,7 +1313,8 @@ fn outcomes() -> Vec<Outcome> {
             | Outcome::TaskCreated(_)
             | Outcome::HookCreated { .. }
             | Outcome::Imported { .. }
-            | Outcome::Sent { .. } => {}
+            | Outcome::Sent { .. }
+            | Outcome::ThreadStarted(_) => {}
         }
     }
     all
@@ -1170,6 +1358,7 @@ fn the_ios_apps_fixtures_are_what_a_server_sends() {
     keep("usage.json", &usage());
     keep("commands.json", &commands());
     keep("outcomes.json", &outcomes());
+    keep("thread_complete.json", &thread_complete());
 }
 
 #[test]
@@ -1177,7 +1366,7 @@ fn changes_merge_into_what_a_client_holds() {
     let mut held = Vec::new();
     complete().merge_into(&mut held, 300);
     changes().merge_into(&mut held, 300);
-    assert_eq!(held.len(), 21);
+    assert_eq!(held.len(), 22);
     assert_eq!(held[17].body.text(), Some("Reading the diff. It looks right."));
-    assert_eq!(held[20].id, MessageId(130));
+    assert_eq!(held[21].id, MessageId(130));
 }

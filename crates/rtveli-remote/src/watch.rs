@@ -12,7 +12,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rtveli_core::model::ChannelId;
+use rtveli_core::model::{ChannelId, ThreadId};
 use rtveli_core::{ChannelMessages, Command, Outcome, Seen, Snapshot, Ticket, Wake};
 use tungstenite::client::IntoClientRequest;
 use tungstenite::http::Uri;
@@ -35,7 +35,11 @@ pub(crate) enum News {
     Fresh {
         snapshot: Box<Snapshot>,
         messages: Option<ChannelMessages>,
+        /// The shown thread's messages: what changed, or its latest.
+        thread: Option<ChannelMessages>,
     },
+    /// The shown thread isn't on the server any more: someone deleted it.
+    ThreadGone(ThreadId),
     Problem(String),
     /// A posted command's answer.
     Answer(Ticket, Result<Outcome, RemoteError>),
@@ -43,6 +47,18 @@ pub(crate) enum News {
 
 /// The channel the window shows, and what it has of its messages.
 pub(crate) type Shown = Option<(ChannelId, Option<Seen>)>;
+
+/// The thread the window shows, and what it has of its messages.
+pub(crate) type ShownThread = Option<(ThreadId, Option<Seen>)>;
+
+/// The path that fetches a thread's messages: only what changed, when there is something to
+/// change from.
+pub(crate) fn thread_path(thread: ThreadId, seen: Option<Seen>) -> String {
+    match seen {
+        Some(seen) => format!("/api/threads/{}?epoch={}&since={}", thread.0, seen.epoch, seen.rev),
+        None => format!("/api/threads/{}", thread.0),
+    }
+}
 
 /// The path that fetches a channel's messages: only what changed, when there is something to
 /// change from.
@@ -60,6 +76,7 @@ struct Shared {
     stale: Mutex<bool>,
     stale_changed: Condvar,
     shown: Mutex<Shown>,
+    thread: Mutex<ShownThread>,
     wake: Mutex<Option<Wake>>,
     stop: AtomicBool,
 }
@@ -75,7 +92,7 @@ impl Shared {
         // Only the latest state matters, and a problem only until fresh state comes. Answers all
         // count.
         if matches!(news, News::Fresh { .. }) {
-            queue.retain(|n| matches!(n, News::Answer(..)));
+            queue.retain(|n| matches!(n, News::Answer(..) | News::ThreadGone(_)));
         }
         queue.push_back(news);
         drop(queue);
@@ -142,6 +159,16 @@ impl Watch {
     pub fn show(&self, shown: Shown) {
         *lock(&self.shared.shown) = shown;
     }
+
+    /// Fetch this thread's messages from now on, from what the window has of them.
+    pub fn show_thread(&self, shown: ShownThread) {
+        *lock(&self.shared.thread) = shown;
+    }
+
+    /// Fetch now, off the window's thread: the news comes with a wake.
+    pub fn refresh(&self) {
+        self.shared.mark_stale();
+    }
 }
 
 impl Drop for Watch {
@@ -166,12 +193,34 @@ fn fetch(shared: &Shared, http: &Http) {
         }
         let started = Instant::now();
         let shown = *lock(&shared.shown);
+        let shown_thread = *lock(&shared.thread);
         let fetched = http.get::<Snapshot>("/api/state").and_then(|snapshot| {
             let messages =
                 shown.map(|(channel, seen)| http.get::<ChannelMessages>(&messages_path(channel, seen))).transpose()?;
-            Ok(News::Fresh { snapshot: Box::new(snapshot), messages })
+            Ok((snapshot, messages))
         });
+        // The thread on its own: one that went (or fails) mustn't hold the state back.
+        let mut gone = None;
+        let thread = match shown_thread {
+            Some((thread, seen)) => match http.get_found::<ChannelMessages>(&thread_path(thread, seen)) {
+                Ok(Some(messages)) => Some(messages),
+                Ok(None) => {
+                    gone = Some(thread);
+                    None
+                }
+                Err(e) => {
+                    tracing::debug!("the thread's messages: {e}");
+                    None
+                }
+            },
+            None => None,
+        };
+        let fetched =
+            fetched.map(|(snapshot, messages)| News::Fresh { snapshot: Box::new(snapshot), messages, thread });
         shared.publish(fetched.unwrap_or_else(|e| News::Problem(e.to_string())));
+        if let Some(thread) = gone {
+            shared.publish(News::ThreadGone(thread));
+        }
         thread::sleep(FETCH_GAP.saturating_sub(started.elapsed()));
     }
 }

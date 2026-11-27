@@ -16,6 +16,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     (mark("Return"), mark("Send; ⇧Return starts a new line")),
     (mark("⌘Return"), mark("While the one agent a message goes to is working, add the message to what it's doing")),
     (mark("⌥Return"), mark("Ask the agent on the side; only you see the answer")),
+    (mark("⇧⌘Return"), mark("Start a thread with the agent the message goes to; the chat stays free")),
     (mark("↑"), mark("In an empty message box, bring back your last message")),
     (mark("Esc"), mark("Close a menu, a side answer or the open page. In an empty message box, stop the agents")),
     (mark("⇧⌘B"), mark("Show or hide the list")),
@@ -104,6 +105,7 @@ impl App {
             || self.model_menu
             || self.queue_menu.is_some()
             || self.menu.is_some()
+            || self.thread_menu_open()
             || self.agent_editor.picker.is_some()
             || self.add_step_menu_open()
             || self.fields_menu_open()
@@ -144,6 +146,10 @@ impl App {
             self.whats_new = false;
             return true;
         }
+        if self.thread_menu_open() {
+            self.thread.menu = false;
+            return true;
+        }
         if self.create_menu || self.workspace_menu || self.details_menu || self.help_menu || self.language_list_open() {
             self.language_menu = false;
             self.create_menu = false;
@@ -153,6 +159,10 @@ impl App {
             return true;
         }
         if self.pane == Pane::Chat && self.close_shown_aside() {
+            return true;
+        }
+        if self.thread_shown() {
+            self.close_thread();
             return true;
         }
         if self.close_floating_details() {

@@ -6,6 +6,8 @@ import Foundation
 public struct Message: Decodable, Hashable, Sendable, Identifiable {
     public var id: MessageID
     public var channel: ChannelID
+    /// The thread it's in; nil in the main chat.
+    public var thread: ThreadID?
     public var author: Author
     public var at: Timestamp
     public var body: MessageBody
@@ -15,13 +17,14 @@ public struct Message: Decodable, Hashable, Sendable, Identifiable {
     public var model: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, channel, author, at, body, spent, model
+        case id, channel, thread, author, at, body, spent, model
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(MessageID.self, forKey: .id)
         channel = try c.decode(ChannelID.self, forKey: .channel)
+        thread = try? c.decodeIfPresent(ThreadID.self, forKey: .thread)
         author = try c.decode(Author.self, forKey: .author)
         at = try c.decode(Timestamp.self, forKey: .at)
         body = try c.decode(MessageBody.self, forKey: .body)
@@ -30,11 +33,12 @@ public struct Message: Decodable, Hashable, Sendable, Identifiable {
     }
 
     init(
-        id: MessageID, channel: ChannelID = 1, author: Author, at: Timestamp, body: MessageBody, spent: Spend? = nil,
-        model: String? = nil
+        id: MessageID, channel: ChannelID = 1, thread: ThreadID? = nil, author: Author, at: Timestamp, body: MessageBody,
+        spent: Spend? = nil, model: String? = nil
     ) {
         self.id = id
         self.channel = channel
+        self.thread = thread
         self.author = author
         self.at = at
         self.body = body
@@ -122,6 +126,10 @@ public enum MessageBody: Decodable, Hashable, Sendable {
     case plan(text: String, steps: [PlanStep], state: PlanState, by: String?)
     /// One request put to several agents at once, each on its own, until one is kept.
     case attempts(text: String, attempts: [Attempt], kept: AgentID?, by: String?)
+    /// A thread's first run ended: one line in the main chat, by the thread's agent. `title` is
+    /// kept so the line still reads once the thread is deleted; `summary` is empty when it
+    /// stopped or failed; `outcome` is `done`, `stopped` or `failed`.
+    case threadReport(thread: ThreadID, title: String, summary: String, outcome: String)
     /// A note from Rtveli.
     case notice(text: String)
     case error(text: String)
@@ -130,7 +138,7 @@ public enum MessageBody: Decodable, Hashable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case type, text, attachments, edited, steered, to, task, branch, commit, files, insertions, deletions, workflow, run
-        case approved, note, options, answer, steps, state, by, attempts, kept, step
+        case approved, note, options, answer, steps, state, by, attempts, kept, step, thread, title, summary, outcome
         case replyTo = "reply_to"
     }
 
@@ -191,6 +199,12 @@ public enum MessageBody: Decodable, Hashable, Sendable {
                 attempts: try c.decodeIfPresent([Attempt].self, forKey: .attempts) ?? [],
                 kept: try c.decodeIfPresent(AgentID.self, forKey: .kept),
                 by: try c.decodeIfPresent(String.self, forKey: .by))
+        case "thread_report":
+            self = .threadReport(
+                thread: try c.decode(ThreadID.self, forKey: .thread),
+                title: try c.decodeIfPresent(String.self, forKey: .title) ?? "",
+                summary: try c.decodeIfPresent(String.self, forKey: .summary) ?? "",
+                outcome: (try? c.decodeIfPresent(String.self, forKey: .outcome)) ?? "done")
         case "notice": self = .notice(text: try text())
         case "error": self = .error(text: try text())
         default: self = .unknown(type: type, text: try? c.decodeIfPresent(String.self, forKey: .text))
@@ -211,6 +225,7 @@ public enum MessageBody: Decodable, Hashable, Sendable {
         case .question: "question"
         case .plan: "plan"
         case .attempts: "attempts"
+        case .threadReport: "thread_report"
         case .notice: "notice"
         case .error: "error"
         case .unknown(let type, _): type
@@ -222,7 +237,7 @@ public enum MessageBody: Decodable, Hashable, Sendable {
         switch self {
         case .user(let text, _, _, _, _), .agent(let text), .thought(let text), .notice(let text), .error(let text),
             .handoff(_, let text, _), .workflowStep(_, _, _, let text), .approval(_, _, _, let text, _, _),
-            .question(let text, _, _), .plan(let text, _, _, _), .attempts(let text, _, _, _):
+            .question(let text, _, _), .plan(let text, _, _, _), .attempts(let text, _, _, _), .threadReport(_, _, let text, _):
             text
         case .unknown(_, let text): text
         case .tool, .checkpoint: nil
@@ -430,6 +445,8 @@ public struct Spend: Decodable, Hashable, Sendable {
 /// One channel's messages, oldest first: its latest, or those that changed since a revision.
 public struct ChannelMessages: Decodable, Equatable, Sendable {
     public var channel: ChannelID
+    /// The thread they're from; nil: the main chat.
+    public var thread: ThreadID?
     /// Which run of the server this is from: a random number over the whole 64 bits.
     public var epoch: UInt64
     /// The revision these messages bring a client up to.
@@ -442,12 +459,13 @@ public struct ChannelMessages: Decodable, Equatable, Sendable {
     public var earlier: Bool
 
     enum CodingKeys: String, CodingKey {
-        case channel, epoch, rev, complete, messages, earlier
+        case channel, thread, epoch, rev, complete, messages, earlier
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         channel = try c.decode(ChannelID.self, forKey: .channel)
+        thread = try? c.decodeIfPresent(ThreadID.self, forKey: .thread)
         epoch = try c.decode(UInt64.self, forKey: .epoch)
         rev = try c.decode(UInt64.self, forKey: .rev)
         complete = try c.decode(Bool.self, forKey: .complete)
@@ -455,8 +473,11 @@ public struct ChannelMessages: Decodable, Equatable, Sendable {
         earlier = try c.decodeIfPresent(Bool.self, forKey: .earlier) ?? false
     }
 
-    init(channel: ChannelID, epoch: UInt64, rev: UInt64, complete: Bool, messages: [Message], earlier: Bool = false) {
+    init(
+        channel: ChannelID, thread: ThreadID? = nil, epoch: UInt64, rev: UInt64, complete: Bool, messages: [Message], earlier: Bool = false
+    ) {
         self.channel = channel
+        self.thread = thread
         self.epoch = epoch
         self.rev = rev
         self.complete = complete

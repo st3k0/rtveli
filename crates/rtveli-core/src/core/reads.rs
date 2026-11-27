@@ -11,14 +11,23 @@ use crate::CoreError;
 pub const SEARCH_LIMIT: usize = 50;
 
 impl Core {
-    /// How many news messages `reader` hasn't read in `channel`, among those held in memory.
+    /// How many news messages `reader` hasn't read in `channel`, among those held in memory: in
+    /// its main chat, and in its threads that aren't archived.
     pub fn unread_for(&self, reader: Option<PersonId>, channel: ChannelId) -> usize {
         let read = self.reads.get(&(reader, channel)).copied();
-        self.messages(channel)
+        let main = self
+            .messages(channel)
             .iter()
             .filter(|m| read.is_none_or(|read| m.id > read))
             .filter(|m: &&Message| m.is_news_for(reader))
-            .count()
+            .count();
+        let threads: usize = self
+            .threads_in(channel)
+            .into_iter()
+            .filter(|t| !t.archived)
+            .map(|t| self.thread_unread_for(reader, t.id))
+            .sum();
+        main + threads
     }
 
     /// Messages that have every word of `query`, best match first (at most [`SEARCH_LIMIT`]).

@@ -2,7 +2,7 @@ use rtveli_agents::LaunchError;
 use rtveli_model::{
     AgentId, AgentSpec, AttachmentId, ChannelError, ChannelId, ChannelSpec, HookId, HookSpec, MemoryError, MemoryId,
     MessageId, PersonError, Provider, ProviderKind, RuleId, RunId, SkillId, SkillSpec, SpecError, StepId, TaskError,
-    TaskId, TaskSpec, TaskStatus, WorkflowError, WorkflowId, WorkflowSpec,
+    TaskId, TaskSpec, TaskStatus, ThreadId, WorkflowError, WorkflowId, WorkflowSpec,
 };
 use rtveli_store::StoreError;
 
@@ -133,6 +133,9 @@ pub enum Command {
     MarkRead {
         channel: ChannelId,
         message: MessageId,
+        /// Read in a thread rather than the main chat.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread: Option<ThreadId>,
     },
     /// Pin a chat for the one who asks (`pinned: false` unpins it), after their other pins.
     /// Pinning a pinned chat, or unpinning one that isn't, changes nothing.
@@ -193,6 +196,9 @@ pub enum Command {
         /// The agents it goes to propose a plan and wait for approval before they act.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         plan: bool,
+        /// The thread it's in; `None` in the main chat.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread: Option<ThreadId>,
     },
     /// Post the person's message as steering, to the agents `Send` would give it to: an agent at
     /// work takes it into the turn it's on and carries on with that work, taking it into account;
@@ -205,6 +211,9 @@ pub enum Command {
         attachments: Vec<AttachmentId>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reply_to: Option<MessageId>,
+        /// The thread it's in; `None` in the main chat.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread: Option<ThreadId>,
     },
     /// Ask an agent something about the channel's conversation without adding to it. A fresh
     /// session of the agent, that only looks, answers from the conversation so far; the answer
@@ -214,6 +223,9 @@ pub enum Command {
         channel: ChannelId,
         agent: AgentId,
         text: String,
+        /// Asked about a thread: it reads the thread and the message it started from.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread: Option<ThreadId>,
     },
     /// Stop the asker's side question to the agent while it's answered: it stays, `stopped`,
     /// with the answer as far as it came. One that isn't running is left as it is.
@@ -260,6 +272,9 @@ pub enum Command {
         channel: ChannelId,
         agent: AgentId,
         option_id: Option<String>,
+        /// The thread the question was asked in.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread: Option<ThreadId>,
     },
     CreateWorkflow {
         spec: WorkflowSpec,
@@ -317,18 +332,27 @@ pub enum Command {
     CancelQueued {
         channel: ChannelId,
         item: WorkId,
+        /// The thread it waits in (optional: the number says).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread: Option<ThreadId>,
     },
     /// Move a waiting turn one place up (sooner) or down (later) in its agent's queue.
     MoveQueued {
         channel: ChannelId,
         item: WorkId,
         up: bool,
+        /// The thread it waits in (optional: the number says).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread: Option<ThreadId>,
     },
     /// Run a waiting turn next, stopping the agent's running turn for it. Not while a workflow's
     /// step runs.
     RunQueuedNow {
         channel: ChannelId,
         item: WorkId,
+        /// The thread it waits in (optional: the number says).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread: Option<ThreadId>,
     },
     /// Take a waiting message out of its agent's queue and into the turn the agent is on, as
     /// steering: the agent carries on with that work, taking it into account. An agent that isn't
@@ -336,6 +360,9 @@ pub enum Command {
     SteerQueued {
         channel: ChannelId,
         item: WorkId,
+        /// The thread it waits in (optional: the number says).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread: Option<ThreadId>,
     },
     /// Pause an agent (it finishes its turn and starts nothing new), or let it carry on.
     PauseAgent {
@@ -365,15 +392,67 @@ pub enum Command {
     RestartAgent {
         agent: AgentId,
         channel: ChannelId,
+        /// The thread it stopped in.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread: Option<ThreadId>,
     },
     /// Stop everything, everywhere, workflow runs included.
     StopAll,
+    /// Start a thread with one agent: a side conversation, in a session of its own beside the
+    /// main chat, that reports back to it when its first run ends. From a message in the main
+    /// chat (`parent`), with `text` as the first message in the thread; or from the composer
+    /// (`parent: None`), where `text` is posted in the main chat as the message it starts from.
+    /// The agent is `agent`, or the one the message goes to (from a parent: the one it went to,
+    /// or its author).
+    StartThread {
+        channel: ChannelId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<MessageId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent: Option<AgentId>,
+        text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<AttachmentId>,
+    },
+    /// Stop the turns in a thread and drop the work waiting there. The rest of the chat goes on.
+    StopThread {
+        thread: ThreadId,
+    },
+    RenameThread {
+        thread: ThreadId,
+        title: String,
+    },
+    /// Put a thread away: it shows only in the chat's details. Not while it works.
+    ArchiveThread {
+        thread: ThreadId,
+    },
+    RestoreThread {
+        thread: ThreadId,
+    },
+    /// Delete a thread, its messages and its worktree (owners). Its branch stays, and its report
+    /// in the chat stays as a line. Not while it works.
+    DeleteThread {
+        thread: ThreadId,
+    },
+    /// Merge a thread's branch into its agent's branch, which it forked from (owners). Its work
+    /// is committed first; afterwards its branch starts again from the merge.
+    MergeThread {
+        thread: ThreadId,
+    },
 }
 
 impl Command {
     /// A message with nothing attached.
     pub fn send(channel: ChannelId, text: impl Into<String>) -> Command {
-        Command::Send { channel, text: text.into(), attachments: Vec::new(), reply_to: None, model: None, plan: false }
+        Command::Send {
+            channel,
+            text: text.into(),
+            attachments: Vec::new(),
+            reply_to: None,
+            model: None,
+            plan: false,
+            thread: None,
+        }
     }
 }
 
@@ -418,6 +497,7 @@ pub enum Outcome {
     Sent {
         to: Vec<AgentId>,
     },
+    ThreadStarted(ThreadId),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -534,6 +614,22 @@ pub enum CoreError {
     SideQuestionRunning { name: String },
     #[error("{reason} Raise the budget in Usage, on the rail, to ask it something on the side.")]
     SideQuestionHeld { reason: String },
+    #[error("That thread is gone.")]
+    NoSuchThread,
+    #[error("A thread is with one agent. Mention just one.")]
+    ThreadForOne,
+    #[error("Mention an agent to start a thread.")]
+    ThreadWithNobody,
+    #[error("Threads are one level deep: start one from a message in the main chat.")]
+    ThreadInThread,
+    #[error("\u{201c}{title}\u{201d} is under way. Stop it first.")]
+    ThreadBusy { title: String },
+    #[error("\u{201c}{title}\u{201d} is archived. Restore it to write in it.")]
+    ThreadArchived { title: String },
+    #[error("Give the thread a title.")]
+    ThreadTitleEmpty,
+    #[error("\u{201c}{title}\u{201d} doesn't have a branch of its own: its changes are on its agent's.")]
+    NoThreadBranch { title: String },
     /// A remote workspace's server refused the command, or couldn't be reached; the message is
     /// its own.
     #[error("{0}")]

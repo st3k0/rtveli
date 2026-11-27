@@ -46,6 +46,8 @@ NAMES = [
     "pin", "pin-off",
     # Workflow files and running from a step
     "download", "upload", "play",
+    # Threads
+    "messages-square",
 ]
 
 ROOT = Path(__file__).resolve().parent.parent

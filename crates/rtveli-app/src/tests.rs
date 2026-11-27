@@ -19,6 +19,7 @@ use crate::{poll, scenes, ui};
 mod canvas_multi;
 mod run_path;
 mod split;
+mod threads;
 mod triggers;
 mod workflow_kinds;
 mod workflow_tools;
@@ -104,6 +105,22 @@ fn every_scene_lays_out_its_parts() {
     );
     assert_on_screen(&preview(scenes::steer), &["steered-6", "steer-send", "aside-send", "route"]);
     assert_on_screen(&preview(scenes::aside), &["aside-1", "aside-1-head", "aside-1-answer", "aside-1-close"]);
+    assert_on_screen(
+        &preview(scenes::threads),
+        &["thread-line-1", "thread-line-3", "thread-line-4", "details-threads", "composer-thread", "team-strip"],
+    );
+    assert_on_screen(
+        &preview(scenes::thread_pane),
+        &[
+            "thread-pane",
+            "thread-header",
+            "thread-title",
+            "thread-menu",
+            "thread-parent",
+            "thread-strip",
+            "thread-stop",
+        ],
+    );
     assert_on_screen(
         &preview(scenes::phones),
         &["phones-switch", "phones-warning", "phones-address", "phone-1", "phone-2", "phone-pair", "phone-code"],
@@ -2418,7 +2435,10 @@ fn unread_news_shows_until_you_look_and_notifies_only_in_the_background() {
     let asked = rt.state.notifier.sent().iter().find(|a| a.title == "Rusa asks to").cloned();
     assert_eq!(asked.map(|a| a.body), Some("Run `ls`".into()));
     let allow = rt.state.core.permissions(rusa_dm)[0].1.options[0].id.clone();
-    rt.state.core.execute(Command::AnswerPermission { channel: rusa_dm, agent: rusa, option_id: Some(allow) }).unwrap();
+    rt.state
+        .core
+        .execute(Command::AnswerPermission { channel: rusa_dm, agent: rusa, option_id: Some(allow), thread: None })
+        .unwrap();
     pump(&mut rt, Duration::from_secs(10), |app| !app.core.any_busy());
     rt.frame(1.0 / 60.0);
     let news: Vec<String> =
@@ -3887,7 +3907,15 @@ fn attach_and_send(app: &mut App) -> (Attachment, Attachment) {
     let notes = app.core.attach("notes.txt", b"ship it").unwrap();
     let attachments = vec![picture.id, notes.id];
     app.core
-        .execute(Command::Send { channel, text: "here".into(), attachments, reply_to: None, model: None, plan: false })
+        .execute(Command::Send {
+            channel,
+            text: "here".into(),
+            attachments,
+            reply_to: None,
+            model: None,
+            plan: false,
+            thread: None,
+        })
         .unwrap();
     (picture, notes)
 }
@@ -5148,7 +5176,7 @@ fn steer_in_the_message_box_adds_to_the_work_under_way() {
     assert_on_screen(&rt, &[&format!("steered-{}", rt.state.core.messages(channel).last().unwrap().id.0)]);
 
     let allow = rt.state.core.permissions(channel)[0].1.options.iter().find(|o| o.kind.allows()).map(|o| o.id.clone());
-    rt.state.core.execute(Command::AnswerPermission { channel, agent: ada, option_id: allow }).unwrap();
+    rt.state.core.execute(Command::AnswerPermission { channel, agent: ada, option_id: allow, thread: None }).unwrap();
     pump(&mut rt, Duration::from_secs(10), |app| !app.core.any_busy());
     let said: String = rt
         .state

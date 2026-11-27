@@ -241,7 +241,7 @@ fn permission_answers_reach_the_agent_and_are_noted() {
     let (asker, request) = core.permissions(channel)[0];
     assert_eq!(asker, ada);
     let allow = request.options.iter().find(|o| o.kind.allows()).map(|o| o.id.clone());
-    core.execute(Command::AnswerPermission { channel, agent: ada, option_id: allow }).unwrap();
+    core.execute(Command::AnswerPermission { channel, agent: ada, option_id: allow, thread: None }).unwrap();
     settle(&mut core);
 
     let bodies: Vec<&MessageBody> = core.messages(channel).iter().map(|m| &m.body).collect();
@@ -290,6 +290,7 @@ fn attached_files_are_kept_and_agents_are_told_where() {
             reply_to: None,
             model: None,
             plan: false,
+            thread: None,
         })
         .unwrap();
     assert_eq!(sent, Outcome::Sent { to: vec![ada] });
@@ -311,6 +312,7 @@ fn attached_files_are_kept_and_agents_are_told_where() {
             reply_to: None,
             model: None,
             plan: false,
+            thread: None,
         })
         .unwrap_err();
     assert_eq!(error.to_string(), "That attachment is gone. Attach the file again.");
@@ -337,11 +339,11 @@ fn each_reader_has_their_own_unread_news() {
     assert_eq!(core.unread_for(None, channel), 3, "for you: Nino's message too");
 
     let last = core.messages(channel).last().unwrap().id;
-    core.execute_as(as_nino, Command::MarkRead { channel, message: last }).unwrap();
+    core.execute_as(as_nino, Command::MarkRead { channel, message: last, thread: None }).unwrap();
     assert_eq!((core.unread_for(Some(nino.id), channel), core.unread_for(None, channel)), (0, 3));
     let first = core.messages(channel)[0].id;
-    core.execute(Command::MarkRead { channel, message: last }).unwrap();
-    core.execute(Command::MarkRead { channel, message: first }).unwrap();
+    core.execute(Command::MarkRead { channel, message: last, thread: None }).unwrap();
+    core.execute(Command::MarkRead { channel, message: first, thread: None }).unwrap();
     assert_eq!(core.unread_for(None, channel), 0, "reading never moves back");
     let snapshot = core.snapshot_for(Some(nino.id));
     assert_eq!(snapshot.channels.iter().find(|c| c.channel.id == channel).map(|c| c.unread), Some(0));
@@ -2311,7 +2313,7 @@ fn taking_a_workflow_step_out_of_the_queue_stops_the_run_without_its_branch() {
     send(&mut core, launch, "@Ada one [slow]");
     core.execute(Command::RunWorkflow { workflow: flow, from_step: None }).unwrap();
     let step = core.waiting(ada, launch).last().map(|w| w.id).unwrap_or_else(|| panic!("the step isn't waiting"));
-    core.execute(Command::CancelQueued { channel: launch, item: step }).unwrap();
+    core.execute(Command::CancelQueued { channel: launch, item: step, thread: None }).unwrap();
     assert_eq!(status_of(&core, flow), Some(RunStatus::Cancelled));
     assert!(core.waiting(ada, launch).is_empty(), "the branch wasn't queued");
     assert!(
@@ -2622,7 +2624,7 @@ fn an_agent_that_falls_over_twice_waits_to_be_restarted() {
     assert_eq!(core.queued(ada, channel), 1, "what it was doing is kept");
     assert!(replies(&core, channel, ada).iter().all(|r| r == "Starting on it."), "it never got through");
 
-    assert_eq!(core.execute(Command::RestartAgent { agent: ada, channel }).unwrap(), Outcome::Done);
+    assert_eq!(core.execute(Command::RestartAgent { agent: ada, channel, thread: None }).unwrap(), Outcome::Done);
     wait_until(&mut core, |c| !replies(c, channel, ada).is_empty() && !c.any_busy());
     assert_eq!(core.queued(ada, channel), 0);
     assert!(replies(&core, channel, ada).pop().unwrap().contains("started it again"));
@@ -3083,7 +3085,7 @@ fn the_activity_log_says_who_decided_what() {
     let allow = core.permissions(channel)[0].1.options.iter().find(|o| o.kind.allows()).map(|o| o.id.clone());
     core.execute_as(
         Author::Person(mirian.as_ref()),
-        Command::AnswerPermission { channel, agent: ada, option_id: allow },
+        Command::AnswerPermission { channel, agent: ada, option_id: allow, thread: None },
     )
     .unwrap();
     settle(&mut core);
@@ -3141,6 +3143,7 @@ fn a_reply_goes_to_the_agent_it_answers_with_the_quote() {
             reply_to: Some(answer),
             model: None,
             plan: false,
+            thread: None,
         })
     };
     assert_eq!(reply(&mut core, "Why that one?").unwrap(), Outcome::Sent { to: vec![ada] }, "to the agent it answers");
@@ -3168,6 +3171,7 @@ fn a_reply_goes_to_the_agent_it_answers_with_the_quote() {
             reply_to: Some(answer),
             model: None,
             plan: false,
+            thread: None,
         })
         .unwrap_err();
     assert_eq!(error.to_string(), "The message you're answering isn't in this channel any more.");
@@ -3237,6 +3241,7 @@ fn a_backup_holds_the_workspace_and_its_files() {
         reply_to: None,
         model: None,
         plan: false,
+        thread: None,
     })
     .unwrap();
     settle(&mut core);
@@ -3268,7 +3273,7 @@ fn a_chat_exports_as_markdown() {
     send(&mut core, channel, "permission please");
     wait_until(&mut core, |c| !c.permissions(channel).is_empty());
     let allow = core.permissions(channel)[0].1.options.iter().find(|o| o.kind.allows()).map(|o| o.id.clone());
-    core.execute(Command::AnswerPermission { channel, agent: ada, option_id: allow }).unwrap();
+    core.execute(Command::AnswerPermission { channel, agent: ada, option_id: allow, thread: None }).unwrap();
     settle(&mut core);
     let first = core.messages(channel).iter().find(|m| m.author.is_person()).unwrap().id;
     core.execute(Command::EditMessage { channel, message: first, text: "permission please, now".into() }).unwrap();
@@ -3280,13 +3285,14 @@ fn a_chat_exports_as_markdown() {
         reply_to: Some(answer),
         model: None,
         plan: false,
+        thread: None,
     })
     .unwrap();
     // The quote says "permission" again, so the scripted agent asks again.
     wait_until(&mut core, |c| !c.permissions(channel).is_empty() || !c.any_busy());
     if let Some((_, request)) = core.permissions(channel).first() {
         let allow = request.options.iter().find(|o| o.kind.allows()).map(|o| o.id.clone());
-        core.execute(Command::AnswerPermission { channel, agent: ada, option_id: allow }).unwrap();
+        core.execute(Command::AnswerPermission { channel, agent: ada, option_id: allow, thread: None }).unwrap();
     }
     settle(&mut core);
 
@@ -3332,10 +3338,10 @@ fn moving_a_queued_item_changes_what_starts_next() {
     send(&mut core, channel, "three");
     assert_eq!(waiting(&core, ada, channel), ["two", "three"]);
     let three = item(&core, ada, channel, "three");
-    core.execute(Command::MoveQueued { channel, item: three, up: true }).unwrap();
+    core.execute(Command::MoveQueued { channel, item: three, up: true, thread: None }).unwrap();
     assert_eq!(waiting(&core, ada, channel), ["three", "two"]);
     // Already first: nothing moves.
-    core.execute(Command::MoveQueued { channel, item: three, up: true }).unwrap();
+    core.execute(Command::MoveQueued { channel, item: three, up: true, thread: None }).unwrap();
     settle(&mut core);
     assert_eq!(said_after_first(&core, channel, ada), ["You said: three", "You said: two"]);
 }
@@ -3350,7 +3356,7 @@ fn cancelling_a_queued_item_takes_it_out_and_says_so() {
     send(&mut core, channel, "two");
     send(&mut core, channel, "three");
     let two = item(&core, ada, channel, "two");
-    core.execute(Command::CancelQueued { channel, item: two }).unwrap();
+    core.execute(Command::CancelQueued { channel, item: two, thread: None }).unwrap();
     assert_eq!(waiting(&core, ada, channel), ["three"]);
     let noted = core.messages(channel).iter().any(
         |m| matches!(&m.body, MessageBody::Notice { text } if text == "Took \u{201c}two\u{201d} out of Ada's queue."),
@@ -3359,7 +3365,7 @@ fn cancelling_a_queued_item_takes_it_out_and_says_so() {
     settle(&mut core);
     assert_eq!(said_after_first(&core, channel, ada), ["You said: three"]);
     // Gone now: steering it again says so.
-    let again = core.execute(Command::CancelQueued { channel, item: two });
+    let again = core.execute(Command::CancelQueued { channel, item: two, thread: None });
     assert!(matches!(again, Err(CoreError::NotWaiting)), "{again:?}");
 }
 
@@ -3373,7 +3379,7 @@ fn run_now_stops_the_turn_and_starts_the_item() {
     send(&mut core, channel, "two");
     send(&mut core, channel, "three");
     let three = item(&core, ada, channel, "three");
-    core.execute(Command::RunQueuedNow { channel, item: three }).unwrap();
+    core.execute(Command::RunQueuedNow { channel, item: three, thread: None }).unwrap();
     assert_eq!(waiting(&core, ada, channel), ["three", "two"], "first in line, while the turn stops");
     settle(&mut core);
     let said = replies(&core, channel, ada);
@@ -3430,7 +3436,7 @@ fn a_queued_item_is_steered_only_in_its_own_channel() {
     send(&mut core, channel, "one [slow]");
     send(&mut core, channel, "two");
     let two = item(&core, ada, channel, "two");
-    let elsewhere = core.execute(Command::CancelQueued { channel: other, item: two });
+    let elsewhere = core.execute(Command::CancelQueued { channel: other, item: two, thread: None });
     assert!(matches!(elsewhere, Err(CoreError::NotWaiting)), "{elsewhere:?}");
     assert_eq!(waiting(&core, ada, channel), ["two"]);
     settle(&mut core);
@@ -3446,6 +3452,7 @@ fn send_with_model(core: &mut Core, channel: ChannelId, text: &str, model: &str)
         reply_to: None,
         model: Some(model.into()),
         plan: false,
+        thread: None,
     })
 }
 
@@ -3723,6 +3730,7 @@ fn messages_can_ask_for_a_plan_first_and_everyone_else_acts_as_before() {
         reply_to: None,
         model: None,
         plan: true,
+        thread: None,
     })
     .unwrap();
     settle(&mut core);
@@ -3732,7 +3740,7 @@ fn messages_can_ask_for_a_plan_first_and_everyone_else_acts_as_before() {
 // Steering and side questions
 
 fn steer(core: &mut Core, channel: ChannelId, text: &str) -> Result<Outcome, CoreError> {
-    core.execute(Command::Steer { channel, text: text.into(), attachments: Vec::new(), reply_to: None })
+    core.execute(Command::Steer { channel, text: text.into(), attachments: Vec::new(), reply_to: None, thread: None })
 }
 
 /// The agents whose turn the person's message saying `text` went into.
@@ -3789,7 +3797,7 @@ fn steering_a_turn_that_takes_it_goes_into_the_turn_as_it_runs() {
 
     steer(&mut core, channel, "Use the blue one.").unwrap();
     let allow = core.permissions(channel)[0].1.options.iter().find(|o| o.kind.allows()).map(|o| o.id.clone());
-    core.execute(Command::AnswerPermission { channel, agent: ada, option_id: allow }).unwrap();
+    core.execute(Command::AnswerPermission { channel, agent: ada, option_id: allow, thread: None }).unwrap();
     settle(&mut core);
 
     // The same turn went on with it: what it says after the steering shows after it.
@@ -3832,14 +3840,14 @@ fn a_waiting_message_can_be_steered_into_the_running_turn() {
     send(&mut core, channel, "Use the blue one.");
     let blue = item(&core, ada, channel, "Use the blue one.");
 
-    core.execute(Command::SteerQueued { channel, item: blue }).unwrap();
+    core.execute(Command::SteerQueued { channel, item: blue, thread: None }).unwrap();
     assert!(waiting(&core, ada, channel).is_empty(), "out of the queue, into the turn");
     settle(&mut core);
     assert_eq!(steered(&core, channel, "Use the blue one."), [ada]);
     let said = replies(&core, channel, ada);
     assert_eq!(said.len(), 2, "one turn carried on, and the message didn't run again: {said:?}");
     assert!(said[1].starts_with("You said: Rtveli stopped your turn") && said[1].contains("Use the blue one."));
-    let again = core.execute(Command::SteerQueued { channel, item: blue });
+    let again = core.execute(Command::SteerQueued { channel, item: blue, thread: None });
     assert!(matches!(again, Err(CoreError::NotWaiting)), "{again:?}");
 }
 
@@ -3889,7 +3897,7 @@ fn a_side_question_is_answered_to_the_asker_alone_and_stays_out_of_the_chat() {
     wait_until(&mut core, |c| !c.permissions(channel).is_empty());
     let before = core.messages(channel).len();
 
-    let ask = |text: &str| Command::AskSideQuestion { channel, agent: ada, text: text.into() };
+    let ask = |text: &str| Command::AskSideQuestion { channel, agent: ada, text: text.into(), thread: None };
     core.execute(ask("answer Forty-two.")).unwrap();
     let again = core.execute(ask("And now?")).unwrap_err();
     assert_eq!(again.to_string(), "You're already asking Ada something on the side. Wait for the answer, or stop it.");
@@ -3905,7 +3913,7 @@ fn a_side_question_is_answered_to_the_asker_alone_and_stays_out_of_the_chat() {
     assert_eq!(core.usage_report().unwrap().total.tokens.input, spent_before + 1200, "what it spent counts");
 
     // The agent's own session never heard it: its turns say only what they were asked.
-    core.execute(Command::AnswerPermission { channel, agent: ada, option_id: None }).unwrap();
+    core.execute(Command::AnswerPermission { channel, agent: ada, option_id: None, thread: None }).unwrap();
     send(&mut core, channel, "again");
     settle(&mut core);
     let said = replies(&core, channel, ada);
@@ -3924,7 +3932,8 @@ fn stopping_a_side_question_keeps_what_it_answered_and_dismissing_puts_it_away()
     let ada = create(&mut core, spec("Ada", dir.path(), ""));
     let channel = dm(&core, ada);
     let asked = |c: &Core| c.side_questions_for(None).into_iter().next().unwrap_or_else(|| panic!("none asked"));
-    core.execute(Command::AskSideQuestion { channel, agent: ada, text: "What now? [hold]".into() }).unwrap();
+    core.execute(Command::AskSideQuestion { channel, agent: ada, text: "What now? [hold]".into(), thread: None })
+        .unwrap();
     wait_until(&mut core, |c| asked(c).answer.ends_with("What now? [hold]"));
 
     core.execute(Command::StopSideQuestion { agent: ada }).unwrap();
@@ -3972,7 +3981,7 @@ fn a_message_names_only_the_agents_whose_turn_took_it_and_isnt_news_to_them_late
     let to = steer(&mut core, launch, "@all Use the blue one.").unwrap();
     assert_eq!(to, Outcome::Sent { to: vec![ada, bea] });
     let allow = core.permissions(launch)[0].1.options.iter().find(|o| o.kind.allows()).map(|o| o.id.clone());
-    core.execute(Command::AnswerPermission { channel: launch, agent: ada, option_id: allow }).unwrap();
+    core.execute(Command::AnswerPermission { channel: launch, agent: ada, option_id: allow, thread: None }).unwrap();
     // The fake agent asks again whenever "permission" is in what it reads: let it from now on.
     core.execute(Command::AddPermissionRule { agent: None, pattern: "Run `ls`".into(), allow: true }).unwrap();
     settle(&mut core);
@@ -4004,11 +4013,12 @@ fn steering_cant_plan_first_or_pick_a_model() {
         reply_to: None,
         model: None,
         plan: true,
+        thread: None,
     })
     .unwrap();
     let waiting = core.waiting(ada, channel);
     assert!(waiting[0].plan, "clients see it plans first");
-    let refused = core.execute(Command::SteerQueued { channel, item: waiting[0].id }).unwrap_err();
+    let refused = core.execute(Command::SteerQueued { channel, item: waiting[0].id, thread: None }).unwrap_err();
     assert_eq!(refused.to_string(), "Steering joins the work under way, so it can't plan first or use another model.");
 
     // An agent that plans everything first takes steering as an ordinary message, which plans.
@@ -4075,7 +4085,7 @@ fn run_now_goes_ahead_of_steering_and_sends_again_only_what_was_refused() {
     core.apply_event(ada, channel, SessionEvent::TurnEnded { stop_reason: "cancelled".into() }).unwrap();
 
     let two = item(&core, ada, channel, "two");
-    core.execute(Command::RunQueuedNow { channel, item: two }).unwrap();
+    core.execute(Command::RunQueuedNow { channel, item: two, thread: None }).unwrap();
     // Two runs; blue waits after it. Green may have gone in already, so it isn't sent again.
     assert_eq!(waiting(&core, ada, channel), ["Use the blue one."]);
     assert_eq!(core.status(ada, channel), Status::Working);
@@ -4094,7 +4104,7 @@ fn side_questions_follow_budgets_stop_all_and_who_is_still_here() {
     let ada = create(&mut core, spec("Ada", dir.path(), ""));
     let bea = create(&mut core, spec("Bea", dir.path(), ""));
     let launch = group(&mut core, "launch", &[ada, bea]);
-    let ask = |agent, text: &str| Command::AskSideQuestion { channel: launch, agent, text: text.into() };
+    let ask = |agent, text: &str| Command::AskSideQuestion { channel: launch, agent, text: text.into(), thread: None };
 
     // Held by a budget: no side questions either.
     core.execute(Command::SetBudget { budget: Budget { agent: Some(ada), limit: Limit::Tokens(1_500) } }).unwrap();
@@ -4128,7 +4138,7 @@ fn side_questions_follow_budgets_stop_all_and_who_is_still_here() {
     let cid_dm = dm(&core, cid);
     core.execute_as(
         Author::Person(kim.as_ref()),
-        Command::AskSideQuestion { channel: cid_dm, agent: cid, text: "What now? [hold]".into() },
+        Command::AskSideQuestion { channel: cid_dm, agent: cid, text: "What now? [hold]".into(), thread: None },
     )
     .unwrap();
     assert_eq!(core.side_questions_for(Some(kim.id)).len(), 1);
@@ -4145,7 +4155,7 @@ fn someone_elses_side_question_doesnt_make_your_workspace_busy() {
     let (member, _) = core.invite("Kim", Role::Member).unwrap();
     let ada = create(&mut core, spec("Ada", dir.path(), ""));
     let channel = dm(&core, ada);
-    let ask = Command::AskSideQuestion { channel, agent: ada, text: "What now? [hold]".into() };
+    let ask = Command::AskSideQuestion { channel, agent: ada, text: "What now? [hold]".into(), thread: None };
     core.execute_as(Author::Person(member.as_ref()), ask).unwrap();
 
     assert!(core.snapshot_for(Some(member.id)).busy, "the one who asked sees it run");

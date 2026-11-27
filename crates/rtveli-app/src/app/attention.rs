@@ -87,7 +87,7 @@ impl App {
         self.menu = None;
         let Some(last) = self.core.messages(channel).last().map(|m| m.id) else { return };
         self.watch.marked.insert(channel, last);
-        self.post(Command::MarkRead { channel, message: last }, Followup::Chat);
+        self.post(Command::MarkRead { channel, message: last, thread: None }, Followup::Chat);
     }
 
     /// Pin a chat to the top of the list, or unpin it, from its menu or the details'. The row
@@ -108,6 +108,7 @@ impl App {
         if !self.focused || self.pane != Pane::Chat {
             return;
         }
+        self.mark_thread_read();
         let Some(channel) = self.selected else { return };
         if self.core.unread(channel) == 0 {
             return;
@@ -117,7 +118,7 @@ impl App {
             return;
         }
         self.watch.marked.insert(channel, last);
-        self.post(Command::MarkRead { channel, message: last }, Followup::Chat);
+        self.post(Command::MarkRead { channel, message: last, thread: None }, Followup::Chat);
     }
 
     /// Find what's new since the last look, and tell the person while the window is in the
@@ -134,7 +135,7 @@ impl App {
             for need in &needs {
                 // An agent asks, or hands the person a tab in their browser: told once each.
                 let (here, agent, key, alert) = match need {
-                    Need::Permission { channel, agent, request } => (
+                    Need::Permission { channel, agent, request, .. } => (
                         *channel,
                         *agent,
                         request.title.clone(),
@@ -200,9 +201,19 @@ impl App {
                         rtveli_core::model::Author::Person(p) => p.name.clone(),
                         _ => "Rtveli".into(),
                     };
-                    let mut title = match &group {
-                        Some(channel) => trf("{name} in #{channel}", &[("name", &who), ("channel", channel)]),
-                        None => who,
+                    // News from a thread names it: "Rusa in #harvest › Fix CSV export".
+                    let thread = self.core.threads(id).into_iter().find(|t| {
+                        !t.thread.archived
+                            && self.core.thread_messages(t.thread.id).last().is_some_and(|m| m.at == preview.at)
+                    });
+                    let mut title = match (&group, thread) {
+                        (Some(channel), Some(t)) => trf(
+                            "{name} in #{channel} \u{203a} {thread}",
+                            &[("name", &who), ("channel", channel), ("thread", &t.thread.title)],
+                        ),
+                        (None, Some(t)) => format!("{who} \u{203a} {}", t.thread.title),
+                        (Some(channel), None) => trf("{name} in #{channel}", &[("name", &who), ("channel", channel)]),
+                        (None, None) => who,
                     };
                     if unread > 1 {
                         title = format!("{title} \u{b7} {}", trn(unread as u64, "{n} new", "{n} new", &[]));

@@ -36,6 +36,8 @@ pub struct AgentEditor {
     pub needs_review: bool,
     /// It proposes a plan and waits for approval before acting.
     pub plan_first: bool,
+    /// How many threads it works on at the same time.
+    pub threads_at_once: u8,
     /// It may use a web browser: the browser panel, or with `browse` the person's own.
     pub browser: bool,
     /// The person's own browser, through Browse, rather than the panel.
@@ -78,6 +80,7 @@ impl AgentEditor {
             fallback: ProviderFields { kind: ProviderKind::Codex, ..ProviderFields::default() },
             // Agents in one repository stay out of each other's way unless you say otherwise.
             isolated: true,
+            threads_at_once: AgentSpec::THREADS_AT_ONCE,
             ..AgentEditor::default()
         }
     }
@@ -102,6 +105,7 @@ impl AgentEditor {
             isolated: spec.isolated,
             needs_review: spec.needs_review,
             plan_first: spec.plan_first,
+            threads_at_once: spec.threads_at_once,
             browser: spec.browser,
             browse: spec.browse,
             mcp: spec.mcp_servers.clone(),
@@ -138,6 +142,7 @@ impl AgentEditor {
             // Only providers with tools use a browser.
             browser: self.browser && self.provider.provider().has_tools(),
             browse: self.browse && self.browser,
+            threads_at_once: self.threads_at_once.clamp(1, AgentSpec::MAX_THREADS_AT_ONCE),
         }
     }
 
@@ -258,6 +263,13 @@ impl App {
 
     pub fn toggle_needs_review(&mut self) {
         self.agent_editor.needs_review = !self.agent_editor.needs_review;
+    }
+
+    /// The Threads at once stepper: one more, or one fewer, from 1 to 8.
+    pub fn step_threads_at_once(&mut self, more: bool) {
+        let now = self.agent_editor.threads_at_once.clamp(1, AgentSpec::MAX_THREADS_AT_ONCE);
+        self.agent_editor.threads_at_once =
+            if more { (now + 1).min(AgentSpec::MAX_THREADS_AT_ONCE) } else { now.saturating_sub(1).max(1) };
     }
 
     pub fn toggle_plan_first(&mut self) {

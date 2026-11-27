@@ -22,6 +22,7 @@ fn spec(name: &str) -> AgentSpec {
         plan_first: false,
         browser: false,
         browse: false,
+        threads_at_once: AgentSpec::THREADS_AT_ONCE,
     }
 }
 
@@ -160,9 +161,10 @@ fn search_finds_what_was_said_as_it_changes() {
     let mut store = Store::open_in_memory().unwrap();
     let ada = store.create_agent(&spec("Ada")).unwrap();
     let direct = store.direct_channel(ada.id).unwrap();
-    store.append_message(direct, Author::User, MessageBody::user("Fix the sign-in test")).unwrap();
-    let mut reply = store.append_message(direct, ada_ref(ada.id), MessageBody::Agent { text: "On it".into() }).unwrap();
-    store.append_message(direct, Author::System, MessageBody::Notice { text: "sign-in notice".into() }).unwrap();
+    store.append_message(direct, None, Author::User, MessageBody::user("Fix the sign-in test")).unwrap();
+    let mut reply =
+        store.append_message(direct, None, ada_ref(ada.id), MessageBody::Agent { text: "On it".into() }).unwrap();
+    store.append_message(direct, None, Author::System, MessageBody::Notice { text: "sign-in notice".into() }).unwrap();
 
     let hits = store.search("sign", 10).unwrap();
     assert_eq!(hits.len(), 1, "notes aren't searched; words match by their start");
@@ -184,8 +186,8 @@ fn reads_only_move_forward_and_a_newcomer_has_read_everything() {
     let mut store = Store::open_in_memory().unwrap();
     let ada = store.create_agent(&spec("Ada")).unwrap();
     let direct = store.direct_channel(ada.id).unwrap();
-    let first = store.append_message(direct, Author::User, MessageBody::user("one")).unwrap();
-    let second = store.append_message(direct, Author::User, MessageBody::user("two")).unwrap();
+    let first = store.append_message(direct, None, Author::User, MessageBody::user("one")).unwrap();
+    let second = store.append_message(direct, None, Author::User, MessageBody::user("two")).unwrap();
     store.mark_read(None, direct, second.id).unwrap();
     store.mark_read(None, direct, first.id).unwrap();
     assert_eq!(store.reads().unwrap(), [(None, direct, second.id)], "never back");
@@ -277,10 +279,10 @@ fn every_agent_has_a_direct_channel_that_follows_it() {
     assert!(matches!(store.update_channel(direct, &group("x", &[])), Err(StoreError::DirectChannel)));
     assert!(matches!(store.delete_channel(direct), Err(StoreError::DirectChannel)));
 
-    store.append_message(direct, Author::User, MessageBody::user("hi")).unwrap();
+    store.append_message(direct, None, Author::User, MessageBody::user("hi")).unwrap();
     store.delete_agent(ada.id).unwrap();
     assert!(matches!(store.channel(direct), Err(StoreError::NoSuchChannel(_))));
-    assert!(store.recent_messages(direct, 10).unwrap().is_empty());
+    assert!(store.recent_messages(direct, None, 10).unwrap().is_empty());
 }
 
 #[test]
@@ -310,23 +312,23 @@ fn messages_keep_their_order_author_and_updates() {
     let ada = store.create_agent(&spec("Ada")).unwrap();
     let channel = store.create_channel(&group("launch", &[ada.id])).unwrap().id;
     for i in 0..5 {
-        store.append_message(channel, Author::User, MessageBody::user(format!("m{i}"))).unwrap();
+        store.append_message(channel, None, Author::User, MessageBody::user(format!("m{i}"))).unwrap();
     }
     let call = ToolCall { call_id: "t".into(), ..ToolCall::default() };
-    let mut tool = store.append_message(channel, ada_ref(ada.id), MessageBody::Tool(call)).unwrap();
+    let mut tool = store.append_message(channel, None, ada_ref(ada.id), MessageBody::Tool(call)).unwrap();
     if let MessageBody::Tool(call) = &mut tool.body {
         call.status = ToolStatus::Completed;
     }
     store.update_messages([&tool]).unwrap();
 
-    let recent = store.recent_messages(channel, 3).unwrap();
+    let recent = store.recent_messages(channel, None, 3).unwrap();
     assert_eq!(recent.iter().map(|m| m.body.kind()).collect::<Vec<_>>(), ["user", "user", "tool"]);
     assert_eq!(recent[0].body.text(), Some("m3"));
     assert_eq!(recent[2], tool);
 
     // History outlives the agent that wrote it.
     store.delete_agent(ada.id).unwrap();
-    assert_eq!(store.recent_messages(channel, 1).unwrap()[0].author, ada_ref(ada.id));
+    assert_eq!(store.recent_messages(channel, None, 1).unwrap()[0].author, ada_ref(ada.id));
 }
 
 #[test]
@@ -347,7 +349,7 @@ fn an_m1_database_moves_each_conversation_into_a_direct_channel() {
     }
     let store = Store::open(&path).unwrap();
     let direct = store.direct_channel(AgentId(7)).unwrap();
-    let messages = store.recent_messages(direct, 10).unwrap();
+    let messages = store.recent_messages(direct, None, 10).unwrap();
     assert_eq!(messages.len(), 2);
     assert_eq!((&messages[0].author, messages[0].body.text()), (&Author::User, Some("Fix it")));
     assert_eq!((&messages[1].author, messages[1].body.text()), (&ada_ref(AgentId(7)), Some("Fixed.")));
@@ -362,13 +364,15 @@ fn data_survives_reopening_the_file() {
         let mut store = Store::open(&path).unwrap();
         let ada = store.create_agent(&spec("Ada")).unwrap();
         let launch = store.create_channel(&group("launch", &[ada.id])).unwrap();
-        store.append_message(launch.id, ada_ref(ada.id), MessageBody::Agent { text: "Fixed it.".into() }).unwrap();
+        store
+            .append_message(launch.id, None, ada_ref(ada.id), MessageBody::Agent { text: "Fixed it.".into() })
+            .unwrap();
         (ada, launch)
     };
     let store = Store::open(&path).unwrap();
     assert_eq!(store.agents().unwrap(), std::slice::from_ref(&ada));
     assert_eq!(store.channel(launch.id).unwrap(), launch);
-    assert_eq!(store.recent_messages(launch.id, 10).unwrap()[0].body.text(), Some("Fixed it."));
+    assert_eq!(store.recent_messages(launch.id, None, 10).unwrap()[0].body.text(), Some("Fixed it."));
 }
 
 #[test]
@@ -811,6 +815,86 @@ fn a_runs_threads_and_each_path_steps_thread_are_saved_with_it() {
 }
 
 #[test]
+fn a_thread_keeps_its_messages_sessions_and_places_apart_from_the_main_chat() {
+    use rtveli_model::{MessageId, PersonId, ThreadOutcome};
+    let mut store = Store::open_in_memory().unwrap();
+    let ada = store.create_agent(&spec("Ada")).unwrap();
+    let launch = store.create_channel(&group("launch", &[ada.id])).unwrap();
+    let parent = store.append_message(launch.id, None, Author::User, MessageBody::user("Fix the export")).unwrap();
+    let new = crate::NewThread {
+        channel: launch.id,
+        parent: parent.id,
+        agent: ada.id,
+        title: "Fix the export",
+        started_by: &Author::User,
+        batch: Some(4),
+    };
+    let mut saved = store.create_thread(&new).unwrap();
+    let thread = saved.thread.id;
+    let reply = store
+        .append_message(launch.id, Some(thread), ada_ref(ada.id), MessageBody::Agent { text: "Done.".into() })
+        .unwrap();
+    assert_eq!(reply.thread, Some(thread));
+
+    // Each conversation reads only its own.
+    let main = store.recent_messages(launch.id, None, 10).unwrap();
+    assert_eq!(main.iter().map(|m| m.id).collect::<Vec<_>>(), [parent.id]);
+    let in_thread = store.recent_messages(launch.id, Some(thread), 10).unwrap();
+    assert_eq!((in_thread.len(), in_thread[0].thread), (1, Some(thread)));
+    assert_eq!(store.count_messages_between(launch.id, None, MessageId(0), MessageId(i64::MAX)).unwrap(), 1);
+
+    saved.thread.title = "Fix the CSV export".into();
+    saved.thread.branch = Some("rtveli-threads/ada/fix-the-export".into());
+    saved.worktree = Some(PathBuf::from("/data/worktrees/app/.threads/ada/fix-the-export"));
+    saved.base_commit = Some("abc123".into());
+    saved.reported = true;
+    saved.outcome = Some(ThreadOutcome::Done);
+    store.save_thread(&saved).unwrap();
+    assert_eq!(store.threads().unwrap(), [saved.clone()]);
+
+    let session = crate::SavedSession { provider: "codex".into(), session_id: "s1".into(), seen: Some(reply.id) };
+    store.save_thread_session(ada.id, thread, &session).unwrap();
+    assert_eq!(store.saved_thread_session(ada.id, thread).unwrap(), Some(session));
+    assert_eq!(store.saved_session(ada.id, launch.id).unwrap(), None, "the main chat's session is its own");
+    store.mark_thread_read(Some(PersonId(7)), thread, reply.id).unwrap();
+    assert_eq!(store.thread_reads().unwrap(), [(Some(PersonId(7)), thread, reply.id)]);
+
+    // Deleting it takes its messages, session and places along; the main chat stays.
+    store.delete_thread(thread).unwrap();
+    assert!(store.threads().unwrap().is_empty());
+    assert!(store.recent_messages(launch.id, Some(thread), 10).unwrap().is_empty());
+    assert_eq!(store.recent_messages(launch.id, None, 10).unwrap().len(), 1);
+    assert_eq!(store.saved_thread_session(ada.id, thread).unwrap(), None);
+    assert!(store.thread_reads().unwrap().is_empty());
+}
+
+#[test]
+fn data_from_before_threads_reads_as_the_main_chat() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rtveli.db");
+    {
+        let mut conn = Connection::open(&path).unwrap();
+        migrations::migrate_to(&mut conn, 33).unwrap();
+        conn.execute_batch(
+            r#"INSERT INTO agents (id, name, instructions, provider, folder, created_at, updated_at)
+                   VALUES (1, 'Ada', '', '{"kind":"codex"}', '/work/ada', 1, 1);
+               INSERT INTO channels (id, kind, name, created_at, updated_at) VALUES (3, 'group', 'launch', 1, 1);
+               INSERT INTO messages (id, channel_id, author, kind, body, created_at)
+                   VALUES (9, 3, '{"kind":"user"}', 'user', '{"type":"user","text":"Hello"}', 2);
+               INSERT INTO sessions (agent_id, channel_id, provider, session_id, seen) VALUES (1, 3, 'codex', 's1', 9);"#,
+        )
+        .unwrap();
+    }
+    let store = Store::open(&path).unwrap();
+    let channel = rtveli_model::ChannelId(3);
+    let old = store.recent_messages(channel, None, 10).unwrap();
+    assert_eq!((old.len(), old[0].thread, old[0].body.text()), (1, None, Some("Hello")));
+    assert!(store.threads().unwrap().is_empty());
+    assert_eq!(store.agents().unwrap()[0].spec.threads_at_once, AgentSpec::THREADS_AT_ONCE);
+    assert_eq!(store.saved_session(AgentId(1), channel).unwrap().map(|s| s.session_id), Some("s1".into()));
+}
+
+#[test]
 fn runs_from_before_threads_load_without_them_and_each_step_on_thread_zero() {
     use rtveli_model::{RunStatus, StepId, Thread, ThreadStatus};
     let dir = tempfile::tempdir().unwrap();
@@ -887,8 +971,9 @@ fn a_turns_model_is_kept_with_its_spend_and_copied_into_a_fork() {
     let mut store = Store::open_in_memory().unwrap();
     let ada = store.create_agent(&spec("Ada")).unwrap();
     let direct = store.direct_channel(ada.id).unwrap();
-    let asked = store.append_message(direct, Author::User, MessageBody::user("Try the bigger model")).unwrap();
-    let mut reply = store.append_message(direct, ada_ref(ada.id), MessageBody::Agent { text: "Done".into() }).unwrap();
+    let asked = store.append_message(direct, None, Author::User, MessageBody::user("Try the bigger model")).unwrap();
+    let mut reply =
+        store.append_message(direct, None, ada_ref(ada.id), MessageBody::Agent { text: "Done".into() }).unwrap();
     reply.spent = Some(Spend { tokens: Tokens { input: 10, output: 2, cached: 0 }, cost_micros: None });
     reply.model = Some("fake-2".into());
     store.update_messages([&reply]).unwrap();
@@ -907,7 +992,7 @@ fn a_turns_model_is_kept_with_its_spend_and_copied_into_a_fork() {
 
     let fork = store.create_channel(&group("ada-fork", &[ada.id])).unwrap();
     store.copy_messages(fork.id, &kept).unwrap();
-    let copied = store.recent_messages(fork.id, 10).unwrap();
+    let copied = store.recent_messages(fork.id, None, 10).unwrap();
     assert_eq!(copied.len(), 2);
     assert_eq!(
         (copied[1].model.as_deref(), copied[1].spent, &copied[1].author),

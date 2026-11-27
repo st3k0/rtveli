@@ -27,7 +27,7 @@ use rtveli_core::{
 use crate::files::Files;
 use crate::http::Http;
 pub use crate::link::Link;
-use crate::watch::{News, Watch, messages_path};
+use crate::watch::{News, Watch, messages_path, thread_path};
 
 /// How many of the shown channel's messages are kept, like the server sends.
 const KEPT_MESSAGES: usize = 300;
@@ -74,6 +74,17 @@ pub struct Remote {
     problem: Option<String>,
     /// Attachments brought here.
     files: Files,
+    /// The thread the window shows, its messages as the server sent them, and the revision they
+    /// bring us up to.
+    thread_shown: Option<rtveli_core::model::ThreadId>,
+    thread_held: Vec<Message>,
+    thread_seen: Option<Seen>,
+    /// Older messages of the shown thread are on the server, before the first held.
+    thread_earlier: bool,
+    /// How many of its older messages were loaded: while any are, nothing is cut off the front.
+    thread_loaded_earlier: usize,
+    /// What the window draws of it: `thread_held`, then what's on its way there.
+    thread_view: Vec<Message>,
 }
 
 /// A message on its way to the server, shown meanwhile.
@@ -116,6 +127,12 @@ impl Remote {
             attached: Vec::new(),
             problem: None,
             files,
+            thread_shown: None,
+            thread_held: Vec::new(),
+            thread_seen: None,
+            thread_earlier: false,
+            thread_loaded_earlier: 0,
+            thread_view: Vec::new(),
         })
     }
 
@@ -130,12 +147,25 @@ impl Remote {
             Some(channel) => Some(self.http.get(&messages_path(channel, self.seen))?),
             None => None,
         };
-        self.apply(snapshot, messages);
+        let thread = match self.thread_shown {
+            Some(thread) => self.http.get_found(&thread_path(thread, self.thread_seen))?,
+            None => None,
+        };
+        if thread.is_none() && self.thread_shown.is_some() {
+            // Deleted on the server.
+            self.show_thread(None);
+        }
+        self.apply(snapshot, messages, thread);
         Ok(())
     }
 
     /// Take in fetched state; `true` when it differs from what the window drew.
-    fn apply(&mut self, snapshot: Snapshot, messages: Option<ChannelMessages>) -> bool {
+    fn apply(
+        &mut self,
+        snapshot: Snapshot,
+        messages: Option<ChannelMessages>,
+        thread: Option<ChannelMessages>,
+    ) -> bool {
         let mut changed = self.problem.take().is_some();
         if let Some(me) = &snapshot.me {
             self.me = me.clone();
@@ -147,7 +177,41 @@ impl Remote {
         if let Some(messages) = messages {
             changed |= self.take_messages(messages);
         }
+        if let Some(thread) = thread {
+            changed |= self.take_thread_messages(thread);
+        }
         changed
+    }
+
+    /// Merge the shown thread's messages by id, as the shown channel's are; `true` when that
+    /// changed what the window draws.
+    fn take_thread_messages(&mut self, messages: ChannelMessages) -> bool {
+        if messages.thread.is_none() || messages.thread != self.thread_shown {
+            return false;
+        }
+        let ours = self.thread_seen.is_some_and(|seen| seen.epoch == messages.epoch);
+        if !messages.complete && !ours {
+            return false;
+        }
+        let rev = match self.thread_seen {
+            Some(seen) if ours && !messages.complete => seen.rev.max(messages.rev),
+            _ => messages.rev,
+        };
+        self.thread_seen = Some(Seen { epoch: messages.epoch, rev });
+        self.watch.show_thread(self.thread_shown.map(|t| (t, self.thread_seen)));
+        if messages.complete {
+            // A whole set replaces what's held, unless older pages were loaded in front of it:
+            // then it merges, so they stay.
+            if self.thread_loaded_earlier == 0 {
+                self.thread_earlier = messages.earlier;
+                self.thread_held.clear();
+            }
+        } else if messages.messages.is_empty() {
+            return false;
+        }
+        let keep = if self.thread_loaded_earlier > 0 { usize::MAX } else { KEPT_MESSAGES };
+        ChannelMessages { complete: false, ..messages }.merge_into(&mut self.thread_held, keep);
+        self.redraw_messages()
     }
 
     /// Merge the shown channel's messages; `true` when that changed what the window draws.
@@ -182,11 +246,14 @@ impl Remote {
     /// Rebuild what the window draws: held messages, then those still on their way. Sent ones
     /// go once the server's copy is held. `true` when that changed anything.
     fn redraw_messages(&mut self) -> bool {
-        let (held, me) = (&self.held, self.me.id);
+        let (held, thread_held, me) = (&self.held, &self.thread_held, self.me.id);
         self.sending.retain(|s| {
+            // A thread's message is matched against the thread's copy, the chat's against its own.
+            let copies = if s.message.thread.is_some() { thread_held } else { held };
             !s.sent
-                || !held.iter().any(|m| {
+                || !copies.iter().any(|m| {
                     Some(m.id) > s.after
+                        && m.thread == s.message.thread
                         && matches!(&m.author, Author::Person(p) if p.id == me)
                         && m.body == s.message.body
                 })
@@ -196,10 +263,28 @@ impl Remote {
             .held
             .iter()
             .cloned()
-            .chain(self.sending.iter().filter(|s| Some(s.message.channel) == shown).map(|s| s.message.clone()))
+            .chain(
+                self.sending
+                    .iter()
+                    .filter(|s| Some(s.message.channel) == shown && s.message.thread.is_none())
+                    .map(|s| s.message.clone()),
+            )
             .collect();
-        let changed = messages != self.messages;
+        let thread = self.thread_shown;
+        let view: Vec<Message> = self
+            .thread_held
+            .iter()
+            .cloned()
+            .chain(
+                self.sending
+                    .iter()
+                    .filter(|s| s.message.thread.is_some() && s.message.thread == thread)
+                    .map(|s| s.message.clone()),
+            )
+            .collect();
+        let changed = messages != self.messages || view != self.thread_view;
         self.messages = messages;
+        self.thread_view = view;
         changed
     }
 
@@ -523,9 +608,14 @@ impl Workspace for Remote {
     fn post(&mut self, command: Command) -> Posted {
         self.next_ticket += 1;
         let ticket = Ticket(self.next_ticket);
-        if let Command::Send { channel, text, attachments, reply_to, .. } = &command
-            && Some(*channel) == self.shown
+        let shown_here = |channel: &ChannelId, thread: &Option<rtveli_core::model::ThreadId>| match thread {
+            Some(_) => *thread == self.thread_shown,
+            None => Some(*channel) == self.shown,
+        };
+        if let Command::Send { channel, text, attachments, reply_to, thread, .. } = &command
+            && shown_here(channel, thread)
         {
+            let held = if thread.is_some() { &self.thread_held } else { &self.held };
             // Ids from the top down: never the server's, and after everything it sent.
             let id = MessageId(i64::MAX - i64::try_from(self.next_ticket).unwrap_or(0));
             let message = Message {
@@ -538,15 +628,16 @@ impl Workspace for Remote {
                     attachments: self.attached.iter().filter(|a| attachments.contains(&a.id)).cloned().collect(),
                     // Shown with its quote at once, from what's held; the server keeps its own.
                     reply_to: reply_to
-                        .and_then(|id| self.held.iter().find(|m| m.id == id))
+                        .and_then(|id| held.iter().find(|m| m.id == id))
                         .map(rtveli_core::model::Reply::to),
                     edited: None,
                     steered: Vec::new(),
                 },
                 spent: None,
                 model: None,
+                thread: *thread,
             };
-            let after = self.held.last().map(|m| m.id);
+            let after = held.last().map(|m| m.id);
             self.sending.push(Sending { ticket, message, after, sent: false });
             self.redraw_messages();
         }
@@ -568,8 +659,14 @@ impl Workspace for Remote {
         let mut changed = false;
         while let Some(news) = self.watch.next() {
             changed |= match news {
-                News::Fresh { snapshot, messages } => self.apply(*snapshot, messages),
+                News::Fresh { snapshot, messages, thread } => self.apply(*snapshot, messages, thread),
                 News::Problem(problem) => self.problem.replace(problem.clone()).as_ref() != Some(&problem),
+                // The window sees `thread()` answer `None` and closes the thread.
+                News::ThreadGone(thread) if Some(thread) == self.thread_shown => {
+                    self.show_thread(None);
+                    true
+                }
+                News::ThreadGone(_) => false,
                 News::Answer(ticket, answer) => {
                     match &answer {
                         Ok(_) => self.sending.iter_mut().filter(|s| s.ticket == ticket).for_each(|s| s.sent = true),
@@ -587,6 +684,61 @@ impl Workspace for Remote {
     fn set_wake(&mut self, wake: Wake) {
         self.files.set_wake(wake.clone());
         self.watch.set_wake(wake);
+    }
+
+    fn threads(&self, channel: ChannelId) -> Vec<rtveli_core::ThreadInfo> {
+        self.state.snapshot.threads.iter().filter(|t| t.thread.channel == channel).cloned().collect()
+    }
+
+    fn thread(&self, thread: rtveli_core::model::ThreadId) -> Option<rtveli_core::ThreadInfo> {
+        self.state.snapshot.threads.iter().find(|t| t.thread.id == thread).cloned()
+    }
+
+    fn thread_messages(&self, thread: rtveli_core::model::ThreadId) -> &[Message] {
+        if Some(thread) == self.thread_shown { &self.thread_view } else { &[] }
+    }
+
+    fn thread_has_earlier(&self, thread: rtveli_core::model::ThreadId) -> bool {
+        Some(thread) == self.thread_shown && self.thread_earlier
+    }
+
+    fn load_earlier_in_thread(&mut self, thread: rtveli_core::model::ThreadId) -> Result<usize, CoreError> {
+        if Some(thread) != self.thread_shown || !self.thread_earlier {
+            return Ok(0);
+        }
+        let Some(first) = self.thread_held.first().map(|m| m.id) else { return Ok(0) };
+        let path = format!("/api/threads/{}/earlier?before={}", thread.0, first.0);
+        let page: EarlierMessages = self.http.get(&path).map_err(|e| CoreError::Remote(e.to_string()))?;
+        let n = page.messages.len();
+        self.thread_earlier = page.more;
+        self.thread_loaded_earlier += n;
+        self.thread_held.splice(0..0, page.messages);
+        self.redraw_messages();
+        Ok(n)
+    }
+
+    fn show_thread(&mut self, thread: Option<rtveli_core::model::ThreadId>) {
+        if thread == self.thread_shown {
+            return;
+        }
+        self.thread_shown = thread;
+        self.thread_held.clear();
+        self.thread_seen = None;
+        self.thread_earlier = false;
+        self.thread_loaded_earlier = 0;
+        self.redraw_messages();
+        // Its messages come from the fetcher, off the window's thread, with a wake.
+        self.watch.show_thread(thread.map(|t| (t, None)));
+        self.watch.refresh();
+    }
+
+    fn thread_limit(&self, agent: AgentId) -> (u8, bool) {
+        self.state
+            .snapshot
+            .agents
+            .iter()
+            .find(|a| a.agent.id == agent)
+            .map_or((1, true), |a| (a.thread_limit, a.threads_share_folder))
     }
 
     fn show(&mut self, channel: Option<ChannelId>) {

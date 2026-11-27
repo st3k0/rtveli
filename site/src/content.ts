@@ -59,7 +59,7 @@ export const MORE: { title: string; text: string; shot: ShotName }[] = [
   },
   {
     title: "A queue you can steer",
-    text: "Ask a busy agent for more and it waits its turn, or steer it into the work under way. Move what waits up or down, run one now, take one out, or pause the agent after its turn. Ask on the side, and only you see the answer.",
+    text: "Ask a busy agent for more and it waits its turn, or steer it into the work under way. Move what waits up or down, run one now, take one out, or pause the agent after its turn. Ask on the side, and only you see the answer. Or start a thread, and the agent works on it beside the chat while the chat stays free.",
     shot: "queue",
   },
   {

@@ -51,7 +51,12 @@ struct ChatView: View {
                     Welcome(channel: channel)
                 }
                 ForEach(history) { block in
-                    BlockView(block: block, channel: channel).id(block.id)
+                    VStack(alignment: .leading, spacing: 6) {
+                        BlockView(block: block, channel: channel)
+                        // The threads that started from it, as the plan sits under its message.
+                        ThreadLines(channel: channel, messages: block.messageIDs)
+                    }
+                    .id(block.id)
                 }
                 WorkingRows(channel: channel)
                 Color.clear.frame(height: 1).id(Self.end)
@@ -130,6 +135,9 @@ struct ChatView: View {
                     .accessibilityIdentifier("details")
             }
         }
+        .navigationDestination(item: Binding(get: { store.threadOpen }, set: { if $0 == nil { store.openThread(nil) } })) { target in
+            ThreadScreen(target: target)
+        }
         .sheet(isPresented: $details) {
             DetailsView(channel: store.snapshot?.channel(channel.id) ?? channel)
                 .presentationDetents([.medium, .large])
@@ -180,7 +188,7 @@ private struct ChatTitle: View {
 }
 
 /// The row above the oldest message held: older ones load as it scrolls into view, or when pressed.
-private struct EarlierRow: View {
+struct EarlierRow: View {
     let loading: Bool
     let load: () -> Void
 
@@ -254,17 +262,19 @@ private struct Welcome: View {
 
 /// Agents that are busy but quiet, agents that stopped mid-work, and agents whose work waits on
 /// a budget: each with what can be done about it.
-private struct WorkingRows: View {
+struct WorkingRows: View {
     @Environment(WorkspaceStore.self) private var store
     let channel: ChannelState
+    /// The thread it's the strip of; nil in the main chat.
+    var thread: ThreadID? = nil
 
     var body: some View {
         let snapshot = store.snapshot
         let name = { (agent: AgentID) in snapshot?.agentName(agent) ?? "" }
-        let asking = Set(
-            channel.permissions.map(\.agent) + (snapshot?.browserWaits(in: channel.id).map(\.agent) ?? [])
-                + (snapshot?.pageSites(in: channel.id).map(\.agent) ?? []))
-        ForEach(channel.busySessions.filter { !$0.streaming && !asking.contains($0.agent) }, id: \.agent) { session in
+        let elsewhere = thread == nil ? (snapshot?.browserWaits(in: channel.id).map(\.agent) ?? []) + (snapshot?.pageSites(in: channel.id).map(\.agent) ?? []) : []
+        let asking = Set(channel.permissions.map(\.agent) + elsewhere)
+        // A thread's screen draws its own row for its agent at work, with Stop.
+        ForEach(thread == nil ? channel.busySessions.filter { !$0.streaming && !asking.contains($0.agent) } : [], id: \.agent) { session in
             row(session.agent, snapshot) {
                 ProgressView().controlSize(.small)
                 Text(
@@ -299,7 +309,7 @@ private struct WorkingRows: View {
         }
         // What waits for each agent, first in line first: move it, run it now, or take it out.
         ForEach(channel.sessions.filter { !$0.waiting.isEmpty }, id: \.agent) { session in
-            QueueList(channel: channel, session: session)
+            QueueList(channel: channel, session: session, thread: thread)
         }
         ForEach(channel.sessions.filter { $0.status == .stopped && $0.queued > 0 }, id: \.agent) { session in
             row(session.agent, snapshot) {
@@ -308,7 +318,7 @@ private struct WorkingRows: View {
                     session.queued == 1
                         ? trf("{name} stopped. What it was doing waits.", ["name": name(session.agent)])
                         : trn(session.queued, "{name} stopped. {n} thing waits.", "{name} stopped. {n} things wait.", ["name": name(session.agent)]))
-                Button(tr("Restart")) { Task { await store.run(.restartAgent(agent: session.agent, channel: channel.id)) } }
+                Button(tr("Restart")) { Task { await store.run(.restartAgent(agent: session.agent, channel: channel.id, thread: thread)) } }
                     .buttonStyle(.bordered).controlSize(.small)
             }
         }
@@ -332,13 +342,14 @@ private struct QueueList: View {
     @Environment(WorkspaceStore.self) private var store
     let channel: ChannelState
     let session: SessionState
+    var thread: ThreadID? = nil
 
     var body: some View {
         let snapshot = store.snapshot
         let name = snapshot?.agentName(session.agent) ?? ""
         let items = session.waiting
         // A person's message waiting can go into the turn under way, except a workflow's step.
-        let onStep = session.status.isBusy ? snapshot?.stepWorkflow(agent: session.agent, channel: channel.id) : nil
+        let onStep = session.status.isBusy && thread == nil ? snapshot?.stepWorkflow(agent: session.agent, channel: channel.id) : nil
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 agentFace(session.agent, in: snapshot, size: 18)
@@ -363,17 +374,17 @@ private struct QueueList: View {
                     Spacer(minLength: 4)
                     Menu {
                         if place > 0 {
-                            Button { steer(.moveQueued(channel: channel.id, item: item.id, up: true)) } label: {
+                            Button { steer(.moveQueued(channel: channel.id, item: item.id, up: true, thread: thread)) } label: {
                                 Label(tr("Sooner"), systemImage: "arrow.up")
                             }
                         }
                         if place + 1 < items.count {
-                            Button { steer(.moveQueued(channel: channel.id, item: item.id, up: false)) } label: {
+                            Button { steer(.moveQueued(channel: channel.id, item: item.id, up: false, thread: thread)) } label: {
                                 Label(tr("Later"), systemImage: "arrow.down")
                             }
                         }
                         if session.status.isBusy, item.kind == "message" {
-                            Button { steer(.steerQueued(channel: channel.id, item: item.id)) } label: {
+                            Button { steer(.steerQueued(channel: channel.id, item: item.id, thread: thread)) } label: {
                                 Label {
                                     Text(tr("Steer"))
                                     Text(
@@ -388,7 +399,7 @@ private struct QueueList: View {
                             .disabled(onStep != nil || !item.steerable)
                             .accessibilityIdentifier("queued-\(item.id)-steer")
                         }
-                        Button { steer(.runQueuedNow(channel: channel.id, item: item.id)) } label: {
+                        Button { steer(.runQueuedNow(channel: channel.id, item: item.id, thread: thread)) } label: {
                             Label {
                                 Text(tr("Run now"))
                                 Text(tr("Stop what it's doing here and start this next"))
@@ -402,7 +413,7 @@ private struct QueueList: View {
                     .accessibilityLabel(tr("More"))
                     .accessibilityIdentifier("queued-\(item.id)-more")
                     Button {
-                        steer(.cancelQueued(channel: channel.id, item: item.id))
+                        steer(.cancelQueued(channel: channel.id, item: item.id, thread: thread))
                     } label: {
                         Image(systemName: "xmark").frame(minWidth: 28, minHeight: 28)
                     }
@@ -436,9 +447,11 @@ private struct QueueList: View {
 
 /// Agents' permission questions, above the box: a strip saying who asks across the top, then
 /// what it wants to do and the answers it offers. Then agents waiting in the person's browser.
-private struct Asks: View {
+struct Asks: View {
     @Environment(WorkspaceStore.self) private var store
     let channel: ChannelState
+    /// The thread they're asked in; nil in the main chat.
+    var thread: ThreadID? = nil
 
     var body: some View {
         let snapshot = store.snapshot
@@ -452,7 +465,7 @@ private struct Asks: View {
                 Text(inlineMarkdown(ask.request.title)).font(Theme.mono).fixedSize(horizontal: false, vertical: true)
                 FlowButtons {
                     ForEach(Array(ask.request.options.enumerated()), id: \.element.id) { index, option in
-                        let answer = { Task { await store.run(.answerPermission(channel: channel.id, agent: ask.agent, optionID: option.id)) } }
+                        let answer = { Task { await store.run(.answerPermission(channel: channel.id, agent: ask.agent, optionID: option.id, thread: thread)) } }
                         if index == 0, option.allows {
                             Button(option.name) { _ = answer() }.buttonStyle(.borderedProminent)
                                 .accessibilityIdentifier("ask-\(option.id)")
@@ -475,7 +488,7 @@ private struct Asks: View {
             .accessibilityIdentifier("ask")
         }
         // An agent asking to open pages on a site, in the desktop app's browser panel.
-        ForEach(snapshot?.pageSites(in: channel.id) ?? [], id: \.self) { ask in
+        ForEach(thread == nil ? snapshot?.pageSites(in: channel.id) ?? [] : [], id: \.self) { ask in
             let name = snapshot?.agentName(ask.agent) ?? ""
             let answer = { (allow: Bool, always: Bool) in
                 Task { await store.run(.allowSite(channel: channel.id, agent: ask.agent, site: ask.site, allow: allow, always: always)) }
@@ -501,7 +514,7 @@ private struct Asks: View {
             .accessibilityIdentifier("site-\(ask.agent)")
         }
         // An agent waiting in the person's browser: Continue is pressed on the page, not here.
-        ForEach(snapshot?.browserWaits(in: channel.id) ?? [], id: \.agent) { wait in
+        ForEach(thread == nil ? snapshot?.browserWaits(in: channel.id) ?? [] : [], id: \.agent) { wait in
             HeadedCard(strip: Theme.warnBg, edge: Theme.waiting) {
                 Image(systemName: "exclamationmark.circle").foregroundStyle(Theme.warn)
                 agentFace(wait.agent, in: snapshot, size: 16)

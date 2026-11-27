@@ -71,6 +71,11 @@ extension Snapshot {
 
     /// The side questions about `channel`, by agent.
     public func sideQuestions(in channel: ChannelID) -> [SideQuestion] {
-        sideQuestions.filter { $0.channel == channel }
+        sideQuestions.filter { $0.channel == channel && $0.thread == nil }
+    }
+
+    /// The side questions asked about a thread.
+    public func sideQuestions(inThread thread: ThreadID) -> [SideQuestion] {
+        sideQuestions.filter { $0.thread == thread }
     }
 }

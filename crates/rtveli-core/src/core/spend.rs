@@ -27,7 +27,7 @@ impl Core {
         let picked = live.turn_model.clone();
         let Some(mut record) = self.priced(key.agent, key.channel, tokens, picked.clone()) else { return };
         record.message =
-            self.conversations.get_mut(&key.channel).and_then(|c| c.mark_spent(key.agent, after, record.spend, picked));
+            self.conversations.get_mut(&key.at()).and_then(|c| c.mark_spent(key.agent, after, record.spend, picked));
         if let Err(e) = self.store.record_usage(&record) {
             tracing::error!("could not record a turn's spending: {e}");
         }

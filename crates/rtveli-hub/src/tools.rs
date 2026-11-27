@@ -18,6 +18,10 @@ pub const LIST_MEMORIES: &str = "list_memories";
 pub const FORGET: &str = "forget";
 pub const READ_BRANCH: &str = "read_branch";
 pub const REVIEW_BRANCH: &str = "review_branch";
+pub const START_THREADS: &str = "start_threads";
+pub const LIST_THREADS: &str = "list_threads";
+/// Tools a session inside a thread doesn't get: threads are one level deep.
+pub const NOT_IN_THREADS: [&str; 1] = [START_THREADS];
 
 // The browser panel's tools, for agents that may use it where the desktop app shows pages. The
 // app carries them out, so the core holds the call until it answers.
@@ -212,6 +216,36 @@ pub fn definitions() -> Value {
                 },
                 "required": ["agent", "approve"]
             }
+        },
+        {
+            "name": START_THREADS,
+            "description": "Start separate pieces of work that run at the same time, each in a thread of its own in \
+                this chat. Each reports back here when done. Use it for unrelated pieces; for one piece, just do it.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "threads": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 8,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "title": { "type": "string", "description": "What the piece is, in a few words." },
+                                "brief": { "type": "string", "description": "What to do, where, and what done looks \
+                                    like. It must make sense on its own." }
+                            },
+                            "required": ["title", "brief"]
+                        }
+                    }
+                },
+                "required": ["threads"]
+            }
+        },
+        {
+            "name": LIST_THREADS,
+            "description": "List this chat's threads, with their numbers, titles, states and, once done, what each said.",
+            "inputSchema": { "type": "object", "properties": {} }
         }
     ])
 }

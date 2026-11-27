@@ -17,6 +17,7 @@ mod pull;
 mod skill;
 mod spend;
 mod task;
+mod thread;
 mod time;
 mod workflow;
 
@@ -43,6 +44,7 @@ pub use spend::{
     dollars,
 };
 pub use task::{Hook, HookId, HookSpec, Task, TaskError, TaskId, TaskSpec, TaskStatus, task_from_payload};
+pub use thread::{ChatThread, ThreadId, ThreadOutcome, ThreadState};
 pub use time::Timestamp;
 pub use workflow::{
     DELIVERIES_KEPT, Delivery, DeliveryOutcome, GITHUB_FIELDS, GitHubEvent, GitHubItemFields, GitHubWatch,
