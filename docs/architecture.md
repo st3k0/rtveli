@@ -892,6 +892,12 @@ client of a running Rtveli: `rtveli-server`, or the desktop app with "Let phones
   them, the status colours with their tints, three corner sizes and the type scale (as Dynamic Type
   styles of the same sizes, so the phone's text size still applies). The chat's blocks, the
   composer and the details sheet are built from it as the desktop's are.
+- **Dictation is decided in the package.** `Present/Dictation` says where a dictation is, where
+  the words heard go (at the caret, replacing the last result, with spaces where they're needed)
+  and when it stops, and is tested with `swift test`; the app's `Dictator` only runs the
+  microphone and `SFSpeechRecognizer`. The web client's `dictation()` places words the same way
+  with the browser's speech recognition. The desktop app leaves it to the system's Dictation,
+  since starting that from a button would mean reaching into AppKit.
 - **`epoch` is read as an unsigned 64-bit number.** It is random over the whole range, which is
   more than a signed one (or a JavaScript number) holds.
 - **Plain http only nearby.** The app allows local networking and nothing else, so `http://` works

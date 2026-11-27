@@ -158,6 +158,7 @@ function translatePage() {
   set($("stop"), tr("Stop"));
   $("stop").title = tr("Stop everything in this chat, threads too (Esc)");
   set($("aside-send"), tr("Ask on the side"), "aria-label");
+  set($("dictate"), tr("Dictate"), "title", "aria-label");
   set($("send"), tr("Send (Return)"), "title");
   set($("send"), tr("Send"), "aria-label");
   set($("details"), tr("Details"), "aria-label");
@@ -2323,7 +2324,8 @@ function renderChannel(data, view) {
   $("members").replaceChildren(...(direct ? [] : [el("span", { class: "stack", title: channel.members.map(agentName).join(", ") },
     shown.map((id) => agentFace(id, 24, channel.sessions.find((s) => s.agent === id)?.status)),
     channel.members.length > shown.length ? el("span", { class: "more" }, `+${channel.members.length - shown.length}`) : null)]));
-  $("text").placeholder = direct ? trf("Message {name}", { name: channel.name }) : trf("Message #{name}", { name: channel.name });
+  $("text").placeholder = $("text").dataset.listening ? tr("Listening…")
+    : direct ? trf("Message {name}", { name: channel.name }) : trf("Message #{name}", { name: channel.name });
   $("route").textContent = routeText(channel);
   drawChip();
 
@@ -2624,6 +2626,7 @@ function drawOwnersOnly(channel) {
   const shut = Boolean(locked) && channel.kind === "direct";
   $("text").disabled = shut;
   $("attach").disabled = shut;
+  $("dictate").disabled = shut;
   if (shut) $("text").placeholder = trf("Only owners may ask {name}.", { name: locked.name });
   $("send").disabled = Boolean(locked);
   if (locked) {
@@ -3606,6 +3609,8 @@ async function checkDrafts() {
 
 function swapDraft(to) {
   if (to === composing) return;
+  // Words still being heard belong to the chat they were said in.
+  $("text").abortDictating?.();
   // The first chat to open takes the box as it is if someone typed while the page loaded.
   const adopt = composing == null && (!drafts.has(to) || $("text").value.trim());
   if (composing != null) {
@@ -4438,6 +4443,127 @@ const resize = () => { $("text").style.height = "auto"; $("text").style.height =
 $("text").addEventListener("input", resize);
 $("stop").addEventListener("click", () => run({ command: "cancel", channel: state.channel }));
 $("stop-all").addEventListener("click", () => run({ command: "stop_all" }));
+
+// Dictation: the browser's own speech recognition turns what's said into words in the box, at
+// the caret, while they're said. Only where the browser has one, and on a secure page (browsers
+// give the microphone to no other); nothing goes until Send.
+const Recognition = window.isSecureContext ? window.SpeechRecognition || window.webkitSpeechRecognition : null;
+
+// The language to listen for: the browser's own where it is the page's language (it has the
+// region, as the iOS app takes the system's), else the page's.
+function dictationLang(page, browser) {
+  if (!page) return browser || "";
+  const own = (browser || "").toLowerCase();
+  return own === page.toLowerCase() || own.startsWith(`${page.toLowerCase()}-`) ? browser : page;
+}
+
+// What to say when the browser couldn't listen, by its error; null for one that needs no word
+// (no speech heard, or stopped on purpose).
+function dictationTrouble(error) {
+  switch (error) {
+    case "not-allowed":
+    case "service-not-allowed": return tr("Allow the microphone for this page to dictate.");
+    case "network": return tr("Your browser couldn't reach its speech service.");
+    case "audio-capture": return tr("No microphone was found.");
+    case "language-not-supported": return tr("Your browser can't take dictation in this language.");
+    default: return null;
+  }
+}
+
+// The box's words with `heard` put between `before` and `after`, with a space either side where
+// it needs one, and the caret after the words heard. The iOS app's `Dictation` does the same.
+function dictated(before, heard, after) {
+  const words = heard.trim();
+  if (!words) return { text: before + after, caret: before.length };
+  const lead = before && !/\s$/.test(before) ? " " : "";
+  const tail = after && !/^[\s.,;:!?)]/.test(after) ? " " : "";
+  return { text: before + lead + words + tail + after, caret: (before + lead + words).length };
+}
+
+// Makes `button` dictate into `text`: pressing it listens, pressing again stops, and so does the
+// browser when the person pauses. `hint` says where the speech goes while listening, or why it
+// can't. Interim words show as they're heard and the final ones replace them; the box changes as
+// if typed in, so whatever follows typing (drafts, Send, the box's height) follows these too.
+// `redraw` puts the box's own placeholder back once it stops listening. The button stops (the
+// last words still come); a change of chat or thread aborts, so none land in the next one.
+function dictation(text, button, hint, redraw) {
+  button.hidden = !Recognition;
+  if (!Recognition) return;
+  let heard = null; // the recognition, while it listens; what any other says is ignored
+  let around = null; // the words either side of the caret when it started, and what the box last said
+  let trouble = false;
+  const say = (words, warn) => {
+    hint.textContent = words;
+    hint.hidden = !words;
+    hint.classList.toggle("warn", warn);
+  };
+  const shown = (on) => {
+    button.classList.toggle("listening", on);
+    button.setAttribute("aria-pressed", String(on));
+    button.replaceChildren(icon("mic", 18));
+    if (on) {
+      text.dataset.listening = "1";
+      text.placeholder = tr("Listening…");
+      say(tr("Your browser turns speech into text; some browsers do this on their servers."), false);
+    } else {
+      delete text.dataset.listening;
+      if (!trouble) say("", false);
+      redraw();
+    }
+  };
+  const put = (words) => {
+    // Typed over, or another chat's words swapped in: what's heard no longer has a place.
+    if (text.value !== around.wrote) return abort();
+    const now = dictated(around.before, words, around.after);
+    text.value = now.text;
+    around.wrote = now.text;
+    text.setSelectionRange(now.caret, now.caret);
+    text.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  function stop() {
+    heard?.stop();
+  }
+  function abort() {
+    const r = heard;
+    if (!r) return;
+    heard = null;
+    r.abort();
+    shown(false);
+  }
+  function start() {
+    trouble = false;
+    const r = new Recognition();
+    r.lang = dictationLang(document.documentElement.lang, navigator.language);
+    r.interimResults = true;
+    r.continuous = false;
+    around = { before: text.value.slice(0, text.selectionStart), after: text.value.slice(text.selectionEnd), wrote: text.value };
+    r.onresult = (event) => {
+      if (heard === r) put([...event.results].map((result) => result[0].transcript).join(""));
+    };
+    r.onerror = (event) => {
+      const words = heard === r && dictationTrouble(event.error);
+      if (!words) return;
+      trouble = true;
+      say(words, true);
+    };
+    r.onend = () => {
+      if (heard !== r) return;
+      heard = null;
+      shown(false);
+    };
+    heard = r;
+    try {
+      r.start();
+    } catch {
+      heard = null;
+      return;
+    }
+    shown(true);
+  }
+  text.abortDictating = abort;
+  button.addEventListener("click", () => (heard ? stop() : start()));
+}
+dictation($("text"), $("dictate"), $("dictate-hint"), () => state.data && render());
 
 // Dialogs (owner): invite, new agent, new channel
 

@@ -16,6 +16,7 @@ struct Composer: View {
     @State private var choosingPhotos = false
     @State private var photos: [PhotosPickerItem] = []
     @State private var choosingFiles = false
+    @State private var dictator = Dictator()
     @FocusState private var typing: Bool
 
     private var draft: WorkspaceStore.Draft { store.drafts[channel.id] ?? .init() }
@@ -98,7 +99,7 @@ struct Composer: View {
             // The box: the words, then a bar with attaching, how it goes, Stop and Send, as the
             // desktop's and the web's.
             VStack(alignment: .leading, spacing: 8) {
-                TextField(tr("Message"), text: text, selection: caret, prompt: locked.flatMap { shut ? Text(ownersOnlyLine($0)) : nil }, axis: .vertical)
+                TextField(tr("Message"), text: text, selection: caret, prompt: locked.flatMap { shut ? Text(ownersOnlyLine($0)) : nil } ?? (dictator.state.isListening ? Text(tr("Listening…")) : nil), axis: .vertical)
                     .font(Theme.text)
                     .disabled(shut)
                     .lineLimit(1...6)
@@ -161,6 +162,10 @@ struct Composer: View {
                         .accessibilityHint(why ?? trf("Add this to what {name} is doing now, without stopping it", ["name": snapshot.agentName(steering.agent)]))
                         .accessibilityIdentifier("steer-send")
                     }
+                    if !shut {
+                        DictateButton(dictator: dictator, box: text, caret: caret)
+                            .accessibilityIdentifier("composer-dictate")
+                    }
                     Button(action: send) {
                         Image(systemName: "arrow.up").font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
                             .frame(width: 30, height: 30)
@@ -185,6 +190,7 @@ struct Composer: View {
             .boxed(Theme.cardRadius)
             .contentShape(Rectangle())
             .onTapGesture { typing = true }
+            DictationHint(dictator: dictator)
             // Who the message goes to, under the box where it has the whole width.
             if !note.isEmpty {
                 Text(note).font(Theme.small).foregroundStyle(store.hint?.channel == channel.id ? Theme.warn : Theme.faint)
@@ -203,6 +209,9 @@ struct Composer: View {
         .fileImporter(isPresented: $choosingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { Task { await attach(files: urls) } }
         }
+        // Words still being heard belong to the chat they were said in.
+        .onChange(of: channel.id) { dictator.abort() }
+        .onDisappear { dictator.abort() }
         .onChange(of: query?.range.lowerBound) { _, at in
             // A new `@`: the files it can name are asked for again, and its list may show.
             if at != nil, query?.isSkill == false { Task { await store.loadFiles(channel.id) } }

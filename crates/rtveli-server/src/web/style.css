@@ -878,3 +878,9 @@ button.with-icon, .welcome button { display: inline-flex; gap: 6px; align-items:
 dialog .inline .help { flex: 1; }
 dialog .help.warn-text, .secret-editor .help.warn-text { color: var(--warn); }
 .secret-field input.masked { -webkit-text-security: disc; }
+
+/* Dictating: the microphone glows while it listens, and its hint sits under the box. */
+button.ghost.icon.dictate.listening { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); border-radius: 50%; animation: listening 1.4s ease-in-out infinite; }
+@keyframes listening { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 18%, transparent); } }
+@media (prefers-reduced-motion: reduce) { button.ghost.icon.dictate.listening { animation: none; } }
+.dictate-hint.warn { color: var(--warn); }

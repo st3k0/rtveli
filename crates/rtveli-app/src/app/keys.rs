@@ -25,6 +25,19 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     (mark("⌘/"), mark("These shortcuts")),
 ];
 
+/// The system's own dictation, which types into the focused message box, as the sheet names it on
+/// this system; Linux has none. The window doesn't start it itself: a Mac's Edit menu has the item.
+#[cfg(target_os = "macos")]
+pub const DICTATION: Option<(&str, &str)> = Some((
+    mark("Edit › Start Dictation…"),
+    mark("Dictate into the message box with macOS Dictation, or its shortcut in System Settings"),
+));
+#[cfg(target_os = "windows")]
+pub const DICTATION: Option<(&str, &str)> =
+    Some((mark("Win+H"), mark("Dictate into the message box with Windows voice typing")));
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+pub const DICTATION: Option<(&str, &str)> = None;
+
 /// A chat in the list: a group channel, or an agent's direct messages.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChatRef {

@@ -49,6 +49,7 @@ function openThread(id) {
   const t = threadOf(id);
   if (!t) return;
   if (state.thread !== id) state.threadView = null;
+  if (state.thread !== id) threadParts().text.abortDictating?.();
   state.thread = id;
   state.threadDraft = null;
   state.renamingThread = false;
@@ -66,6 +67,7 @@ function replyInThread(m) {
   if (agent == null) return showError(tr("Mention an agent to start a thread."));
   const open = threadFrom(m.id, agent);
   if (open) return openThread(open.id);
+  threadParts().text.abortDictating?.();
   state.thread = null;
   state.threadView = null;
   state.threadDraft = { channel: channel.id, parent: m.id, agent };
@@ -75,6 +77,7 @@ function replyInThread(m) {
 
 function closeThread() {
   if (!state.thread && !state.threadDraft) return;
+  threadParts().text.abortDictating?.();
   state.thread = null;
   state.threadDraft = null;
   state.threadView = null;
@@ -222,11 +225,14 @@ function threadParts() {
   const send = el("button", { type: "submit", class: "send", id: "thread-send", title: tr("Send (Return)"), "aria-label": tr("Send") }, icon("arrow-up", 16));
   const steer = el("button", { type: "button", class: "ghost steer", id: "thread-steer", onclick: () => threadSteer() });
   const aside = el("button", { type: "button", class: "ghost icon", id: "thread-aside", onclick: () => threadAsk() }, icon("message-circle-question", 18));
-  const bar = el("div", { class: "composer-bar" }, el("span", { class: "grow" }), aside, steer, send);
+  const dictate = el("button", { type: "button", class: "ghost icon dictate", id: "thread-dictate", "aria-pressed": "false" }, icon("mic", 18));
+  const bar = el("div", { class: "composer-bar" }, el("span", { class: "grow" }), aside, steer, dictate, send);
   const form = el("form", { class: "composer", id: "thread-composer" }, text, bar);
+  const dictateHint = el("p", { class: "route dictate-hint", id: "thread-dictate-hint", hidden: true });
   const hint = el("p", { class: "route", id: "thread-hint" });
   const scroller = el("div", { class: "thread-scroll", id: "thread-scroll" });
-  threadBits = { text, send, steer, aside, form, hint, scroller, renderedFor: null, conflict: null };
+  threadBits = { text, send, steer, aside, dictate, form, dictateHint, hint, scroller, renderedFor: null, conflict: null };
+  dictation(text, dictate, dictateHint, drawThreadComposer);
   form.addEventListener("submit", (event) => { event.preventDefault(); threadSend(); });
   text.addEventListener("input", () => { text.style.height = "auto"; text.style.height = `${text.scrollHeight}px`; drawThreadComposer(); });
   text.addEventListener("keydown", (event) => {
@@ -267,6 +273,9 @@ function drawThreadComposer() {
   const empty = !p.text.value.trim();
   p.text.placeholder = trf("Message {name} in this thread", { name });
   p.text.setAttribute("aria-label", p.text.placeholder);
+  if (p.text.dataset.listening) p.text.placeholder = tr("Listening…");
+  p.dictate.title = tr("Dictate");
+  p.dictate.setAttribute("aria-label", tr("Dictate"));
   p.steer.hidden = !working;
   p.steer.disabled = empty;
   p.steer.title = trf("Add this to what {name} is doing now, without stopping it ({keys})", { name, keys: keyLabel("⌘Return") });
@@ -278,6 +287,7 @@ function drawThreadComposer() {
   const locked = ownersOnlyFor(shown.agent);
   p.text.disabled = locked;
   p.send.disabled = locked;
+  p.dictate.disabled = locked;
   if (locked) {
     p.steer.disabled = true;
     p.aside.hidden = true;
@@ -454,7 +464,7 @@ function renderThreadPane(data) {
   const atBottom = switched || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
   scroller.replaceChildren(el("div", { class: "thread-history" }, ...nodes));
   drawThreadComposer();
-  const foot = el("div", { class: "thread-foot" }, ...asks, ...strip, merge, aside, p.form, p.hint);
+  const foot = el("div", { class: "thread-foot" }, ...asks, ...strip, merge, aside, p.form, p.dictateHint, p.hint);
   pane.replaceChildren(head, scroller, foot);
   if (atBottom) scroller.scrollTop = scroller.scrollHeight;
   if (state.renamingThread) $("thread-title-field")?.focus();

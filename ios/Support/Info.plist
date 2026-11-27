@@ -45,6 +45,10 @@
 	<string>Rtveli uses the camera to scan an invite link's QR code.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Rtveli connects to the computer on your network that runs your agents.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Rtveli uses the microphone only while you dictate a message.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Rtveli turns what you say into text for your message. Where the phone can, it does this on the phone.</string>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>UILaunchScreen</key>

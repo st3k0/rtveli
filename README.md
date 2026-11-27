@@ -446,6 +446,17 @@ cargo run -p rtveli-app
   web, paste a screenshot too). Rtveli keeps a copy and tells the agents the message goes to where
   to read it; agents with tools open it themselves. Up to 25 MB a file. Pictures show as pictures,
   and any file opens in its app with a click, on this computer or from a server.
+- **Dictation.** Press the microphone beside Send, in the message box or a thread's, and say your
+  message: the words appear in the box at the caret as you speak, and nothing goes until you press
+  Send. Press it again to stop. On the phone, Apple's speech recognition hears you, on the phone
+  itself where the phone can, in the app's language; it stops after a pause (two seconds, or five
+  before your first words) or after a minute. It asks for the microphone and speech recognition
+  once, and if you said no, it says where to turn them on, with **Open Settings**. In the web
+  client the microphone shows where the browser can turn speech into text (Chrome, Edge, Safari),
+  which stops when you pause; while it listens it says "Your browser turns speech into text; some
+  browsers do this on their servers." The desktop app has no button: your computer's own Dictation
+  types into the message box (on a Mac, press Fn twice or choose Edit › Start Dictation…; on
+  Windows, press Win+H), as the keyboard shortcuts (⌘/) say.
 - **All of a chat's history.** Scroll to the top and older messages come a page at a time, without
   losing your place; a search hit from long ago brings the chat back to it.
 - **`@` for agents and files.** Type `@` and the composer lists the channel's agents (and `@all`)
@@ -681,7 +692,7 @@ Or on an iPhone or iPad, with the app in [`ios`](ios/README.md): paste the link 
 code, or open it as `rtveli://rtveli.example.com/#token=…`. (Without a server, the phone pairs
 with the desktop app instead: Settings → Workspace → Let phones connect.) The phone has the chats: replies as
 they stream in, steps and diffs, agents' permission questions and workflows' approvals to answer,
-attachments, Stop, steering, asking on the side and threads (without Merge); and beside them how much of each plan is left, what was spent, the people
+attachments, dictation, Stop, steering, asking on the side and threads (without Merge); and beside them how much of each plan is left, what was spent, the people
 here, workflows to start (with how each starts, and what started a running one), and the Marketplace. Owners can also make agents there and change agents
 and channels, and keep Secrets: the list, adding one, replacing a value and deleting. The task board, reviewing branches and editing workflows stay on the desktop and the
 web for now.
@@ -764,5 +775,7 @@ How the pieces fit, and why: [docs/architecture.md](docs/architecture.md). Conve
 - **Threads** aren't everywhere yet: a search hit doesn't say which thread it's in, **Export
   chat…** leaves threads out, and an agent waiting for you in your browser from inside a thread
   isn't listed in Waiting on you.
+- **Dictation on the desktop** hasn't been tried with a real voice yet: depending on how macOS
+  hands the words over, the last few might not reach the message box.
 - Only tested on macOS so far. The server's Docker image and systemd unit are written but not yet
   tried on a real Linux machine.
