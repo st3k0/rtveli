@@ -43,6 +43,7 @@ pub fn router(engine: Engine) -> Router {
 /// The router with these rate limits (tests use tight ones).
 pub fn router_with(engine: Engine, rates: crate::limits::Rates) -> Router {
     let limits = crate::limits::Limits::new(rates);
+    let renderer = crate::render::Renderer::default();
     Router::new()
         .route("/", get(|| async { file("text/html; charset=utf-8", include_str!("web/index.html")) }))
         .route("/app.js", get(|| async { file("text/javascript; charset=utf-8", include_str!("web/app.js")) }))
@@ -146,6 +147,12 @@ pub fn router_with(engine: Engine, rates: crate::limits::Rates) -> Router {
         .route("/api/people", get(people).post(invite))
         .route("/api/people/{id}", delete(remove_person))
         .route("/api/events", get(events))
+        .route(
+            "/api/render",
+            post(move |me: Me, request: Json<crate::render::Request>| render(renderer.clone(), me, request))
+                // Room for the longest source written out in JSON's escapes; it says so when longer.
+                .layer(axum::extract::DefaultBodyLimit::max(8 * crate::render::MAX_SOURCE_BYTES)),
+        )
         .with_state(engine)
         .layer(axum::middleware::from_fn(move |request, next| crate::limits::limit(limits.clone(), request, next)))
         // Outermost, so refusals from the limits carry the headers too.
@@ -300,6 +307,47 @@ fn members_may(command: &Command) -> bool {
             | Command::ArchiveThread { .. }
             | Command::RestoreThread { .. }
     )
+}
+
+/// A Mermaid diagram or maths drawn for the web and iOS clients, for anyone signed in: SVG or PNG,
+/// with `X-Baseline` for maths and `X-Scale` for PNGs, or 422 when the source doesn't draw (clients show it as text).
+/// It needs nothing from `Core`, so it runs beside the engine rather than through it.
+async fn render(
+    renderer: crate::render::Renderer,
+    Me(_): Me,
+    Json(request): Json<crate::render::Request>,
+) -> Result<Response, ApiError> {
+    use crate::render::RenderError;
+    let image = match renderer.render(request).await {
+        Ok(image) => image,
+        // Worth asking again: clients keep a 422 as "doesn't draw", and this one may yet.
+        Err(e @ (RenderError::Busy | RenderError::StillDrawing)) => {
+            let mut response = ApiError(StatusCode::SERVICE_UNAVAILABLE, e.to_string()).into_response();
+            response.headers_mut().insert(header::RETRY_AFTER, header::HeaderValue::from_static("2"));
+            return Ok(response);
+        }
+        Err(e) => {
+            let status = match e {
+                RenderError::TooLong => StatusCode::PAYLOAD_TOO_LARGE,
+                RenderError::BadScale => StatusCode::BAD_REQUEST,
+                _ => StatusCode::UNPROCESSABLE_ENTITY,
+            };
+            return Err(ApiError(status, e.to_string()));
+        }
+    };
+    let mut response = ([(header::CONTENT_TYPE, image.content_type())], image.bytes.clone()).into_response();
+    if let Some(baseline) = image.baseline
+        && let Ok(value) = header::HeaderValue::from_str(&format!("{baseline:.4}"))
+    {
+        response.headers_mut().insert("x-baseline", value);
+    }
+    // What a PNG was drawn at: less than asked when that would have been too big.
+    if let Some(scale) = image.scale
+        && let Ok(value) = header::HeaderValue::from_str(&format!("{scale:.4}"))
+    {
+        response.headers_mut().insert("x-scale", value);
+    }
+    Ok(response)
 }
 
 async fn state(State(engine): State<Engine>, Me(me): Me) -> Result<Json<Snapshot>, ApiError> {

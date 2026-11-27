@@ -144,6 +144,7 @@ pub const SCENES: &[Scene] = &[
     ("welcome", welcome),
     ("chat", chat),
     ("reply", reply),
+    ("diagrams", diagrams),
     ("edit", edit),
     ("permission", permission),
     ("team", team),
@@ -602,6 +603,70 @@ pub fn chat(app: &mut App) {
     }
     event(app, rusa, channel, SessionEvent::Usage { used: 43_700, size: 1_000_000 });
     event(app, rusa, channel, SessionEvent::Tokens(Tokens { input: 18_400, output: 2_150, cached: 12_000 }));
+    event(app, rusa, channel, SessionEvent::TurnEnded { stop_reason: "end_turn".into() });
+}
+
+/// What Rusa drew in a reply: three diagrams, maths in a line and on its own, prices that stay text,
+/// and a diagram she got wrong, which shows as its code.
+pub const DIAGRAMS_REPLY: &str = r#"Here is how a booking moves through the system.
+
+```mermaid
+flowchart LR
+  A[Guest picks a slot] --> B{Slot free?}
+  B -- yes --> C[Hold it 10 min]
+  B -- no --> D[Offer the next one]
+  C --> E[Pay deposit]
+  E --> F[Confirmed]
+```
+
+The deposit step, between the page and the payment service:
+
+```mermaid
+sequenceDiagram
+  participant Page
+  participant Server
+  participant Payments
+  Page->>Server: hold(slot)
+  Server-->>Page: held until 18:10
+  Page->>Payments: charge(deposit)
+  Payments-->>Server: paid
+  Server-->>Page: confirmed
+```
+
+And the states a booking goes through:
+
+```mermaid
+stateDiagram-v2
+  [*] --> Held
+  Held --> Confirmed: deposit paid
+  Held --> Released: 10 min pass
+  Confirmed --> Cancelled: guest cancels
+  Released --> [*]
+  Cancelled --> [*]
+```
+
+With $n$ tastings a day of $m$ guests each, the cellar seats $n \cdot m$ people, and a slot is free when $t_{end} \le t_{close}$. Over a week the takings are
+
+$$
+R = \sum_{d=1}^{7} n_d \, m \, p
+$$
+
+The deposit is still $5 to $10 depending on the day.
+
+```mermaid
+flowchat LR
+  A --> B
+```
+"#;
+
+/// Rusa answers with diagrams and maths ([`DIAGRAMS_REPLY`]).
+pub fn diagrams(app: &mut App) {
+    let (rusa, _) = team_of_two(app);
+    let channel = direct(app, rusa);
+    app.open_channel(channel);
+    event(app, rusa, channel, SessionEvent::Ready { session_id: "preview".into(), resumed: false });
+    say(app, channel, "How does a booking go from picking a slot to confirmed? Draw it.");
+    event(app, rusa, channel, SessionEvent::MessageChunk(DIAGRAMS_REPLY.into()));
     event(app, rusa, channel, SessionEvent::TurnEnded { stop_reason: "end_turn".into() });
 }
 

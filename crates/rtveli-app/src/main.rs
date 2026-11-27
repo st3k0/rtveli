@@ -136,6 +136,7 @@ fn preview_core() -> Core {
 fn setup(app: &mut App, wake: rune::Waker) {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     NATIVE.with(|native| native.borrow_mut().wake = Some(wake.clone()));
+    app.math.set_waker(wake.clone());
     app.set_wake(wake);
 }
 

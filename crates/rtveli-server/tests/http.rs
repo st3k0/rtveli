@@ -1077,11 +1077,26 @@ fn a_token_over_its_limit_gets_429_and_others_carry_on() {
     let test = rtveli_server::test_support::demo_server_with(Rates {
         api: Rate { per_minute: 60, burst: 5 },
         hooks: Rate { per_minute: 30, burst: 10 },
+        renders: Rate { per_minute: 60, burst: 3 },
     });
     let server = Server { url: test.url.clone(), owner: test.owner.clone(), lela: test.member.clone(), _server: test };
     let codes: Vec<u16> = (0..8).map(|_| server.get(&server.lela, "/api/state").0).collect();
     assert_eq!(codes, [200, 200, 200, 200, 200, 429, 429, 429]);
     assert_eq!(server.get(&server.owner, "/api/state").0, 200, "the owner's token has its own");
+
+    // Drawings have a bucket of their own: using it up leaves reading the workspace alone.
+    let codes: Vec<u16> = (0..5)
+        .map(|_| draw(&server.url, Some(&server.owner), json!({ "kind": "math", "source": "x" })).status)
+        .collect();
+    assert_eq!(codes, [200, 200, 200, 429, 429]);
+    let mut refused = http()
+        .post(format!("{}/api/render", server.url))
+        .header("Authorization", format!("Bearer {}", server.owner))
+        .send_json(json!({ "kind": "math", "source": "x" }))
+        .unwrap();
+    assert!(refused.headers().get("retry-after").is_some());
+    assert!(refused.body_mut().read_json::<Value>().unwrap()["error"].as_str().unwrap().starts_with("Too many"));
+    assert_eq!(server.get(&server.owner, "/api/state").0, 200);
 }
 
 /// Members change what they wrote, not what others did.
@@ -1581,6 +1596,139 @@ fn members_see_an_ask_without_what_the_vault_holds() {
     drop(serving);
 }
 
+/// What `POST /api/render` answered: the status, the content type, `X-Baseline` and the body.
+struct Drawn {
+    status: u16,
+    kind: String,
+    baseline: Option<f32>,
+    scale: Option<f32>,
+    body: Vec<u8>,
+}
+
+impl Drawn {
+    fn error(&self) -> String {
+        serde_json::from_slice::<Value>(&self.body).unwrap()["error"].as_str().unwrap().to_string()
+    }
+}
+
+fn draw(url: &str, token: Option<&str>, request: Value) -> Drawn {
+    let mut post = http().post(format!("{url}/api/render"));
+    if let Some(token) = token {
+        post = post.header("Authorization", format!("Bearer {token}"));
+    }
+    let mut response = post.send_json(request).unwrap();
+    let header = |name: &str| response.headers().get(name).and_then(|v| v.to_str().ok()).map(String::from);
+    let kind = header("content-type").unwrap_or_default();
+    let baseline = header("x-baseline").map(|b| b.parse().unwrap());
+    let scale = header("x-scale").map(|s| s.parse().unwrap());
+    let status = response.status().as_u16();
+    Drawn {
+        status,
+        kind,
+        baseline,
+        scale,
+        body: response.body_mut().with_config().limit(64 << 20).read_to_vec().unwrap(),
+    }
+}
+
+const FLOWCHART: &str = "flowchart LR\n  A[Ask] --> B{Clear?}\n  B -->|Yes| C[Do it]\n  B -->|No| A";
+const QUADRATIC: &str = r"x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}";
+
+#[test]
+fn members_get_diagrams_and_maths_drawn_as_svg_and_png() {
+    let server = server();
+    for (kind, source) in [("mermaid", FLOWCHART), ("math", QUADRATIC)] {
+        let svg = draw(&server.url, Some(&server.lela), json!({ "kind": kind, "source": source }));
+        assert_eq!((svg.status, svg.kind.as_str()), (200, "image/svg+xml"), "{kind}");
+        assert!(String::from_utf8(svg.body).unwrap().starts_with("<svg"), "{kind}");
+
+        let png = json!({ "kind": kind, "source": source, "format": "png", "scale": 2 });
+        let png = draw(&server.url, Some(&server.lela), png);
+        assert_eq!((png.status, png.kind.as_str()), (200, "image/png"), "{kind}");
+        assert!(png.body.starts_with(b"\x89PNG\r\n\x1a\n"), "{kind}");
+    }
+}
+
+#[test]
+fn inline_maths_says_where_its_baseline_is() {
+    let server = server();
+    let inline = draw(&server.url, Some(&server.owner), json!({ "kind": "math", "source": "x_i^2", "display": false }));
+    let baseline = inline.baseline.unwrap();
+    // The subscript hangs below the baseline, so it sits above the bottom.
+    assert!(baseline > 0.5 && baseline < 0.95, "{baseline}");
+    let display = draw(&server.url, Some(&server.owner), json!({ "kind": "math", "source": "x_i^2", "display": true }));
+    assert_ne!(inline.body, display.body, "display maths is set larger");
+    let diagram = draw(&server.url, Some(&server.owner), json!({ "kind": "mermaid", "source": FLOWCHART }));
+    assert_eq!(diagram.baseline, None);
+}
+
+#[test]
+fn drawings_follow_the_web_clients_light_and_dark_ink() {
+    let server = server();
+    for (kind, source) in [("mermaid", FLOWCHART), ("math", QUADRATIC)] {
+        let light = draw(&server.url, Some(&server.owner), json!({ "kind": kind, "source": source, "dark": false }));
+        let dark = draw(&server.url, Some(&server.owner), json!({ "kind": kind, "source": source, "dark": true }));
+        assert_ne!(light.body, dark.body, "{kind}");
+        let (light, dark) = (String::from_utf8(light.body).unwrap(), String::from_utf8(dark.body).unwrap());
+        // `--ink` from style.css.
+        assert!(light.contains("#1a1c1f") && dark.contains("#eff0f2"), "{kind}");
+    }
+    let png = |dark: bool| {
+        let request = json!({ "kind": "mermaid", "source": FLOWCHART, "dark": dark, "format": "png" });
+        draw(&server.url, Some(&server.owner), request).body
+    };
+    assert_ne!(png(false), png(true));
+}
+
+#[test]
+fn a_source_that_does_not_draw_says_why() {
+    let server = server();
+    for (kind, source) in [("mermaid", "this is not a diagram"), ("math", r"\frac{1}{"), ("math", r"\nosuchcommand")] {
+        let drawn = draw(&server.url, Some(&server.owner), json!({ "kind": kind, "source": source }));
+        assert_eq!(drawn.status, 422, "{kind}: {source}");
+        assert!(!drawn.error().is_empty());
+    }
+}
+
+#[test]
+fn too_much_source_or_a_wild_scale_is_refused() {
+    let server = server();
+    let long = format!("flowchart LR\n{}", "A-->B\n".repeat(3000));
+    let drawn = draw(&server.url, Some(&server.owner), json!({ "kind": "mermaid", "source": long }));
+    assert_eq!((drawn.status, drawn.error().as_str()), (413, "This is too long to draw: at most 16 KB."));
+    let drawn = draw(&server.url, Some(&server.owner), json!({ "kind": "math", "source": "x", "scale": 5 }));
+    assert_eq!((drawn.status, drawn.error().as_str()), (400, "The scale must be between 1 and 4."));
+}
+
+#[test]
+fn signed_out_people_cannot_draw() {
+    let server = server();
+    let drawn = draw(&server.url, None, json!({ "kind": "math", "source": "x" }));
+    assert_eq!(drawn.status, 401);
+    let drawn = draw(&server.url, Some("not-a-token"), json!({ "kind": "math", "source": "x" }));
+    assert_eq!(drawn.status, 401);
+}
+
+#[test]
+fn hostile_sources_are_refused_quickly() {
+    let server = server();
+    // Twenty nodes each pointing at every other: the renderer took 18 s over this one.
+    let mut tangle = String::from("flowchart LR\n");
+    for a in 0..20 {
+        for b in (0..20).filter(|b| *b != a) {
+            tangle.push_str(&format!("n{a}-->n{b}\n"));
+        }
+    }
+    let nested = format!("{}x{}", r"\sqrt{".repeat(2000), "}".repeat(2000));
+    let bomb = r"\def\a{xx}\def\b{\a\a\a\a\a\a\a\a\a\a}\def\c{\b\b\b\b\b\b\b\b\b\b}\def\d{\c\c\c\c\c\c\c\c\c\c}\def\e{\d\d\d\d\d\d\d\d\d\d}\e\e\e\e";
+    for (kind, source) in [("mermaid", tangle.as_str()), ("math", nested.as_str()), ("math", bomb)] {
+        let start = Instant::now();
+        let drawn = draw(&server.url, Some(&server.owner), json!({ "kind": kind, "source": source, "format": "png" }));
+        assert_eq!(drawn.status, 422, "{kind}");
+        assert!(start.elapsed() < Duration::from_secs(2), "{kind} took {:?}", start.elapsed());
+    }
+}
+
 /// Accounts are the owners' to add, change, move and remove. Members see their names and where
 /// they stand, but not where their folders are on the server.
 #[test]
@@ -1626,4 +1774,56 @@ fn members_see_accounts_but_not_their_folders() {
     let (_, members) = server.get(&server.lela, "/api/state");
     let spare = members["accounts"].as_array().unwrap().iter().find(|a| a["account"]["name"] == "Spare").unwrap();
     assert_eq!(spare["account"]["sign_in"], json!({ "kind": "secret", "secret": 0 }));
+}
+
+/// The PNG's width and height, from its header.
+fn png_size(png: &[u8]) -> (u32, u32) {
+    let word = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap());
+    (word(16), word(20))
+}
+
+#[test]
+fn a_png_says_the_scale_it_was_drawn_at() {
+    let server = server();
+    let small =
+        draw(&server.url, Some(&server.owner), json!({ "kind": "math", "source": "x", "format": "png", "scale": 3 }));
+    assert_eq!(small.scale, Some(3.0));
+    // Sixty steps in a row: far wider than a phone, so drawn smaller than asked.
+    let steps: String = (1..60).map(|n| format!("  s{} --> s{n}\n", n - 1)).collect();
+    let wide = json!({ "kind": "mermaid", "source": format!("flowchart LR\n{steps}"), "format": "png", "scale": 4 });
+    let wide = draw(&server.url, Some(&server.owner), wide);
+    assert_eq!(wide.status, 200, "{}", String::from_utf8_lossy(&wide.body));
+    let scale = wide.scale.unwrap();
+    let (width, height) = png_size(&wide.body);
+    assert!(scale < 4.0 && width <= 4096 && width * height <= 4_000_000, "{scale}: {width}×{height}");
+    let svg = draw(&server.url, Some(&server.owner), json!({ "kind": "math", "source": "x" }));
+    assert_eq!(svg.scale, None, "an SVG has no scale");
+}
+
+#[test]
+fn diagrams_cannot_carry_markup_scripts_or_links() {
+    let server = server();
+    // Styles are copied into attributes as they are, so one with a quote could close its own.
+    let injected = "flowchart LR\n  A[Hi] --> B\n  style A fill:red\"/><script>alert(1)</script><image href=\"file:///etc/passwd\"/><rect fill=\"x\n";
+    for format in ["svg", "png"] {
+        let drawn =
+            draw(&server.url, Some(&server.owner), json!({ "kind": "mermaid", "source": injected, "format": format }));
+        assert_eq!(drawn.status, 422, "{format}");
+        assert!(drawn.error().contains("quotes or angle brackets"), "{}", drawn.error());
+    }
+    for styling in ["classDef hot fill:#f00,stroke:<b>", "linkStyle 0 stroke:red&amp;"] {
+        let source = format!("flowchart LR\n  A --> B\n  {styling}\n");
+        let drawn = draw(&server.url, Some(&server.owner), json!({ "kind": "mermaid", "source": source }));
+        assert_eq!(drawn.status, 422, "{styling}");
+    }
+
+    // Clicks are left out; plain styles still draw.
+    let source = "flowchart LR\n  A --> B\n  style A fill:#f9f,stroke:#333\n  click B href \"javascript:alert(2)\"\n  click A call alert()\n";
+    let drawn = draw(&server.url, Some(&server.owner), json!({ "kind": "mermaid", "source": source }));
+    assert_eq!(drawn.status, 200, "{}", String::from_utf8_lossy(&drawn.body));
+    let svg = String::from_utf8(drawn.body).unwrap();
+    for needle in ["<script", "javascript:", "href", "file:", "alert"] {
+        assert!(!svg.contains(needle), "{needle} in {svg}");
+    }
+    assert!(svg.contains("<text"), "labels stay text");
 }

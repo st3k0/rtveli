@@ -879,7 +879,7 @@ fn plan_card(app: &App, channel: rtveli_core::model::ChannelId, message: &Messag
         .fill(super::style::subtle(k))
         .border(1.0, if waiting { k.c.warning.border } else { k.c.border_weak })
         .child(head)
-        .child(Markdown::new(summary.to_string()).style(super::markdown_style(k)).selectable(true).build(k));
+        .child(agent_words(app, &format!("plan-{}-code", id.0), summary, false, k));
     if !steps.is_empty() {
         let mut list = col().w_full().gap(6.0);
         for (i, step) in steps.iter().enumerate() {
@@ -995,7 +995,7 @@ fn question_card(
                         .color(k.c.text_muted),
                 ),
         )
-        .child(Markdown::new(question.to_string()).style(super::markdown_style(k)).selectable(true).build(k));
+        .child(agent_words(app, &format!("question-{}-code", id.0), question, false, k));
     let Some(answer) = answer else {
         if let Some(agent) = asker.filter(|&a| !app.may_ask(a)) {
             let name = app.core.agent(agent).map(|a| a.name().to_string()).unwrap_or_default();
@@ -1289,19 +1289,50 @@ fn agent_text(app: &App, channel: &Channel, id: MessageId, said: &str, k: &Kit) 
     agent_words(app, &format!("code-{}", id.0), said, app.core.is_streaming(channel.id, id), k)
 }
 
-/// An agent's words as markdown, wherever they show: its code blocks' buttons are keyed
-/// `{code_key}-{n}-copy`.
+/// The room a diagram leaves at each side for its Copy button in the corner: the button and its
+/// inset.
+const DIAGRAM_BUTTON_ROOM: f32 = 36.0;
+
+/// An agent's words as markdown, wherever they show: its code blocks' and diagrams' buttons are
+/// keyed `{code_key}-{n}-copy`, and a diagram itself `{code_key}-{n}-diagram`. A diagram that
+/// can't be drawn shows as its code, and maths shows typeset once it is ready.
 pub fn agent_words(app: &App, code_key: &str, said: &str, streaming: bool, k: &Kit) -> El {
     let agents: Vec<(String, AgentId)> = app.core.agents().iter().map(|a| (a.name().to_string(), a.id)).collect();
     let copied = app.copied.clone();
     // The same kit, for building the code blocks' buttons later.
     let kit = super::window_kit(app, k.dark);
     let code_key = code_key.to_string();
-    Markdown::new(link_addresses(&link_mentions(said, &agents)))
-        .style(super::markdown_style(k))
+    let diagram_copied = copied.clone();
+    let diagram_key = code_key.clone();
+    let layout_key = code_key.clone();
+    // A diagram is laid out for a width it's given, not the one it gets: give it the room these
+    // words had last time, so it fits the column (a pane, a side answer) instead of losing its sides,
+    // less a margin each side for its Copy button, which sits in a corner and would cover it.
+    let has_diagram = said.contains("mermaid");
+    let mut style = super::markdown_style(k);
+    if let Some(&width) = app.diagram_widths.get(&code_key).filter(|_| has_diagram) {
+        style = style.diagram_max_width(width - 2.0 * DIAGRAM_BUTTON_ROOM);
+    }
+    let words = Markdown::new(link_addresses(&link_mentions(said, &agents)))
+        .style(style)
         .streaming(streaming)
         .selectable(true)
         .on_link_tx(|s: &mut App, url, tx| s.open_link(url, tx))
+        .diagram_frame(move |card, diagram| {
+            let key = format!("{diagram_key}-{}", diagram.index);
+            let done = diagram_copied.as_deref() == Some(key.as_str());
+            let source = diagram.source.to_string();
+            let copy_key = key.clone();
+            let copy = IconButton::new(if done { &icons::CHECK } else { &icons::COPY })
+                .variant(IconButtonVariant::GhostMuted)
+                .label(if done { tr("Copied") } else { tr("Copy diagram source") })
+                .help(if done { tr("Copied") } else { tr("Copy diagram source") })
+                .on_press_tx(move |s: &mut App, tx| s.copy(copy_key.clone(), &source, tx));
+            el().key(format!("{key}-diagram"))
+                .w_full()
+                .child(card)
+                .child(copy.build(kit).key(format!("{key}-copy")).pin(None, Some(4.0), Some(4.0), None))
+        })
         .code_frame(move |frame, code| {
             let key = format!("{code_key}-{}", code.index);
             let done = copied.as_deref() == Some(key.as_str());
@@ -1332,7 +1363,15 @@ pub fn agent_words(app: &App, code_key: &str, said: &str, streaming: bool, k: &K
             // Under the block, where it covers nothing it printed.
             col().w_full().gap(2.0).child(block).children(open.map(|open| row().w_full().child(open)))
         })
-        .build(k)
+        .build(k);
+    if !has_diagram {
+        return words;
+    }
+    col().w_full().child(words).on_layout_tx(move |s: &mut App, [_, _, width, _], tx| {
+        if !s.diagram_resized(&layout_key, width) {
+            tx.live_only();
+        }
+    })
 }
 
 /// In-line code that is only a web address (`` `http://localhost:5173` ``, `` `localhost:3000` ``)
@@ -1526,7 +1565,7 @@ fn event(app: &App, message: &Message, k: &Kit) -> El {
                 }))
                 .child(spacer())
                 .child(text(time::clock(message.at)).font(k.ty.small).color(k.c.text_faint)),
-            Markdown::new(task.clone()).style(super::markdown_style(k)).selectable(true).build(k),
+            agent_words(app, &format!("task-{}-code", message.id.0), task, false, k),
             k,
         ),
         MessageBody::WorkflowStep { workflow, to, text: step, .. } => handed(
@@ -1541,7 +1580,7 @@ fn event(app: &App, message: &Message, k: &Kit) -> El {
                         .color(k.c.text_muted),
                 )
                 .child(avatar::agent(app, to.id, super::style::FACE_INLINE)),
-            Markdown::new(step.clone()).style(super::markdown_style(k)).selectable(true).build(k),
+            agent_words(app, &format!("step-{}-code", message.id.0), step, false, k),
             k,
         ),
         MessageBody::Approval { workflow, run, step, text: question, approved, note } => {

@@ -173,6 +173,8 @@ final class FakeServer: WorkspaceAPI, EventSource {
         var failing: APIError?
         /// Attachments the server no longer has.
         var goneFiles: Set<AttachmentID> = []
+        /// Drawings wait while this holds.
+        var holdDrawings = false
         var signals: AsyncStream<EventSignal>.Continuation?
     }
 
@@ -278,6 +280,16 @@ final class FakeServer: WorkspaceAPI, EventSource {
     }
 
     func whatsNew() async throws(APIError) -> String { try answer("whats-new") { _ in "## A calmer window\n" } }
+
+    func render(_ request: RenderRequest) async throws(APIError) -> Drawing? {
+        let asked: Void = try answer("render \(request.source)") { _ in () }
+        _ = asked
+        while state.withLock({ $0.holdDrawings }) {
+            if Task.isCancelled { throw .offline }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        return request.source == "bad" ? nil : Drawing(png: Data(request.source.utf8), baseline: 0.5)
+    }
 
     func signals() -> AsyncStream<EventSignal> {
         AsyncStream { continuation in
@@ -841,4 +853,78 @@ private func until(_ done: @MainActor () -> Bool) async {
     store.keepDrafts()
     #expect(file.load(workspace: mine).keys.sorted() == [1])
     #expect(file.load(workspace: DraftsFile.workspace(server: try #require(store.link).server, person: 2)).keys.sorted() == [3])
+}
+
+// Diagrams and maths, drawn by the server
+
+private func drawing(_ source: String) -> RenderRequest {
+    RenderRequest(kind: .math, source: source, dark: false, scale: 2)
+}
+
+@MainActor
+@Test func aDrawingIsAskedForOnceAndKept() async throws {
+    let (store, server, _) = try await signedIn()
+    async let first = store.drawing(drawing("x"))
+    async let second = store.drawing(drawing("x"))
+    let (a, b) = await (first, second)
+    #expect(a?.png == Data("x".utf8) && a == b)
+    #expect(await store.drawing(drawing("bad")) == nil)
+    #expect(await store.drawing(drawing("bad")) == nil)
+    #expect(server.asked.filter { $0.hasPrefix("render") } == ["render x", "render bad"])
+    #expect(store.drawnNow(drawing("x")) == .some(a))
+    #expect(store.drawnNow(drawing("bad")) == .some(nil))
+    #expect(store.drawnNow(drawing("y")) == nil)
+}
+
+@MainActor
+@Test func aDrawingNoViewWaitsForIsNotAsked() async throws {
+    let (store, server, _) = try await signedIn()
+    server.change { $0.holdDrawings = true }
+    let a = Task { await store.drawing(drawing("a")) }
+    let b = Task { await store.drawing(drawing("b")) }
+    await until { server.asked.filter { $0.hasPrefix("render") }.count == 2 }
+    // Two at a time: this one waits its turn, and its view goes away meanwhile.
+    let gone = Task { await store.drawing(drawing("gone")) }
+    try await Task.sleep(for: .milliseconds(20))
+    gone.cancel()
+    #expect(await gone.value == nil)
+    server.change { $0.holdDrawings = false }
+    _ = await (a.value, b.value)
+    // A view asking again later asks the server.
+    let later = await store.drawing(drawing("next"))
+    #expect(later != nil)
+    #expect(server.asked.filter { $0.hasPrefix("render") } == ["render a", "render b", "render next"])
+}
+
+@MainActor
+@Test func nothingIsDrawnForTheServerSignedOutOf() async throws {
+    let (store, server, _) = try await signedIn()
+    server.change { $0.holdDrawings = true }
+    let a = Task { await store.drawing(drawing("a")) }
+    let b = Task { await store.drawing(drawing("b")) }
+    await until { server.asked.filter { $0.hasPrefix("render") }.count == 2 }
+    let waiting = Task { await store.drawing(drawing("waiting")) }
+    try await Task.sleep(for: .milliseconds(20))
+    store.signOut()
+    server.change { $0.holdDrawings = false }
+    _ = await (a.value, b.value)
+    #expect(await waiting.value == nil)
+    #expect(!server.asked.contains("render waiting"))
+    #expect(store.drawnNow(drawing("a")) == nil)
+}
+
+@Test func theDrawingCacheKeepsTheLastUsedWithinItsBytes() {
+    var cache = DrawingCache(bytes: 400)
+    let picture = { (source: String) in Drawing(png: Data(count: 100), baseline: nil) }
+    cache[drawing("a")] = .some(picture("a"))
+    cache[drawing("b")] = .some(picture("b"))
+    _ = cache[drawing("a")]
+    // Over its bytes: the least recently used goes.
+    cache[drawing("c")] = .some(picture("c"))
+    #expect(cache[drawing("b")] == nil)
+    #expect(cache[drawing("a")] != nil && cache[drawing("c")] != nil)
+    #expect(cache.count == 2 && cache.bytes <= 400)
+    // A failure is kept too.
+    cache[drawing("bad")] = .some(nil)
+    #expect(cache[drawing("bad")] == .some(nil))
 }

@@ -56,6 +56,52 @@ public protocol WorkspaceAPI: Sendable {
     func catalog() async throws(APIError) -> Catalog
     /// What changed lately, newest first, as Markdown.
     func whatsNew() async throws(APIError) -> String
+    /// A Mermaid diagram or maths drawn by the server; nil when it doesn't draw (it shows as its
+    /// source). A busy server is `rateLimited`.
+    func render(_ request: RenderRequest) async throws(APIError) -> Drawing?
+}
+
+extension WorkspaceAPI {
+    /// A server that draws nothing: everything shows as its source.
+    public func render(_ request: RenderRequest) async throws(APIError) -> Drawing? { nil }
+}
+
+/// What to draw: the body of `POST /api/render`. Always a PNG, at `scale` pixels to a point.
+public struct RenderRequest: Hashable, Sendable, Encodable {
+    public enum Kind: String, Hashable, Sendable, Encodable {
+        case mermaid, math
+    }
+
+    public var kind: Kind
+    public var source: String
+    /// Maths in display style.
+    public var display: Bool
+    public var dark: Bool
+    /// 1 to 4.
+    public var scale: Double
+    let format = "png"
+
+    public init(kind: Kind, source: String, display: Bool = false, dark: Bool, scale: Double) {
+        self.kind = kind
+        self.source = source
+        self.display = display
+        self.dark = dark
+        self.scale = min(max(scale, 1), 4)
+    }
+}
+
+/// A drawing: a PNG, and for maths where its baseline is, as a fraction of its height from the top.
+public struct Drawing: Equatable, Sendable {
+    public var png: Data
+    public var baseline: Double?
+    /// The pixels to a point it was drawn at, when the server drew it smaller than asked (a big
+    /// diagram); nil when as asked.
+    public var scale: Double? = nil
+
+    /// Its pixels to a point: as drawn, or as `request` asked.
+    public func scale(asked request: RenderRequest) -> Double {
+        if let scale, scale > 0 { scale } else { request.scale }
+    }
 }
 
 /// One request and its answer. `URLSession` in the app; a script in tests.
@@ -169,6 +215,28 @@ public struct APIClient: WorkspaceAPI {
 
     public func whatsNew() async throws(APIError) -> String {
         String(decoding: try await data(request("GET", "/whats-new.md")), as: UTF8.self)
+    }
+
+    public func render(_ drawing: RenderRequest) async throws(APIError) -> Drawing? {
+        guard let body = try? JSONEncoder().encode(drawing) else { return nil }
+        var request = try request("POST", "/api/render")
+        request.httpBody = body
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let (data, response) = try await transport.send(request)
+        switch response.statusCode {
+        case 200..<300:
+            return Drawing(
+                png: data, baseline: response.value(forHTTPHeaderField: "X-Baseline").flatMap { Double($0) },
+                scale: response.value(forHTTPHeaderField: "X-Scale").flatMap { Double($0) })
+        // Doesn't draw, too long, or not asked right: it shows as its source.
+        case 400, 413, 422: return nil
+        case 401: throw .unauthorized(tr("Please sign in again."))
+        // Busy, or too many requests: asked again in a moment.
+        case 429, 503:
+            let wait = response.value(forHTTPHeaderField: "Retry-After").flatMap { Int($0) } ?? 1
+            throw .rateLimited(seconds: max(wait, 1))
+        default: throw .refused("HTTP \(response.statusCode)")
+        }
     }
 
     /// A request to `path` on the server, signed with the token.

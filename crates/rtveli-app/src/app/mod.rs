@@ -325,6 +325,9 @@ pub struct App {
     pub width: f32,
     /// The conversation's height, as last laid out: a side card covers at most half of it.
     pub conversation_height: f32,
+    /// How wide each agent's words holding a diagram were last laid out, by their code key, so
+    /// its diagrams are drawn to fit them rather than cut off at the sides.
+    pub diagram_widths: HashMap<String, f32>,
     /// The details floating over the chat in a narrow window.
     pub right_floating: bool,
     /// Web pages beside the chat, in tabs.
@@ -341,6 +344,9 @@ pub struct App {
     pub menu: Option<ContextMenu>,
     /// What was copied last, so its button says so.
     pub copied: Option<String>,
+    /// This window's part in typesetting maths, which runs off the UI thread: it wakes the window
+    /// when an equation is ready, and `poll` then redraws the replies that show it.
+    pub math: rune_kit::math::Client,
     /// Steps whose input and output show, against the default (open when failed).
     pub steps_toggled: HashSet<MessageId>,
     /// Thoughts opened or folded, against the default (open while they arrive).
@@ -489,6 +495,7 @@ impl App {
             right: PaneState::new(300.0).range(260.0, 420.0),
             width: 1240.0,
             conversation_height: 560.0,
+            diagram_widths: HashMap::new(),
             right_floating: false,
             browser: Browser::default(),
             pages: None,
@@ -498,6 +505,7 @@ impl App {
             hovered: None,
             menu: None,
             copied: None,
+            math: rune_kit::math::Client::default(),
             steps_toggled: HashSet::new(),
             thoughts_toggled: HashSet::new(),
             full_diffs: HashSet::new(),
@@ -547,6 +555,8 @@ impl App {
             self.menu = None;
             self.at_bottom = true;
             self.swap_draft(channel);
+            // The widths were the last chat's replies'; the new chat's are measured as they show.
+            self.diagram_widths.clear();
         }
         let switched = self.selected != channel;
         self.selected = channel;
@@ -573,6 +583,7 @@ impl App {
         self.workflow_editor.pressed = None;
         let mut changed = self.serve_phones();
         changed |= self.core.poll();
+        changed |= self.math.changed();
         // Agents' page tools wait for the browser panel, which is this window's.
         changed |= self.take_page_calls();
         changed |= self.expire_page_calls();
@@ -903,6 +914,17 @@ impl App {
         if (height - self.conversation_height).abs() >= 0.5 {
             self.conversation_height = height;
         }
+    }
+
+    /// Agent's words holding a diagram, under `key`, were laid out `width` points wide: whether
+    /// that's new. Layout says so on every move too (each frame of a scroll), and only a new width
+    /// should redraw the view.
+    pub fn diagram_resized(&mut self, key: &str, width: f32) -> bool {
+        let new = self.diagram_widths.get(key).is_none_or(|w| (w - width).abs() >= 0.5);
+        if new {
+            self.diagram_widths.insert(key.to_string(), width);
+        }
+        new
     }
 
     /// Settings' parts take the list's place, so the list shows.

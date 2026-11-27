@@ -304,7 +304,7 @@ fn plan(
     let name = name_of(app, Some(agent));
     let (outer, mut body) =
         frame(app, &key, Some(agent), trf("{name} plans", &[("name", &name)]), place_in(app, channel, thread), k);
-    body = body.child(Markdown::new(summary.to_string()).style(super::markdown_style(k)).selectable(true).build(k));
+    body = body.child(super::message::agent_words(app, &format!("{key}-code"), summary, false, k));
     if !steps.is_empty() {
         let lines: Vec<String> = steps.iter().enumerate().map(|(i, s)| format!("{}. {s}", i + 1)).collect();
         body = body.child(text(lines.join("\n")).font(k.ty.ui).color(k.c.text_muted).wrap().w_full());
@@ -343,7 +343,7 @@ fn question(
     let name = name_of(app, agent);
     let (outer, mut body) =
         frame(app, &key, agent, trf("{name} asks you", &[("name", &name)]), place_in(app, channel, thread), k);
-    body = body.child(Markdown::new(asks.to_string()).style(super::markdown_style(k)).selectable(true).build(k));
+    body = body.child(super::message::agent_words(app, &format!("{key}-code"), asks, false, k));
     if !options.is_empty() {
         let mut picks = row().gap(8.0).flex_wrap();
         for (i, option) in options.iter().enumerate() {

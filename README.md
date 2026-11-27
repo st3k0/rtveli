@@ -179,6 +179,15 @@ cargo run -p rtveli-app
   folds, shows all its lines, and its file opens. Escape
   stops the agents, Up brings back your last message, a pasted image or file is attached, and a
   button takes you back to the latest message when you've scrolled up.
+- **Diagrams and maths, drawn.** When an agent writes a diagram in a ```` ```mermaid ```` block, you
+  see the diagram, not its source: flowcharts, sequence, state, class and entity diagrams, gantt and
+  pie charts, mindmaps, timelines and more, sized to fit the chat. **Copy diagram source** in its
+  corner copies what the agent wrote. Maths shows typeset, in a line (`$…$`, `\(…\)`) or on its own
+  (`$$…$$`, `\[…\]`, a ```` ```math ```` or ```` ```latex ```` block), and a price like "$5 to $10"
+  stays words. Anything that can't be drawn shows as the agent wrote it, so nothing is lost; search
+  and copying a message still see that text. It's in replies, plans, an agent's questions, handoffs
+  and workflow steps. In both clients and on the phone: the server draws them for the web client
+  and the iPhone app.
 - **Fork a chat.** **Fork from here** on any message (owners) makes a new chat with the same agents
   and the conversation up to that message, and opens it, to try another way while the original
   stays as it was. The agents start afresh there with the conversation so far (its last 30

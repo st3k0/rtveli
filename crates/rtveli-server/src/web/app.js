@@ -3738,28 +3738,45 @@ function textLines(before, after) {
   return out.filter((l, k) => !(l[1] === "" && k === out.length - 1));
 }
 
-// Markdown, the safe subset: paragraphs, lists, code, bold, italics. Built from text nodes.
+// Markdown, the safe subset: paragraphs, lists, code, bold, italics, and diagrams and maths
+// drawn by the server. Built from text nodes and images.
 
 function markdown(text, streaming) {
   const root = el("div", { class: `text${streaming ? " streaming" : ""}` });
   const blocks = text.split(/```/);
+  // While a reply streams, its last line may be cut mid-word: maths ending where the text does
+  // (`$x$` could still become `$x$y`, which isn't maths) waits for what comes next.
+  const open = Boolean(streaming) && !/\s$/.test(text);
   blocks.forEach((block, index) => {
     if (index % 2 === 1) {
+      const lang = (block.match(/^([a-z0-9]*)\n/i)?.[1] || "").toLowerCase();
       const code = block.replace(/^[a-z0-9]*\n/i, "");
+      // Drawn once the fence is closed: one still arriving shows as code.
+      const closed = index < blocks.length - 1;
+      if (closed && lang === "mermaid") return root.append(diagramNode(code.replace(/\n$/, "")));
+      if (closed && (lang === "math" || lang === "latex")) return root.append(mathNode(code, code.trim(), true, true));
       const copy = el("button", { type: "button", class: "ghost icon code-copy", title: tr("Copy code"), "aria-label": tr("Copy code") }, icon("copy", 14));
       copy.addEventListener("click", () => copyText(code, copy));
       root.append(el("div", { class: "code-wrap" }, el("pre", {}, el("code", {}, code)), copy));
       return;
     }
-    for (const paragraph of block.split(/\n{2,}/)) {
+    const paragraphs = block.split(/\n{2,}/);
+    paragraphs.forEach((paragraph, at) => {
+      // Whether this paragraph's last line is where the streamed text ends so far.
+      const tail = open && index === blocks.length - 1 && at === paragraphs.length - 1;
       let lines = paragraph.split("\n").filter((l) => l.trim());
       // A heading starts a paragraph of its own, as the desktop's Markdown draws it.
       while (lines.length && /^#{1,3}\s/.test(lines[0])) {
         const level = lines[0].match(/^#+/)[0].length;
-        root.append(el(level === 1 ? "h2" : "h3", {}, ...inline(lines[0].replace(/^#+\s+/, ""))));
+        root.append(el(level === 1 ? "h2" : "h3", {}, ...inline(lines[0].replace(/^#+\s+/, ""), true, tail && lines.length === 1)));
         lines = lines.slice(1);
       }
-      if (!lines.length) continue;
+      if (!lines.length) return;
+      const tex = tail ? null : displayMath(lines);
+      if (tex != null) {
+        root.append(mathNode(lines.join("\n"), tex, true, true));
+        return;
+      }
       // A list item wrapped onto indented lines is one item.
       if (/^\s*([-*]|\d+\.)\s/.test(lines[0])) {
         lines = lines.reduce((items, l) => {
@@ -3769,36 +3786,387 @@ function markdown(text, streaming) {
         }, []);
       }
       if (lines.every((l) => /^\s*([-*]|\d+\.)\s/.test(l))) {
-        root.append(el("ul", {}, lines.map((l) => el("li", {}, inline(l.replace(/^\s*([-*]|\d+\.)\s/, ""))))));
+        root.append(el("ul", {}, lines.map((l, k) => el("li", {}, inline(l.replace(/^\s*([-*]|\d+\.)\s/, ""), true, tail && k === lines.length - 1)))));
       } else {
         const p = el("p");
-        lines.forEach((l, k) => { if (k) p.append(el("br")); p.append(...inline(l)); });
+        lines.forEach((l, k) => { if (k) p.append(el("br")); p.append(...inline(l, k === 0, tail && k === lines.length - 1)); });
         root.append(p);
       }
-    }
+    });
   });
   return root;
 }
 
-function inline(text) {
+const INLINE_PATTERN = /(`[^`]+`|\*\*[^*]+\*\*|_[^_]+_|\[[^\]]+\]\(https?:\/\/[^)\s]+\)|https?:\/\/[^\s<>()\uE000]+[^\s<>().,;:!?'"\uE000]|@[\p{L}\p{N}_-]+)/gu;
+
+// One line of a block's text; `first` when it starts the block (see `mathSpans`), `tail` when it
+// ends a reply still streaming. Maths is drawn, not read as Markdown: the pattern looks past it,
+// though bold, italics or a link may hold it, and a web address stops where maths starts.
+function inline(text, first = true, tail = false) {
+  const maths = mathSpans(text, first).filter((m) => !(tail && m[1] === text.length));
+  const seen = maths.reduce((s, [a, b]) => s.slice(0, a) + "".repeat(b - a) + s.slice(b), text);
+  return inlineRange(text, seen, maths, 0, text.length);
+}
+
+function inlineRange(text, seen, maths, from, to) {
   const parts = [];
-  const pattern = /(`[^`]+`|\*\*[^*]+\*\*|_[^_]+_|\[[^\]]+\]\(https?:\/\/[^)\s]+\)|https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"]|@[\p{L}\p{N}_-]+)/gu;
-  let last = 0;
-  for (const match of text.matchAll(pattern)) {
-    if (match.index > last) parts.push(text.slice(last, match.index));
-    const token = match[0];
+  // Plain text, less the maths in it.
+  const plain = (a, b) => {
+    for (const [m, e] of maths) {
+      if (e <= a || m >= b) continue;
+      if (m > a) parts.push(text.slice(a, m));
+      parts.push(mathNode(text.slice(m, e), mathTex(text.slice(m, e)), text.startsWith("$$", m), false));
+      a = e;
+    }
+    if (a < b) parts.push(text.slice(a, b));
+  };
+  const inner = (a, b) => inlineRange(text, seen, maths, a, b);
+  let last = from;
+  for (const match of seen.slice(from, to).matchAll(INLINE_PATTERN)) {
+    const at = from + match.index;
+    if (at > last) plain(last, at);
+    const token = text.slice(at, at + match[0].length);
+    const end = at + token.length;
     const link = /^\[([^\]]+)\]\((.+)\)$/.exec(token);
     const agent = token.startsWith("@") ? state.data?.agents.find((a) => a.name === token.slice(1)) : null;
     if (token.startsWith("`")) parts.push(el("code", {}, token.slice(1, -1)));
-    else if (token.startsWith("**")) parts.push(el("strong", {}, token.slice(2, -2)));
-    else if (link) parts.push(el("a", { href: link[2], target: "_blank", rel: "noopener noreferrer" }, link[1]));
+    else if (token.startsWith("**")) parts.push(el("strong", {}, inner(at + 2, end - 2)));
+    else if (link) parts.push(el("a", { href: link[2], target: "_blank", rel: "noopener noreferrer" }, inner(at + 1, at + 1 + link[1].length)));
     else if (token.startsWith("http")) parts.push(el("a", { href: token, target: "_blank", rel: "noopener noreferrer" }, token));
     else if (token.startsWith("@")) parts.push(agent ? el("button", { type: "button", class: "mention", onclick: () => openChannel(agent.direct_channel) }, token) : token);
-    else parts.push(el("em", {}, token.slice(1, -1)));
-    last = match.index + token.length;
+    else parts.push(el("em", {}, inner(at + 1, end - 1)));
+    last = end;
   }
-  if (last < text.length) parts.push(text.slice(last));
+  if (last < to) plain(last, to);
   return parts;
+}
+
+// Maths in Markdown, found by rune-kit's rules (its `markdown/parser/math.rs`, after OpenCode's
+// `marked-parser.tsx`), so `$0.60 to $12.50`, `$5.00/$6.00` and `$HOME/$USER` stay text. The
+// desktop draws with rune-kit, and the iOS app finds the same maths (`Present/Maths.swift`):
+// change them together. Offsets are UTF-16 here and bytes there; the rules only look at ASCII.
+
+const isAsciiAlnum = (c) => (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+const isAsciiSpace = (c) => c === 32 || c === 9 || c === 10 || c === 12 || c === 13;
+const isAsciiPunct = (c) => (c >= 33 && c <= 47) || (c >= 58 && c <= 64) || (c >= 91 && c <= 96) || (c >= 123 && c <= 126);
+
+// The inline maths in `text`, one line of a block (or several: maths never crosses a line), as
+// [start, end] ranges of its source, delimiters included. `first` when the text starts the block,
+// where CommonMark starts its text after an escape's backslash.
+function mathSpans(text, first = true) {
+  if (!text.includes("$") && !text.includes("\\(")) return [];
+  // Code spans and links written out (`<https://…>`): never maths, and maths never reaches into
+  // one. A bare web address is text here, as on the desktop.
+  const opaque = [...text.matchAll(/`[^`]+`|<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*>/g)].map((m) => [m.index, m.index + m[0].length]);
+  let start = 0;
+  if (first) {
+    while (start < text.length && isAsciiSpace(text.charCodeAt(start))) start++;
+    if (text.charCodeAt(start) === 92 && isAsciiPunct(text.charCodeAt(start + 1))) start++;
+  }
+  const found = [];
+  mathScan(text, start, text.length, opaque, found);
+  if (!found.length) return found;
+  // Never across an emphasis or link's edge: only around one, or inside one.
+  const marks = markupSpans(text, opaque);
+  const apart = (a, b) => a[1] <= b[0] || b[1] <= a[0];
+  const holds = (a, b) => a[0] <= b[0] && b[1] <= a[1];
+  return found.filter((m) => marks.every((e) => apart(e, m) || holds(m, e) || holds(e, m)));
+}
+
+// rune-kit's `scan`: maths in s[start, end), skipping `opaque` (in order, never overlapping).
+function mathScan(s, start, end, opaque, out) {
+  let i = start, next = 0;
+  // Every `\(` at `i` with `i + 2 <= noClose` has no `\)` before its line ends.
+  let noClose = 0;
+  while (i < end) {
+    while (next < opaque.length && opaque[next][1] <= i) next++;
+    if (next < opaque.length && opaque[next][0] <= i) { i = opaque[next][1]; continue; }
+    if (i === start && mathEscaped(s, i)) { i++; continue; }
+    const c = s.charCodeAt(i), n = s.charCodeAt(i + 1);
+    let found = null;
+    if (c === 92 && n === 40) {
+      if (i + 2 > noClose) {
+        const r = mathParenAt(s, i, end);
+        if (r.stop !== undefined) noClose = r.stop;
+        else found = r.end;
+      }
+    } else if (c === 92) {
+      // An escape: the next character is text.
+      i += isAsciiPunct(n) ? 2 : 1;
+      continue;
+    } else if (c === 36 && n === 36) found = mathDisplayAt(s, i, end);
+    else if (c === 36) found = mathInlineAt(s, i, end);
+    if (found !== null && !(next < opaque.length && opaque[next][0] < found)) {
+      out.push([i, found]);
+      i = found;
+    } else if (c === 36) {
+      // A run of `$` that opens nothing is text, all of it.
+      while (i < end && s.charCodeAt(i) === 36) i++;
+    } else i++;
+  }
+}
+
+function mathEscaped(s, i) {
+  let n = 0;
+  while (i - n - 1 >= 0 && s.charCodeAt(i - n - 1) === 92) n++;
+  return n % 2 === 1;
+}
+
+// `\(…\)` at `i`, on one line and not empty: { end }, with end null when empty; { stop } when no
+// `\)` follows before the line or `end` does.
+function mathParenAt(s, i, end) {
+  let j = i + 2;
+  while (j < end) {
+    const c = s.charCodeAt(j);
+    if (c === 10) return { stop: j };
+    if (c === 92 && s.charCodeAt(j + 1) === 41) {
+      for (let k = i + 2; k < j; k++) if (!isAsciiSpace(s.charCodeAt(k))) return { end: j + 2 };
+      return { end: null };
+    }
+    j += c === 92 ? 2 : 1;
+  }
+  return { stop: j };
+}
+
+// `$$…$$` at `i`, on one line, its TeX not empty: its end.
+function mathDisplayAt(s, i, end) {
+  if (s.charCodeAt(i + 2) === 36) return null;
+  let j = i + 2;
+  while (j + 1 < end) {
+    const c = s.charCodeAt(j);
+    if (c === 10) return null;
+    if (c === 92) {
+      if (s.charCodeAt(j + 1) === 10) return null;
+      j += 2;
+    } else if (c === 36 && s.charCodeAt(j + 1) === 36) return j > i + 2 ? j + 2 : null;
+    else j++;
+  }
+  return null;
+}
+
+// `$…$` at `i`: opened before a non-space and not after a letter or digit, closed on the same
+// line after a non-space and not before a word character, with no `$` between. Its end.
+function mathInlineAt(s, i, end) {
+  if (i > 0 && isAsciiAlnum(s.charCodeAt(i - 1))) return null;
+  if (i + 1 >= s.length) return null;
+  const first = s.charCodeAt(i + 1);
+  if (isAsciiSpace(first) || first === 36) return null;
+  let j = i + 1;
+  // Whether the TeX so far ends in a non-space (or an escaped character).
+  let solid = false;
+  while (j < end) {
+    const c = s.charCodeAt(j);
+    if (c === 10) return null;
+    if (c === 92) {
+      if (j + 1 >= end) return null;
+      const n = s.charCodeAt(j + 1);
+      if (n === 10) return null;
+      solid = !isAsciiSpace(n);
+      j += 2;
+    } else if (c === 36) {
+      const w = s.charCodeAt(j + 1);
+      const word = isAsciiAlnum(w) || w === 95 || w >= 0x80;
+      return solid && !word ? j + 1 : null;
+    } else {
+      solid = !isAsciiSpace(c);
+      j++;
+    }
+  }
+  return null;
+}
+
+// Where emphasis and links are, by CommonMark's rules for `*`, `_` and `~` runs, as the desktop's
+// parser reads them: maths may not cross one's edge.
+function markupSpans(text, opaque) {
+  const out = [...text.matchAll(/\[[^\]]*\]\([^)\s]*\)/g)].map((m) => [m.index, m.index + m[0].length]);
+  const space = (c) => /\s/u.test(c);
+  const punct = (c) => /[\p{P}\p{S}]/u.test(c);
+  const stack = [];
+  let i = 0, next = 0;
+  while (i < text.length) {
+    while (next < opaque.length && opaque[next][1] <= i) next++;
+    if (next < opaque.length && opaque[next][0] <= i) { i = opaque[next][1]; continue; }
+    const ch = text[i];
+    if (ch === "\\") { i += 2; continue; }
+    if (ch !== "*" && ch !== "_" && ch !== "~") { i++; continue; }
+    let j = i;
+    while (j < text.length && text[j] === ch) j++;
+    const before = i ? text[i - 1] : " ", after = j < text.length ? text[j] : " ";
+    const left = !space(after) && (!punct(after) || space(before) || punct(before));
+    const right = !space(before) && (!punct(before) || space(after) || punct(after));
+    const opens = ch === "_" ? left && (!right || punct(before)) : left;
+    const closes = ch === "_" ? right && (!left || punct(after)) : right;
+    const k = closes ? stack.findLastIndex((d) => d.ch === ch) : -1;
+    if (k >= 0) {
+      out.push([stack[k].at, j]);
+      stack.length = k;
+    } else if (opens) stack.push({ ch, at: i });
+    i = j;
+  }
+  return out;
+}
+
+// The TeX of inline maths as written: `$$…$$` keeps display style, the others text style.
+function mathTex(raw) {
+  if (raw.startsWith("$$")) return raw.slice(2, -2).trim();
+  if (raw.startsWith("\\(")) return raw.slice(2, -2).trim();
+  return raw.slice(1, -1).trim();
+}
+
+// The TeX of a paragraph that is one display equation, or null: `$$` (or `$`, `\[`) alone on its
+// first line and its closer alone on its last, or one line that is a whole `$$…$$`.
+function displayMath(lines) {
+  if (lines.length === 1) {
+    const t = lines[0].trim();
+    return t.startsWith("$$") && mathDisplayAt(t, 0, t.length) === t.length ? t.slice(2, -2) : null;
+  }
+  const closer = { "$$": "$$", "$": "$", "\\[": "\\]" }[lines[0].trim()];
+  if (!closer || lines.length < 3 || lines[lines.length - 1].trim() !== closer) return null;
+  const body = lines.slice(1, -1).map((l) => l.trimStart());
+  return body.some((l) => l.trim()) ? body.join("\n") : null;
+}
+// End of the maths rules.
+
+// Diagrams and maths, drawn by the server (`POST /api/render`) as SVG and shown in an <img>, which
+// keeps anything in the SVG inert. Until one is drawn, and when it can't be, its source shows.
+// Each is fetched once per theme: `drawings` holds, by kind, source, style and theme, its object
+// URL and size, null when it doesn't draw, or the promise of either while it's fetched. It keeps
+// the last few hundred used; one let go gives back its URL, and is fetched again if shown again.
+const drawings = new Map();
+const DRAWINGS_KEPT = 300;
+const drawQueue = [];
+let drawingNow = 0;
+// The server draws two at a time and says it's busy when made to wait too long.
+const DRAW_AT_ONCE = 2;
+// When the server said to wait (busy, or too many requests): nothing is asked before then.
+let drawPausedUntil = 0;
+let drawPauseTimer = null;
+// Maths is drawn at 16 px to its em; it's set at KaTeX's 1.21 × the text around it.
+const MATH_EM = 1.21 / 16;
+
+function darkTheme() {
+  return look.theme === "dark" || (look.theme === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+}
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { if (look.theme === "system" && state.data) render(); });
+
+// The drawing of `source`, or a promise of it.
+function drawn(kind, source, display) {
+  const dark = darkTheme();
+  const key = JSON.stringify([kind, source, display, dark]);
+  if (drawings.has(key)) {
+    // Used again: the last to be let go.
+    const kept = drawings.get(key);
+    drawings.delete(key);
+    drawings.set(key, kept);
+    return kept;
+  }
+  const fetching = new Promise((resolve) => {
+    drawQueue.push({ body: { kind, source, display, dark, format: "svg", scale: 1 }, tries: 0, resolve });
+    pumpDrawings();
+  }).then((got) => {
+    // Not reached, or still busy after a few tries: not kept, so shown again it's asked again.
+    if (drawings.get(key) === fetching) {
+      if (got === undefined) drawings.delete(key);
+      else keepDrawing(key, got);
+    } else if (got) URL.revokeObjectURL(got.url);
+    return got ?? null;
+  });
+  drawings.set(key, fetching);
+  return fetching;
+}
+
+function keepDrawing(key, got) {
+  drawings.delete(key);
+  drawings.set(key, got);
+  for (const [old, kept] of drawings) {
+    if (drawings.size <= DRAWINGS_KEPT) break;
+    // One still being fetched lets itself go when it comes.
+    if (kept instanceof Promise) continue;
+    drawings.delete(old);
+    if (kept) URL.revokeObjectURL(kept.url);
+  }
+}
+
+function pumpDrawings() {
+  const wait = drawPausedUntil - Date.now();
+  if (wait > 0) {
+    if (!drawPauseTimer) drawPauseTimer = setTimeout(() => { drawPauseTimer = null; pumpDrawings(); }, wait);
+    return;
+  }
+  while (drawingNow < DRAW_AT_ONCE && drawQueue.length) {
+    const job = drawQueue.shift();
+    drawingNow++;
+    fetchDrawing(job.body).catch(() => undefined).then((got) => {
+      drawingNow--;
+      if (got && "retry" in got) {
+        // Asked again after the wait the server gave (or one that doubles), first in line, and
+        // nothing else is asked meanwhile.
+        if (job.tries++ < 3) {
+          drawPausedUntil = Math.max(drawPausedUntil, Date.now() + (got.retry ?? 2 ** job.tries) * 1000);
+          drawQueue.unshift(job);
+        } else job.resolve(undefined);
+      } else job.resolve(got);
+      pumpDrawings();
+    });
+  }
+}
+
+// One drawing: { url, width, height, baseline }; null when it doesn't draw; { retry: seconds }
+// when the server said to wait; undefined when it should be asked for again another time.
+async function fetchDrawing(body) {
+  if (!state.token) return undefined;
+  const response = await fetch("/api/render", { method: "POST", headers: { "Authorization": `Bearer ${state.token}`, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (response.status === 429 || response.status === 503) {
+    const after = parseFloat(response.headers.get("Retry-After"));
+    return { retry: Number.isFinite(after) && after > 0 ? Math.min(after, 60) : null };
+  }
+  if (!response.ok) return response.status === 401 ? undefined : null;
+  const url = URL.createObjectURL(await response.blob());
+  const size = await new Promise((resolve) => {
+    const image = new Image();
+    image.onload = () => resolve([image.naturalWidth, image.naturalHeight]);
+    image.onerror = () => resolve(null);
+    image.src = url;
+  });
+  if (!size || !size[0] || !size[1]) {
+    URL.revokeObjectURL(url);
+    return null;
+  }
+  const baseline = parseFloat(response.headers.get("X-Baseline"));
+  return { url, width: size[0], height: size[1], baseline: Number.isFinite(baseline) ? baseline : null };
+}
+
+// Shows `drawing` through `show` now, or once it's fetched; leaves the source when it can't be drawn.
+function whenDrawn(drawing, show) {
+  if (drawing instanceof Promise) drawing.then((d) => { if (d) show(d); });
+  else if (drawing) show(drawing);
+}
+
+// Maths as written (`source`), drawn from `tex`: a block of its own, or in a line on its baseline.
+function mathNode(source, tex, display, block) {
+  const node = block ? el("div", { class: "math-block" }, el("pre", {}, el("code", {}, source))) : el("span", { class: "math" }, source);
+  whenDrawn(drawn("math", tex, display), (d) => {
+    const image = el("img", { src: d.url, alt: source, title: source, draggable: "false" });
+    image.style.width = `${d.width * MATH_EM}em`;
+    image.style.height = `${d.height * MATH_EM}em`;
+    if (!block && d.baseline != null) image.style.verticalAlign = `${-(1 - d.baseline) * d.height * MATH_EM}em`;
+    node.replaceChildren(image);
+  });
+  return node;
+}
+
+// A Mermaid diagram, with a button that copies its source.
+function diagramNode(source) {
+  const copy = el("button", { type: "button", class: "ghost icon code-copy", title: tr("Copy diagram source"), "aria-label": tr("Copy diagram source") }, icon("copy", 14));
+  copy.addEventListener("click", () => copyText(source, copy));
+  const code = el("pre", {}, el("code", {}, source));
+  const node = el("div", { class: "code-wrap diagram" }, code, copy);
+  whenDrawn(drawn("mermaid", source, false), (d) => {
+    const image = el("img", { src: d.url, alt: source, width: d.width, height: d.height, draggable: "false" });
+    code.replaceWith(image);
+    node.classList.add("drawn");
+  });
+  return node;
 }
 
 // Drafts: what's being written stays with its chat. While another chat is open its words, what

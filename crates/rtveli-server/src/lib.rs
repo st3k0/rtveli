@@ -6,6 +6,7 @@
 pub mod api;
 pub mod engine;
 pub mod limits;
+pub mod render;
 pub mod serve;
 #[cfg(feature = "test-support")]
 pub mod test_support;

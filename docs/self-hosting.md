@@ -19,13 +19,15 @@ docker exec -it rtveli claude         # sign Claude Code in, once
 docker exec -it rtveli codex login    # sign Codex in, once
 ```
 
-The image has Node (for Claude Code's and Gemini's adapters), git, and the `claude` and `codex` CLIs.
+The image has Node (for Claude Code's and Gemini's adapters), git, the `claude` and `codex` CLIs, and
+the DejaVu fonts, for the labels in the diagrams the server draws as pictures for the iOS app.
 Three volumes keep what matters across upgrades: `/data` (the workspace), `/home/rtveli` (the agents'
 sign-ins) and `/work` (a place for the agents' folders; point new agents at `/work/<name>`).
 
 ## With systemd (Debian, Ubuntu)
 
-From a checkout, with Rust, Node.js and git installed:
+From a checkout, with Rust, Node.js and git installed, and a font for the labels in diagrams the
+server draws as pictures for the iOS app (`apt install fonts-dejavu-core`; desktops have one already):
 
 ```sh
 sh deploy/install.sh https://rtveli.example.com
@@ -73,6 +75,14 @@ anyone with the address may post to, take 30 posts a minute from each address, i
 Many Requests` with `Retry-After`. Behind a proxy on the same machine, the address is the first one
 in its `X-Forwarded-For` (Caddy and nginx set it); from anywhere else that header is ignored, so no
 one can claim another address.
+
+The server draws the diagrams and maths in chats for the web client and the iPhone app, which
+takes some CPU, so only someone signed in may ask it to, with a budget of its own: 1,200 drawings a
+minute for each person, in bursts of 600, apart from the 2,400 requests above. It draws two at a
+time, gives each 5 seconds, refuses a source over 16 KB or a diagram bigger than 400 parts, 150
+edges or 40 groups, and remembers its last 256 drawings, so a chat shown again isn't drawn again.
+Diagrams' labels need a font on the server (the Docker image has DejaVu): without one they're
+drawn without them.
 
 ## Workflows started from GitHub or a webhook
 
