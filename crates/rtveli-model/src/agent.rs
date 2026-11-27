@@ -469,17 +469,62 @@ pub struct Review {
 }
 
 /// An MCP server an agent connects to: a command it starts (`npx -y @modelcontextprotocol/server-github`)
-/// or an address it reaches (`https://mcp.example.com/mcp`). No environment of its own: one started
-/// by command inherits Rtveli's, so keys stay out of the agent's settings, which every client sees.
+/// or an address it reaches (`https://mcp.example.com/mcp`). Keys stay out of its settings, which
+/// every client sees: one started by command gets the secrets the agent may have in its
+/// environment, and an address's headers name them as `${NAME}`, filled in only as it starts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct McpServerSpec {
     /// What its tools are prefixed with: letters, digits, `-` or `_`.
     pub name: String,
     /// The command line, or the address.
     pub source: String,
+    /// HTTP headers sent to an address (`Authorization: Bearer ${GITHUB_TOKEN}`), only for one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub headers: Vec<McpHeader>,
+}
+
+/// A header for an MCP server at an address. Its value may name secrets as `${NAME}`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpHeader {
+    pub name: String,
+    pub value: String,
+}
+
+/// `template` with each `${NAME}` replaced by `lookup(NAME)`; the first name it can't fill, if
+/// any. A `$` not followed by `{NAME}` stays as it is.
+pub fn fill_secrets<'a>(template: &str, lookup: impl Fn(&str) -> Option<&'a str>) -> Result<String, String> {
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(start) = rest.find("${") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        match after.find('}') {
+            Some(end) => {
+                let name = &after[..end];
+                out.push_str(lookup(name).ok_or_else(|| name.to_string())?);
+                rest = &after[end + 1..];
+            }
+            None => {
+                out.push_str(&rest[start..]);
+                rest = "";
+            }
+        }
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+/// The secrets `template` names as `${NAME}`.
+pub fn secret_refs(template: &str) -> Vec<&str> {
+    template.split("${").skip(1).filter_map(|part| part.split_once('}').map(|(name, _)| name)).collect()
 }
 
 impl McpServerSpec {
+    /// A server with no headers.
+    pub fn new(name: impl Into<String>, source: impl Into<String>) -> McpServerSpec {
+        McpServerSpec { name: name.into(), source: source.into(), headers: Vec::new() }
+    }
+
     /// The name Rtveli's own team tools go by.
     pub const RESERVED: &'static str = "rtveli";
     /// The name Browse's server goes by for an agent that may use the browser.
@@ -509,6 +554,15 @@ impl McpServerSpec {
         }
         if self.is_address() && source.contains(char::is_whitespace) {
             return Err(SpecError::UrlInvalid);
+        }
+        if !self.headers.is_empty() && !self.is_address() {
+            return Err(SpecError::McpHeadersNeedAddress);
+        }
+        let token = |c: char| c.is_ascii_alphanumeric() || "!#$%&'*+-.^_`|~".contains(c);
+        for header in &self.headers {
+            if header.name.is_empty() || !header.name.chars().all(token) || header.value.contains(['\r', '\n']) {
+                return Err(SpecError::McpHeaderInvalid);
+            }
         }
         Ok(())
     }
@@ -606,6 +660,10 @@ pub enum SpecError {
     McpNameBrowse,
     #[error("Enter the command that starts the MCP server, or its address.")]
     McpSourceEmpty,
+    #[error("Headers go only with an MCP server reached at an address.")]
+    McpHeadersNeedAddress,
+    #[error("Name each header with letters, digits or -, like Authorization, and keep its value on one line.")]
+    McpHeaderInvalid,
     #[error("An agent works on 1 to {} threads at once.", AgentSpec::MAX_THREADS_AT_ONCE)]
     ThreadsAtOnce,
 }
@@ -683,7 +741,7 @@ mod tests {
 
     #[test]
     fn a_server_named_browse_is_refused_while_the_browser_is_on() {
-        let browse = McpServerSpec { name: "Browse".into(), source: "browse mcp".into() };
+        let browse = McpServerSpec::new("Browse", "browse mcp");
         let by_hand = AgentSpec { mcp_servers: vec![browse], ..spec("Ada") };
         assert_eq!(by_hand.validate(), Ok(()), "without the browser, the name is free");
         let panel = AgentSpec { browser: true, ..by_hand.clone() };
@@ -725,5 +783,27 @@ mod tests {
         }
         assert_eq!(Provider::program(ProviderKind::Ollama, Some("m".into())), None);
         assert!(ProviderKind::Grok.has_effort() && !ProviderKind::OpenCode.has_effort());
+    }
+
+    #[test]
+    fn headers_go_with_addresses_and_name_secrets() {
+        let header = |value: &str| McpHeader { name: "Authorization".into(), value: value.into() };
+        let mut github = McpServerSpec::new("github", "https://api.githubcopilot.com/mcp/");
+        github.headers = vec![header("Bearer ${GITHUB_TOKEN}")];
+        assert_eq!(github.validate(), Ok(()));
+        let mut started = McpServerSpec::new("git", "uvx mcp-server-git");
+        started.headers = vec![header("x")];
+        assert_eq!(started.validate(), Err(SpecError::McpHeadersNeedAddress));
+        github.headers = vec![McpHeader { name: "Bad Name".into(), value: "x".into() }];
+        assert_eq!(github.validate(), Err(SpecError::McpHeaderInvalid));
+        // Old JSON, without headers, still reads; none written when there are none.
+        let old: McpServerSpec = serde_json::from_str(r#"{"name":"git","source":"uvx mcp-server-git"}"#).unwrap();
+        assert_eq!(serde_json::to_string(&old).unwrap(), r#"{"name":"git","source":"uvx mcp-server-git"}"#);
+
+        let lookup = |name: &str| (name == "GITHUB_TOKEN").then_some("ghp-1");
+        assert_eq!(fill_secrets("Bearer ${GITHUB_TOKEN}", lookup), Ok("Bearer ghp-1".to_string()));
+        assert_eq!(fill_secrets("${OTHER} and ${GITHUB_TOKEN}", lookup), Err("OTHER".to_string()));
+        assert_eq!(fill_secrets("costs $5, ${unclosed", lookup), Ok("costs $5, ${unclosed".to_string()));
+        assert_eq!(secret_refs("${A}:${B} ${"), ["A", "B"]);
     }
 }

@@ -613,3 +613,20 @@ private func snapshotFixture() throws -> Snapshot { try decode(Snapshot.self, "s
     #expect(workflow.deliveries.map(\.outcome) == [.ignored(IgnoreReason(type: "other_event", event: "push")), .other("teleported")])
     #expect(workflow.github?.problem?.type == "timed_out" && workflow.problemWords(english.say) == nil)
 }
+
+@Test func aSecretSaysWhoCanUseItAndWhoSetIt() {
+    let agents = [AgentState(id: 1, name: "Rusa"), AgentState(id: 2, name: "Dato"), AgentState(id: 3, name: "Eka"), AgentState(id: 4, name: "Lado")]
+    let snapshot = Snapshot(me: nil, agents: agents)
+    #expect(Secrets.scope(.all, in: snapshot) == ("Every agent", false))
+    #expect(Secrets.scope(.agents([2, 1]), in: snapshot) == ("Dato, Rusa", false))
+    #expect(Secrets.scope(.agents([1, 2, 3, 4]), in: snapshot) == ("Rusa, Dato and 2 more", false))
+    #expect(Secrets.scope(.agents([9]), in: snapshot) == ("No agent can use it", true), "every agent it was kept for is gone")
+    let now = Date(timestamp: 1_762_851_600_000)
+    let token = Secret(id: 1, name: "GITHUB_TOKEN", scope: .agents([1]), hint: "••••3f9a", setBy: "Mk", updatedAt: 1_762_851_600_000)
+    #expect(Secrets.meta(token, in: snapshot, now: now) == "••••3f9a · Rusa · Set by Mk, Today")
+    let lost = Secret(id: 2, name: "A", scope: .all, hint: "••••", setBy: "Mk", updatedAt: 0, unreadable: true)
+    #expect(Secrets.sorted([token, lost]).map(\.id) == [2, 1], "what needs setting again comes first")
+    #expect(Secrets.answered(SecretAnswer(set: true, by: "Mk"), secret: "GITHUB_TOKEN", agent: "Rusa", me: "Mk") == "You set GITHUB_TOKEN for Rusa.")
+    #expect(Secrets.answered(SecretAnswer(set: false, by: "Lela"), secret: "GITHUB_TOKEN", agent: "Rusa", me: "Mk") == "Lela said no to GITHUB_TOKEN.")
+    #expect(Secrets.answered(SecretAnswer(set: true, kept: true, by: "Mk"), secret: "GITHUB_TOKEN", agent: "Rusa", me: "Mk") == "You kept GITHUB_TOKEN for Rusa.")
+}

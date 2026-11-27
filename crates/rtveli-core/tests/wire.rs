@@ -383,6 +383,17 @@ fn snapshot() -> Snapshot {
             options: Vec::new(),
             thread: Some(ThreadId(5)),
         },
+        Need::Secret {
+            channel: LAUNCH,
+            agent: RUSA,
+            message: MessageId(121),
+            name: "SENTRY_AUTH_TOKEN".into(),
+            why: "To read the crash reports for the export bug.".into(),
+            // Set since it asked, for Dato: a new value would reach him too.
+            exists: true,
+            scope: Some(rtveli_core::model::SecretScope::Agents(vec![DATO])),
+            thread: None,
+        },
         Need::Browser { channel: LAUNCH, agent: RUSA, text: "Sign in to GitHub, then press Continue.".into() },
         Need::PageSite { channel: LAUNCH, agent: DATO, site: "example.com".into() },
         Need::Approval {
@@ -629,6 +640,35 @@ fn snapshot() -> Snapshot {
         }],
         tasks: Vec::new(),
         hooks: Vec::new(),
+        secrets: vec![
+            rtveli_core::model::Secret {
+                id: rtveli_core::model::SecretId(1),
+                name: "GITHUB_TOKEN".into(),
+                scope: rtveli_core::model::SecretScope::All,
+                hint: "••••9f2c".into(),
+                set_by: "Mirian".into(),
+                updated_at: at(-60),
+                unreadable: false,
+                next_start: vec![RUSA],
+            },
+            rtveli_core::model::Secret {
+                id: rtveli_core::model::SecretId(2),
+                name: "OPENAI_API_KEY".into(),
+                scope: rtveli_core::model::SecretScope::Agents(vec![DATO]),
+                hint: "••••".into(),
+                set_by: "Mirian".into(),
+                updated_at: at(-600),
+                unreadable: true,
+                next_start: Vec::new(),
+            },
+        ],
+        secrets_gone: vec![rtveli_core::model::GoneSecret { name: "STRIPE_KEY".into(), held_by: vec![RUSA] }],
+        app_secrets: vec![rtveli_core::model::AppSecrets {
+            app: "context7".into(),
+            vault: Vec::new(),
+            environment: vec!["CONTEXT7_URL".into()],
+            missing: vec!["CONTEXT7_API_KEY".into()],
+        }],
         needs,
         side_questions: vec![
             rtveli_core::SideQuestion {
@@ -950,6 +990,28 @@ fn messages() -> Vec<Message> {
                 outcome: ThreadOutcome::Done,
             },
         ),
+        message(
+            121,
+            rusa(),
+            26,
+            MessageBody::SecretAsk {
+                name: "SENTRY_AUTH_TOKEN".into(),
+                why: "To read the crash reports for the export bug.".into(),
+                exists: false,
+                answer: None,
+            },
+        ),
+        message(
+            122,
+            dato(),
+            27,
+            MessageBody::SecretAsk {
+                name: "OPENAI_API_KEY".into(),
+                why: "To summarise the tickets.".into(),
+                exists: true,
+                answer: Some(rtveli_core::model::SecretAnswer { set: true, kept: true, by: "Mirian".into() }),
+            },
+        ),
     ]
 }
 
@@ -966,6 +1028,7 @@ fn kind(body: &MessageBody) -> &'static str {
         MessageBody::WorkflowStep { .. } => "workflow_step",
         MessageBody::Approval { .. } => "approval",
         MessageBody::Question { .. } => "question",
+        MessageBody::SecretAsk { .. } => "secret_ask",
         MessageBody::Plan { .. } => "plan",
         MessageBody::Attempts { .. } => "attempts",
         MessageBody::ThreadReport { .. } => "thread_report",
@@ -974,7 +1037,7 @@ fn kind(body: &MessageBody) -> &'static str {
     }
 }
 
-const KINDS: [&str; 14] = [
+const KINDS: [&str; 15] = [
     "user",
     "agent",
     "thought",
@@ -984,6 +1047,7 @@ const KINDS: [&str; 14] = [
     "workflow_step",
     "approval",
     "question",
+    "secret_ask",
     "plan",
     "attempts",
     "thread_report",
@@ -1214,8 +1278,16 @@ fn commands() -> Vec<Command> {
                 fallback: Some(Provider::Codex { model: Some("gpt-5-codex".into()) }),
                 effort: Some(Effort::High),
                 mcp_servers: vec![
-                    McpServerSpec { name: "git".into(), source: "uvx mcp-server-git".into() },
-                    McpServerSpec { name: "fetch".into(), source: "uvx mcp-server-fetch".into() },
+                    McpServerSpec::new("git", "uvx mcp-server-git"),
+                    McpServerSpec::new("fetch", "uvx mcp-server-fetch"),
+                    McpServerSpec {
+                        name: "github".into(),
+                        source: "https://api.githubcopilot.com/mcp/".into(),
+                        headers: vec![rtveli_core::model::McpHeader {
+                            name: "Authorization".into(),
+                            value: "Bearer ${GITHUB_TOKEN}".into(),
+                        }],
+                    },
                 ],
                 needs_review: true,
                 plan_first: true,
@@ -1240,6 +1312,32 @@ fn commands() -> Vec<Command> {
                 description: "Review changes for bugs and risks".into(),
                 text: "Review the changes named below.".into(),
             },
+        },
+        Command::SetSecret {
+            name: "GITHUB_TOKEN".into(),
+            value: rtveli_core::model::SecretValue::new("ghp_example_not_a_real_token"),
+            scope: rtveli_core::model::SecretScope::Agents(vec![RUSA, DATO]),
+        },
+        Command::ScopeSecret { secret: rtveli_core::model::SecretId(1), scope: rtveli_core::model::SecretScope::All },
+        Command::RenameSecret { secret: rtveli_core::model::SecretId(1), name: "GH_TOKEN".into() },
+        Command::DeleteSecret { secret: rtveli_core::model::SecretId(2) },
+        Command::AnswerSecretAsk {
+            channel: LAUNCH,
+            message: MessageId(121),
+            answer: rtveli_core::SecretReply::Set {
+                value: rtveli_core::model::SecretValue::new("sntrys_example_not_real"),
+                every: true,
+                replace: false,
+            },
+        },
+        Command::AnswerSecretAsk { channel: LAUNCH, message: MessageId(122), answer: rtveli_core::SecretReply::Keep },
+        Command::AnswerSecretAsk { channel: LAUNCH, message: MessageId(122), answer: rtveli_core::SecretReply::No },
+        Command::AddApp {
+            app: "context7".into(),
+            agents: vec![RUSA],
+            secrets: [("CONTEXT7_API_KEY".to_string(), rtveli_core::model::SecretValue::new("ctx7_example_not_real"))]
+                .into_iter()
+                .collect(),
         },
     ]
 }
@@ -1366,7 +1464,7 @@ fn changes_merge_into_what_a_client_holds() {
     let mut held = Vec::new();
     complete().merge_into(&mut held, 300);
     changes().merge_into(&mut held, 300);
-    assert_eq!(held.len(), 22);
+    assert_eq!(held.len(), 24);
     assert_eq!(held[17].body.text(), Some("Reading the diff. It looks right."));
-    assert_eq!(held[21].id, MessageId(130));
+    assert_eq!(held[23].id, MessageId(130));
 }

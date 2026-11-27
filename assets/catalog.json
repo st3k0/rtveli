@@ -8,9 +8,17 @@
       "homepage": "https://github.com/github/github-mcp-server",
       "mcp": {
         "name": "github",
-        "source": "https://api.githubcopilot.com/mcp/"
+        "source": "https://api.githubcopilot.com/mcp/",
+        "headers": [
+          {
+            "name": "Authorization",
+            "value": "Bearer ${GITHUB_TOKEN}"
+          }
+        ]
       },
-      "needs": [],
+      "needs": [
+        "GITHUB_TOKEN"
+      ],
       "tags": [
         "code",
         "issues"

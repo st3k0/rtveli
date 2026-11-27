@@ -59,6 +59,8 @@ pub(crate) struct Aside {
     /// It tried to change something and was stopped.
     tripped: bool,
     tokens: Tokens,
+    /// Answer text held back while it could be the start of a secret's value.
+    held: super::secrets::Held,
 }
 
 impl Core {
@@ -121,7 +123,9 @@ impl Core {
         };
         let prompt = self.side_prompt(&agent, (channel_id, thread), text, from.as_deref(), provider.has_tools());
         // No team tools, Browse or MCP servers of its own: it only reads, and posts nothing.
-        let launch = Launch::for_provider(&provider, &place)?.with_effort(agent.spec.effort);
+        // Its secrets, as its own sessions have them: a chat API's key among them.
+        let launch =
+            Launch::for_provider(&provider, &place)?.with_effort(agent.spec.effort).with_env(self.env_for(agent_id));
         let session =
             rtveli_agents::spawn(&launch, self.waker()).map_err(|e| super::start_error(provider.kind(), &e))?;
         session.send(SessionCommand::ReadOnly(true));
@@ -136,7 +140,14 @@ impl Core {
             state: SideState::Asking,
             error: None,
         };
-        let aside = Aside { shown, session: Some(session), ready: false, tripped: false, tokens: Tokens::default() };
+        let aside = Aside {
+            shown,
+            session: Some(session),
+            ready: false,
+            tripped: false,
+            tokens: Tokens::default(),
+            held: super::secrets::Held::default(),
+        };
         // A finished one to the same agent makes way.
         if let Some(old) = self.asides.insert((asker, agent_id), aside) {
             self.record_side_spend(old.shown.agent, old.shown.channel, old.tokens);
@@ -288,7 +299,14 @@ impl Core {
     /// Apply one event of a side session. `true` once it's done.
     fn apply_side_event(&mut self, key: (Asker, AgentId), event: SessionEvent) -> bool {
         let name = self.agent_ref(key.1).name;
+        let event = super::secrets::redact_event(&self.secrets.redactor, event);
+        let redactor = &self.secrets.redactor;
         let Some(aside) = self.asides.get_mut(&key) else { return true };
+        if aside.held.kind().is_some_and(|kind| super::secrets::ends_text(&event, kind))
+            && let Some((_, text)) = aside.held.release()
+        {
+            aside.shown.answer.push_str(&text);
+        }
         let send = |aside: &Aside, command| {
             if let Some(session) = &aside.session {
                 session.send(command);
@@ -296,7 +314,10 @@ impl Core {
         };
         match event {
             SessionEvent::Ready { .. } => aside.ready = true,
-            SessionEvent::MessageChunk(text) => aside.shown.answer.push_str(&text),
+            SessionEvent::MessageChunk(text) => {
+                let shown = aside.held.take(redactor, crate::conversation::Stream::Reply, &text);
+                aside.shown.answer.push_str(&shown);
+            }
             SessionEvent::Tokens(tokens) => aside.tokens.add(tokens),
             // It only looks: whatever it asks to do, the answer is no, and an edit stops it.
             SessionEvent::PermissionRequest(request) => {

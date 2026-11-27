@@ -22,12 +22,26 @@ pub struct CatalogApp {
     pub publisher: String,
     pub homepage: String,
     pub mcp: McpServerSpec,
-    /// Environment variables to set where Rtveli runs, which the server reads (its keys stay out
-    /// of the agents' settings).
+    /// Environment variables the server reads: secrets in the vault, or variables set where
+    /// Rtveli runs (its keys stay out of the agents' settings).
     #[serde(default)]
     pub needs: Vec<String>,
     #[serde(default)]
     pub tags: Vec<String>,
+}
+
+/// Where an app's [`needs`](CatalogApp::needs) stand: set in the vault, set in the environment
+/// Rtveli runs in, or missing. Clients show it when an app is added.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppSecrets {
+    /// The app's id in the catalog.
+    pub app: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub vault: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub environment: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<String>,
 }
 
 /// A ready-made agent: its name, what it's for, its instructions and how it looks.

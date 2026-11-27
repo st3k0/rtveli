@@ -15,7 +15,7 @@ use super::{avatar, chat, header_bar, icons, separator};
 use crate::app::App;
 
 pub fn view(app: &App, k: &Kit) -> El {
-    let needs = app.core.needs();
+    let needs = shown(app);
     let header = header_bar("needs-header")
         .child(text(tr("Waiting on you")).font(k.ty.ui_medium).color(k.c.text_base))
         .children(
@@ -46,6 +46,13 @@ pub fn view(app: &App, k: &Kit) -> El {
     ))
 }
 
+/// What waits on this person: an ask for a secret only an owner can answer, so members don't
+/// see one here (its card in the chat says it waits for an owner).
+pub fn shown(app: &App) -> Vec<Need> {
+    let manage = app.core.place().can_manage();
+    app.core.needs().into_iter().filter(|need| manage || !matches!(need, Need::Secret { .. })).collect()
+}
+
 /// Nothing waits: say so, and what will show here.
 fn nothing(app: &App, k: &Kit) -> El {
     let note = if app.core.any_busy() {
@@ -67,6 +74,9 @@ fn card(app: &App, need: &Need, k: &Kit) -> El {
             plan(app, (*channel, *thread), *agent, *message, text, steps, k)
         }
         Need::Browser { channel, agent, text } => in_browser(app, *channel, *agent, text, k),
+        Need::Secret { channel, agent, message, name, why, thread, .. } => {
+            secret(app, (*channel, *thread), *agent, *message, (name, why), k)
+        }
         Need::PageSite { channel, agent, site } => page_site(app, *channel, *agent, site, k),
         Need::Held { agent, reason } => held(app, *agent, reason, k),
         Need::Paused { agent, waiting } => paused(app, *agent, *waiting, k),
@@ -77,6 +87,12 @@ fn card(app: &App, need: &Need, k: &Kit) -> El {
 
 /// A card: who it is about, a line saying what waits and where, what it says, and its buttons.
 fn frame(app: &App, key: &str, who: Option<AgentId>, heading: String, place: Option<String>, k: &Kit) -> (El, El) {
+    let heading = text(heading).font(k.ty.ui_medium).color(k.c.text_base).shrink().truncate();
+    frame_with(app, key, who, heading, place, k)
+}
+
+/// [`frame`], with a heading of its own making.
+fn frame_with(app: &App, key: &str, who: Option<AgentId>, heading: El, place: Option<String>, k: &Kit) -> (El, El) {
     let face = match who {
         Some(agent) => avatar::agent(app, agent, 28.0),
         None => row()
@@ -86,11 +102,7 @@ fn frame(app: &App, key: &str, who: Option<AgentId>, heading: String, place: Opt
             .fill(super::style::selected(k))
             .child(icon(&icons::WORKFLOW, 15.0).color(k.c.text_muted)),
     };
-    let mut line = row()
-        .gap(6.0)
-        .center_y()
-        .w_full()
-        .child(text(heading).font(k.ty.ui_medium).color(k.c.text_base).shrink().truncate());
+    let mut line = row().gap(6.0).center_y().w_full().child(heading);
     if let Some(place) = place {
         line = line.child(text(place).font(k.ty.small).color(k.c.text_faint));
     }
@@ -211,6 +223,27 @@ fn in_browser(app: &App, channel: ChannelId, agent: AgentId, said: &str, k: &Kit
         text(said.to_string()).font(k.ty.ui).color(k.c.text_base).wrap().w_full()
     });
     outer.child(body.child(row().gap(8.0).child(open_chat(&key, Some(channel), Some(agent), k))))
+}
+
+/// An agent asks for a secret: why, then the controls its card in the chat has (owners only:
+/// members aren't shown it here).
+fn secret(
+    app: &App,
+    (channel, thread): (ChannelId, Option<ThreadId>),
+    agent: AgentId,
+    message: MessageId,
+    (name, why): (&str, &str),
+    k: &Kit,
+) -> El {
+    let key = format!("need-secret-{}", message.0);
+    let who = name_of(app, Some(agent));
+    let heading = super::secret_ask::heading(&who, name, k.ty.ui_medium, k);
+    let (outer, mut body) = frame_with(app, &key, Some(agent), heading, place_in(app, channel, thread), k);
+    if !why.trim().is_empty() {
+        body = body.child(Markdown::new(why.to_string()).style(super::markdown_style(k)).selectable(true).build(k));
+    }
+    let open = open_in(&key, Some(channel), Some(agent), thread, k);
+    outer.child(body.child(super::secret_ask::controls(app, &key, (channel, message), agent, name, Some(open), k)))
 }
 
 /// An agent asks to open pages on a site in the browser panel.

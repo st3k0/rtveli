@@ -41,6 +41,24 @@ pub enum Need {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         thread: Option<ThreadId>,
     },
+    /// An agent asks an owner for a secret it needs
+    /// ([`Command::AnswerSecretAsk`](crate::Command::AnswerSecretAsk), owners only). `exists`: one
+    /// by that name is in the vault, so setting it means choosing Replace, and `scope` is whom it
+    /// reaches now: a new value goes to them too (with the asking agent, or every agent). A server
+    /// sends members neither.
+    Secret {
+        channel: ChannelId,
+        agent: AgentId,
+        message: MessageId,
+        name: String,
+        why: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        exists: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scope: Option<rtveli_model::SecretScope>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread: Option<ThreadId>,
+    },
     /// An agent proposed a plan and waits for it to be approved, changed or discarded
     /// ([`Command::AnswerPlan`](crate::Command::AnswerPlan)).
     Plan {
@@ -98,6 +116,7 @@ impl Need {
         match self {
             Need::Permission { channel, .. }
             | Need::Question { channel, .. }
+            | Need::Secret { channel, .. }
             | Need::Plan { channel, .. }
             | Need::Browser { channel, .. }
             | Need::PageSite { channel, .. }
@@ -109,7 +128,10 @@ impl Need {
     /// The thread it is answered in, for one asked in a thread.
     pub fn thread(&self) -> Option<ThreadId> {
         match self {
-            Need::Permission { thread, .. } | Need::Question { thread, .. } | Need::Plan { thread, .. } => *thread,
+            Need::Permission { thread, .. }
+            | Need::Question { thread, .. }
+            | Need::Secret { thread, .. }
+            | Need::Plan { thread, .. } => *thread,
             _ => None,
         }
     }
@@ -121,6 +143,7 @@ impl Need {
             | Need::Held { agent, .. }
             | Need::Paused { agent, .. }
             | Need::Plan { agent, .. }
+            | Need::Secret { agent, .. }
             | Need::Browser { agent, .. }
             | Need::PageSite { agent, .. }
             | Need::Checks { agent, .. } => Some(*agent),
@@ -189,6 +212,24 @@ impl Core {
                             options: options.clone(),
                             thread,
                         });
+                    }
+                    if let (MessageBody::SecretAsk { name, why, answer: None, .. }, Some(agent)) =
+                        (&message.body, message.author.agent())
+                    {
+                        // It sets the secret for an agent: one that's gone has nothing to ask.
+                        if Core::agent(self, agent).is_some() {
+                            needs.push(Need::Secret {
+                                channel: channel.id,
+                                agent,
+                                message: message.id,
+                                name: name.clone(),
+                                why: why.clone(),
+                                // As it stands now: it may have been set or deleted since.
+                                exists: self.has_secret(name),
+                                scope: self.secret_scope(name),
+                                thread,
+                            });
+                        }
                     }
                     if let (
                         MessageBody::Plan { text, steps, state: rtveli_model::PlanState::Proposed, .. },

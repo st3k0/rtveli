@@ -217,6 +217,7 @@ Every ACP session (and Codex, through its `mcp_servers` setting) gets an MCP ser
 | `search_messages(query)` | What was said in the agent's channels that matches, best first (10) |
 | `list_members()` | Who is here, their roles, busy or free |
 | `ask_person(question, options?)` | Posts a question card and returns at once; an answer comes back as new work |
+| `ask_for_secret(name, why)` | Posts a card asking an owner for a secret and returns at once; the agent hears whether it has it, never the value |
 | `create_task`, `list_tasks`, `get_task`, `update_task` | The board, as described under Tasks |
 | `remember(note, team?)`, `list_memories()`, `forget(id)` | Notes, as described under Memory |
 | `read_branch(agent?)` | An isolated agent's changes since it forked, as diffs (cut at 12,000 characters) |
@@ -233,14 +234,29 @@ thread lines draw under it.
 `Command::AnswerQuestion` (anyone signed in) fills in its answer and queues a message for the agent
 that asked ("Lela answered your question (…): …").
 
+`ask_for_secret` works the same way, with a `MessageBody::SecretAsk` (the name, normalised as a
+secret's is, the reason, and whether one by that name exists) and a `Need::Secret`.
+`Command::AnswerSecretAsk` is owners' only: **Set** saves the value for the asking agent, or every
+agent; replacing one by that name happens only when asked to, and keeps its scope plus the asking
+agent, so the new value reaches every agent that had the old one. **Keep** ("Keep, and let Rusa use
+it") adds the agent to a readable secret's scope, widening it. **No** declines. The card keeps who answered and how, never the value, and the agent
+is told "Set. It's in your environment as GITHUB_TOKEN from your next start." or "They said no.".
+
 An agent can have MCP servers of its own too (`AgentSpec.mcp_servers`): a name and a command line
 (split as a shell would) or an address (`https://…`). They go to its sessions after `rtveli`, as
 `McpServer::Stdio` or `McpServer::Http`: ACP's `mcpServers` and Codex's `config.mcp_servers`.
 Addresses go only to ACP agents that say they reach them (`agentCapabilities.mcpCapabilities.http`);
 others are told what they work without. Names are checked (`rtveli` is taken, each its own) when
 the agent is saved, and a bad command line fails the session before its team token is handed out.
-There's deliberately no environment per server: agent specs reach every client, so a command
-inherits Rtveli's environment, where keys belong.
+Keys stay out of the spec, since agent specs reach every client. A server started by command gets
+the secrets the agent may use in its environment (beside Rtveli's own), as the agent's program
+does. A server at an address can have `McpServerSpec.headers`, whose values name secrets as
+`${NAME}` (the catalog's GitHub app sends `Authorization: Bearer ${GITHUB_TOKEN}`); they're filled
+in as the session starts, from the agent's secrets or, for a name the vault doesn't have, from
+Rtveli's own environment, and the value is masked either way. A server naming something in neither
+is left out, with a notice in the chat once per agent, server and secret until the vault changes. The `rtveli` and
+`browse` servers get each secret's name set empty, so nothing passes to them even from an agent
+program that hands its environment on.
 
 An agent with `AgentSpec.browser` also gets [Browse](https://opencode.ai/product/browse), the
 person's own browser through an extension, as a server named `browse` (`rtveli_agents::browse`),
@@ -294,7 +310,7 @@ Other tools' permission prompts still go to the user. Ollama sessions have no to
 | Custom | ACP, any program the user names | yes |
 | Codex | Codex's app-server protocol, on the user's installed `codex` | yes |
 | Ollama | `/api/chat`, newline-delimited JSON | no |
-| OpenAI-compatible | `/chat/completions`, server-sent events; key from an environment variable | no |
+| OpenAI-compatible | `/chat/completions`, server-sent events; key from the secret named `api_key_env`, else that environment variable | no |
 
 Codex runs natively because its ACP adapter lags behind the Codex CLI: it can't use models newer than
 itself. The native client uses the user's own `codex`, login, settings and models.
@@ -958,15 +974,16 @@ repository never touch each other's files or the user's checkout.
 ## The Marketplace's catalog
 
 - **One file.** `assets/catalog.json` lists apps (an `McpServerSpec` with who publishes it, its
-  homepage and the environment variables it reads), ready-made agents (name, instructions, look)
+  homepage and the environment variables it reads, `needs`), ready-made agents (name, instructions, look)
   and skills (a `SkillSpec`). It's curated and changed by pull request; a test checks that every
   listing is one Rtveli can use. `rtveli_core::catalog()` reads it once; the server serves it as it
   is at `/catalog.json` for the web client and the iPhone app (`Catalog` in RtveliKit, whose test
   reads the shipped file). The agent page's suggestions are its agents.
-- **Adding uses the commands there are.** An app is appended to each chosen agent's
-  `mcp_servers` with `UpdateAgent` (skipped where an agent has one by that name); a skill is
-  `CreateSkill`; an agent opens the agent page filled in. So nothing about the wire changed, and
-  a server's owners add from either client.
+- **Adding.** An app is added with `Command::AddApp` (owners only): it's appended to each chosen
+  agent's `mcp_servers` (skipped where an agent has one by that name), and any of its `needs`
+  given with it are saved as secrets for those agents first, in one step. `Snapshot.app_secrets`
+  says, per app, which of its needs are set, set but unreadable, or missing. A skill is
+  `CreateSkill`; an agent opens the agent page filled in.
 
 ## Memory
 
@@ -1116,7 +1133,9 @@ quoted so spreadsheets don't run them; the web client writes the same CSV in the
 - **Backups** (`backup.rs`) are a folder: the database written with `VACUUM INTO` (consistent while
   it's open; the server's `backup` command opens only the database, so nothing of the workspace
   starts beside the running server), the `attachments/` folder, and a README. Agents' folders
-  and worktrees aren't in it: they're their repositories'.
+  and worktrees aren't in it: they're their repositories'. Nor are secrets' values: the copy's
+  `secrets.sealed` is set to NULL, and `vault.key` stays in the data folder, so a restored secret
+  keeps its name and scope and shows as unreadable until it's set again.
 - **Restoring** (desktop) swaps the core for an in-memory one so nothing holds the database, moves
   the data folder's database (with its `-wal`/`-shm`) and attachments into
   `before-restore-<stamp>/`, copies the backup in (putting things back if that fails), and opens
@@ -1174,6 +1193,34 @@ of that kind, and the channel notes it ("Allowed by your rule: …"). Adding a r
 questions waiting now that it matches, so "Always allow" on a card also answers that card. Rules
 are owner-only on a server and come to clients in the snapshot.
 
+## Secrets
+
+- **The vault** (`vault.rs`, `core/secrets.rs`, the model's `Secret`, `SecretScope`, `SecretValue`)
+  keeps each value sealed with AES-256-GCM (a random nonce per value) under a 32-byte key in
+  `vault.key` beside the database, owner-only, made the first time a value is sealed. The core
+  opens every value once when it opens; one that doesn't open (no key, or another computer's) makes
+  its secret unreadable, never an error. `SecretValue` is the only type that carries a value, only
+  commands carry it, and it never prints; logs and activity entries name the secret only.
+- **Names** are environment variables': normalised (trimmed, spaces and dashes to `_`, capitals),
+  checked, and refused when the system sets them (PATH, HOME, USER, SHELL, `RTVELI_…`). The hint
+  clients show is made here: `••••` plus the last four characters, or just `••••` under 12.
+- **Commands** `SetSecret`, `ScopeSecret`, `RenameSecret`, `DeleteSecret`, `AnswerSecretAsk` and
+  `AddApp` are owners' only (none is in `members_may`), and `Snapshot.secrets` and `app_secrets`
+  are empty for members.
+- **Agents get them at their next start**: the program's environment and its servers' (see Team
+  tools), for the secrets whose scope reaches the agent. Nothing running is restarted, and secrets
+  never go into prompts.
+- **Masking.** A `Redactor` replaces any value of 8 or more characters in what agents send back
+  (streamed text, tool calls and their output, diffs, errors) with `•••• (NAME)`. Streamed text is
+  held back while it could be the start of a value, so one split across pieces is hidden whole;
+  values replaced or deleted since the core opened stay hidden too.
+- **Masking is a guard against accidents, not a wall.** It misses shorter values, a multi-line
+  value shown escaped, and anything an agent writes out changed (encoded, reversed, in part), and
+  it runs on what comes back from the agent: a value a tool prints has already gone to the model
+  provider as part of what the agent sees. Anyone who can message an agent (start a thread with it,
+  run a workflow it's in) can get it to reveal a secret it may use, so the real boundary is the
+  scope: give each secret only to the agents that need it.
+
 ## Storage
 
 One SQLite file, WAL mode, foreign keys on. Migrations are SQL strings applied in order and tracked in
@@ -1205,6 +1252,8 @@ One SQLite file, WAL mode, foreign keys on. Migrations are SQL strings applied i
 | `thread_batches` | each `start_threads` call: its agent and channel, the handoff depth, and whether it is open, waiting to combine or closed (deleted with the agent or the channel) |
 | `thread_sessions` | each agent's session in a thread, as `sessions` is per channel (deleted with either) |
 | `thread_reads` | each reader's last-read message per thread, as `reads` (deleted with the thread or the person) |
+| `secrets` | the vault (migration 35): a unique name, whether every agent may use it, the hint, the value sealed with `vault.key` (NULL in a backup's copy), who set it and when |
+| `secret_agents` | the agents a secret is kept for, when not every agent (deleted with the secret or the agent) |
 
 Messages keep their author's name, so what a deleted agent said in a group channel still reads well.
 

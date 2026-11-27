@@ -25,7 +25,7 @@ pub mod test_support;
 
 pub use event::{SessionCommand, SessionEvent, ToolCallUpdate};
 pub use launch::{
-    AcpLaunch, CLAUDE_ACP_PACKAGE, CODEX_PROGRAM, CodexLaunch, GEMINI_CLI_PACKAGE, HttpApi, HttpLaunch, Launch,
+    AcpLaunch, CLAUDE_ACP_PACKAGE, CODEX_PROGRAM, CodexLaunch, Env, GEMINI_CLI_PACKAGE, HttpApi, HttpLaunch, Launch,
     LaunchError, McpServer, OLLAMA_DEFAULT_URL,
 };
 pub use limits::is_limit_error;

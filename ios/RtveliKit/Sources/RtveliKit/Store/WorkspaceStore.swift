@@ -828,10 +828,8 @@ public final class WorkspaceStore {
     /// server refused one (its reason on the banner): those after it aren't sent.
     public func addApp(_ app: CatalogApp, to agents: [AgentID]) async -> Bool {
         guard let snapshot else { return false }
-        for command in Market.adding(app, to: agents, in: snapshot) {
-            guard await run(command) != nil else { return false }
-        }
-        return true
+        guard let command = Market.adding(app, to: agents, in: snapshot) else { return true }
+        return await run(command) != nil
     }
 
     /// Keep a chat at the top of the list, after the other pins, or let it go back among the

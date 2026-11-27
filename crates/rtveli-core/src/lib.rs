@@ -16,10 +16,11 @@ mod needs;
 pub mod paths;
 pub mod prompt;
 mod schedule;
+mod vault;
 pub mod workflow_file;
 mod workspace;
 
-pub use crate::command::{Command, CoreError, Outcome, PlanAnswer};
+pub use crate::command::{Command, CoreError, Outcome, PlanAnswer, SecretReply};
 pub use crate::core::{
     BrowseWork, Core, GitHubItem, GitHubLister, GitHubQuery, HookPost, MAX_HANDOFF_DEPTH, MAX_HANDOFFS_PER_HOUR,
     PageCall, SideQuestion, SideState, Status, Usage, Waiting, WaitingKind, WorkId, site_of, site_rule,
@@ -61,6 +62,15 @@ mod catalog_tests {
         assert!(!catalog.apps.is_empty() && !catalog.agents.is_empty() && !catalog.skills.is_empty());
         for app in &catalog.apps {
             assert_eq!(app.mcp.validate(), Ok(()), "{}", app.id);
+            for need in &app.needs {
+                assert_eq!(crate::model::Secret::validate_name(need), Ok(()), "{}: {need}", app.id);
+            }
+            // What its headers name, it says it needs, so the Marketplace can ask for it.
+            for header in &app.mcp.headers {
+                for name in crate::model::secret_refs(&header.value) {
+                    assert!(app.needs.iter().any(|n| n == name), "{}: {name} isn't in its needs", app.id);
+                }
+            }
         }
         for skill in &catalog.skills {
             assert_eq!(skill.skill.validate(), Ok(()), "{}", skill.id);

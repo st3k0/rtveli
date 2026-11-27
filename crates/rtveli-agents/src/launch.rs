@@ -18,6 +18,50 @@ pub const HERMES_PROGRAM: &str = "hermes";
 /// Where Ollama listens unless `OLLAMA_HOST` says otherwise.
 pub const OLLAMA_DEFAULT_URL: &str = "http://localhost:11434";
 
+/// Environment variables Rtveli adds for a program it starts: secrets from the vault. Its `Debug`
+/// shows the names only, so a launch can be logged without its values.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Env(Vec<(String, String)>);
+
+impl Env {
+    pub fn new(vars: impl IntoIterator<Item = (String, String)>) -> Env {
+        Env(vars.into_iter().collect())
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.0.iter().map(|(name, value)| (name.as_str(), value.as_str()))
+    }
+
+    pub fn get(&self, name: &str) -> Option<&str> {
+        self.iter().find(|(n, _)| *n == name).map(|(_, value)| value)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn push(&mut self, name: impl Into<String>, value: impl Into<String>) {
+        self.0.push((name.into(), value.into()));
+    }
+
+    /// Hides these values in text, by name.
+    pub fn redactor(&self) -> rtveli_model::Redactor {
+        rtveli_model::Redactor::new(self.iter())
+    }
+}
+
+impl From<Vec<(String, String)>> for Env {
+    fn from(vars: Vec<(String, String)>) -> Env {
+        Env(vars)
+    }
+}
+
+impl std::fmt::Debug for Env {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list().entries(self.0.iter().map(|(name, _)| name)).finish()
+    }
+}
+
 /// How to start one agent session.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Launch {
@@ -43,6 +87,8 @@ pub struct AcpLaunch {
     pub effort: Option<Effort>,
     /// A session to pick up again, if the agent can; else a new one opens.
     pub resume: Option<String>,
+    /// Added to the program's environment.
+    pub env: Env,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,14 +101,26 @@ pub struct CodexLaunch {
     pub effort: Option<Effort>,
     /// A thread to pick up again; else a new one starts.
     pub resume: Option<String>,
+    /// Added to the program's environment.
+    pub env: Env,
 }
 
 /// An MCP server for the agent: one it starts itself, over stdio, or one it reaches at an
 /// address (streamable HTTP). Its name prefixes its tools (`mcp__rtveli__handoff`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum McpServer {
-    Stdio { name: String, command: PathBuf, args: Vec<String>, env: Vec<(String, String)> },
-    Http { name: String, url: String },
+    Stdio {
+        name: String,
+        command: PathBuf,
+        args: Vec<String>,
+        env: Env,
+    },
+    /// `headers` go with each request; their values hold secrets, so they print by name only.
+    Http {
+        name: String,
+        url: String,
+        headers: Env,
+    },
 }
 
 impl McpServer {
@@ -72,15 +130,17 @@ impl McpServer {
         }
     }
 
-    /// An agent's own server: its address, or its command line split as a shell would.
+    /// An agent's own server: its address, or its command line split as a shell would. An
+    /// address's headers are as written, `${NAME}` and all: the caller fills them in.
     pub fn from_spec(spec: &rtveli_model::McpServerSpec) -> Result<McpServer, LaunchError> {
         let name = spec.name.trim().to_string();
         if spec.is_address() {
-            return Ok(McpServer::Http { name, url: spec.source.trim().to_string() });
+            let headers = Env::new(spec.headers.iter().map(|h| (h.name.clone(), h.value.clone())));
+            return Ok(McpServer::Http { name, url: spec.source.trim().to_string(), headers });
         }
         let mut words = shell_words::split(&spec.source).map_err(|_| LaunchError::BadQuoting)?.into_iter();
         let command = words.next().ok_or(LaunchError::EmptyCommand)?;
-        Ok(McpServer::Stdio { name, command: PathBuf::from(command), args: words.collect(), env: Vec::new() })
+        Ok(McpServer::Stdio { name, command: PathBuf::from(command), args: words.collect(), env: Env::default() })
     }
 }
 
@@ -90,8 +150,10 @@ pub struct HttpLaunch {
     /// The server, such as `http://localhost:11434` or `https://api.openai.com/v1`.
     pub base_url: String,
     pub model: String,
-    /// The environment variable holding the API key, if the API needs one.
+    /// The variable holding the API key, if the API needs one: looked up in `env` (the vault)
+    /// first, then in Rtveli's environment.
     pub api_key_env: Option<String>,
+    pub env: Env,
 }
 
 /// Which HTTP chat API a server speaks.
@@ -124,6 +186,7 @@ impl Launch {
                 model: model.clone(),
                 effort: None,
                 resume: None,
+                env: Env::default(),
             })
         };
         match provider {
@@ -141,6 +204,7 @@ impl Launch {
                 model: model.clone(),
                 effort: None,
                 resume: None,
+                env: Env::default(),
             })),
             Provider::Custom { command } => {
                 let mut words = shell_words::split(command).map_err(|_| LaunchError::BadQuoting)?.into_iter();
@@ -153,6 +217,7 @@ impl Launch {
                     model: None,
                     effort: None,
                     resume: None,
+                    env: Env::default(),
                 }))
             }
             Provider::Ollama { model } => Ok(Launch::Http(HttpLaunch {
@@ -160,12 +225,14 @@ impl Launch {
                 base_url: ollama_url(),
                 model: model.clone(),
                 api_key_env: None,
+                env: Env::default(),
             })),
             Provider::OpenAi { base_url, model, api_key_env } => Ok(Launch::Http(HttpLaunch {
                 api: HttpApi::OpenAi,
                 base_url: base_url.trim_end_matches('/').to_string(),
                 model: model.clone(),
                 api_key_env: api_key_env.clone(),
+                env: Env::default(),
             })),
         }
     }
@@ -186,6 +253,16 @@ impl Launch {
             Launch::Acp(acp) => acp.resume = session,
             Launch::Codex(codex) => codex.resume = session,
             Launch::Http(_) => {}
+        }
+        self
+    }
+
+    /// Add these variables to the program's environment; a chat API looks its key up in them.
+    pub fn with_env(mut self, env: Env) -> Launch {
+        match &mut self {
+            Launch::Acp(acp) => acp.env = env,
+            Launch::Codex(codex) => codex.env = env,
+            Launch::Http(http) => http.env = env,
         }
         self
     }
@@ -278,8 +355,18 @@ mod tests {
     }
 
     #[test]
+    fn an_env_names_its_variables_but_never_shows_their_values() {
+        let env = Env::new([("OPENAI_API_KEY".to_string(), "sk-secret-value".to_string())]);
+        let launch = Launch::for_provider(&Provider::default(), "/w").unwrap().with_env(env.clone());
+        let shown = format!("{launch:?}");
+        assert!(shown.contains("OPENAI_API_KEY") && !shown.contains("sk-secret-value"), "{shown}");
+        assert_eq!(acp(launch).env.get("OPENAI_API_KEY"), Some("sk-secret-value"));
+    }
+
+    #[test]
     fn mcp_servers_go_to_agents_with_tools_only() {
-        let server = McpServer::Stdio { name: "rtveli".into(), command: "/bin/hub".into(), args: vec![], env: vec![] };
+        let server =
+            McpServer::Stdio { name: "rtveli".into(), command: "/bin/hub".into(), args: vec![], env: Env::default() };
         let claude = Launch::for_provider(&Provider::default(), "/w").unwrap().with_mcp_server(server.clone());
         assert_eq!(acp(claude).mcp_servers, std::slice::from_ref(&server));
         let codex =

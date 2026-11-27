@@ -132,7 +132,7 @@ fn needs_button(app: &App, k: &Kit) -> El {
     let chosen = app.pane == Pane::Needs;
     let color = if chosen { k.c.text_base } else { k.c.text_muted };
     let mut face = el().size(20.0, 20.0).child(icon(&icons::BELL, 20.0).color(color).absolute(0.0, 0.0));
-    let count = app.core.needs().len();
+    let count = super::needs::shown(app).len();
     if count > 0 {
         let pill = super::sidebar::count_pill("rail-needs-count", count, k).border(2.0, k.c.bg_deep);
         face = face.child(pill.absolute(10.0, -6.0));

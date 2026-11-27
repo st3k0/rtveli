@@ -123,5 +123,6 @@ fn label(kind: ActivityKind) -> &'static str {
         ActivityKind::Invite => mark("Invite"),
         ActivityKind::Removal => mark("Removal"),
         ActivityKind::Webhook => mark("Webhook"),
+        ActivityKind::Secret => mark("Secret"),
     }
 }

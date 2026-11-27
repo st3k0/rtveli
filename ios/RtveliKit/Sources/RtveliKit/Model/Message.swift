@@ -122,6 +122,9 @@ public enum MessageBody: Decodable, Hashable, Sendable {
     case approval(workflow: String, run: RunID, step: StepID? = nil, text: String, approved: Bool?, note: String? = nil)
     /// An agent asks the people here something.
     case question(text: String, options: [String], answer: Answer?)
+    /// An agent asks an owner for a secret it needs; the value never travels in the message.
+    /// `exists`: one by that name was in the vault when it asked, so setting it means replacing it.
+    case secretAsk(name: String, why: String, exists: Bool, answer: SecretAnswer?)
     /// An agent proposes how it will do what it was asked, and waits for an answer.
     case plan(text: String, steps: [PlanStep], state: PlanState, by: String?)
     /// One request put to several agents at once, each on its own, until one is kept.
@@ -139,6 +142,7 @@ public enum MessageBody: Decodable, Hashable, Sendable {
     enum CodingKeys: String, CodingKey {
         case type, text, attachments, edited, steered, to, task, branch, commit, files, insertions, deletions, workflow, run
         case approved, note, options, answer, steps, state, by, attempts, kept, step, thread, title, summary, outcome
+        case name, why, exists
         case replyTo = "reply_to"
     }
 
@@ -187,6 +191,12 @@ public enum MessageBody: Decodable, Hashable, Sendable {
                 text: try text(),
                 options: try c.decodeIfPresent([String].self, forKey: .options) ?? [],
                 answer: try? c.decodeIfPresent(Answer.self, forKey: .answer))
+        case "secret_ask":
+            self = .secretAsk(
+                name: try c.decode(String.self, forKey: .name),
+                why: try c.decodeIfPresent(String.self, forKey: .why) ?? "",
+                exists: try c.decodeIfPresent(Bool.self, forKey: .exists) ?? false,
+                answer: try? c.decodeIfPresent(SecretAnswer.self, forKey: .answer))
         case "plan":
             self = .plan(
                 text: try text(),
@@ -223,6 +233,7 @@ public enum MessageBody: Decodable, Hashable, Sendable {
         case .workflowStep: "workflow_step"
         case .approval: "approval"
         case .question: "question"
+        case .secretAsk: "secret_ask"
         case .plan: "plan"
         case .attempts: "attempts"
         case .threadReport: "thread_report"
@@ -237,7 +248,7 @@ public enum MessageBody: Decodable, Hashable, Sendable {
         switch self {
         case .user(let text, _, _, _, _), .agent(let text), .thought(let text), .notice(let text), .error(let text),
             .handoff(_, let text, _), .workflowStep(_, _, _, let text), .approval(_, _, _, let text, _, _),
-            .question(let text, _, _), .plan(let text, _, _, _), .attempts(let text, _, _, _), .threadReport(_, _, let text, _):
+            .question(let text, _, _), .secretAsk(_, let text, _, _), .plan(let text, _, _, _), .attempts(let text, _, _, _), .threadReport(_, _, let text, _):
             text
         case .unknown(_, let text): text
         case .tool, .checkpoint: nil

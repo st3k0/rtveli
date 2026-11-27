@@ -208,6 +208,23 @@ pub trait Workspace {
         &[]
     }
 
+    /// The vault's secrets, by name, never with their values. A server sends them to owners
+    /// only.
+    fn secrets(&self) -> Vec<rtveli_model::Secret> {
+        Vec::new()
+    }
+
+    /// For each Marketplace app that reads variables, which are in the vault, set where the
+    /// workspace runs, or missing. A server sends it to owners only.
+    fn app_secrets(&self) -> Vec<rtveli_model::AppSecrets> {
+        Vec::new()
+    }
+
+    /// Secrets deleted while agents ran that keep them until they start again. Owners only.
+    fn secrets_gone(&self) -> Vec<rtveli_model::GoneSecret> {
+        Vec::new()
+    }
+
     /// The files people can mention with `@` in the channel: those in its agents' folders,
     /// relative to them. On a server this asks it, and waits.
     fn files(&mut self, channel: ChannelId) -> Result<Vec<String>, CoreError>;
@@ -542,6 +559,15 @@ impl Workspace for Core {
     fn hooks(&self) -> &[rtveli_model::Hook] {
         Core::hooks(self)
     }
+    fn secrets(&self) -> Vec<rtveli_model::Secret> {
+        Core::secrets(self)
+    }
+    fn app_secrets(&self) -> Vec<rtveli_model::AppSecrets> {
+        Core::app_secrets(self)
+    }
+    fn secrets_gone(&self) -> Vec<rtveli_model::GoneSecret> {
+        Core::secrets_gone(self)
+    }
     fn unread(&self, channel: ChannelId) -> usize {
         Core::unread_for(self, None, channel)
     }
@@ -638,6 +664,20 @@ pub struct Snapshot {
     pub tasks: Vec<rtveli_model::Task>,
     #[serde(default)]
     pub hooks: Vec<rtveli_model::Hook>,
+    /// The vault's secrets, without their values; changes reach agents at their next start
+    /// (each secret's `next_start`). Owners only: a server sends members an empty list here and
+    /// in `app_secrets` and `secrets_gone`, since names say which services the workspace uses and
+    /// members can't change them. What members do see of the vault is an agent's ask, in its
+    /// chat and in `needs`: the name and why, without whether it exists or whom it reaches.
+    #[serde(default)]
+    pub secrets: Vec<rtveli_model::Secret>,
+    /// Secrets deleted while agents ran that keep them until they start again. Owners only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub secrets_gone: Vec<rtveli_model::GoneSecret>,
+    /// The Marketplace's apps: which variables each reads are set and which are missing. Owners
+    /// only, as `secrets`.
+    #[serde(default)]
+    pub app_secrets: Vec<rtveli_model::AppSecrets>,
     /// What waits for a person, in every channel: what holds work up first.
     #[serde(default)]
     pub needs: Vec<crate::Need>,
@@ -957,6 +997,9 @@ impl Core {
             skills: Core::skills(self).to_vec(),
             tasks: Core::tasks(self).to_vec(),
             hooks: Core::hooks(self).to_vec(),
+            secrets: Core::secrets(self),
+            app_secrets: Core::app_secrets(self),
+            secrets_gone: Core::secrets_gone(self),
             needs: Core::needs(self),
             side_questions: Core::side_questions_for(self, reader),
             pinned: Core::pinned_for(self, reader).to_vec(),

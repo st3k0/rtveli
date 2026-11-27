@@ -64,9 +64,16 @@ public struct Snapshot: Decodable, Equatable, Sendable {
     public var pinned: [ChannelID]
     /// Every chat's threads, oldest first, archived ones too; `unread` is the person's.
     public var threads: [ThreadInfo]
+    /// The vault's secrets, without their values: owners only (a member gets none).
+    public var secrets: [Secret]
+    /// Which variables each Marketplace app reads are set and which are missing: owners only.
+    public var appSecrets: [AppSecrets]
+    /// Agents asking an owner for a secret: the needs of kind `secret`.
+    public var secretAsks: [SecretAsk]
 
     enum CodingKeys: String, CodingKey {
-        case me, people, agents, channels, workflows, skills, busy, desktop, models, needs, pinned, threads
+        case me, people, agents, channels, workflows, skills, busy, desktop, models, needs, pinned, threads, secrets
+        case appSecrets = "app_secrets"
         case planUsage = "plan_usage"
         case agentsFolder = "agents_folder"
         case sideQuestions = "side_questions"
@@ -90,13 +97,17 @@ public struct Snapshot: Decodable, Equatable, Sendable {
         sideQuestions = (try? c.decodeIfPresent(Lossy<SideQuestion>.self, forKey: .sideQuestions))?.items ?? []
         pinned = (try? c.decodeIfPresent([ChannelID].self, forKey: .pinned)) ?? []
         threads = (try? c.decodeIfPresent(Lossy<ThreadInfo>.self, forKey: .threads))?.items ?? []
+        secrets = (try? c.decodeIfPresent(Lossy<Secret>.self, forKey: .secrets))?.items ?? []
+        appSecrets = (try? c.decodeIfPresent(Lossy<AppSecrets>.self, forKey: .appSecrets))?.items ?? []
+        secretAsks = (try? c.decodeIfPresent(Lossy<SecretAsk>.self, forKey: .needs))?.items ?? []
     }
 
     init(
         me: Person?, people: [Person] = [], agents: [AgentState] = [], channels: [ChannelState] = [],
         workflows: [WorkflowState] = [], skills: [Skill] = [], models: [ProviderModels] = [], planUsage: [ProviderUsage] = [], busy: Bool = false,
         desktop: Bool = false, agentsFolder: String? = nil, browserWaits: [BrowserWait] = [],
-        pageSites: [PageSite] = [], sideQuestions: [SideQuestion] = [], pinned: [ChannelID] = [], threads: [ThreadInfo] = []
+        pageSites: [PageSite] = [], sideQuestions: [SideQuestion] = [], pinned: [ChannelID] = [], threads: [ThreadInfo] = [],
+        secrets: [Secret] = [], appSecrets: [AppSecrets] = [], secretAsks: [SecretAsk] = []
     ) {
         self.me = me
         self.people = people
@@ -114,6 +125,9 @@ public struct Snapshot: Decodable, Equatable, Sendable {
         self.sideQuestions = sideQuestions
         self.pinned = pinned
         self.threads = threads
+        self.secrets = secrets
+        self.appSecrets = appSecrets
+        self.secretAsks = secretAsks
     }
 
     public var isOwner: Bool { me?.role == .owner }
@@ -122,6 +136,8 @@ public struct Snapshot: Decodable, Equatable, Sendable {
     public func channel(_ id: ChannelID) -> ChannelState? { channels.first { $0.id == id } }
     public func isPinned(_ channel: ChannelID) -> Bool { pinned.contains(channel) }
     public func thread(_ id: ThreadID) -> ThreadInfo? { threads.first { $0.id == id } }
+    public func secret(named name: String) -> Secret? { secrets.first { $0.name == name } }
+    public func appSecrets(for app: String) -> AppSecrets? { appSecrets.first { $0.app == app } }
 
     /// The models an agent's provider offers, as the server last heard.
     public func models(for agent: AgentID) -> [ModelOption] {

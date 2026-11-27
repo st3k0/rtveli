@@ -78,7 +78,7 @@ fn an_agents_own_servers_and_browser_are_kept() {
     let mut store = Store::open_in_memory().unwrap();
     let mut spec = spec("Ada");
     spec.browser = true;
-    spec.mcp_servers = vec![McpServerSpec { name: "docs".into(), source: "https://docs.example.com/mcp".into() }];
+    spec.mcp_servers = vec![McpServerSpec::new("docs", "https://docs.example.com/mcp")];
     let ada = store.create_agent(&spec).unwrap();
     assert_eq!(store.agent(ada.id).unwrap().spec, spec);
     spec.browser = false;
@@ -999,4 +999,83 @@ fn a_turns_model_is_kept_with_its_spend_and_copied_into_a_fork() {
         (Some("fake-2"), reply.spent, &ada_ref(ada.id))
     );
     assert!(copied[0].id > reply.id, "copies get ids of their own");
+}
+
+/// A secret write with a value sealed as `sealed` followed by its id.
+fn write<'a>(
+    id: Option<rtveli_model::SecretId>,
+    name: &'a str,
+    scope: &'a rtveli_model::SecretScope,
+    seal: Option<&'a dyn Fn(rtveli_model::SecretId) -> Result<Vec<u8>, String>>,
+) -> crate::SecretWrite<'a> {
+    crate::SecretWrite {
+        id,
+        name,
+        scope,
+        value: seal.map(|seal| crate::NewValue { hint: "••••", set_by: "You", seal }),
+    }
+}
+
+#[test]
+fn secrets_keep_their_scope_and_names_are_unique() {
+    use rtveli_model::{SecretError, SecretScope};
+    let mut store = Store::open_in_memory().unwrap();
+    let ada = store.create_agent(&spec("Ada")).unwrap().id;
+    let linus = store.create_agent(&spec("Linus")).unwrap().id;
+    let seal = |id: rtveli_model::SecretId| Ok(format!("sealed-{}", id.0).into_bytes());
+    let (all, both) = (SecretScope::All, SecretScope::Agents(vec![ada, linus]));
+    let ids = store
+        .save_secrets(&[write(None, "OPENAI_API_KEY", &all, Some(&seal)), write(None, "GH_TOKEN", &both, Some(&seal))])
+        .unwrap();
+    let (key, token) = (ids[0], ids[1]);
+    let taken = store.save_secrets(&[write(None, "OPENAI_API_KEY", &all, Some(&seal))]).unwrap_err();
+    assert!(matches!(taken, StoreError::Secret(SecretError::Taken(ref name)) if name == "OPENAI_API_KEY"));
+
+    let saved = store.secrets().unwrap();
+    assert_eq!(saved.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["GH_TOKEN", "OPENAI_API_KEY"]);
+    assert_eq!(saved[0].scope, both);
+    assert_eq!(saved[1].sealed, Some(format!("sealed-{}", key.0).into_bytes()), "sealed for its own id");
+
+    // All or none: a second write that fails takes the first back with it.
+    let only_linus = SecretScope::Agents(vec![linus]);
+    let failing = |_: rtveli_model::SecretId| Err("no key".to_string());
+    let error = store
+        .save_secrets(&[write(Some(key), "OPENAI_KEY", &only_linus, None), write(None, "NEW", &all, Some(&failing))])
+        .unwrap_err();
+    assert_eq!(error.to_string(), "Could not keep the secret: no key");
+    assert!(store.secrets().unwrap().iter().any(|s| s.name == "OPENAI_API_KEY" && s.scope == SecretScope::All));
+
+    // Renamed and scoped in one write, its value untouched.
+    store.save_secrets(&[write(Some(key), "OPENAI_KEY", &only_linus, None)]).unwrap();
+    let renamed = store.save_secrets(&[write(Some(key), "GH_TOKEN", &only_linus, None)]);
+    assert!(matches!(renamed, Err(StoreError::Secret(SecretError::Taken(_)))));
+    store.delete_agent(linus).unwrap();
+    let saved = store.secrets().unwrap();
+    let key_now = saved.iter().find(|s| s.id == key).unwrap();
+    assert_eq!((key_now.name.as_str(), key_now.scope.clone()), ("OPENAI_KEY", SecretScope::Agents(vec![])));
+    assert_eq!(key_now.sealed, Some(format!("sealed-{}", key.0).into_bytes()));
+    assert_eq!(saved.iter().find(|s| s.id == token).unwrap().scope, SecretScope::Agents(vec![ada]));
+
+    store.delete_secret(token).unwrap();
+    assert_eq!(store.secrets().unwrap().len(), 1);
+    let gone = store.save_secrets(&[write(Some(token), "GH_TOKEN", &all, None)]);
+    assert!(matches!(gone, Err(StoreError::Secret(SecretError::NoSuchSecret))));
+}
+
+#[test]
+fn a_backup_carries_no_sealed_values() {
+    use rtveli_model::SecretScope;
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(&dir.path().join("rtveli.db")).unwrap();
+    let sealed = b"SEALED-VALUE-THAT-MUST-NOT-TRAVEL";
+    let seal = |_: rtveli_model::SecretId| Ok(sealed.to_vec());
+    store.save_secrets(&[write(None, "API_KEY", &SecretScope::All, Some(&seal))]).unwrap();
+    let copy = dir.path().join("backup.db");
+    store.backup_to(&copy).unwrap();
+
+    let bytes = std::fs::read(&copy).unwrap();
+    assert!(!bytes.windows(sealed.len()).any(|w| w == sealed), "the sealed value is in the backup");
+    let restored = Store::open(&copy).unwrap().secrets().unwrap();
+    assert_eq!((restored[0].name.as_str(), restored[0].sealed.clone()), ("API_KEY", None));
+    assert_eq!(store.secrets().unwrap()[0].sealed.as_deref(), Some(&sealed[..]));
 }

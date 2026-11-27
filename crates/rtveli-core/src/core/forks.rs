@@ -82,6 +82,9 @@ fn frozen(message: Message) -> Message {
         MessageBody::Question { text, answer: None, .. } => {
             MessageBody::Notice { text: format!("Asked: {text} (left unanswered where this was forked)") }
         }
+        MessageBody::SecretAsk { name, answer: None, .. } => {
+            MessageBody::Notice { text: format!("Asked for the secret {name} (left unanswered where this was forked)") }
+        }
         // Threads aren't forked: their reports stay as lines.
         MessageBody::ThreadReport { title, summary, outcome, .. } => {
             MessageBody::Notice { text: outcome.line(message.author.name(), &title, &summary) }

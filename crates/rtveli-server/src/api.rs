@@ -316,6 +316,19 @@ async fn state(State(engine): State<Engine>, Me(me): Me) -> Result<Json<Snapshot
         })
         .await
         .map_err(|_| gone())?;
+    if me.role != Role::Owner {
+        // The vault is the owners': members see no secret, not even its name. An agent's ask
+        // keeps its name and why, as its card in the chat shows them, but not what's in the vault.
+        snapshot.secrets.clear();
+        snapshot.app_secrets.clear();
+        snapshot.secrets_gone.clear();
+        for need in &mut snapshot.needs {
+            if let rtveli_core::Need::Secret { exists, scope, .. } = need {
+                *exists = false;
+                *scope = None;
+            }
+        }
+    }
     snapshot.me = Some(me);
     snapshot.desktop = engine.is_hosted();
     Ok(Json(snapshot))

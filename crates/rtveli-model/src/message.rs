@@ -190,6 +190,18 @@ pub enum MessageBody {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         answer: Option<Answer>,
     },
+    /// The author (an agent) asks an owner for a secret it needs (`ask_for_secret`). An owner
+    /// sets it, which keeps it in the vault for that agent, or declines; the value is never in
+    /// the message. `exists`: a secret by that name was there when it asked, so setting it means
+    /// replacing it.
+    SecretAsk {
+        name: String,
+        why: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        exists: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        answer: Option<SecretAnswer>,
+    },
     /// The author (an agent) proposes how it will do what it was asked, and does nothing until
     /// someone approves it; its steps move as the approved plan is carried out.
     Plan {
@@ -262,6 +274,7 @@ impl MessageBody {
             MessageBody::WorkflowStep { .. } => "workflow_step",
             MessageBody::Approval { .. } => "approval",
             MessageBody::Question { .. } => "question",
+            MessageBody::SecretAsk { .. } => "secret_ask",
             MessageBody::Plan { .. } => "plan",
             MessageBody::Attempts { .. } => "attempts",
             MessageBody::ThreadReport { .. } => "thread_report",
@@ -282,6 +295,7 @@ impl MessageBody {
             | MessageBody::WorkflowStep { text, .. }
             | MessageBody::Approval { text, .. }
             | MessageBody::Question { text, .. }
+            | MessageBody::SecretAsk { why: text, .. }
             | MessageBody::Plan { text, .. }
             | MessageBody::Attempts { text, .. }
             | MessageBody::ThreadReport { summary: text, .. } => Some(text),
@@ -303,6 +317,9 @@ impl MessageBody {
             MessageBody::Approval { workflow, approved: None, .. } => format!("{workflow} waits for approval"),
             MessageBody::Approval { workflow, .. } => format!("{workflow}: answered"),
             MessageBody::Question { text, answer: None, .. } => format!("asks: {text}"),
+            MessageBody::SecretAsk { name, answer: None, .. } => format!("asks for the secret {name}"),
+            MessageBody::SecretAsk { name, answer: Some(answer), .. } if answer.set => format!("got the secret {name}"),
+            MessageBody::SecretAsk { name, .. } => format!("asked for the secret {name}"),
             MessageBody::Plan { text, state: PlanState::Proposed, .. } => format!("plans: {text}"),
             MessageBody::Attempts { attempts, kept: None, .. } => {
                 let names: Vec<&str> = attempts.iter().map(|a| a.agent.name.as_str()).collect();
@@ -323,6 +340,19 @@ impl MessageBody {
         let cut: String = line.chars().take(max.saturating_sub(1)).collect();
         format!("{}…", cut.trim_end())
     }
+}
+
+/// An owner's answer to an agent's ask for a secret: set (the value went to the vault, never
+/// here), kept (the agent uses the one already there), or declined.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SecretAnswer {
+    /// The agent has it now: set, or kept.
+    pub set: bool,
+    /// It was kept as it was, rather than set: `set` too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub kept: bool,
+    /// Who answered, as named then.
+    pub by: String,
 }
 
 /// Someone's answer to an agent's question.

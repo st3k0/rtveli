@@ -420,6 +420,42 @@
         "summary": "Export now quotes fields with commas.",
         "outcome": "done"
       }
+    },
+    {
+      "id": 121,
+      "channel": 1,
+      "author": {
+        "kind": "agent",
+        "id": 1,
+        "name": "Rusa"
+      },
+      "at": 1762856760000,
+      "body": {
+        "type": "secret_ask",
+        "name": "SENTRY_AUTH_TOKEN",
+        "why": "To read the crash reports for the export bug."
+      }
+    },
+    {
+      "id": 122,
+      "channel": 1,
+      "author": {
+        "kind": "agent",
+        "id": 2,
+        "name": "Dato"
+      },
+      "at": 1762856820000,
+      "body": {
+        "type": "secret_ask",
+        "name": "OPENAI_API_KEY",
+        "why": "To summarise the tickets.",
+        "exists": true,
+        "answer": {
+          "set": true,
+          "kept": true,
+          "by": "Mirian"
+        }
+      }
     }
   ],
   "earlier": true

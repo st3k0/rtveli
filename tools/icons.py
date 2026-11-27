@@ -48,6 +48,8 @@ NAMES = [
     "download", "upload", "play",
     # Threads
     "messages-square",
+    # Secrets
+    "key-round", "eye", "eye-off",
 ]
 
 ROOT = Path(__file__).resolve().parent.parent

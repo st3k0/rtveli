@@ -228,10 +228,9 @@ private struct AddAppView: View {
                     }
                 } header: {
                     Text(tr("Agents"))
-                } footer: {
-                    if !app.needs.isEmpty {
-                        Text(trf("Set {variables} where Rtveli runs: the server reads them there.", ["variables": app.needs.joined(separator: ", ")]))
-                    }
+                }
+                if !app.needs.isEmpty, let snapshot, let stand = snapshot.appSecrets(for: app.id) {
+                    keys(stand, snapshot)
                 }
             }
             .navigationTitle(app.name)
@@ -243,6 +242,40 @@ private struct AddAppView: View {
                         .disabled(saving || picked.isEmpty)
                         .accessibilityIdentifier("market-add-\(app.id)")
                 }
+            }
+        }
+    }
+
+    /// The keys the app reads: which are set, and which still need setting in Settings → Secrets.
+    /// Only owners hear where keys stand; they're the ones who add apps.
+    private func keys(_ stand: AppSecrets, _ snapshot: Snapshot) -> some View {
+        let missing = app.needs.filter { !stand.isSet($0) || snapshot.secret(named: $0)?.unreadable == true }
+        return Section {
+            ForEach(app.needs, id: \.self) { name in
+                let set = stand.isSet(name)
+                let unreadable = snapshot.secret(named: name)?.unreadable == true
+                HStack(spacing: 8) {
+                    Image(systemName: set && !unreadable ? "checkmark" : "exclamationmark.circle")
+                        .foregroundStyle(set && !unreadable ? Theme.ok : Theme.warn)
+                    Text(name).font(Theme.mono).foregroundStyle(set && !unreadable ? Theme.muted : Theme.ink)
+                    Spacer(minLength: 4)
+                    if let hint = snapshot.secret(named: name)?.hint, !unreadable {
+                        Text(hint).font(Theme.mono).foregroundStyle(Theme.muted)
+                    }
+                    Text(unreadable ? tr("Set it again") : set ? tr("Set") : tr("Not set yet"))
+                        .font(Theme.small).foregroundStyle(set && !unreadable ? Theme.ok : Theme.warn)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("market-need-\(app.id)-\(name)")
+            }
+        } header: {
+            Text(tr("Keys it needs"))
+        } footer: {
+            if !missing.isEmpty {
+                Text(
+                    trf(
+                        "{app} needs {names} to start. Add them in Settings → Secrets.",
+                        ["app": app.name, "names": missing.joined(separator: ", ")]))
             }
         }
     }

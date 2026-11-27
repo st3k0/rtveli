@@ -549,6 +549,18 @@ impl Workspace for Remote {
         &self.state.snapshot.hooks
     }
 
+    fn secrets(&self) -> Vec<rtveli_core::model::Secret> {
+        self.state.snapshot.secrets.clone()
+    }
+
+    fn app_secrets(&self) -> Vec<rtveli_core::model::AppSecrets> {
+        self.state.snapshot.app_secrets.clone()
+    }
+
+    fn secrets_gone(&self) -> Vec<rtveli_core::model::GoneSecret> {
+        self.state.snapshot.secrets_gone.clone()
+    }
+
     fn tasks(&self) -> &[rtveli_core::model::Task] {
         &self.state.snapshot.tasks
     }

@@ -66,13 +66,21 @@ private func agent(_ id: AgentID, _ name: String, servers: [McpServer] = []) -> 
         agents: [agent(1, "Rusa", servers: [McpServer(name: "Git", source: "git-mcp")]), agent(2, "Dato", servers: [fetch]), agent(3, "Eka")])
     #expect(Market.agents(with: git, in: snapshot).map(\.id) == [1], "names match whatever their case")
 
-    let commands = Market.adding(git, to: [1, 2, 3, 9], in: snapshot)
-    var dato = try #require(snapshot.agent(2)?.spec)
-    dato.mcpServers = [fetch, git.mcp]
-    var eka = try #require(snapshot.agent(3)?.spec)
-    eka.mcpServers = [git.mcp]
-    // Rusa has it already and agent 9 isn't there; the rest keep every setting and gain the server last.
-    #expect(commands == [.updateAgent(agent: 2, spec: dato), .updateAgent(agent: 3, spec: eka)])
+    // Rusa has it already and agent 9 isn't there: one command adds it to the rest.
+    #expect(Market.adding(git, to: [1, 2, 3, 9], in: snapshot) == .addApp(app: "git", agents: [2, 3]))
+    #expect(
+        Market.adding(git, to: [2], in: snapshot, secrets: ["GIT_TOKEN": "t"]) == .addApp(app: "git", agents: [2], secrets: ["GIT_TOKEN": "t"]))
+    #expect(Market.adding(git, to: [1], in: snapshot) == nil, "nobody left to add it to")
+}
+
+@Test func anAppsMissingKeysAreThoseSetNowhere() {
+    let github = CatalogApp(
+        id: "github", name: "GitHub", about: "", publisher: "", homepage: "", mcp: McpServer(name: "github", source: "x"),
+        needs: ["GITHUB_TOKEN", "GITHUB_HOST", "GITHUB_ORG"])
+    var snapshot = Snapshot(me: nil)
+    #expect(Market.missing(github, in: snapshot).isEmpty, "a member hears nothing about keys")
+    snapshot.appSecrets = [AppSecrets(app: "github", vault: ["GITHUB_HOST"], environment: ["GITHUB_ORG"], missing: ["GITHUB_TOKEN"])]
+    #expect(Market.missing(github, in: snapshot) == ["GITHUB_TOKEN"])
 }
 
 @Test func theSearchLooksAtNamesAboutsPublishersAndTags() {
@@ -108,7 +116,10 @@ private func agent(_ id: AgentID, _ name: String, servers: [McpServer] = []) -> 
 }
 
 @Test func editingAnAgentKeepsWhatTheFormDoesNotShow() throws {
-    let state = agent(2, "Dato", servers: [McpServer(name: "fetch", source: "uvx mcp-server-fetch")])
+    // A server's headers, which name secrets, go back as they came.
+    let github = McpServer(
+        name: "github", source: "https://api.githubcopilot.com/mcp/", headers: [McpHeader(name: "Authorization", value: "Bearer ${GITHUB_TOKEN}")])
+    let state = agent(2, "Dato", servers: [McpServer(name: "fetch", source: "uvx mcp-server-fetch"), github])
     let spec = try #require(state.spec)
     var draft = AgentDraft(agent: 2, spec: spec, face: state.face)
     #expect(draft.kind == "codex" && draft.model == "gpt-5")

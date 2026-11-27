@@ -116,10 +116,42 @@ public struct McpServer: Codable, Hashable, Sendable {
     public var name: String
     /// The command line, or the address.
     public var source: String
+    /// HTTP headers sent to an address (`Authorization: Bearer ${GITHUB_TOKEN}`): values name
+    /// secrets as `${NAME}`, filled in only where the agent starts. Kept as they are when an
+    /// agent is edited here.
+    public var headers: [McpHeader]
 
-    public init(name: String, source: String) {
+    enum CodingKeys: String, CodingKey { case name, source, headers }
+
+    public init(name: String, source: String, headers: [McpHeader] = []) {
         self.name = name
         self.source = source
+        self.headers = headers
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decode(String.self, forKey: .name)
+        source = try c.decode(String.self, forKey: .source)
+        headers = (try? c.decodeIfPresent([McpHeader].self, forKey: .headers)) ?? []
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(name, forKey: .name)
+        try c.encode(source, forKey: .source)
+        if !headers.isEmpty { try c.encode(headers, forKey: .headers) }
+    }
+}
+
+/// A header for an MCP server at an address. Its value may name secrets as `${NAME}`.
+public struct McpHeader: Codable, Hashable, Sendable {
+    public var name: String
+    public var value: String
+
+    public init(name: String, value: String) {
+        self.name = name
+        self.value = value
     }
 }
 

@@ -115,15 +115,7 @@ impl Places {
 
     /// Write `name` in the data folder, readable by its owner only.
     fn write_private(&self, name: &str, text: &str) -> io::Result<()> {
-        fs::create_dir_all(&self.data)?;
-        let path = self.data.join(name);
-        fs::write(&path, text)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
-        }
-        Ok(())
+        paths::write_private(&self.data.join(name), text.as_bytes())
     }
 
     /// The server the window was connected to last, if any.

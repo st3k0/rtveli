@@ -1442,3 +1442,92 @@ fn members_start_and_read_threads_and_owners_delete_them() {
     assert_eq!(server.command(&server.owner, delete).0, 200);
     assert_eq!(server.get(&server.owner, &format!("/api/threads/{thread}")).0, 404);
 }
+
+/// The vault is the owners': members can neither set a secret nor see one, not even its name, and
+/// no answer ever holds a value.
+#[test]
+fn only_owners_keep_secrets_and_nobody_reads_a_value() {
+    let server = server();
+    let value = "sk-server-side-value-31f8";
+    let set = json!({ "command": "set_secret", "name": "OPENAI_API_KEY", "value": value, "scope": { "kind": "all" } });
+    assert_eq!(server.command(&server.lela, set.clone()).0, 403);
+    assert_eq!(server.command(&server.owner, set).0, 200);
+    let (_, state) = server.get(&server.owner, "/api/state");
+    let secret = &state["secrets"][0];
+    assert_eq!((secret["name"].as_str(), secret["hint"].as_str()), (Some("OPENAI_API_KEY"), Some("••••31f8")));
+    let id = secret["id"].clone();
+    for command in [
+        json!({ "command": "rename_secret", "secret": id, "name": "OTHER" }),
+        json!({ "command": "scope_secret", "secret": id, "scope": { "kind": "all" } }),
+        json!({ "command": "delete_secret", "secret": id }),
+        json!({ "command": "add_app", "app": "github", "agents": [] }),
+    ] {
+        assert_eq!(server.command(&server.lela, command.clone()).0, 403, "{command}");
+    }
+
+    let (_, members) = server.get(&server.lela, "/api/state");
+    assert_eq!(members["secrets"], json!([]), "members see no secret");
+    assert_eq!(members["app_secrets"], json!([]));
+    for token in [&server.owner, &server.lela] {
+        for path in ["/api/state", "/api/activity"] {
+            let (_, answer) = server.get(token, path);
+            assert!(!answer.to_string().contains(value), "{path} holds the value");
+        }
+    }
+}
+
+/// Members see an agent's ask for a secret by name and why, as its card shows, but not whether
+/// the vault has one or whom it reaches.
+#[test]
+fn members_see_an_ask_without_what_the_vault_holds() {
+    use rtveli_core::model::{AgentSpec, MessageBody, Provider, SecretScope, SecretValue};
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("Ada");
+    let (tokens_tx, tokens) = std::sync::mpsc::channel();
+    let engine = Engine::start(move |wake| {
+        let mut core = Core::in_memory(wake).map_err(|e| e.to_string())?;
+        let spec = AgentSpec {
+            name: "Ada".into(),
+            provider: Provider::Custom { command: "true".into() },
+            folder,
+            ..AgentSpec::default()
+        };
+        let Ok(rtveli_core::Outcome::AgentCreated(ada)) = core.execute(Command::CreateAgent { spec }) else {
+            return Err("no agent".into());
+        };
+        let set = Command::SetSecret {
+            name: "SENTRY_TOKEN".into(),
+            value: SecretValue::new("sntrys-held-by-ada-0001"),
+            scope: SecretScope::Agents(vec![ada]),
+        };
+        core.execute(set).map_err(|e| e.to_string())?;
+        let channel = core.direct_channel(ada).ok_or("no chat")?;
+        let ask = MessageBody::SecretAsk {
+            name: "SENTRY_TOKEN".into(),
+            why: "Crash reports.".into(),
+            exists: true,
+            answer: None,
+        };
+        core.post_as(channel, ada, ask).map_err(|e| e.to_string())?;
+        let (_, owner) = core.invite("Mirian", Role::Owner).map_err(|e| e.to_string())?;
+        let (_, member) = core.invite("Lela", Role::Member).map_err(|e| e.to_string())?;
+        let _ = tokens_tx.send((owner, member));
+        Ok(core)
+    })
+    .unwrap();
+    let (owner, member) = tokens.recv().unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let serving = rtveli_server::serve(listener, rtveli_server::api::router(engine)).unwrap();
+    let url = format!("http://{}/api/state", serving.address());
+    let need = |token: &str| {
+        let mut response = http().get(&url).header("Authorization", format!("Bearer {token}")).call().unwrap();
+        let state: Value = response.body_mut().read_json().unwrap();
+        state["needs"].as_array().unwrap().iter().find(|n| n["kind"] == "secret").unwrap().clone()
+    };
+    let owners = need(&owner);
+    assert_eq!((owners["exists"].clone(), owners["scope"]["kind"].clone()), (json!(true), json!("agents")));
+    let members = need(&member);
+    assert_eq!((members["name"].as_str(), members["why"].as_str()), (Some("SENTRY_TOKEN"), Some("Crash reports.")));
+    assert!(members.get("exists").is_none() && members.get("scope").is_none(), "{members}");
+    drop(serving);
+}

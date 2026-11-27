@@ -34,6 +34,30 @@ struct SettingsView: View {
                     }
                 }
 
+                if let snapshot = store.snapshot, snapshot.isOwner {
+                    let unreadable = snapshot.secrets.filter(\.unreadable).count
+                    Section {
+                        NavigationLink {
+                            SecretsView()
+                        } label: {
+                            LabeledContent {
+                                if unreadable > 0 {
+                                    Label(String(unreadable), systemImage: "exclamationmark.circle").foregroundStyle(Theme.warn)
+                                        .accessibilityLabel(
+                                            trn(unreadable, "{count} secret needs setting again.", "{count} secrets need setting again.", ["count": String(unreadable)]))
+                                } else if !snapshot.secrets.isEmpty {
+                                    Text(String(snapshot.secrets.count))
+                                }
+                            } label: {
+                                Label(tr("Secrets"), systemImage: "key")
+                            }
+                        }
+                        .accessibilityIdentifier("settings-secrets")
+                    } footer: {
+                        Text(tr("API keys and tokens your agents use, kept encrypted on the server."))
+                    }
+                }
+
                 Section {
                     Picker(tr("Accent"), selection: $accent) {
                         ForEach(Accent.allCases) { choice in

@@ -88,10 +88,25 @@ public enum Command: Encodable, Equatable, Sendable {
     case updateChannel(channel: ChannelID, spec: ChannelSpec)
     /// Add a skill to the workspace (owners).
     case createSkill(spec: SkillSpec)
+    /// Keep a secret in the vault (owners): create it, or give the one by that name a new value
+    /// and scope. Agents in its scope get it from their next start.
+    case setSecret(name: String, value: String, scope: SecretScope)
+    /// Change which agents get a secret (owners). The phone doesn't offer it yet.
+    case scopeSecret(secret: SecretID, scope: SecretScope)
+    /// Rename a secret (owners). The phone doesn't offer it yet.
+    case renameSecret(secret: SecretID, name: String)
+    case deleteSecret(secret: SecretID)
+    /// Answer an agent's ask for a secret (owners): set it, keep the one by that name for the
+    /// agent, or say no. The agent hears which, never the value.
+    case answerSecretAsk(channel: ChannelID, message: MessageID, answer: SecretReply)
+    /// Add a Marketplace app to agents, setting the variables it reads in `secrets` for them in
+    /// the same step (owners).
+    case addApp(app: String, agents: [AgentID], secrets: [String: String] = [:])
 
     enum CodingKeys: String, CodingKey {
         case command, channel, text, attachments, message, agent, pattern, allow, run, approve, answer, workflow
         case item, paused, kind, note, model, plan, agents, merge, up, spec, site, always, step, pinned, thread, parent, title
+        case name, value, scope, secret, replace, app, secrets, every
         case replyTo = "reply_to"
         case fromStep = "from_step"
         case optionID = "option_id"
@@ -282,11 +297,56 @@ public enum Command: Encodable, Equatable, Sendable {
         case .createSkill(let spec):
             try c.encode("create_skill", forKey: .command)
             try c.encode(spec, forKey: .spec)
+        case .setSecret(let name, let value, let scope):
+            try c.encode("set_secret", forKey: .command)
+            try c.encode(name, forKey: .name)
+            try c.encode(value, forKey: .value)
+            try c.encode(scope, forKey: .scope)
+        case .scopeSecret(let secret, let scope):
+            try c.encode("scope_secret", forKey: .command)
+            try c.encode(secret, forKey: .secret)
+            try c.encode(scope, forKey: .scope)
+        case .renameSecret(let secret, let name):
+            try c.encode("rename_secret", forKey: .command)
+            try c.encode(secret, forKey: .secret)
+            try c.encode(name, forKey: .name)
+        case .deleteSecret(let secret):
+            try c.encode("delete_secret", forKey: .command)
+            try c.encode(secret, forKey: .secret)
+        case .answerSecretAsk(let channel, let message, let answer):
+            try c.encode("answer_secret_ask", forKey: .command)
+            try c.encode(channel, forKey: .channel)
+            try c.encode(message, forKey: .message)
+            var nested = c.nestedContainer(keyedBy: CodingKeys.self, forKey: .answer)
+            switch answer {
+            case .set(let value, let every, let replace):
+                try nested.encode("set", forKey: .kind)
+                try nested.encode(value, forKey: .value)
+                if every { try nested.encode(every, forKey: .every) }
+                if replace { try nested.encode(replace, forKey: .replace) }
+            case .keep: try nested.encode("keep", forKey: .kind)
+            case .no: try nested.encode("no", forKey: .kind)
+            }
+        case .addApp(let app, let agents, let secrets):
+            try c.encode("add_app", forKey: .command)
+            try c.encode(app, forKey: .app)
+            try c.encode(agents, forKey: .agents)
+            if !secrets.isEmpty { try c.encode(secrets, forKey: .secrets) }
         }
     }
 }
 
 /// An answer to an agent's plan.
+/// An answer to an agent's ask for a secret.
+public enum SecretReply: Equatable, Sendable {
+    /// Set it to `value`: for that agent (joining the scope of one already there), or with
+    /// `every`, for every agent. One by that name is replaced only with `replace`.
+    case set(value: String, every: Bool = false, replace: Bool = false)
+    /// Let the agent use the readable one by that name as it is, joining its scope if left out.
+    case keep
+    case no
+}
+
 public enum PlanAnswer: Equatable, Sendable {
     case approve
     case edit(note: String)

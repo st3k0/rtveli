@@ -96,7 +96,9 @@ impl Core {
     pub fn changes(&self, agent: AgentId) -> Result<Vec<FileEdit>, CoreError> {
         let branch = self.branch_or_err(agent)?;
         let files = git::patch_since(&branch.worktree, &branch.base_commit)?;
-        Ok(files.into_iter().map(|(path, diff)| FileEdit::patch(path, diff)).collect())
+        // A value an agent wrote into a file shows hidden, as in its tool calls.
+        let redactor = &self.secrets.redactor;
+        Ok(files.into_iter().map(|(path, diff)| FileEdit::patch(path, redactor.redact(&diff).into_owned())).collect())
     }
 
     /// The agent's review, while it holds: given on the commit its branch is at now.

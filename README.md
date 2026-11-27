@@ -209,9 +209,29 @@ cargo run -p rtveli-app
   `model` option; Codex takes it on the turn; chat APIs send it with the request. In both clients
   and on the phone.
 - **Settings** has a part for each thing, in the list's place: General (light, dark or as the
-  system is; default or large text; notifications), Workspace, Providers, Skills, Team memory,
+  system is; default or large text; notifications), Workspace, Providers, Secrets, Skills, Team memory,
   Permissions, Webhooks (on a server) and About. The window keeps these and the panes' layout in
   `prefs.json` in its data folder; the web client keeps them per browser.
+- **Secrets.** Keep the API keys and tokens your agents need in Rtveli instead of in environment
+  variables: Settings → **Secrets**, for owners, in both clients. A secret has a name as programs
+  ask for it (`GITHUB_TOKEN`: Rtveli writes it in capitals with `_`, and refuses names the system
+  sets, like PATH, HOME, USER, SHELL and any starting `RTVELI_`), a value, and who can use it:
+  **Every agent** (including agents you make later) or **Chosen agents**. Once saved, a value is
+  never shown again: the list shows `••••3f9a`, its last four characters (just `••••` for a value
+  under 12 characters), with who can use it and when it was set; **Edit** replaces the value,
+  renames it or changes who can use it, and **Delete** takes it away. Values are kept encrypted on
+  the computer or server Rtveli runs on. From an agent's next start, its program and the MCP servers
+  it starts get the secrets it may use in their environment (nothing already running restarts, and
+  Rtveli's team tools and Browse get none); Rtveli never puts them in a prompt. If a value of 8 or
+  more characters turns up in what an agent sends back (its replies, tool output, diffs, errors),
+  the chat shows `•••• (GITHUB_TOKEN)` instead. Members don't see secrets in Settings.
+
+  Masking is a guard against accidents, not a wall. It misses values under 8 characters, a
+  multi-line value shown escaped, and anything an agent writes out changed (encoded, reversed, in
+  part). And a value a tool prints goes to the agent's model provider as part of what the agent
+  sees, before Rtveli masks it. So a secret an agent may use can be read by anyone who can message
+  that agent, start a thread with it or run a workflow it's in. Give each secret only to the agents
+  that need it, and on a server think about who may message those agents.
 - **Agents** each have a direct channel. Message one there, or add several to a **channel** and mention
   them: `@Rusa fix the booking test, then hand the review to Dato`. `@all` asks everyone.
 - **Team tools.** Claude Code, Codex and other ACP agents get Rtveli's own tools: hand work on, post,
@@ -219,7 +239,19 @@ cargo run -p rtveli-app
   forget, read a branch's changes, and ask the people here a question (a card you answer; the agent
   hears it as a new message). Rtveli approves these itself and limits handoff chains (4 deep, 20 an
   hour per channel). Everything else an agent asks to do still comes to you. Give an agent MCP
-  servers of its own on its page (More options): a command it starts or an address it reaches.
+  servers of its own on its page (More options): a command it starts, which gets the secrets the
+  agent may use in its environment, or an address it reaches. An address can send headers built
+  from secrets: the Marketplace's GitHub app sends `Authorization: Bearer ${GITHUB_TOKEN}`. Each
+  `${NAME}` comes from Secrets, or from Rtveli's own environment when Secrets doesn't have it, and is
+  masked either way. When it's in neither, the agent starts without that server and the chat says
+  so once.
+- **Agents ask for keys.** An agent that needs a key calls `ask_for_secret`, and the chat (and
+  Waiting on you, in the desktop app) shows a card: "Rusa asks for GITHUB_TOKEN", with its reason.
+  An owner pastes the value and presses **Set** (for Rusa alone, or with **Let every agent use it**),
+  or **No**. When a secret by that name is already set, **Keep, and let Rusa use it** adds Rusa to
+  the agents who can use it, as it is; **Replace** takes a new value, which goes to every agent that
+  could already use it and to Rusa. Rusa never sees the value: she hears it's in her environment
+  from her next start. Members see the card waiting for an owner. In both clients and on the phone.
 - **Agents use the browser.** Turn on **Can use the browser** on an agent's page (More options)
   and, in the desktop app on a Mac or a Windows PC, it gets tools for the browser beside the chat:
   `open_page`, `read_page` (the page as text, with its links, buttons and fields numbered),
@@ -243,7 +275,8 @@ cargo run -p rtveli-app
   (the Gemini CLI), OpenCode, Cursor, Grok Build, Cline and Nous Research's Hermes Agent (each in its
   own ACP mode), any ACP agent
   program as a custom command, and chat-only models: Ollama, or any
-  OpenAI-compatible API (OpenAI, OpenRouter, LM Studio…), with the key read from an environment variable.
+  OpenAI-compatible API (OpenAI, OpenRouter, LM Studio…), with its key from Secrets (**API key** on
+  the agent's page: pick one, or **New secret…**) or, as before, from **An environment variable…**.
   Make an agent on one page: a shape and colour for its avatar, a name, what it helps with, and its
   model in a picker that lists each provider (by its logo) and the models it offers, with how hard it
   thinks (effort). Suggestions fill the form in for common jobs: fixer, reviewer, writer, tester…
@@ -272,7 +305,7 @@ cargo run -p rtveli-app
   shows under your message, each task's status moving as the work does.
 - **Waiting on you.** One page (the bell on the rail, or ⌘0) lists what every chat holds up, and
   each card answers its own without opening the chat: an agent's permission question, a question
-  it asked you, an agent waiting for you in the browser, a workflow at an approval step and an
+  it asked you, a secret it asked for, an agent waiting for you in the browser, a workflow at an approval step and an
   agent held by a budget come first; then work
   that's over, a task ready to check and checks failing on a pull request the agent has stopped
   fixing. In the desktop app for now; a server sends the same list (`needs` in `/api/state`) for
@@ -306,8 +339,9 @@ cargo run -p rtveli-app
   Rtveli (`/review`, `/fix-tests`, `/explain`); write your own in Settings.
 - **Marketplace.** The store at the foot of the rail opens, across the whole window as the board
   does, apps, agents and skills curated for Rtveli and shipped with it. **Apps** are MCP servers, each shown by its logo (GitHub, Git, Fetch, Playwright, Linear, Sentry and more):
-  choose agents and **Add**, and each starts calling it, with any keys it needs set where Rtveli
-  runs. **Agents** are ready-made ones to start from; **Skills** add a `/name` to the workspace.
+  choose agents and **Add**, and each starts calling it. An app shows which of the keys it needs
+  are set and which are missing; **Add** takes the missing ones, keeps them as secrets for the
+  agents you chose, and adds the app in one step. **Agents** are ready-made ones to start from; **Skills** add a `/name` to the workspace.
   In every client (on a phone, from its menu); members browse, owners add.
 - **Memory.** Agents keep facts for their next sessions with a `remember` tool (how to run the
   tests, your preferences, decisions made), their own or the whole team's, and the chat says what
@@ -372,11 +406,14 @@ cargo run -p rtveli-app
   ![Pairing a phone: the switch, the phones paired, and a new one's QR code and link](docs/shots/phones.png)
 - **Backups and exports.** Settings → Workspace → **Back up…** writes a folder with your chats,
   agents, tasks and settings and the files attached to messages; **Restore from a backup…** puts one
-  back, setting what was there aside. On a server, `rtveli-server backup FOLDER`. **Export chat…**,
+  back, setting what was there aside. On a server, `rtveli-server backup FOLDER`. Backups keep
+  secrets' names but leave their values out, so after a restore each one says "Its value can't be
+  read here. Set it again." **Export chat…**,
   in the **…** menu of a chat's details, saves it as Markdown in either client.
 - **Activity.** Settings → Activity lists who decided what: permission answers (and the rules that
   answered for you), workflow approvals, branch reviews, merges, discards and pull requests,
-  invites and removals, and the tasks webhooks put on the board. Filter by kind; Export CSV saves
+  invites and removals, secrets set, changed and deleted (never their values), and the tasks
+  webhooks put on the board. Filter by kind; Export CSV saves
   what's shown. On a server it's the owners'.
 - **First start.** With no agents yet, the first agent's page checks which agent programs this
   computer has and whether they're signed in; Use starts the agent on one, and Try a demo agent makes
@@ -550,7 +587,7 @@ Settings → Workspace in either client, which shows the new link once and remov
 write in channels, answer questions and approvals, and run workflows; making agents, channels and
 workflows stays with owners. In the web client an owner makes, edits and deletes agents and channels
 (Edit agent / Edit channel in the details panel): provider and model, from the models the provider
-lists, a fallback, an OpenAI-compatible API with its key's environment variable, MCP servers of its
+lists, a fallback, an OpenAI-compatible API with its key from Secrets or an environment variable, MCP servers of its
 own, whether it can use the browser, a branch of its own and whether merging needs a review, and a channel's members and lead.
 Docker, systemd, HTTPS and backups: [docs/self-hosting.md](docs/self-hosting.md).
 
@@ -570,7 +607,7 @@ with the desktop app instead: Settings → Workspace → Let phones connect.) Th
 they stream in, steps and diffs, agents' permission questions and workflows' approvals to answer,
 attachments, Stop, steering, asking on the side and threads (without Merge); and beside them how much of each plan is left, what was spent, the people
 here, workflows to start (with how each starts, and what started a running one), and the Marketplace. Owners can also make agents there and change agents
-and channels. The task board, reviewing branches and editing workflows stay on the desktop and the
+and channels, and keep Secrets: the list, adding one, replacing a value and deleting. The task board, reviewing branches and editing workflows stay on the desktop and the
 web for now.
 
 ## Website

@@ -149,6 +149,7 @@ mod tests {
                 tools::LIST_MEMBERS,
                 tools::GET_TASK,
                 tools::ASK_PERSON,
+                tools::ASK_FOR_SECRET,
                 tools::PROPOSE_PLAN,
                 tools::SEARCH_MESSAGES,
                 tools::LIST_MEMORIES,

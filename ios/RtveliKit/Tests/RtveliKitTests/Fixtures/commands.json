@@ -322,6 +322,16 @@
         {
           "name": "fetch",
           "source": "uvx mcp-server-fetch"
+        },
+        {
+          "name": "github",
+          "source": "https://api.githubcopilot.com/mcp/",
+          "headers": [
+            {
+              "name": "Authorization",
+              "value": "Bearer ${GITHUB_TOKEN}"
+            }
+          ]
         }
       ],
       "needs_review": true,
@@ -350,6 +360,70 @@
       "name": "review",
       "description": "Review changes for bugs and risks",
       "text": "Review the changes named below."
+    }
+  },
+  {
+    "command": "set_secret",
+    "name": "GITHUB_TOKEN",
+    "value": "ghp_example_not_a_real_token",
+    "scope": {
+      "kind": "agents",
+      "agents": [
+        1,
+        2
+      ]
+    }
+  },
+  {
+    "command": "scope_secret",
+    "secret": 1,
+    "scope": {
+      "kind": "all"
+    }
+  },
+  {
+    "command": "rename_secret",
+    "secret": 1,
+    "name": "GH_TOKEN"
+  },
+  {
+    "command": "delete_secret",
+    "secret": 2
+  },
+  {
+    "command": "answer_secret_ask",
+    "channel": 1,
+    "message": 121,
+    "answer": {
+      "kind": "set",
+      "value": "sntrys_example_not_real",
+      "every": true
+    }
+  },
+  {
+    "command": "answer_secret_ask",
+    "channel": 1,
+    "message": 122,
+    "answer": {
+      "kind": "keep"
+    }
+  },
+  {
+    "command": "answer_secret_ask",
+    "channel": 1,
+    "message": 122,
+    "answer": {
+      "kind": "no"
+    }
+  },
+  {
+    "command": "add_app",
+    "app": "context7",
+    "agents": [
+      1
+    ],
+    "secrets": {
+      "CONTEXT7_API_KEY": "ctx7_example_not_real"
     }
   }
 ]

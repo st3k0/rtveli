@@ -42,6 +42,7 @@ mod places;
 mod prefs;
 mod queue;
 mod rules;
+mod secrets;
 mod skills;
 mod spend;
 mod steer;
@@ -54,7 +55,7 @@ pub mod workflow_canvas;
 mod workflow_tools;
 
 pub use activity::ActivityView;
-pub use agent::{AgentEditor, Picker, ProviderFields, Which, hint, short_label};
+pub use agent::{AgentEditor, KeySource, Picker, ProviderFields, Which, hint, short_label};
 pub use aside::Asides;
 pub use attention::Notifier;
 use attention::Watch;
@@ -72,6 +73,7 @@ pub use phones::{PHONE_COPIED, Paired, Phones};
 pub use places::{MCP_FLAG, Places};
 pub use prefs::{Accent, Prefs, TextSize, Theme};
 pub use rules::RuleForm;
+pub use secrets::{SecretAsks, SecretForm, Secrets, name_problem, scope_with, value_field};
 pub use skills::SkillForm;
 pub use spend::UsageView;
 pub use steer::Steering;
@@ -115,6 +117,8 @@ pub enum SettingsTab {
     /// This computer or a server: connect and disconnect.
     Workspace,
     Providers,
+    /// The vault's API keys and tokens, for those who manage the workspace.
+    Secrets,
     Skills,
     Memory,
     Permissions,
@@ -126,10 +130,11 @@ pub enum SettingsTab {
 }
 
 impl SettingsTab {
-    pub const ALL: [SettingsTab; 9] = [
+    pub const ALL: [SettingsTab; 10] = [
         SettingsTab::General,
         SettingsTab::Workspace,
         SettingsTab::Providers,
+        SettingsTab::Secrets,
         SettingsTab::Skills,
         SettingsTab::Memory,
         SettingsTab::Permissions,
@@ -143,6 +148,7 @@ impl SettingsTab {
             SettingsTab::General => mark("General"),
             SettingsTab::Workspace => mark("Workspace"),
             SettingsTab::Providers => mark("Providers"),
+            SettingsTab::Secrets => mark("Secrets"),
             SettingsTab::Skills => mark("Skills"),
             SettingsTab::Memory => mark("Team memory"),
             SettingsTab::Permissions => mark("Permissions"),
@@ -158,6 +164,7 @@ impl SettingsTab {
             SettingsTab::General => "general",
             SettingsTab::Workspace => "workspace",
             SettingsTab::Providers => "providers",
+            SettingsTab::Secrets => "secrets",
             SettingsTab::Skills => "skills",
             SettingsTab::Memory => "memory",
             SettingsTab::Permissions => "permissions",
@@ -213,6 +220,10 @@ pub struct App {
     pub backup: BackupView,
     /// Answers being written to agents' questions, by question.
     pub answers: HashMap<MessageId, TextEdit>,
+    /// Settings → Secrets: its editor and what it last said.
+    pub secrets: Secrets,
+    /// Values being written for agents' asks for a secret, by ask; never kept anywhere else.
+    pub secret_asks: SecretAsks,
     /// The plan whose "what to change" field is open (what's typed is in `answers`).
     pub changing_plan: Option<MessageId>,
     /// The approval being rejected and the note being written for it, shared by its cards in the
@@ -420,6 +431,8 @@ impl App {
             activity: ActivityView::default(),
             backup: BackupView::default(),
             answers: HashMap::new(),
+            secrets: Secrets::default(),
+            secret_asks: SecretAsks::new(),
             changing_plan: None,
             rejecting: None,
             answering: HashSet::new(),

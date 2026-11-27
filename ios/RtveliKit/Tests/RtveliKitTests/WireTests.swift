@@ -166,7 +166,7 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
     #expect(channel.channel == 1 && channel.complete && channel.earlier && channel.rev == 40)
     // A run of the server is a number over the whole 64 bits: more than a signed one holds.
     #expect(channel.epoch == 17_293_822_569_102_704_642)
-    #expect(channel.messages.map(\.id) == Array(100...120))
+    #expect(channel.messages.map(\.id) == Array(100...122))
 
     // Nothing the server sends today is unknown to the app.
     for message in channel.messages {
@@ -177,7 +177,7 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
     #expect(
         kinds == [
             "user", "agent", "thought", "tool", "handoff", "checkpoint", "workflow_step", "approval", "question",
-            "plan", "attempts", "notice", "error", "thread_report",
+            "plan", "attempts", "notice", "error", "thread_report", "secret_ask",
         ])
     #expect(channel.messages.first { $0.id == 118 }?.body == .plan(
         text: "Open group bookings for the autumn",
@@ -240,6 +240,13 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
     #expect(
         byID[120]?.body
             == .threadReport(thread: 4, title: "Fix CSV export", summary: "Export now quotes fields with commas.", outcome: "done"))
+    #expect(
+        byID[121]?.body
+            == .secretAsk(name: "SENTRY_AUTH_TOKEN", why: "To read the crash reports for the export bug.", exists: false, answer: nil))
+    #expect(byID[121]?.body.text == "To read the crash reports for the export bug.")
+    #expect(
+        byID[122]?.body
+            == .secretAsk(name: "OPENAI_API_KEY", why: "To summarise the tickets.", exists: true, answer: SecretAnswer(set: true, kept: true, by: "Mirian")))
     #expect(channel.thread == nil && channel.messages.allSatisfy { $0.thread == nil })
 }
 
@@ -265,6 +272,46 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
     #expect(test.archived && test.state == .asking && test.streaming == [134] && test.sessions.first?.queued == 1)
     #expect(snapshot.agent(1)?.threadLimit == 1 && snapshot.agent(1)?.threadsShareFolder == true)
     #expect(snapshot.agent(1)?.spec?.threadsAtOnce == 3)
+}
+
+@Test func theVaultReadsWithoutAnyValue() throws {
+    let snapshot = try decode(Snapshot.self, "snapshot")
+    #expect(
+        snapshot.secrets == [
+            Secret(id: 1, name: "GITHUB_TOKEN", scope: .all, hint: "••••9f2c", setBy: "Mirian", updatedAt: 1_762_851_600_000, nextStart: [1]),
+            Secret(
+                id: 2, name: "OPENAI_API_KEY", scope: .agents([2]), hint: "••••", setBy: "Mirian", updatedAt: 1_762_819_200_000,
+                unreadable: true),
+        ])
+    #expect(snapshot.secret(named: "OPENAI_API_KEY")?.scope.allows(1) == false)
+    #expect(snapshot.appSecrets == [AppSecrets(app: "context7", environment: ["CONTEXT7_URL"], missing: ["CONTEXT7_API_KEY"])])
+    #expect(
+        snapshot.secretAsks == [
+            SecretAsk(
+                channel: 1, agent: 1, message: 121, name: "SENTRY_AUTH_TOKEN", why: "To read the crash reports for the export bug.",
+                exists: true)
+        ])
+    // A member's state has no vault at all, and an older server's neither.
+    let bare = try JSONDecoder().decode(Snapshot.self, from: Data(#"{"agents": [], "channels": []}"#.utf8))
+    #expect(bare.secrets.isEmpty && bare.appSecrets.isEmpty && bare.secretAsks.isEmpty)
+    // A member's asks say nothing of the vault, `exists` included: they still read.
+    let member = try JSONDecoder().decode(Snapshot.self, from: Data(#"""
+        {"agents": [], "channels": [], "needs": [{"kind": "secret", "channel": 1, "agent": 1, "message": 121, "name": "SENTRY_AUTH_TOKEN", "why": "To read the crash reports."}]}
+        """#.utf8))
+    #expect(member.secretAsks == [SecretAsk(channel: 1, agent: 1, message: 121, name: "SENTRY_AUTH_TOKEN", why: "To read the crash reports.")])
+}
+
+@Test func secretNamesAreCheckedAsTheCoreChecksThem() {
+    #expect(Secret.normalize(" openai-api key ") == "OPENAI_API_KEY")
+    #expect(Secret.problem(with: "OPENAI_API_KEY") == nil)
+    #expect(Secret.problem(with: "_X1") == nil)
+    #expect(Secret.problem(with: "1X") == .badName)
+    #expect(Secret.problem(with: "") == .badName)
+    #expect(Secret.problem(with: "A.B") == .badName)
+    #expect(Secret.problem(with: String(repeating: "A", count: 65)) == .badName)
+    #expect(Secret.problem(with: "PATH") == .reserved)
+    #expect(Secret.problem(with: "RTVELI_HUB_TOKEN") == .reserved)
+    #expect(Secret.problem(with: "GITHUB_TOKEN", taken: ["GITHUB_TOKEN"]) == .taken)
 }
 
 @Test func changesAndEarlierPagesRead() throws {
@@ -337,11 +384,24 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
                 ]),
                 folder: "/srv/rtveli/agents/Rusa", fallback: .object(["kind": "codex", "model": "gpt-5-codex"]), effort: "high",
                 isolated: true,
-                mcpServers: [McpServer(name: "git", source: "uvx mcp-server-git"), McpServer(name: "fetch", source: "uvx mcp-server-fetch")],
+                mcpServers: [
+                    McpServer(name: "git", source: "uvx mcp-server-git"), McpServer(name: "fetch", source: "uvx mcp-server-fetch"),
+                    McpServer(
+                        name: "github", source: "https://api.githubcopilot.com/mcp/",
+                        headers: [McpHeader(name: "Authorization", value: "Bearer ${GITHUB_TOKEN}")]),
+                ],
                 needsReview: true, planFirst: true, browser: true, browse: true)),
         .updateChannel(channel: 1, spec: ChannelSpec(name: "launch", topic: "Ship v2 by Friday", members: [1, 2], lead: 2)),
         .createSkill(
             spec: SkillSpec(name: "review", description: "Review changes for bugs and risks", text: "Review the changes named below.")),
+        .setSecret(name: "GITHUB_TOKEN", value: "ghp_example_not_a_real_token", scope: .agents([1, 2])),
+        .scopeSecret(secret: 1, scope: .all),
+        .renameSecret(secret: 1, name: "GH_TOKEN"),
+        .deleteSecret(secret: 2),
+        .answerSecretAsk(channel: 1, message: 121, answer: .set(value: "sntrys_example_not_real", every: true)),
+        .answerSecretAsk(channel: 1, message: 122, answer: .keep),
+        .answerSecretAsk(channel: 1, message: 122, answer: .no),
+        .addApp(app: "context7", agents: [1], secrets: ["CONTEXT7_API_KEY": "ctx7_example_not_real"]),
     ]
     let theirs = try #require(try JSONSerialization.jsonObject(with: fixture("commands")) as? [NSDictionary])
     #expect(ours.count == theirs.count)

@@ -1,11 +1,12 @@
 //! The Marketplace: apps (MCP servers) to add to agents, ready-made agents to start from, and
 //! skills to add, from the catalog shipped with Rtveli. Members browse it; owners add from it.
 
-use rtveli_core::model::{CatalogAgent, CatalogApp, CatalogSkill};
-use rtveli_i18n::{tr, trf};
-use rune::{El, col, row, spacer, text};
+use rtveli_core::Place;
+use rtveli_core::model::{AgentId, CatalogAgent, CatalogApp, CatalogSkill, Secret};
+use rtveli_i18n::{tr, trf, trn};
+use rune::{El, TextStyle, col, row, spacer, text};
 use rune_kit::glyphs::SEARCH;
-use rune_kit::{Button, ButtonVariant, Kit, SegmentedControl, TextInput};
+use rune_kit::{Button, ButtonVariant, Checkbox, Kit, SegmentedControl, TextInput};
 
 use super::style::{self, M, S};
 use super::{avatar, icons, logos};
@@ -177,6 +178,10 @@ fn app_card(app: &App, listing: &CatalogApp, manage: bool, k: &Kit) -> El {
         listing.about.clone(),
         k,
     );
+    let keys = if manage && !listing.needs.is_empty() { Some(key_states(app, listing)) } else { None };
+    if let Some(keys) = &keys {
+        out = out.child(key_badges(&id, keys, k));
+    }
     if !names.is_empty() {
         out = out.child(
             row().gap(6.0).center_y().child(rune::icon(&icons::CHECK, 13.0).color(k.c.success.fg)).child(
@@ -233,14 +238,8 @@ fn app_card(app: &App, listing: &CatalogApp, manage: bool, k: &Kit) -> El {
         }
         let add = id.clone();
         let mut pick = col().w_full().gap(S).pt(4.0).child(style::separator(k)).child(chips);
-        if !listing.needs.is_empty() {
-            pick = pick.child(style::note(
-                trf(
-                    "Set {variables} where Rtveli runs: the server reads them there.",
-                    &[("variables", &listing.needs.join(", "))],
-                ),
-                k,
-            ));
+        if let Some(keys) = &keys {
+            pick = pick.child(keys_needed(app, listing, keys, k));
         }
         pick = pick.child(
             row().child(
@@ -252,9 +251,166 @@ fn app_card(app: &App, listing: &CatalogApp, manage: bool, k: &Kit) -> El {
                     .key(format!("market-add-{id}")),
             ),
         );
+        if let Some(error) = &app.market.error {
+            pick = pick.child(super::form::error(&format!("market-error-{id}"), error, k));
+        }
         out = out.child(pick);
     }
     out
+}
+
+/// Where one of the keys an app needs stands.
+enum Key {
+    /// In the vault and readable (with its hint and scope), or set where Rtveli runs.
+    Set(Option<Secret>),
+    Missing,
+    /// In the vault, but its value can't be read here.
+    Unreadable,
+}
+
+/// Each key `listing` needs, by name, and where it stands.
+fn key_states(app: &App, listing: &CatalogApp) -> Vec<(String, Key)> {
+    let vault = app.core.secrets();
+    let known = app.core.app_secrets().into_iter().find(|a| a.app == listing.id);
+    listing
+        .needs
+        .iter()
+        .map(|name| {
+            let secret = vault.iter().find(|s| &s.name == name);
+            let state = match secret {
+                Some(s) if s.unreadable => Key::Unreadable,
+                Some(s) => Key::Set(Some(s.clone())),
+                None if known.as_ref().is_some_and(|a| a.environment.contains(name)) => Key::Set(None),
+                None => Key::Missing,
+            };
+            (name.clone(), state)
+        })
+        .collect()
+}
+
+fn small_mono(k: &Kit) -> TextStyle {
+    TextStyle { size: k.ty.small.size, line_height: k.ty.small.line_height, ..k.ty.mono }
+}
+
+/// The keys an app needs, on its card: set, or not yet.
+fn key_badges(id: &str, keys: &[(String, Key)], k: &Kit) -> El {
+    let mut line = row().w_full().gap(10.0).flex_wrap();
+    for (name, state) in keys {
+        let (glyph, tint, ink, help) = match state {
+            Key::Set(_) => (&icons::CHECK, k.c.success.fg, k.c.text_muted, tr("Set")),
+            Key::Missing => (&icons::CIRCLE_ALERT, k.c.warning.fg, k.c.text_base, tr("Not set yet")),
+            Key::Unreadable => (&icons::CIRCLE_ALERT, k.c.warning.fg, k.c.text_base, tr("Set it again")),
+        };
+        line = line.child(
+            row()
+                .key(format!("market-need-{id}-{name}"))
+                .gap(4.0)
+                .center_y()
+                .help(help)
+                .child(rune::icon(glyph, 12.0).color(tint))
+                .child(text(name.clone()).font(small_mono(k)).color(ink)),
+        );
+    }
+    line
+}
+
+/// "Keys it needs", in the open Add panel: those set, and a field for each that isn't.
+fn keys_needed(app: &App, listing: &CatalogApp, keys: &[(String, Key)], k: &Kit) -> El {
+    let id = &listing.id;
+    let picked: Vec<AgentId> = app.market.picked.clone();
+    let mut group = col()
+        .key(format!("market-keys-{id}"))
+        .w_full()
+        .gap(8.0)
+        .child(text(tr("Keys it needs")).font(k.ty.small_medium).color(k.c.text_muted));
+    let mut empty = Vec::new();
+    for (name, state) in keys {
+        match state {
+            Key::Set(secret) => {
+                let mut line = row()
+                    .key(format!("market-key-{id}-{name}"))
+                    .w_full()
+                    .gap(8.0)
+                    .center_y()
+                    .child(text(name.clone()).font(small_mono(k)).color(k.c.text_base))
+                    .children(secret.as_ref().map(|s| text(s.hint.clone()).font(k.ty.small).color(k.c.text_muted)))
+                    .child(text(tr("Set")).font(k.ty.small).color(k.c.success.fg));
+                line = line.child(spacer());
+                group = group.child(line);
+                let left_out: Vec<AgentId> =
+                    secret.iter().flat_map(|s| picked.iter().copied().filter(|&a| !s.scope.allows(a))).collect();
+                if let (Some(secret), false) = (secret, left_out.is_empty()) {
+                    let kept = super::settings::secrets::scope_words(app, &secret.scope).0;
+                    let them = super::settings::secrets::names(app, &left_out).unwrap_or_default();
+                    let toggled = name.clone();
+                    group = group.child(
+                        col()
+                            .w_full()
+                            .gap(4.0)
+                            .child(
+                                text(trf("It's kept for {names}.", &[("names", &kept)]))
+                                    .font(k.ty.small)
+                                    .color(k.c.text_muted)
+                                    .wrap()
+                                    .w_full(),
+                            )
+                            .child(
+                                Checkbox::new(!app.market.unshared.contains(name))
+                                    .label(trf("Let {picked} use it too", &[("picked", &them)]))
+                                    .on_toggle(move |s: &mut App| s.toggle_market_share(&toggled))
+                                    .build(k)
+                                    .key(format!("market-scope-{id}-{name}")),
+                            ),
+                    );
+                }
+            }
+            Key::Missing | Key::Unreadable => {
+                let draft = app.market.secrets.get(name).cloned().unwrap_or_else(crate::app::value_field);
+                if draft.text.trim().is_empty() {
+                    empty.push(name.clone());
+                }
+                let (edit, shown, add) = (name.clone(), name.clone(), id.clone());
+                group = group.child(
+                    col().w_full().gap(4.0).child(text(name.clone()).font(small_mono(k)).color(k.c.text_base)).child(
+                        super::form::secret_value(
+                            super::form::SecretInput {
+                                key: &format!("market-secret-{id}-{name}"),
+                                draft: &draft,
+                                revealed: app.market.revealed.as_deref() == Some(name.as_str()),
+                                placeholder: trf("Paste {name}", &[("name", name)]),
+                            },
+                            move |s: &mut App| s.market_secret(&edit),
+                            move |s: &mut App| s.toggle_market_secret_shown(&shown),
+                            move |s: &mut App| {
+                                if !s.market.picked.is_empty() {
+                                    s.add_app(&add);
+                                }
+                            },
+                            k,
+                        ),
+                    ),
+                );
+            }
+        }
+    }
+    // Nothing to type, nothing to say about where it goes.
+    if !keys.iter().any(|(_, state)| matches!(state, Key::Missing | Key::Unreadable)) {
+        return group;
+    }
+    let note = if empty.is_empty() {
+        match app.core.place() {
+            Place::Here => tr("Saved encrypted on this computer, for the agents you picked."),
+            Place::Server { .. } => tr("Saved encrypted on the server, for the agents you picked."),
+        }
+    } else {
+        trn(
+            empty.len() as u64,
+            "{app} needs {names} to start. Add it now, or later in Settings \u{2192} Secrets.",
+            "{app} needs {names} to start. Add them now, or later in Settings \u{2192} Secrets.",
+            &[("app", &listing.name), ("names", &empty.join(", "))],
+        )
+    };
+    group.child(text(note).key(format!("market-keys-note-{id}")).font(k.ty.small).color(k.c.text_muted).wrap().w_full())
 }
 
 fn agent_card(listing: &CatalogAgent, index: usize, manage: bool, k: &Kit) -> El {

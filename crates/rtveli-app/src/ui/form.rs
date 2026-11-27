@@ -1,8 +1,8 @@
 //! Shared pieces of the agent and channel forms.
 
 use rtveli_i18n::tr;
-use rune::{El, col, row, spacer, text};
-use rune_kit::{Button, ButtonVariant, Field, Kit};
+use rune::{El, TextEdit, col, row, spacer, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, Field, IconButton, IconButtonVariant, Kit, TextInput};
 
 use super::{header_bar, separator, style};
 use crate::app::App;
@@ -58,6 +58,48 @@ pub fn group(label: &str, help: &str, controls: El, k: &Kit) -> El {
         return group;
     }
     group.child(text(tr(help)).font(k.ty.small).color(k.c.text_muted).wrap().w_full())
+}
+
+/// What a secret's value field shows: its key, the draft, whether the value shows as typed, and
+/// what it says while empty.
+pub struct SecretInput<'a> {
+    pub key: &'a str,
+    pub draft: &'a TextEdit,
+    pub revealed: bool,
+    pub placeholder: String,
+}
+
+/// The one field a secret's value is typed in, wherever one is: masked until Show is pressed
+/// (`{key}-show`, right after it in Tab order), in mono, never copied or undone. `draft` is a
+/// secure [`TextEdit`](rune::TextEdit) the app clears once it's saved or put away; a value saved
+/// is never put back in one. Return presses `on_submit`, which saves only when it may.
+pub fn secret_value(
+    SecretInput { key, draft, revealed, placeholder }: SecretInput<'_>,
+    on_edit: impl for<'a> Fn(&'a mut App) -> &'a mut TextEdit + 'static,
+    on_toggle: impl Fn(&mut App) + 'static,
+    on_submit: impl Fn(&mut App) + 'static,
+    k: &Kit,
+) -> El {
+    let (glyph, words) = if revealed { (&super::icons::EYE_OFF, tr("Hide")) } else { (&super::icons::EYE, tr("Show")) };
+    let show = IconButton::new(glyph)
+        .variant(IconButtonVariant::GhostMuted)
+        .control_size(ControlSize::Large)
+        .label(words.clone())
+        .help(words)
+        .on_press(on_toggle)
+        .build(k)
+        .key(format!("{key}-show"));
+    TextInput::new(draft)
+        .secure()
+        .revealed(revealed)
+        .text_style(k.ty.mono)
+        .placeholder(placeholder)
+        .width(None)
+        .trailing(show)
+        .on_edit(on_edit)
+        .on_submit(move |s: &mut App, _| on_submit(s))
+        .build(k)
+        .key(key.to_string())
 }
 
 pub fn error(key: &str, message: &str, k: &Kit) -> El {

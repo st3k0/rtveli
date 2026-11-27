@@ -385,6 +385,8 @@ private struct EntryView: View {
             .font(Theme.small)
         case .question(let text, let options, let answer):
             QuestionCard(message: message, text: text, options: options, answer: answer)
+        case .secretAsk(let name, let why, _, let answer):
+            SecretAskCard(message: message, name: name, why: why, answer: answer)
         case .plan(let text, let steps, let state, let by):
             PlanCard(message: message, text: text, steps: steps, state: state, by: by)
         default:
@@ -655,6 +657,8 @@ private struct EventView: View {
             AttemptsCard(message: message, text: text, attempts: attempts, kept: kept, by: by)
         case .question(let text, let options, let answer):
             QuestionCard(message: message, text: text, options: options, answer: answer)
+        case .secretAsk(let name, let why, _, let answer):
+            SecretAskCard(message: message, name: name, why: why, answer: answer)
         default:
             Text(message.body.text ?? "").font(Theme.small).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .center)

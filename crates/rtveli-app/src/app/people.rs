@@ -49,6 +49,7 @@ impl App {
         self.people = People::default();
         self.hooks = Hooks::default();
         self.reset_phone_secret();
+        self.hide_secret_values(true);
     }
 
     /// Invite the person named in the form; their link shows until the part closes.

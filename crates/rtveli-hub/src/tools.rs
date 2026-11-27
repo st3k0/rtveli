@@ -12,6 +12,7 @@ pub const LIST_TASKS: &str = "list_tasks";
 pub const UPDATE_TASK: &str = "update_task";
 pub const GET_TASK: &str = "get_task";
 pub const ASK_PERSON: &str = "ask_person";
+pub const ASK_FOR_SECRET: &str = "ask_for_secret";
 pub const PROPOSE_PLAN: &str = "propose_plan";
 pub const SEARCH_MESSAGES: &str = "search_messages";
 pub const LIST_MEMORIES: &str = "list_memories";
@@ -152,6 +153,20 @@ pub fn definitions() -> Value {
                         "description": "Answers to pick from, if there are a few likely ones. They can still write their own." }
                 },
                 "required": ["question"]
+            }
+        },
+        {
+            "name": ASK_FOR_SECRET,
+            "description": "Ask an owner for a secret you need, like an API key or a token. It posts a card and \
+                returns at once. You never see the value: if they set it, it's in your environment under that \
+                name from your next start. Never ask for a secret in a message.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string", "description": "The environment variable it goes in, like OPENAI_API_KEY." },
+                    "why": { "type": "string", "description": "What you need it for, in a line." }
+                },
+                "required": ["name", "why"]
             }
         },
         {

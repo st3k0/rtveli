@@ -44,10 +44,16 @@ pub(crate) fn spawn(launch: &CodexLaunch, wake: Wake) -> io::Result<Session> {
     let (commands, command_rx) = mpsc::channel();
     let turn = Arc::new(Mutex::new(Turn::default()));
     let reader_turn = turn.clone();
-    let program =
-        Program::start(&launch.program, &["app-server".into()], &launch.cwd, &emit, move |conn, emit, msg| {
+    let program = Program::start(
+        &launch.program,
+        &["app-server".into()],
+        &launch.cwd,
+        &launch.env,
+        &emit,
+        move |conn, emit, msg| {
             dispatch(conn, emit, &reader_turn, msg);
-        })?;
+        },
+    )?;
     let thread_start = thread_start_params(&program.cwd, launch.model.as_deref(), launch.effort, &launch.mcp_servers);
     let conn = program.conn.clone();
     let resume = launch.resume.clone();
@@ -64,14 +70,19 @@ fn thread_start_params(cwd: &Path, model: Option<&str>, effort: Option<Effort>, 
         .iter()
         .map(|s| match s {
             McpServer::Stdio { name, command, args, env } => {
-                let env: Map<String, Value> = env.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
+                let env: Map<String, Value> = env.iter().map(|(k, v)| (k.to_string(), json!(v))).collect();
                 let mut server = json!({ "command": command.to_string_lossy(), "args": args, "env": env });
                 if name == crate::browse::NAME {
                     server["tool_timeout_sec"] = json!(crate::browse::TOOL_TIMEOUT_SECS);
                 }
                 (name.clone(), server)
             }
-            McpServer::Http { name, url } => (name.clone(), json!({ "url": url })),
+            McpServer::Http { name, url, headers } if headers.is_empty() => (name.clone(), json!({ "url": url })),
+            // Codex's streamable HTTP servers take headers as `http_headers`.
+            McpServer::Http { name, url, headers } => {
+                let headers: Map<String, Value> = headers.iter().map(|(k, v)| (k.to_string(), json!(v))).collect();
+                (name.clone(), json!({ "url": url, "http_headers": headers }))
+            }
         })
         .collect();
     let mut params = json!({
@@ -579,11 +590,23 @@ mod tests {
             name: "rtveli".into(),
             command: "/bin/rtveli".into(),
             args: vec!["--mcp".into()],
-            env: vec![("RTVELI_HUB_TOKEN".into(), "t".into())],
+            env: vec![("RTVELI_HUB_TOKEN".into(), "t".into())].into(),
         };
-        let remote = McpServer::Http { name: "docs".into(), url: "https://mcp.example.com/mcp".into() };
-        let params = thread_start_params(Path::new("/w"), Some("gpt-6-luna"), Some(Effort::Max), &[server, remote]);
+        let remote = McpServer::Http {
+            name: "docs".into(),
+            url: "https://mcp.example.com/mcp".into(),
+            headers: crate::Env::default(),
+        };
+        let signed = McpServer::Http {
+            name: "github".into(),
+            url: "https://api.githubcopilot.com/mcp/".into(),
+            headers: crate::Env::new([("Authorization".to_string(), "Bearer ghp-1".to_string())]),
+        };
+        let params =
+            thread_start_params(Path::new("/w"), Some("gpt-6-luna"), Some(Effort::Max), &[server, remote, signed]);
         assert_eq!(params["config"]["mcp_servers"]["docs"]["url"], "https://mcp.example.com/mcp");
+        assert!(params["config"]["mcp_servers"]["docs"].get("http_headers").is_none());
+        assert_eq!(params["config"]["mcp_servers"]["github"]["http_headers"]["Authorization"], "Bearer ghp-1");
         assert_eq!(params["config"]["model_reasoning_effort"], "xhigh");
         assert_eq!(params["model"], "gpt-6-luna");
         assert_eq!(params["config"]["mcp_servers"]["rtveli"]["args"], json!(["--mcp"]));

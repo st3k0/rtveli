@@ -477,6 +477,27 @@ const MIGRATIONS: &[&str] = &[
     END;
     ALTER TABLE agents ADD COLUMN threads_at_once INTEGER NOT NULL DEFAULT 3;
     "#,
+    // 35: the secrets vault. Each secret's name (an environment variable's, so unique as it is),
+    // whether every agent gets it or only those in secret_agents (which go with the agent), the
+    // hint people see, who set it and when, and its value sealed with the key in vault.key beside
+    // the database and bound to the row's id: a random nonce, then the ciphertext and its tag.
+    // A backup's copy has no sealed values (NULL), and neither has a row while it's first written.
+    r#"
+    CREATE TABLE secrets (
+        id          INTEGER PRIMARY KEY,
+        name        TEXT    NOT NULL UNIQUE,
+        everyone    INTEGER NOT NULL,
+        hint        TEXT    NOT NULL,
+        sealed      BLOB,
+        set_by      TEXT    NOT NULL,
+        updated_at  INTEGER NOT NULL
+    ) STRICT;
+    CREATE TABLE secret_agents (
+        secret_id   INTEGER NOT NULL REFERENCES secrets(id) ON DELETE CASCADE,
+        agent_id    INTEGER NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+        PRIMARY KEY (secret_id, agent_id)
+    ) STRICT, WITHOUT ROWID;
+    "#,
 ];
 
 /// The schema version this build writes.
