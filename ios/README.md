@@ -42,11 +42,13 @@ has **Help**: the documentation, reporting a problem, and what's new. For owners
 has **Secrets**: the list (each name with `••••` and its last four characters, who can use it, and
 "Set it again" for one whose value can't be read), adding one (a name, a value hidden unless you
 tap the eye, and **Every agent** or chosen agents), tapping one to replace its value, and swiping
-to delete it. Holding a chat, an agent or a workflow opens its menu, as a right-click does on the
+to delete it. Settings lists each provider's **Accounts** too: its own sign-in first, then the
+accounts added to it, each with its plan used and **In use** or **Limit reached · back at 3:00 PM**;
+owners swipe to remove one and use Edit to change their order. Holding a chat, an agent or a workflow opens its menu, as a right-click does on the
 desktop; owners can edit an agent (its look, name, instructions, provider, model, folder, branch,
 planning, **Compact its context**, **What it may do** and, on a server, who may ask it; the rest stays as it was) or a channel from that menu or the details' … menu. Not yet: the task board, branch
 review (and merging a thread), editing workflows (and their templates, import, export and **Run
-from this step**), budgets and people; renaming a secret, changing who can use it, and typing a Marketplace app's
+from this step**), budgets and people; adding and editing accounts; renaming a secret, changing who can use it, and typing a Marketplace app's
 missing keys as you add it (the phone points to Settings → Secrets); for threads, the **Threads at once** setting, the threads
 in a chat's details and the strip's rows for them.
 

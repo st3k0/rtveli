@@ -10,10 +10,12 @@ use rtveli_core::{Command, Outcome, SessionEvent};
 
 use crate::app::App;
 
+pub(crate) mod accounts;
 pub(crate) mod kinds;
 pub(crate) mod secrets;
 pub(crate) mod threads;
 pub(crate) mod triggers;
+pub use accounts::{accounts, accounts_form, accounts_sign_in};
 pub use kinds::{workflow_kinds, workflow_kinds_narrow, workflow_split, workflow_split_live, workflow_waiting_wait};
 pub use secrets::{
     agent_editor_key_new, market_keys, secret_ask, secrets, secrets_edit, secrets_empty, secrets_restored,
@@ -164,6 +166,9 @@ pub const SCENES: &[Scene] = &[
     ("usage", usage),
     ("activity", activity),
     ("providers", providers),
+    ("accounts", accounts),
+    ("accounts-sign-in", accounts_sign_in),
+    ("accounts-form", accounts_form),
     ("people", people),
     ("phones", phones),
     ("light", light),

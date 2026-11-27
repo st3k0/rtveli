@@ -45,9 +45,12 @@ impl Core {
         self.restart(agent, &reason, &note, None);
     }
 
-    /// A turn in `key` hit the provider's plan limit: carry on with the agent's fallback, or
-    /// say how to set one up.
+    /// A turn in `key` hit the provider's plan limit: carry on with another account of the
+    /// provider, else with the agent's fallback, or say how to set one up.
     pub(super) fn fall_back(&mut self, key: SessionKey, limit: &str, run: Option<RunAt>) {
+        if self.next_account(key, limit, Some(run)) {
+            return;
+        }
         let Some(agent) = self.agent(key.agent).cloned() else { return };
         let name = agent.name().to_string();
         let current = self.provider_of(&agent).describe();
@@ -82,6 +85,9 @@ impl Core {
     /// A compaction in `key` hit the provider's plan limit: as [`Core::fall_back`], but there's no
     /// work of its own to carry on with on the fallback.
     pub(super) fn fall_back_between_turns(&mut self, key: SessionKey, limit: &str) {
+        if self.next_account(key, limit, None) {
+            return;
+        }
         let Some(agent) = self.agent(key.agent).cloned() else { return };
         let name = agent.name().to_string();
         let current = self.provider_of(&agent).describe();
@@ -108,7 +114,13 @@ impl Core {
     /// End the agent's sessions and start its interrupted work again, first in line, with
     /// `reason` for the agent and `note` for the channel. `ended` is a turn that already ended
     /// but should run again (the one that hit a limit).
-    fn restart(&mut self, agent: AgentId, reason: &str, note: &str, ended: Option<(SessionKey, Option<RunAt>)>) {
+    pub(super) fn restart(
+        &mut self,
+        agent: AgentId,
+        reason: &str,
+        note: &str,
+        ended: Option<(SessionKey, Option<RunAt>)>,
+    ) {
         let mut again: Vec<(SessionKey, u8, Option<RunAt>, Option<rtveli_model::MessageId>)> = Vec::new();
         for (key, live) in self.live.iter_mut().filter(|(k, l)| k.agent == agent && l.is_working()) {
             // The run (and the task, by its message) goes with the work: ending the session must

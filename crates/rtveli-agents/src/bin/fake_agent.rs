@@ -16,7 +16,9 @@
 //!   until it's stopped;
 //! - it offers the models `fake-1` (default) and `fake-2`; once one is chosen, replies end with
 //!   `[model]`;
-//! - started with `--limited`, every turn fails the way a plan out of credit does;
+//! - started with `--limited`, every turn fails the way a plan out of credit does; with
+//!   `--limited-unless <VAR>`, only when the environment variable `VAR` isn't set (an account's
+//!   token, which Rtveli puts there);
 //! - started with `--resumable`, it picks up any session asked for (`session/resume`);
 //! - started with `--steerable`, it takes words into a turn waiting for permission
 //!   (`_session/steering`) and ends that reply with ` Steered: <words>`;
@@ -38,7 +40,7 @@ fn main() -> io::Result<()> {
     let options = Options {
         persona: Persona::Echo,
         delay: Duration::from_millis(delay),
-        limited: std::env::args().any(|a| a == "--limited"),
+        limited: std::env::args().any(|a| a == "--limited") || limited_unless(),
         resumable: std::env::args().any(|a| a == "--resumable"),
         mcp_http: std::env::args().any(|a| a == "--mcp-http"),
         steerable: std::env::args().any(|a| a == "--steerable"),
@@ -46,6 +48,14 @@ fn main() -> io::Result<()> {
     };
     eprintln!("fake agent ready");
     scripted::run(BufReader::new(io::stdin().lock()), io::stdout().lock(), &options)
+}
+
+/// `--limited-unless <VAR>` without `VAR` set: this sign-in is out of credit.
+fn limited_unless() -> bool {
+    let args: Vec<String> = std::env::args().collect();
+    args.windows(2)
+        .find(|pair| pair[0] == "--limited-unless")
+        .is_some_and(|pair| !std::env::var(&pair[1]).is_ok_and(|v| !v.is_empty()))
 }
 
 /// What `/compact` does, from the arguments.

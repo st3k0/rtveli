@@ -414,7 +414,38 @@ impl Workspace for Remote {
     }
 
     fn plan_usage(&self, kind: ProviderKind) -> &[rtveli_core::model::UsageWindow] {
-        self.state.snapshot.plan_usage.iter().find(|u| u.kind == kind).map_or(&[], |u| u.windows.as_slice())
+        self.plan_usage_of(kind, self.account_in_use(kind))
+    }
+
+    fn plan_usage_of(
+        &self,
+        kind: ProviderKind,
+        account: Option<rtveli_core::model::AccountId>,
+    ) -> &[rtveli_core::model::UsageWindow] {
+        let usage = &self.state.snapshot.plan_usage;
+        usage.iter().find(|u| u.kind == kind && u.account == account).map_or(&[], |u| u.windows.as_slice())
+    }
+
+    fn accounts(&self) -> Vec<rtveli_core::model::Account> {
+        self.state.snapshot.accounts.iter().map(|a| a.account.clone()).collect()
+    }
+
+    fn account_limit(
+        &self,
+        kind: ProviderKind,
+        account: Option<rtveli_core::model::AccountId>,
+    ) -> Option<rtveli_core::model::Timestamp> {
+        let snapshot = &self.state.snapshot;
+        let until = match account {
+            Some(id) => snapshot.accounts.iter().find(|a| a.account.id == id).and_then(|a| a.limited_until),
+            None => snapshot.own_sign_ins.iter().find(|o| o.kind == kind).and_then(|o| o.limited_until),
+        };
+        until.filter(|&at| at > rtveli_core::model::Timestamp::now())
+    }
+
+    fn account_in_use(&self, kind: ProviderKind) -> Option<rtveli_core::model::AccountId> {
+        let snapshot = &self.state.snapshot;
+        snapshot.accounts.iter().find(|a| a.account.kind == kind && a.in_use).map(|a| a.account.id)
     }
 
     fn loading_models(&self, kind: ProviderKind) -> bool {

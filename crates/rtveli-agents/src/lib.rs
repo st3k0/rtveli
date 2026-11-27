@@ -28,5 +28,5 @@ pub use launch::{
     AcpLaunch, CLAUDE_ACP_PACKAGE, CODEX_PROGRAM, CodexLaunch, Env, GEMINI_CLI_PACKAGE, HttpApi, HttpLaunch, Launch,
     LaunchError, McpServer, OLLAMA_DEFAULT_URL,
 };
-pub use limits::is_limit_error;
+pub use limits::{is_limit_error, limit_resets_at};
 pub use session::{Session, Wake, spawn};

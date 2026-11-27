@@ -24,7 +24,7 @@ struct PlanLimitsView: View {
     @Environment(WorkspaceStore.self) private var store
 
     var body: some View {
-        let usage = store.snapshot?.planUsage ?? []
+        let usage = store.snapshot?.planInUse ?? []
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {

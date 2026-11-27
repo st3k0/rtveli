@@ -7,7 +7,7 @@ use rune::{El, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Checkbox, Kit, TextInput};
 
 use super::{card, divided, list_card, section};
-use crate::app::{App, HOOK_COPIED, INVITE_COPIED, Secret};
+use crate::app::{App, HOOK_COPIED, INVITE_COPIED};
 use crate::ui::style;
 use crate::ui::{avatar, form, icons};
 
@@ -76,7 +76,7 @@ pub fn people(app: &App, k: &Kit) -> El {
                     "{name}'s link. Send it privately: it's shown only now, and works until you remove them.",
                     &[("name", &secret.name)],
                 ),
-                secret,
+                &secret.address,
                 app.copied.as_deref() == Some(INVITE_COPIED),
                 App::copy_invite,
                 k,
@@ -184,7 +184,7 @@ pub fn webhooks(app: &App, k: &Kit) -> El {
                 "The address for \u{201c}{name}\u{201d}. Keep it secret: anyone with it can put tasks on the board. It's shown only now.",
                 &[("name", &secret.name)],
             ),
-            secret,
+            &secret.address,
             app.copied.as_deref() == Some(HOOK_COPIED),
             App::copy_hook,
             k,
@@ -204,11 +204,12 @@ pub fn webhooks(app: &App, k: &Kit) -> El {
     section(mark("Webhooks"), col().w_full().gap(10.0).child(intro).child(list).child(body), k)
 }
 
-/// A secret just made: what it is, then the address in one line with Copy.
+/// Something to copy: what it is, then `shown` in one line with Copy. A secret address just
+/// made, or a command to run.
 pub(in crate::ui) fn shown_once(
     key: &str,
     note: &str,
-    secret: &Secret,
+    shown: &str,
     copied: bool,
     copy: fn(&mut App, &mut Tx),
     k: &Kit,
@@ -233,7 +234,7 @@ pub(in crate::ui) fn shown_once(
                         .radius(8.0)
                         .fill(k.c.surface_base)
                         .border(1.0, k.c.border_weak)
-                        .child(text(secret.address.clone()).font(k.ty.mono).color(k.c.text_base).truncate().shrink()),
+                        .child(text(shown.to_string()).font(k.ty.mono).color(k.c.text_base).truncate().shrink()),
                 )
                 .child(
                     Button::new(if copied { tr("Copied") } else { tr("Copy") })

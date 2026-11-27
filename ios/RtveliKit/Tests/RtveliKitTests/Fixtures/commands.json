@@ -408,6 +408,35 @@
     "secret": 2
   },
   {
+    "command": "save_account",
+    "kind": "claude_code",
+    "name": "Work",
+    "sign_in": {
+      "kind": "folder",
+      "path": ""
+    }
+  },
+  {
+    "command": "save_account",
+    "id": 3,
+    "kind": "custom",
+    "name": "Spare",
+    "sign_in": {
+      "kind": "secret",
+      "secret": 4,
+      "variable": "POOL_KEY"
+    }
+  },
+  {
+    "command": "remove_account",
+    "id": 3
+  },
+  {
+    "command": "move_account",
+    "id": 2,
+    "to": 0
+  },
+  {
     "command": "answer_secret_ask",
     "channel": 1,
     "message": 121,

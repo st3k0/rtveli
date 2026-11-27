@@ -115,10 +115,23 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
     #expect(lines?.path?.map(\.thread) == [nil, 1, 2])
     #expect(snapshot.skills.map(\.name) == ["review"])
 
-    // How much of each provider's plan is used.
+    // How much of each account's plan is used: the account in use first, so the pill shows it.
     #expect(snapshot.planUsage == [
-        ProviderUsage(kind: "claude_code", windows: [UsageWindow(label: "5-hour", usedPercent: 42.5, resetsAt: 1_762_862_400_000)])
+        ProviderUsage(kind: "claude_code", account: 2, windows: [UsageWindow(label: "5-hour", usedPercent: 42.5, resetsAt: 1_762_862_400_000)]),
+        ProviderUsage(kind: "claude_code", windows: [UsageWindow(label: "5-hour", usedPercent: 100, resetsAt: 1_762_860_600_000)]),
     ])
+    #expect(snapshot.planInUse.map(\.account) == [2])
+    #expect(snapshot.plan("claude_code", account: nil)?.windows.first?.usedPercent == 100)
+
+    // Accounts: each provider's own sign-in first, then those added to it, in order.
+    #expect(snapshot.accounts.map(\.account.name) == ["Work", "Spare"])
+    #expect(snapshot.accounts[0].account.signIn == .folder(path: "/srv/rtveli/accounts/claude_code-work"))
+    #expect(snapshot.accounts[0].inUse && snapshot.accounts[0].limitedUntil == nil)
+    #expect(snapshot.accounts[0].signInCommand?.command == "CLAUDE_CONFIG_DIR='/srv/rtveli/accounts/claude_code-work' claude")
+    #expect(snapshot.accounts[1].account.signIn == .secret(4) && snapshot.accounts[1].signInCommand == nil)
+    #expect(snapshot.ownSignIns.map(\.kind) == ["claude_code", "codex"])
+    #expect(snapshot.ownSignIn("claude_code")?.limitedUntil == 1_762_860_600_000 && snapshot.ownSignIn("codex")?.inUse == true)
+    #expect(snapshot.accountInUse("claude_code") == 2 && snapshot.accountInUse("codex") == nil)
 
     // Side questions: only the reader's, with the answer as far as it's come.
     #expect(snapshot.sideQuestions == [
@@ -403,6 +416,10 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
         .scopeSecret(secret: 1, scope: .all),
         .renameSecret(secret: 1, name: "GH_TOKEN"),
         .deleteSecret(secret: 2),
+        .saveAccount(kind: "claude_code", name: "Work", signIn: .folder(path: "")),
+        .saveAccount(id: 3, kind: "custom", name: "Spare", signIn: .secret(4, variable: "POOL_KEY")),
+        .removeAccount(id: 3),
+        .moveAccount(id: 2, to: 0),
         .answerSecretAsk(channel: 1, message: 121, answer: .set(value: "sntrys_example_not_real", every: true)),
         .answerSecretAsk(channel: 1, message: 122, answer: .keep),
         .answerSecretAsk(channel: 1, message: 122, answer: .no),
@@ -423,7 +440,7 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
             .done, .other("AgentCreated"), .channelCreated(8), .other("WorkflowCreated"), .workflowHook(workflow: 3, token: "9c2e"),
             .other("RunStarted"),
             .other("TaskCreated"), .other("HookCreated"), .other("Imported"), .sent(to: [1, 2]), .sent(to: []),
-            .threadStarted(4),
+            .threadStarted(4), .accountSaved(2),
         ])
 }
 

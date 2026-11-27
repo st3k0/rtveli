@@ -227,6 +227,8 @@ pub(crate) struct Live {
     pages: bool,
     /// The provider's limit message, when this turn hit the plan's limit.
     pub(super) limit: Option<String>,
+    /// The provider account it signed in with; `None`: the computer's own sign-in.
+    pub(super) account: Option<rtveli_model::AccountId>,
     /// The workflow run, and its step, this turn is.
     pub(super) run: Option<RunAt>,
     /// How the last turn ended.
@@ -336,6 +338,7 @@ impl Live {
             browser: false,
             pages: false,
             limit: None,
+            account: None,
             run: None,
             last_stop: None,
             resuming: false,
@@ -887,7 +890,10 @@ impl Core {
             None => self.workplace(&agent, key.channel),
         };
         ensure_folder(&place)?;
-        // The agent's last session here, on this kind of provider, to pick up again.
+        // The account the provider's pool gives now, signed in over the agent's secrets.
+        let (launch_env, account) = self.session_env(agent.id, provider.kind());
+        // The agent's last session here, on this kind of provider and account, to pick up again:
+        // a session lives in its account's settings, where another can't find it.
         let saved = match key.thread {
             Some(thread) => self.store.saved_thread_session(key.agent, thread)?,
             None => self.store.saved_session(key.agent, key.channel)?,
@@ -895,16 +901,21 @@ impl Core {
         // Notes it wrote before being started afresh hold on any provider; such a session has no id
         // to pick up.
         let notes = saved.as_ref().and_then(|s| s.notes.clone());
-        let saved = saved.filter(|s| s.provider == provider.kind().id() && !s.session_id.is_empty());
+        let saved =
+            saved.filter(|s| s.provider == provider.kind().id() && s.account == account && !s.session_id.is_empty());
         // The secrets it may have, in its program's environment and its own MCP servers'; a chat
-        // API looks its key up there first.
+        // API looks its key up there first. Only its program gets the account's sign-in: its own
+        // servers get those names set empty, since the program would pass its environment on.
         let env = self.env_for(agent.id);
+        let sign_in_only = rtveli_agents::Env::new(
+            launch_env.iter().filter(|(name, _)| env.get(name).is_none()).map(|(n, v)| (n.to_string(), v.to_string())),
+        );
         let native = self.native_access(&agent);
         let mut launch = Launch::for_provider(&provider, &place)?
             .with_access(native)
             .with_effort(agent.spec.effort)
             .with_resume(saved.as_ref().map(|s| s.session_id.clone()))
-            .with_env(env.clone());
+            .with_env(launch_env.clone());
         // Its own MCP servers, read before the team's token is handed out so a bad one fails
         // first, and given after Rtveli's. Chat-only providers take none.
         let own: Vec<rtveli_agents::McpServer> = if provider.has_tools() {
@@ -918,8 +929,8 @@ impl Core {
             && provider.has_tools()
         {
             let new = rtveli_hub::new_token().map_err(|e| CoreError::Io(e.to_string()))?;
-            launch =
-                launch.with_mcp_server(Core::without_secrets(team.server(&new, pages, key.thread.is_some()), &env));
+            launch = launch
+                .with_mcp_server(Core::without_secrets(team.server(&new, pages, key.thread.is_some()), &launch_env));
             team.tokens.insert(new.clone(), key);
             token = Some(new);
         }
@@ -927,8 +938,8 @@ impl Core {
         if agent.spec.uses_browse() && provider.has_tools() {
             match self.browse_program() {
                 Some(program) => {
-                    launch =
-                        launch.with_mcp_server(Core::without_secrets(rtveli_agents::browse::server(program), &env));
+                    launch = launch
+                        .with_mcp_server(Core::without_secrets(rtveli_agents::browse::server(program), &launch_env));
                     browser = true;
                 }
                 None => {
@@ -945,7 +956,7 @@ impl Core {
         }
         for server in own {
             if let Some(server) = self.ready_server(key, server, &env) {
-                launch = launch.with_mcp_server(server);
+                launch = launch.with_mcp_server(Core::without_secrets(server, &sign_in_only));
             }
         }
         let session = match rtveli_agents::spawn(&launch, self.waker()) {
@@ -957,7 +968,7 @@ impl Core {
                 return Err(super::start_error(provider.kind(), &e));
             }
         };
-        tracing::info!(agent = %key.agent, channel = %key.channel, thread = ?key.thread, provider = %provider.describe(), "session starting");
+        tracing::info!(agent = %key.agent, channel = %key.channel, thread = ?key.thread, provider = %provider.describe(), ?account, "session starting");
         if let Some(conversation) = self.conversations.get_mut(&key.at()) {
             conversation.end_session(key.agent);
         }
@@ -977,6 +988,7 @@ impl Core {
                 access,
                 native,
                 place,
+                account,
                 ..Live::new()
             },
         );
@@ -1526,6 +1538,7 @@ impl Core {
                         session_id,
                         seen: live.seen,
                         notes: live.notes.clone(),
+                        account: live.account,
                     };
                     match key.thread {
                         Some(thread) => store.save_thread_session(key.agent, thread, &saved)?,
@@ -1688,7 +1701,8 @@ impl Core {
             }
             SessionEvent::PlanUsage(windows) => {
                 if let Some(kind) = kind {
-                    rtveli_model::UsageWindow::merge(self.plan_usage.entry(kind).or_default(), windows);
+                    let at = (kind, live.account);
+                    rtveli_model::UsageWindow::merge(self.plan_usage.entry(at).or_default(), windows);
                 }
             }
             SessionEvent::Notice(text) => {

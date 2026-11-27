@@ -22,9 +22,24 @@ pub fn is_limit_error(message: &str) -> bool {
     LIMIT_PHRASES.iter().any(|phrase| message.contains(phrase))
 }
 
+/// When a limit ends, as Unix seconds, if the message says: Claude's
+/// "Claude AI usage limit reached|1794063600".
+pub fn limit_resets_at(message: &str) -> Option<i64> {
+    let (_, after) = message.rsplit_once('|')?;
+    let digits: String = after.trim().chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn claude_says_when_its_limit_ends() {
+        assert_eq!(limit_resets_at("Claude AI usage limit reached|1794063600"), Some(1_794_063_600));
+        assert_eq!(limit_resets_at("5-hour limit reached ∙ resets 3pm"), None);
+        assert_eq!(limit_resets_at("limit | soon"), None);
+    }
 
     #[test]
     fn plan_limits_are_recognised() {

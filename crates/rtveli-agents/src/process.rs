@@ -52,9 +52,9 @@ impl Program {
         let mut command = Command::new(program);
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        env.apply(&mut command);
         let mut child = command
             .args(args)
-            .envs(env.iter())
             .current_dir(&cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

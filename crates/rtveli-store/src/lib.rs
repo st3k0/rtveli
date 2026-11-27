@@ -3,6 +3,7 @@
 //! The database is the source of truth for agents, channels and history. Providers keep their
 //! own sessions, but those are disposable: a new session is rebuilt from what is stored here.
 
+mod accounts;
 mod activity;
 mod agents;
 mod attachments;
@@ -60,6 +61,8 @@ pub enum StoreError {
     Skill(#[from] rtveli_model::SkillError),
     #[error(transparent)]
     Secret(#[from] rtveli_model::SecretError),
+    #[error(transparent)]
+    Account(#[from] rtveli_model::AccountError),
     #[error("Could not keep the secret: {0}")]
     Seal(String),
     #[error("A direct channel belongs to its agent and changes with it.")]

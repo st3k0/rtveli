@@ -3,6 +3,7 @@
 //! lives (on this computer, the phones that may connect; on a server, its people), the providers agents run on, skills, the team's memory,
 //! permission rules, a server's webhooks, and Rtveli itself.
 
+mod accounts;
 mod activity;
 mod general;
 pub(in crate::ui) mod people;
@@ -27,7 +28,9 @@ pub fn view(app: &App, k: &Kit) -> El {
             Place::Here => vec![workspace(app, k), phones::view(app, k)],
             Place::Server { .. } => vec![workspace(app, k), people::people(app, k)],
         },
-        SettingsTab::Providers => vec![providers(app, k), browser(app, k)],
+        SettingsTab::Providers => {
+            accounts::view(app, k).into_iter().chain([providers(app, k), browser(app, k)]).collect()
+        }
         SettingsTab::Secrets => secrets::view(app, k),
         SettingsTab::Skills => vec![section(mark("Skills"), card(k).child(super::skills::view(app, k)), k)],
         SettingsTab::Memory => {
@@ -41,12 +44,17 @@ pub fn view(app: &App, k: &Kit) -> El {
     form::page(&format!("settings-page-{}", tab.id()), tab.label(), fields, k)
 }
 
-/// What General settings draws over the page: its open language list.
+/// What a part of Settings draws over the page: General's open language list, or a menu or
+/// list of Providers' accounts.
 pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
-    if app.pane != Pane::Settings || shown(app) != SettingsTab::General {
+    if app.pane != Pane::Settings {
         return Vec::new();
     }
-    general::overlays(app, k)
+    match shown(app) {
+        SettingsTab::General => general::overlays(app, k),
+        SettingsTab::Providers => accounts::overlays(app, k),
+        _ => Vec::new(),
+    }
 }
 
 /// The tab to show: the chosen one, unless it isn't offered here (webhooks off a server).
@@ -350,7 +358,19 @@ fn providers(app: &App, k: &Kit) -> El {
                     )
                     .child(text(tr(hint(kind))).font(k.ty.small).color(k.c.text_muted).wrap().w_full())
                     .children(super::plan_usage_text(app, kind).map(|usage| {
-                        text(trf("Plan used: {usage}", &[("usage", &usage)]))
+                        // The account new sessions use, named when it isn't the own sign-in.
+                        let on = app
+                            .core
+                            .account_in_use(kind)
+                            .and_then(|id| app.core.accounts().into_iter().find(|a| a.id == id));
+                        let line = match on {
+                            Some(account) => trf(
+                                "Plan used on \u{201c}{account}\u{201d}: {usage}",
+                                &[("account", &account.name), ("usage", &usage)],
+                            ),
+                            None => trf("Plan used: {usage}", &[("usage", &usage)]),
+                        };
+                        text(line)
                             .key(format!("provider-usage-{}", kind.id()))
                             .font(k.ty.small_medium)
                             .color(k.c.text_base)

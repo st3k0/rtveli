@@ -8,8 +8,9 @@ whole village works together.
 folder. Put them in channels and `@mention` them. They hand work to each other through Rtveli's team
 tools, and replies stream in under each agent's avatar, with its steps folded into one line and its
 diffs inline. Move an agent to another provider at any
-time, even mid-task, and it carries on; give it a fallback, and it moves there by itself when its plan
-hits a limit. Save **workflows**: steps for agents with approval gates, run by hand, on a schedule
+time, even mid-task, and it carries on. Add a second plan to a provider, and agents carry on with it
+when the first hits its limit; give an agent a fallback, and it moves there by itself when every plan
+it has is at its limit. Save **workflows**: steps for agents with approval gates, run by hand, on a schedule
 ("every Monday at 9:00, write the harvest notes") or when an issue is opened on GitHub. Everything is stored in SQLite, so history and
 waiting approvals survive a restart. Or run it on a **server** for your team: `rtveli-server` serves a
 web client where teammates, each with their own invite link, share channels with the agents. And
@@ -400,14 +401,17 @@ cargo run -p rtveli-app
   While it runs the agent shows **Compacting its context**, and its About card shows the last
   compaction and when it compacts by itself ("Compacts by itself at 80% full"). Stop, Pause and
   budgets hold it as they do a turn (it never uses up an owner's Continue once); if its plan hits
-  its limit while compacting, the agent moves to its fallback, or the chat says how to set one;
+  its limit while compacting, the agent moves to the provider's next account, or to its fallback, or
+  the chat says how to set one;
   and what it spends counts in Usage.
   Rtveli compacts a chat-API agent by itself only when the server's model list says how big its
   context is (Ollama's doesn't), and its About card says so. Side answers aren't compacted. In both
   clients and on the phone.
 - **Plan usage.** How much of your Claude Code and Codex plans is used, window by window (the five
   hours, the week, the month) with when each starts again, as the providers report it: a ring
-  around each provider's mark on the rail, and the numbers in Settings.
+  around each provider's mark on the rail, and the numbers in Settings. Each account has its own:
+  the ring follows the account new sessions use, and Settings → Providers → **Accounts** shows every
+  account's.
 - **Skills.** Start a message with `/review src/session.rs` and the agents it goes to follow the
   skill's instructions, with the rest as what it's for. Typing `/` lists them. Three come with
   Rtveli (`/review`, `/fix-tests`, `/explain`); write your own in Settings.
@@ -505,7 +509,37 @@ cargo run -p rtveli-app
   a scripted teammate that answers without spending a plan.
 - **Moving and falling back.** Change an agent's provider in its settings, even while it works: its
   sessions stop, and the work it was doing starts again on the new provider, with the conversation so
-  far. With a fallback set, an agent whose plan hits its limit moves there by itself and carries on.
+  far. With a fallback set, an agent whose plan hits its limit on every account of its provider moves
+  there by itself and carries on.
+- **More accounts per provider.** Have a second Claude plan, another ChatGPT plan for Codex, or a
+  second Gemini sign-in? Add it in Settings → Providers → **Accounts** (owners). **Add a Claude Code
+  account** asks for a name ("Work") and what it **Signs in with**: **Its own folder**, or **A token
+  or key from Secrets** (for Claude Code a token from `claude setup-token` or an Anthropic API key;
+  for Gemini a Gemini API key). Codex signs in only with its own folder, and a custom command only
+  with a secret, in the variable you name. Leave the folder empty and Rtveli makes one in its data
+  folder (`accounts/claude_code-work`). Once the account is added, the form shows what to run in a
+  terminal to sign in there, with **Copy**: `CLAUDE_CONFIG_DIR='…' claude`, then type `/login`;
+  `CODEX_HOME='…' codex login`; or `GEMINI_CLI_HOME='…' gemini`, then choose how to sign in (on
+  Windows, the same in PowerShell). Sign in before the account is needed: Rtveli moves to it only
+  when an account before it hits its limit.
+
+  Each provider's list starts with **This computer's sign-in** (on a server, **The server's
+  sign-in**), then the accounts you added, in the order you set with **Move up** and **Move down**.
+  New sessions use the first that hasn't reached its plan's limit; each row shows its plan used and
+  says **In use** or **Limit reached · back at 3:00 PM**. When a turn hits the limit, that account
+  rests until the time the provider gives, or else until its full plan window starts again, or else
+  for an hour, and the agent carries on with the next account, on the same provider and model, from
+  where it stopped: "Ada's Claude Code plan hit its limit on “This computer's sign-in”, so Ada
+  carries on with the account “Work”." A saved session stays with its account, so on the new one
+  the agent starts afresh with the conversation so far. Only when every account is at its limit
+  does the agent's fallback take over. **Edit** and save an account, and it's tried again at once;
+  **Remove** it, and agents working on it move to the next. A secret an account signs in with can't
+  be deleted until the account is removed. An account's sign-in goes to the agent's program only:
+  the provider's other sign-ins (`ANTHROPIC_API_KEY` beside a Claude Code folder, say) are left out,
+  and neither Rtveli's team tools, Browse nor the agent's own MCP servers get any of it. Members see
+  the accounts and where each stands, but not their folders, sign-in commands or which secret they
+  use. In the desktop app and the web client; on the phone,
+  the list, with Remove and Move.
 
 - **Workflows** run in a channel. A step asks an agent to do something (the next step waits for its
   turn to end), waits for your approval (a card with Approve and Reject), lets an agent decide,
@@ -777,5 +811,10 @@ How the pieces fit, and why: [docs/architecture.md](docs/architecture.md). Conve
   isn't listed in Waiting on you.
 - **Dictation on the desktop** hasn't been tried with a real voice yet: depending on how macOS
   hands the words over, the last few might not reach the message box.
+- **Accounts' limits** are kept only while Rtveli runs. After a restart an account at its limit is
+  tried again, and the first turn that hits the limit sets it resting again.
+- **More accounts per provider** haven't been tried with a second real plan yet: the moves are tested
+  against the fake agent, but whether each provider's program honours its own folder or token the
+  way its docs say is still to be seen.
 - Only tested on macOS so far. The server's Docker image and systemd unit are written but not yet
   tried on a real Linux machine.

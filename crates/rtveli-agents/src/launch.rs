@@ -18,18 +18,23 @@ pub const HERMES_PROGRAM: &str = "hermes";
 /// Where Ollama listens unless `OLLAMA_HOST` says otherwise.
 pub const OLLAMA_DEFAULT_URL: &str = "http://localhost:11434";
 
-/// Environment variables Rtveli adds for a program it starts: secrets from the vault. Its `Debug`
-/// shows the names only, so a launch can be logged without its values.
+/// Environment variables Rtveli adds for a program it starts: secrets from the vault, and an
+/// account's sign-in. Names in `unset` are taken out of what the program would inherit, for a
+/// sign-in that another variable would override (an empty value isn't always read as unset). Its
+/// `Debug` shows the names only, so a launch can be logged without its values.
 #[derive(Clone, Default, PartialEq, Eq)]
-pub struct Env(Vec<(String, String)>);
+pub struct Env {
+    vars: Vec<(String, String)>,
+    unset: Vec<String>,
+}
 
 impl Env {
     pub fn new(vars: impl IntoIterator<Item = (String, String)>) -> Env {
-        Env(vars.into_iter().collect())
+        Env { vars: vars.into_iter().collect(), unset: Vec::new() }
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.0.iter().map(|(name, value)| (name.as_str(), value.as_str()))
+        self.vars.iter().map(|(name, value)| (name.as_str(), value.as_str()))
     }
 
     pub fn get(&self, name: &str) -> Option<&str> {
@@ -37,11 +42,41 @@ impl Env {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.vars.is_empty() && self.unset.is_empty()
     }
 
     pub fn push(&mut self, name: impl Into<String>, value: impl Into<String>) {
-        self.0.push((name.into(), value.into()));
+        self.vars.push((name.into(), value.into()));
+    }
+
+    /// Set `name` to `value`, replacing what it had.
+    pub fn set(&mut self, name: impl Into<String>, value: impl Into<String>) {
+        let name = name.into();
+        self.vars.retain(|(n, _)| *n != name);
+        self.unset.retain(|n| *n != name);
+        self.vars.push((name, value.into()));
+    }
+
+    /// Leave `name` out of the program's environment, even where Rtveli itself has it.
+    pub fn unset(&mut self, name: impl Into<String>) {
+        let name = name.into();
+        self.vars.retain(|(n, _)| *n != name);
+        if !self.unset.contains(&name) {
+            self.unset.push(name);
+        }
+    }
+
+    /// The names left out of the program's environment.
+    pub fn unset_names(&self) -> impl Iterator<Item = &str> {
+        self.unset.iter().map(String::as_str)
+    }
+
+    /// Give a command this environment: the names left out, then the variables.
+    pub fn apply(&self, command: &mut std::process::Command) {
+        for name in &self.unset {
+            command.env_remove(name);
+        }
+        command.envs(self.iter());
     }
 
     /// Hides these values in text, by name.
@@ -52,13 +87,14 @@ impl Env {
 
 impl From<Vec<(String, String)>> for Env {
     fn from(vars: Vec<(String, String)>) -> Env {
-        Env(vars)
+        Env::new(vars)
     }
 }
 
 impl std::fmt::Debug for Env {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_list().entries(self.0.iter().map(|(name, _)| name)).finish()
+        let unset = self.unset.iter().map(|name| format!("-{name}"));
+        f.debug_list().entries(self.vars.iter().map(|(name, _)| name.clone()).chain(unset)).finish()
     }
 }
 
@@ -307,6 +343,20 @@ fn ollama_url() -> String {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    #[test]
+    fn a_name_left_out_is_gone_from_the_program_even_when_rtveli_has_it() {
+        let mut env = super::Env::new([("KEEP".to_string(), "kept".to_string())]);
+        env.unset("HOME");
+        env.unset("KEEP_TOO");
+        env.set("KEEP_TOO", "back");
+        let mut command = std::process::Command::new("sh");
+        command.args(["-c", r#"printf '%s|%s|%s' "${HOME-unset}" "$KEEP" "$KEEP_TOO""#]);
+        env.apply(&mut command);
+        let out = command.output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "unset|kept|back");
+    }
+
     use super::*;
 
     fn acp(launch: Launch) -> AcpLaunch {

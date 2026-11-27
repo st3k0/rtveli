@@ -8,9 +8,10 @@ use super::Core;
 use crate::command::{CoreError, Outcome};
 
 impl Core {
-    /// How much of the provider's plan is used, as its sessions last said (empty until one does).
+    /// How much of the provider's plan is used on the account new sessions use now (see
+    /// [`Core::account_in_use`]), as its sessions last said (empty until one does).
     pub fn plan_usage(&self, kind: ProviderKind) -> &[rtveli_model::UsageWindow] {
-        self.plan_usage.get(&kind).map_or(&[], Vec::as_slice)
+        self.plan_usage_of(kind, self.account_in_use(kind))
     }
 
     /// Whether the provider's models are being asked for.
@@ -47,7 +48,8 @@ impl Core {
                         true
                     }
                     SessionEvent::PlanUsage(windows) => {
-                        rtveli_model::UsageWindow::merge(self.plan_usage.entry(kind).or_default(), windows);
+                        // A probe signs in as the computer does.
+                        rtveli_model::UsageWindow::merge(self.plan_usage.entry((kind, None)).or_default(), windows);
                         changed = true;
                         false
                     }

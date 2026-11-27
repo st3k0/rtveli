@@ -17,6 +17,7 @@ use crate::app::{App, Pane, Places};
 use crate::{poll, scenes, ui};
 
 mod access;
+mod accounts;
 mod canvas_multi;
 mod compaction;
 mod run_path;
@@ -133,6 +134,15 @@ fn every_scene_lays_out_its_parts() {
     assert_on_screen(
         &preview(scenes::compaction),
         &["team-strip", "team-1", "details-now", "usage", "about-compact", "about-compacted", "about-compact-at"],
+    );
+    assert_on_screen(
+        &preview(scenes::accounts),
+        &["accounts-intro", "accounts-claude_code", "account-own-claude_code", "accounts-codex", "account-new-codex"],
+    );
+    assert_on_screen(&preview(scenes::accounts_sign_in), &["account-form", "account-command", "account-done"]);
+    assert_on_screen(
+        &preview(scenes::accounts_form),
+        &["account-form", "account-name", "account-sign-in", "account-secret-trigger", "account-save"],
     );
     assert_on_screen(
         &preview(scenes::phones),
@@ -3012,6 +3022,8 @@ fn every_screen_shows_its_words_translated() {
             .contains(&said)
             || (scene, said) == ("permission", "Reject")
             || (scene, said) == ("activity", "You")
+            // Accounts' names, which read like the name field's example.
+            || (scene.starts_with("accounts") && ["Work", "Team"].contains(&said))
             // The Marketplace's listings are the catalog's names, as written there.
             || (scene.starts_with("market") && rtveli_core::catalog().apps.iter().any(|a| a.name == said))
     };

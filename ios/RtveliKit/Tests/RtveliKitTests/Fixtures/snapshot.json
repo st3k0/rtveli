@@ -742,6 +742,7 @@
   "plan_usage": [
     {
       "kind": "claude_code",
+      "account": 2,
       "windows": [
         {
           "label": "5-hour",
@@ -749,6 +750,57 @@
           "resets_at": 1762862400000
         }
       ]
+    },
+    {
+      "kind": "claude_code",
+      "windows": [
+        {
+          "label": "5-hour",
+          "used_percent": 100.0,
+          "resets_at": 1762860600000
+        }
+      ]
+    }
+  ],
+  "accounts": [
+    {
+      "account": {
+        "id": 2,
+        "kind": "claude_code",
+        "name": "Work",
+        "sign_in": {
+          "kind": "folder",
+          "path": "/srv/rtveli/accounts/claude_code-work"
+        }
+      },
+      "in_use": true,
+      "sign_in_command": {
+        "lead_in": "In a terminal, run this, then type /login:",
+        "command": "CLAUDE_CONFIG_DIR='/srv/rtveli/accounts/claude_code-work' claude"
+      }
+    },
+    {
+      "account": {
+        "id": 3,
+        "kind": "claude_code",
+        "name": "Spare",
+        "sign_in": {
+          "kind": "secret",
+          "secret": 4
+        }
+      },
+      "in_use": false
+    }
+  ],
+  "own_sign_ins": [
+    {
+      "kind": "claude_code",
+      "limited_until": 1762860600000,
+      "in_use": false
+    },
+    {
+      "kind": "codex",
+      "in_use": true
     }
   ],
   "loading_models": [
