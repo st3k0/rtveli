@@ -481,6 +481,34 @@ public final class WorkspaceStore {
         }
     }
 
+    /// Run what the box in `channel` sends. The core's refusal for an agent only owners may ask
+    /// ("Only owners may ask Rusa.") shows under the box, where the words come back; anything
+    /// else over the screen, as `run` does.
+    private func run(_ command: Command, refusedIn channel: ChannelID) async -> Outcome? {
+        guard let api else { return nil }
+        let session = session
+        let result = await attempt { () async throws(APIError) in try await api.run(command) }
+        guard session == self.session else { return nil }
+        switch result {
+        case .success(let outcome):
+            banner = nil
+            loop?.request()
+            return outcome
+        case .failure(.refused(let message)) where message.hasPrefix("Only owners may ask "):
+            hint = (channel, message)
+            return nil
+        case .failure(let error):
+            fail(error)
+            return nil
+        }
+    }
+
+    /// For a member: the agent only owners may ask that `draft` would reach in `channel`.
+    private func ownersOnly(in channel: ChannelID, draft: Draft) -> AgentState? {
+        guard let snapshot, let state = snapshot.channel(channel) else { return nil }
+        return snapshot.ownersOnly(in: state, draft: draft)
+    }
+
     private func fail(_ error: APIError) {
         if case .unauthorized(let message) = error {
             signOut(message)
@@ -498,6 +526,10 @@ public final class WorkspaceStore {
     /// back.
     public func send(in channel: ChannelID) async {
         guard let draft = drafts[channel], draft.canSend else { return }
+        if let locked = ownersOnly(in: channel, draft: draft) {
+            hint = (channel, ownersOnlyLine(locked))
+            return
+        }
         let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
         drafts[channel] = nil
         hint = nil
@@ -516,7 +548,7 @@ public final class WorkspaceStore {
         }
         // Sent, the draft goes; a refusal brings it back.
         keepDrafts()
-        let outcome = await run(command)
+        let outcome = await run(command, refusedIn: channel)
         guard let outcome else {
             // What was typed since stays; the rest of what didn't go comes back around it.
             var now = drafts[channel] ?? Draft()
@@ -541,6 +573,10 @@ public final class WorkspaceStore {
     public func steer(in channel: ChannelID) async {
         guard let snapshot, let state = snapshot.channel(channel), let draft = drafts[channel], draft.canSend else { return }
         guard let steering = snapshot.steering(in: state, draft: draft) else { return await send(in: channel) }
+        if let locked = snapshot.ownersOnly(in: state, draft: draft) {
+            hint = (channel, ownersOnlyLine(locked))
+            return
+        }
         if case .step = steering {
             hint = (channel, tr("You can't steer a workflow step. Send puts this in the queue."))
             return
@@ -648,6 +684,10 @@ public final class WorkspaceStore {
         let draft = drafts[channel] ?? Draft()
         guard let agent = chipAgent(in: state, text: draft.text, replyingTo: draft.replyingTo, snapshot: snapshot) else {
             hint = (channel, tr("Ask on the side needs one agent: type @ and a name."))
+            return nil
+        }
+        if let locked = snapshot.ownersOnly(in: state, draft: draft) {
+            hint = (channel, ownersOnlyLine(locked))
             return nil
         }
         openAside(agent)
@@ -918,6 +958,10 @@ public final class WorkspaceStore {
     public func send(in target: ThreadTarget) async {
         let text = (threadDrafts[target] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        if let locked = snapshot?.ownersOnly(in: target) {
+            threadHint = (target, ownersOnlyLine(locked))
+            return
+        }
         threadDrafts[target] = nil
         threadHint = nil
         let command: Command
@@ -942,6 +986,10 @@ public final class WorkspaceStore {
         guard case .thread(let id) = target, let snapshot, let thread = snapshot.thread(id),
             thread.sessions.first(where: { $0.agent == thread.agent })?.status.isBusy == true
         else { return await send(in: target) }
+        if let locked = snapshot.ownersOnly(in: target) {
+            threadHint = (target, ownersOnlyLine(locked))
+            return
+        }
         guard let api else { return }
         let text = (threadDrafts[target] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }

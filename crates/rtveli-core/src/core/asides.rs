@@ -98,6 +98,7 @@ impl Core {
             return Err(CoreError::NoSuchThread);
         }
         let agent = self.agent(agent_id).cloned().ok_or(StoreError::NoSuchAgent(agent_id))?;
+        self.may_ask(&[agent_id])?;
         if !channel.spec.members.contains(&agent_id) {
             return Err(CoreError::NotInChannel {
                 agent: agent.name().to_string(),

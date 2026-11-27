@@ -104,8 +104,31 @@ struct DetailsView: View {
             }
             Theme.border.frame(height: 1)
             context(agent)
+            // What it may do without asking, and who may ask it, when not the default, as the
+            // desktop says them; Full access in the warning colour.
+            if let access = agent.spec?.access, access != "ask_first" {
+                Theme.border.frame(height: 1)
+                line(access == "full_access" ? tr("Access: Full access") : tr("Access: Workspace only"), symbol: "checkmark.shield",
+                     tint: access == "full_access" ? Theme.warn : nil)
+                    .accessibilityIdentifier("about-access")
+            }
+            if agent.ownersOnly {
+                Theme.border.frame(height: 1)
+                line(tr("Only owners may ask it"), symbol: "person.2").accessibilityIdentifier("about-asked-by")
+            }
         }
         .boxed(Theme.cardRadius)
+    }
+
+    /// A line of the About box with an icon, in the warning colour when `tint` says so.
+    private func line(_ text: String, symbol: String, tint: Color? = nil) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Image(systemName: symbol).font(Theme.text).foregroundStyle(tint ?? Theme.muted).frame(width: 16)
+            Text(text).font(Theme.text).foregroundStyle(tint ?? Theme.ink)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 10)
+        .accessibilityElement(children: .combine)
     }
 
     /// Its context: how full, with Compact now for owners (held while it works or compacts, why in

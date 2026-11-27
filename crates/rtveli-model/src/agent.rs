@@ -425,6 +425,85 @@ pub struct AgentSpec {
     /// means the default, and `null` never.
     #[serde(default = "default_compact_at")]
     pub compact_at: Option<u8>,
+    /// How much it may do without asking a person. Agents made before there was a choice ask first.
+    #[serde(default)]
+    pub access: Access,
+    /// Who may ask it something on a server: everyone, or owners only. Agents' handoffs and
+    /// workflows owners made reach it either way.
+    #[serde(default)]
+    pub asked_by: AskedBy,
+}
+
+/// How much an agent may do without asking a person first. Rtveli's team tools and the permission
+/// rules answer for themselves in every one, and a turn that plans, or a side question, only looks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Access {
+    /// Every permission question its provider asks comes to a person.
+    #[default]
+    AskFirst,
+    /// It reads and changes files in its own folder (its worktree, on a branch of its own) without
+    /// asking; commands, the network and files elsewhere still ask.
+    WorkspaceOnly,
+    /// Nothing asks: it does what it decides, except what a refusing rule says no to.
+    FullAccess,
+}
+
+impl Access {
+    pub const ALL: [Access; 3] = [Access::AskFirst, Access::WorkspaceOnly, Access::FullAccess];
+
+    /// Its name in JSON and the database: `workspace_only`.
+    pub fn id(self) -> &'static str {
+        match self {
+            Access::AskFirst => "ask_first",
+            Access::WorkspaceOnly => "workspace_only",
+            Access::FullAccess => "full_access",
+        }
+    }
+
+    pub fn parse(id: &str) -> Option<Access> {
+        Access::ALL.into_iter().find(|a| a.id() == id)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Access::AskFirst => "Ask first",
+            Access::WorkspaceOnly => "Workspace only",
+            Access::FullAccess => "Full access",
+        }
+    }
+}
+
+/// Who may ask an agent something on a server. On this computer everyone is its owner.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AskedBy {
+    #[default]
+    Everyone,
+    Owners,
+}
+
+impl AskedBy {
+    pub const ALL: [AskedBy; 2] = [AskedBy::Everyone, AskedBy::Owners];
+
+    /// Its name in JSON and the database: `owners`.
+    pub fn id(self) -> &'static str {
+        match self {
+            AskedBy::Everyone => "everyone",
+            AskedBy::Owners => "owners",
+        }
+    }
+
+    pub fn parse(id: &str) -> Option<AskedBy> {
+        AskedBy::ALL.into_iter().find(|a| a.id() == id)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            AskedBy::Everyone => "everyone",
+            AskedBy::Owners => "owners only",
+        }
+    }
 }
 
 impl AgentSpec {
@@ -464,6 +543,8 @@ impl Default for AgentSpec {
             browse: false,
             threads_at_once: AgentSpec::THREADS_AT_ONCE,
             compact_at: Some(AgentSpec::COMPACT_AT),
+            access: Access::AskFirst,
+            asked_by: AskedBy::Everyone,
         }
     }
 }
@@ -788,6 +869,26 @@ mod tests {
         assert_eq!(serde_json::from_value::<AgentSpec>(json).unwrap().compact_at, None);
         assert_eq!(AgentSpec { compact_at: Some(5), ..spec("Ada") }.validate(), Err(SpecError::CompactAt));
         assert_eq!(AgentSpec { compact_at: None, ..spec("Ada") }.validate(), Ok(()));
+    }
+
+    #[test]
+    fn agents_from_older_clients_ask_first_and_anyone_may_ask_them() {
+        let mut json = serde_json::to_value(spec("Ada")).unwrap();
+        assert_eq!((json["access"].as_str(), json["asked_by"].as_str()), (Some("ask_first"), Some("everyone")));
+        let object = json.as_object_mut().unwrap();
+        object.remove("access");
+        object.remove("asked_by");
+        let older: AgentSpec = serde_json::from_value(json).unwrap();
+        assert_eq!((older.access, older.asked_by), (Access::AskFirst, AskedBy::Everyone));
+        let set = AgentSpec { access: Access::FullAccess, asked_by: AskedBy::Owners, ..spec("Ada") };
+        let json = serde_json::to_value(&set).unwrap();
+        assert_eq!((json["access"].as_str(), json["asked_by"].as_str()), (Some("full_access"), Some("owners")));
+        for access in Access::ALL {
+            assert_eq!(Access::parse(access.id()), Some(access));
+        }
+        for asked_by in AskedBy::ALL {
+            assert_eq!(AskedBy::parse(asked_by.id()), Some(asked_by));
+        }
     }
 
     #[test]

@@ -12,7 +12,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use rtveli_model::{Effort, ModelOption};
+use rtveli_model::{Access, Effort, ModelOption};
 use serde_json::{Value, json};
 
 pub use self::parse::{compact_command, compaction_of, parse_permission, parse_update};
@@ -29,26 +29,46 @@ pub(crate) fn spawn(launch: &AcpLaunch, wake: Wake) -> io::Result<Session> {
     let (event_tx, events) = mpsc::channel();
     let emit = Emit::new(event_tx, wake);
     let (commands, command_rx) = mpsc::channel();
+    // What the driver acts on: the client's commands, and modes the agent says it switched to.
+    let (driven, driven_rx) = mpsc::channel();
     // The command the agent lists for compacting, once it says: read as updates arrive, used by
     // the driver when asked to compact.
     let compact = Arc::new(Mutex::new(None));
     let listed = compact.clone();
+    let reports = driven.clone();
     let program =
         Program::start(&launch.program, &launch.args, &launch.cwd, &launch.env, &emit, move |conn, emit, msg| {
-            dispatch(conn, emit, &listed, msg);
+            dispatch(conn, emit, &listed, &reports, msg);
         })?;
+    thread::Builder::new().name("acp-commands".into()).spawn(move || {
+        for command in command_rx {
+            if driven.send(Driven::Command(command)).is_err() {
+                break;
+            }
+        }
+    })?;
     let setup = Setup {
         cwd: program.cwd.clone(),
         mcp_servers: launch.mcp_servers.iter().map(mcp_server_json).collect(),
         model: launch.model.clone(),
         effort: launch.effort,
         resume: launch.resume.clone(),
+        access: launch.access,
     };
     let conn = program.conn.clone();
+    let kill: Kill = Box::new(program.killer());
     thread::Builder::new()
         .name("acp-driver".into())
-        .spawn(move || drive(&conn, &emit, &setup, &compact, &command_rx))?;
+        .spawn(move || drive(&conn, &emit, &setup, &compact, &driven_rx, kill))?;
     Ok(Session::new(events, commands, program.killer()))
+}
+
+/// What the driver acts on.
+enum Driven {
+    Command(SessionCommand),
+    /// The agent says its session is in this mode now: one it switched to itself, or a person
+    /// chose on a card (Claude Code's plan approval offers "Yes, and bypass permissions").
+    ModeReported(String),
 }
 
 #[derive(Clone)]
@@ -58,6 +78,7 @@ struct Setup {
     model: Option<String>,
     effort: Option<Effort>,
     resume: Option<String>,
+    access: Access,
 }
 
 /// `setup` without the MCP servers reached at an address, saying which were left out.
@@ -98,7 +119,8 @@ fn drive(
     emit: &Emit,
     setup: &Setup,
     compact: &Mutex<Option<String>>,
-    commands: &Receiver<SessionCommand>,
+    commands: &Receiver<Driven>,
+    kill: Kill,
 ) {
     emit.send(SessionEvent::Starting);
     let init = json!({
@@ -137,13 +159,42 @@ fn drive(
         }
     };
     let mut model = choose_model(conn, emit, &session_id, &reply, setup.model.as_deref());
-    let mut mode = Mode::of(&reply);
+    // A session that would act without asking, and can't be made to ask, doesn't go on.
+    let mut mode = match Mode::of(&reply, setup.access) {
+        Ok(mode) => mode,
+        Err(e) => return stop(emit, kill, e),
+    };
+    if let Err(e) = mode.apply(conn, emit, &session_id) {
+        return stop(emit, kill, e);
+    }
     if let Some(effort) = setup.effort {
         choose_effort(conn, emit, &session_id, &reply, effort);
     }
     emit.send(SessionEvent::Ready { session_id: session_id.clone(), resumed });
 
-    for command in commands {
+    for driven in commands {
+        let command = match driven {
+            Driven::Command(command) => command,
+            // A mode that does more unasked than the agent's access allows goes at once.
+            Driven::ModeReported(id) => {
+                let over = freedom(&id) > mode.wanted().map_or(0, freedom);
+                mode.current = Some(id.clone());
+                if over && mode.wanted().is_none() {
+                    return stop(
+                        emit,
+                        kill,
+                        format!(
+                            "The agent switched to its {id} mode, which doesn't ask before acting, and has no mode \
+                             that does, so Rtveli stopped it."
+                        ),
+                    );
+                }
+                if over && let Err(e) = mode.apply(conn, emit, &session_id) {
+                    return stop(emit, kill, e);
+                }
+                continue;
+            }
+        };
         match command {
             SessionCommand::Prompt(text) => prompt(conn, emit, &session_id, &text),
             // ACP runs an agent's commands as prompts that start with them.
@@ -169,7 +220,18 @@ fn drive(
                 }
             }
             SessionCommand::UseModel(wanted) => model.switch(conn, emit, &session_id, wanted),
-            SessionCommand::ReadOnly(on) => mode.read_only(conn, emit, &session_id, on),
+            SessionCommand::ReadOnly(on) => {
+                mode.read_only = on;
+                if let Err(e) = mode.apply(conn, emit, &session_id) {
+                    return stop(emit, kill, e);
+                }
+            }
+            SessionCommand::Access(access) => {
+                mode.access = access;
+                if let Err(e) = mode.apply(conn, emit, &session_id) {
+                    return stop(emit, kill, e);
+                }
+            }
             SessionCommand::Steer { id, text } if steers => {
                 // If the turn ended meanwhile, the agent leaves the words to us (`promptRequired`)
                 // rather than starting a turn of its own we'd know nothing about.
@@ -193,6 +255,16 @@ fn drive(
             SessionCommand::Steer { id, .. } => emit.send(SessionEvent::Steered { id, injected: false }),
         }
     }
+}
+
+/// Stops the agent program: for a session that mustn't go on.
+type Kill = Box<dyn FnOnce() + Send>;
+
+/// End the session with an error for the person: the program is stopped, and its exit follows.
+fn stop(emit: &Emit, kill: Kill, error: String) {
+    tracing::warn!("{error}");
+    emit.send(SessionEvent::Error(error));
+    kill();
 }
 
 /// Send a prompt; its turn's end (or failure) comes as events.
@@ -233,36 +305,116 @@ fn steer_injected(reply: &Value) -> bool {
     reply.get("outcome").and_then(Value::as_str) == Some("injected")
 }
 
-/// The session's modes, where the agent has a `plan` one to look without changing anything.
+/// The modes that let an agent edit files without asking: Claude Code's adapter
+/// (`claude-agent-acp`, `session-mode.js`) and the Gemini CLI (`ApprovalMode.AUTO_EDIT`). Rtveli
+/// never asks for them, but counts them as doing more unasked.
+const EDIT_MODES: [&str; 2] = ["acceptEdits", "autoEdit"];
+/// The modes that let it do anything without asking: theirs again (`bypassPermissions`, `yolo`).
+const FULL_MODES: [&str; 2] = ["bypassPermissions", "yolo"];
+
+/// Claude Code's other modes that don't ask a person: `auto` lets its own classifier decide, and
+/// `dontAsk` refuses what isn't allowed already (`session-mode.js`, `parseMode`).
+const UNASKING_MODES: [&str; 2] = ["auto", "dontAsk"];
+
+/// How much a mode lets the agent do without asking, to tell a switch that lowers it from one that
+/// raises it: a mode that does nothing unasked is 0 (asking, or planning).
+fn freedom(mode: &str) -> u8 {
+    let is = |modes: &[&str]| modes.iter().any(|m| mode.eq_ignore_ascii_case(m));
+    if is(&FULL_MODES) {
+        3
+    } else if is(&EDIT_MODES) {
+        2
+    } else if is(&UNASKING_MODES) {
+        1
+    } else {
+        0
+    }
+}
+
+/// The session's modes: a `plan` one to look without changing anything, and those that let it act
+/// without asking, matched to the agent's access. Agents without them are kept to their access by
+/// Rtveli answering what they ask.
 struct Mode {
-    /// The mode it opened in, to go back to.
+    /// The mode it asks first in: the one it opened in, unless that one plans or acts without
+    /// asking (a session picked up again opens in its last mode), then `default`.
     own: Option<String>,
     plan: Option<String>,
+    full: Option<String>,
     current: Option<String>,
+    access: Access,
+    /// The prompts that follow only look: a turn that plans.
+    read_only: bool,
 }
 
 impl Mode {
-    fn of(reply: &Value) -> Mode {
+    /// The session's modes as `session/new` (or `session/resume`) answered them. An error, for the
+    /// person, when it opened in a mode that doesn't ask and offers none that does.
+    fn of(reply: &Value, access: Access) -> Result<Mode, String> {
         let modes = reply.get("modes");
-        let own = modes.and_then(|m| m.get("currentModeId")).and_then(Value::as_str).map(String::from);
-        let plan = modes
+        let opened = modes.and_then(|m| m.get("currentModeId")).and_then(Value::as_str).map(String::from);
+        let ids: Vec<&str> = modes
             .and_then(|m| m.get("availableModes"))
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
             .filter_map(|m| m.get("id").and_then(Value::as_str))
-            .find(|id| id.eq_ignore_ascii_case("plan"))
-            .map(String::from);
-        Mode { current: own.clone(), own, plan }
+            .collect();
+        let find = |names: &[&str]| {
+            ids.iter().find(|id| names.iter().any(|n| id.eq_ignore_ascii_case(n))).map(|id| (*id).to_string())
+        };
+        let own = match &opened {
+            Some(id) if freedom(id) == 0 && !id.eq_ignore_ascii_case("plan") => Some(id.clone()),
+            Some(id) => match find(&["default"]) {
+                Some(asks) => Some(asks),
+                None => {
+                    return Err(format!(
+                        "This agent opened in its {id} mode, which doesn't ask before acting, and offers no mode \
+                         that does, so Rtveli stopped it."
+                    ));
+                }
+            },
+            None => None,
+        };
+        Ok(Mode { own, plan: find(&["plan"]), full: find(&FULL_MODES), current: opened, access, read_only: false })
     }
 
-    fn read_only(&mut self, conn: &Conn, emit: &Emit, session_id: &str, on: bool) {
-        let wanted = if on { self.plan.clone() } else { self.own.clone() };
-        let Some(wanted) = wanted.filter(|w| self.current.as_deref() != Some(w.as_str())) else { return };
+    /// The mode the next prompt runs in: `plan` while it only looks (or the one that asks, so
+    /// Rtveli can refuse), else the one its access calls for, or the one that asks.
+    fn wanted(&self) -> Option<&str> {
+        let own = self.own.as_deref();
+        if self.read_only {
+            return self.plan.as_deref().or(own);
+        }
+        match self.access {
+            // An agent's own accept-edits mode would approve edits Rtveli must look at first (its
+            // `.git`, settings, links out): Workspace only asks, and Rtveli answers each.
+            Access::AskFirst | Access::WorkspaceOnly => own,
+            Access::FullAccess => self.full.as_deref().or(own),
+        }
+    }
+
+    /// The switch to make, if one is due, and whether it takes freedom away.
+    fn switch(&self) -> Option<(String, bool)> {
+        let wanted = self.wanted().filter(|w| self.current.as_deref() != Some(*w))?;
+        let lowers = freedom(wanted) < self.current.as_deref().map_or(0, freedom);
+        Some((wanted.to_string(), lowers))
+    }
+
+    /// Switch to the mode due. Failing to take freedom away is an error that ends the session,
+    /// rather than leave it acting unasked; failing to give more only says so.
+    fn apply(&mut self, conn: &Conn, emit: &Emit, session_id: &str) -> Result<(), String> {
+        let Some((wanted, lowers)) = self.switch() else { return Ok(()) };
         match wait(conn.request("session/set_mode", json!({ "sessionId": session_id, "modeId": wanted }))) {
             Ok(_) => self.current = Some(wanted),
+            Err(e) if lowers => {
+                return Err(format!(
+                    "Could not switch the agent back to its {wanted} mode, so Rtveli stopped it rather than let it \
+                     go on without asking: {e}"
+                ));
+            }
             Err(e) => emit.send(SessionEvent::Error(format!("Could not switch the agent's mode to {wanted}: {e}"))),
         }
+        Ok(())
     }
 }
 
@@ -448,7 +600,7 @@ fn model_options(option: &Value) -> Vec<ModelOption> {
 }
 
 /// One message from the agent: a request to us, a notification, or a reply to our request.
-fn dispatch(conn: &Conn, emit: &Emit, compact: &Mutex<Option<String>>, msg: &Value) {
+fn dispatch(conn: &Conn, emit: &Emit, compact: &Mutex<Option<String>>, modes: &mpsc::Sender<Driven>, msg: &Value) {
     let method = msg.get("method").and_then(Value::as_str);
     match (method, msg.get("id")) {
         (Some("session/request_permission"), Some(id)) => {
@@ -462,6 +614,10 @@ fn dispatch(conn: &Conn, emit: &Emit, compact: &Mutex<Option<String>>, msg: &Val
         }
         (Some("session/update"), None) => {
             let update = msg.pointer("/params/update").unwrap_or(&Value::Null);
+            if let Some(mode) = parse::reported_mode(update) {
+                // The driver is gone only once the session is.
+                let _ = modes.send(Driven::ModeReported(mode));
+            }
             if let Some(command) = compact_command(update) {
                 let first = lock(compact).replace(command).is_none();
                 if first {
@@ -540,6 +696,86 @@ mod tests {
         assert!(steer_injected(&json!({ "outcome": "injected" })));
         assert!(!steer_injected(&json!({ "outcome": "promptRequired", "reason": "noRunningTurn" })));
         assert!(!steer_injected(&json!({ "outcome": "startedNewTurn" })));
+    }
+
+    /// Claude Code's adapter's modes (claude-agent-acp 0.101.0, `buildAvailableModes`), opened in
+    /// `opened`.
+    fn claude(opened: &str) -> Value {
+        json!({ "modes": { "currentModeId": opened, "availableModes": [
+            { "id": "default" }, { "id": "acceptEdits" }, { "id": "plan" }, { "id": "auto" }, { "id": "bypassPermissions" }] } })
+    }
+
+    fn wanted(reply: &Value, access: Access, read_only: bool) -> Option<String> {
+        let mut mode = Mode::of(reply, access).unwrap();
+        mode.read_only = read_only;
+        mode.wanted().map(String::from)
+    }
+
+    #[test]
+    fn each_access_has_its_mode_where_the_agent_offers_one() {
+        let opened = claude("default");
+        assert_eq!(wanted(&opened, Access::AskFirst, false).as_deref(), Some("default"));
+        assert_eq!(wanted(&opened, Access::WorkspaceOnly, false).as_deref(), Some("default"), "Rtveli answers");
+        assert_eq!(wanted(&opened, Access::FullAccess, false).as_deref(), Some("bypassPermissions"));
+        // The Gemini CLI's (0.67.0, `buildAvailableModes`).
+        let gemini = json!({ "modes": { "currentModeId": "default", "availableModes": [
+            { "id": "default" }, { "id": "autoEdit" }, { "id": "yolo" }, { "id": "plan" }] } });
+        assert_eq!(wanted(&gemini, Access::WorkspaceOnly, false).as_deref(), Some("default"));
+        assert_eq!(wanted(&gemini, Access::FullAccess, false).as_deref(), Some("yolo"));
+        // Others' modes say nothing about asking: the one it opened in stays, and Rtveli answers.
+        let opencode =
+            json!({ "modes": { "currentModeId": "build", "availableModes": [{ "id": "build" }, { "id": "plan" }] } });
+        assert_eq!(wanted(&opencode, Access::FullAccess, false).as_deref(), Some("build"));
+        assert_eq!(wanted(&json!({}), Access::FullAccess, false), None);
+    }
+
+    #[test]
+    fn a_turn_that_plans_only_looks_whatever_the_access() {
+        assert_eq!(wanted(&claude("default"), Access::FullAccess, true).as_deref(), Some("plan"));
+        // Without a plan mode, the mode that asks, so Rtveli can say no.
+        let no_plan = json!({ "modes": { "currentModeId": "default", "availableModes": [
+            { "id": "default" }, { "id": "yolo" }] } });
+        assert_eq!(wanted(&no_plan, Access::FullAccess, true).as_deref(), Some("default"));
+    }
+
+    #[test]
+    fn a_session_picked_up_in_a_mode_that_doesnt_ask_asks_first_again() {
+        // Claude Code reopens a session in the mode of its transcript's last turn.
+        assert_eq!(wanted(&claude("bypassPermissions"), Access::AskFirst, false).as_deref(), Some("default"));
+        assert_eq!(wanted(&claude("plan"), Access::AskFirst, false).as_deref(), Some("default"));
+        // Claude Code's own classifier deciding, or refusing unasked, isn't asking a person either.
+        assert_eq!(wanted(&claude("auto"), Access::AskFirst, false).as_deref(), Some("default"));
+        assert_eq!(wanted(&claude("dontAsk"), Access::AskFirst, false).as_deref(), Some("default"));
+    }
+
+    #[test]
+    fn a_session_that_cant_be_made_to_ask_doesnt_go_on() {
+        let only_yolo =
+            json!({ "modes": { "currentModeId": "yolo", "availableModes": [{ "id": "yolo" }, { "id": "plan" }] } });
+        assert_eq!(
+            Mode::of(&only_yolo, Access::AskFirst).err().as_deref(),
+            Some(
+                "This agent opened in its yolo mode, which doesn't ask before acting, and offers no mode that does, so Rtveli stopped it."
+            )
+        );
+        // One with nothing to say about modes is kept to its access by Rtveli's answers.
+        assert!(Mode::of(&json!({}), Access::AskFirst).is_ok());
+    }
+
+    #[test]
+    fn taking_freedom_away_is_told_apart_from_giving_it() {
+        let mut mode = Mode::of(&claude("default"), Access::FullAccess).unwrap();
+        assert_eq!(mode.switch(), Some(("bypassPermissions".into(), false)), "giving more");
+        mode.current = Some("bypassPermissions".into());
+        for (access, read_only, to) in [
+            (Access::AskFirst, false, "default"),
+            (Access::WorkspaceOnly, false, "default"),
+            (Access::FullAccess, true, "plan"),
+        ] {
+            mode.access = access;
+            mode.read_only = read_only;
+            assert_eq!(mode.switch(), Some((to.into(), true)), "{access:?}, read only {read_only}");
+        }
     }
 
     #[test]

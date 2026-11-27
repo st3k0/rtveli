@@ -190,7 +190,8 @@ cargo run -p rtveli-app
   would do it and posts a plan: what it does, and its steps. It changes nothing until someone
   answers: **Approve** and it carries the plan out, the steps ticking off as it goes; **Change…**
   says what to change, and it plans again; **Discard** drops it. While a plan waits, nothing else
-  starts for that agent there, and Waiting on you lists it. A planning turn only looks: agents
+  starts for that agent there, and Waiting on you lists it. A planning turn only looks, whatever the
+  agent may do otherwise: agents
   with a read-only mode switch to it (Claude Code's plan mode, Codex's read-only sandbox), whatever
   it asks to do is refused, and if it changes files anyway the turn stops and, on a branch of its
   own, the changes are undone (without one, they stay, and the chat says so). In both clients and
@@ -232,7 +233,9 @@ cargo run -p rtveli-app
   part). And a value a tool prints goes to the agent's model provider as part of what the agent
   sees, before Rtveli masks it. So a secret an agent may use can be read by anyone who can message
   that agent, start a thread with it or run a workflow it's in. Give each secret only to the agents
-  that need it, and on a server think about who may message those agents.
+  that need it. On a server, set **Who may ask it** to **Owners only** on those agents' pages, keep
+  them in channels only owners post in, and don't let agents everyone may ask hand off to them:
+  they still read their channels and take handoffs (see Who may ask an agent).
 - **Agents** each have a direct channel. Message one there, or add several to a **channel** and mention
   them: `@Rusa fix the booking test, then hand the review to Dato`. `@all` asks everyone.
 - **Team tools.** Claude Code, Codex and other ACP agents get Rtveli's own tools: hand work on, post,
@@ -298,6 +301,47 @@ cargo run -p rtveli-app
 - **Permission rules.** Press **Always allow for Rusa** when Rusa asks, and Rtveli says yes to that for
   her from then on. Settings lists the rules, removes them, and adds rules for every agent with `*`
   for anything (``Run `cargo test*``), allowing or refusing.
+- **What an agent may do.** On an agent's page, **What it may do** sets how much it does without
+  asking you. **Ask first** (the default): it asks before changing files or running commands,
+  unless a permission rule says yes. **Workspace only**: it reads and changes files in its folder
+  (in its own copy, when it has a branch of its own) without asking, new files in its folders
+  included; commands, the network and other folders still ask. So do paths starting with `~`, a
+  move unless both ends are named and in the folder, a link that leads nowhere, a file with other
+  hard links, and a name with a letter that passes for a plain one (like a long ſ). It also asks
+  before changing settings and git files anywhere in the folder: anything named `.git…` (`.git`,
+  `.github`, `.gitmodules`), `.claude`, `.mcp.json`, `.vscode`, `.idea`, `.envrc`,
+  `.devcontainer`, `.husky`, and other agents' settings (`.codex`, `.gemini`, `.cursor`,
+  `.opencode`, `opencode.json`), whatever their capitals and wherever a link leads. `AGENTS.md` and
+  `CLAUDE.md` don't ask. Claude Code and Gemini stay in their asking mode and Rtveli answers each
+  thing they do. They read files in their own folder without asking whatever you choose, Ask first
+  included; other agents ask before reading those settings and git files too, since `.git/config`
+  can hold tokens. **Full access**: nothing asks, for any command or any file, though a rule that
+  refuses still refuses; Claude Code and Gemini switch to their own mode for it. Unless an agent
+  has Full access, its plan card doesn't offer answers that would let it do more ("bypass
+  permissions", "auto", "accept edits"), and if it switches itself to a mode that does more than
+  you chose, Rtveli switches it back at once or stops it. An agent that opens in a mode that
+  doesn't ask, and has no mode that does, is stopped ("…so Rtveli stopped it."), and so is one that
+  can't be switched back to a stricter mode. For Codex, Ask first and Workspace only are the same: it edits in its folder and
+  runs commands in its sandbox without asking either way, and the page says so for a Codex agent;
+  Full access never asks. Other agents ask Rtveli, which answers for them by what you chose.
+  Whatever you choose, a planning turn and a side question only look, and opening pages on another
+  site in the browser still asks unless it's Full access. Lowering an agent's access, or adding a
+  rule that refuses, applies at once (for Codex, from its next turn); raising it applies from its
+  next turn. Chat-only models use no tools, so it doesn't apply to them. Activity notes each
+  change: "Set Rusa's access to Full access". In both clients and on the phone.
+- **Who may ask an agent.** On a server, an owner chooses on an agent's page who may ask it:
+  **Everyone here** or **Owners only**. With Owners only, members still read its chats, but they
+  can't message it, start its threads, steer it, ask it on the side, run a workflow it's in, run
+  its waiting work now or restart it, nor answer its permission questions, questions or plans,
+  review its branch or let it open a site: those cards are read-only to them, and its asks don't
+  show in their Waiting on you or notifications. A message they try to send says "Only owners may
+  ask Rusa." above the message box, and isn't posted; that includes a channel message that would
+  go to an Owners-only lead. It still reads the channels it's in, and other agents can still hand
+  work to it, as can workflows an owner runs or that start on their own. So for an agent with
+  secrets that matter, choose Owners only, keep it in channels only owners post in, and don't let
+  agents that everyone may ask hand off to it. Activity notes the change: "Set who may ask Rusa to
+  owners only". Editing the agent from an older version of a client leaves both settings as they
+  were. In both clients and on the phone.
 - **Review before merge.** Have an agent's branch merge only once a person or another agent approves
   it as it is (its page, under More options). Review it in Changes: approve, or ask for changes and
   the agent hears what to change while its tasks go back to Doing.
@@ -441,7 +485,7 @@ cargo run -p rtveli-app
   read here. Set it again." **Export chat…**,
   in the **…** menu of a chat's details, saves it as Markdown in either client.
 - **Activity.** Settings → Activity lists who decided what: permission answers (and the rules that
-  answered for you), workflow approvals, branch reviews, merges, discards and pull requests,
+  answered for you), agents' access and who may ask them, workflow approvals, branch reviews, merges, discards and pull requests,
   invites and removals, secrets set, changed and deleted (never their values), and the tasks
   webhooks put on the board. Filter by kind; Export CSV saves
   what's shown. On a server it's the owners'.
@@ -615,10 +659,12 @@ cargo run -p rtveli-server -- invite Lela   # a link for a teammate
 The first start prints the owner's link. Owners invite teammates (from the command line, or in
 Settings → Workspace in either client, which shows the new link once and removes people too), who
 write in channels, answer questions and approvals, and run workflows; making agents, channels and
-workflows stays with owners. In the web client an owner makes, edits and deletes agents and channels
+workflows stays with owners. An owner can keep an agent to owners (**Who may ask it**: **Owners
+only**), and members then read its chats but can't ask it anything, answer what it asks or review
+its branch. In the web client an owner makes, edits and deletes agents and channels
 (Edit agent / Edit channel in the details panel): provider and model, from the models the provider
 lists, a fallback, an OpenAI-compatible API with its key from Secrets or an environment variable, MCP servers of its
-own, whether it can use the browser, a branch of its own and whether merging needs a review, and a channel's members and lead.
+own, whether it can use the browser, what it may do and who may ask it, a branch of its own and whether merging needs a review, and a channel's members and lead.
 Docker, systemd, HTTPS and backups: [docs/self-hosting.md](docs/self-hosting.md).
 
 Teammates open their link in a browser, or in the desktop app: **Connect to a server…** in

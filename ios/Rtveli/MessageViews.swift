@@ -763,6 +763,8 @@ private struct QuestionCard: View {
             if let answer {
                 (Text(trf("{name} answered:", ["name": answer.by])).foregroundStyle(Theme.ok).fontWeight(.semibold) + Text(verbatim: " ") + Text(answer.text))
                     .font(Theme.text)
+            } else if let asker = message.author.agentID, store.snapshot?.ownersOnly(asker) == true {
+                OwnersAnswer(name: store.snapshot?.agentName(asker) ?? "")
             } else {
                 FlowButtons {
                     ForEach(options, id: \.self) { option in
@@ -848,7 +850,9 @@ private struct PlanCard: View {
                 }
                 .font(Theme.text)
             }
-            if state == .proposed {
+            if state == .proposed, let asker = message.author.agentID, store.snapshot?.ownersOnly(asker) == true {
+                OwnersAnswer(name: store.snapshot?.agentName(asker) ?? "")
+            } else if state == .proposed {
                 FlowButtons {
                     Button(tr("Approve")) { send(.approve) }.buttonStyle(.borderedProminent)
                     Button(tr("Change…")) { changing = true }.buttonStyle(.bordered)

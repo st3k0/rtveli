@@ -54,6 +54,10 @@ impl Core {
         self.rules.retain(|r| !(r.agent == agent && r.pattern == pattern));
         self.rules.push(rule);
         self.answer_by_rules();
+        // Only Rtveli applies a refusal: sessions it covers stop acting unasked at once.
+        if !allow {
+            self.lower_running(agent);
+        }
         Ok(())
     }
 

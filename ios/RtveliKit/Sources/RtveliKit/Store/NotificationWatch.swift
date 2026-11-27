@@ -29,7 +29,9 @@ public struct NotificationWatch: Sendable {
         var alerts: [Alert] = []
         var asking: Set<String> = []
         for channel in snapshot.channels {
-            for ask in channel.permissions {
+            // Only owners may answer an agent only owners may ask, so only they hear of its
+            // questions, as on the desktop.
+            for ask in channel.permissions where !snapshot.ownersOnly(ask.agent) {
                 let key = "\(channel.id):\(ask.agent):\(ask.request.title)"
                 if !asked.contains(key) {
                     alerts.append(
@@ -97,7 +99,7 @@ public struct NotificationWatch: Sendable {
             let place = snapshot.channel(thread.channel).map { $0.kind == .direct ? $0.name : "#" + $0.name } ?? ""
             let name = snapshot.agentName(thread.agent)
             let title = trf("{name} in {place} › {title}", ["name": name, "place": place, "title": thread.title])
-            for ask in thread.permissions {
+            for ask in thread.permissions where !snapshot.ownersOnly(ask.agent) {
                 let key = "thread \(thread.id):\(ask.agent):\(ask.request.title)"
                 if !asked.contains(key) {
                     alerts.append(Alert(channel: thread.channel, title: title, body: ask.request.title, thread: thread.id))

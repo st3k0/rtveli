@@ -43,6 +43,8 @@ pub fn seed(core: &mut Core, program: &Path, folder: &Path) -> Result<(), CoreEr
             browse: false,
             threads_at_once: AgentSpec::THREADS_AT_ONCE,
             compact_at: Some(AgentSpec::COMPACT_AT),
+            access: rtveli_model::Access::AskFirst,
+            asked_by: rtveli_model::AskedBy::Everyone,
         };
         match core.execute(Command::CreateAgent { spec })? {
             Outcome::AgentCreated(id) => Ok(id),
@@ -195,6 +197,8 @@ mod tests {
             browse: false,
             threads_at_once: AgentSpec::THREADS_AT_ONCE,
             compact_at: Some(AgentSpec::COMPACT_AT),
+            access: rtveli_model::Access::AskFirst,
+            asked_by: rtveli_model::AskedBy::Everyone,
         }
     }
 

@@ -34,6 +34,19 @@ public struct AgentSpec: Codable, Hashable, Sendable {
     /// How full its context may get, as a percent of the context window (10 to 95), before
     /// Rtveli compacts it between turns; nil: never by itself.
     public var compactAt: Int?
+    /// How much it may do without asking a person: `ask_first`, `workspace_only` or
+    /// `full_access`. A string, so a choice this app doesn't know yet goes back as it came.
+    public var access: String
+    /// Who may ask it something on a server: `everyone` or `owners`.
+    public var askedBy: String
+    /// The fields this app doesn't know yet, sent back as they came, so saving from the phone
+    /// never undoes what a newer client set.
+    public var extra: [String: JSONValue]
+
+    /// The access choices, in the forms' order (`Access::ALL`).
+    public static let accessChoices = ["ask_first", "workspace_only", "full_access"]
+    /// Who may ask an agent, in the forms' order (`AskedBy::ALL`).
+    public static let askedByChoices = ["everyone", "owners"]
 
     /// How many threads an agent works on at once unless told otherwise.
     public static let threadsAtOnceDefault = 3
@@ -50,13 +63,31 @@ public struct AgentSpec: Codable, Hashable, Sendable {
         case browser, browse
         case threadsAtOnce = "threads_at_once"
         case compactAt = "compact_at"
+        case access
+        case askedBy = "asked_by"
     }
+
+    /// Any field by its name, for those this app doesn't know.
+    private struct AnyKey: CodingKey {
+        var stringValue: String
+        var intValue: Int? { nil }
+        init(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { nil }
+    }
+
+    /// What the state says beside an agent's own fields (`AgentState` in the core): not the
+    /// agent's, so not kept in `extra`.
+    private static let stateOnly: Set<String> = [
+        "id", "role", "runs_on", "on_fallback", "status", "direct_channel", "face", "branch", "held", "paused",
+        "thread_limit", "threads_share_folder", "compact_off", "edits_without_asking_in_folder",
+    ]
 
     public init(
         name: String, instructions: String, provider: JSONValue, folder: String, fallback: JSONValue? = nil,
         effort: String? = nil, look: Look? = nil, isolated: Bool = false, mcpServers: [McpServer] = [],
         needsReview: Bool = false, planFirst: Bool = false, browser: Bool = false, browse: Bool = false,
-        threadsAtOnce: Int = AgentSpec.threadsAtOnceDefault, compactAt: Int? = AgentSpec.compactAtDefault
+        threadsAtOnce: Int = AgentSpec.threadsAtOnceDefault, compactAt: Int? = AgentSpec.compactAtDefault,
+        access: String = "ask_first", askedBy: String = "everyone", extra: [String: JSONValue] = [:]
     ) {
         self.name = name
         self.instructions = instructions
@@ -73,6 +104,9 @@ public struct AgentSpec: Codable, Hashable, Sendable {
         self.browse = browse
         self.threadsAtOnce = threadsAtOnce
         self.compactAt = compactAt
+        self.access = access
+        self.askedBy = askedBy
+        self.extra = extra
     }
 
     public init(from decoder: Decoder) throws {
@@ -93,6 +127,15 @@ public struct AgentSpec: Codable, Hashable, Sendable {
         threadsAtOnce = (try? c.decodeIfPresent(Int.self, forKey: .threadsAtOnce)) ?? AgentSpec.threadsAtOnceDefault
         // Absent means the default (an older server), and null never.
         compactAt = c.contains(.compactAt) ? (try? c.decodeIfPresent(Int.self, forKey: .compactAt)) ?? nil : AgentSpec.compactAtDefault
+        // Absent from an older server: it asks first, and anyone may ask it, as the core reads it.
+        access = (try? c.decodeIfPresent(String.self, forKey: .access)) ?? "ask_first"
+        askedBy = (try? c.decodeIfPresent(String.self, forKey: .askedBy)) ?? "everyone"
+        let all = try decoder.container(keyedBy: AnyKey.self)
+        var extra: [String: JSONValue] = [:]
+        for key in all.allKeys where CodingKeys(stringValue: key.stringValue) == nil && !Self.stateOnly.contains(key.stringValue) {
+            extra[key.stringValue] = try? all.decode(JSONValue.self, forKey: key)
+        }
+        self.extra = extra
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -114,6 +157,12 @@ public struct AgentSpec: Codable, Hashable, Sendable {
         try c.encode(threadsAtOnce, forKey: .threadsAtOnce)
         // Written always, as the core does: null is never, where leaving it out would be the default.
         if let compactAt { try c.encode(compactAt, forKey: .compactAt) } else { try c.encodeNil(forKey: .compactAt) }
+        try c.encode(access, forKey: .access)
+        try c.encode(askedBy, forKey: .askedBy)
+        var rest = encoder.container(keyedBy: AnyKey.self)
+        for (name, value) in extra where CodingKeys(stringValue: name) == nil {
+            try rest.encode(value, forKey: AnyKey(stringValue: name))
+        }
     }
 
     /// The kind of provider it runs on (`claude_code`, `open_ai`…).

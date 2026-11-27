@@ -69,6 +69,7 @@ struct AgentForm: View {
                 } footer: {
                     Text(tr("What people ask, it first answers with a plan, and changes nothing until someone approves it."))
                 }
+                access
                 compacting
                 if draft.picksModel {
                     Section {
@@ -94,6 +95,49 @@ struct AgentForm: View {
                         .disabled(saving || draft.name.trimmingCharacters(in: .whitespaces).isEmpty)
                         .accessibilityIdentifier("agent-save")
                 }
+            }
+        }
+    }
+
+    /// What it may do without asking, and (on a server) who may ask it, as the desktop's editor.
+    /// Chat-only providers take no tools, so there's nothing to allow.
+    @ViewBuilder private var access: some View {
+        Section {
+            Picker(tr("What it may do"), selection: $draft.access) {
+                Text(tr("Ask first")).tag("ask_first").accessibilityIdentifier("agent-access-ask")
+                Text(tr("Workspace only")).tag("workspace_only").accessibilityIdentifier("agent-access-workspace")
+                Text(tr("Full access")).tag("full_access").accessibilityIdentifier("agent-access-full")
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .disabled(!draft.takesTools)
+            .accessibilityIdentifier("agent-access")
+        } header: {
+            Text(tr("What it may do"))
+        } footer: {
+            if draft.takesTools {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(AgentDraft.accessLine(draft.access, kind: draft.kind))
+                        .foregroundStyle(draft.access == "full_access" ? Theme.warn : Theme.muted)
+                    Text(tr("Planning and questions on the side stay read-only."))
+                }
+            } else {
+                Text(tr("Chat-only models don't use tools."))
+            }
+        }
+        if store.snapshot?.desktop != true {
+            Section {
+                Picker(tr("Who may ask it"), selection: $draft.askedBy) {
+                    Text(tr("Everyone here")).tag("everyone").accessibilityIdentifier("agent-asked-by-everyone")
+                    Text(tr("Owners only")).tag("owners").accessibilityIdentifier("agent-asked-by-owners")
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .accessibilityIdentifier("agent-asked-by")
+            } header: {
+                Text(tr("Who may ask it"))
+            } footer: {
+                Text(tr("Owners only: members can read its chats but not ask it anything, start its threads or run workflows with it. Do this for agents that hold secrets."))
             }
         }
     }

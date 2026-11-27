@@ -35,6 +35,7 @@ impl Core {
             return Err(CoreError::AttemptsNeedTwo);
         }
         let channel = self.channel(channel_id).cloned().ok_or(StoreError::NoSuchChannel(channel_id))?;
+        self.may_ask(&chosen)?;
         for &agent in &chosen {
             let name = self.agent_name(agent);
             if !channel.is_member(agent) {

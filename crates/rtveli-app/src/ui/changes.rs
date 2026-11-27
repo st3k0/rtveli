@@ -1,7 +1,7 @@
 //! The Changes pane: what an isolated agent's branch changed since it forked, file by file, with
 //! Merge, Open a PR and Discard for those who manage the workspace.
 
-use rtveli_core::model::MessageId;
+use rtveli_core::model::{AgentId, MessageId};
 use rtveli_i18n::{tr, trf};
 use rune::{El, ScrollSpec, col, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, Kit, ScrollBar};
@@ -45,7 +45,7 @@ pub fn view(app: &App, k: &Kit) -> El {
         body = body.child(actions(app, &name, branch.as_ref().map_or("main", |b| b.base.as_str()), k));
     }
     if matches!(&view.files, Ok(files) if !files.is_empty()) {
-        body = body.child(review(app, &name, branch.as_ref(), k));
+        body = body.child(review(app, (agent, &name), branch.as_ref(), k));
     }
     if let Some(error) = &view.error {
         let mut line = row().w_full().gap(10.0).center_y().child(
@@ -133,7 +133,7 @@ pub fn pull_request(pull: &rtveli_core::model::PullRequest, k: &Kit) -> El {
 }
 
 /// Where the review stands, and the verdict to give: approve, or ask for changes with a note.
-fn review(app: &App, name: &str, branch: Option<&rtveli_core::BranchState>, k: &Kit) -> El {
+fn review(app: &App, (agent, name): (AgentId, &str), branch: Option<&rtveli_core::BranchState>, k: &Kit) -> El {
     let needs = branch.is_some_and(|b| b.needs_review);
     let (status, color) = match branch.and_then(|b| b.review.as_ref()) {
         Some(r) if r.approved => {
@@ -151,13 +151,12 @@ fn review(app: &App, name: &str, branch: Option<&rtveli_core::BranchState>, k: &
         ),
         None => (tr("Not reviewed as it is."), k.c.text_muted),
     };
-    let note = rune_kit::TextInput::new(&app.review_note)
-        .placeholder(tr("What you found, or what to change"))
-        .width(None)
-        .on_edit(|s: &mut App| &mut s.review_note)
-        .build(k)
-        .key("review-note");
-    col()
+    let head = row()
+        .gap(6.0)
+        .center_y()
+        .child(text(tr("Review")).font(k.ty.small_medium).color(k.c.text_muted))
+        .child(text(status).key("review-status").font(k.ty.small).color(color).wrap().grow(1.0).shrink());
+    let card = col()
         .key("review")
         .w_full()
         .gap(8.0)
@@ -165,34 +164,38 @@ fn review(app: &App, name: &str, branch: Option<&rtveli_core::BranchState>, k: &
         .radius(k.radius.lg)
         .fill(super::style::subtle(k))
         .border(1.0, k.c.border_weak)
-        .child(
-            row()
-                .gap(6.0)
-                .center_y()
-                .child(text(tr("Review")).font(k.ty.small_medium).color(k.c.text_muted))
-                .child(text(status).key("review-status").font(k.ty.small).color(color).wrap().grow(1.0).shrink()),
-        )
-        .child(
-            row()
-                .w_full()
-                .gap(8.0)
-                .center_y()
-                .child(row().grow(1.0).shrink().child(note))
-                .child(
-                    Button::new(tr("Approve"))
-                        .variant(ButtonVariant::Submit)
-                        .on_press(|s: &mut App| s.review_branch(true))
-                        .build(k)
-                        .key("review-approve"),
-                )
-                .child(
-                    Button::new(tr("Ask for changes"))
-                        .variant(ButtonVariant::Neutral)
-                        .on_press(|s: &mut App| s.review_branch(false))
-                        .build(k)
-                        .key("review-changes"),
-                ),
-        )
+        .child(head);
+    // A member may not review the branch of an agent only owners may ask.
+    if !app.may_ask(agent) {
+        return card.child(super::style::owners_only("review-owners-only".into(), name, k));
+    }
+    let note = rune_kit::TextInput::new(&app.review_note)
+        .placeholder(tr("What you found, or what to change"))
+        .width(None)
+        .on_edit(|s: &mut App| &mut s.review_note)
+        .build(k)
+        .key("review-note");
+    card.child(
+        row()
+            .w_full()
+            .gap(8.0)
+            .center_y()
+            .child(row().grow(1.0).shrink().child(note))
+            .child(
+                Button::new(tr("Approve"))
+                    .variant(ButtonVariant::Submit)
+                    .on_press(|s: &mut App| s.review_branch(true))
+                    .build(k)
+                    .key("review-approve"),
+            )
+            .child(
+                Button::new(tr("Ask for changes"))
+                    .variant(ButtonVariant::Neutral)
+                    .on_press(|s: &mut App| s.review_branch(false))
+                    .build(k)
+                    .key("review-changes"),
+            ),
+    )
 }
 
 /// Merge into the base, open a pull request, discard; the last two ask first.

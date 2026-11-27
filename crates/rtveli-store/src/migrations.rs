@@ -507,6 +507,13 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE sessions ADD COLUMN notes TEXT;
     ALTER TABLE thread_sessions ADD COLUMN notes TEXT;
     "#,
+    // 37: how much an agent may do without asking (`ask_first`, `workspace_only`, `full_access`),
+    // and who may ask it on a server (`everyone`, `owners`). Agents from before ask first and are
+    // anyone's to ask, as they were.
+    r#"
+    ALTER TABLE agents ADD COLUMN access TEXT NOT NULL DEFAULT 'ask_first';
+    ALTER TABLE agents ADD COLUMN asked_by TEXT NOT NULL DEFAULT 'everyone';
+    "#,
 ];
 
 /// The schema version this build writes.

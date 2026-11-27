@@ -633,6 +633,10 @@ pub enum CoreError {
     Io(String),
     #[error("{name} is busy. Wait for the reply, or press Stop.")]
     Busy { name: String },
+    #[error("Only owners may ask {name}.")]
+    OwnersOnly { name: String },
+    #[error("Rtveli couldn't read that command: {0}")]
+    BadCommand(String),
     #[error("Type a message first.")]
     EmptyMessage,
     #[error("{name} is too big to attach: files can be up to {max} MB.", max = rtveli_model::Attachment::MAX_SIZE / (1024 * 1024))]

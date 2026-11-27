@@ -30,6 +30,71 @@ pub fn chip(key: String, label: String, chosen: bool, face: Option<El>, press: B
     style::toggle_chip(key, label, None, face, chosen, k).on_press(move |s: &mut App| press(s))
 }
 
+/// One segment of [`segments`]: its key, its words, and what pressing it does.
+pub type Segment = (&'static str, String, Box<dyn Fn(&mut App)>);
+
+/// A choice of a few, side by side, as the kit's segmented control draws it (equal segments, each
+/// as wide as the widest needs, a raised one for the choice), but with a key of its own for each
+/// segment: the kit's are `segment0`, `segment1`, which other clients and tests can't share.
+/// `off` dims it and takes the presses away.
+pub fn segments(key: &str, label: String, items: Vec<Segment>, chosen: usize, off: bool, k: &Kit) -> El {
+    let c = &k.c;
+    let n = items.len().max(1);
+    let font = rune::TextStyle { line_height: 13.0, ..k.ty.ui };
+    let mut root = row()
+        .key(key.to_string())
+        .role("radiogroup")
+        .label(label)
+        .focus_group()
+        .h(28.0)
+        .center_y()
+        .radius(6.0)
+        .fill(c.layer_01)
+        .box_shadow(rune::Shadow { spread: 0.5, color: c.border_base, ..Default::default() })
+        .equal_columns(n);
+    // The raised one shares the chosen segment's cell and slides between cells.
+    root = root.child(
+        rune::el()
+            .key("indicator")
+            .h(28.0)
+            .radius(6.0)
+            .fill(c.bg_base)
+            .box_shadow(rune::Shadow { spread: 0.5, color: c.border_strong, ..Default::default() })
+            .token_motion(k.motion.control)
+            .grid_cell(chosen)
+            .a11y_hidden(),
+    );
+    for (i, (seg_key, words, press)) in items.into_iter().enumerate() {
+        let on = i == chosen;
+        let mut words_el = text(words.clone()).font(font).color(c.text_muted).truncate().a11y_hidden();
+        words_el = if on { words_el.color(c.text_base) } else { words_el.group_color(c.text_base) };
+        let mut seg = row()
+            .key(seg_key.to_string())
+            .role("radio")
+            .label(words)
+            .checked(on)
+            .focusable(!off)
+            .focus_selected(on)
+            .focus_ring(2.0, 1.0, c.border_focus)
+            .disabled(off)
+            .position_in_set(i + 1, n)
+            .grid_cell(i)
+            .h(28.0)
+            .px(12.0)
+            .center()
+            .radius(6.0)
+            .child(words_el);
+        if !off {
+            if !on {
+                seg = k.interactive(seg);
+            }
+            seg = seg.on_press(move |s: &mut App| press(s));
+        }
+        root = root.child(seg);
+    }
+    if off { root.dim(0.45) } else { root }
+}
+
 /// A checkbox with what it means under it, wrapping to the width it's given. rune_kit's own
 /// description doesn't wrap, so a long one ran off the page.
 pub fn described(checkbox: El, description: &str, k: &Kit) -> El {

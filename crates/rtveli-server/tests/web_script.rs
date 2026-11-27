@@ -69,3 +69,25 @@ fn reports_in_a_row_fold_and_a_message_between_splits_them() {
     let overnight = web_blocks(&format!("[{},{}]", report(1, 1), report(150, 1))).unwrap();
     assert_eq!(overnight, "day reports1 day reports1");
 }
+
+#[test]
+fn saving_the_agent_form_keeps_the_fields_it_does_not_show() {
+    let script = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/web/app.js")).unwrap();
+    let start = script.find("const AGENT_STATE_ONLY").expect("app.js has AGENT_STATE_ONLY");
+    let end = start + script[start..].find("\n}\n").expect("agentSpecOf() ends") + 2;
+    let program = format!(
+        "{}\n\
+         const agent = {{ id: 1, name: \"Rusa\", access: \"full_access\", asked_by: \"owners\", later: 7, role: \"r\", runs_on: \"x\", face: {{}}, status: \"Idle\" }};\n\
+         console.log(JSON.stringify(agentSpecOf(agent)));",
+        &script[start..end]
+    );
+    let Ok(out) = Command::new("node").arg("-e").arg(program).output() else {
+        eprintln!("node isn't installed: not checked");
+        return;
+    };
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        r#"{"name":"Rusa","access":"full_access","asked_by":"owners","later":7}"#
+    );
+}

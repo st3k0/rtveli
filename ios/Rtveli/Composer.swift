@@ -48,6 +48,11 @@ struct Composer: View {
 
     var body: some View {
         let draft = draft
+        // For a member, an agent only owners may ask: its direct chat takes no words, and
+        // elsewhere Send waits until the message goes to someone else.
+        let locked = store.snapshot?.ownersOnly(in: channel, draft: draft)
+        let shut = locked != nil && channel.kind == .direct
+        let sendable = draft.canSend && store.uploading == 0 && locked == nil
         let query = query
         let offered = query.flatMap { query in
             store.snapshot.map { suggestions(for: query, in: channel, snapshot: $0, files: store.files[channel.id] ?? []) }
@@ -93,8 +98,9 @@ struct Composer: View {
             // The box: the words, then a bar with attaching, how it goes, Stop and Send, as the
             // desktop's and the web's.
             VStack(alignment: .leading, spacing: 8) {
-                TextField(tr("Message"), text: text, selection: caret, axis: .vertical)
+                TextField(tr("Message"), text: text, selection: caret, prompt: locked.flatMap { shut ? Text(ownersOnlyLine($0)) : nil }, axis: .vertical)
                     .font(Theme.text)
+                    .disabled(shut)
                     .lineLimit(1...6)
                     .focused($typing)
                     // With a keyboard attached, Return sends and Shift-Return breaks the line.
@@ -115,7 +121,7 @@ struct Composer: View {
                     Menu {
                         Button { choosingPhotos = true } label: { Label(tr("Photo library"), systemImage: "photo.on.rectangle") }
                         Button { choosingFiles = true } label: { Label(tr("Choose files"), systemImage: "folder") }
-                        if let one = askable, let name = store.snapshot?.agentName(one) {
+                        if locked == nil, let one = askable, let name = store.snapshot?.agentName(one) {
                             Divider()
                             Button(action: askAside) {
                                 Label {
@@ -131,6 +137,7 @@ struct Composer: View {
                         Image(systemName: "paperclip").font(.system(size: 15)).foregroundStyle(Theme.muted).frame(width: 30, height: 30)
                     }
                     .accessibilityLabel(tr("Attach a file"))
+                    .disabled(shut)
                     ComposerChips(channel: channel)
                     Spacer(minLength: 0)
                     if !channel.busySessions.isEmpty {
@@ -143,14 +150,14 @@ struct Composer: View {
                         // While the one agent it goes to works: add it to that work. Dimmed when
                         // it can't, and pressing it says why, as the desktop's help does.
                         let why = steering.why(snapshot)
-                        let ready = why == nil && draft.canSend && store.uploading == 0
+                        let ready = why == nil && sendable
                         Button(action: steer) {
                             Label(tr("Steer"), systemImage: "arrow.turn.down.right")
                                 .font(Theme.text).foregroundStyle(Theme.accentInk)
                                 .opacity(ready ? 1 : 0.45)
                         }
                         .buttonStyle(.borderless)
-                        .disabled(!draft.canSend || store.uploading > 0)
+                        .disabled(!sendable)
                         .accessibilityHint(why ?? trf("Add this to what {name} is doing now, without stopping it", ["name": snapshot.agentName(steering.agent)]))
                         .accessibilityIdentifier("steer-send")
                     }
@@ -158,15 +165,15 @@ struct Composer: View {
                         Image(systemName: "arrow.up").font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
                             .frame(width: 30, height: 30)
                             .background(Theme.accentFill, in: Circle())
-                            .opacity(draft.canSend && store.uploading == 0 ? 1 : 0.45)
+                            .opacity(sendable ? 1 : 0.45)
                     }
-                    .disabled(!draft.canSend || store.uploading > 0)
+                    .disabled(!sendable)
                     // Held: the other ways to send it.
                     .contextMenu {
                         if steering != nil {
                             Button(action: steer) { Label(tr("Steer"), systemImage: "arrow.turn.down.right") }
                         }
-                        if askable != nil {
+                        if locked == nil, askable != nil {
                             Button(action: askAside) { Label(tr("Ask on the side"), systemImage: "questionmark.bubble") }
                         }
                     }
@@ -207,6 +214,7 @@ struct Composer: View {
     private var note: String {
         if let hint = store.hint, hint.channel == channel.id { return hint.text }
         guard let snapshot = store.snapshot else { return "" }
+        if let locked = snapshot.ownersOnly(in: channel, draft: draft) { return ownersOnlyLine(locked) }
         switch steering {
         case .step(let agent, let workflow):
             return trf("{name} is on a step of “{workflow}”, so this waits its turn.", ["name": snapshot.agentName(agent), "workflow": workflow])

@@ -112,6 +112,7 @@ fn agent_state(agent: Agent, status: Status, direct: i64) -> AgentState {
         branch: None,
         held: None,
         paused: false,
+        edits_without_asking_in_folder: matches!(agent.spec.provider, Provider::Codex { .. }),
         compact_off: None,
         agent,
     }
@@ -256,6 +257,8 @@ fn snapshot() -> Snapshot {
                     PermissionOption { id: "reject".into(), name: "Reject".into(), kind: PermissionKind::RejectOnce },
                 ],
                 mcp_server: None,
+                tool_kind: None,
+                paths: Vec::new(),
             },
         }],
         streaming: vec![MessageId(117)],
@@ -1320,6 +1323,8 @@ fn commands() -> Vec<Command> {
                 browser: true,
                 browse: true,
                 isolated: true,
+                access: rtveli_core::model::Access::WorkspaceOnly,
+                asked_by: rtveli_core::model::AskedBy::Owners,
                 ..AgentSpec::default()
             },
         },

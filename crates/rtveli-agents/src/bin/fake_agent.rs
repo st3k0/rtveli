@@ -2,6 +2,12 @@
 //! in chunks, and:
 //! - a prompt mentioning "permission" runs a pretend command that needs approval first;
 //! - a prompt mentioning "edit" reports an edit to `notes.txt`, with its diff;
+//! - a line starting `ask-change <path>` asks before changing that file (an `edit` tool call with
+//!   the path in its `locations`) and says ` Changed <path>.` or ` Skipped <path>.`;
+//! - it offers Claude Code's session modes (`default`, `acceptEdits`, `plan`,
+//!   `bypassPermissions`) and asks the same in each; replies end with ` (plan mode)` or
+//!   ` (mode <id>)` in any but `default`; `[switch-mode <id>]` makes it switch by itself and
+//!   say so (`current_mode_update`);
 //! - a line starting `mcp <tool> <json arguments>` (not indented) calls that tool on the session's
 //!   first MCP server, after asking permission the way Claude Code does, and says what it answered;
 //! - a line starting `answer <text>` (indented or not) makes the reply just that text, and nothing

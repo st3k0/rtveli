@@ -747,6 +747,11 @@ pub struct AgentState {
     /// a time.
     #[serde(default)]
     pub threads_share_folder: bool,
+    /// The provider it runs on now changes files in its folder, and runs commands sandboxed there,
+    /// without asking whatever its access says (Codex): Ask first and Workspace only work the same
+    /// for it, and clients can say so.
+    #[serde(default)]
+    pub edits_without_asking_in_folder: bool,
     /// Why Rtveli won't compact its context by itself although its `compact_at` asks: its
     /// provider doesn't say how big its context window is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -977,6 +982,8 @@ impl Core {
                 paused: Core::is_paused(self, agent.id),
                 thread_limit: Core::thread_limit(self, agent.id),
                 threads_share_folder: Core::threads_share_folder(self, agent.id),
+                edits_without_asking_in_folder: Workspace::active_provider(self, agent.id)
+                    .is_some_and(|p| p.kind() == ProviderKind::Codex),
                 compact_off: Core::compact_off(self, agent.id),
                 agent: agent.clone(),
             })

@@ -705,7 +705,8 @@ fn entry_body(app: &App, channel: &Channel, message: &Message, k: &Kit) -> El {
             event(app, message, k)
         }
         MessageBody::Question { text: question, options, answer } => {
-            question_card(app, channel.id, message.id, question, options, answer.as_ref(), k).key(key)
+            question_card(app, (channel.id, message.author.agent()), message.id, question, options, answer.as_ref(), k)
+                .key(key)
         }
         MessageBody::SecretAsk { name, why, answer, .. } => super::secret_ask::card(
             app,
@@ -907,6 +908,14 @@ fn plan_card(app: &App, channel: rtveli_core::model::ChannelId, message: &Messag
     if !waiting {
         return row().w_full().child(card);
     }
+    if let Some(agent) = message.author.agent().filter(|&a| !app.may_ask(a)) {
+        let name = app.core.agent(agent).map(|a| a.name().to_string()).unwrap_or_default();
+        return row().w_full().child(card.child(super::style::owners_only(
+            format!("plan-{}-owners-only", id.0),
+            &name,
+            k,
+        )));
+    }
     let changing = app.changing_plan == Some(id);
     let mut buttons = row()
         .gap(8.0)
@@ -956,7 +965,7 @@ fn plan_card(app: &App, channel: rtveli_core::model::ChannelId, message: &Messag
 /// once answered, who said what.
 fn question_card(
     app: &App,
-    channel: rtveli_core::model::ChannelId,
+    (channel, asker): (rtveli_core::model::ChannelId, Option<AgentId>),
     id: MessageId,
     question: &str,
     options: &[String],
@@ -988,6 +997,10 @@ fn question_card(
         )
         .child(Markdown::new(question.to_string()).style(super::markdown_style(k)).selectable(true).build(k));
     let Some(answer) = answer else {
+        if let Some(agent) = asker.filter(|&a| !app.may_ask(a)) {
+            let name = app.core.agent(agent).map(|a| a.name().to_string()).unwrap_or_default();
+            return card.child(super::style::owners_only(format!("question-{}-owners-only", id.0), &name, k));
+        }
         if !options.is_empty() {
             let mut picks = row().gap(8.0).flex_wrap();
             for (i, option) in options.iter().enumerate() {

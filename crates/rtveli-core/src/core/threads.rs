@@ -597,6 +597,7 @@ impl Core {
                 Some(agent) => self.member_for_thread(&channel, agent)?,
                 None => one_agent(self.targets_for(&channel, None, text, None).0)?,
             };
+            self.may_ask(&[agent])?;
             let files = self.attachments_of(attachments)?;
             let body = MessageBody::User {
                 text: text.to_string(),
@@ -632,6 +633,7 @@ impl Core {
                 one_agent(self.targets_for(&channel, None, words, None).0)?
             }
         };
+        self.may_ask(&[agent])?;
         let title = if title.is_empty() { ChatThread::title_from(&self.agent_name(agent)) } else { title };
         let thread = self.new_thread(channel_id, parent, agent, &title, &started_by, None)?;
         self.post_with_model(

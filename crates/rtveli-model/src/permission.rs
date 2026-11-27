@@ -17,6 +17,13 @@ pub struct PermissionRequest {
     /// The MCP server behind the tool, when the tool is an MCP tool and the agent says which.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mcp_server: Option<String>,
+    /// What sort of tool asks, in ACP's words (`read`, `edit`, `execute`…), when the agent says.
+    /// For answering by the agent's access; clients aren't sent it.
+    #[serde(skip)]
+    pub tool_kind: Option<String>,
+    /// The files the tool would read or change, when the agent says. Not sent to clients either.
+    #[serde(skip)]
+    pub paths: Vec<std::path::PathBuf>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -1,10 +1,10 @@
 //! The details beside a chat, inside its card. For an agent: who it is and how it's doing, what
-//! it's on now, an About card (what it runs on, its folder, its context and plan use), its
-//! branch, tasks, memory and standing permissions. For a group channel: its topic, members (with
+//! it's on now, an About card (what it runs on, its folder, what it may do and who may ask it,
+//! its context and plan use), its branch, tasks, memory and standing permissions. For a group channel: its topic, members (with
 //! what each is on), tasks and workflows. Each part folds.
 
 use rtveli_core::CompactHow;
-use rtveli_core::model::{Agent, AgentId, Channel, ChannelKind, Task, TaskStatus};
+use rtveli_core::model::{Access, Agent, AgentId, AskedBy, Channel, ChannelKind, Task, TaskStatus};
 use rtveli_i18n::{mark, tr, trf, trn};
 use rune::{El, col, icon, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Menu, MenuItem, Placement};
@@ -134,6 +134,30 @@ fn agent_parts(app: &App, agent: &Agent, channel: &Channel, k: &Kit) -> Vec<El> 
             .help(super::tidy_path(&agent.spec.folder)),
         k,
     ));
+    // How much it does without asking, when that's more than the default, and who may ask it.
+    let access = match agent.spec.access {
+        Access::AskFirst => None,
+        Access::WorkspaceOnly => Some((tr("Workspace only"), k.c.text_base)),
+        Access::FullAccess => Some((tr("Full access"), k.c.warning.fg)),
+    };
+    if let Some((words, color)) = access {
+        about.push(fact_row(
+            "about-access",
+            icon(&icons::SHIELD_CHECK, 16.0).color(k.c.icon_muted),
+            tr("Access"),
+            text(words).font(k.ty.ui).color(color).wrap().w_full(),
+            k,
+        ));
+    }
+    if agent.spec.asked_by == AskedBy::Owners {
+        about.push(
+            style::card_row()
+                .key("about-asked-by")
+                .center_y()
+                .child(row().size(16.0, 18.0).center().child(icon(&icons::USERS, 16.0).color(k.c.icon_muted)))
+                .child(text_value(tr("Only owners may ask it"), k).grow(1.0).shrink()),
+        );
+    }
     about.extend(context_fact(app, agent, channel, k));
     if let Some(kind) = app.core.active_provider(id).map(|p| p.kind()) {
         let windows = app.core.plan_usage(kind);

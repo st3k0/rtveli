@@ -27,6 +27,10 @@ public struct AgentDraft: Equatable, Sendable {
     public var compactPercent: Int
     /// It doesn't compact by itself.
     public var compactNever: Bool
+    /// How much it may do without asking (`AgentSpec.accessChoices`).
+    public var access: String
+    /// Who may ask it on a server (`AgentSpec.askedByChoices`).
+    public var askedBy: String
     /// The agent being changed, as it was; nil for a new one.
     public let agent: AgentID?
     private let base: AgentSpec?
@@ -47,6 +51,8 @@ public struct AgentDraft: Equatable, Sendable {
         browse = false
         compactPercent = AgentSpec.compactAtDefault
         compactNever = false
+        access = "ask_first"
+        askedBy = "everyone"
         agent = nil
         base = nil
         self.agentsFolder = agentsFolder
@@ -69,6 +75,8 @@ public struct AgentDraft: Equatable, Sendable {
         browse = spec.browse
         compactPercent = Self.clampCompact(spec.compactAt ?? AgentSpec.compactAtDefault)
         compactNever = spec.compactAt == nil
+        access = spec.access
+        askedBy = spec.askedBy
         self.agent = agent
         base = spec
         agentsFolder = nil
@@ -98,6 +106,47 @@ public struct AgentDraft: Equatable, Sendable {
     public var kinds: [String] {
         guard let own = base?.providerKind, !Self.programs.contains(own) else { return Self.programs }
         return Self.programs + [own]
+    }
+
+    /// Chat APIs take no tools, so there's nothing for them to be allowed to do.
+    public var takesTools: Bool { !["ollama", "open_ai"].contains(kind) }
+
+    /// Whether a provider changes files and runs sandboxed commands in its folder without asking,
+    /// whatever its access says (Codex). The form asks of the provider being chosen, not yet
+    /// saved, so it can't read the agent's `editsWithoutAskingInFolder`; this is the core's rule.
+    public static func sandboxed(_ kind: String) -> Bool { kind == "codex" }
+
+    /// What a choice of access lets it do on a kind of provider, in the desktop's words, under
+    /// the choice: one already sandboxed in its folder gets nothing more from Workspace only.
+    public static func accessLine(_ access: String, kind: String) -> String {
+        let provider = ["provider": providerName(kind)]
+        switch access {
+        case "ask_first" where sandboxed(kind):
+            return trf("{provider} edits in its folder and runs sandboxed commands without asking; it asks before anything outside it.", provider)
+        case "workspace_only" where sandboxed(kind):
+            return trf(
+                "{provider} edits in its folder and runs sandboxed commands without asking; it asks before anything outside it (the same as Ask first for {provider}).",
+                provider)
+        default: return accessLine(access)
+        }
+    }
+
+    /// What a choice of access lets it do, in the desktop's words, for a provider that asks.
+    public static func accessLine(_ access: String) -> String {
+        switch access {
+        case "workspace_only": tr("It reads and changes files in its folder without asking, except its settings and git files. Commands, the network and other folders still ask.")
+        case "full_access": tr("It does what it decides without asking: any command, any file. Deny rules still refuse.")
+        default: tr("It asks you before changing files or running commands, unless a permission rule says yes.")
+        }
+    }
+
+    /// An access choice's name: "Workspace only".
+    public static func accessLabel(_ access: String) -> String {
+        switch access {
+        case "workspace_only": tr("Workspace only")
+        case "full_access": tr("Full access")
+        default: tr("Ask first")
+        }
     }
 
     /// Whether the provider takes a model chosen here; one that isn't a program keeps its own.
@@ -139,6 +188,8 @@ public struct AgentDraft: Equatable, Sendable {
         spec.browser = browser && Self.programs.contains(kind)
         spec.browse = browse && spec.browser
         spec.compactAt = compactAt
+        spec.access = access
+        spec.askedBy = askedBy
         // Reviews are for branches: without one there's nothing to review.
         spec.needsReview = isolated && spec.needsReview
         if picksModel {

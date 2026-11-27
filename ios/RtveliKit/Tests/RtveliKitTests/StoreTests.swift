@@ -441,8 +441,14 @@ private func until(_ done: @MainActor () -> Bool) async {
     server.change { $0.refusal = .refused("Rusa is busy. Wait for the reply, or press Stop.") }
     await store.send(in: 1)
     #expect(server.commands.last == .send(channel: 1, text: "@Rusa deploy", attachments: [], replyTo: 107))
-    #expect(store.banner == "Rusa is busy. Wait for the reply, or press Stop.")
+    #expect(store.banner == "Rusa is busy. Wait for the reply, or press Stop." && store.hint == nil)
     #expect(store.drafts[1]?.text == "@Rusa deploy" && store.drafts[1]?.replyingTo?.message == 107)
+
+    // Only owners may ask an agent: that goes under the box, where the words come back.
+    server.change { $0.refusal = .refused("Only owners may ask Rusa.") }
+    await store.send(in: 1)
+    #expect(store.hint?.channel == 1 && store.hint?.text == "Only owners may ask Rusa.")
+    #expect(store.drafts[1]?.text == "@Rusa deploy")
 
     // Sent this time: the box clears, and so does the banner.
     server.change { $0.outcome = .sent(to: [1]) }

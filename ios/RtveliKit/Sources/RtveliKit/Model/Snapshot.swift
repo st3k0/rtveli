@@ -237,9 +237,13 @@ public struct AgentState: Decodable, Hashable, Sendable, Identifiable {
     /// Why Rtveli won't compact its context by itself although its settings ask: its provider
     /// doesn't say how big its context window is.
     public var compactOff: String?
+    /// Its provider changes files and runs sandboxed commands in its folder without asking,
+    /// whatever its access says (Codex): what the access lines say for it.
+    public var editsWithoutAskingInFolder: Bool
 
     enum CodingKeys: String, CodingKey {
         case id, name, role, status, face, branch, held, provider, paused
+        case editsWithoutAskingInFolder = "edits_without_asking_in_folder"
         case threadLimit = "thread_limit"
         case threadsShareFolder = "threads_share_folder"
         case compactOff = "compact_off"
@@ -270,6 +274,7 @@ public struct AgentState: Decodable, Hashable, Sendable, Identifiable {
         threadLimit = (try? c.decodeIfPresent(Int.self, forKey: .threadLimit)) ?? 1
         threadsShareFolder = (try? c.decodeIfPresent(Bool.self, forKey: .threadsShareFolder)) ?? false
         compactOff = try? c.decodeIfPresent(String.self, forKey: .compactOff)
+        editsWithoutAskingInFolder = (try? c.decodeIfPresent(Bool.self, forKey: .editsWithoutAskingInFolder)) ?? false
         // The agent's own fields sit beside its state, so they read from the same object.
         spec = try? AgentSpec(from: decoder)
     }
@@ -277,7 +282,8 @@ public struct AgentState: Decodable, Hashable, Sendable, Identifiable {
     init(
         id: AgentID, name: String, role: String = "", runsOn: String = "", providerKind: String? = nil,
         providerModel: String? = nil, status: Status = .idle, directChannel: ChannelID? = nil, face: Look? = nil, held: String? = nil,
-        paused: Bool = false, spec: AgentSpec? = nil, threadLimit: Int = 1, threadsShareFolder: Bool = false, compactOff: String? = nil
+        paused: Bool = false, spec: AgentSpec? = nil, threadLimit: Int = 1, threadsShareFolder: Bool = false, compactOff: String? = nil,
+        editsWithoutAskingInFolder: Bool = false
     ) {
         self.id = id
         self.name = name
@@ -295,6 +301,7 @@ public struct AgentState: Decodable, Hashable, Sendable, Identifiable {
         self.threadLimit = threadLimit
         self.threadsShareFolder = threadsShareFolder
         self.compactOff = compactOff
+        self.editsWithoutAskingInFolder = editsWithoutAskingInFolder
     }
 }
 

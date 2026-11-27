@@ -274,7 +274,16 @@ function drawThreadComposer() {
   p.aside.hidden = !shown.t;
   p.aside.title = trf("Ask {name} on the side about this thread: only you see the answer", { name });
   p.aside.setAttribute("aria-label", tr("Ask on the side"));
-  p.hint.textContent = working
+  // A member and an agent only owners may ask: the thread is to read, not to write in.
+  const locked = ownersOnlyFor(shown.agent);
+  p.text.disabled = locked;
+  p.send.disabled = locked;
+  if (locked) {
+    p.steer.disabled = true;
+    p.aside.hidden = true;
+    p.text.placeholder = trf("Only owners may ask {name}.", { name });
+  }
+  p.hint.textContent = locked ? trf("Only owners may ask {name}.", { name }) : working
     ? trf("{name} is working here: Return puts this in the queue, {keys} adds it to the work under way.", { name, keys: keyLabel("⌘Return") })
     : trf("Goes to {name} in this thread.", { name });
 }
@@ -284,7 +293,7 @@ async function threadSend() {
   const shown = shownThread();
   const p = threadParts();
   const text = p.text.value.trim();
-  if (!shown || !text) return;
+  if (!shown || !text || ownersOnlyFor(shown.agent)) return;
   p.text.value = "";
   p.text.style.height = "auto";
   const channel = state.channel;
@@ -305,7 +314,7 @@ async function threadSend() {
 async function threadSteer() {
   const shown = shownThread();
   const p = threadParts();
-  if (!shown?.t || !busy(shown.session?.status)) return threadSend();
+  if (!shown?.t || !busy(shown.session?.status) || ownersOnlyFor(shown.agent)) return threadSend();
   const text = p.text.value.trim();
   if (!text) return;
   p.text.value = "";
@@ -317,7 +326,7 @@ async function threadSteer() {
 async function threadAsk() {
   const shown = shownThread();
   const p = threadParts();
-  if (!shown?.t) return;
+  if (!shown?.t || ownersOnlyFor(shown.agent)) return;
   const text = p.text.value.trim();
   if (!text) return sayHint(tr("Write the question first, then ask it on the side."));
   p.text.value = "";
@@ -379,7 +388,7 @@ function renderThreadPane(data) {
   const asks = (t?.permissions || []).map((q) => el("div", { class: "ask", id: `thread-ask-${q.agent}` },
     el("div", { class: "ask-head" }, icon("circle-alert", 14), agentFace(q.agent, 16), el("span", {}, trf("{name} asks to", { name: agentName(q.agent) }))),
     el("div", { class: "ask-body" }, el("div", { class: "what" }, q.request.title),
-      el("div", { class: "actions" }, q.request.options.map((option, i) => el("button", {
+      ownersOnlyFor(q.agent) ? ownersAnswer(q.agent, `thread-ask-${q.agent}-owners`) : el("div", { class: "actions" }, q.request.options.map((option, i) => el("button", {
         class: i === 0 && option.kind.startsWith("allow") ? "primary" : null,
         onclick: () => run({ command: "answer_permission", channel: t.channel, agent: q.agent, option_id: option.id, thread: t.id }),
       }, option.name))))));

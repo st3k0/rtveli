@@ -1,11 +1,11 @@
 use std::path::{Path, PathBuf};
 
-use rtveli_model::{Agent, AgentId, AgentSpec, Provider, Timestamp};
+use rtveli_model::{Access, Agent, AgentId, AgentSpec, AskedBy, Provider, Timestamp};
 use rusqlite::{OptionalExtension, Row, params};
 
 use crate::{Result, Store, StoreError, unique_or};
 
-const COLUMNS: &str = "id, name, instructions, provider, folder, fallback, look, effort, isolated, mcp_servers, needs_review, plan_first, browser, browse, threads_at_once, compact_at";
+const COLUMNS: &str = "id, name, instructions, provider, folder, fallback, look, effort, isolated, mcp_servers, needs_review, plan_first, browser, browse, threads_at_once, compact_at, access, asked_by";
 
 impl Store {
     /// Every agent, in the order they were created.
@@ -31,8 +31,8 @@ impl Store {
         tx.prepare_cached(
             "INSERT INTO agents
              (name, instructions, provider, folder, fallback, look, effort, isolated, mcp_servers, needs_review,
-              plan_first, browser, browse, threads_at_once, compact_at, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?16)",
+              plan_first, browser, browse, threads_at_once, compact_at, access, asked_by, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?18)",
         )?
         .execute(params![
             spec.name,
@@ -50,6 +50,8 @@ impl Store {
             spec.browse,
             spec.threads_at_once,
             spec.compact_at,
+            spec.access.id(),
+            spec.asked_by.id(),
             now
         ])
         .map_err(|e| unique_or(e, || StoreError::NameTaken(spec.name.clone())))?;
@@ -73,7 +75,8 @@ impl Store {
             .prepare_cached(
                 "UPDATE agents SET name = ?2, instructions = ?3, provider = ?4, folder = ?5, fallback = ?6,
                  look = ?7, effort = ?8, isolated = ?9, mcp_servers = ?10, needs_review = ?11, plan_first = ?12,
-                 browser = ?13, browse = ?14, threads_at_once = ?15, compact_at = ?16, updated_at = ?17
+                 browser = ?13, browse = ?14, threads_at_once = ?15, compact_at = ?16, access = ?17,
+                 asked_by = ?18, updated_at = ?19
                  WHERE id = ?1",
             )?
             .execute(params![
@@ -93,6 +96,8 @@ impl Store {
                 spec.browse,
                 spec.threads_at_once,
                 spec.compact_at,
+                spec.access.id(),
+                spec.asked_by.id(),
                 now
             ])
             .map_err(|e| unique_or(e, || StoreError::NameTaken(spec.name.clone())))?;
@@ -152,6 +157,8 @@ struct AgentRow {
     browse: bool,
     threads_at_once: u8,
     compact_at: Option<u8>,
+    access: String,
+    asked_by: String,
 }
 
 /// An agent's MCP servers as stored: `None` for none.
@@ -178,6 +185,8 @@ impl AgentRow {
             browse: row.get(13)?,
             threads_at_once: row.get(14)?,
             compact_at: row.get(15)?,
+            access: row.get(16)?,
+            asked_by: row.get(17)?,
         })
     }
 
@@ -200,6 +209,9 @@ impl AgentRow {
                 browse: self.browse,
                 threads_at_once: self.threads_at_once,
                 compact_at: self.compact_at,
+                // A value from a later version reads as the careful choice: ask first, owners only.
+                access: Access::parse(&self.access).unwrap_or_default(),
+                asked_by: AskedBy::parse(&self.asked_by).unwrap_or(AskedBy::Owners),
             },
         })
     }

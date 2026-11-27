@@ -46,11 +46,18 @@ pub fn view(app: &App, k: &Kit) -> El {
     ))
 }
 
-/// What waits on this person: an ask for a secret only an owner can answer, so members don't
-/// see one here (its card in the chat says it waits for an owner).
+/// What waits on this person. Some only an owner can answer, so members don't see them here
+/// (their cards in the chat say so): an ask for a secret, and what an agent only owners may ask
+/// asks (a permission, a question, a plan).
 pub fn shown(app: &App) -> Vec<Need> {
     let manage = app.core.place().can_manage();
-    app.core.needs().into_iter().filter(|need| manage || !matches!(need, Need::Secret { .. })).collect()
+    let for_members = |need: &Need| match need {
+        Need::Secret { .. } => false,
+        Need::Permission { agent, .. } | Need::Plan { agent, .. } => app.may_ask(*agent),
+        Need::Question { agent, .. } => agent.is_none_or(|a| app.may_ask(a)),
+        _ => true,
+    };
+    app.core.needs().into_iter().filter(|need| manage || for_members(need)).collect()
 }
 
 /// Nothing waits: say so, and what will show here.

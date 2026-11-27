@@ -1,6 +1,7 @@
 //! [`Core`]: agents, channels, their sessions and history. This file holds the state, reading,
 //! and agent and channel changes; `turns` runs agent sessions; `team` serves the team tools.
 
+mod access;
 mod activity;
 mod asides;
 mod attachments;
@@ -498,6 +499,7 @@ impl Core {
     }
 
     fn run_command(&mut self, command: Command) -> Result<Outcome, CoreError> {
+        self.may_answer(&command)?;
         let done = |()| Outcome::Done;
         match command {
             Command::CreateAgent { spec } => self.create_agent(&spec).map(Outcome::AgentCreated),
@@ -600,6 +602,7 @@ impl Core {
             }
             Command::RestartAgent { agent, channel, thread } => {
                 self.agent(agent).ok_or(StoreError::NoSuchAgent(agent))?;
+                self.may_ask(&[agent])?;
                 let key = SessionKey { agent, channel, thread };
                 self.crashes.remove(&key);
                 self.start_next(key);
@@ -630,6 +633,10 @@ impl Core {
             }
             Command::CheckGitHub { workflow } => self.check_github_now(workflow).map(done),
             Command::RunWorkflow { workflow, from_step } => {
+                // Workflows are the owners'; one asks agents only owners may ask only when they run it.
+                let flow = self.workflow(workflow).ok_or(StoreError::NoSuchWorkflow(workflow))?;
+                let agents: Vec<AgentId> = flow.spec.steps.iter().filter_map(rtveli_model::Step::agent).collect();
+                self.may_ask(&agents)?;
                 let run = self.start_run(workflow, RunTrigger::Manual, None, from_step);
                 self.flush();
                 run.map(Outcome::RunStarted)
@@ -747,9 +754,12 @@ impl Core {
         }
         ensure_folder(&spec.folder)?;
         let updated = self.store.update_agent(id, &spec)?;
+        // A running session takes more access at its next turn (`try_start_next`), and less at once.
+        self.log_access(&spec.name, (current.access, current.asked_by), (spec.access, spec.asked_by));
         if let Some(agent) = self.agents.iter_mut().find(|a| a.id == id) {
             *agent = updated;
         }
+        self.lower_running(Some(id));
         self.reload_channels()?;
         self.find_repos();
         if current.provider != spec.provider {
@@ -901,6 +911,8 @@ fn normalized_agent(spec: &AgentSpec) -> AgentSpec {
         browse: spec.browse,
         threads_at_once: spec.threads_at_once,
         compact_at: spec.compact_at,
+        access: spec.access,
+        asked_by: spec.asked_by,
     }
 }
 

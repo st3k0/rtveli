@@ -87,8 +87,10 @@ function flowPanel(C) {
     if (f.error) parts.push(el("span", { class: "wf-error", id: "workflow-error", role: "alert" }, f.error));
     else if (f.status) parts.push(el("span", { class: "note wf-status", id: "workflow-status", role: "status" }, f.status));
     if (w) {
-      parts.push(el("button", { type: "button", class: owner ? null : "primary", id: "workflow-run", disabled: Boolean(w.run) || changed,
-        title: w.run ? tr("It's running") : changed ? tr("Save your changes first") : null,
+      // A member can't run one that asks an agent only owners may ask.
+      const locked = flowOwnersOnly(w);
+      parts.push(el("button", { type: "button", class: owner ? null : "primary", id: "workflow-run", disabled: Boolean(w.run) || changed || Boolean(locked),
+        title: w.run ? tr("It's running") : changed ? tr("Save your changes first") : locked ? trf("Only owners may ask {name}.", { name: locked.name }) : null,
         onclick: () => run({ command: "run_workflow", workflow: w.id }) }, !w.run ? tr("Run now") : awaitsApproval(w.run) ? tr("Waiting for approval") : tr("Running…")));
     }
     if (owner && (changed || !w)) parts.push(el("button", { type: "button", class: "ghost", id: "workflow-cancel", onclick: () => cancel(f) }, tr("Cancel")));

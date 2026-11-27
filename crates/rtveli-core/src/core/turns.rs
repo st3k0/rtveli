@@ -251,6 +251,13 @@ pub(crate) struct Live {
     pub(super) turn_model: Option<String>,
     /// The session was last told to only look (a turn that plans).
     read_only: bool,
+    /// The access Rtveli answers the running turn's permission questions by: the agent's, as it
+    /// was when the turn started.
+    pub(super) access: rtveli_model::Access,
+    /// The access the session was last told, for its provider's modes ([`Core::native_access`]).
+    pub(super) native: rtveli_model::Access,
+    /// Where it works: its folder, or its worktree. Workspace only lets files in here through.
+    pub(super) place: std::path::PathBuf,
     /// The running turn plans first: it proposes, and changes nothing.
     pub(super) planning: bool,
     /// The running planning turn posted its plan through `propose_plan`.
@@ -340,6 +347,9 @@ impl Live {
             model: None,
             turn_model: None,
             read_only: false,
+            access: rtveli_model::Access::AskFirst,
+            native: rtveli_model::Access::AskFirst,
+            place: std::path::PathBuf::new(),
             planning: false,
             proposed: false,
             tripped: false,
@@ -476,7 +486,7 @@ impl Core {
     }
 
     /// The agent who wrote `message`, if an agent did.
-    fn author_agent(&self, channel: ChannelId, message: MessageId) -> Option<AgentId> {
+    pub(super) fn author_agent(&self, channel: ChannelId, message: MessageId) -> Option<AgentId> {
         self.original(channel, message).ok().flatten().and_then(|m| m.author.agent())
     }
 
@@ -540,6 +550,9 @@ impl Core {
         }
         let reply = reply_to.map(|m| self.reply_to(channel_id, m)).transpose()?;
         let (targets, outsiders) = self.targets_for(&channel, thread, text, reply_to);
+        // Refused before anything is posted: a member's words for an agent only owners may ask
+        // go nowhere.
+        self.may_ask(&targets)?;
         // Who takes it into the turn they're on; a workflow's step can't be steered.
         let mut steered = Vec::new();
         if steer {
@@ -706,6 +719,10 @@ impl Core {
         }
         let seen = self.conversations.get(&key.at()).and_then(Conversation::last_id);
         let name = self.agent_ref(key.agent).name;
+        let (access, native) = match self.agent(key.agent) {
+            Some(agent) => (agent.spec.access, self.native_access(agent)),
+            None => (rtveli_model::Access::AskFirst, rtveli_model::Access::AskFirst),
+        };
         let live = self.live.get_mut(&key).ok_or(StoreError::NoSuchAgent(key.agent))?;
         // What was changed under it since its last turn, said first.
         let edits = std::mem::take(&mut live.edits);
@@ -721,6 +738,12 @@ impl Core {
         if live.read_only != planning {
             live.send(SessionCommand::ReadOnly(planning));
             live.read_only = planning;
+        }
+        // Its access as it is now, for this turn: set where the provider can, answered here otherwise.
+        live.access = access;
+        if live.native != native {
+            live.send(SessionCommand::Access(native));
+            live.native = native;
         }
         live.planning = planning;
         live.proposed = false;
@@ -876,7 +899,9 @@ impl Core {
         // The secrets it may have, in its program's environment and its own MCP servers'; a chat
         // API looks its key up there first.
         let env = self.env_for(agent.id);
+        let native = self.native_access(&agent);
         let mut launch = Launch::for_provider(&provider, &place)?
+            .with_access(native)
             .with_effort(agent.spec.effort)
             .with_resume(saved.as_ref().map(|s| s.session_id.clone()))
             .with_env(env.clone());
@@ -938,8 +963,23 @@ impl Core {
         }
         let resuming = saved.is_some() && provider.has_tools();
         let seen = saved.and_then(|s| s.seen).filter(|_| resuming);
-        self.live
-            .insert(key, Live { session: Some(session), token, browser, pages, resuming, seen, notes, ..Live::new() });
+        let access = agent.spec.access;
+        self.live.insert(
+            key,
+            Live {
+                session: Some(session),
+                token,
+                browser,
+                pages,
+                resuming,
+                seen,
+                notes,
+                access,
+                native,
+                place,
+                ..Live::new()
+            },
+        );
         Ok(())
     }
 
@@ -1425,6 +1465,15 @@ impl Core {
     fn apply(&mut self, key: SessionKey, event: SessionEvent) -> Result<(), StoreError> {
         // Secrets' values never go further than here, whatever the agent sent.
         let event = super::secrets::redact_event(&self.secrets.redactor, event);
+        // A card's answers that would let it do more unasked than its access allows aren't offered.
+        let event = match event {
+            SessionEvent::PermissionRequest(mut request) => {
+                let access = self.live.get(&key).map_or(rtveli_model::Access::AskFirst, |l| l.access);
+                super::access::offer_within(access, &mut request);
+                SessionEvent::PermissionRequest(request)
+            }
+            other => other,
+        };
         let agent = self.agent_ref(key.agent);
         let team_tools = self.team.is_some();
         let ruling = match &event {
@@ -1432,6 +1481,13 @@ impl Core {
             _ => None,
         };
         let ruled_where = ruling.as_ref().map(|_| self.place_label(key));
+        // What the agent's access answers, when no rule does.
+        let by_access = match &event {
+            SessionEvent::PermissionRequest(request) => {
+                self.live.get(&key).and_then(|live| super::access::allowed_by_access(live.access, &live.place, request))
+            }
+            _ => None,
+        };
         let kind = self.agent(key.agent).map(|a| self.provider_of(a).kind());
         let (Some(live), Some(conversation)) = (self.live.get_mut(&key), self.conversations.get_mut(&key.at())) else {
             return Ok(());
@@ -1571,7 +1627,17 @@ impl Core {
                         }
                         conversation.push(store, by_agent(), MessageBody::Notice { text: ruling.note })?;
                     }
-                    _ => live.permission = Some(request),
+                    // Its access lets it through: nobody is asked, and its tool call shows what it did.
+                    _ => match by_access {
+                        Some(option_id) => {
+                            tracing::info!(agent = %key.agent, title = %request.title, "allowed by the agent's access");
+                            live.send(SessionCommand::Permission {
+                                request_id: request.request_id,
+                                option_id: Some(option_id),
+                            });
+                        }
+                        None => live.permission = Some(request),
+                    },
                 }
             }
             SessionEvent::Usage { used, size } => {

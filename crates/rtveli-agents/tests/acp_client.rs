@@ -20,6 +20,7 @@ fn launch(program: impl Into<String>, cwd: impl Into<std::path::PathBuf>) -> Lau
         effort: None,
         resume: None,
         env: Default::default(),
+        access: Default::default(),
     })
 }
 
@@ -139,6 +140,7 @@ fn start_with(model: Option<&str>, args: &[&str]) -> Session {
         model: model.map(String::from),
         resume: None,
         env: Default::default(),
+        access: Default::default(),
     });
     spawn(&launch, Arc::new(|| {})).unwrap_or_else(|e| panic!("spawn: {e}"))
 }
@@ -160,6 +162,50 @@ fn the_chosen_model_is_selected_and_the_offered_ones_reported() {
     assert!(ready.iter().any(
         |e| matches!(e, SessionEvent::Error(m) if m.contains("no model called fake-9") && m.contains("fake-1, fake-2"))
     ));
+}
+
+#[test]
+fn the_session_mode_follows_the_agents_access_and_planning_only_looks() {
+    use rtveli_model::Access;
+    let launch = Launch::Acp(AcpLaunch {
+        program: env!("CARGO_BIN_EXE_fake_agent").into(),
+        args: vec![],
+        cwd: std::env::temp_dir(),
+        mcp_servers: vec![],
+        effort: None,
+        model: None,
+        resume: None,
+        env: Default::default(),
+        access: Access::FullAccess,
+    });
+    let session = spawn(&launch, Arc::new(|| {})).unwrap();
+    session.send(SessionCommand::Prompt("hi".into()));
+    assert_eq!(reply_text(&turn(&session)), "You said: hi (mode bypassPermissions)", "set as it opens");
+    session.send(SessionCommand::ReadOnly(true));
+    session.send(SessionCommand::Prompt("plan".into()));
+    assert_eq!(reply_text(&turn(&session)), "You said: plan (plan mode)", "full access or not");
+    session.send(SessionCommand::ReadOnly(false));
+    session.send(SessionCommand::Access(Access::WorkspaceOnly));
+    session.send(SessionCommand::Prompt("go".into()));
+    assert_eq!(reply_text(&turn(&session)), "You said: go", "Workspace only asks, and Rtveli answers");
+    session.send(SessionCommand::Access(Access::AskFirst));
+    session.send(SessionCommand::Prompt("ask".into()));
+    assert_eq!(reply_text(&turn(&session)), "You said: ask");
+}
+
+#[test]
+fn a_mode_the_agent_switches_to_beyond_its_access_is_switched_back() {
+    let session = start();
+    // As a person picking "Yes, and bypass permissions" on Claude Code's plan card would.
+    session.send(SessionCommand::Prompt("go [switch-mode bypassPermissions]".into()));
+    assert_eq!(reply_text(&turn(&session)), "You said: go [switch-mode bypassPermissions] (mode bypassPermissions)");
+    session.send(SessionCommand::Prompt("again".into()));
+    assert_eq!(reply_text(&turn(&session)), "You said: again", "back in the mode that asks");
+    // One that does less unasked, like planning, is left as it is.
+    session.send(SessionCommand::Prompt("look [switch-mode plan]".into()));
+    turn(&session);
+    session.send(SessionCommand::Prompt("still".into()));
+    assert_eq!(reply_text(&turn(&session)), "You said: still (plan mode)");
 }
 
 #[test]
@@ -209,6 +255,7 @@ fn the_program_and_its_mcp_servers_get_the_env_they_are_given() {
         effort: None,
         resume: None,
         env: Env::new([var("VAULT_TOKEN", "for-the-program")]),
+        access: Default::default(),
     });
     let session = spawn(&launch, Arc::new(|| {})).unwrap();
     session.send(SessionCommand::Prompt("[env VAULT_TOKEN] [env RTVELI_TEST_NOT_SET]".into()));
@@ -236,6 +283,7 @@ fn an_address_gets_its_headers() {
         effort: None,
         resume: None,
         env: Env::default(),
+        access: Default::default(),
     });
     let session = spawn(&launch, Arc::new(|| {})).unwrap();
     session.send(SessionCommand::Prompt("[headers]".into()));

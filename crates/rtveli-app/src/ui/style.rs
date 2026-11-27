@@ -539,3 +539,14 @@ pub fn empty_state(key: &str, glyph: &'static Icon, title: String, body: String,
     }
     out
 }
+
+/// In place of the answers on a card a member may not answer, for an agent only owners may ask:
+/// "Only owners may answer Rusa."
+pub fn owners_only(key: String, name: &str, k: &Kit) -> El {
+    text(rtveli_i18n::trf("Only owners may answer {name}.", &[("name", name)]))
+        .key(key)
+        .font(k.ty.small)
+        .color(k.c.text_muted)
+        .wrap()
+        .w_full()
+}
