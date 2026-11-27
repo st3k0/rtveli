@@ -247,7 +247,13 @@ private struct Welcome: View {
 
     private func hint(_ members: [AgentState], _ snapshot: Snapshot?) -> String {
         let mentions = members.map { "@\($0.name)" }.joined(separator: ", ")
-        if channel.kind == .direct { return trf("Ask {name} something.", ["name": channel.name]) }
+        if channel.kind == .direct {
+            // A member can't ask an agent only owners may ask: its chat says so, and that the owners' show here.
+            if snapshot?.ownersOnly(in: channel, draft: WorkspaceStore.Draft()) != nil {
+                return trf("Only owners may ask {name}. What they ask shows here.", ["name": channel.name])
+            }
+            return trf("Ask {name} something.", ["name": channel.name])
+        }
         if let lead = channel.lead, let name = snapshot?.agentName(lead) {
             return trf(
                 "Write here and {name} takes it: it leads, and splits bigger work into tasks for the others. Or mention someone: {mentions}.",
@@ -320,8 +326,10 @@ struct WorkingRows: View {
                     session.queued == 1
                         ? trf("{name} stopped. What it was doing waits.", ["name": name(session.agent)])
                         : trn(session.queued, "{name} stopped. {n} thing waits.", "{name} stopped. {n} things wait.", ["name": name(session.agent)]))
-                Button(tr("Restart")) { Task { await store.run(.restartAgent(agent: session.agent, channel: channel.id, thread: thread)) } }
-                    .buttonStyle(.bordered).controlSize(.small)
+                if snapshot?.ownersOnly(session.agent) != true {
+                    Button(tr("Restart")) { Task { await store.run(.restartAgent(agent: session.agent, channel: channel.id, thread: thread)) } }
+                        .buttonStyle(.bordered).controlSize(.small)
+                }
             }
         }
     }
@@ -385,7 +393,9 @@ private struct QueueList: View {
                                 Label(tr("Later"), systemImage: "arrow.down")
                             }
                         }
-                        if session.status.isBusy, item.kind == "message" {
+                        // A member can't start an agent only owners may ask on anything.
+                        let locked = store.snapshot?.ownersOnly(session.agent) == true
+                        if session.status.isBusy, item.kind == "message", !locked {
                             Button { steer(.steerQueued(channel: channel.id, item: item.id, thread: thread)) } label: {
                                 Label {
                                     Text(tr("Steer"))
@@ -401,12 +411,14 @@ private struct QueueList: View {
                             .disabled(onStep != nil || !item.steerable)
                             .accessibilityIdentifier("queued-\(item.id)-steer")
                         }
-                        Button { steer(.runQueuedNow(channel: channel.id, item: item.id, thread: thread)) } label: {
-                            Label {
-                                Text(tr("Run now"))
-                                Text(tr("Stop what it's doing here and start this next"))
-                            } icon: {
-                                Image(systemName: "play")
+                        if !locked {
+                            Button { steer(.runQueuedNow(channel: channel.id, item: item.id, thread: thread)) } label: {
+                                Label {
+                                    Text(tr("Run now"))
+                                    Text(tr("Stop what it's doing here and start this next"))
+                                } icon: {
+                                    Image(systemName: "play")
+                                }
                             }
                         }
                     } label: {
@@ -465,6 +477,9 @@ struct Asks: View {
                 Text(trf("{name} asks to", ["name": name]))
             } content: {
                 Text(inlineMarkdown(ask.request.title)).font(Theme.mono).fixedSize(horizontal: false, vertical: true)
+                if snapshot?.ownersOnly(ask.agent) == true {
+                    OwnersAnswer(name: name)
+                } else {
                 FlowButtons {
                     ForEach(Array(ask.request.options.enumerated()), id: \.element.id) { index, option in
                         let answer = { Task { await store.run(.answerPermission(channel: channel.id, agent: ask.agent, optionID: option.id, thread: thread)) } }
@@ -484,6 +499,7 @@ struct Asks: View {
                     }
                 }
                 .controlSize(.small)
+                }
             }
             .padding(.horizontal, 12).padding(.top, 8)
             .accessibilityElement(children: .contain)
@@ -501,6 +517,9 @@ struct Asks: View {
                 Text(trf("{name} asks to open pages on {site}", ["name": name, "site": ask.site]))
             } content: {
                 Text(tr("In the browser panel, beside the chat. You can see what it does there.")).font(.footnote).foregroundStyle(.secondary)
+                if snapshot?.ownersOnly(ask.agent) == true {
+                    OwnersAnswer(name: name)
+                } else {
                 FlowButtons {
                     Button(tr("Allow this once")) { _ = answer(true, false) }.buttonStyle(.borderedProminent)
                         .accessibilityIdentifier("site-once")
@@ -510,6 +529,7 @@ struct Asks: View {
                     Button(tr("Don't allow")) { _ = answer(false, false) }.buttonStyle(.borderless)
                 }
                 .controlSize(.small)
+                }
             }
             .padding(.horizontal, 12).padding(.top, 8)
             .accessibilityElement(children: .contain)
@@ -577,5 +597,16 @@ struct FlowButtons: Layout {
             rows[rows.count - 1] = row
         }
         return rows
+    }
+}
+
+/// Where a card's answers would be, for a member and an agent only owners may ask.
+struct OwnersAnswer: View {
+    let name: String
+
+    var body: some View {
+        Text(ownersAnswerLine(name)).font(.footnote).foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("owners-answer")
     }
 }

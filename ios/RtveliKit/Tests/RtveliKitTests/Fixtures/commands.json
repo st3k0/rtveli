@@ -304,7 +304,9 @@
       },
       "isolated": true,
       "threads_at_once": 3,
-      "compact_at": 80
+      "compact_at": 80,
+      "access": "ask_first",
+      "asked_by": "everyone"
     }
   },
   {
@@ -351,7 +353,9 @@
       "browser": true,
       "browse": true,
       "threads_at_once": 3,
-      "compact_at": 80
+      "compact_at": 80,
+      "access": "workspace_only",
+      "asked_by": "owners"
     }
   },
   {

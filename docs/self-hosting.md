@@ -107,7 +107,13 @@ one can claim another address.
   and exports them as CSV.
 - **Owners** do everything. **Members** write in channels, answer permission questions and
   approvals, run workflows and stop work. Making or changing agents, channels and workflows is the
-  owner's, because an agent's command and folder run on the server.
+  owner's, because an agent's command and folder run on the server. An owner can set an agent's
+  **Who may ask it** to **Owners only**: members then read its chats, but can't message it, start
+  its threads, steer it, ask it on the side, run a workflow it's in, run its waiting work now or
+  restart it ("Only owners may ask Rusa."), nor answer its permission questions, questions or
+  plans, review its branch or let it open a site; its asks don't show in their Waiting on you or
+  notifications. It still reads the channels it's in, and other agents can still hand work to it.
+  An older client saving the agent leaves both settings as they were.
 
 Only the token's SHA-256 is stored, so the database alone can't sign anyone in.
 
@@ -124,8 +130,9 @@ says "Its value can't be read here. Set it again."
 Members don't see secrets in Settings, but a secret an agent may use can be read by anyone who can
 message that agent: an agent can be talked into printing it in a form Rtveli's masking doesn't
 catch, and a value a tool prints goes to the model provider with the rest of what the agent sees.
-Give each secret only to the agents that need it, and think about which members may message those
-agents. An MCP server header's `${NAME}` that isn't in Secrets is filled from the server's own
+Give each secret only to the agents that need it. For secrets that matter, set those agents' **Who
+may ask it** to **Owners only**, keep them in channels only owners post in, and don't let agents
+everyone may ask hand off to them (see People). An MCP server header's `${NAME}` that isn't in Secrets is filled from the server's own
 environment, so a variable set for the service reaches any agent with that server.
 
 ## Upgrading and backups

@@ -1,7 +1,8 @@
 use std::path::PathBuf;
 
 use rtveli_model::{
-    AgentId, AgentRef, AgentSpec, Author, ChannelKind, ChannelSpec, MessageBody, Provider, ToolCall, ToolStatus,
+    Access, AgentId, AgentRef, AgentSpec, AskedBy, Author, ChannelKind, ChannelSpec, MessageBody, Provider, ToolCall,
+    ToolStatus,
 };
 use rusqlite::Connection;
 
@@ -24,6 +25,8 @@ fn spec(name: &str) -> AgentSpec {
         browse: false,
         threads_at_once: AgentSpec::THREADS_AT_ONCE,
         compact_at: Some(AgentSpec::COMPACT_AT),
+        access: Access::AskFirst,
+        asked_by: AskedBy::Everyone,
     }
 }
 
@@ -890,6 +893,33 @@ fn compacting_is_on_at_80_percent_for_agents_from_before_it_and_can_be_off() {
     assert_eq!(store.agent(grace.id).unwrap().spec.compact_at, None);
     store.update_agent(grace.id, &AgentSpec { compact_at: Some(60), ..never }).unwrap();
     assert_eq!(store.agent(grace.id).unwrap().spec.compact_at, Some(60));
+}
+
+#[test]
+fn agents_from_before_access_ask_first_and_anyone_may_ask_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rtveli.db");
+    {
+        let mut conn = Connection::open(&path).unwrap();
+        migrations::migrate_to(&mut conn, 36).unwrap();
+        conn.execute_batch(
+            r#"INSERT INTO agents (id, name, instructions, provider, folder, created_at, updated_at)
+                   VALUES (1, 'Ada', '', '{"kind":"codex"}', '/work/ada', 1, 1);"#,
+        )
+        .unwrap();
+    }
+    let mut store = Store::open(&path).unwrap();
+    let ada = &store.agents().unwrap()[0];
+    assert_eq!((ada.spec.access, ada.spec.asked_by), (Access::AskFirst, AskedBy::Everyone));
+    let free = AgentSpec { access: Access::FullAccess, asked_by: AskedBy::Owners, ..spec("Grace") };
+    let grace = store.create_agent(&free).unwrap();
+    let read = store.agent(grace.id).unwrap().spec;
+    assert_eq!((read.access, read.asked_by), (Access::FullAccess, AskedBy::Owners));
+    store
+        .update_agent(grace.id, &AgentSpec { access: Access::WorkspaceOnly, asked_by: AskedBy::Everyone, ..free })
+        .unwrap();
+    let read = store.agent(grace.id).unwrap().spec;
+    assert_eq!((read.access, read.asked_by), (Access::WorkspaceOnly, AskedBy::Everyone));
 }
 
 #[test]

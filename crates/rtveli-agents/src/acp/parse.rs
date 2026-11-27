@@ -164,7 +164,43 @@ pub fn parse_permission(request_id: Value, params: &Value) -> PermissionRequest 
                 .collect()
         })
         .unwrap_or_default();
-    PermissionRequest { request_id: RequestId(request_id), title, options, mcp_server: mcp_server_of(params) }
+    let call = params.get("toolCall").unwrap_or(&Value::Null);
+    PermissionRequest {
+        request_id: RequestId(request_id),
+        title,
+        options,
+        mcp_server: mcp_server_of(params),
+        tool_kind: str_of(call, "kind"),
+        paths: paths_of(call),
+    }
+}
+
+/// The files a tool call names: its `locations`, and the paths of the diffs in its `content`.
+fn paths_of(call: &Value) -> Vec<std::path::PathBuf> {
+    let located =
+        call.get("locations").and_then(Value::as_array).into_iter().flatten().filter_map(|l| str_of(l, "path"));
+    let diffs = edits_of(call).into_iter().map(|e| e.path);
+    let mut paths: Vec<std::path::PathBuf> = Vec::new();
+    for path in located.chain(diffs).map(std::path::PathBuf::from) {
+        if !paths.contains(&path) {
+            paths.push(path);
+        }
+    }
+    paths
+}
+
+/// The mode a session update says the session is in now: a `current_mode_update`, or a
+/// `config_option_update` whose `mode` option changed, as Claude Code's adapter sends both.
+pub fn reported_mode(update: &Value) -> Option<String> {
+    match update.get("sessionUpdate").and_then(Value::as_str)? {
+        "current_mode_update" => str_of(update, "currentModeId"),
+        "config_option_update" => update.get("configOptions")?.as_array()?.iter().find_map(|o| {
+            let mode = o.get("category").and_then(Value::as_str) == Some("mode")
+                || o.get("id").and_then(Value::as_str) == Some("mode");
+            if mode { str_of(o, "currentValue") } else { None }
+        }),
+        _ => None,
+    }
 }
 
 /// The MCP server behind the tool asking for permission. Claude Code's adapter says it in
@@ -310,6 +346,34 @@ mod tests {
         assert_eq!(parse_permission(json!(1), &meta).mcp_server.as_deref(), Some("rtveli"));
         let named = json!({ "toolCall": { "title": "mcp__rtveli__post_message" } });
         assert_eq!(parse_permission(json!(2), &named).mcp_server.as_deref(), Some("rtveli"));
+    }
+
+    #[test]
+    fn the_mode_a_session_is_switched_to_is_read_from_its_updates() {
+        let switched = json!({ "sessionUpdate": "current_mode_update", "currentModeId": "bypassPermissions" });
+        assert_eq!(reported_mode(&switched).as_deref(), Some("bypassPermissions"));
+        let option = json!({ "sessionUpdate": "config_option_update", "configOptions": [
+            { "id": "model", "category": "model", "currentValue": "opus" },
+            { "id": "mode", "category": "mode", "currentValue": "auto" }] });
+        assert_eq!(reported_mode(&option).as_deref(), Some("auto"));
+        let model_only = json!({ "sessionUpdate": "config_option_update", "configOptions": [
+            { "id": "model", "category": "model", "currentValue": "opus" }] });
+        assert_eq!(reported_mode(&model_only), None);
+        assert_eq!(reported_mode(&json!({ "sessionUpdate": "plan", "entries": [] })), None);
+    }
+
+    #[test]
+    fn permission_requests_say_what_kind_of_tool_asks_and_the_files_it_names() {
+        // As Claude Code's adapter sends an edit: its kind, where, and the diff.
+        let params = json!({ "toolCall": { "title": "Edit lib.rs", "kind": "edit",
+            "locations": [{ "path": "/w/lib.rs" }],
+            "content": [{ "type": "diff", "path": "/w/lib.rs", "oldText": "a", "newText": "b" },
+                        { "type": "diff", "path": "/w/new.rs", "newText": "c" }] }, "options": [] });
+        let req = parse_permission(json!(1), &params);
+        assert_eq!(req.tool_kind.as_deref(), Some("edit"));
+        assert_eq!(req.paths, [std::path::PathBuf::from("/w/lib.rs"), std::path::PathBuf::from("/w/new.rs")]);
+        let bare = parse_permission(json!(2), &json!({ "toolCall": { "title": "Run `ls`" }, "options": [] }));
+        assert_eq!((bare.tool_kind, bare.paths), (None, Vec::new()));
     }
 
     #[test]

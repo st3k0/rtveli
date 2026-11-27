@@ -104,6 +104,10 @@ pub enum SessionCommand {
     /// Agents with a read-only mode (an ACP `plan` mode, Codex's read-only sandbox) switch to it;
     /// the rest are kept to it by Rtveli refusing what they ask to do.
     ReadOnly(bool),
+    /// How much the agent may do without asking, from the next prompt on, where its provider has
+    /// a mode or policy for it (an ACP session mode, Codex's approval policy and sandbox). A
+    /// read-only turn stays read-only whatever this says.
+    Access(rtveli_model::Access),
     /// Add `text` to the turn under way, where the provider can take input mid-turn (Codex's
     /// `turn/steer`, ACP's `_session/steering`). Answered with [`SessionEvent::Steered`]; when it
     /// wasn't injected, the caller decides what follows (stop the turn, send it as a prompt).

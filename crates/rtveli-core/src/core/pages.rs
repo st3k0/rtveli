@@ -127,6 +127,11 @@ impl Core {
             Some(_) => return Err(format!("The user doesn't let you open pages on {site}.")),
             None => {}
         }
+        // Full access asks nothing, but a turn that plans still asks before it goes somewhere new.
+        let access = self.live.get(&key).map_or(agent.spec.access, |l| l.access);
+        if access == rtveli_model::Access::FullAccess && !planning {
+            return Ok(None);
+        }
         if !self.pages.asking.iter().any(|(c, a, s)| *c == key.channel && *a == key.agent && *s == site) {
             self.pages.asking.push((key.channel, key.agent, site.clone()));
         }

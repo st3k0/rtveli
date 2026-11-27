@@ -23,7 +23,9 @@ steered in, run now or be taken out, and owners can pause the agent; holding a m
 message, a line says how each of its threads stands ("1 reply · Rusa is working", "Done · 4
 replies"), and tapping it opens the thread's screen: its history, a message box with **Steer**,
 **Stop** and **Ask on the side**, and a **…** menu to rename, archive or restore it (and, for
-owners, delete it). The reports threads post show in the chat, and a notification from a thread
+owners, delete it). A member who asks an agent only owners may ask is told so above the message
+box ("Only owners may ask Rusa."); its permission questions, questions, plans and site asks
+are read-only to them, and stay out of their alerts. The reports threads post show in the chat, and a notification from a thread
 opens it. The chat's title opens its details: an agent's face, status and the
 step it's on while it works, with Pause and **Export chat…** in its … menu; a channel's members
 and how each is. Its context shows how full it is, with **Compact now** for owners (also
@@ -42,7 +44,7 @@ has **Secrets**: the list (each name with `••••` and its last four chara
 tap the eye, and **Every agent** or chosen agents), tapping one to replace its value, and swiping
 to delete it. Holding a chat, an agent or a workflow opens its menu, as a right-click does on the
 desktop; owners can edit an agent (its look, name, instructions, provider, model, folder, branch,
-planning and **Compact its context**; the rest stays as it was) or a channel from that menu or the details' … menu. Not yet: the task board, branch
+planning, **Compact its context**, **What it may do** and, on a server, who may ask it; the rest stays as it was) or a channel from that menu or the details' … menu. Not yet: the task board, branch
 review (and merging a thread), editing workflows (and their templates, import, export and **Run
 from this step**), budgets and people; renaming a secret, changing who can use it, and typing a Marketplace app's
 missing keys as you add it (the phone points to Settings → Secrets); for threads, the **Threads at once** setting, the threads

@@ -4,7 +4,8 @@
 //!
 //! Two personas:
 //! - [`Persona::Echo`] for tests: it echoes the prompt, and keywords trigger behaviours
-//!   ("permission", "edit", `write <file> <text>`, `mcp <tool> <json>` and `answer <text>` lines,
+//!   ("permission", "edit", `write <file> <text>`, `ask-change <path>`, `mcp <tool> <json>` and
+//!   `answer <text>` lines,
 //!   `[slow]`, `[hold]` to run until stopped, `[crash]` or `[crash:N]` to fall over mid-turn,
 //!   `[context N/S]` to report N of S tokens of context in use, and `[autocompact]` to compact its
 //!   context by itself mid-turn, as Claude Code does near the limit).
@@ -69,14 +70,19 @@ pub enum Compacts {
 
 /// Serve ACP on `input`/`output` until `input` closes.
 pub fn run(input: impl BufRead, output: impl Write, options: &Options) -> io::Result<()> {
-    let mut agent = Agent { out: output, delay: options.delay, steerable: options.steerable, steered: Vec::new() };
+    let mut agent = Agent {
+        out: output,
+        delay: options.delay,
+        steerable: options.steerable,
+        steered: Vec::new(),
+        mode: "default".into(),
+    };
     let mut lines = input.lines();
     let cwd = std::env::current_dir()?;
     let mut state = State {
         mcp_servers: Vec::new(),
         calls: 0,
         model: None,
-        mode: "default".into(),
         name: None,
         others: Vec::new(),
         turns: 0,
@@ -105,8 +111,10 @@ pub fn run(input: impl BufRead, output: impl Write, options: &Options) -> io::Re
                 agent.reply(&id, json!({ "sessionId": SESSION, "configOptions": [{
                     "id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "fake-1",
                     "options": [{ "value": "fake-1", "name": "Fake One" }, { "value": "fake-2", "name": "Fake Two" }] }],
+                    // As Claude Code's adapter offers them, without `auto`.
                     "modes": { "currentModeId": "default", "availableModes": [
-                        { "id": "default", "name": "Default" }, { "id": "plan", "name": "Plan" }] } }))?;
+                        { "id": "default", "name": "Default" }, { "id": "acceptEdits", "name": "Accept edits" },
+                        { "id": "plan", "name": "Plan" }, { "id": "bypassPermissions", "name": "Bypass permissions" }] } }))?;
                 if options.compacts != Compacts::No {
                     agent.update(json!({ "sessionUpdate": "available_commands_update", "availableCommands": [
                         { "name": "compact", "description": "Clear conversation history but keep a summary in context" },
@@ -114,8 +122,7 @@ pub fn run(input: impl BufRead, output: impl Write, options: &Options) -> io::Re
                 }
             }
             Some("session/set_mode") => {
-                state.mode = msg.pointer("/params/modeId").and_then(Value::as_str).unwrap_or("default").to_string();
-                agent.reply(&id, json!({}))?;
+                agent.set_mode(&id, &msg)?;
             }
             Some("session/set_config_option") => {
                 state.model = msg.pointer("/params/value").and_then(Value::as_str).map(String::from);
@@ -200,6 +207,9 @@ struct Agent<W: Write> {
     steerable: bool,
     /// Words steered into the running turn, not yet acted on.
     steered: Vec<String>,
+    /// The session's mode (`default`, `plan` to only look, …). It may change mid-turn, as a
+    /// client switches it while a permission question waits.
+    mode: String,
 }
 
 impl<W: Write> Agent<W> {
@@ -249,6 +259,12 @@ impl<W: Write> Agent<W> {
             "content": [{ "type": "content", "content": { "type": "text", "text": output } }] }))
     }
 
+    /// Take a `session/set_mode` request.
+    fn set_mode(&mut self, id: &Value, msg: &Value) -> io::Result<()> {
+        self.mode = msg.pointer("/params/modeId").and_then(Value::as_str).unwrap_or("default").to_string();
+        self.reply(id, json!({}))
+    }
+
     fn tool_done(&mut self, id: &str, status: &str) -> io::Result<()> {
         self.update(json!({ "sessionUpdate": "tool_call_update", "toolCallId": id, "status": status }))
     }
@@ -260,8 +276,6 @@ struct State {
     mcp_servers: Vec<Value>,
     calls: usize,
     model: Option<String>,
-    /// The session's mode (`default`, or `plan` to only look).
-    mode: String,
     /// Its own name and its channel mates, learned from the first prompt of the session.
     name: Option<String>,
     others: Vec<String>,
@@ -347,6 +361,12 @@ fn echo_turn<W: Write>(
     }
     agent.say("You said: ")?;
     agent.say(text)?;
+    // `[switch-mode <id>]`: it switches its session's mode by itself, and says so, as Claude
+    // Code's adapter does when a person picks a mode on its plan card.
+    if let Some(mode) = text.split("[switch-mode ").nth(1).and_then(|r| r.split(']').next()) {
+        agent.mode = mode.to_string();
+        agent.update(json!({ "sessionUpdate": "current_mode_update", "currentModeId": mode }))?;
+    }
     // `[autocompact]`: it compacts by itself mid-turn, as Claude Code does near its limit.
     if text.contains("[autocompact]") {
         state.turns += 1;
@@ -450,6 +470,25 @@ fn echo_turn<W: Write>(
     if text.contains("permission") {
         stop = run_with_permission(agent, lines, "t1", "Run `ls`", " Ran it.", " Skipped it.")?;
     }
+    // `ask-change <path>`: ask before changing that file, naming it as Claude Code's adapter does.
+    for (i, path) in text.lines().filter_map(|l| l.strip_prefix("ask-change ")).enumerate() {
+        let (call, title) = (format!("c{i}"), format!("Edit {path}"));
+        let locations = json!([{ "path": path }]);
+        agent.update(json!({ "sessionUpdate": "tool_call", "toolCallId": call, "title": title, "kind": "edit",
+            "status": "pending", "locations": locations }))?;
+        let tool = json!({ "toolCallId": call, "title": title, "kind": "edit", "locations": locations });
+        match ask(agent, lines, &format!("perm-{call}"), tool)?.as_deref() {
+            Some("allow") => {
+                agent.tool_done(&call, "completed")?;
+                agent.say(&format!(" Changed {path}."))?;
+            }
+            Some(_) => {
+                agent.tool_done(&call, "failed")?;
+                agent.say(&format!(" Skipped {path}."))?;
+            }
+            None => return Ok("cancelled"),
+        }
+    }
     for words in std::mem::take(&mut agent.steered) {
         agent.say(&format!(" Steered: {words}"))?;
     }
@@ -462,8 +501,11 @@ fn echo_turn<W: Write>(
     if let Some(model) = &state.model {
         agent.say(&format!(" [{model}]"))?;
     }
-    if state.mode == "plan" {
-        agent.say(" (plan mode)")?;
+    // The mode it was put in. It asks the same in every one, so what Rtveli answers shows.
+    match agent.mode.as_str() {
+        "default" => {}
+        "plan" => agent.say(" (plan mode)")?,
+        mode => agent.say(&format!(" (mode {mode})"))?,
     }
     if text.contains("[slow]") {
         std::thread::sleep(Duration::from_millis(300));
@@ -749,6 +791,10 @@ fn ask<W: Write>(
         if reply.get("method").and_then(Value::as_str) == Some("session/cancel") {
             return Ok(None);
         }
+        if reply.get("method").and_then(Value::as_str) == Some("session/set_mode") {
+            let id = reply.get("id").cloned().unwrap_or(Value::Null);
+            agent.set_mode(&id, &reply)?;
+        }
         if agent.steerable && reply.get("method").and_then(Value::as_str) == Some("_session/steering") {
             let words = reply.pointer("/params/prompt/0/text").and_then(Value::as_str).unwrap_or_default();
             agent.steered.push(words.to_string());
@@ -830,16 +876,8 @@ mod tests {
 
     #[test]
     fn the_name_and_channel_mates_come_from_the_first_prompt() {
-        let mut state = State {
-            mcp_servers: vec![],
-            calls: 0,
-            model: None,
-            mode: "default".into(),
-            name: None,
-            others: vec![],
-            turns: 0,
-            context: None,
-        };
+        let mut state =
+            State { mcp_servers: vec![], calls: 0, model: None, name: None, others: vec![], turns: 0, context: None };
         learn(
             &mut state,
             "You are Rusa, an AI agent working with the user and other agents in the Rtveli app.\n\nYou are in the channel #harvest.\nOther agents here:\n- Dato: You review changes. (Custom command)\n- Eka (Codex)\nYou have Rtveli tools…",

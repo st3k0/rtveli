@@ -9,7 +9,7 @@ use rtveli_core::model::{AgentId, AgentSpec, ChannelId, MessageBody, Provider};
 use rtveli_core::{Command, Outcome};
 use rune::Runtime;
 
-use super::{add_agent, connect, open, press, preview, pump, right_click, runtime, text_of, visible, words};
+use super::{add_agent, connect, open, press, preview, pump, right_click, runtime, set, text_of, visible, words};
 use crate::app::App;
 use crate::scenes;
 
@@ -63,8 +63,7 @@ fn the_agent_form_saves_when_it_compacts_and_never() {
     let saved = |rt: &Runtime<App>| rt.state.core.agent(rusa).and_then(|a| a.spec.compact_at);
     assert_eq!(saved(&rt), Some(95));
 
-    rt.state.edit_agent(rusa);
-    rt.frame(1.0 / 60.0);
+    set(&mut rt, |app| app.edit_agent(rusa));
     if !visible(&rt, "agent-compact-never") {
         press(&mut rt, "agent-more");
     }
@@ -77,7 +76,7 @@ fn the_agent_form_saves_when_it_compacts_and_never() {
     press(&mut rt, "agent-save");
     assert_eq!(saved(&rt), None, "never by itself");
 
-    rt.state.edit_agent(rusa);
+    set(&mut rt, |app| app.edit_agent(rusa));
     assert!(rt.state.agent_editor.compact_never, "the form shows Never");
     assert_eq!(rt.state.agent_editor.compact_at, AgentSpec::COMPACT_AT, "and the default to go back to");
 }
@@ -100,7 +99,7 @@ fn compact_now_in_the_menu_shows_compacting() {
     right_click(&mut rt, &row);
     press(&mut rt, "menu-compact");
     assert!(rt.state.error.is_none(), "off while it compacts: nothing was asked");
-    rt.state.close_menu();
+    set(&mut rt, App::close_menu);
 
     rt.state.core.execute(Command::StopAll).unwrap();
     pump(&mut rt, Duration::from_secs(10), |app| !app.core.compacting(rusa, channel) && !app.core.any_busy());
@@ -126,10 +125,13 @@ fn compact_now_in_about_shows_the_result() {
 #[test]
 fn compact_now_waits_while_the_agent_works() {
     let (_dir, mut rt, rusa, channel) = rusa_with_context("--compacts");
-    rt.state.core.execute(Command::send(channel, "[hold] keep going")).unwrap();
+    // Sent through `set`, as a press would be: the turn starting is a change the window has to
+    // draw, and no poll reports it when it starts before the agent says anything.
+    set(&mut rt, |app| {
+        app.core.execute(Command::send(channel, "[hold] keep going")).unwrap();
+    });
     // Working, not just Starting: the turn is held, so this stays true while the card is read.
     pump(&mut rt, Duration::from_secs(10), |app| app.core.status(rusa, channel) == rtveli_core::Status::Working);
-    rt.frame(1.0 / 60.0);
     let session = rt.state.compact_session(rusa);
     assert_eq!(
         help_of(&rt, "about-compact").as_deref(),
@@ -139,7 +141,7 @@ fn compact_now_waits_while_the_agent_works() {
     press(&mut rt, "about-compact");
     right_click(&mut rt, &format!("agent-{}", rusa.0));
     press(&mut rt, "menu-compact");
-    rt.state.close_menu();
+    set(&mut rt, App::close_menu);
     rt.state.core.execute(Command::StopAll).unwrap();
     pump(&mut rt, Duration::from_secs(10), |app| !app.core.any_busy());
     rt.frame(1.0 / 60.0);
@@ -165,8 +167,7 @@ fn compact_now_with_a_thread_open_compacts_the_thread() {
     pump(&mut rt, Duration::from_secs(10), |app| {
         session(app).is_some_and(|s| s.usage.is_some_and(|u| u.used == 120_000)) && !app.core.any_busy()
     });
-    rt.state.show_thread(thread);
-    rt.frame(1.0 / 60.0);
+    set(&mut rt, |app| app.show_thread(thread));
     right_click(&mut rt, &format!("agent-{}", rusa.0));
     press(&mut rt, "menu-compact");
     pump(&mut rt, Duration::from_secs(10), |app| {

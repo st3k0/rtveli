@@ -14,7 +14,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use rtveli_model::{
-    Effort, FileEdit, ModelOption, PermissionKind, PermissionOption, PermissionRequest, RequestId, ToolCall, ToolStatus,
+    Access, Effort, FileEdit, ModelOption, PermissionKind, PermissionOption, PermissionRequest, RequestId, ToolCall,
+    ToolStatus,
 };
 use serde_json::{Map, Value, json};
 
@@ -54,18 +55,26 @@ pub(crate) fn spawn(launch: &CodexLaunch, wake: Wake) -> io::Result<Session> {
             dispatch(conn, emit, &reader_turn, msg);
         },
     )?;
-    let thread_start = thread_start_params(&program.cwd, launch.model.as_deref(), launch.effort, &launch.mcp_servers);
+    let thread_start =
+        thread_start_params(&program.cwd, launch.model.as_deref(), launch.effort, &launch.mcp_servers, launch.access);
     let conn = program.conn.clone();
     let resume = launch.resume.clone();
+    let access = launch.access;
     thread::Builder::new()
         .name("codex-driver".into())
-        .spawn(move || drive(&conn, &emit, &turn, thread_start, resume, &command_rx))?;
+        .spawn(move || drive(&conn, &emit, &turn, thread_start, resume, access, &command_rx))?;
     Ok(Session::new(events, commands, program.killer()))
 }
 
-/// Codex's thread settings: the folder, the model, Codex's default sandbox (it may change files
-/// in the folder and asks before anything else), and the MCP servers.
-fn thread_start_params(cwd: &Path, model: Option<&str>, effort: Option<Effort>, mcp_servers: &[McpServer]) -> Value {
+/// Codex's thread settings: the folder, the model, the approval policy and sandbox the agent's
+/// access calls for ([`policy`]), and the MCP servers.
+fn thread_start_params(
+    cwd: &Path,
+    model: Option<&str>,
+    effort: Option<Effort>,
+    mcp_servers: &[McpServer],
+    access: Access,
+) -> Value {
     let servers: Map<String, Value> = mcp_servers
         .iter()
         .map(|s| match s {
@@ -85,10 +94,11 @@ fn thread_start_params(cwd: &Path, model: Option<&str>, effort: Option<Effort>, 
             }
         })
         .collect();
+    let policy = policy(access, false);
     let mut params = json!({
         "cwd": cwd.to_string_lossy(),
-        "approvalPolicy": "on-request",
-        "sandbox": "workspace-write",
+        "approvalPolicy": policy.approval,
+        "sandbox": policy.sandbox,
         "config": { "mcp_servers": servers },
     });
     if let Some(model) = model {
@@ -98,6 +108,39 @@ fn thread_start_params(cwd: &Path, model: Option<&str>, effort: Option<Effort>, 
         params["config"]["model_reasoning_effort"] = json!(reasoning_effort(effort));
     }
     params
+}
+
+/// What Codex may do without asking: an approval policy (`AskForApproval`) and a sandbox, as
+/// `codex app-server generate-json-schema` (0.170.0) names them for `thread/start`
+/// (`SandboxMode`) and `turn/start` (`SandboxPolicy`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Policy {
+    approval: &'static str,
+    /// `thread/start`'s name for the sandbox.
+    sandbox: &'static str,
+    /// `turn/start`'s.
+    sandbox_type: &'static str,
+}
+
+/// Codex's own default, which Rtveli always used, already keeps it to its folder: it changes files
+/// there and runs commands in a sandbox without network, and asks before going further. Ask first
+/// and Workspace only both run so (Rtveli asks a person what Codex asks); Full access gets no
+/// sandbox and no questions; a turn that plans only reads.
+fn policy(access: Access, read_only: bool) -> Policy {
+    match (access, read_only) {
+        (_, true) => Policy { approval: "on-request", sandbox: "read-only", sandbox_type: "readOnly" },
+        (Access::FullAccess, false) => {
+            Policy { approval: "never", sandbox: "danger-full-access", sandbox_type: "dangerFullAccess" }
+        }
+        (Access::AskFirst | Access::WorkspaceOnly, false) => {
+            Policy { approval: "on-request", sandbox: "workspace-write", sandbox_type: "workspaceWrite" }
+        }
+    }
+}
+
+/// What a `turn/start` adds to change the policy for that turn and the ones after it.
+fn turn_policy(policy: Policy) -> (Value, Value) {
+    (json!(policy.approval), json!({ "type": policy.sandbox_type }))
 }
 
 /// Codex's names for how hard it reasons.
@@ -116,6 +159,7 @@ fn drive(
     turn: &Mutex<Turn>,
     thread_start: Value,
     resume: Option<String>,
+    access: Access,
     commands: &Receiver<SessionCommand>,
 ) {
     emit.send(SessionEvent::Starting);
@@ -184,10 +228,10 @@ fn drive(
     // so going back to the thread's own one is said too.
     let mut current_model = own_model.clone();
     let mut next_model: Option<String> = None;
-    // The sandbox the next `turn/start` names, when it changes: read-only while planning, then
-    // Codex's usual one again.
-    let mut read_only = false;
-    let mut next_sandbox: Option<Value> = None;
+    // The policy the thread runs under, and what the next one should be: read-only while
+    // planning, else what the agent's access calls for. A `turn/start` names it when it changes.
+    let (mut access, mut read_only) = (access, false);
+    let mut current_policy = policy(access, false);
     for command in commands {
         match command {
             SessionCommand::Prompt(text) => {
@@ -202,8 +246,12 @@ fn drive(
                     params["model"] = json!(model);
                     current_model = Some(model);
                 }
-                if let Some(sandbox) = next_sandbox.take() {
+                let wanted = policy(access, read_only);
+                if wanted != current_policy {
+                    let (approval, sandbox) = turn_policy(wanted);
+                    params["approvalPolicy"] = approval;
                     params["sandboxPolicy"] = sandbox;
+                    current_policy = wanted;
                 }
                 // Codex answers at once with the turn's id; the turn ends with `turn/completed`.
                 match wait(conn.request("turn/start", params)) {
@@ -246,13 +294,8 @@ fn drive(
                     let _ = conn.request("turn/interrupt", json!({ "threadId": thread_id, "turnId": turn_id }));
                 }
             }
-            SessionCommand::ReadOnly(on) => {
-                if on != read_only {
-                    read_only = on;
-                    next_sandbox =
-                        Some(if on { json!({ "type": "readOnly" }) } else { json!({ "type": "workspaceWrite" }) });
-                }
-            }
+            SessionCommand::ReadOnly(on) => read_only = on,
+            SessionCommand::Access(wanted) => access = wanted,
             SessionCommand::UseModel(wanted) => {
                 let target = wanted.or_else(|| own_model.clone());
                 next_model = target.filter(|t| current_model.as_deref() != Some(t.as_str()));
@@ -355,6 +398,8 @@ fn approval(method: &str, params: &Value, id: &Value) -> Option<PermissionReques
             option("decline", "Reject", PermissionKind::RejectOnce),
         ],
         mcp_server: None,
+        tool_kind: None,
+        paths: Vec::new(),
     })
 }
 
@@ -645,8 +690,13 @@ mod tests {
             url: "https://api.githubcopilot.com/mcp/".into(),
             headers: crate::Env::new([("Authorization".to_string(), "Bearer ghp-1".to_string())]),
         };
-        let params =
-            thread_start_params(Path::new("/w"), Some("gpt-6-luna"), Some(Effort::Max), &[server, remote, signed]);
+        let params = thread_start_params(
+            Path::new("/w"),
+            Some("gpt-6-luna"),
+            Some(Effort::Max),
+            &[server, remote, signed],
+            Access::AskFirst,
+        );
         assert_eq!(params["config"]["mcp_servers"]["docs"]["url"], "https://mcp.example.com/mcp");
         assert!(params["config"]["mcp_servers"]["docs"].get("http_headers").is_none());
         assert_eq!(params["config"]["mcp_servers"]["github"]["http_headers"]["Authorization"], "Bearer ghp-1");
@@ -655,8 +705,30 @@ mod tests {
         assert_eq!(params["config"]["mcp_servers"]["rtveli"]["args"], json!(["--mcp"]));
         assert_eq!(params["config"]["mcp_servers"]["rtveli"]["env"]["RTVELI_HUB_TOKEN"], "t");
         assert!(params["config"]["mcp_servers"]["rtveli"].get("tool_timeout_sec").is_none());
-        let plain = thread_start_params(Path::new("/w"), None, None, &[]);
+        let plain = thread_start_params(Path::new("/w"), None, None, &[], Access::AskFirst);
         assert!(plain.get("model").is_none() && plain["config"].get("model_reasoning_effort").is_none());
+    }
+
+    #[test]
+    fn each_access_has_its_approval_policy_and_sandbox() {
+        let thread = |access| {
+            let params = thread_start_params(Path::new("/w"), None, None, &[], access);
+            (params["approvalPolicy"].clone(), params["sandbox"].clone())
+        };
+        // What Rtveli always asked for: Codex's own default.
+        assert_eq!(thread(Access::AskFirst), (json!("on-request"), json!("workspace-write")));
+        assert_eq!(thread(Access::WorkspaceOnly), (json!("on-request"), json!("workspace-write")));
+        assert_eq!(thread(Access::FullAccess), (json!("never"), json!("danger-full-access")));
+        // A turn that changes it says so; one that plans only reads, whatever the access.
+        assert_eq!(
+            turn_policy(policy(Access::FullAccess, false)),
+            (json!("never"), json!({ "type": "dangerFullAccess" }))
+        );
+        assert_eq!(turn_policy(policy(Access::FullAccess, true)), (json!("on-request"), json!({ "type": "readOnly" })));
+        assert_eq!(
+            turn_policy(policy(Access::WorkspaceOnly, false)),
+            (json!("on-request"), json!({ "type": "workspaceWrite" }))
+        );
     }
 
     #[test]
@@ -672,7 +744,7 @@ mod tests {
     #[test]
     fn browse_may_wait_for_the_person_longer_than_codexs_minute() {
         let browse = crate::browse::server("/bin/browse".into());
-        let params = thread_start_params(Path::new("/w"), None, None, &[browse]);
+        let params = thread_start_params(Path::new("/w"), None, None, &[browse], Access::AskFirst);
         assert_eq!(params["config"]["mcp_servers"]["browse"]["tool_timeout_sec"], 660);
     }
 }

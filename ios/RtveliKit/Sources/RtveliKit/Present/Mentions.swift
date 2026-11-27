@@ -146,3 +146,73 @@ public func chipAgent(
     if let agent = reply?.agent, channel.members.contains(agent) { return agent }
     return channel.lead
 }
+
+/// The agents a message being written goes to, as the core routes it (and the web client's
+/// `askedAgents`): those picked to ask at once, everyone for `@all`, those it mentions, or the
+/// one `chipAgent` finds.
+public func askedAgents(
+    in channel: ChannelState, text: String, replyingTo reply: WorkspaceStore.ReplyTarget?, several: [AgentID]?, snapshot: Snapshot
+) -> [AgentID] {
+    if let several { return several }
+    let named = mentions(in: text).map { $0.lowercased() }
+    if named.contains("all") { return channel.members }
+    let mentioned = channel.members.filter { id in snapshot.agent(id).map { named.contains($0.name.lowercased()) } ?? false }
+    if !mentioned.isEmpty { return mentioned }
+    return chipAgent(in: channel, text: text, replyingTo: reply, snapshot: snapshot).map { [$0] } ?? []
+}
+
+extension AgentState {
+    /// Only owners may ask it something; members read its chats.
+    public var ownersOnly: Bool { spec?.askedBy == "owners" }
+}
+
+extension Snapshot {
+    /// For a member: the agent only owners may ask that what's being written in `channel` would
+    /// reach (a direct chat's own, whatever's typed), or nil. The core refuses such a message
+    /// ("Only owners may ask Rusa."), so the box says so before it's sent.
+    public func ownersOnly(in channel: ChannelState, draft: WorkspaceStore.Draft) -> AgentState? {
+        guard !isOwner else { return nil }
+        let asked =
+            channel.kind == .direct
+            ? Array(channel.members.prefix(1))
+            : askedAgents(in: channel, text: draft.text, replyingTo: draft.replyingTo, several: draft.several, snapshot: self)
+        return asked.lazy.compactMap { self.agent($0) }.first { $0.ownersOnly }
+    }
+}
+
+/// What the box says when it can't ask `agent`.
+public func ownersOnlyLine(_ agent: AgentState) -> String {
+    trf("Only owners may ask {name}.", ["name": agent.name])
+}
+
+extension Snapshot {
+    /// For a member: whether `agent` is one only owners may ask. Its plans, questions,
+    /// permissions and branch are the owners' to answer too, and its waiting work theirs to run.
+    public func ownersOnly(_ agent: AgentID?) -> Bool {
+        guard let agent, !isOwner else { return false }
+        return self.agent(agent)?.ownersOnly == true
+    }
+
+    /// For a member: the agent only owners may ask among a workflow's steps, which running it would ask.
+    public func ownersOnly(in workflow: WorkflowState) -> AgentState? {
+        workflow.stepAgents.values.sorted().first { self.ownersOnly($0) }.flatMap { self.agent($0) }
+    }
+}
+
+/// Where a card's answers would be, for a member and an agent only owners may ask.
+public func ownersAnswerLine(_ name: String) -> String {
+    trf("Only owners may answer {name}.", ["name": name])
+}
+
+extension Snapshot {
+    /// For a member: the agent only owners may ask that a thread's box would reach (a thread is
+    /// with its one agent, whatever's typed), or nil.
+    public func ownersOnly(in target: WorkspaceStore.ThreadTarget) -> AgentState? {
+        let agent: AgentID? =
+            switch target {
+            case .thread(let id): thread(id)?.agent
+            case .new(_, _, let agent): agent
+            }
+        return ownersOnly(agent) ? agent.flatMap { self.agent($0) } : nil
+    }
+}

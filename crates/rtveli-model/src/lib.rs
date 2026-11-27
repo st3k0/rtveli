@@ -24,8 +24,8 @@ mod workflow;
 
 pub use activity::{Activity, ActivityId, ActivityKind, activity_csv};
 pub use agent::{
-    Agent, AgentId, AgentSpec, Branch, BrowseState, BrowseStep, CheckState, McpHeader, McpServerSpec, ModelOption,
-    Provider, ProviderCheck, ProviderKind, Review, SpecError, UsageWindow, fill_secrets, secret_refs,
+    Access, Agent, AgentId, AgentSpec, AskedBy, Branch, BrowseState, BrowseStep, CheckState, McpHeader, McpServerSpec,
+    ModelOption, Provider, ProviderCheck, ProviderKind, Review, SpecError, UsageWindow, fill_secrets, secret_refs,
 };
 pub use catalog::{AppSecrets, Catalog, CatalogAgent, CatalogApp, CatalogSkill};
 pub use channel::{Channel, ChannelError, ChannelId, ChannelKind, ChannelSpec, MAX_CHANNEL_NAME_LEN};

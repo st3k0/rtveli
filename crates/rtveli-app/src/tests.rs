@@ -16,6 +16,7 @@ use serde_json::json;
 use crate::app::{App, Pane, Places};
 use crate::{poll, scenes, ui};
 
+mod access;
 mod canvas_multi;
 mod compaction;
 mod run_path;
@@ -97,6 +98,12 @@ fn every_scene_lays_out_its_parts() {
         &preview(scenes::agent_editor),
         &["agent-avatar", "agent-colors", "agent-shapes", "agent-name", "agent-model-button", "agent-delete"],
     );
+    assert_on_screen(
+        &preview(scenes::agent_access),
+        &["agent-access", "agent-access-ask", "agent-access-workspace", "agent-access-full", "agent-access-line"],
+    );
+    assert_on_screen(&preview(scenes::agent_access_about), &["details-provider", "about-access", "about-asked-by"]);
+    assert_on_screen(&preview(scenes::owners_only), &["composer", "send", "route", "about-asked-by"]);
     assert_on_screen(
         &preview(scenes::model_picker),
         &["model-picker", "provider-claude_code", "model-search", "model-default", "model-1", "agent-effort"],

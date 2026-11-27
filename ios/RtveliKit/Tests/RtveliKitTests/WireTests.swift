@@ -24,6 +24,9 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
 
     // Agents: their own fields sit beside the state's, and the status is capitalised.
     #expect(snapshot.agents.map(\.name) == ["Rusa", "Dato", "Eka"])
+    // Dato runs on Codex, which edits and runs sandboxed commands in its folder without asking.
+    #expect(snapshot.agents.map(\.editsWithoutAskingInFolder) == [false, true, false])
+    #expect(snapshot.agents[1].spec?.extra["edits_without_asking_in_folder"] == nil, "the state's, not the agent's")
     let rusa = try #require(snapshot.agent(1))
     #expect(rusa.status == .working && rusa.status.isBusy)
     #expect(rusa.role == "You fix failing tests.")
@@ -392,7 +395,7 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
                         name: "github", source: "https://api.githubcopilot.com/mcp/",
                         headers: [McpHeader(name: "Authorization", value: "Bearer ${GITHUB_TOKEN}")]),
                 ],
-                needsReview: true, planFirst: true, browser: true, browse: true)),
+                needsReview: true, planFirst: true, browser: true, browse: true, access: "workspace_only", askedBy: "owners")),
         .updateChannel(channel: 1, spec: ChannelSpec(name: "launch", topic: "Ship v2 by Friday", members: [1, 2], lead: 2)),
         .createSkill(
             spec: SkillSpec(name: "review", description: "Review changes for bugs and risks", text: "Review the changes named below.")),

@@ -4,7 +4,10 @@
 
 use std::path::{Path, PathBuf};
 
-use rtveli_core::model::{AgentId, Attachment, ChannelId, MessageBody, MessageId, ProviderKind, TaskId, WorkflowId};
+use rtveli_core::model::{
+    AgentId, AskedBy, Attachment, Channel, ChannelId, ChannelKind, MessageBody, MessageId, ProviderKind, TaskId,
+    WorkflowId,
+};
 use rtveli_core::{Command, Place};
 use rtveli_i18n::{tr, trf};
 use rune::FileDialogOptions;
@@ -252,6 +255,63 @@ impl App {
             self.core.messages(channel.id).iter().find(|m| m.id == r.message).and_then(|m| m.author.agent())
         });
         answered.filter(|a| channel.spec.members.contains(a)).or(channel.spec.lead)
+    }
+
+    /// Whether this person may ask `agent` something, or answer it: always on this computer and
+    /// for owners; a member, unless only owners may ask it.
+    pub fn may_ask(&self, agent: AgentId) -> bool {
+        self.core.place().can_manage() || self.core.agent(agent).is_none_or(|a| a.spec.asked_by != AskedBy::Owners)
+    }
+
+    /// For a member on a server, the agent only owners may ask that the message being written
+    /// would reach: Send is off, and the route line says why. `None` for owners, on this computer,
+    /// and when it reaches no such agent. A thread starts with whom the message routes to.
+    pub fn owners_only_route(&self) -> Option<AgentId> {
+        if self.core.place().can_manage() {
+            return None;
+        }
+        let channel = self.selected_channel()?;
+        let targets = match &self.asking_several {
+            Some(several) => several.clone(),
+            None => self.draft_targets(channel),
+        };
+        targets.into_iter().find(|&a| !self.may_ask(a))
+    }
+
+    /// For a member on a server, the agent of a direct chat only owners may ask: the whole
+    /// message box is off, since everything typed there would go to it.
+    pub fn owners_only_chat(&self, channel: &Channel) -> Option<AgentId> {
+        if channel.kind != ChannelKind::Direct {
+            return None;
+        }
+        channel.spec.members.first().copied().filter(|&a| !self.may_ask(a))
+    }
+
+    /// The agents the message being written goes to, as the core routes it: a direct chat's
+    /// agent; the channel's agents it mentions (all of them for @all); else the lead, the only
+    /// agent, or the agent a reply answers.
+    fn draft_targets(&self, channel: &Channel) -> Vec<AgentId> {
+        let members = &channel.spec.members;
+        if channel.kind == ChannelKind::Direct {
+            return members.clone();
+        }
+        let named = rtveli_core::model::mentions(&self.composer.text);
+        if named.is_empty() {
+            let answered = self.replying.as_ref().and_then(|r| {
+                self.core.messages(channel.id).iter().find(|m| m.id == r.message).and_then(|m| m.author.agent())
+            });
+            let only = if let [only] = members.as_slice() { Some(*only) } else { None };
+            let lead = channel.spec.lead.filter(|l| members.contains(l));
+            return lead.or(only).or(answered.filter(|a| members.contains(a))).into_iter().collect();
+        }
+        if named.iter().any(|n| n.eq_ignore_ascii_case(rtveli_core::model::MENTION_ALL)) {
+            return members.clone();
+        }
+        members
+            .iter()
+            .copied()
+            .filter(|&a| self.core.agent(a).is_some_and(|x| named.iter().any(|n| x.name().eq_ignore_ascii_case(n))))
+            .collect()
     }
 
     pub fn toggle_model_menu(&mut self) {

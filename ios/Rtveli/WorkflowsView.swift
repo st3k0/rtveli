@@ -22,8 +22,12 @@ struct WorkflowsView: View {
                     }
                     .buttonStyle(.plain)
                     if workflow.run == nil {
+                        // A member can't run one that asks an agent only owners may ask.
+                        let locked = store.snapshot?.ownersOnly(in: workflow)
                         Button(tr("Run")) { Task { await store.run(.runWorkflow(workflow: workflow.id)) } }
                             .buttonStyle(.bordered)
+                            .disabled(locked != nil)
+                            .accessibilityHint(locked.map(ownersOnlyLine) ?? "")
                             .accessibilityIdentifier("run-\(workflow.name)")
                     }
                 }

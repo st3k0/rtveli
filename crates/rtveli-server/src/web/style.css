@@ -240,6 +240,7 @@ button.send { display: inline-flex; align-items: center; justify-content: center
 .fact.compact-row { align-items: center; }
 .fact .grow { flex: 1; min-width: 0; }
 .fact-list .fact.muted { color: var(--muted); font: var(--small) var(--sans); }
+.fact-list .fact.warn-text, .fact-list .fact.warn-text svg { color: var(--warn); }
 button.ghost.small { padding: 2px 8px; font: var(--small) var(--sans); color: var(--accent-ink); }
 button.ghost.small:disabled { color: var(--muted); }
 /* The agent form's compacting choice: the percent's radio with its − and + at the row's end. */

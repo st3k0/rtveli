@@ -30,6 +30,8 @@
       "browser": true,
       "threads_at_once": 3,
       "compact_at": 80,
+      "access": "ask_first",
+      "asked_by": "everyone",
       "role": "You fix failing tests.",
       "runs_on": "Claude Code (claude-sonnet-4-5)",
       "on_fallback": false,
@@ -51,7 +53,8 @@
       },
       "paused": false,
       "thread_limit": 1,
-      "threads_share_folder": true
+      "threads_share_folder": true,
+      "edits_without_asking_in_folder": false
     },
     {
       "id": 2,
@@ -68,6 +71,8 @@
       "isolated": false,
       "threads_at_once": 3,
       "compact_at": 80,
+      "access": "ask_first",
+      "asked_by": "everyone",
       "role": "You review changes.",
       "runs_on": "Codex",
       "on_fallback": false,
@@ -80,7 +85,8 @@
       "branch": null,
       "paused": false,
       "thread_limit": 1,
-      "threads_share_folder": true
+      "threads_share_folder": true,
+      "edits_without_asking_in_folder": true
     },
     {
       "id": 3,
@@ -94,6 +100,8 @@
       "isolated": false,
       "threads_at_once": 3,
       "compact_at": null,
+      "access": "ask_first",
+      "asked_by": "everyone",
       "role": "You write the docs.",
       "runs_on": "Ollama (llama3.2)",
       "on_fallback": false,
@@ -108,6 +116,7 @@
       "paused": true,
       "thread_limit": 1,
       "threads_share_folder": true,
+      "edits_without_asking_in_folder": false,
       "compact_off": "Eka's provider doesn't say how big its context window is, so Rtveli won't compact it by itself. Compact it by hand when it gets long."
     }
   ],

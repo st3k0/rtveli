@@ -640,11 +640,33 @@ impl App {
         }
     }
 
+    /// Whether `e` is the refusal of a member asking an agent only owners may ask: typed from this
+    /// computer's core, in the core's own words from a server's.
+    fn owners_only(&self, e: &rtveli_core::CoreError) -> bool {
+        use rtveli_core::CoreError;
+        match e {
+            CoreError::OwnersOnly { .. } => true,
+            CoreError::Remote(said) => self
+                .core
+                .agents()
+                .iter()
+                .any(|a| CoreError::OwnersOnly { name: a.name().to_string() }.to_string() == *said),
+            _ => false,
+        }
+    }
+
     fn answered(&mut self, followup: Followup, answer: Result<Outcome, rtveli_core::CoreError>) {
         match (followup, answer) {
+            // Refused because only owners may ask the agent, it says so over the box it was sent
+            // from (as Steer's refusals do), with the message back in it. Anything else (the
+            // server gone, an attachment too big) shows over the chat.
             (Followup::Send { channel, text, attachments }, Err(e)) => {
                 self.give_back(channel, text, attachments);
-                self.error = Some(e.to_string());
+                if self.selected == Some(channel) && self.owners_only(&e) {
+                    self.hint = Some(e.to_string());
+                } else {
+                    self.error = Some(e.to_string());
+                }
             }
             (Followup::Steer { channel, text, attachments, name }, Err(e)) => {
                 self.give_back(channel, text, attachments);

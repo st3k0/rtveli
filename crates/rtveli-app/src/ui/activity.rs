@@ -358,7 +358,8 @@ fn line_view(app: &App, line: &Line, channel: &Channel, k: &Kit) -> El {
     // What gets it going again, where there is something: a restart, or one turn past its budget.
     let channel_id = channel.id;
     let action = match state {
-        State::Stopped => Some(
+        // A member may not restart an agent only owners may ask.
+        State::Stopped if app.may_ask(id) => Some(
             Button::new(tr("Restart"))
                 .icon(&icons::ROTATE_CCW)
                 .on_press(move |s: &mut App| s.restart_agent(id, channel_id))
@@ -504,7 +505,9 @@ fn waiting_view(app: &App, line: &Line, channel: &Channel, item: &Waiting, place
     let icon_button = |glyph: &'static rune::Icon, label: String| {
         IconButton::new(glyph).variant(IconButtonVariant::GhostMuted).label(label.clone()).help(label)
     };
-    let steer = steer_help(app, line, channel, item);
+    // Steering and running it now ask the agent: not for a member, of one only owners may ask.
+    let asks = app.may_ask(line.agent);
+    let steer = steer_help(app, line, channel, item).filter(|_| asks);
     // In a narrow window all but ✕ go in a menu, so what waits keeps room to say what it is.
     if app.is_narrow() {
         let more = IconButton::new(&icons::ELLIPSIS)
@@ -544,14 +547,16 @@ fn waiting_view(app: &App, line: &Line, channel: &Channel, item: &Waiting, place
                     .key(format!("{key}-steer")),
             );
         }
-        row = row.child(
-            Button::new(tr("Run now"))
-                .variant(ButtonVariant::GhostMuted)
-                .help(tr("Stop what it's doing here and start this next"))
-                .on_press(move |s: &mut App| s.run_queued_now(channel_id, id))
-                .build(k)
-                .key(format!("{key}-now")),
-        );
+        if asks {
+            row = row.child(
+                Button::new(tr("Run now"))
+                    .variant(ButtonVariant::GhostMuted)
+                    .help(tr("Stop what it's doing here and start this next"))
+                    .on_press(move |s: &mut App| s.run_queued_now(channel_id, id))
+                    .build(k)
+                    .key(format!("{key}-now")),
+            );
+        }
     }
     row.child(
         icon_button(&icons::X, tr("Take out of the queue"))
@@ -617,7 +622,8 @@ pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
             ),
         );
     }
-    if let Some((_, true)) = steer_help(app, &line, channel, &item) {
+    let asks = app.may_ask(line.agent);
+    if let Some((_, true)) = steer_help(app, &line, channel, &item).filter(|_| asks) {
         menu = menu.item(
             rune_kit::MenuItem::new(tr("Steer")).key(format!("{key}-steer")).icon(&icons::CORNER_DOWN_RIGHT).on_select(
                 move |s: &mut App| {
@@ -627,11 +633,14 @@ pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
             ),
         );
     }
-    menu = menu
-        .item(rune_kit::MenuItem::new(tr("Run now")).key(format!("{key}-now")).on_select(move |s: &mut App| {
-            s.close_queue_menu();
-            s.run_queued_now(channel_id, id);
-        }))
-        .on_close(App::close_queue_menu);
+    if asks {
+        menu = menu.item(rune_kit::MenuItem::new(tr("Run now")).key(format!("{key}-now")).on_select(
+            move |s: &mut App| {
+                s.close_queue_menu();
+                s.run_queued_now(channel_id, id);
+            },
+        ));
+    }
+    menu = menu.on_close(App::close_queue_menu);
     super::style::menu_layer(menu, rune_kit::Placement::BottomEnd, k)
 }

@@ -237,6 +237,7 @@ impl Core {
         thread: Option<ThreadId>,
     ) -> Result<Outcome, CoreError> {
         let (key, _) = self.queued_in(channel, item, thread)?;
+        self.may_ask(&[key.agent])?;
         if self.live.get(&key).is_some_and(|l| l.is_working() && l.run.is_some()) {
             return Err(CoreError::WorkflowStepRunning);
         }
@@ -270,6 +271,7 @@ impl Core {
         thread: Option<ThreadId>,
     ) -> Result<Outcome, CoreError> {
         let (key, at) = self.queued_in(channel, item, thread)?;
+        self.may_ask(&[key.agent])?;
         let live = self.live.get(&key);
         // A compaction takes no steering: the message goes first in line, to follow it.
         let working = live.is_some_and(|l| l.is_working() && l.compaction.is_none());

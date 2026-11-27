@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use rtveli_model::{Effort, Provider};
+use rtveli_model::{Access, Effort, Provider};
 
 /// Claude Code's ACP adapter. Pinned, so an adapter release never changes behaviour silently.
 pub const CLAUDE_ACP_PACKAGE: &str = "@agentclientprotocol/claude-agent-acp@0.101.0";
@@ -89,6 +89,8 @@ pub struct AcpLaunch {
     pub resume: Option<String>,
     /// Added to the program's environment.
     pub env: Env,
+    /// How much it may do without asking, through the session's modes where it has them.
+    pub access: Access,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -103,6 +105,8 @@ pub struct CodexLaunch {
     pub resume: Option<String>,
     /// Added to the program's environment.
     pub env: Env,
+    /// How much it may do without asking: Codex's approval policy and sandbox.
+    pub access: Access,
 }
 
 /// An MCP server for the agent: one it starts itself, over stdio, or one it reaches at an
@@ -187,6 +191,7 @@ impl Launch {
                 effort: None,
                 resume: None,
                 env: Env::default(),
+                access: Access::AskFirst,
             })
         };
         match provider {
@@ -205,6 +210,7 @@ impl Launch {
                 effort: None,
                 resume: None,
                 env: Env::default(),
+                access: Access::AskFirst,
             })),
             Provider::Custom { command } => {
                 let mut words = shell_words::split(command).map_err(|_| LaunchError::BadQuoting)?.into_iter();
@@ -218,6 +224,7 @@ impl Launch {
                     effort: None,
                     resume: None,
                     env: Env::default(),
+                    access: Access::AskFirst,
                 }))
             }
             Provider::Ollama { model } => Ok(Launch::Http(HttpLaunch {
@@ -242,6 +249,17 @@ impl Launch {
         match &mut self {
             Launch::Acp(acp) => acp.effort = effort,
             Launch::Codex(codex) => codex.effort = effort,
+            Launch::Http(_) => {}
+        }
+        self
+    }
+
+    /// How much it may do without asking, where its provider has a mode for it. Chat-only
+    /// providers have no tools, so nothing to ask about.
+    pub fn with_access(mut self, access: Access) -> Launch {
+        match &mut self {
+            Launch::Acp(acp) => acp.access = access,
+            Launch::Codex(codex) => codex.access = access,
             Launch::Http(_) => {}
         }
         self

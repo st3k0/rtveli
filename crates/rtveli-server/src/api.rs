@@ -734,11 +734,11 @@ async fn search(
     hits.map(Json).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))
 }
 
-async fn command(
-    State(engine): State<Engine>,
-    Me(me): Me,
-    Json(command): Json<Command>,
-) -> Result<Json<Value>, ApiError> {
+async fn command(State(engine): State<Engine>, Me(me): Me, Json(json): Json<Value>) -> Result<Json<Value>, ApiError> {
+    // Read once here to see who may run it, and again by the core, which fills in what an older
+    // client left out from what's stored.
+    let command: Command = serde_json::from_value(json.clone())
+        .map_err(|e| ApiError(StatusCode::UNPROCESSABLE_ENTITY, format!("Rtveli couldn't read that command: {e}")))?;
     if !members_may(&command) {
         owner_only(&me)?;
     }
@@ -748,7 +748,10 @@ async fn command(
     } else {
         Author::Person(me.as_ref())
     };
-    let result = engine.change(move |core| core.execute_as(author, command)).await.map_err(|_| gone())?;
+    let result = engine
+        .change(move |core| core.command_from_json(json).and_then(|command| core.execute_as(author, command)))
+        .await
+        .map_err(|_| gone())?;
     match result {
         Ok(outcome) => Ok(Json(json!({ "ok": true, "outcome": outcome }))),
         Err(e) => Err(ApiError(StatusCode::BAD_REQUEST, e.to_string())),

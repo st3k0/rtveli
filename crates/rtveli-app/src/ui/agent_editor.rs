@@ -1,11 +1,12 @@
 //! The agent page: the agent as it will look (shape and colour), its name, what it helps with,
-//! its model and effort (in a picker), and, under More options, its folder and fallback. A new
-//! agent's page offers suggestions to start from.
+//! its model and effort (in a picker), what it may do without asking (and on a server, who may
+//! ask it), and, under More options, its folder and fallback. A new agent's page offers
+//! suggestions to start from.
 
 use std::path::{Path, PathBuf};
 
 use rtveli_core::Place;
-use rtveli_core::model::{AgentSpec, ProviderKind, SecretScope, Shape, Swatch};
+use rtveli_core::model::{Access, AgentSpec, AskedBy, ProviderKind, SecretScope, Shape, Swatch};
 use rtveli_i18n::{mark, tr, trf, trn};
 use rune::{El, FileDialogOptions, col, icon, row, spacer, text};
 use rune_kit::glyphs::CHEVRON_DOWN;
@@ -159,7 +160,7 @@ fn fields(app: &App, k: &Kit) -> El {
         .child(labelled(mark("What should this agent help with?"), "", instructions, k))
         .child(model_button(app, Which::Main, k));
     out = out.children(provider_extras(app, Which::Main, k));
-    out.child(more(app, k))
+    out.child(access(app, k)).child(more(app, k))
 }
 
 /// A control with its label over it and a line of help under it; both are translated here, so
@@ -171,6 +172,117 @@ fn labelled(label: &str, help: &str, control: El, k: &Kit) -> El {
         out = out.child(text(tr(help)).font(k.ty.small).color(k.c.text_muted).wrap().w_full());
     }
     out
+}
+
+/// What it may do: how much it does without asking (Ask first, Workspace only, Full access), and,
+/// on a server you own, who may ask it. A chat-only model has no tools to ask about.
+fn access(app: &App, k: &Kit) -> El {
+    let editor = &app.agent_editor;
+    let chat_only = !editor.provider.provider().has_tools();
+    let chosen = Access::ALL.iter().position(|&a| a == editor.access).unwrap_or(0);
+    let items: Vec<form::Segment> = [
+        ("agent-access-ask", tr("Ask first"), Access::AskFirst),
+        ("agent-access-workspace", tr("Workspace only"), Access::WorkspaceOnly),
+        ("agent-access-full", tr("Full access"), Access::FullAccess),
+    ]
+    .into_iter()
+    .map(|(key, words, access)| -> form::Segment {
+        (key, words, Box::new(move |s: &mut App| s.set_agent_access(access)))
+    })
+    .collect();
+    let control = form::segments("agent-access", tr("What it may do"), items, chosen, chat_only, k);
+    let kind = editor.provider.kind;
+    let provider = tr(crate::app::short_label(kind));
+    let (line, color) = if chat_only {
+        (tr("Chat-only models don't use tools."), k.c.text_muted)
+    } else {
+        // What each choice does, as true for this provider: one that already edits and runs
+        // sandboxed commands in its folder by itself gets nothing more from Workspace only.
+        match editor.access {
+            Access::AskFirst if sandboxed(kind) => (
+                trf(
+                    "{provider} edits in its folder and runs sandboxed commands without asking; it asks before \
+                     anything outside it.",
+                    &[("provider", &provider)],
+                ),
+                k.c.text_muted,
+            ),
+            Access::AskFirst => (
+                tr("It asks you before changing files or running commands, unless a permission rule says yes."),
+                k.c.text_muted,
+            ),
+            Access::WorkspaceOnly if sandboxed(kind) => (
+                trf(
+                    "{provider} edits in its folder and runs sandboxed commands without asking; it asks before \
+                     anything outside it (the same as Ask first for {provider}).",
+                    &[("provider", &provider)],
+                ),
+                k.c.text_muted,
+            ),
+            Access::WorkspaceOnly => (
+                tr("It reads and changes files in its folder without asking, except its settings and git files. \
+                    Commands, the network and other folders still ask."),
+                k.c.text_muted,
+            ),
+            Access::FullAccess => (
+                tr("It does what it decides without asking: any command, any file. Deny rules still refuse."),
+                k.c.warning.fg,
+            ),
+        }
+    };
+    let mut out = col()
+        .key("agent-access-section")
+        .w_full()
+        .gap(6.0)
+        .child(text(tr("What it may do")).font(k.ty.ui_medium).color(k.c.text_base))
+        .child(row().w_full().child(control))
+        .child(text(line).key("agent-access-line").font(k.ty.small).color(color).wrap().w_full());
+    if !chat_only {
+        out = out.child(
+            text(tr("Planning and questions on the side stay read-only."))
+                .key("agent-access-note")
+                .font(k.ty.small)
+                .color(k.c.text_faint)
+                .wrap()
+                .w_full(),
+        );
+    }
+    // On this computer everyone is its owner, so there's no one to keep out.
+    let owned_server = matches!(app.core.place(), Place::Server { .. }) && app.core.place().can_manage();
+    if !owned_server {
+        return out;
+    }
+    let chosen = usize::from(editor.asked_by == AskedBy::Owners);
+    let items: Vec<form::Segment> = vec![
+        (
+            "agent-asked-by-everyone",
+            tr("Everyone here"),
+            Box::new(|s: &mut App| s.set_agent_asked_by(AskedBy::Everyone)),
+        ),
+        ("agent-asked-by-owners", tr("Owners only"), Box::new(|s: &mut App| s.set_agent_asked_by(AskedBy::Owners))),
+    ];
+    let asked_by = col()
+        .key("agent-asked-by-section")
+        .w_full()
+        .gap(6.0)
+        .child(text(tr("Who may ask it")).font(k.ty.ui_medium).color(k.c.text_base))
+        .child(row().w_full().child(form::segments("agent-asked-by", tr("Who may ask it"), items, chosen, false, k)))
+        .child(
+            text(tr("Owners only: members can read its chats but not ask it anything, start its threads or run \
+                     workflows with it. Do this for agents that hold secrets."))
+            .font(k.ty.small)
+            .color(k.c.text_muted)
+            .wrap()
+            .w_full(),
+        );
+    col().w_full().gap(style::XL).child(out).child(asked_by)
+}
+
+/// Whether the provider changes files and runs sandboxed commands in its folder without asking,
+/// whatever its access says (Codex). The form asks of the provider being chosen, not yet saved, so
+/// it can't read the agent's `edits_without_asking_in_folder`; this is the core's same rule.
+fn sandboxed(kind: ProviderKind) -> bool {
+    kind == ProviderKind::Codex
 }
 
 /// The row that shows the provider, model and effort, and opens the picker.

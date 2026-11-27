@@ -138,6 +138,59 @@ private func agent(_ id: AgentID, _ name: String, servers: [McpServer] = []) -> 
     #expect(changed.fallback == spec.fallback && changed.mcpServers == spec.mcpServers)
 }
 
+@Test func savingAnAgentFromThePhoneKeepsItsAccessWhoMayAskItAndFieldsItDoesNotKnow() throws {
+    // As a server sends it: the agent's own fields beside its state, one of them newer than this app.
+    let json = """
+        {"id": 3, "name": "Rusa", "instructions": "You fix.", "provider": {"kind": "codex"}, "folder": "/a/Rusa",
+         "threads_at_once": 3, "compact_at": 80, "access": "full_access", "asked_by": "owners", "later": {"on": true},
+         "role": "You fix.", "runs_on": "Codex", "status": "Idle", "direct_channel": 4, "face": {"shape": "gem", "color": "teal"},
+         "paused": false, "thread_limit": 1, "threads_share_folder": true}
+        """
+    let state = try JSONDecoder().decode(AgentState.self, from: Data(json.utf8))
+    let spec = try #require(state.spec)
+    #expect(spec.access == "full_access" && spec.askedBy == "owners" && state.ownersOnly)
+    var draft = AgentDraft(agent: 3, spec: spec, face: state.face)
+    draft.instructions = "You fix tests."
+    let sent = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(draft.spec)) as? [String: Any])
+    #expect(sent["access"] as? String == "full_access" && sent["asked_by"] as? String == "owners")
+    #expect((sent["later"] as? [String: Any])?["on"] as? Bool == true, "a field this app doesn't know goes back as it came")
+    #expect(sent["role"] == nil && sent["status"] == nil && sent["id"] == nil, "the state's own fields aren't the agent's")
+    draft.access = "workspace_only"
+    draft.askedBy = "everyone"
+    #expect(draft.spec.access == "workspace_only" && draft.spec.askedBy == "everyone")
+    // From an older server: it asks first, and anyone may ask it.
+    let older = try JSONDecoder().decode(AgentSpec.self, from: Data(#"{"name": "Eka", "instructions": "", "provider": {"kind": "codex"}, "folder": "/a"}"#.utf8))
+    #expect(older.access == "ask_first" && older.askedBy == "everyone" && older.extra.isEmpty)
+    // Codex already edits and runs sandboxed commands in its folder: its lines say so.
+    #expect(AgentDraft.accessLine("ask_first", kind: "codex").hasPrefix("Codex edits in its folder"))
+    #expect(AgentDraft.accessLine("workspace_only", kind: "codex").hasSuffix("(the same as Ask first for Codex)."))
+    #expect(AgentDraft.accessLine("workspace_only", kind: "claude_code") == AgentDraft.accessLine("workspace_only"))
+    #expect(AgentDraft(agent: 5, spec: AgentSpec(name: "Nino", instructions: "", provider: .object(["kind": "ollama"]), folder: "/a"), face: state.face).takesTools == false)
+}
+
+@Test func aMembersBoxSaysWhenItWouldAskAnAgentOnlyOwnersMayAsk() {
+    let rusa = AgentState(
+        id: 1, name: "Rusa", directChannel: 3,
+        spec: AgentSpec(name: "Rusa", instructions: "", provider: .object(["kind": "codex"]), folder: "/a", askedBy: "owners"))
+    let dato = AgentState(id: 2, name: "Dato", spec: AgentSpec(name: "Dato", instructions: "", provider: .object(["kind": "codex"]), folder: "/b"))
+    let harvest = ChannelState(id: 1, kind: .group, name: "harvest", topic: "", members: [1, 2], lead: 2)
+    let direct = ChannelState(id: 3, kind: .direct, name: "Rusa", topic: "", members: [1], lead: nil)
+    var draft = WorkspaceStore.Draft()
+    let member = Snapshot(me: Person(id: 2, name: "Lela", role: .member), agents: [rusa, dato], channels: [harvest, direct])
+    #expect(member.ownersOnly(in: direct, draft: draft)?.id == 1, "its direct chat is shut, typed or not")
+    #expect(member.ownersOnly(in: harvest, draft: draft) == nil, "the lead answers")
+    draft.text = "@Rusa look"
+    #expect(member.ownersOnly(in: harvest, draft: draft).map(ownersOnlyLine) == "Only owners may ask Rusa.")
+    draft.text = "@all look"
+    #expect(member.ownersOnly(in: harvest, draft: draft)?.id == 1)
+    // A thread is with its one agent; its cards are the owners' to answer.
+    #expect(member.ownersOnly(in: WorkspaceStore.ThreadTarget.new(channel: 1, parent: 9, agent: 1))?.id == 1)
+    #expect(member.ownersOnly(in: WorkspaceStore.ThreadTarget.new(channel: 1, parent: 9, agent: 2)) == nil)
+    #expect(member.ownersOnly(1) && !member.ownersOnly(2) && ownersAnswerLine("Rusa") == "Only owners may answer Rusa.")
+    let owner = Snapshot(me: Person(id: 1, name: "Mirian", role: .owner), agents: [rusa, dato], channels: [harvest, direct])
+    #expect(owner.ownersOnly(in: direct, draft: draft) == nil && owner.ownersOnly(in: harvest, draft: draft) == nil && !owner.ownersOnly(1))
+}
+
 @Test func theBrowserSwitchIsKeptAndSentOnlyForAgentPrograms() throws {
     var spec = try #require(agent(2, "Dato").spec)
     spec.browser = true

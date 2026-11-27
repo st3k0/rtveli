@@ -454,7 +454,8 @@ fn permission(app: &App, asking: &rtveli_core::Asking, k: &Kit) -> El {
     let name = agent_name(app, agent);
     let mut buttons = row().gap(style::S).flex_wrap().center_y();
     let first_allow = asking.request.options.iter().position(|o| o.kind.allows());
-    for (i, option) in asking.request.options.iter().enumerate() {
+    let options = if app.may_ask(agent) { asking.request.options.as_slice() } else { &[] };
+    for (i, option) in options.iter().enumerate() {
         let option_id = option.id.clone();
         let variant = if Some(i) == first_allow { ButtonVariant::Submit } else { ButtonVariant::Neutral };
         buttons = buttons.child(
@@ -482,7 +483,11 @@ fn permission(app: &App, asking: &rtveli_core::Asking, k: &Kit) -> El {
                 .child(text(trf("{name} asks to", &[("name", &name)])).font(k.ty.small_medium).color(k.c.text_base)),
         )
         .child(text(asking.request.title.clone()).font(k.ty.mono).color(k.c.text_base).wrap().w_full())
-        .child(buttons)
+        .child(if app.may_ask(agent) {
+            buttons
+        } else {
+            style::owners_only(format!("thread-perm-{}-owners-only", agent.0), &name, k)
+        })
 }
 
 /// What the agent is on in the thread: compacting its context, else the step it's running.
@@ -721,8 +726,10 @@ fn composer(app: &App, info: Option<&ThreadInfo>, agent: AgentId, k: &Kit) -> El
         .on_submit(|s: &mut App, _| s.thread_send());
     let empty = app.thread.composer.text.trim().is_empty();
     let working = app.thread_working();
+    // A member can't ask an agent only owners may ask, here or on the side.
+    let refused = !app.may_ask(agent);
     let mut actions = row().w_full().gap(8.0).center_y().child(spacer());
-    if info.is_some() {
+    if info.is_some() && !refused {
         actions = actions.child(
             IconButton::new(&icons::MESSAGE_CIRCLE_QUESTION)
                 .variant(IconButtonVariant::Ghost)
@@ -742,7 +749,7 @@ fn composer(app: &App, info: Option<&ThreadInfo>, agent: AgentId, k: &Kit) -> El
                     "Add this to what {name} is doing now, without stopping it ({keys})",
                     &[("name", &name), ("keys", &super::shortcuts::keys("⌘Return"))],
                 ))
-                .disabled(empty)
+                .disabled(empty || refused)
                 .on_press(App::thread_steer)
                 .build(k)
                 .key("thread-steer"),
@@ -753,13 +760,15 @@ fn composer(app: &App, info: Option<&ThreadInfo>, agent: AgentId, k: &Kit) -> El
             .variant(IconButtonVariant::Submit)
             .label(tr("Send"))
             .help(tr("Send (Return)"))
-            .disabled(empty || archived)
+            .disabled(empty || archived || refused)
             .on_press(App::thread_send)
             .build(k)
             .key("thread-send"),
     );
     let hint = if archived {
         tr("It's archived. Restore it to write in it.")
+    } else if refused {
+        trf("Only owners may ask {name}.", &[("name", &name)])
     } else if working.is_some() {
         trf(
             "{name} is working here: Return puts this in the queue, {keys} adds it to the work under way.",

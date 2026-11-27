@@ -362,12 +362,18 @@ private struct ThreadComposer: View {
         if case .thread = target { true } else { false }
     }
 
+    /// For a member, an agent only owners may ask: the thread is to read, not to write in.
+    private var locked: AgentState? { store.snapshot?.ownersOnly(in: target) }
+
     var body: some View {
-        let canSend = canSend
+        let locked = locked
+        let canSend = canSend && locked == nil
         VStack(alignment: .leading, spacing: 6) {
             VStack(alignment: .leading, spacing: 8) {
-                TextField(trf("Message {name} in this thread", ["name": name]), text: text, axis: .vertical)
+                TextField(trf("Message {name} in this thread", ["name": name]), text: text,
+                          prompt: locked.map { Text(ownersOnlyLine($0)) }, axis: .vertical)
                     .font(Theme.text)
+                    .disabled(locked != nil)
                     .lineLimit(1...6)
                     .focused($typing)
                     .onKeyPress(.return, phases: .down) { press in
@@ -383,7 +389,7 @@ private struct ThreadComposer: View {
                     }
                     .accessibilityIdentifier("thread-composer")
                 HStack(spacing: 6) {
-                    if isThread {
+                    if isThread, locked == nil {
                         Button(action: askAside) {
                             Image(systemName: "questionmark.bubble").font(.system(size: 15)).foregroundStyle(Theme.muted)
                                 .frame(width: 30, height: 30)
@@ -430,6 +436,7 @@ private struct ThreadComposer: View {
 
     private var note: String {
         if let hint = store.threadHint, hint.target == target { return hint.text }
+        if let locked { return ownersOnlyLine(locked) }
         if working {
             return trf("{name} is working here: Send puts this in the queue, Steer adds it to the work under way.", ["name": name])
         }
@@ -437,17 +444,17 @@ private struct ThreadComposer: View {
     }
 
     private func send() {
-        guard canSend else { return }
+        guard canSend, locked == nil else { return }
         Task { await store.send(in: target) }
     }
 
     private func steer() {
-        guard canSend else { return }
+        guard canSend, locked == nil else { return }
         Task { await store.steer(in: target) }
     }
 
     private func askAside() {
-        guard canSend, case .thread(let id) = target else { return }
+        guard canSend, locked == nil, case .thread(let id) = target else { return }
         typing = false
         Task { await store.askAside(in: id) }
     }

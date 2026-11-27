@@ -245,6 +245,11 @@ fn empty_state(app: &App, channel: &Channel, k: &Kit) -> El {
     let members: Vec<&Agent> = channel.spec.members.iter().filter_map(|&a| app.core.agent(a)).collect();
     let (title, hint) = match channel.kind {
         ChannelKind::Direct => match members.first() {
+            // A member can't ask it: it says so, rather than inviting a question.
+            Some(agent) if app.owners_only_chat(channel).is_some() => (
+                agent.name().to_string(),
+                trf("Only owners may ask {name}. What they ask shows here.", &[("name", agent.name())]),
+            ),
             Some(agent) => (
                 agent.name().to_string(),
                 trf(
@@ -369,7 +374,11 @@ fn permission(app: &App, agent: &Agent, request: &PermissionRequest, k: &Kit) ->
                 .padding(style::M)
                 .gap(style::M)
                 .child(text(request.title.clone()).font(k.ty.mono).color(k.c.text_base).wrap().w_full())
-                .child(buttons),
+                .child(if app.may_ask(id) {
+                    buttons
+                } else {
+                    style::owners_only(format!("perm-{}-owners-only", id.0), agent.name(), k)
+                }),
         )
 }
 
@@ -461,6 +470,9 @@ fn page_site(app: &App, agent: &Agent, channel: rtveli_core::model::ChannelId, s
 /// ⌘Return do with it.
 fn route_hint(app: &App, channel: &Channel) -> String {
     let name = |agent: AgentId| app.core.agent(agent).map(|a| a.name().to_string()).unwrap_or_default();
+    if let Some(agent) = app.owners_only_chat(channel).or_else(|| app.owners_only_route()) {
+        return trf("Only owners may ask {name}.", &[("name", &name(agent))]);
+    }
     if app.composer_thread {
         return match (app.composer_thread_blocked(), app.chip_agent()) {
             (Some(why), _) => tr(why),
@@ -566,7 +578,13 @@ fn composer(app: &App, channel: &Channel, k: &Kit) -> El {
         .on_input_key(|s: &mut App, key, _| s.composer_key(key))
         .on_input_paste(|s: &mut App, content, _| s.paste(content))
         .on_submit(|s: &mut App, _| s.submit());
+    // A member's message to an agent only owners may ask: in its own chat, nothing typed could
+    // go anywhere, so the box is off; elsewhere only Send is, while the route names it.
+    if app.owners_only_chat(channel).is_some() {
+        return closed_composer(app, channel, field, k);
+    }
     let empty = app.composer.text.trim().is_empty() && app.attaching.is_empty();
+    let refused = app.owners_only_route().is_some();
     let mut actions = row()
         .w_full()
         .gap(8.0)
@@ -614,7 +632,7 @@ fn composer(app: &App, channel: &Channel, k: &Kit) -> El {
             .variant(IconButtonVariant::Submit)
             .label(tr("Send"))
             .help(tr("Send (Return)"))
-            .disabled(empty)
+            .disabled(empty || refused)
             .on_press(App::submit)
             .build(k)
             .key("send"),
@@ -654,6 +672,44 @@ fn composer(app: &App, channel: &Channel, k: &Kit) -> El {
             .w_full()
             .px(style::XS),
     )
+}
+
+/// The message box of a direct chat a member may not ask in: the field and Send, both off, with
+/// the line saying why under it.
+fn closed_composer(app: &App, channel: &Channel, field: El, k: &Kit) -> El {
+    let send = IconButton::new(&super::icons::ARROW_UP)
+        .variant(IconButtonVariant::Submit)
+        .label(tr("Send"))
+        .disabled(true)
+        .build(k)
+        .key("send");
+    col()
+        .w_full()
+        .pb(style::M)
+        .gap(6.0)
+        .child(
+            col()
+                .key("composer-box")
+                .w_full()
+                .px(style::M)
+                .pt(style::M)
+                .pb(style::S)
+                .gap(style::S)
+                .radius(style::R_CARD)
+                .fill(style::subtle(k))
+                .border(1.0, k.c.border_weak)
+                .child(field.disabled(true).dim(0.6))
+                .child(row().w_full().child(spacer()).child(send)),
+        )
+        .child(
+            text(route_hint(app, channel))
+                .key("route")
+                .font(k.ty.small)
+                .color(k.c.text_muted)
+                .wrap()
+                .w_full()
+                .px(style::XS),
+        )
 }
 
 /// Steer, beside Send while the message goes to one agent at work: it adds the message to that

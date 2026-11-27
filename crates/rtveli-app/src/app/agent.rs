@@ -4,8 +4,8 @@
 use std::path::PathBuf;
 
 use rtveli_core::model::{
-    Agent, AgentId, AgentSpec, Effort, Look, McpServerSpec, Provider, ProviderKind, Secret, SecretScope, SecretValue,
-    Shape, Swatch,
+    Access, Agent, AgentId, AgentSpec, AskedBy, Effort, Look, McpServerSpec, Provider, ProviderKind, Secret,
+    SecretScope, SecretValue, Shape, Swatch,
 };
 use rtveli_core::{Command, Outcome, Place, paths};
 use rtveli_i18n::{mark, tr};
@@ -48,6 +48,9 @@ pub struct AgentEditor {
     pub browser: bool,
     /// The person's own browser, through Browse, rather than the panel.
     pub browse: bool,
+    /// How much it may do without asking (What it may do), and who may ask it on a server.
+    pub access: Access,
+    pub asked_by: AskedBy,
     /// Its own MCP servers, and the one being added: a name, and a command or an address.
     pub mcp: Vec<McpServerSpec>,
     pub mcp_name: TextEdit,
@@ -119,6 +122,8 @@ impl AgentEditor {
             compact_never: spec.compact_at.is_none(),
             browser: spec.browser,
             browse: spec.browse,
+            access: spec.access,
+            asked_by: spec.asked_by,
             mcp: spec.mcp_servers.clone(),
             // Servers to look after show the folder's part of the form.
             more: !spec.mcp_servers.is_empty(),
@@ -155,6 +160,8 @@ impl AgentEditor {
             browse: self.browse && self.browser,
             threads_at_once: self.threads_at_once.clamp(1, AgentSpec::MAX_THREADS_AT_ONCE),
             compact_at: (!self.compact_never).then(|| clamp_compact_at(self.compact_at)),
+            access: self.access,
+            asked_by: self.asked_by,
         }
     }
 
@@ -450,6 +457,16 @@ impl App {
     /// Compact its context: by itself at the percent shown, or (`never`) never by itself.
     pub fn set_compact_never(&mut self, never: bool) {
         self.agent_editor.compact_never = never;
+    }
+
+    /// What it may do without asking: Ask first, Workspace only or Full access.
+    pub fn set_agent_access(&mut self, access: Access) {
+        self.agent_editor.access = access;
+    }
+
+    /// Who may ask it on a server: everyone, or owners only.
+    pub fn set_agent_asked_by(&mut self, asked_by: AskedBy) {
+        self.agent_editor.asked_by = asked_by;
     }
 
     pub fn toggle_plan_first(&mut self) {

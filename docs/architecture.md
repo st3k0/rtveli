@@ -97,7 +97,8 @@ queue as an ordinary message; Stop drops them with the rest of the queue. A turn
 steer is unanswered waits for the answer before anything follows it. Steering is refused while the
 running turn is a workflow's step (`StepNotSteerable`) and for waiting work that plans first or
 names a model (`SessionState.waiting` says which); a steer for a working agent that plans before
-acting is queued as an ordinary message. Members may send both commands.
+acting is queued as an ordinary message. Members may send both commands, except to an agent only
+owners may ask (see Server).
 
 **Side questions** (`core/asides.rs`) ask an agent about a channel without adding to it.
 `Command::AskSideQuestion` opens a fresh session of the agent, on its provider, model and folder,
@@ -108,7 +109,8 @@ the person who asked, one per person per agent. `Command::StopSideQuestion` stop
 `Command::DismissSideQuestion` drops it. Stop all stops every running one, and deleting the agent or
 channel, taking the agent out of the channel or removing the person drops theirs. Nothing reaches
 the channel, the store's history or the agent's own session there. Its tokens go to the `usage`
-ledger like a turn's, and an agent its budget holds can't be asked. Members may ask.
+ledger like a turn's, and an agent its budget holds can't be asked. Members may ask, except an
+agent only owners may ask (see Server).
 
 **Compacting** (`core/compaction.rs`) shortens a session's context between turns, so a long
 conversation stays quick and cheap and doesn't fail when the context fills. It never interrupts a
@@ -147,9 +149,10 @@ context window by the end of its last turn isn't compacted by itself, and `Agent
 says why. Side questions are never compacted.
 
 **Plans first.** A person's message for an agent with `plan_first` (or a `Send` with `plan`) queues
-`Work::Message { plan: true }`. That turn is told to plan (`prompt::plan_first`) and only looks:
-`SessionCommand::ReadOnly(true)` goes first, which ACP agents with a `plan` mode take through
-`session/set_mode` and Codex as a read-only `sandboxPolicy` on its `turn/start`; any permission it
+`Work::Message { plan: true }`. That turn is told to plan (`prompt::plan_first`) and only looks,
+whatever the agent's access: `SessionCommand::ReadOnly(true)` goes first, which ACP agents with a
+`plan` mode take through `session/set_mode` (those without one go to the mode that asks, never one
+that edits by itself) and Codex as a read-only `sandboxPolicy` on its `turn/start`; any permission it
 asks is refused with a notice; and an edit tool call stops the turn, after which an isolated
 agent's worktree is reset (`git::reset_to(HEAD)`) instead of checkpointed. The plan is posted by
 the `propose_plan` team tool, or, without it, read from the turn's reply (a summary line and its
@@ -731,6 +734,22 @@ client of it like the window.
   step too, though the clients offer that to owners) and stop work. Budgets and letting a held agent continue are the owner's, since they spend the
   workspace's money. Everything else (agents, channels, workflows, people) is the owner's, because an agent's
   command and folder run on the server: whoever can make an agent can run any program there.
+- **Who may ask an agent.** `members_may` says which commands a member may send at all;
+  `Core::may_ask` (`core/access.rs`) then refuses, for an agent with `AgentSpec.asked_by` set to
+  `owners` (the default is `everyone`), what would ask it something when a member sends it: a
+  message (including one in a channel that would go to that agent as lead, refused before anything
+  is posted), a thread, Ask several, steering, a side question, running a workflow with a step for
+  it, Run now and Restart. `Core::may_answer` refuses the same members answering its permission
+  questions, questions and plans, reviewing its branch and allowing a site for it (`AnswerPermission`,
+  `AnswerQuestion`, `AnswerPlan`, `ReviewBranch`, `AllowSite`): the cards are read-only to them, and
+  the clients leave its asks out of a member's Waiting on you and notifications. Both fail with `CoreError::OwnersOnly` ("Only owners may ask
+  Rusa."), which the clients show above the message box; other send errors still go to the banner.
+  Reading its chats stays open to members. It is not a wall around the
+  agent: it still reads the channels it's in as context, so a member's words there reach it on an
+  owner's next turn, and handoffs from other agents (an Everyone agent a member asked included) and
+  workflows started by owners, a schedule or a webhook still reach it. An agent with secrets that
+  matter should be in channels only owners post in, with no Everyone agent that hands off to it. On
+  this computer everyone is an owner.
 - **The web client** (`src/web`) is three files compiled into the binary: no build step, no
   framework. It builds the page with DOM calls, never `innerHTML`, so nothing an agent writes is ever
   markup. Every answer carries a Content Security Policy as a second line of defence (only the
@@ -1243,6 +1262,61 @@ of that kind, and the channel notes it ("Allowed by your rule: …"). Adding a r
 questions waiting now that it matches, so "Always allow" on a card also answers that card. Rules
 are owner-only on a server and come to clients in the snapshot.
 
+**Access** (`AgentSpec.access`: `ask_first`, the default, `workspace_only` or `full_access`;
+`core/access.rs`) is how much an agent does without asking. Where the provider has its own modes,
+the session is told through `SessionCommand::Access`. ACP agents stay in the mode that asks
+(`default`) under Ask first and Workspace only, and switch with `session/set_mode` to their
+full mode under Full access (Claude Code's `bypassPermissions`, Gemini's `yolo`). Rtveli never asks
+for their accept-edits modes: those would approve edits it must look at first (`.git`, settings,
+links out), so under Workspace only Rtveli answers each action itself, by the checks below. Codex
+gets an approval policy and sandbox on `thread/start`, and again on the next `turn/start` when it
+changes. Codex's own default (`on-request`,
+`workspace-write`) already edits inside its folder and runs sandboxed commands without asking, so
+Ask first and Workspace only both run that way (the agent page says so for a Codex agent), and Full
+access is `never` with `danger-full-access`. An ACP agent that opens in a mode that doesn't ask
+(`acceptEdits`, `autoEdit`, `auto`, `dontAsk`, `bypassPermissions`, `yolo`) and offers no
+`default` is stopped ("…offers no mode that does, so
+Rtveli stopped it."), and if a `session/set_mode` that takes freedom away fails, the session ends
+and the agent's program is stopped rather than left acting unasked; failing to give more only says
+so. When the agent reports a mode it switched to itself (`current_mode_update`) that does more than
+its access allows, Rtveli switches it back at once, or stops it if that fails. Claude Code's plan
+card offers answers that would raise the mode ("bypass permissions", "auto", "accept edits"); they
+are taken off the card (`offer_within`) unless the agent has Full access. Agents without such modes keep the mode they opened in, and Rtveli answers what they ask by the
+access, after team tools and rules: anything under Full access; under Workspace only, a read,
+search, edit or delete naming at least one file, or a move naming both ends, whose files are all
+inside the agent's folder (its worktree, on a branch of its own) and none of them guarded
+(`GUARDED`): any part named `.git…` (`.git`, the worktree's `.git` file, `.github`,
+`.gitmodules`), `.claude`, `.mcp.json`, `.vscode`, `.idea`, `.envrc`, `.devcontainer`, `.husky`,
+`.codex`, `.gemini`, `.cursor`, `.opencode`, `opencode.json` and `opencode.jsonc`. Those ask for
+reading too, since `.git/config` can hold tokens; `AGENTS.md` and `CLAUDE.md` aren't among them.
+That covers only reads that come to Rtveli as permission questions, which is what agents other
+than Claude Code and Gemini do: those two read files inside their own folder without asking,
+whatever the access, Ask first included. The check ignores case, also counts a name with a letter
+outside ASCII that folds to a plain one (a long `ſ`, the Kelvin sign: APFS takes `.vſcode` for
+`.vscode`) as guarded, and looks at the path both as written and as resolved. A file with other
+hard links asks, since changing it changes them wherever they are. Resolving goes one
+part at a time as the system does, following each symbolic link where it is and taking `..` from
+the resolved folder (up to 40 links); a name that doesn't exist yet may end the path (a new file in
+a folder inside goes through), but a link to nowhere, a link that can't be read and a path starting
+with `~` ask. Everything else goes to a person. A rule that refuses can
+only be applied by Rtveli, so while one covers the agent (`Core::native_access`) the provider is
+kept on asking and Rtveli answers by the access itself. A planning turn and a side question stay
+read-only whatever the access, and the browser panel's site questions keep asking unless it's Full
+access (and while planning even then). Lowering an agent's access, or adding a refusing rule that
+covers it, applies to a turn under way at once (`Core::lower_running`): Rtveli answers by the lower
+access from then on, ACP agents switch mode at once, and Codex takes its stricter policy on its next
+`turn/start`. Raising it applies from the next turn, since a turn otherwise keeps the access it
+started with. Chat-only models use no tools, so access means nothing to them.
+Changing it, or who may ask the agent (see Server), logs a permission entry in Activity ("Set
+Rusa's access to Full access", "Set who may ask Rusa to owners only"). An `update_agent` from an
+older client, whose spec has neither field, keeps the agent's access and who may ask it rather than
+resetting them to the defaults: `Core::command_from_json` fills what's missing from the stored
+agent.
+
+A known limit: Rtveli checks a path just before the agent writes it, so something else writing in
+the same folder at the same moment (another agent, a background command) could swap in a link
+between the check and the write. Agents that share a folder should both be Ask first.
+
 ## Secrets
 
 - **The vault** (`vault.rs`, `core/secrets.rs`, the model's `Secret`, `SecretScope`, `SecretValue`)
@@ -1256,7 +1330,8 @@ are owner-only on a server and come to clients in the snapshot.
   clients show is made here: `••••` plus the last four characters, or just `••••` under 12.
 - **Commands** `SetSecret`, `ScopeSecret`, `RenameSecret`, `DeleteSecret`, `AnswerSecretAsk` and
   `AddApp` are owners' only (none is in `members_may`), and `Snapshot.secrets` and `app_secrets`
-  are empty for members.
+  are empty for members. An agent may still be talked into showing a secret it has; how far
+  `AgentSpec.asked_by` keeps members from it is under Server's Who may ask an agent.
 - **Agents get them at their next start**: the program's environment and its servers' (see Team
   tools), for the secrets whose scope reaches the agent. Nothing running is restarted, and secrets
   never go into prompts.
@@ -1278,7 +1353,7 @@ One SQLite file, WAL mode, foreign keys on. Migrations are SQL strings applied i
 
 | Table | Holds |
 | --- | --- |
-| `agents` | name (unique, case-insensitive), instructions, provider and fallback (JSON), folder; look and effort (JSON, or NULL); how full its context may get before it's compacted (`compact_at`, a percent, NULL for never by itself; migration 36) |
+| `agents` | name (unique, case-insensitive), instructions, provider and fallback (JSON), folder; look and effort (JSON, or NULL); how full its context may get before it's compacted (`compact_at`, a percent, NULL for never by itself; migration 36); what it may do without asking (`access`: `ask_first`, `workspace_only` or `full_access`) and who may ask it on a server (`asked_by`: `everyone` or `owners`), both migration 37 |
 | `channels` | kind (group or direct), name, topic; a direct channel's agent (deleted with it) |
 | `channel_members` | channel, agent, position |
 | `messages` | channel, author (JSON, with the agent's name at the time), kind, body (JSON), time |

@@ -1192,6 +1192,55 @@ fn owners_fork_a_chat_and_anyone_picks_a_model_for_a_message() {
 }
 
 #[test]
+fn owners_choose_an_agents_access_and_who_may_ask_it() {
+    let server = server();
+    let (_, state) = server.get(&server.owner, "/api/state");
+    let rusa = ids(&state, "agents", "Rusa");
+    let harvest = ids(&state, "channels", "harvest");
+    let agent = state["agents"].as_array().unwrap().iter().find(|a| a["id"] == rusa).unwrap().clone();
+    assert_eq!((agent["access"].as_str(), agent["asked_by"].as_str()), (Some("ask_first"), Some("everyone")));
+    let mut spec = agent.clone();
+    spec["access"] = json!("full_access");
+    spec["asked_by"] = json!("owners");
+    let update = json!({ "command": "update_agent", "agent": rusa, "spec": spec });
+    assert_eq!(server.command(&server.lela, update.clone()).0, 403, "members don't change agents");
+    assert_eq!(server.command(&server.owner, update).0, 200);
+    // A client from before them saves the agent without them: they stay.
+    let mut older = agent.clone();
+    let fields = older.as_object_mut().unwrap();
+    fields.remove("access");
+    fields.remove("asked_by");
+    older["instructions"] = json!("You fix failing tests, carefully.");
+    let update = json!({ "command": "update_agent", "agent": rusa, "spec": older });
+    assert_eq!(server.command(&server.owner, update).0, 200);
+
+    // Everyone sees it, so a member's composer can say why it's off.
+    let (_, state) = server.get(&server.lela, "/api/state");
+    let agent = state["agents"].as_array().unwrap().iter().find(|a| a["id"] == rusa).unwrap();
+    assert_eq!((agent["access"].as_str(), agent["asked_by"].as_str()), (Some("full_access"), Some("owners")));
+    assert_eq!(agent["instructions"], "You fix failing tests, carefully.");
+    let direct = agent["direct_channel"].as_i64().unwrap();
+
+    for text in ["hello", "@Rusa hello"] {
+        let channel = if text.starts_with('@') { harvest } else { direct };
+        let (status, body) =
+            server.command(&server.lela, json!({ "command": "send", "channel": channel, "text": text }));
+        assert_eq!((status, body["error"].as_str()), (400, Some("Only owners may ask Rusa.")), "{body}");
+    }
+    let side = json!({ "command": "ask_side_question", "channel": harvest, "agent": rusa, "text": "why?" });
+    assert_eq!(server.command(&server.lela, side).1["error"], "Only owners may ask Rusa.");
+    // Owners still ask, and members still read the chat, but can't fork it.
+    let text = json!({ "command": "send", "channel": direct, "text": "hello" });
+    assert_eq!(server.command(&server.owner, text).0, 200);
+    let said = |v: &Value| v["messages"].as_array().is_some_and(|m| m.iter().any(|m| m["body"]["type"] == "agent"));
+    server.wait(direct, |_, v| said(v));
+    let (status, view) = server.get(&server.lela, &format!("/api/channels/{direct}"));
+    assert!(status == 200 && said(&view));
+    let fork = json!({ "command": "fork_channel", "channel": direct, "message": view["messages"][0]["id"] });
+    assert_eq!(server.command(&server.lela, fork).0, 403, "forking is the owners'");
+}
+
+#[test]
 fn members_answer_an_agents_plan() {
     let server = server();
     let (_, state) = server.get(&server.owner, "/api/state");

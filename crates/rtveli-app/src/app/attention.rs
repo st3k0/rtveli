@@ -138,7 +138,8 @@ impl App {
             for need in &needs {
                 // An agent asks, or hands the person a tab in their browser: told once each.
                 let (here, agent, key, alert) = match need {
-                    Need::Permission { channel, agent, request, .. } => (
+                    // Only owners may answer an agent only owners may ask, so only they hear of it.
+                    Need::Permission { channel, agent, request, .. } if self.may_ask(*agent) => (
                         *channel,
                         *agent,
                         request.title.clone(),

@@ -902,7 +902,9 @@ function workflowRow(w) {
     : problem ?? flowCanvas.startWords(flowCanvas.triggerOf(w));
   const marker = w.run ? (asking ? "warn" : "info") : problem ? "warn" : null;
   const item = withMenu(rowButton(state.page === "workflow" && state.workflow === w.id, () => openWorkflow(w.id), el("span", { class: "tile" }, icon("workflow", 16)), w.name, null, null, status, marker), () => workflowMenu(w));
-  return w.run ? [item] : [item, el("li", {}, el("button", { class: "run-now", onclick: () => run({ command: "run_workflow", workflow: w.id }) }, tr("Run now")))];
+  const locked = flowOwnersOnly(w);
+  return w.run ? [item] : [item, el("li", {}, el("button", { class: "run-now", disabled: Boolean(locked), title: locked ? trf("Only owners may ask {name}.", { name: locked.name }) : null,
+    onclick: () => run({ command: "run_workflow", workflow: w.id }) }, tr("Run now")))];
 }
 
 // A workflow's page: its canvas, what it does and when, Run now, and its past runs.
@@ -1068,8 +1070,9 @@ function reviewBox(agent, review, waiting) {
   };
   return el("div", { class: "review-box", id: "review" },
     el("div", { class: "grow" }, el("strong", {}, tr("Review"), " "), el("span", { class: `review-status ${status[1]}`, id: "review-status" }, status[0])),
-    el("button", { class: "primary", id: "review-approve", onclick: approve }, tr("Approve")),
-    el("button", { id: "review-changes", onclick: changes }, tr("Ask for changes")));
+    ...(ownersOnlyFor(agent.id) ? [ownersAnswer(agent.id, "review-owners")] : [
+      el("button", { class: "primary", id: "review-approve", onclick: approve }, tr("Approve")),
+      el("button", { id: "review-changes", onclick: changes }, tr("Ask for changes"))]));
 }
 
 // Settings: the workspace and who you are, its people (owners invite), the providers, and Rtveli.
@@ -1822,7 +1825,9 @@ function watch(data) {
   const alerts = [];
   const asked = new Set();
   for (const c of data.channels) {
-    for (const p of c.permissions) {
+    // Only owners may answer an agent only owners may ask, so only they hear of its questions,
+    // as on the desktop.
+    for (const p of c.permissions.filter((p) => !ownersOnlyFor(p.agent))) {
       const key = `${c.id}:${p.agent}:${p.request.title}`;
       if (!w.asked.has(key)) alerts.push({ channel: c.id, title: trf("{name} asks to", { name: agentName(p.agent) }), body: p.request.title });
       asked.add(key);
@@ -1853,12 +1858,12 @@ function watch(data) {
     // CSV export". Opening one goes to the thread.
     for (const t of threadsIn(c.id)) {
       const where = trf("{name} in #{channel} › {thread}", { name: agentName(t.agent), channel: c.name, thread: t.title });
-      for (const p of t.permissions || []) {
+      for (const p of (t.permissions || []).filter((p) => !ownersOnlyFor(p.agent))) {
         const key = `${c.id}:${t.id}:${p.agent}:${p.request.title}`;
         if (!w.asked.has(key)) alerts.push({ channel: c.id, thread: t.id, title: where, body: trf("{name} asks to {what}", { name: agentName(p.agent), what: p.request.title }) });
         asked.add(key);
       }
-      for (const n of (data.needs || []).filter((n) => n.thread === t.id && n.kind === "question")) {
+      for (const n of (data.needs || []).filter((n) => n.thread === t.id && n.kind === "question" && !ownersOnlyFor(n.agent))) {
         const key = `${c.id}:${t.id}:question:${n.message}`;
         if (!w.asked.has(key)) alerts.push({ channel: c.id, thread: t.id, title: where, body: n.text || "" });
         asked.add(key);
@@ -2140,6 +2145,7 @@ function details(data, channel) {
       fact("bot", agent.runs_on || ""),
       agent.folder ? el("div", { title: agent.folder }, fact("folder-open", agent.folder.split("/").filter(Boolean).slice(-2).join("/"))) : null,
       ...contextFacts(agent, session, channel.id),
+      ...accessFacts(agent),
       agent.provider && planText(agent.provider.kind) ? fact("info", trf("Plan used: {usage}", { usage: planText(agent.provider.kind) })) : null))];
     if (agent.branch) {
       const base = agent.branch.base;
@@ -2268,6 +2274,17 @@ function contextFacts(agent, session, channel) {
   ];
 }
 
+// What an agent may do without asking, and who may ask it, in its details when not the default,
+// as the desktop says them; Full access in the warning colour.
+function accessFacts(agent) {
+  const full = agent.access === "full_access";
+  return [
+    full || agent.access === "workspace_only" ? el("div", { class: `fact${full ? " warn-text" : ""}`, id: "about-access" }, icon("shield-check", 15),
+      el("span", {}, full ? tr("Access: Full access") : tr("Access: Workspace only"))) : null,
+    agent.asked_by === "owners" ? el("div", { class: "fact", id: "about-asked-by" }, icon("users", 15), el("span", {}, tr("Only owners may ask it"))) : null,
+  ];
+}
+
 function openChannel(id) {
   if (!id) return;
   if (id !== state.channel) {
@@ -2349,7 +2366,7 @@ function renderChannel(data, view) {
     el("div", { class: "ask-head" }, icon("circle-alert", 14), agentFace(p.agent, 16), el("span", {}, trf("{name} asks to", { name: agentName(p.agent) }))),
     el("div", { class: "ask-body" },
       el("div", { class: "what" }, p.request.title),
-      el("div", { class: "actions" }, p.request.options.map((option, i) => el("button", {
+      ownersOnlyFor(p.agent) ? ownersAnswer(p.agent, `ask-${p.agent}-owners`) : el("div", { class: "actions" }, p.request.options.map((option, i) => el("button", {
         class: i === 0 && option.kind.startsWith("allow") ? "primary" : null,
         onclick: () => run({ command: "answer_permission", channel: channel.id, agent: p.agent, option_id: option.id }),
       }, option.name)), isOwner() ? el("button", {
@@ -2367,7 +2384,7 @@ function renderChannel(data, view) {
     el("div", { class: "ask-head" }, icon("globe", 14), agentFace(n.agent, 16), el("span", {}, trf("{name} asks to open pages on {site}", { name: agentName(n.agent), site: n.site }))),
     el("div", { class: "ask-body" },
       el("p", { class: "help" }, tr("In the browser panel, beside the chat. You can see what it does there.")),
-      el("div", { class: "actions" },
+      ownersOnlyFor(n.agent) ? ownersAnswer(n.agent, `site-${n.agent}-owners`) : el("div", { class: "actions" },
         el("button", { class: "primary", id: `site-${n.agent}-once`, onclick: () => run({ command: "allow_site", channel: channel.id, agent: n.agent, site: n.site, allow: true, always: false }) }, tr("Allow this once")),
         isOwner() ? el("button", { id: `site-${n.agent}-always`, onclick: () => run({ command: "allow_site", channel: channel.id, agent: n.agent, site: n.site, allow: true, always: true }) }, trf("Always allow for {name}", { name: agentName(n.agent) })) : null,
         el("button", { class: "ghost", id: `site-${n.agent}-deny`, onclick: () => run({ command: "allow_site", channel: channel.id, agent: n.agent, site: n.site, allow: false, always: false }) }, tr("Don't allow")))))));
@@ -2573,6 +2590,49 @@ function drawChip() {
   chip.replaceChildren(icon("sparkles", 13), el("span", {}, label));
 }
 
+// The agents the message being written goes to, as the core routes it: those picked for Ask
+// several, everyone for @all, those it mentions, or the one `chipAgent` finds.
+function askedAgents(channel) {
+  if (!channel) return [];
+  if (state.several) return state.several;
+  const named = [...$("text").value.matchAll(/(?:^|[^\w-])@([A-Za-z][\w.-]*)/g)].map((m) => m[1].toLowerCase());
+  if (named.includes("all")) return channel.members;
+  const mentioned = channel.members.filter((id) => named.includes((agentName(id) || "").toLowerCase()));
+  if (mentioned.length) return mentioned;
+  const one = chipAgent(channel);
+  return one != null ? [one] : [];
+}
+// For a member: the agent only owners may ask that the message would reach (the direct chat's
+// own, whatever's typed), or null. The core refuses it, so the box says so before Send.
+function ownersOnlyIn(channel) {
+  if (!channel || isOwner()) return null;
+  const asked = channel.kind === "direct" ? channel.members.slice(0, 1) : askedAgents(channel);
+  return asked.map(agentOf).find((a) => a?.asked_by === "owners") || null;
+}
+// For a member: whether `agent` is one only owners may ask. Its plans, questions, permissions
+// and branch are the owners' to answer too, and its waiting work theirs to run.
+const ownersOnlyFor = (agent) => agent != null && !isOwner() && agentOf(agent)?.asked_by === "owners";
+// Where a card's answers would be, for a member and such an agent.
+const ownersAnswer = (agent, id) => el("p", { class: "help owners-only", id }, trf("Only owners may answer {name}.", { name: agentName(agent) }));
+// For a member: the agent only owners may ask among a workflow's steps, which running it would ask.
+const flowOwnersOnly = (w) => agentOf((w.steps || []).map((s) => s.agent).find(ownersOnlyFor));
+
+// The message box for a member and such an agent: in its direct chat, nothing can be written;
+// elsewhere, Send waits until the message goes to someone else.
+function drawOwnersOnly(channel) {
+  const locked = ownersOnlyIn(channel);
+  const shut = Boolean(locked) && channel.kind === "direct";
+  $("text").disabled = shut;
+  $("attach").disabled = shut;
+  if (shut) $("text").placeholder = trf("Only owners may ask {name}.", { name: locked.name });
+  $("send").disabled = Boolean(locked);
+  if (locked) {
+    $("steer-send").disabled = true;
+    $("aside-send").hidden = true;
+  }
+  return locked;
+}
+
 // Whether the message being written mentions more than one agent (or @all).
 function mentionsSeveral(channel) {
   if (!channel) return false;
@@ -2676,6 +2736,8 @@ function drawReplying() {
 // Where what's being written goes: as the core routes it.
 function routeText(channel) {
   if (!channel) return "";
+  const locked = ownersOnlyIn(channel);
+  if (locked) return trf("Only owners may ask {name}.", { name: locked.name });
   if (state.inThread) {
     if (mentionsSeveral(channel)) return tr("A thread is with one agent. Mention just one.");
     const agent = chipAgent(channel);
@@ -3073,6 +3135,11 @@ function question(m, channel) {
     });
     text.focus();
   };
+  const asker = m.author.kind === "agent" ? m.author.id : null;
+  if (ownersOnlyFor(asker)) {
+    card.append(ownersAnswer(asker, `question-${m.id}-owners`));
+    return card;
+  }
   card.append(el("div", { class: "actions" },
     (q.options || []).map((option, i) => el("button", { id: `question-${m.id}-option-${i}`, onclick: () => send(option) }, option)),
     el("button", { class: (q.options || []).length ? "ghost" : "primary", id: `question-${m.id}-write`, onclick: write }, (q.options || []).length ? tr("Write another answer…") : tr("Answer…"))));
@@ -3196,7 +3263,8 @@ function planCard(m, channel) {
     steps.length ? el("ol", { class: "plan-steps" }, steps.map((s, i) => el("li", { class: s.status, id: `plan-${m.id}-step-${i}` },
       el("span", { class: "mark" }, s.status === "done" ? icon("check", 13) : s.status === "running" ? el("span", { class: "dot info" }) : `${i + 1}.`),
       el("span", { class: "step" }, markdown(s.text))))) : null,
-    waiting ? el("div", { class: "actions" },
+    waiting && ownersOnlyFor(m.author.kind === "agent" ? m.author.id : null) ? ownersAnswer(m.author.id, `plan-${m.id}-owners`)
+    : waiting ? el("div", { class: "actions" },
       el("button", { class: "primary", id: `plan-${m.id}-approve`, onclick: () => answer({ kind: "approve" }) }, tr("Approve")),
       el("button", { id: `plan-${m.id}-change`, onclick: change }, tr("Change…")),
       el("button", { class: "ghost", id: `plan-${m.id}-discard`, onclick: () => answer({ kind: "discard" }) }, tr("Discard"))) : null);
@@ -3228,7 +3296,7 @@ function working(channel) {
       icon("circle-alert", 14),
       s.queued === 1 ? trf("{name} stopped. What it was doing waits.", { name: agentName(s.agent) })
         : trn(s.queued, "{name} stopped. {n} thing waits.", "{name} stopped. {n} things wait.", { name: agentName(s.agent) }),
-      el("button", { type: "button", id: `restart-${s.agent}`, onclick: () => run({ command: "restart_agent", agent: s.agent, channel: channel.id }) },
+      ownersOnlyFor(s.agent) ? null : el("button", { type: "button", id: `restart-${s.agent}`, onclick: () => run({ command: "restart_agent", agent: s.agent, channel: channel.id }) },
         icon("rotate-ccw", 14), tr("Restart")))));
   // Agents whose work waits on a budget.
   const heldRows = channel.sessions.filter((s) => s.queued > 0 && agentOf(s.agent)?.held)
@@ -3255,6 +3323,8 @@ function queueList(channel, session) {
   const from = (w) => w.kind === "handoff" && w.from ? trf("From {name}", { name: w.from })
     : w.kind === "resume" ? tr("Carrying on") : (w.from || tr("You"));
   const busy = session.status === "Working" || session.status === "Starting";
+  // A member can't start an agent only owners may ask on anything: no Steer, no Run now.
+  const locked = ownersOnlyFor(session.agent);
   // A person's message waiting can go into the turn under way, except a workflow's step.
   const onStep = busy ? stepWorkflow(channel, session.agent) : null;
   const steerHelp = onStep ? trf("{name} is on a step of “{workflow}”. Steering waits until it's done.", { name: agentName(session.agent), workflow: onStep })
@@ -3272,10 +3342,10 @@ function queueList(channel, session) {
       el("span", { class: "preview", id: `queued-${w.id}-preview` }, w.preview),
       i > 0 ? el("button", { type: "button", class: "ghost icon", id: `queued-${w.id}-up`, title: tr("Sooner"), "aria-label": tr("Sooner"), onclick: () => steer("move_queued", w.id, { up: true }) }, icon("arrow-up", 14)) : null,
       i + 1 < items.length ? el("button", { type: "button", class: "ghost icon", id: `queued-${w.id}-down`, title: tr("Later"), "aria-label": tr("Later"), onclick: () => steer("move_queued", w.id, { up: false }) }, icon("arrow-down", 14)) : null,
-      busy && w.kind === "message" ? el("button", { type: "button", class: "ghost", id: `queued-${w.id}-steer`,
+      busy && w.kind === "message" && !locked ? el("button", { type: "button", class: "ghost", id: `queued-${w.id}-steer`,
         title: w.plan || w.model ? tr("Steering joins the work under way, so it can't plan first or use another model.") : steerHelp,
         disabled: Boolean(onStep || w.plan || w.model), onclick: () => steer("steer_queued", w.id) }, tr("Steer")) : null,
-      el("button", { type: "button", class: "ghost", id: `queued-${w.id}-now`, title: tr("Stop what it's doing here and start this next"), onclick: () => steer("run_queued_now", w.id) }, tr("Run now")),
+      locked ? null : el("button", { type: "button", class: "ghost", id: `queued-${w.id}-now`, title: tr("Stop what it's doing here and start this next"), onclick: () => steer("run_queued_now", w.id) }, tr("Run now")),
       el("button", { type: "button", class: "ghost icon", id: `queued-${w.id}-cancel`, title: tr("Take out of the queue"), "aria-label": tr("Take out of the queue"), onclick: () => steer("cancel_queued", w.id) }, icon("x", 14)))));
 }
 
@@ -3283,7 +3353,9 @@ function queueList(channel, session) {
 function welcome(channel, agent) {
   const members = channel.members.map(agentOf).filter(Boolean);
   const mentions = members.map((a) => `@${a.name}`).join(", ");
-  const hint = channel.kind === "direct" ? trf("Ask {name} something.", { name: channel.name })
+  // A member can't ask an agent only owners may ask: its chat says so, and that the owners' show here.
+  const hint = channel.kind === "direct" && ownersOnlyIn(channel) ? trf("Only owners may ask {name}. What they ask shows here.", { name: channel.name })
+    : channel.kind === "direct" ? trf("Ask {name} something.", { name: channel.name })
     : channel.lead != null ? trf("Write here and {name} takes it: it leads, and splits bigger work into tasks for the others. Or mention someone: {mentions}.", { name: agentName(channel.lead), mentions })
     : members.length ? trf("Mention an agent to ask them: {mentions}. They can hand work to each other here.", { mentions })
     : tr("No agents here yet.");
@@ -3568,6 +3640,8 @@ $("composer").addEventListener("submit", async (event) => {
   const channel = state.channel;
   const attached = state.attaching;
   if ((!text && !attached.length) || !channel) return;
+  const locked = ownersOnlyIn(channelOf(channel));
+  if (locked) return sayHint(trf("Only owners may ask {name}.", { name: locked.name }));
   $("text").value = "";
   state.attaching = [];
   drawAttaching();
@@ -3583,7 +3657,7 @@ $("composer").addEventListener("submit", async (event) => {
   if (state.inThread) {
     state.inThread = false;
     drawChip();
-    const outcome = await run({ command: "start_thread", channel, text, attachments: attached.map((a) => a.id), agent: chipAgent(channelOf(channel)) ?? undefined });
+    const outcome = await sendRun(channel, { command: "start_thread", channel, text, attachments: attached.map((a) => a.id), agent: chipAgent(channelOf(channel)) ?? undefined });
     if (!outcome) return restoreDraft(channel, text, replying, attached);
     if (outcome.ThreadStarted) {
       state.thread = outcome.ThreadStarted;
@@ -3599,7 +3673,7 @@ $("composer").addEventListener("submit", async (event) => {
     state.plan = false;
     state.model = null;
     drawChip();
-    await run({ command: "send_attempts", channel, text, attachments: attached.map((a) => a.id), agents: several });
+    if (!await sendRun(channel, { command: "send_attempts", channel, text, attachments: attached.map((a) => a.id), agents: several })) restoreDraft(channel, text, replying, attached);
     return;
   }
   const model = chipAgent(channelOf(channel)) != null ? state.model : null;
@@ -3607,7 +3681,7 @@ $("composer").addEventListener("submit", async (event) => {
   state.model = null;
   state.plan = false;
   drawChip();
-  const outcome = await run({ command: "send", channel, text, attachments: attached.map((a) => a.id), reply_to: replying?.message ?? null, model, plan });
+  const outcome = await sendRun(channel, { command: "send", channel, text, attachments: attached.map((a) => a.id), reply_to: replying?.message ?? null, model, plan });
   if (!outcome) return restoreDraft(channel, text, replying, attached);
   const group = channelOf(channel)?.kind === "group";
   if (group && outcome.Sent && outcome.Sent.to.length === 0) {
@@ -3630,6 +3704,21 @@ function restoreDraft(channel, text, replying, attached) {
   if (!$("text").value.trim()) { $("text").value = text; resize(); }
   if (!state.attaching.length) { state.attaching = attached; drawAttaching(); }
   keepDrafts();
+}
+// Sends what the message box holds. The core's refusal for an agent only owners may ask ("Only
+// owners may ask Rusa.") shows under the box, where the words come back, while that chat is open.
+const OWNERS_ONLY = /^Only owners may ask /;
+async function sendRun(channel, command) {
+  try {
+    const answer = await api("/api/command", { method: "POST", body: JSON.stringify(command) });
+    showError(null);
+    refresh();
+    return answer.outcome;
+  } catch (e) {
+    // The core's "Only owners may ask …" belongs under the box; anything else, over the page.
+    if (composing === channel && OWNERS_ONLY.test(e.message)) sayHint(e.message); else showError(e.message);
+    return null;
+  }
 }
 function sayHint(text) {
   $("hint").textContent = text;
@@ -3683,7 +3772,10 @@ function drawSteer() {
   const aside = $("aside-send");
   aside.hidden = asked == null;
   if (asked != null) aside.title = trf("Ask {name} on the side: only you see the answer ({keys})", { name: agentName(asked), keys: keyLabel("⌥Return") });
-  if (channel) $("route").textContent = routeText(channel);
+  if (channel) {
+    drawOwnersOnly(channel);
+    $("route").textContent = routeText(channel);
+  }
 }
 $("steer-send").addEventListener("click", () => steerMessage());
 $("aside-send").addEventListener("click", () => askFromComposer());
@@ -3695,6 +3787,8 @@ async function steerMessage() {
   const target = steerTarget(view);
   // Nobody at work to steer: it's an ordinary message.
   if (target == null) return $("composer").requestSubmit();
+  const locked = ownersOnlyIn(view);
+  if (locked) return sayHint(trf("Only owners may ask {name}.", { name: locked.name }));
   const text = $("text").value.trim();
   const attached = state.attaching;
   if (!text && !attached.length) return;
@@ -3765,6 +3859,7 @@ function askAside(agent) {
 function askFromComposer() {
   const agent = state.several ? null : chipAgent(channelOf(state.channel));
   if (agent == null) return sayHint(tr("Ask on the side needs one agent: type @ and a name."));
+  if (ownersOnlyIn(channelOf(state.channel))) return sayHint(trf("Only owners may ask {name}.", { name: agentName(agent) }));
   const text = $("text").value.trim();
   const asking = sideQuestions(state.channel).some((q) => q.agent === agent && q.state === "asking");
   askAside(agent);
@@ -4655,6 +4750,15 @@ function deleteButton(id, label, asking, onDelete) {
 
 // A new agent, or one to change (owners): the same form either way.
 // An agent's form: one to change, or a new one (filled in from `preset`, a Marketplace agent).
+// An agent's spec as the server keeps it: its state without what the state adds for clients.
+// The form starts from it, so fields it doesn't show (or doesn't know yet) survive a save.
+const AGENT_STATE_ONLY = ["id", "role", "runs_on", "on_fallback", "status", "direct_channel", "face", "branch", "held", "paused", "thread_limit", "threads_share_folder", "compact_off", "edits_without_asking_in_folder"];
+function agentSpecOf(agent) {
+  const spec = { ...(agent || {}) };
+  for (const key of AGENT_STATE_ONLY) delete spec[key];
+  return spec;
+}
+
 function agentDialog(agent, preset) {
   const name = el("input", { id: "agent-name", placeholder: "Ada", autocomplete: "off", value: agent?.name || preset?.name || "" });
   const instructions = el("textarea", { id: "agent-instructions", rows: 3, placeholder: tr("You fix failing tests.") });
@@ -4764,6 +4868,47 @@ function agentDialog(agent, preset) {
       el("div", { class: "compact-at" }, el("label", { class: "check" }, compactAt, " ", compactWords), less, more),
       el("label", { class: "check" }, compactNever, " ", tr("Never by itself"))),
     el("p", { class: "help" }, tr("Long conversations get slow and costly. Rtveli shortens the agent's context between turns, with the provider's own compact where it has one, or by having the agent write notes and start afresh.")));
+  // What it may do without asking, and who may ask it, as the desktop's editor: chat-only
+  // providers take no tools, so nothing to allow; who asks is a server's question, not a desktop's.
+  let access = agent?.access || "ask_first";
+  let askedBy = agent?.asked_by || "everyone";
+  const ACCESS = [
+    ["ask_first", "agent-access-ask", tr("Ask first"), tr("It asks you before changing files or running commands, unless a permission rule says yes.")],
+    ["workspace_only", "agent-access-workspace", tr("Workspace only"), tr("It reads and changes files in its folder without asking, except its settings and git files. Commands, the network and other folders still ask.")],
+    ["full_access", "agent-access-full", tr("Full access"), tr("It does what it decides without asking: any command, any file. Deny rules still refuse.")],
+  ];
+  const ASKED_BY = [["everyone", "agent-asked-by-everyone", tr("Everyone here")], ["owners", "agent-asked-by-owners", tr("Owners only")]];
+  const accessButtons = ACCESS.map(([value, id, label]) => el("button", { type: "button", id, onclick: () => { access = value; showAccess(); } }, label));
+  const askedButtons = ASKED_BY.map(([value, id, label]) => el("button", { type: "button", id, onclick: () => { askedBy = value; showAccess(); } }, label));
+  const accessHelp = el("p", { class: "help", id: "agent-access-help" });
+  const lookOnly = el("p", { class: "help" }, tr("Planning and questions on the side stay read-only."));
+  const chatOnly = el("p", { class: "help", id: "agent-access-chat-only" }, tr("Chat-only models don't use tools."));
+  const accessPart = el("div", { class: "access-part" },
+    el("label", { id: "agent-access-label" }, tr("What it may do")),
+    el("div", { class: "segmented", id: "agent-access", role: "group", "aria-labelledby": "agent-access-label" }, accessButtons),
+    accessHelp, lookOnly, chatOnly,
+    state.data.desktop ? null : el("div", {},
+      el("label", { id: "agent-asked-by-label" }, tr("Who may ask it")),
+      el("div", { class: "segmented", id: "agent-asked-by", role: "group", "aria-labelledby": "agent-asked-by-label" }, askedButtons),
+      el("p", { class: "help" }, tr("Owners only: members can read its chats but not ask it anything, start its threads or run workflows with it. Do this for agents that hold secrets."))));
+  const showAccess = () => {
+    const chat = ["ollama", "open_ai"].includes(provider.kind.value);
+    accessButtons.forEach((button, i) => { button.setAttribute("aria-pressed", String(ACCESS[i][0] === access)); button.disabled = chat; });
+    askedButtons.forEach((button, i) => button.setAttribute("aria-pressed", String(ASKED_BY[i][0] === askedBy)));
+    // A provider that already edits and runs sandboxed commands in its folder by itself (Codex,
+    // as the core's `edits_without_asking_in_folder`) gets nothing more from Workspace only.
+    const sandboxed = provider.kind.value === "codex";
+    const named = { provider: providerLabel(provider.kind.value) };
+    accessHelp.textContent = sandboxed && access === "ask_first" ? trf("{provider} edits in its folder and runs sandboxed commands without asking; it asks before anything outside it.", named)
+      : sandboxed && access === "workspace_only" ? trf("{provider} edits in its folder and runs sandboxed commands without asking; it asks before anything outside it (the same as Ask first for {provider}).", named)
+      : ACCESS.find(([value]) => value === access)?.[3] || "";
+    accessHelp.classList.toggle("warn-text", access === "full_access");
+    accessHelp.hidden = chat;
+    lookOnly.hidden = chat;
+    chatOnly.hidden = !chat;
+  };
+  provider.kind.addEventListener("change", showAccess);
+  showAccess();
   const servers = mcpEditor(agent?.mcp_servers || []);
   let created = null;
   // Until someone types a folder, a new agent's follows its name, like the desktop app's form.
@@ -4791,6 +4936,7 @@ function agentDialog(agent, preset) {
     el("label", { class: "check" }, browser, " ", tr("Can use the browser")),
     el("p", { class: "help" }, tr("It opens pages in the browser beside the chat, reads them, clicks and types, to check what it builds: you see it there. Pages on this computer open at once; another site asks you first.")),
     browsePart,
+    accessPart,
     compactPart,
     ...servers.elements,
     agent ? deleteButton("agent-delete", tr("Delete agent"), trf("Delete {name} and its chat? Press again", { name: agent.name }), async () => {
@@ -4801,7 +4947,10 @@ function agentDialog(agent, preset) {
   ], agent ? tr("Save") : tr("Create"), async () => {
     const k = provider.kind.value;
     const chosen = HAS_EFFORT.includes(k) && effort.value !== "default" ? effort.value : null;
+    // What the form doesn't show is kept as it is, so saving here never undoes what another
+    // client set.
     const spec = {
+      ...agentSpecOf(agent),
       name: name.value, instructions: instructions.value, provider: provider.read(), folder: folder.value,
       fallback: fallback.read(), effort: chosen, look: { ...look }, isolated: isolated.checked,
       mcp_servers: servers.read(), needs_review: isolated.checked && review.checked, plan_first: planFirst.checked,
@@ -4811,6 +4960,7 @@ function agentDialog(agent, preset) {
       // Kept as it was while it has no branch of its own: it runs one at a time then anyway.
       threads_at_once: isolated.checked ? Math.min(8, Math.max(1, Math.round(Number(atOnce.value) || 3))) : (agent?.threads_at_once ?? 3),
       compact_at: compactNever.checked ? null : compactValue,
+      access, asked_by: askedBy,
     };
     provider.check();
     fallback.check();

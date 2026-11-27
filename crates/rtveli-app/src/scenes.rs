@@ -146,6 +146,9 @@ pub const SCENES: &[Scene] = &[
     ("permission", permission),
     ("team", team),
     ("agent-editor", agent_editor),
+    ("agent-access", agent_access),
+    ("agent-access-about", agent_access_about),
+    ("owners-only", owners_only),
     ("model-picker", model_picker),
     ("focus", focus),
     ("steps", steps),
@@ -309,6 +312,8 @@ pub fn needs(app: &mut App) {
                 option("reject", "Deny", PermissionKind::RejectOnce),
             ],
             mcp_server: None,
+            tool_kind: None,
+            paths: Vec::new(),
         }),
     );
     let ask = MessageBody::SecretAsk {
@@ -695,6 +700,8 @@ pub fn permission(app: &mut App) {
                 option("reject", "Reject", PermissionKind::RejectOnce),
             ],
             mcp_server: None,
+            tool_kind: None,
+            paths: Vec::new(),
         }),
     );
 }
@@ -755,6 +762,40 @@ pub fn team(app: &mut App) {
 /// Editing an existing agent.
 pub fn agent_editor(app: &mut App) {
     chat(app);
+    app.edit_agent(AgentId(1));
+}
+
+/// Rusa with Full access, only owners may ask her (a server's choice): her About card says both.
+pub fn agent_access_about(app: &mut App) {
+    chat(app);
+    let rusa = AgentId(1);
+    let spec = app.core.agent(rusa).map(|a| AgentSpec {
+        access: rtveli_core::model::Access::FullAccess,
+        asked_by: rtveli_core::model::AskedBy::Owners,
+        ..a.spec.clone()
+    });
+    if let Some(spec) = spec
+        && let Err(e) = app.core.execute(Command::UpdateAgent { agent: rusa, spec })
+    {
+        panic!("preview access: {e}");
+    }
+}
+
+/// Rusa's own chat, only owners may ask her. With `--connect` as a member of a server where she's
+/// set so, the message box is off, saying why; here (and for owners) it's as always.
+pub fn owners_only(app: &mut App) {
+    if app.core.local().is_some() {
+        agent_access_about(app);
+    }
+    let rusa = app.core.agents().iter().find(|a| a.name() == "Rusa").map(|a| a.id);
+    if let Some(rusa) = rusa {
+        app.open_agent(rusa);
+    }
+}
+
+/// Editing Rusa with Full access chosen: What it may do, its line in the warning colour.
+pub fn agent_access(app: &mut App) {
+    agent_access_about(app);
     app.edit_agent(AgentId(1));
 }
 
@@ -1345,6 +1386,7 @@ fn add_agent(app: &mut App, name: &str, provider: Provider, instructions: &str) 
         browse: false,
         threads_at_once: AgentSpec::THREADS_AT_ONCE,
         compact_at: Some(AgentSpec::COMPACT_AT),
+        ..AgentSpec::default()
     };
     match app.core.execute(Command::CreateAgent { spec }) {
         Ok(Outcome::AgentCreated(id)) => id,
