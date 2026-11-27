@@ -261,6 +261,7 @@ fn serve_demo_agent() -> ExitCode {
         resumable: false,
         mcp_http: false,
         steerable: false,
+        compacts: scripted::Compacts::No,
     };
     match scripted::run(BufReader::new(io::stdin().lock()), io::stdout().lock(), &options) {
         Ok(()) => ExitCode::SUCCESS,

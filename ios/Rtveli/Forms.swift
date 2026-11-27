@@ -69,6 +69,7 @@ struct AgentForm: View {
                 } footer: {
                     Text(tr("What people ask, it first answers with a plan, and changes nothing until someone approves it."))
                 }
+                compacting
                 if draft.picksModel {
                     Section {
                         Toggle(tr("Can use the browser"), isOn: $draft.browser)
@@ -95,6 +96,39 @@ struct AgentForm: View {
                 }
             }
         }
+    }
+
+    /// When Rtveli compacts its context by itself: at a percent of its window, or never.
+    private var compacting: some View {
+        // A choice of two, as the desktop's editor: at a percent, stepped by 5 (stepping picks
+        // it), or never by itself.
+        Section {
+            Picker(tr("Compact its context"), selection: $draft.compactNever) {
+                Text(trf("When it's {n}% full", ["n": String(draft.compactPercent)])).tag(false)
+                    .accessibilityIdentifier("agent-compact-at")
+                Text(tr("Never by itself")).tag(true)
+                    .accessibilityIdentifier("agent-compact-never")
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+            HStack {
+                Spacer()
+                Button { draft.stepCompact(more: false) } label: { Image(systemName: "minus") }
+                    .disabled(draft.compactPercent <= (AgentSpec.compactAtChoices.first ?? 10))
+                    .accessibilityLabel(tr("Less full"))
+                    .accessibilityIdentifier("agent-compact-at-less")
+                Button { draft.stepCompact(more: true) } label: { Image(systemName: "plus") }
+                    .disabled(draft.compactPercent >= (AgentSpec.compactAtChoices.last ?? 95))
+                    .accessibilityLabel(tr("Fuller"))
+                    .accessibilityIdentifier("agent-compact-at-more")
+            }
+            .buttonStyle(.bordered)
+        } header: {
+            Text(tr("Compact its context"))
+        } footer: {
+            Text(tr("Long conversations get slow and costly. Rtveli shortens the agent's context between turns, with the provider's own compact where it has one, or by having the agent write notes and start afresh."))
+        }
+        .accessibilityIdentifier("agent-compact")
     }
 
     /// The model: one of those the provider offered, or typed when it hasn't said.
@@ -251,6 +285,8 @@ struct ChannelForm: View {
 struct AgentMenu: View {
     @Environment(WorkspaceStore.self) private var store
     let agent: AgentState
+    /// The chat whose session "Compact its context" acts on; nil: the agent's own chat.
+    var channel: ChannelID? = nil
     /// Its chat was opened: a sheet over the chats closes.
     var opened: () -> Void = {}
     let edit: (AgentDraft) -> Void
@@ -295,6 +331,18 @@ struct AgentMenu: View {
                 } else {
                     Label(tr("Pause"), systemImage: "pause")
                 }
+            }
+            if let chat = channel ?? agent.directChannel {
+                // Held while it works or compacts, saying why in a few words, as the desktop's menu.
+                let held = compactHeld(name: agent.name, session: store.snapshot?.channel(chat)?.sessions.first { $0.agent == agent.id }, briefly: true)
+                Button {
+                    Task { await store.run(.compactAgent(channel: chat, agent: agent.id)) }
+                } label: {
+                    Label(tr("Compact its context"), systemImage: "arrow.down.right.and.arrow.up.left")
+                    if let held { Text(held) }
+                }
+                .disabled(held != nil)
+                .accessibilityIdentifier("menu-compact")
             }
         }
     }

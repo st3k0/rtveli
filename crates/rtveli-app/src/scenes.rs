@@ -155,6 +155,7 @@ pub const SCENES: &[Scene] = &[
     ("thread-pane", thread_pane),
     ("thread-narrow", thread_narrow),
     ("at-work", at_work),
+    ("compaction", compaction),
     ("settings", settings),
     ("language-menu", language_menu),
     ("usage", usage),
@@ -592,6 +593,29 @@ pub fn chat(app: &mut App) {
     event(app, rusa, channel, SessionEvent::Usage { used: 43_700, size: 1_000_000 });
     event(app, rusa, channel, SessionEvent::Tokens(Tokens { input: 18_400, output: 2_150, cached: 12_000 }));
     event(app, rusa, channel, SessionEvent::TurnEnded { stop_reason: "end_turn".into() });
+}
+
+/// Rusa's context compacted once, with its own compaction (the chat says so, and the About card
+/// says when and how much), and compacting again now: the strip says so, and Compact now waits.
+pub fn compaction(app: &mut App) {
+    chat(app);
+    let Some(channel) = app.selected else { return };
+    let Some(rusa) = app.core.agents().first().map(|a| a.id) else { return };
+    event(app, rusa, channel, SessionEvent::CanCompact);
+    event(app, rusa, channel, SessionEvent::Usage { used: 182_000, size: 200_000 });
+    compact(app, rusa, channel);
+    event(app, rusa, channel, SessionEvent::Compacting);
+    event(app, rusa, channel, SessionEvent::Compacted { before: Some(182_000), after: Some(24_000) });
+    event(app, rusa, channel, SessionEvent::Usage { used: 24_000, size: 200_000 });
+    event(app, rusa, channel, SessionEvent::TurnEnded { stop_reason: "end_turn".into() });
+    compact(app, rusa, channel);
+    event(app, rusa, channel, SessionEvent::Compacting);
+}
+
+fn compact(app: &mut App, agent: AgentId, channel: ChannelId) {
+    if let Err(e) = app.core.execute(Command::CompactAgent { channel, agent, thread: None }) {
+        panic!("preview compaction: {e}");
+    }
 }
 
 /// You send Rusa a screenshot and a log: the picture shows as itself, the log as a chip.
@@ -1320,6 +1344,7 @@ fn add_agent(app: &mut App, name: &str, provider: Provider, instructions: &str) 
         browser: false,
         browse: false,
         threads_at_once: AgentSpec::THREADS_AT_ONCE,
+        compact_at: Some(AgentSpec::COMPACT_AT),
     };
     match app.core.execute(Command::CreateAgent { spec }) {
         Ok(Outcome::AgentCreated(id)) => id,

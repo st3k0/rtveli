@@ -43,6 +43,17 @@ pub enum SessionEvent {
     /// (`injected`), or they didn't, because the provider can't take input mid-turn or no turn
     /// was running. Every steer gets one answer, unless the program stops first.
     Steered { id: u64, injected: bool },
+    /// The agent can shorten its own context: [`SessionCommand::Compact`] runs its compaction
+    /// (an ACP agent that lists a `compact` or `compress` command, Codex).
+    CanCompact,
+    /// The agent started shortening its context, asked to or by itself.
+    Compacting,
+    /// It shortened its context, from `before` to `after` tokens where it says.
+    Compacted { before: Option<u64>, after: Option<u64> },
+    /// It couldn't shorten its context; the text says why. Its context is as it was.
+    CompactFailed(String),
+    /// There's nothing to shorten yet: too little has been said. Not a failure.
+    NothingToCompact,
 }
 
 /// The fields of a tool call that an update may change. `None` and empty mean unchanged.
@@ -97,4 +108,21 @@ pub enum SessionCommand {
     /// `turn/steer`, ACP's `_session/steering`). Answered with [`SessionEvent::Steered`]; when it
     /// wasn't injected, the caller decides what follows (stop the turn, send it as a prompt).
     Steer { id: u64, text: String },
+    /// Shorten the context, between turns. It runs as a turn and ends with
+    /// [`SessionEvent::TurnEnded`]: the agent's own compaction where it has one (it said
+    /// [`SessionEvent::CanCompact`]); a chat API asks its model for a summary instead, as
+    /// [`Summary`] says.
+    Compact(Summary),
+}
+
+/// How a chat API shortens its conversation: it asks its model `ask` after the conversation so
+/// far, then sends `opening` (what the session stands on: its instructions, without the history
+/// its first prompt restored), `preface` and the summary in place of everything but the last
+/// `keep` messages. An earlier summary is summarised with the rest, not kept beside it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Summary {
+    pub ask: String,
+    pub preface: String,
+    pub keep: usize,
+    pub opening: String,
 }

@@ -64,6 +64,19 @@ pub fn short(at: Timestamp, now: Timestamp) -> String {
     if date(at).is_some() && date(at) == date(now) { clock(at) } else { day(at, now) }
 }
 
+/// How long ago something happened, for a line that says so: "just now", "3 min ago", "2 h ago",
+/// then the day.
+pub fn ago(at: Timestamp, now: Timestamp) -> String {
+    const MINUTE: i64 = 60_000;
+    let minutes = (now.0 - at.0).max(0) / MINUTE;
+    match minutes {
+        0 => tr("just now"),
+        1..60 => trf("{n} min ago", &[("n", &minutes.to_string())]),
+        60..1440 => trf("{n} h ago", &[("n", &(minutes / 60).to_string())]),
+        _ => day(at, now),
+    }
+}
+
 /// When something waiting will go on: "09:12" today, "Thu 09:00" on another day.
 pub fn until(at: Timestamp, now: Timestamp) -> String {
     match (date(at), date(now)) {

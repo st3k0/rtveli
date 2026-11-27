@@ -234,11 +234,15 @@ public struct AgentState: Decodable, Hashable, Sendable, Identifiable {
     /// It has no branch of its own, so its threads would change the same files: they run one at
     /// a time.
     public var threadsShareFolder: Bool
+    /// Why Rtveli won't compact its context by itself although its settings ask: its provider
+    /// doesn't say how big its context window is.
+    public var compactOff: String?
 
     enum CodingKeys: String, CodingKey {
         case id, name, role, status, face, branch, held, provider, paused
         case threadLimit = "thread_limit"
         case threadsShareFolder = "threads_share_folder"
+        case compactOff = "compact_off"
         case runsOn = "runs_on"
         case directChannel = "direct_channel"
     }
@@ -265,6 +269,7 @@ public struct AgentState: Decodable, Hashable, Sendable, Identifiable {
         paused = try c.decodeIfPresent(Bool.self, forKey: .paused) ?? false
         threadLimit = (try? c.decodeIfPresent(Int.self, forKey: .threadLimit)) ?? 1
         threadsShareFolder = (try? c.decodeIfPresent(Bool.self, forKey: .threadsShareFolder)) ?? false
+        compactOff = try? c.decodeIfPresent(String.self, forKey: .compactOff)
         // The agent's own fields sit beside its state, so they read from the same object.
         spec = try? AgentSpec(from: decoder)
     }
@@ -272,7 +277,7 @@ public struct AgentState: Decodable, Hashable, Sendable, Identifiable {
     init(
         id: AgentID, name: String, role: String = "", runsOn: String = "", providerKind: String? = nil,
         providerModel: String? = nil, status: Status = .idle, directChannel: ChannelID? = nil, face: Look? = nil, held: String? = nil,
-        paused: Bool = false, spec: AgentSpec? = nil, threadLimit: Int = 1, threadsShareFolder: Bool = false
+        paused: Bool = false, spec: AgentSpec? = nil, threadLimit: Int = 1, threadsShareFolder: Bool = false, compactOff: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -289,6 +294,7 @@ public struct AgentState: Decodable, Hashable, Sendable, Identifiable {
         self.spec = spec
         self.threadLimit = threadLimit
         self.threadsShareFolder = threadsShareFolder
+        self.compactOff = compactOff
     }
 }
 
@@ -408,9 +414,15 @@ public struct SessionState: Decodable, Hashable, Sendable {
     public var waiting: [Waiting]
     /// Whether its streamed text is arriving now.
     public var streaming: Bool
+    /// How full its context is, where its provider says.
+    public var usage: ContextUsage?
+    /// It is compacting its context now, asked to or by itself.
+    public var compacting: Bool
+    /// Its last compaction here since Rtveli started.
+    public var compacted: Compaction?
 
     enum CodingKeys: String, CodingKey {
-        case agent, status, queued, waiting, streaming
+        case agent, status, queued, waiting, streaming, usage, compacting, compacted
     }
 
     public init(from decoder: Decoder) throws {
@@ -420,14 +432,77 @@ public struct SessionState: Decodable, Hashable, Sendable {
         queued = try c.decodeIfPresent(Int.self, forKey: .queued) ?? 0
         waiting = (try? c.decodeIfPresent([Waiting].self, forKey: .waiting)) ?? []
         streaming = try c.decodeIfPresent(Bool.self, forKey: .streaming) ?? false
+        usage = try? c.decodeIfPresent(ContextUsage.self, forKey: .usage)
+        compacting = (try? c.decodeIfPresent(Bool.self, forKey: .compacting)) ?? false
+        compacted = try? c.decodeIfPresent(Compaction.self, forKey: .compacted)
     }
 
-    init(agent: AgentID, status: Status, queued: Int = 0, waiting: [Waiting] = [], streaming: Bool = false) {
+    init(
+        agent: AgentID, status: Status, queued: Int = 0, waiting: [Waiting] = [], streaming: Bool = false,
+        usage: ContextUsage? = nil, compacting: Bool = false, compacted: Compaction? = nil
+    ) {
         self.agent = agent
         self.status = status
         self.queued = queued
         self.waiting = waiting
         self.streaming = streaming
+        self.usage = usage
+        self.compacting = compacting
+        self.compacted = compacted
+    }
+}
+
+/// How much of its context window a session uses, in tokens.
+public struct ContextUsage: Decodable, Hashable, Sendable {
+    public var used: Int
+    public var size: Int
+
+    public init(used: Int, size: Int) {
+        self.used = used
+        self.size = size
+    }
+}
+
+/// A session's compaction: when, how, and the tokens in use before and after, where known.
+public struct Compaction: Decodable, Hashable, Sendable {
+    public enum How: String, Decodable, Sendable {
+        /// The provider's own compaction, which Rtveli asked for.
+        case native
+        /// The provider compacted by itself, unasked.
+        case provider
+        /// The agent wrote notes on its work, and a fresh session started from them.
+        case notes
+        /// The chat model summarised the earlier messages.
+        case summary
+    }
+
+    public var at: Timestamp
+    public var how: How
+    public var before: Int?
+    public var after: Int?
+    /// Rtveli started it because the context passed the agent's `compactAt`, not a person.
+    public var automatic: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case at, how, before, after, automatic
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        at = try c.decode(Timestamp.self, forKey: .at)
+        // A way a newer core adds reads as its own compaction.
+        how = (try? c.decode(How.self, forKey: .how)) ?? .native
+        before = try c.decodeIfPresent(Int.self, forKey: .before)
+        after = try c.decodeIfPresent(Int.self, forKey: .after)
+        automatic = try c.decodeIfPresent(Bool.self, forKey: .automatic) ?? false
+    }
+
+    public init(at: Timestamp, how: How, before: Int? = nil, after: Int? = nil, automatic: Bool = false) {
+        self.at = at
+        self.how = how
+        self.before = before
+        self.after = after
+        self.automatic = automatic
     }
 }
 

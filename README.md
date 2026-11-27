@@ -151,7 +151,8 @@ cargo run -p rtveli-app
   same time and kept with the chat.
 - **Two side panes fold away.** The list beside the rail (⇧⌘B) and the **details** beside a chat
   (⌥⌘I), which share the chat's card: for an agent, how it is and what it's on now, an About card
-  (what it runs on, its folder, its context and each plan window as a bar), its branch, tasks,
+  (what it runs on, its folder, its context and each plan window as a bar, with **Compact now** for
+  owners), its branch, tasks,
   memory and permission rules; for a channel, its members with what each is on, tasks and
   workflows. The button at the right of the chat's header shows and hides them. Drag a pane's edge
   to resize it, or Tab to it and use the arrow keys. In the list, the arrow keys, Home, End and a
@@ -331,6 +332,35 @@ cargo run -p rtveli-app
   left off, if its provider can (Claude Code, Codex, OpenCode, Grok…), and is told only what was
   said since; otherwise it starts afresh with the conversation replayed, as before. Changing an
   agent's instructions or folder starts it afresh.
+- **Conversations that stay short.** A long conversation gets slow and costly, and can fail once
+  the agent's context is full, so Rtveli compacts it: between turns, never in the middle of one,
+  and before anything waiting starts. By itself, it does that once the context is 80% full; change
+  that under **Compact its context** on the agent's page (More options): **When it's 80% full**,
+  from 10% to 95%, or **Never by itself**. Owners can do it at once with **Compact its context** in
+  the agent's menu or **Compact now** on its About card; in a thread, that compacts the thread's
+  conversation. Claude Code, Codex and Hermes use their own compact command, and so does Grok.
+  Claude Code and Codex also compact by themselves when they're nearly full, and the chat says so
+  rather than Rtveli doing it again (Grok's own aren't noticed yet). An agent without a compact
+  command (Gemini, OpenCode…) writes notes on the work so far, shown as a step, then starts afresh
+  from its notes and the last 6 messages people and agents wrote; the notes are kept until its first
+  turn after that ends, so nothing is lost if it falls over first. If an agent's own compact
+  command doesn't shorten anything, that counts as a failure, and from then on it writes notes
+  there instead. For Ollama and OpenAI-compatible servers, the model sums up the earlier messages
+  in one request (an earlier summary included), and Rtveli keeps that summary and the last 6
+  messages. The chat says how it went ("Rusa compacted its context: 182k → 24k tokens.", or that it
+  started afresh with notes, or summarised its earlier messages); if it's stopped, fails, or the
+  agent's program stops partway, the conversation stays as it was. Asked for when there's nothing to
+  compact yet, it says "Rusa had nothing to compact yet."; when Rtveli started it, it says nothing.
+  After a compaction, or a failed try, Rtveli doesn't compact by itself again until the context
+  has grown by another tenth of what it can hold, so a small one isn't summed up after every turn.
+  While it runs the agent shows **Compacting its context**, and its About card shows the last
+  compaction and when it compacts by itself ("Compacts by itself at 80% full"). Stop, Pause and
+  budgets hold it as they do a turn (it never uses up an owner's Continue once); if its plan hits
+  its limit while compacting, the agent moves to its fallback, or the chat says how to set one;
+  and what it spends counts in Usage.
+  Rtveli compacts a chat-API agent by itself only when the server's model list says how big its
+  context is (Ollama's doesn't), and its About card says so. Side answers aren't compacted. In both
+  clients and on the phone.
 - **Plan usage.** How much of your Claude Code and Codex plans is used, window by window (the five
   hours, the week, the month) with when each starts again, as the providers report it: a ring
   around each provider's mark on the rail, and the numbers in Settings.

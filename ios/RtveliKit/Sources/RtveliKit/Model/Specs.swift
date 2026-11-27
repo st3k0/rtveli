@@ -31,9 +31,16 @@ public struct AgentSpec: Codable, Hashable, Sendable {
     /// How many threads it works on at the same time, 1 to 8; more wait their turn. Without a
     /// branch of its own its threads run one at a time anyway.
     public var threadsAtOnce: Int
+    /// How full its context may get, as a percent of the context window (10 to 95), before
+    /// Rtveli compacts it between turns; nil: never by itself.
+    public var compactAt: Int?
 
     /// How many threads an agent works on at once unless told otherwise.
     public static let threadsAtOnceDefault = 3
+    /// How full an agent's context gets before it's compacted, unless told otherwise.
+    public static let compactAtDefault = 80
+    /// The percents compacting may be set to start at, in the forms' steps.
+    public static let compactAtChoices = Array(stride(from: 10, through: 95, by: 5))
 
     enum CodingKeys: String, CodingKey {
         case name, instructions, provider, folder, fallback, effort, look, isolated
@@ -42,13 +49,14 @@ public struct AgentSpec: Codable, Hashable, Sendable {
         case planFirst = "plan_first"
         case browser, browse
         case threadsAtOnce = "threads_at_once"
+        case compactAt = "compact_at"
     }
 
     public init(
         name: String, instructions: String, provider: JSONValue, folder: String, fallback: JSONValue? = nil,
         effort: String? = nil, look: Look? = nil, isolated: Bool = false, mcpServers: [McpServer] = [],
         needsReview: Bool = false, planFirst: Bool = false, browser: Bool = false, browse: Bool = false,
-        threadsAtOnce: Int = AgentSpec.threadsAtOnceDefault
+        threadsAtOnce: Int = AgentSpec.threadsAtOnceDefault, compactAt: Int? = AgentSpec.compactAtDefault
     ) {
         self.name = name
         self.instructions = instructions
@@ -64,6 +72,7 @@ public struct AgentSpec: Codable, Hashable, Sendable {
         self.browser = browser
         self.browse = browse
         self.threadsAtOnce = threadsAtOnce
+        self.compactAt = compactAt
     }
 
     public init(from decoder: Decoder) throws {
@@ -82,6 +91,8 @@ public struct AgentSpec: Codable, Hashable, Sendable {
         browser = try c.decodeIfPresent(Bool.self, forKey: .browser) ?? false
         browse = try c.decodeIfPresent(Bool.self, forKey: .browse) ?? false
         threadsAtOnce = (try? c.decodeIfPresent(Int.self, forKey: .threadsAtOnce)) ?? AgentSpec.threadsAtOnceDefault
+        // Absent means the default (an older server), and null never.
+        compactAt = c.contains(.compactAt) ? (try? c.decodeIfPresent(Int.self, forKey: .compactAt)) ?? nil : AgentSpec.compactAtDefault
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -101,6 +112,8 @@ public struct AgentSpec: Codable, Hashable, Sendable {
         if browse { try c.encode(browse, forKey: .browse) }
         // The core always writes it.
         try c.encode(threadsAtOnce, forKey: .threadsAtOnce)
+        // Written always, as the core does: null is never, where leaving it out would be the default.
+        if let compactAt { try c.encode(compactAt, forKey: .compactAt) } else { try c.encodeNil(forKey: .compactAt) }
     }
 
     /// The kind of provider it runs on (`claude_code`, `open_ai`…).

@@ -44,7 +44,8 @@ struct DetailsView: View {
         let session = channel.sessions.first { $0.agent == agent.id }
         let status = session?.status ?? agent.status
         let waiting = session?.queued ?? 0
-        let doing = status.isBusy ? store.views[channel.id].flatMap { doingNow(agent.id, in: $0.messages) } : nil
+        let doing = session?.compacting == true ? tr("Compacting its context")
+            : status.isBusy ? store.views[channel.id].flatMap { doingNow(agent.id, in: $0.messages) } : nil
         let owner = store.snapshot?.isOwner == true
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
@@ -101,8 +102,59 @@ struct DetailsView: View {
                 Theme.border.frame(height: 1)
                 fact(tr("Branch"), branch.name) { Image(systemName: "arrow.triangle.branch").foregroundStyle(Theme.muted) }
             }
+            Theme.border.frame(height: 1)
+            context(agent)
         }
         .boxed(Theme.cardRadius)
+    }
+
+    /// Its context: how full, with Compact now for owners (held while it works or compacts, why in
+    /// its hint); whether it's compacting, its last compaction, and when it compacts by itself.
+    private func context(_ agent: AgentState) -> some View {
+        let session = channel.sessions.first { $0.agent == agent.id }
+        let held = compactHeld(name: agent.name, session: session)
+        let usage = session?.usage.map {
+            trf("Context: {used} / {size} tokens", ["used": countLabel(UInt64(max(0, $0.used))), "size": countLabel(UInt64(max(0, $0.size)))])
+        }
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Image(systemName: "brain").font(Theme.text).foregroundStyle(Theme.muted).frame(width: 16)
+                Text(usage ?? tr("Context")).font(Theme.text)
+                Spacer(minLength: 0)
+                if store.snapshot?.isOwner == true {
+                    Button(tr("Compact now")) { Task { await store.run(.compactAgent(channel: channel.id, agent: agent.id)) } }
+                        .buttonStyle(.bordered).controlSize(.small)
+                        .disabled(held != nil)
+                        .accessibilityHint(held ?? tr("Shorten its context now, before its next turn"))
+                        .accessibilityIdentifier("about-compact")
+                }
+            }
+            Group {
+                if session?.compacting == true {
+                    HStack(spacing: 6) {
+                        Spinner(size: 10)
+                        Text(tr("Compacting its context"))
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("about-compacting")
+                }
+                if let compacted = session?.compacted {
+                    Text(compactedWords(compacted, provider: agent.providerKind.map(providerName) ?? agent.runsOn))
+                        .accessibilityIdentifier("about-compacted")
+                }
+                // Why it won't compact by itself takes the place of when it would, as on the desktop.
+                if let off = agent.compactOff {
+                    Text(off).foregroundStyle(Theme.muted).accessibilityIdentifier("about-compact-off")
+                } else {
+                    Text(compactAtWords(agent.spec?.compactAt ?? AgentSpec.compactAtDefault)).foregroundStyle(Theme.muted)
+                        .accessibilityIdentifier("about-compact-at")
+                }
+            }
+            .font(Theme.small)
+            .padding(.leading, 28)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 10)
     }
 
     private func fact<Icon: View>(_ title: String, _ value: String, @ViewBuilder icon: () -> Icon) -> some View {
@@ -154,13 +206,20 @@ struct DetailsView: View {
                             .background(Theme.infoBg, in: RoundedRectangle(cornerRadius: Theme.chipRadius))
                     }
                     Spacer(minLength: 4)
-                    StatusTag(status: channel.sessions.first { $0.agent == agent.id }?.status ?? agent.status)
+                    if channel.sessions.first(where: { $0.agent == agent.id })?.compacting == true {
+                        HStack(spacing: 6) {
+                            Spinner(size: 10)
+                            Text(tr("Compacting its context")).font(Theme.small).foregroundStyle(Theme.muted)
+                        }
+                    } else {
+                        StatusTag(status: channel.sessions.first { $0.agent == agent.id }?.status ?? agent.status)
+                    }
                 }
                 .padding(.horizontal, 12).padding(.vertical, 8)
                 .accessibilityElement(children: .combine)
                 .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: Theme.rowRadius))
                 .contextMenu {
-                    AgentMenu(agent: agent, opened: { dismiss() }) { editingAgent = Shown(value: $0) }
+                    AgentMenu(agent: agent, channel: channel.id, opened: { dismiss() }) { editingAgent = Shown(value: $0) }
                 }
             }
             if agents.isEmpty {

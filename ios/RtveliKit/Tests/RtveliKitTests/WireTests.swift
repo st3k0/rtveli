@@ -350,6 +350,8 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
         .stopSideQuestion(agent: 1),
         .dismissSideQuestion(agent: 1),
         .pauseAgent(agent: 3, paused: true),
+        .compactAgent(channel: 1, agent: 1),
+        .compactAgent(channel: 1, agent: 1, thread: 4),
         .answerPlan(channel: 1, message: 118, answer: .approve),
         .answerPlan(channel: 1, message: 118, answer: .edit(note: "Ask about deposits first")),
         .answerPlan(channel: 1, message: 118, answer: .discard),
@@ -450,4 +452,27 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
     #expect(snapshot.agents[0].face == Avatar.look(forID: 9))
     #expect(snapshot.channels[0].kind == ChannelKind(rawValue: "thread"))
     #expect(snapshot.workflows.isEmpty && snapshot.skills.isEmpty)
+}
+
+@Test func compactingReadsFromTheState() throws {
+    let snapshot = try decode(Snapshot.self, "snapshot")
+    #expect(snapshot.agent(1)?.spec?.compactAt == 80 && snapshot.agent(1)?.compactOff == nil)
+    #expect(snapshot.agent(3)?.spec?.compactAt == nil, "null is never")
+    #expect(snapshot.agent(3)?.compactOff?.hasPrefix("Eka's provider doesn't say") == true)
+    let rusa = try #require(snapshot.channel(1)?.sessions.first { $0.agent == 1 })
+    #expect(rusa.compacting && rusa.usage == ContextUsage(used: 41_200, size: 200_000))
+    #expect(rusa.compacted == Compaction(at: 1_762_856_160_000, how: .native, before: 182_000, after: 24_000, automatic: true))
+    let dato = try #require(snapshot.channel(1)?.sessions.first { $0.agent == 2 })
+    #expect(!dato.compacting && dato.compacted == nil)
+    // An older server says nothing of it: the default; a newer core's way still reads.
+    let older = try JSONDecoder().decode(AgentSpec.self, from: Data(#"{"name": "Ada", "instructions": "", "provider": {"kind": "codex"}, "folder": "/a"}"#.utf8))
+    #expect(older.compactAt == AgentSpec.compactAtDefault)
+    let newer = try JSONDecoder().decode(Compaction.self, from: Data(#"{"at": 1, "how": "something_new"}"#.utf8))
+    #expect(newer.how == .native && newer.before == nil && !newer.automatic)
+}
+
+@Test func neverCompactingIsWrittenAsNull() throws {
+    let spec = AgentSpec(name: "Ada", instructions: "", provider: .object(["kind": "codex"]), folder: "/a", compactAt: nil)
+    let written = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(spec)) as? [String: Any])
+    #expect(written["compact_at"] is NSNull)
 }

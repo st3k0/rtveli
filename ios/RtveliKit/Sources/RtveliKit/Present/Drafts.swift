@@ -22,6 +22,11 @@ public struct AgentDraft: Equatable, Sendable {
     public var browser: Bool
     /// The person's own browser, through Browse, rather than the panel.
     public var browse: Bool
+    /// How full its context gets before Rtveli compacts it, in percent, kept while `compactNever`
+    /// is chosen so choosing the percent again finds it as it was.
+    public var compactPercent: Int
+    /// It doesn't compact by itself.
+    public var compactNever: Bool
     /// The agent being changed, as it was; nil for a new one.
     public let agent: AgentID?
     private let base: AgentSpec?
@@ -40,6 +45,8 @@ public struct AgentDraft: Equatable, Sendable {
         planFirst = false
         browser = false
         browse = false
+        compactPercent = AgentSpec.compactAtDefault
+        compactNever = false
         agent = nil
         base = nil
         self.agentsFolder = agentsFolder
@@ -60,10 +67,31 @@ public struct AgentDraft: Equatable, Sendable {
         planFirst = spec.planFirst
         browser = spec.browser
         browse = spec.browse
+        compactPercent = Self.clampCompact(spec.compactAt ?? AgentSpec.compactAtDefault)
+        compactNever = spec.compactAt == nil
         self.agent = agent
         base = spec
         agentsFolder = nil
         folderTyped = true
+    }
+
+    /// When it compacts by itself: the percent, or nil for never.
+    public var compactAt: Int? {
+        get { compactNever ? nil : compactPercent }
+        set {
+            compactNever = newValue == nil
+            if let newValue { compactPercent = Self.clampCompact(newValue) }
+        }
+    }
+
+    /// A step of 5% fuller or less full, as the desktop's stepper; stepping picks the percent.
+    public mutating func stepCompact(more: Bool) {
+        compactPercent = Self.clampCompact(compactPercent + (more ? 5 : -5))
+        compactNever = false
+    }
+
+    private static func clampCompact(_ at: Int) -> Int {
+        min(AgentSpec.compactAtChoices.last ?? 95, max(AgentSpec.compactAtChoices.first ?? 10, at))
     }
 
     /// The providers to choose from: the programs, and the one it runs on if it isn't one.
@@ -110,6 +138,7 @@ public struct AgentDraft: Equatable, Sendable {
         // Chat-only providers take no tools, so no browser.
         spec.browser = browser && Self.programs.contains(kind)
         spec.browse = browse && spec.browser
+        spec.compactAt = compactAt
         // Reviews are for branches: without one there's nothing to review.
         spec.needsReview = isolated && spec.needsReview
         if picksModel {

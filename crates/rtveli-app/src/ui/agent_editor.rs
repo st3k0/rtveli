@@ -9,7 +9,7 @@ use rtveli_core::model::{AgentSpec, ProviderKind, SecretScope, Shape, Swatch};
 use rtveli_i18n::{mark, tr, trf, trn};
 use rune::{El, FileDialogOptions, col, icon, row, spacer, text};
 use rune_kit::glyphs::CHEVRON_DOWN;
-use rune_kit::{Button, ButtonVariant, Checkbox, Kit, Menu, MenuItem, Placement, TextArea, TextInput};
+use rune_kit::{Button, ButtonVariant, Checkbox, Kit, Menu, MenuItem, Placement, RadioItem, TextArea, TextInput};
 
 use super::{avatar, form, header_bar, icons, logos, model_picker, separator, style};
 use crate::app::{App, KeySource, Which};
@@ -579,6 +579,7 @@ fn more(app: &App, k: &Kit) -> El {
                 k,
             ))
             .child(threads_at_once(app, k))
+            .child(compact_at(app, k))
             .children(editor.provider.provider().has_tools().then(|| browser(app, k)))
             .child(model_button(app, Which::Fallback, k))
             .child(
@@ -642,6 +643,62 @@ fn threads_at_once(app: &App, k: &Kit) -> El {
         trf("How many threads {name} works on at the same time. More wait their turn.", &[("name", &name)])
     };
     form::described(stepper, &hint, k)
+}
+
+/// Compact its context: by itself once it's so full (a stepper in steps of 5%), or never by
+/// itself. A choice of two, as radios; stepping picks the first.
+fn compact_at(app: &App, k: &Kit) -> El {
+    let editor = &app.agent_editor;
+    let at = crate::app::clamp_compact_at(editor.compact_at);
+    let (lowest, highest) = (*AgentSpec::COMPACT_AT_RANGE.start(), *AgentSpec::COMPACT_AT_RANGE.end());
+    let step = |glyph: &str, label: String, more: bool, off: bool, key: &str| {
+        Button::new(glyph.to_string())
+            .variant(ButtonVariant::Neutral)
+            .help(label.clone())
+            .disabled(off)
+            .on_press(move |s: &mut App| s.step_compact_at(more))
+            .build(k)
+            .label(label)
+            .key(key.to_string())
+    };
+    let when = trf("When it's {n}% full", &[("n", &at.to_string())]);
+    let full = row()
+        .w_full()
+        .gap(4.0)
+        .center_y()
+        .child(
+            RadioItem::new(when, !editor.compact_never)
+                .on_select(|s: &mut App| s.set_compact_never(false))
+                .build(k)
+                .key("agent-compact-at")
+                .position_in_set(1, 2),
+        )
+        .child(spacer())
+        .child(step("\u{2212}", tr("Less full"), false, at <= lowest, "agent-compact-at-less"))
+        .child(step("+", tr("Fuller"), true, at >= highest, "agent-compact-at-more"));
+    let never = RadioItem::new(tr("Never by itself"), editor.compact_never)
+        .on_select(|s: &mut App| s.set_compact_never(true))
+        .build(k)
+        .key("agent-compact-never")
+        .position_in_set(2, 2);
+    let choice = col()
+        .key("agent-compact")
+        .role("radiogroup")
+        .label(tr("Compact its context"))
+        .focus_group()
+        .w_full()
+        .gap(6.0)
+        .child(full)
+        .child(never);
+    form::group(
+        mark("Compact its context"),
+        mark(
+            "Long conversations get slow and costly. Rtveli shortens the agent's context between turns, with the \
+             provider's own compact where it has one, or by having the agent write notes and start afresh.",
+        ),
+        choice,
+        k,
+    )
 }
 
 /// Whether it may use the person's browser, and what that takes: Browse and its extension.

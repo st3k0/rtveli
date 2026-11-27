@@ -23,6 +23,7 @@ fn spec(name: &str) -> AgentSpec {
         browser: false,
         browse: false,
         threads_at_once: AgentSpec::THREADS_AT_ONCE,
+        compact_at: Some(AgentSpec::COMPACT_AT),
     }
 }
 
@@ -852,7 +853,8 @@ fn a_thread_keeps_its_messages_sessions_and_places_apart_from_the_main_chat() {
     store.save_thread(&saved).unwrap();
     assert_eq!(store.threads().unwrap(), [saved.clone()]);
 
-    let session = crate::SavedSession { provider: "codex".into(), session_id: "s1".into(), seen: Some(reply.id) };
+    let session =
+        crate::SavedSession { provider: "codex".into(), session_id: "s1".into(), seen: Some(reply.id), notes: None };
     store.save_thread_session(ada.id, thread, &session).unwrap();
     assert_eq!(store.saved_thread_session(ada.id, thread).unwrap(), Some(session));
     assert_eq!(store.saved_session(ada.id, launch.id).unwrap(), None, "the main chat's session is its own");
@@ -866,6 +868,45 @@ fn a_thread_keeps_its_messages_sessions_and_places_apart_from_the_main_chat() {
     assert_eq!(store.recent_messages(launch.id, None, 10).unwrap().len(), 1);
     assert_eq!(store.saved_thread_session(ada.id, thread).unwrap(), None);
     assert!(store.thread_reads().unwrap().is_empty());
+}
+
+#[test]
+fn compacting_is_on_at_80_percent_for_agents_from_before_it_and_can_be_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rtveli.db");
+    {
+        let mut conn = Connection::open(&path).unwrap();
+        migrations::migrate_to(&mut conn, 35).unwrap();
+        conn.execute_batch(
+            r#"INSERT INTO agents (id, name, instructions, provider, folder, created_at, updated_at)
+                   VALUES (1, 'Ada', '', '{"kind":"codex"}', '/work/ada', 1, 1);"#,
+        )
+        .unwrap();
+    }
+    let mut store = Store::open(&path).unwrap();
+    assert_eq!(store.agents().unwrap()[0].spec.compact_at, Some(AgentSpec::COMPACT_AT));
+    let never = AgentSpec { compact_at: None, ..spec("Grace") };
+    let grace = store.create_agent(&never).unwrap();
+    assert_eq!(store.agent(grace.id).unwrap().spec.compact_at, None);
+    store.update_agent(grace.id, &AgentSpec { compact_at: Some(60), ..never }).unwrap();
+    assert_eq!(store.agent(grace.id).unwrap().spec.compact_at, Some(60));
+}
+
+#[test]
+fn notes_wait_with_a_session_until_its_next_one_has_them() {
+    let mut store = Store::open_in_memory().unwrap();
+    let ada = store.create_agent(&spec("Ada")).unwrap();
+    let channel = store.direct_channel(ada.id).unwrap();
+    let afresh = crate::SavedSession {
+        provider: "codex".into(),
+        session_id: String::new(),
+        seen: None,
+        notes: Some("Fixing the CSV export; quotes are left.".into()),
+    };
+    store.save_session(ada.id, channel, &afresh).unwrap();
+    assert_eq!(store.saved_session(ada.id, channel).unwrap(), Some(afresh.clone()));
+    store.clear_session_notes(ada.id, channel).unwrap();
+    assert_eq!(store.saved_session(ada.id, channel).unwrap().and_then(|s| s.notes), None);
 }
 
 #[test]

@@ -14,6 +14,7 @@ fn main() -> io::Result<()> {
         resumable: false,
         mcp_http: false,
         steerable: false,
+        compacts: scripted::Compacts::No,
     };
     scripted::run(BufReader::new(io::stdin().lock()), io::stdout().lock(), &options)
 }

@@ -3,10 +3,11 @@
 //! branch, tasks, memory and standing permissions. For a group channel: its topic, members (with
 //! what each is on), tasks and workflows. Each part folds.
 
+use rtveli_core::CompactHow;
 use rtveli_core::model::{Agent, AgentId, Channel, ChannelKind, Task, TaskStatus};
 use rtveli_i18n::{mark, tr, trf, trn};
 use rune::{El, col, icon, row, spacer, text};
-use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit, Menu, MenuItem, Placement};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Menu, MenuItem, Placement};
 
 use super::style::{self, Fold, L, M, S, Tone, XL};
 use super::{activity, avatar, chat, icons, logos, memory, rules, status_color, status_label};
@@ -133,16 +134,7 @@ fn agent_parts(app: &App, agent: &Agent, channel: &Channel, k: &Kit) -> Vec<El> 
             .help(super::tidy_path(&agent.spec.folder)),
         k,
     ));
-    if let Some(usage) = app.core.usage(id, channel.id) {
-        let used = if usage.size == 0 { 0.0 } else { usage.used as f32 / usage.size as f32 };
-        about.push(fact_row(
-            "usage",
-            icon(&icons::BRAIN, 16.0).color(k.c.icon_muted),
-            tr("Context"),
-            meter(used, chat::usage_label(usage), k),
-            k,
-        ));
-    }
+    about.extend(context_fact(app, agent, channel, k));
     if let Some(kind) = app.core.active_provider(id).map(|p| p.kind()) {
         let windows = app.core.plan_usage(kind);
         if !windows.is_empty() {
@@ -440,6 +432,116 @@ fn section(app: &App, title: &'static str, count: Option<usize>, body: El, k: &K
         part = part.child(body);
     }
     part
+}
+
+/// The About card's Context: how full it is, its last compaction, when it compacts by itself, and
+/// (for owners) Compact now. Nothing until it has a session, a context or a reason not to compact
+/// it to speak of.
+fn context_fact(app: &App, agent: &Agent, channel: &Channel, k: &Kit) -> Option<El> {
+    let id = agent.id;
+    let session = app.chat_session(id, channel.id);
+    // Why it won't compact by itself: its provider gives no window to measure against.
+    let off = app.core.compact_off(id);
+    // A session there is something to compact in, even when its provider reports no usage.
+    let live = !matches!(session.status, rtveli_core::Status::Idle | rtveli_core::Status::Stopped);
+    if !live && session.usage.is_none() && session.compacted.is_none() && off.is_none() {
+        return None;
+    }
+    // Compact now sits on the Context line, so how full it is and the lines under the bar keep
+    // their width.
+    let button = app.core.place().can_manage().then(|| {
+        let blocked = app.compact_blocked(id, &session);
+        let channel = channel.id;
+        Button::new(tr("Compact now"))
+            .variant(ButtonVariant::Neutral)
+            .control_size(ControlSize::Small)
+            .help(blocked.clone().unwrap_or_else(|| tr("Shorten its context now, before its next turn")))
+            .disabled(blocked.is_some())
+            .on_press(move |s: &mut App| s.compact_now(id, channel, None))
+            .build(k)
+            .key("about-compact")
+    });
+    let mut value = col().w_full().gap(6.0);
+    if let Some(usage) = session.usage {
+        let used = if usage.size == 0 { 0.0 } else { usage.used as f32 / usage.size as f32 };
+        value = value.child(meter(used, chat::usage_label(usage), k));
+    }
+    if let Some(done) = &session.compacted {
+        value = value.child(
+            text(compacted_line(app, id, done))
+                .key("about-compacted")
+                .font(k.ty.small)
+                .color(k.c.text_muted)
+                .wrap()
+                .w_full(),
+        );
+    }
+    // Without a window to measure against, the threshold doesn't hold: the line says why instead.
+    let rule = match (&off, agent.spec.compact_at) {
+        (Some(off), _) => off.clone(),
+        (None, Some(at)) => trf("Compacts by itself at {n}% full", &[("n", &at.to_string())]),
+        (None, None) => tr("Never compacts by itself"),
+    };
+    let key = if off.is_some() { "about-compact-off" } else { "about-compact-at" };
+    value = value.child(text(rule).key(key).font(k.ty.small).color(k.c.text_faint).wrap().w_full());
+    let label = row()
+        .w_full()
+        .gap(S)
+        .center_y()
+        .child(text(tr("Context")).font(k.ty.small).color(k.c.text_muted).grow(1.0).shrink())
+        .children(button);
+    Some(
+        style::card_row()
+            .key("usage")
+            .items_start()
+            .child(row().size(16.0, 18.0).center().child(icon(&icons::BRAIN, 16.0).color(k.c.icon_muted)))
+            .child(col().grow(1.0).shrink().min_w(0.0).gap(2.0).child(label).child(value)),
+    )
+}
+
+/// The last compaction, in a line: "Compacted 3 min ago: 182k → 24k".
+fn compacted_line(app: &App, agent: AgentId, done: &rtveli_core::Compaction) -> String {
+    let when = super::time::ago(done.at, rtveli_core::model::Timestamp::now());
+    let change = match (done.before, done.after) {
+        (Some(before), Some(after)) => Some((tokens(before), tokens(after))),
+        _ => None,
+    };
+    let provider = app.core.active_provider(agent).map(|p| tr(crate::app::short_label(p.kind()))).unwrap_or_default();
+    match (done.how, change) {
+        (CompactHow::Notes, Some((before, after))) => trf(
+            "Started afresh with notes {when}: {before} \u{2192} {after}",
+            &[("when", &when), ("before", &before), ("after", &after)],
+        ),
+        (CompactHow::Notes, None) => trf("Started afresh with notes {when}", &[("when", &when)]),
+        (CompactHow::Provider, Some((before, after))) => trf(
+            "Compacted by {provider} by itself {when}: {before} \u{2192} {after}",
+            &[("provider", &provider), ("when", &when), ("before", &before), ("after", &after)],
+        ),
+        (CompactHow::Provider, None) => {
+            trf("Compacted by {provider} by itself {when}", &[("provider", &provider), ("when", &when)])
+        }
+        (_, Some((before, after))) => trf(
+            "Compacted {when}: {before} \u{2192} {after}",
+            &[("when", &when), ("before", &before), ("after", &after)],
+        ),
+        (_, None) => trf("Compacted {when}", &[("when", &when)]),
+    }
+}
+
+/// A count of tokens as people read it: 950, 24k, 1.2M (as the chat's compaction lines say it).
+fn tokens(n: u64) -> String {
+    if n >= 1_000_000 {
+        let tenths = (n + 50_000) / 100_000;
+        if tenths.is_multiple_of(10) {
+            format!("{}M", tenths / 10)
+        } else {
+            format!("{}.{}M", tenths / 10, tenths % 10)
+        }
+    } else if n >= 1_000 {
+        format!("{}k", (n + 500) / 1_000)
+    } else {
+        n.to_string()
+    }
 }
 
 /// A card row: an icon, what it is, and its value under it.

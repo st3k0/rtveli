@@ -22,8 +22,9 @@ mod workspace;
 
 pub use crate::command::{Command, CoreError, Outcome, PlanAnswer, SecretReply};
 pub use crate::core::{
-    BrowseWork, Core, GitHubItem, GitHubLister, GitHubQuery, HookPost, MAX_HANDOFF_DEPTH, MAX_HANDOFFS_PER_HOUR,
-    PageCall, SideQuestion, SideState, Status, Usage, Waiting, WaitingKind, WorkId, site_of, site_rule,
+    BrowseWork, CompactHow, Compaction, Core, GitHubItem, GitHubLister, GitHubQuery, HookPost, MAX_HANDOFF_DEPTH,
+    MAX_HANDOFFS_PER_HOUR, PageCall, SideQuestion, SideState, Status, Usage, Waiting, WaitingKind, WorkId, site_of,
+    site_rule,
 };
 pub use crate::needs::Need;
 pub use crate::workspace::{
@@ -32,7 +33,7 @@ pub use crate::workspace::{
 };
 pub use jiff::tz::TimeZone;
 pub use rtveli_agents::browse::INSTALL_PAGE as BROWSE_INSTALL_PAGE;
-pub use rtveli_agents::{SessionEvent, ToolCallUpdate, Wake};
+pub use rtveli_agents::{SessionEvent, Summary, ToolCallUpdate, Wake};
 pub use rtveli_model as model;
 
 /// The Marketplace's catalog, as shipped in `assets/catalog.json`. A file that doesn't read is a

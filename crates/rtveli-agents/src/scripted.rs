@@ -5,7 +5,9 @@
 //! Two personas:
 //! - [`Persona::Echo`] for tests: it echoes the prompt, and keywords trigger behaviours
 //!   ("permission", "edit", `write <file> <text>`, `mcp <tool> <json>` and `answer <text>` lines,
-//!   `[slow]`, `[hold]` to run until stopped, and `[crash]` or `[crash:N]` to fall over mid-turn).
+//!   `[slow]`, `[hold]` to run until stopped, `[crash]` or `[crash:N]` to fall over mid-turn,
+//!   `[context N/S]` to report N of S tokens of context in use, and `[autocompact]` to compact its
+//!   context by itself mid-turn, as Claude Code does near the limit).
 //! - [`Persona::Demo`] for trying Rtveli without spending a plan: it answers like a teammate
 //!   (fixes a bug, reviews, writes the weekly notes, asks before deploying, hands work on).
 
@@ -42,6 +44,27 @@ pub struct Options {
     /// does. Only while it waits for a permission answer does it read them mid-turn; the echo
     /// persona then ends its reply with ` Steered: <words>`.
     pub steerable: bool,
+    /// Whether it lists a `compact` command, and what its `/compact` does.
+    pub compacts: Compacts,
+}
+
+/// What the scripted agent's `/compact` does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Compacts {
+    /// It lists no `compact` command.
+    #[default]
+    No,
+    /// As Claude Code's adapter does: a "Compact conversation" call with the token counts, then
+    /// its context's new size.
+    Yes,
+    /// It runs until it's stopped.
+    Holds,
+    /// The program falls over in the middle.
+    Crashes,
+    /// It fails the way a plan out of credit does.
+    HitsLimit,
+    /// It ends without compacting anything or saying so.
+    DoesNothing,
 }
 
 /// Serve ACP on `input`/`output` until `input` closes.
@@ -57,6 +80,7 @@ pub fn run(input: impl BufRead, output: impl Write, options: &Options) -> io::Re
         name: None,
         others: Vec::new(),
         turns: 0,
+        context: None,
     };
 
     while let Some(line) = lines.next() {
@@ -83,6 +107,11 @@ pub fn run(input: impl BufRead, output: impl Write, options: &Options) -> io::Re
                     "options": [{ "value": "fake-1", "name": "Fake One" }, { "value": "fake-2", "name": "Fake Two" }] }],
                     "modes": { "currentModeId": "default", "availableModes": [
                         { "id": "default", "name": "Default" }, { "id": "plan", "name": "Plan" }] } }))?;
+                if options.compacts != Compacts::No {
+                    agent.update(json!({ "sessionUpdate": "available_commands_update", "availableCommands": [
+                        { "name": "compact", "description": "Clear conversation history but keep a summary in context" },
+                        { "name": "review", "description": "Review a pull request" }] }))?;
+                }
             }
             Some("session/set_mode") => {
                 state.mode = msg.pointer("/params/modeId").and_then(Value::as_str).unwrap_or("default").to_string();
@@ -108,9 +137,27 @@ pub fn run(input: impl BufRead, output: impl Write, options: &Options) -> io::Re
                     std::process::exit(3);
                 }
                 let stop = match options.persona {
+                    _ if options.compacts != Compacts::No && text.trim() == "/compact" => match options.compacts {
+                        Compacts::HitsLimit => {
+                            agent.send(&json!({ "jsonrpc": "2.0", "id": id, "error": {
+                                    "code": -32000, "message": "Claude AI usage limit reached|1794063600" } }))?;
+                            continue;
+                        }
+                        Compacts::Crashes => {
+                            agent.out.flush()?;
+                            eprintln!("panicked: the scripted agent was told to crash while compacting");
+                            std::process::exit(3);
+                        }
+                        Compacts::DoesNothing => "end_turn",
+                        holds => compact_turn(&mut agent, &mut lines, &mut state, holds == Compacts::Holds)?,
+                    },
                     Persona::Echo => echo_turn(&mut agent, &mut lines, &mut state, &cwd, &text)?,
                     Persona::Demo => demo_turn(&mut agent, &mut lines, &mut state, &cwd, &text)?,
                 };
+                if let Some((used, size)) = context_of(&text) {
+                    state.context = Some((used, size));
+                    agent.update(json!({ "sessionUpdate": "usage_update", "used": used, "size": size }))?;
+                }
                 // What a turn spent, as ACP agents report it: fixed, so tests can add it up.
                 let usage = json!({ "inputTokens": 1200, "outputTokens": 300, "cachedReadTokens": 200 });
                 agent.reply(&id, json!({ "stopReason": stop, "usage": usage }))?;
@@ -208,6 +255,8 @@ impl<W: Write> Agent<W> {
 }
 
 struct State {
+    /// The context in use and the window, as last reported.
+    context: Option<(u64, u64)>,
     mcp_servers: Vec<Value>,
     calls: usize,
     model: Option<String>,
@@ -222,6 +271,56 @@ struct State {
 }
 
 type Lines<'a> = dyn Iterator<Item = io::Result<String>> + 'a;
+
+/// `[context N/S]` in a prompt: N of S tokens of context in use, to report. The last one counts:
+/// replayed history may hold earlier ones.
+fn context_of(text: &str) -> Option<(u64, u64)> {
+    let rest = text.rsplit("[context ").next().filter(|_| text.contains("[context "))?;
+    let (used, size) = rest.split(']').next()?.split_once('/')?;
+    Some((used.trim().parse().ok()?, size.trim().parse().ok()?))
+}
+
+/// Compact the context as Claude Code's adapter reports it: a `compact` tool call, its token
+/// counts when it completes, then the context's new size. `trigger` is `manual` for `/compact`,
+/// `automatic` when it did it by itself.
+fn compact<W: Write>(agent: &mut Agent<W>, state: &mut State, id: &str, trigger: &str) -> io::Result<()> {
+    let (used, size) = state.context.unwrap_or((0, 200_000));
+    let after = used / 8;
+    agent.update(json!({ "sessionUpdate": "tool_call_update", "toolCallId": id, "status": "completed",
+        "rawOutput": { "trigger": trigger, "preTokens": used, "postTokens": after },
+        "_meta": { "claudeCode": { "toolName": "compact" } } }))?;
+    state.context = Some((after, size));
+    agent.update(json!({ "sessionUpdate": "usage_update", "used": after, "size": size }))
+}
+
+/// The "Compact conversation" call starting.
+fn compaction_started<W: Write>(agent: &mut Agent<W>, id: &str) -> io::Result<()> {
+    agent.update(json!({ "sessionUpdate": "tool_call", "toolCallId": id, "title": "Compact conversation",
+        "kind": "think", "status": "in_progress", "_meta": { "claudeCode": { "toolName": "compact" } } }))
+}
+
+/// `/compact`: shorten the context, or with `holds` run until stopped, leaving it as it was.
+fn compact_turn<W: Write>(
+    agent: &mut Agent<W>,
+    lines: &mut Lines<'_>,
+    state: &mut State,
+    holds: bool,
+) -> io::Result<&'static str> {
+    state.turns += 1;
+    let id = format!("compact-{}", state.turns);
+    compaction_started(agent, &id)?;
+    if holds {
+        for line in &mut *lines {
+            let Ok(msg) = serde_json::from_str::<Value>(&line?) else { continue };
+            if msg.get("method").and_then(Value::as_str) == Some("session/cancel") {
+                break;
+            }
+        }
+        return Ok("cancelled");
+    }
+    compact(agent, state, &id, "manual")?;
+    Ok("end_turn")
+}
 
 // Echo: the test persona
 
@@ -248,6 +347,13 @@ fn echo_turn<W: Write>(
     }
     agent.say("You said: ")?;
     agent.say(text)?;
+    // `[autocompact]`: it compacts by itself mid-turn, as Claude Code does near its limit.
+    if text.contains("[autocompact]") {
+        state.turns += 1;
+        let id = format!("auto-compact-{}", state.turns);
+        compaction_started(agent, &id)?;
+        compact(agent, state, &id, "automatic")?;
+    }
     // `[hold]`: a turn that says what it was told, then runs until it's stopped.
     if text.contains("[hold]") {
         for line in &mut *lines {
@@ -732,6 +838,7 @@ mod tests {
             name: None,
             others: vec![],
             turns: 0,
+            context: None,
         };
         learn(
             &mut state,
@@ -759,6 +866,7 @@ mod tests {
                 resumable: false,
                 mcp_http: false,
                 steerable: false,
+                compacts: Compacts::No,
             },
         )
         .unwrap();

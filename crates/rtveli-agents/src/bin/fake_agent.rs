@@ -13,14 +13,19 @@
 //! - started with `--limited`, every turn fails the way a plan out of credit does;
 //! - started with `--resumable`, it picks up any session asked for (`session/resume`);
 //! - started with `--steerable`, it takes words into a turn waiting for permission
-//!   (`_session/steering`) and ends that reply with ` Steered: <words>`.
+//!   (`_session/steering`) and ends that reply with ` Steered: <words>`;
+//! - started with `--compacts`, it lists a `compact` command and runs `/compact` as Claude Code
+//!   does; with `--compact-holds` it runs until stopped, `--compact-crashes` falls over,
+//!   `--compact-limited` hits a plan limit, and `--compact-noop` ends having done nothing;
+//! - `[context N/S]` makes it report N of S tokens of context in use when the turn ends, and
+//!   `[autocompact]` compacts its context by itself mid-turn.
 //!
 //! `FAKE_AGENT_DELAY_MS=40` slows the chunks down so streaming is visible.
 
 use std::io::{self, BufReader};
 use std::time::Duration;
 
-use rtveli_agents::scripted::{self, Options, Persona};
+use rtveli_agents::scripted::{self, Compacts, Options, Persona};
 
 fn main() -> io::Result<()> {
     let delay = std::env::var("FAKE_AGENT_DELAY_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
@@ -31,7 +36,20 @@ fn main() -> io::Result<()> {
         resumable: std::env::args().any(|a| a == "--resumable"),
         mcp_http: std::env::args().any(|a| a == "--mcp-http"),
         steerable: std::env::args().any(|a| a == "--steerable"),
+        compacts: compacts(),
     };
     eprintln!("fake agent ready");
     scripted::run(BufReader::new(io::stdin().lock()), io::stdout().lock(), &options)
+}
+
+/// What `/compact` does, from the arguments.
+fn compacts() -> Compacts {
+    let flags = [
+        ("--compacts", Compacts::Yes),
+        ("--compact-holds", Compacts::Holds),
+        ("--compact-crashes", Compacts::Crashes),
+        ("--compact-limited", Compacts::HitsLimit),
+        ("--compact-noop", Compacts::DoesNothing),
+    ];
+    std::env::args().find_map(|a| flags.iter().find(|(flag, _)| *flag == a).map(|(_, c)| *c)).unwrap_or_default()
 }

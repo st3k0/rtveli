@@ -79,6 +79,32 @@ impl Core {
         }
     }
 
+    /// A compaction in `key` hit the provider's plan limit: as [`Core::fall_back`], but there's no
+    /// work of its own to carry on with on the fallback.
+    pub(super) fn fall_back_between_turns(&mut self, key: SessionKey, limit: &str) {
+        let Some(agent) = self.agent(key.agent).cloned() else { return };
+        let name = agent.name().to_string();
+        let current = self.provider_of(&agent).describe();
+        tracing::info!(agent = %agent.id, provider = %current, limit, "plan limit reached while compacting");
+        match &agent.spec.fallback {
+            Some(fallback) if !self.on_fallback.contains(&agent.id) => {
+                self.on_fallback.insert(agent.id);
+                let reason = format!(
+                    "Your {current} plan hit its limit, so Rtveli moved you to {} to carry on.",
+                    fallback.describe()
+                );
+                let note = format!(
+                    "{name}'s {current} plan hit its limit, so {name} carries on with {}.",
+                    fallback.describe()
+                );
+                self.note_at(key.at(), note.clone());
+                self.restart(agent.id, &reason, &note, None);
+                self.start_next(key);
+            }
+            _ => self.fall_back(key, limit, None),
+        }
+    }
+
     /// End the agent's sessions and start its interrupted work again, first in line, with
     /// `reason` for the agent and `note` for the channel. `ended` is a turn that already ended
     /// but should run again (the one that hit a limit).

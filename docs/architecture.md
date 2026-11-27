@@ -110,6 +110,42 @@ channel, taking the agent out of the channel or removing the person drops theirs
 the channel, the store's history or the agent's own session there. Its tokens go to the `usage`
 ledger like a turn's, and an agent its budget holds can't be asked. Members may ask.
 
+**Compacting** (`core/compaction.rs`) shortens a session's context between turns, so a long
+conversation stays quick and cheap and doesn't fail when the context fills. It never interrupts a
+turn: when a turn ends with the context past the agent's `AgentSpec.compact_at` (a percent of the
+window, 10 to 95, 80 by default; `None` is never by itself), or someone sends
+`Command::CompactAgent` (owners only; with a `thread`, that thread's session), the session is
+marked, and `try_start_next` runs the compaction before any waiting work, in place of a turn. A
+paused agent, a budget that holds it or a thread with no place to start yet holds the compaction
+and what waits behind it; a compaction never uses up `ContinueOnce`, which is left for the waiting
+work. Stop ends it, and the session stays as it was. How it runs depends on
+what the session offers: a provider with a compact command of its own gets
+`SessionCommand::Compact` (`Native`); a chat API's session summarises its older messages
+(`Summary`), the first prompt's restored history and any earlier summary included, so the new
+summary replaces the old; any other agent is sent a prompt asking for notes on its work (`Notes`),
+shown as a step, "Write notes on the work so far", and then its session ends and the notes are
+saved with it (`sessions.notes`), so its next session starts from them and the last 6 messages
+people and agents wrote (`RECENT_MESSAGES`; no tool steps or Rtveli's lines) instead of the usual
+30. The notes stay, in memory and in the store, until that session's first turn ends as turns do,
+so a crash before then loses nothing. A native compaction that neither said it finished nor left
+the context smaller fails ("it didn't shorten it"), and that session writes notes from then on. A
+provider that compacts by itself is reported as `Provider`, and the turn it happened in isn't
+compacted again. Each ends with a line from Rtveli in the chat (`Compaction::describe`: "Rusa
+compacted its context: 182k → 24k tokens."), or a notice that it was stopped or an error saying
+why it couldn't, with the session left as it was. A provider that finds nothing to compact yet
+gets "Rusa had nothing to compact yet." when a person asked, and no line when Rtveli did. A program
+that stops mid-compaction gets "Rusa stopped while compacting its context, so it wasn't
+compacted.", and the waiting work goes on once it's started again. A plan limit hit while
+compacting fails it and is handled there, as between turns: the agent falls back, or the chat says
+how to set a fallback. After a compaction, or a failed automatic one, the session's size then is
+its floor (`Compactions.floor`), and Rtveli compacts it by itself again only once the context has
+grown past that by `REGROWTH_PERCENT` (10%) of the window, so a small window doesn't pay for a
+summary every turn. What it spends goes to the `usage` ledger like a turn's. Clients see `SessionState.compacting` while it runs and
+`SessionState.compacted` (when, how, the tokens before and after, whether Rtveli started it) for
+the last one since the core started. An agent with `compact_at` set whose provider reported no
+context window by the end of its last turn isn't compacted by itself, and `AgentState.compact_off`
+says why. Side questions are never compacted.
+
 **Plans first.** A person's message for an agent with `plan_first` (or a `Send` with `plan`) queues
 `Work::Message { plan: true }`. That turn is told to plan (`prompt::plan_first`) and only looks:
 `SessionCommand::ReadOnly(true)` goes first, which ACP agents with a `plan` mode take through
@@ -351,6 +387,17 @@ itself. The native client uses the user's own `codex`, login, settings and model
   Claude Code adapter Rtveli starts does on its first protocol (its v2 surface doesn't serve steering,
   so moving to it would mean the fallback). Every other provider answers `Steered { injected: false }`, and the core stops the turn and
   carries on with the words as a prompt in the same session.
+- **Compacting.** An ACP agent that lists `compact` in its `available_commands_update` (Claude
+  Code, Grok) is sent `/compact`, and one that lists `compress` (Hermes) `/compress`; the first
+  listing sends `SessionEvent::CanCompact`. Claude Code's adapter reports a compaction, asked for
+  or its own (it compacts by itself when nearly full, and when idle past 200k tokens), as a tool
+  call named `compact` with the tokens before and after; Grok's own compactions aren't detected
+  yet. Codex compacts with `thread/compact/start`, which runs as a turn of its own with a
+  `contextCompaction` item, and reports the compactions it does by itself at its own limit the same
+  way. Chat APIs (`http.rs`) summarise the older messages with one request and replay the summary
+  plus the last 6 messages. Their context use is known only when the server's model list gives a
+  window (Ollama's doesn't). Gemini, OpenCode and other agents without a compact command write
+  notes instead (under Channels and sessions).
 - **Stopping.** Each agent program runs in its own process group, and stopping a session stops the whole
   group (TERM, then KILL after two seconds). Otherwise `npx`'s children outlive it, and a stopped agent
   could keep changing files and spending the plan.
@@ -945,6 +992,9 @@ repository never touch each other's files or the user's checkout.
   replayed conversation.
 - **Forgotten** when the agent's instructions, folder or isolation change, since its sessions
   knew the old ones; a different provider kind never matches.
+- **Started afresh from notes.** After a compaction by notes, the saved row has an empty session id
+  and the agent's notes, so nothing is picked up: the next first prompt carries the notes and the
+  last 6 messages.
 
 ## Plan usage
 
@@ -1228,7 +1278,7 @@ One SQLite file, WAL mode, foreign keys on. Migrations are SQL strings applied i
 
 | Table | Holds |
 | --- | --- |
-| `agents` | name (unique, case-insensitive), instructions, provider and fallback (JSON), folder; look and effort (JSON, or NULL) |
+| `agents` | name (unique, case-insensitive), instructions, provider and fallback (JSON), folder; look and effort (JSON, or NULL); how full its context may get before it's compacted (`compact_at`, a percent, NULL for never by itself; migration 36) |
 | `channels` | kind (group or direct), name, topic; a direct channel's agent (deleted with it) |
 | `channel_members` | channel, agent, position |
 | `messages` | channel, author (JSON, with the agent's name at the time), kind, body (JSON), time |
@@ -1243,14 +1293,14 @@ One SQLite file, WAL mode, foreign keys on. Migrations are SQL strings applied i
 | `attachments` | files attached to messages: name, size, and where Rtveli kept its copy |
 | `tasks` | the board: title, notes, assignee and channel (set to NULL when they go), source, status, the starting message |
 | `hooks` | webhooks: name, the token's hash, assignee and channel for their tasks, whether to start them |
-| `sessions` | each agent's session per channel: provider kind, session id, last message shown (deleted with either) |
+| `sessions` | each agent's session per channel: provider kind, session id, last message shown; the notes it starts afresh from after a compaction by notes (`notes`, migration 36, with an empty session id) (deleted with either) |
 | `skills` | instructions used with a slash: a unique name, what it's for, the instructions |
 | `memories` | what agents remember: an agent's notes, or (NULL agent) the team's (deleted with the agent) |
 | `reads` | each reader's last-read message per channel; reader 0 is the person at this computer (deleted with the channel) |
 | `pins` | each reader's pinned chats, in the order pinned; reader 0 as in `reads` (deleted with the channel or the person) |
 | `threads` | a chat's threads (migration 34): channel, the message it started from, agent, title, who started it, the `start_threads` call it came from, branch, worktree and base commit, archived, whether it has reported and how its run ended (deleted with the channel or the agent); `messages.thread` says which thread a message is in, and `agents.threads_at_once` how many an agent works on at once |
 | `thread_batches` | each `start_threads` call: its agent and channel, the handoff depth, and whether it is open, waiting to combine or closed (deleted with the agent or the channel) |
-| `thread_sessions` | each agent's session in a thread, as `sessions` is per channel (deleted with either) |
+| `thread_sessions` | each agent's session in a thread, as `sessions` is per channel, `notes` included (deleted with either) |
 | `thread_reads` | each reader's last-read message per thread, as `reads` (deleted with the thread or the person) |
 | `secrets` | the vault (migration 35): a unique name, whether every agent may use it, the hint, the value sealed with `vault.key` (NULL in a backup's copy), who set it and when |
 | `secret_agents` | the agents a secret is kept for, when not every agent (deleted with the secret or the agent) |

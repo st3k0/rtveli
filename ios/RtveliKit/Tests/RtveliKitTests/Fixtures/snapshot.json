@@ -29,6 +29,7 @@
       "isolated": false,
       "browser": true,
       "threads_at_once": 3,
+      "compact_at": 80,
       "role": "You fix failing tests.",
       "runs_on": "Claude Code (claude-sonnet-4-5)",
       "on_fallback": false,
@@ -66,6 +67,7 @@
       },
       "isolated": false,
       "threads_at_once": 3,
+      "compact_at": 80,
       "role": "You review changes.",
       "runs_on": "Codex",
       "on_fallback": false,
@@ -91,6 +93,7 @@
       "folder": "/srv/rtveli/agents/Eka",
       "isolated": false,
       "threads_at_once": 3,
+      "compact_at": null,
       "role": "You write the docs.",
       "runs_on": "Ollama (llama3.2)",
       "on_fallback": false,
@@ -104,7 +107,8 @@
       "held": "Eka reached today's budget.",
       "paused": true,
       "thread_limit": 1,
-      "threads_share_folder": true
+      "threads_share_folder": true,
+      "compact_off": "Eka's provider doesn't say how big its context window is, so Rtveli won't compact it by itself. Compact it by hand when it gets long."
     }
   ],
   "channels": [
@@ -145,7 +149,15 @@
             "used": 41200,
             "size": 200000
           },
-          "streaming": false
+          "streaming": false,
+          "compacting": true,
+          "compacted": {
+            "at": 1762856160000,
+            "how": "native",
+            "before": 182000,
+            "after": 24000,
+            "automatic": true
+          }
         },
         {
           "agent": 2,

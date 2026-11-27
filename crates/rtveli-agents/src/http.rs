@@ -6,7 +6,8 @@
 //! - OpenAI's `/chat/completions`, server-sent events, which most other servers also speak
 //!   (OpenRouter, LM Studio, vLLM, llama.cpp…).
 //!
-//! These models have no tools: they chat, nothing more.
+//! These models have no tools: they chat, nothing more. Their context is the conversation kept
+//! here, so compacting it is summarising it ([`SessionCommand::Compact`]).
 
 use std::io::{self, BufRead, BufReader, Read};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -17,7 +18,7 @@ use rtveli_model::ModelOption;
 use serde_json::{Value, json};
 
 use crate::session::Emit;
-use crate::{HttpApi, HttpLaunch, Session, SessionCommand, SessionEvent, Wake};
+use crate::{HttpApi, HttpLaunch, Session, SessionCommand, SessionEvent, Summary, Wake};
 
 pub(crate) fn spawn(launch: &HttpLaunch, wake: Wake) -> io::Result<Session> {
     let (event_tx, events) = mpsc::channel();
@@ -82,9 +83,12 @@ fn run(launch: &HttpLaunch, emit: &Emit, commands: &Receiver<SessionCommand>) {
         HttpApi::Ollama => "/api/tags",
         HttpApi::OpenAi => "/models",
     };
+    // How many tokens the model takes, where the server's list says.
+    let mut window = None;
     match api.get(models_path) {
         Ok(mut response) if response.status().is_success() => {
             let list: Value = response.body_mut().read_json().unwrap_or(Value::Null);
+            window = model_window(launch.api, &list, &launch.model);
             let models = model_options(launch.api, &list);
             if !models.is_empty() {
                 emit.send(SessionEvent::Models(models));
@@ -109,11 +113,20 @@ fn run(launch: &HttpLaunch, emit: &Emit, commands: &Receiver<SessionCommand>) {
     let mut history: Vec<Value> = Vec::new();
     // A model picked for the prompts that follow; `None`: the agent's own.
     let mut model: Option<String> = None;
+    // The tokens the last request and its reply took: the context in use.
+    let mut used: Option<u64> = None;
     while let Ok(command) = commands.recv() {
         let text = match command {
             SessionCommand::Prompt(text) => text,
             SessionCommand::UseModel(wanted) => {
                 model = wanted;
+                continue;
+            }
+            SessionCommand::Compact(summary) => {
+                let model = model.as_deref().unwrap_or(&launch.model);
+                if !summarise(&api, model, &mut history, &summary, used, emit, commands) {
+                    return;
+                }
                 continue;
             }
             // A chat API takes nothing mid-reply: the caller sends it as the next prompt.
@@ -125,10 +138,16 @@ fn run(launch: &HttpLaunch, emit: &Emit, commands: &Receiver<SessionCommand>) {
             _ => continue,
         };
         history.push(json!({ "role": "user", "content": text }));
-        match turn(&api, model.as_deref().unwrap_or(&launch.model), &history, emit, commands) {
-            Turn::Done { reply, cancelled } => {
+        match turn(&api, model.as_deref().unwrap_or(&launch.model), &history, emit, commands, true) {
+            Turn::Done { reply, cancelled, tokens } => {
                 if !reply.is_empty() {
                     history.push(json!({ "role": "assistant", "content": reply }));
+                }
+                if let Some(tokens) = tokens {
+                    used = Some(tokens.input + tokens.output);
+                    if let Some(size) = window {
+                        emit.send(SessionEvent::Usage { used: tokens.input + tokens.output, size });
+                    }
                 }
                 let stop_reason = if cancelled { "cancelled" } else { "end_turn" };
                 emit.send(SessionEvent::TurnEnded { stop_reason: stop_reason.into() });
@@ -142,6 +161,85 @@ fn run(launch: &HttpLaunch, emit: &Emit, commands: &Receiver<SessionCommand>) {
             Turn::Abandoned => return,
         }
     }
+}
+
+/// Summarise the conversation through the model, in one request, and keep the summary and the
+/// last messages in its place. The reply isn't shown; what it spent is. `false` when the session
+/// was dropped meanwhile.
+fn summarise(
+    api: &Api<'_>,
+    model: &str,
+    history: &mut Vec<Value>,
+    summary: &Summary,
+    used: Option<u64>,
+    emit: &Emit,
+    commands: &Receiver<SessionCommand>,
+) -> bool {
+    let Some(start) = recent_start(history, summary.keep) else {
+        emit.send(SessionEvent::NothingToCompact);
+        emit.send(SessionEvent::TurnEnded { stop_reason: "end_turn".into() });
+        return true;
+    };
+    emit.send(SessionEvent::Compacting);
+    let mut asking = history.clone();
+    asking.push(json!({ "role": "user", "content": summary.ask }));
+    match turn(api, model, &asking, emit, commands, false) {
+        Turn::Done { cancelled: true, .. } => {
+            emit.send(SessionEvent::TurnEnded { stop_reason: "cancelled".into() });
+        }
+        Turn::Done { reply, .. } if reply.trim().is_empty() => {
+            emit.send(SessionEvent::CompactFailed("The model wrote no summary.".into()));
+            emit.send(SessionEvent::TurnEnded { stop_reason: "end_turn".into() });
+        }
+        Turn::Done { reply, .. } => {
+            // The first message held the instructions, the history restored with them, and any
+            // earlier summary: all of it but the instructions is in this summary now.
+            let opening = match summary.opening.trim() {
+                "" => format!("{}\n{}", summary.preface, reply.trim()),
+                standing => format!("{standing}\n\n{}\n{}", summary.preface, reply.trim()),
+            };
+            let mut shorter = vec![json!({ "role": "user", "content": opening })];
+            shorter.extend(history.drain(start..));
+            *history = shorter;
+            emit.send(SessionEvent::Compacted { before: used, after: None });
+            emit.send(SessionEvent::TurnEnded { stop_reason: "end_turn".into() });
+        }
+        Turn::Failed(event) => {
+            let why = match event {
+                SessionEvent::Error(why) | SessionEvent::LimitReached(why) => why,
+                _ => "the request failed".into(),
+            };
+            emit.send(SessionEvent::CompactFailed(why));
+            emit.send(SessionEvent::TurnEnded { stop_reason: "error".into() });
+        }
+        Turn::Abandoned => return false,
+    }
+    true
+}
+
+/// Where the messages a summary keeps begin: about the last `keep`, starting at a reply so they
+/// follow the opening message (the first, with the summary) as user and assistant take turns.
+/// `None` when that would leave nothing between the first message and them to summarise.
+fn recent_start(history: &[Value], keep: usize) -> Option<usize> {
+    let mut start = history.len().saturating_sub(keep);
+    while start < history.len() && history[start].get("role").and_then(Value::as_str) != Some("assistant") {
+        start += 1;
+    }
+    (start > 2).then_some(start)
+}
+
+/// The model's context window, where the server's model list gives it: OpenRouter's
+/// `context_length`, LM Studio's `max_context_length`, vLLM's `max_model_len`. Ollama's list
+/// doesn't.
+fn model_window(api: HttpApi, list: &Value, model: &str) -> Option<u64> {
+    if api == HttpApi::Ollama {
+        return None;
+    }
+    let entry = list.get("data")?.as_array()?.iter().find(|m| m.get("id").and_then(Value::as_str) == Some(model))?;
+    ["context_length", "max_context_length", "max_model_len", "context_window"]
+        .iter()
+        .find_map(|key| entry.get(*key).and_then(Value::as_u64))
+        .filter(|&size| size > 0)
 }
 
 fn model_options(api: HttpApi, list: &Value) -> Vec<ModelOption> {
@@ -165,6 +263,8 @@ enum Turn {
     Done {
         reply: String,
         cancelled: bool,
+        /// What the request and its reply took, where the server said.
+        tokens: Option<rtveli_model::Tokens>,
     },
     /// The turn failed: an error, or a limit.
     Failed(SessionEvent),
@@ -183,7 +283,16 @@ struct Piece {
     tokens: Option<rtveli_model::Tokens>,
 }
 
-fn turn(api: &Api<'_>, model: &str, history: &[Value], emit: &Emit, commands: &Receiver<SessionCommand>) -> Turn {
+/// One request and its streamed reply. `show: false` keeps the reply's text to itself (a summary);
+/// what it spent is reported either way.
+fn turn(
+    api: &Api<'_>,
+    model: &str,
+    history: &[Value],
+    emit: &Emit,
+    commands: &Receiver<SessionCommand>,
+    show: bool,
+) -> Turn {
     let launch = api.launch;
     let (path, body) = match launch.api {
         HttpApi::Ollama => ("/api/chat", json!({ "model": model, "messages": history, "stream": true })),
@@ -212,9 +321,10 @@ fn turn(api: &Api<'_>, model: &str, history: &[Value], emit: &Emit, commands: &R
     }
 
     let mut reply = String::new();
+    let mut spent = None;
     for line in BufReader::new(reader).lines() {
         match commands.try_recv() {
-            Ok(SessionCommand::Cancel) => return Turn::Done { reply, cancelled: true },
+            Ok(SessionCommand::Cancel) => return Turn::Done { reply, cancelled: true, tokens: spent },
             Ok(SessionCommand::Steer { id, .. }) => emit.send(SessionEvent::Steered { id, injected: false }),
             Err(TryRecvError::Disconnected) => return Turn::Abandoned,
             Ok(_) | Err(TryRecvError::Empty) => {}
@@ -234,21 +344,24 @@ fn turn(api: &Api<'_>, model: &str, history: &[Value], emit: &Emit, commands: &R
                 SessionEvent::Error(error)
             });
         }
-        if let Some(thought) = piece.thought {
+        if let Some(thought) = piece.thought.filter(|_| show) {
             emit.send(SessionEvent::ThoughtChunk(thought));
         }
         if let Some(text) = piece.text {
             reply.push_str(&text);
-            emit.send(SessionEvent::MessageChunk(text));
+            if show {
+                emit.send(SessionEvent::MessageChunk(text));
+            }
         }
         if let Some(tokens) = piece.tokens {
+            spent = Some(tokens);
             emit.send(SessionEvent::Tokens(tokens));
         }
         if piece.done {
             break;
         }
     }
-    Turn::Done { reply, cancelled: false }
+    Turn::Done { reply, cancelled: false, tokens: spent }
 }
 
 /// An Ollama line: `{"message": {"content", "thinking"}, "done"}` or `{"error"}`.
@@ -440,6 +553,77 @@ mod tests {
             (asked["stream"].as_bool(), asked["stream_options"]["include_usage"].as_bool()),
             (Some(true), Some(true))
         );
+    }
+
+    #[test]
+    fn compacting_summarises_the_earlier_messages_and_keeps_the_last() {
+        let (url, seen) = fake_server(
+            r#"{"data":[{"id":"tiny","context_length":8000}]}"#,
+            200,
+            &[
+                r#"data: {"choices":[{"delta":{"content":"Noted"}}]}"#,
+                r#"data: {"choices":[],"usage":{"prompt_tokens":30,"completion_tokens":4}}"#,
+                "data: [DONE]",
+            ],
+        );
+        let session = spawn(&launch(HttpApi::OpenAi, url), Arc::new(|| {})).unwrap();
+        let summary =
+            Summary { ask: "Sum it up.".into(), preface: "Earlier:".into(), keep: 2, opening: "You are Ada.".into() };
+        session.send(SessionCommand::Compact(summary.clone()));
+        let events = until_turn_end(&session);
+        assert_eq!(
+            events[3..],
+            [SessionEvent::NothingToCompact, SessionEvent::TurnEnded { stop_reason: "end_turn".into() }],
+            "too early is no failure"
+        );
+        for text in ["one", "two", "three"] {
+            session.send(SessionCommand::Prompt(text.into()));
+            let events = until_turn_end(&session);
+            assert!(
+                events.contains(&SessionEvent::Usage { used: 34, size: 8000 }),
+                "the list gave the window: {events:?}"
+            );
+            seen.recv().unwrap();
+        }
+
+        session.send(SessionCommand::Compact(summary.clone()));
+        let events = until_turn_end(&session);
+        assert_eq!(
+            events,
+            [
+                SessionEvent::Compacting,
+                SessionEvent::Tokens(rtveli_model::Tokens { input: 30, output: 4, cached: 0 }),
+                SessionEvent::Compacted { before: Some(34), after: None },
+                SessionEvent::TurnEnded { stop_reason: "end_turn".into() },
+            ],
+            "the summary isn't shown; what it spent is"
+        );
+        let asked = seen.recv().unwrap();
+        let last = asked["messages"].as_array().unwrap().last().unwrap().clone();
+        assert_eq!(last, json!({ "role": "user", "content": "Sum it up." }));
+
+        session.send(SessionCommand::Prompt("four".into()));
+        until_turn_end(&session);
+        let after = seen.recv().unwrap();
+        let opening = json!({ "role": "user", "content": "You are Ada.\n\nEarlier:\nNoted" });
+        assert_eq!(
+            after["messages"],
+            json!([opening, { "role": "assistant", "content": "Noted" }, { "role": "user", "content": "four" }]),
+            "the first prompt's restored history went into the summary; only what it stands on stays"
+        );
+
+        // Compacting again replaces the summary rather than adding another.
+        session.send(SessionCommand::Prompt("five".into()));
+        until_turn_end(&session);
+        seen.recv().unwrap();
+        session.send(SessionCommand::Compact(summary));
+        until_turn_end(&session);
+        seen.recv().unwrap();
+        session.send(SessionCommand::Prompt("six".into()));
+        until_turn_end(&session);
+        let again = seen.recv().unwrap();
+        assert_eq!(again["messages"][0], opening);
+        assert_eq!(again["messages"].as_array().unwrap().len(), 3);
     }
 
     #[test]

@@ -161,6 +161,17 @@
     "paused": true
   },
   {
+    "command": "compact_agent",
+    "channel": 1,
+    "agent": 1
+  },
+  {
+    "command": "compact_agent",
+    "channel": 1,
+    "agent": 1,
+    "thread": 4
+  },
+  {
     "command": "answer_plan",
     "channel": 1,
     "message": 118,
@@ -292,7 +303,8 @@
         "color": "sky"
       },
       "isolated": true,
-      "threads_at_once": 3
+      "threads_at_once": 3,
+      "compact_at": 80
     }
   },
   {
@@ -338,7 +350,8 @@
       "plan_first": true,
       "browser": true,
       "browse": true,
-      "threads_at_once": 3
+      "threads_at_once": 3,
+      "compact_at": 80
     }
   },
   {

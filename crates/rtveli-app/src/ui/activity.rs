@@ -21,8 +21,12 @@ const LOOK_BACK: usize = 80;
 /// Rows shown before the strip scrolls.
 const MOST_ROWS: usize = 5;
 
-/// What the agent is on in the channel: the step it's running, else the task it's doing there.
+/// What the agent is on in the channel: compacting its context, the step it's running, else the
+/// task it's doing there.
 pub fn doing_now(app: &App, agent: AgentId, channel: &Channel) -> Option<String> {
+    if app.core.compacting(agent, channel.id) {
+        return Some(tr("Compacting its context"));
+    }
     if app.core.status(agent, channel.id).is_busy() {
         let running = app.core.messages(channel.id).iter().rev().take(LOOK_BACK).find_map(|m| match &m.body {
             MessageBody::Tool(call)
@@ -83,6 +87,8 @@ pub fn doing_anywhere(app: &App, agent: AgentId) -> Option<String> {
 enum State {
     Starting,
     Working,
+    /// Shortening its context, between turns or as its provider does by itself.
+    Compacting,
     Stopped,
     Held,
     Paused,
@@ -101,6 +107,7 @@ impl State {
         match self {
             State::Starting => tr("Starting"),
             State::Working => tr("Working"),
+            State::Compacting => tr("Compacting its context"),
             State::Stopped => tr("Stopped"),
             State::Held => tr("Over budget"),
             State::Paused => tr("Paused"),
@@ -113,7 +120,7 @@ impl State {
     fn color(self, k: &Kit) -> Color {
         match self {
             State::Held | State::Paused | State::Task(TaskStatus::Review) => k.c.warning.fg,
-            State::Starting | State::Working | State::Task(TaskStatus::Doing) => k.c.info.fg,
+            State::Starting | State::Working | State::Compacting | State::Task(TaskStatus::Doing) => k.c.info.fg,
             State::Stopped => k.c.danger.fg,
             State::Task(TaskStatus::Done) => k.c.success.fg,
             State::Waiting(_) | State::Task(TaskStatus::Todo) => k.c.text_muted,
@@ -172,6 +179,8 @@ fn lines(app: &App, channel: &Channel, plan: &[&Task]) -> Vec<Line> {
         let task = mine.iter().find(|t| t.status != TaskStatus::Done).or(mine.first()).copied();
         let state = if status == Status::Starting {
             State::Starting
+        } else if core.compacting(agent, channel.id) {
+            State::Compacting
         } else if status == Status::Working {
             State::Working
         } else if waiting > 0 && status == Status::Stopped {
@@ -197,6 +206,8 @@ fn lines(app: &App, channel: &Channel, plan: &[&Task]) -> Vec<Line> {
             State::Stopped => Some(waits()),
             State::Paused if waiting > 0 => Some(waits()),
             State::Paused => Some(tr("Starts nothing new until resumed.")),
+            // The word says it all.
+            State::Compacting => None,
             _ => doing_now(app, agent, channel).or_else(|| task.map(|t| t.spec.title.clone())),
         };
         out.push(Line { agent, state, doing, task: task.map(|t| t.id), waiting });
@@ -209,7 +220,7 @@ fn lines(app: &App, channel: &Channel, plan: &[&Task]) -> Vec<Line> {
 pub fn has_stop(app: &App, channel: &Channel) -> bool {
     lines(app, channel, &latest_plan(app, channel))
         .iter()
-        .any(|l| matches!(l.state, State::Working | State::Starting | State::Threads(_)))
+        .any(|l| matches!(l.state, State::Working | State::Starting | State::Compacting | State::Threads(_)))
 }
 
 /// The strip, while something in the channel is under way or waits.
@@ -220,7 +231,10 @@ pub fn strip(app: &App, channel: &Channel, k: &Kit) -> Option<El> {
         return None;
     }
     let threads = active_threads(app, channel);
-    let busy = lines.iter().filter(|l| matches!(l.state, State::Working | State::Starting | State::Threads(_))).count();
+    let busy = lines
+        .iter()
+        .filter(|l| matches!(l.state, State::Working | State::Starting | State::Compacting | State::Threads(_)))
+        .count();
     let open = !app.activity_folded;
     let in_threads = threads.len() as u64;
     let mut title = if busy > 0 {
@@ -327,18 +341,18 @@ fn line_view(app: &App, line: &Line, channel: &Channel, k: &Kit) -> El {
     let state = line.state;
     let color = state.color(k);
     let mark: El = match state {
-        State::Working | State::Starting => Spinner::new().size(11.0).color(color).build(k),
+        State::Working | State::Starting | State::Compacting => Spinner::new().size(11.0).color(color).build(k),
         State::Task(TaskStatus::Done) => icon(&icons::CHECK, 13.0).color(color),
         State::Stopped | State::Held => icon(&icons::CIRCLE_ALERT, 13.0).color(color),
         _ => super::dot(color, 6.0),
     };
     let doing = line.doing.clone().unwrap_or_default();
     let mut word = state.word();
-    if matches!(state, State::Working | State::Starting) && line.waiting > 0 {
+    if matches!(state, State::Working | State::Starting | State::Compacting) && line.waiting > 0 {
         let more = trn(line.waiting as u64, "{n} more waiting", "{n} more waiting", &[]);
         word = format!("{word} \u{b7} {more}");
     }
-    if matches!(state, State::Working | State::Starting) && app.core.is_paused(id) {
+    if matches!(state, State::Working | State::Starting | State::Compacting) && app.core.is_paused(id) {
         word = format!("{word} \u{b7} {}", tr("pauses after this turn"));
     }
     // What gets it going again, where there is something: a restart, or one turn past its budget.
@@ -357,7 +371,7 @@ fn line_view(app: &App, line: &Line, channel: &Channel, k: &Kit) -> El {
                 .build(k)
                 .key(format!("continue-once-{}", id.0)),
         ),
-        State::Paused | State::Working | State::Starting | State::Waiting(_)
+        State::Paused | State::Working | State::Starting | State::Compacting | State::Waiting(_)
             if app.core.place().can_manage() && app.core.is_paused(id) =>
         {
             Some(
@@ -367,14 +381,16 @@ fn line_view(app: &App, line: &Line, channel: &Channel, k: &Kit) -> El {
                     .key(format!("resume-{}", id.0)),
             )
         }
-        State::Working | State::Starting | State::Waiting(_) if app.core.place().can_manage() => Some(
-            Button::new(tr("Pause"))
-                .variant(ButtonVariant::GhostMuted)
-                .help(tr("Let it finish this turn, then start nothing new until resumed"))
-                .on_press(move |s: &mut App| s.pause_agent(id, true))
-                .build(k)
-                .key(format!("pause-{}", id.0)),
-        ),
+        State::Working | State::Starting | State::Compacting | State::Waiting(_) if app.core.place().can_manage() => {
+            Some(
+                Button::new(tr("Pause"))
+                    .variant(ButtonVariant::GhostMuted)
+                    .help(tr("Let it finish this turn, then start nothing new until resumed"))
+                    .on_press(move |s: &mut App| s.pause_agent(id, true))
+                    .build(k)
+                    .key(format!("pause-{}", id.0)),
+            )
+        }
         _ => None,
     };
     let mut row = row()

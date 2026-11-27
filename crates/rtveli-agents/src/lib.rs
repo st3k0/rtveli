@@ -23,7 +23,7 @@ mod session;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 
-pub use event::{SessionCommand, SessionEvent, ToolCallUpdate};
+pub use event::{SessionCommand, SessionEvent, Summary, ToolCallUpdate};
 pub use launch::{
     AcpLaunch, CLAUDE_ACP_PACKAGE, CODEX_PROGRAM, CodexLaunch, Env, GEMINI_CLI_PACKAGE, HttpApi, HttpLaunch, Launch,
     LaunchError, McpServer, OLLAMA_DEFAULT_URL,

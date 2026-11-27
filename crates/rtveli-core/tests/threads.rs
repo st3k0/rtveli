@@ -192,7 +192,9 @@ fn a_thread_runs_beside_the_main_chat_which_stays_free() {
     let (channel, hi) = hello(&mut core, ada);
 
     let thread = start(&mut core, channel, Some(hi), "[hold] look into the export");
-    wait_until(&mut core, |c| c.thread_state(thread) == ThreadState::Working);
+    // Held, its echo stays as it ends: all of it has come once it ends with the words.
+    wait_until(&mut core, |c| said(c.thread_messages(thread)).concat().ends_with("\n[hold] look into the export"));
+    assert_eq!(core.thread_state(thread), ThreadState::Working);
     let t = core.thread(thread).unwrap().clone();
     assert_eq!((t.parent, t.agent, t.title.as_str()), (hi, ada, "[hold] look into the export"));
     // The person's words are in the thread, not in the main chat.
@@ -203,7 +205,10 @@ fn a_thread_runs_beside_the_main_chat_which_stays_free() {
 
     // The main chat takes a message and answers it while the thread works.
     send(&mut core, channel, "status?");
-    wait_until(&mut core, |c| said(c.messages(channel)).iter().any(|s| s == "You said: status?"));
+    // The reply's text can come a poll before its turn's end: wait for both.
+    wait_until(&mut core, |c| {
+        said(c.messages(channel)).iter().any(|s| s == "You said: status?") && c.status(ada, channel) == Status::Ready
+    });
     assert_eq!(core.thread_status(ada, thread), Status::Working);
     assert_eq!(core.status(ada, channel), Status::Ready);
     let info = core.snapshot().threads.into_iter().find(|i| i.thread.id == thread).unwrap();

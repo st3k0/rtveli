@@ -27,6 +27,7 @@ mod backup;
 pub mod browser;
 mod changes;
 mod chat;
+mod compaction;
 mod drafts;
 mod files;
 mod first_run;
@@ -55,7 +56,7 @@ pub mod workflow_canvas;
 mod workflow_tools;
 
 pub use activity::ActivityView;
-pub use agent::{AgentEditor, KeySource, Picker, ProviderFields, Which, hint, short_label};
+pub use agent::{AgentEditor, KeySource, Picker, ProviderFields, Which, clamp_compact_at, hint, short_label};
 pub use aside::Asides;
 pub use attention::Notifier;
 use attention::Watch;

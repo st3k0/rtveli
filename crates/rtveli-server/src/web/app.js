@@ -817,6 +817,18 @@ async function markChatRead(id) {
     await run({ command: "mark_read", channel: id, message: last });
   } catch (e) { showError(e.message); }
 }
+// The session "Compact its context" acts on for an agent, as the desktop's `compact_session`: the
+// open thread's when it works there, else the open chat's when it's a member, else its direct
+// chat's. Null when there's none.
+function compactSession(a) {
+  const t = threadOpen() ? threadOf(state.thread) : null;
+  const inThread = t?.sessions?.find((s) => s.agent === a.id);
+  if (inThread) return { channel: t.channel, thread: t.id, session: inThread };
+  const open = !state.page ? channelOf(state.channel) : null;
+  const chat = open?.members.includes(a.id) ? open : channelOf(a.direct_channel);
+  return chat ? { channel: chat.id, thread: null, session: chat.sessions.find((s) => s.agent === a.id) } : null;
+}
+
 function agentMenu(a) {
   const items = [["message-square", tr("Open chat"), () => openChannel(a.direct_channel)],
     ["message-circle-question", tr("Ask on the side…"), () => askAside(a.id)]];
@@ -827,6 +839,10 @@ function agentMenu(a) {
   if (isOwner()) {
     items.push(["pencil", tr("Edit agent…"), () => agentDialog(a)]);
     items.push([null, a.paused ? tr("Resume") : tr("Pause"), () => run({ command: "pause_agent", agent: a.id, paused: !a.paused })]);
+    const place = compactSession(a);
+    if (place) {
+      items.push(["brain", tr("Compact its context"), () => compactAgent(a.id, place.channel, place.thread), "menu-compact", compactHeld(a, place.session, true)]);
+    }
   }
   if (a.branch) items.push(["git-branch", tr("Review changes"), () => openChanges(a.id)]);
   return items;
@@ -860,9 +876,10 @@ function providerMenu(kind) {
 
 function agentRow(a) {
   const direct = channelOf(a.direct_channel);
+  const compacting = direct?.sessions.some((s) => s.agent === a.id && s.compacting);
   // No program tag here: the chat's header says what it runs on, and the list stays calm.
   return withMenu(rowButton(!state.page && state.channel === a.direct_channel, () => openChannel(a.direct_channel), agentFace(a.id, 32, a.status), a.name, null,
-    direct?.preview ? short(direct.preview.at) : null, previewLine(direct?.preview) || a.role || tr("No messages yet"), busy(a.status) ? "info" : null,
+    direct?.preview ? short(direct.preview.at) : null, compacting ? compactingLine() : previewLine(direct?.preview) || a.role || tr("No messages yet"), busy(a.status) ? "info" : null,
     direct?.unread, a.direct_channel, isPinned(a.direct_channel)), () => agentMenu(a));
 }
 
@@ -2122,7 +2139,7 @@ function details(data, channel) {
     el("section", { class: "part" }, el("div", { class: "part-title" }, tr("About")), el("div", { class: "fact-list" },
       fact("bot", agent.runs_on || ""),
       agent.folder ? el("div", { title: agent.folder }, fact("folder-open", agent.folder.split("/").filter(Boolean).slice(-2).join("/"))) : null,
-      session?.usage ? fact("brain", trf("Context: {used} / {size} tokens", { used: tokens(session.usage.used), size: tokens(session.usage.size) })) : null,
+      ...contextFacts(agent, session, channel.id),
       agent.provider && planText(agent.provider.kind) ? fact("info", trf("Plan used: {usage}", { usage: planText(agent.provider.kind) })) : null))];
     if (agent.branch) {
       const base = agent.branch.base;
@@ -2152,7 +2169,9 @@ function details(data, channel) {
   out.push(part(mark("Members"), ...(channel.members.length ? channel.members.map((id) => {
     const status = channel.sessions.find((s) => s.agent === id)?.status;
     const lead = channel.lead === id ? el("span", { class: "lead-badge", id: `lead-badge-${id}`, title: tr("Messages that mention nobody go to it.") }, tr("Lead")) : null;
-    const member = linkRow(agentFace(id, 24, status), agentName(id), () => openChannel(agentOf(id)?.direct_channel), lead, el("span", { class: "note" }, statusWord(status)));
+    const compacting = channel.sessions.some((s) => s.agent === id && s.compacting);
+    const member = linkRow(agentFace(id, 24, status), agentName(id), () => openChannel(agentOf(id)?.direct_channel), lead,
+      el("span", { class: "note" }, compacting ? compactingLine() : statusWord(status)));
     return agentOf(id) ? withMenu(member, () => agentMenu(agentOf(id))) : member;
   }) : [el("p", { class: "note" }, tr("No agents here yet."))])));
   const here = tasks((t) => t.channel === channel.id);
@@ -2195,6 +2214,59 @@ async function exportChat(channel) {
     }
 }
 const tokens = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : `${(n / 1e3).toFixed(1)}k`);
+
+// Compacting an agent's context, as the desktop app does it: by hand, between turns.
+const compactAgent = (agent, channel, thread) => run({ command: "compact_agent", channel, agent, ...(thread != null ? { thread } : {}) });
+// Why its context can't be compacted in this session now, or null when it can, as the desktop's
+// `compact_blocked`: in full for a button's help, or `briefly` for a menu.
+function compactHeld(agent, session, briefly = false) {
+  const name = agent.name;
+  if (session?.compacting) return briefly ? tr("Already compacting") : trf("{name} is already compacting its context.", { name });
+  if (busy(session?.status)) return briefly ? tr("Once its turn is over") : trf("{name} is working. It can compact once its turn is over.", { name });
+  if (!session || session.status === "Idle" || session.status === "Stopped") return briefly ? tr("Nothing to compact yet") : trf("{name} has no conversation to compact here yet.", { name });
+  return null;
+}
+const compactingLine = () => [el("span", { class: "mark spinner" }), " ", tr("Compacting its context")];
+// How long ago, as the desktop's `ago()` says it: "just now", "3 min ago", "2 h ago", then the day.
+function ago(at) {
+  const minutes = Math.max(0, Math.floor((Date.now() - at) / 60000));
+  if (minutes < 1) return tr("just now");
+  if (minutes < 60) return trf("{n} min ago", { n: minutes });
+  return minutes < 1440 ? trf("{n} h ago", { n: Math.floor(minutes / 60) }) : dayLabel(at);
+}
+// A count of tokens as the core and the desktop write it: 950, 24k, 1.2M.
+function tokenCount(n) {
+  if (n >= 1e6) {
+    const tenths = Math.floor((n + 50000) / 100000);
+    return tenths % 10 === 0 ? `${tenths / 10}M` : `${Math.floor(tenths / 10)}.${tenths % 10}M`;
+  }
+  return n >= 1000 ? `${Math.floor((n + 500) / 1000)}k` : String(n);
+}
+// A session's last compaction, in the desktop's words: "Compacted 3 min ago: 182k → 24k".
+function compactedWords(agent, c) {
+  const vars = { when: ago(c.at), provider: agent.provider ? providerLabel(agent.provider.kind) : agent.runs_on };
+  const counted = c.before != null && c.after != null;
+  if (counted) Object.assign(vars, { before: tokenCount(c.before), after: tokenCount(c.after) });
+  if (c.how === "notes") return trf(counted ? "Started afresh with notes {when}: {before} → {after}" : "Started afresh with notes {when}", vars);
+  if (c.how === "provider") return trf(counted ? "Compacted by {provider} by itself {when}: {before} → {after}" : "Compacted by {provider} by itself {when}", vars);
+  return trf(counted ? "Compacted {when}: {before} → {after}" : "Compacted {when}", vars);
+}
+// The context's lines in an agent's details: how full it is with Compact now (owners), whether
+// it's compacting, the last compaction, and when it compacts by itself.
+function contextFacts(agent, session, channel) {
+  const held = compactHeld(agent, session);
+  const compact = isOwner() ? el("button", { type: "button", class: "ghost small", id: "about-compact", disabled: Boolean(held), title: held || tr("Shorten its context now, before its next turn"),
+    onclick: () => compactAgent(agent.id, channel) }, tr("Compact now")) : null;
+  const usage = session?.usage ? trf("Context: {used} / {size} tokens", { used: tokens(session.usage.used), size: tokens(session.usage.size) }) : null;
+  return [
+    usage || compact ? el("div", { class: "fact compact-row" }, icon("brain", 15), el("span", { class: "grow" }, usage || tr("Context")), compact) : null,
+    session?.compacting ? el("div", { class: "fact", id: "about-compacting" }, compactingLine()) : null,
+    session?.compacted ? fact("history", compactedWords(agent, session.compacted)) : null,
+    // Why it won't compact by itself takes the place of when it would, as on the desktop.
+    agent.compact_off ? el("div", { class: "fact muted", id: "about-compact-off" }, icon("info", 15), el("span", {}, agent.compact_off))
+      : fact("clock", agent.compact_at == null ? tr("Never compacts by itself") : trf("Compacts by itself at {n}% full", { n: agent.compact_at })),
+  ];
+}
 
 function openChannel(id) {
   if (!id) return;
@@ -3145,9 +3217,10 @@ function working(channel) {
   const waiting = inBrowser(channel);
   const busyRows = busyIn(channel)
     .filter((s) => !s.streaming && !channel.permissions.some((p) => p.agent === s.agent) && !waiting.some((n) => n.agent === s.agent))
-    .map((s) => el("div", { class: "working" }, agentFace(s.agent, 32), el("div", { class: "bubble" },
-      el("span", { class: "typing" }, el("i"), el("i"), el("i")),
-      s.status === "Starting" ? trf("Starting {name}…", { name: agentName(s.agent) }) : trf("{name} is working…", { name: agentName(s.agent) }),
+    .map((s) => el("div", { class: "working", id: s.compacting ? `compacting-${s.agent}` : null }, agentFace(s.agent, 32), el("div", { class: "bubble" },
+      s.compacting ? el("span", { class: "mark spinner" }) : el("span", { class: "typing" }, el("i"), el("i"), el("i")),
+      s.status === "Starting" ? trf("Starting {name}…", { name: agentName(s.agent) })
+        : s.compacting ? [el("strong", {}, agentName(s.agent)), " · ", tr("Compacting its context")] : trf("{name} is working…", { name: agentName(s.agent) }),
       s.queued ? ` · ${trn(s.queued, "{n} more waiting", "{n} more waiting")}` : "")));
   // Agents that stopped mid-work twice and wait for someone to start them again.
   const stoppedRows = channel.sessions.filter((s) => s.status === "Stopped" && s.queued > 0)
@@ -4665,6 +4738,32 @@ function agentDialog(agent, preset) {
   const showReview = () => { reviewPart.hidden = !isolated.checked; };
   isolated.addEventListener("change", showReview);
   showReview();
+  // When Rtveli compacts its context by itself, as the desktop's editor: a choice of two radios,
+  // at a percent stepped by 5 (stepping picks it), or never.
+  const clampAt = (n) => Math.min(95, Math.max(10, n));
+  let compactValue = clampAt(agent?.compact_at ?? 80);
+  const compactAt = el("input", { id: "agent-compact-at", type: "radio", name: "agent-compact" });
+  const compactNever = el("input", { id: "agent-compact-never", type: "radio", name: "agent-compact" });
+  compactNever.checked = agent ? agent.compact_at == null : false;
+  compactAt.checked = !compactNever.checked;
+  const compactWords = el("span", {});
+  const less = el("button", { type: "button", class: "stepper", id: "agent-compact-at-less", title: tr("Less full"), "aria-label": tr("Less full") }, "−");
+  const more = el("button", { type: "button", class: "stepper", id: "agent-compact-at-more", title: tr("Fuller"), "aria-label": tr("Fuller") }, "+");
+  const showCompact = () => {
+    compactWords.textContent = trf("When it's {n}% full", { n: compactValue });
+    less.disabled = compactValue <= 10;
+    more.disabled = compactValue >= 95;
+  };
+  const step = (by) => { compactValue = clampAt(compactValue + by); compactAt.checked = true; showCompact(); };
+  less.addEventListener("click", () => step(-5));
+  more.addEventListener("click", () => step(5));
+  showCompact();
+  const compactPart = el("div", {},
+    el("label", { id: "agent-compact-label" }, tr("Compact its context")),
+    el("div", { id: "agent-compact", class: "compact-choice", role: "radiogroup", "aria-labelledby": "agent-compact-label" },
+      el("div", { class: "compact-at" }, el("label", { class: "check" }, compactAt, " ", compactWords), less, more),
+      el("label", { class: "check" }, compactNever, " ", tr("Never by itself"))),
+    el("p", { class: "help" }, tr("Long conversations get slow and costly. Rtveli shortens the agent's context between turns, with the provider's own compact where it has one, or by having the agent write notes and start afresh.")));
   const servers = mcpEditor(agent?.mcp_servers || []);
   let created = null;
   // Until someone types a folder, a new agent's follows its name, like the desktop app's form.
@@ -4692,6 +4791,7 @@ function agentDialog(agent, preset) {
     el("label", { class: "check" }, browser, " ", tr("Can use the browser")),
     el("p", { class: "help" }, tr("It opens pages in the browser beside the chat, reads them, clicks and types, to check what it builds: you see it there. Pages on this computer open at once; another site asks you first.")),
     browsePart,
+    compactPart,
     ...servers.elements,
     agent ? deleteButton("agent-delete", tr("Delete agent"), trf("Delete {name} and its chat? Press again", { name: agent.name }), async () => {
       await api("/api/command", { method: "POST", body: JSON.stringify({ command: "delete_agent", agent: agent.id }) });
@@ -4710,6 +4810,7 @@ function agentDialog(agent, preset) {
       browse: browser.checked && browse.checked,
       // Kept as it was while it has no branch of its own: it runs one at a time then anyway.
       threads_at_once: isolated.checked ? Math.min(8, Math.max(1, Math.round(Number(atOnce.value) || 3))) : (agent?.threads_at_once ?? 3),
+      compact_at: compactNever.checked ? null : compactValue,
     };
     provider.check();
     fallback.check();

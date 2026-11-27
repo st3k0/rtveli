@@ -137,7 +137,7 @@ struct ThreadScreen: View {
         thread.sessions.first { $0.agent == thread.agent }?.status.isBusy == true
     }
 
-    /// Rename, put away or bring back, and (owners) delete. Not while it works.
+    /// Rename, put away or bring back, and (owners) compact its context and delete. Not while it works.
     private func menu(_ info: ThreadInfo) -> some View {
         Menu {
             Button {
@@ -169,6 +169,20 @@ struct ThreadScreen: View {
                 .disabled(info.isUnderWay)
             }
             if store.snapshot?.isOwner == true {
+                // The thread's own session: its context, not the main chat's.
+                let held = compactHeld(name: store.snapshot?.agentName(info.agent) ?? "", session: info.sessions.first { $0.agent == info.agent }, briefly: true)
+                Button {
+                    Task { await store.run(.compactAgent(channel: info.channel, agent: info.agent, thread: info.id)) }
+                } label: {
+                    Label {
+                        Text(tr("Compact its context"))
+                        if let held { Text(held) }
+                    } icon: {
+                        Image(systemName: "arrow.down.right.and.arrow.up.left")
+                    }
+                }
+                .disabled(held != nil)
+                .accessibilityIdentifier("menu-compact")
                 Button(role: .destructive) {
                     deleting = true
                 } label: {
@@ -256,7 +270,9 @@ private struct ThreadStrip: View {
         switch thread.state {
         case .waiting: return store.snapshot?.threadLine(thread) ?? ""
         case .asking: return trf("{name} asks you something", ["name": name])
-        default: return session?.status == .starting || session == nil ? name + " · " + tr("Starting") : name + " · " + tr("Working")
+        default:
+            if session?.compacting == true { return name + " · " + tr("Compacting its context") }
+            return session?.status == .starting || session == nil ? name + " · " + tr("Starting") : name + " · " + tr("Working")
         }
     }
 }

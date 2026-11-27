@@ -9,6 +9,7 @@ mod branches;
 mod browse;
 mod budgets;
 mod checks;
+mod compaction;
 mod edits;
 mod export;
 mod files;
@@ -52,6 +53,7 @@ use rtveli_store::{Store, StoreError};
 
 pub use self::asides::{SideQuestion, SideState};
 pub use self::browse::BrowseWork;
+pub use self::compaction::{CompactHow, Compaction};
 pub use self::pages::{PageCall, site_of, site_rule};
 pub use self::queue::{Waiting, WaitingKind, WorkId};
 use self::team::Team;
@@ -135,6 +137,8 @@ pub struct Core {
     /// Sessions whose program stopped mid-work, and how many times in a row: one restart is
     /// automatic, then a person decides.
     crashes: HashMap<SessionKey, u8>,
+    /// Compactions waiting to run, each session's last, and agents whose window is unknown.
+    compactions: compaction::Compactions,
     /// Sessions asking a provider for its models ([`Core::load_models`]).
     probes: HashMap<ProviderKind, rtveli_agents::Session>,
     /// Side questions people asked agents, with their sessions while they answer.
@@ -241,6 +245,7 @@ impl Core {
             plan_usage: HashMap::new(),
             waking: Vec::new(),
             crashes: HashMap::new(),
+            compactions: compaction::Compactions::default(),
             probes: HashMap::new(),
             asides: HashMap::new(),
             checks: checks::Checks::default(),
@@ -473,7 +478,9 @@ impl Core {
                 && !self.plan_waiting(*key)
                 && self.live.get(key).is_none_or(|l| l.status() != Status::Stopped)
         };
-        self.live.values().any(|l| l.status().is_busy()) || self.queue.keys().any(about_to_run)
+        self.live.values().any(|l| l.status().is_busy())
+            || self.queue.keys().any(about_to_run)
+            || self.compactions.wanted().any(about_to_run)
     }
 
     // Changing
@@ -566,6 +573,7 @@ impl Core {
                 Ok(outcome)
             }
             Command::PauseAgent { agent, paused } => self.pause_agent(agent, paused),
+            Command::CompactAgent { channel, agent, thread } => self.compact_now(SessionKey { agent, channel, thread }),
             Command::ForkChannel { channel, message, name } => self.fork_channel(channel, message, name),
             Command::SetBudget { budget } => {
                 self.set_budget(budget)?;
@@ -892,6 +900,7 @@ fn normalized_agent(spec: &AgentSpec) -> AgentSpec {
         browser: spec.browser,
         browse: spec.browse,
         threads_at_once: spec.threads_at_once,
+        compact_at: spec.compact_at,
     }
 }
 

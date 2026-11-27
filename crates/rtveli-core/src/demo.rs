@@ -42,6 +42,7 @@ pub fn seed(core: &mut Core, program: &Path, folder: &Path) -> Result<(), CoreEr
             browser: false,
             browse: false,
             threads_at_once: AgentSpec::THREADS_AT_ONCE,
+            compact_at: Some(AgentSpec::COMPACT_AT),
         };
         match core.execute(Command::CreateAgent { spec })? {
             Outcome::AgentCreated(id) => Ok(id),
@@ -193,6 +194,7 @@ mod tests {
             browser: false,
             browse: false,
             threads_at_once: AgentSpec::THREADS_AT_ONCE,
+            compact_at: Some(AgentSpec::COMPACT_AT),
         }
     }
 

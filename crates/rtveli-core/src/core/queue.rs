@@ -261,7 +261,8 @@ impl Core {
     }
 
     /// Take `item`, a person's message, out of the queue and into the turn its agent is on, as
-    /// steering. An agent that isn't working starts it next instead: there's nothing to steer.
+    /// steering. An agent that isn't working (or is compacting) starts it next instead: there's
+    /// nothing to steer.
     pub(super) fn steer_queued(
         &mut self,
         channel: ChannelId,
@@ -270,7 +271,8 @@ impl Core {
     ) -> Result<Outcome, CoreError> {
         let (key, at) = self.queued_in(channel, item, thread)?;
         let live = self.live.get(&key);
-        let working = live.is_some_and(|l| l.is_working());
+        // A compaction takes no steering: the message goes first in line, to follow it.
+        let working = live.is_some_and(|l| l.is_working() && l.compaction.is_none());
         if working && live.is_some_and(|l| l.run.is_some()) {
             return Err(CoreError::StepNotSteerable { name: self.agent_ref(key.agent).name });
         }
@@ -301,7 +303,12 @@ impl Core {
         if !changed {
             return Ok(Outcome::Done);
         }
-        let keys: Vec<SessionKey> = self.queue.keys().filter(|k| k.agent == agent).copied().collect();
+        let mut keys: Vec<SessionKey> = self.queue.keys().filter(|k| k.agent == agent).copied().collect();
+        for key in self.compactions_waiting(agent) {
+            if !keys.contains(&key) {
+                keys.push(key);
+            }
+        }
         let text = if paused {
             format!("{name} is paused: the turn under way finishes, and nothing new starts until {name} is resumed.")
         } else {
