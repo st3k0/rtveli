@@ -350,10 +350,23 @@ private struct ThreadComposer: View {
     let name: String
     let working: Bool
 
+    @State private var selection: TextSelection?
+    @State private var dictator = Dictator()
     @FocusState private var typing: Bool
 
     private var text: Binding<String> {
         Binding(get: { store.threadDrafts[target] ?? "" }, set: { store.threadDrafts[target] = $0 })
+    }
+
+    /// Where the caret is, only while it still points into the text: the box is emptied from
+    /// outside when a message goes (as `Composer.caret`).
+    private var caret: Binding<TextSelection?> {
+        Binding(
+            get: {
+                guard let selection, case .selection(let range) = selection.indices else { return nil }
+                return range.upperBound <= (store.threadDrafts[target] ?? "").endIndex ? selection : nil
+            },
+            set: { selection = $0 })
     }
 
     private var canSend: Bool { !(store.threadDrafts[target] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -370,8 +383,8 @@ private struct ThreadComposer: View {
         let canSend = canSend && locked == nil
         VStack(alignment: .leading, spacing: 6) {
             VStack(alignment: .leading, spacing: 8) {
-                TextField(trf("Message {name} in this thread", ["name": name]), text: text,
-                          prompt: locked.map { Text(ownersOnlyLine($0)) }, axis: .vertical)
+                TextField(trf("Message {name} in this thread", ["name": name]), text: text, selection: caret,
+                          prompt: locked.map { Text(ownersOnlyLine($0)) } ?? (dictator.state.isListening ? Text(tr("Listening…")) : nil), axis: .vertical)
                     .font(Theme.text)
                     .disabled(locked != nil)
                     .lineLimit(1...6)
@@ -412,6 +425,10 @@ private struct ThreadComposer: View {
                         .accessibilityHint(trf("Add this to what {name} is doing now, without stopping it", ["name": name]))
                         .accessibilityIdentifier("thread-steer")
                     }
+                    if locked == nil {
+                        DictateButton(dictator: dictator, box: text, caret: caret)
+                            .accessibilityIdentifier("thread-dictate")
+                    }
                     Button(action: send) {
                         Image(systemName: "arrow.up").font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
                             .frame(width: 30, height: 30)
@@ -427,11 +444,14 @@ private struct ThreadComposer: View {
             .boxed(Theme.cardRadius)
             .contentShape(Rectangle())
             .onTapGesture { typing = true }
+            DictationHint(dictator: dictator)
             Text(note).font(Theme.small).foregroundStyle(store.threadHint?.target == target ? Theme.warn : Theme.faint)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 4)
         }
         .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 8)
+        .onChange(of: target) { dictator.abort() }
+        .onDisappear { dictator.abort() }
     }
 
     private var note: String {
@@ -445,11 +465,13 @@ private struct ThreadComposer: View {
 
     private func send() {
         guard canSend, locked == nil else { return }
+        selection = nil
         Task { await store.send(in: target) }
     }
 
     private func steer() {
         guard canSend, locked == nil else { return }
+        selection = nil
         Task { await store.steer(in: target) }
     }
 

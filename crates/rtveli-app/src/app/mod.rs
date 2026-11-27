@@ -65,7 +65,7 @@ pub use browser::{Browser, PageEvent, Pages};
 pub use changes::{BranchAction, ChangesView};
 pub use chat::{AGENT_LINK, ContextMenu, MenuTarget, Opener, Said, THUMBNAIL_WIDTH};
 pub use drafts::Draft;
-pub use keys::{ChatRef, SHORTCUTS};
+pub use keys::{ChatRef, DICTATION, SHORTCUTS};
 pub use market::{MarketTab, MarketView};
 pub use memory::MemoryForm;
 pub use palette::{Item, Palette, Target};

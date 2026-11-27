@@ -132,6 +132,15 @@ demo each time, a server's or the desktop app's: it expects the demo's empty cha
 - **After adding a target or a build setting,** change `project.yml` and run `xcodegen` in `ios/`
   (`brew install xcodegen`). Files added to `Rtveli/` need nothing: the folder is the target.
 
+The microphone beside Send, in a chat's message box and a thread's, dictates a message with
+Apple's speech recognition, in the app's language and on the phone itself where the phone can.
+The words go in at the caret as you speak, and nothing is sent until you press Send. Press the
+microphone again to stop; it also stops after a two-second pause (five before your first words)
+or after a minute. The first time, iOS asks twice: for the microphone, to hear you, and for speech
+recognition, to turn what you say into text (iOS asks for that on its own because, where a phone
+can't do it itself, Apple's servers do). Refuse either and the box says how to turn them on, with
+**Open Settings**. Where the phone has no recognizer for the language, there's no microphone.
+
 ## Known limits
 
 - **No push notifications.** The server can't wake a phone, so you're told of things only while the

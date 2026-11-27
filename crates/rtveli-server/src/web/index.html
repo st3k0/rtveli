@@ -104,10 +104,12 @@
             <button id="stop" type="button" class="ghost" hidden>Stop</button>
             <button id="aside-send" type="button" class="ghost icon" data-icon="message-circle-question" aria-label="Ask on the side" hidden></button>
             <button id="steer-send" type="button" class="ghost steer" hidden></button>
+            <button id="dictate" type="button" class="ghost icon dictate" data-icon="mic" title="Dictate" aria-label="Dictate" aria-pressed="false" hidden></button>
             <button id="send" type="submit" class="send" data-icon="arrow-up" title="Send (Return)" aria-label="Send"></button>
           </div>
         </form>
         <p id="hint" class="send-hint" hidden></p>
+        <p id="dictate-hint" class="route dictate-hint" hidden></p>
         <!-- Who the message goes to, under the box where it has the whole width. -->
         <p id="route" class="route"></p>
       </div>

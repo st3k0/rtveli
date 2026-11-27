@@ -48,6 +48,8 @@ NAMES = [
     "download", "upload", "play",
     # Threads
     "messages-square",
+    # Dictating a message
+    "mic",
     # Secrets
     "key-round", "eye", "eye-off",
 ]

@@ -91,3 +91,50 @@ fn saving_the_agent_form_keeps_the_fields_it_does_not_show() {
         r#"{"name":"Rusa","access":"full_access","asked_by":"owners","later":7}"#
     );
 }
+
+#[test]
+fn dictated_words_go_in_at_the_caret_with_a_space_either_side() {
+    let script = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/web/app.js")).unwrap();
+    let start = script.find("function dictated(").expect("app.js has dictated()");
+    let end = start + script[start..].find("\n}\n").expect("dictated() ends") + 2;
+    let program = format!(
+        "{}\n\
+         const show = (r) => r.text.slice(0, r.caret) + \"|\" + r.text.slice(r.caret);\n\
+         console.log([\n\
+           show(dictated(\"\", \" fix the test \", \"\")),\n\
+           show(dictated(\"@Rusa\", \"fix the test\", \"\")),\n\
+           show(dictated(\"@Rusa \", \"fix\", \"please\")),\n\
+           show(dictated(\"Ask\", \"Rusa\", \".\")),\n\
+           show(dictated(\"a \", \"  \", \"b\")),\n\
+         ].join(\"\\n\"));",
+        &script[start..end]
+    );
+    let Ok(out) = Command::new("node").arg("-e").arg(program).output() else {
+        eprintln!("node isn't installed: not checked");
+        return;
+    };
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        "fix the test|\n@Rusa fix the test|\n@Rusa fix| please\nAsk Rusa|.\na |b"
+    );
+}
+
+#[test]
+fn dictation_listens_in_the_browsers_region_of_the_pages_language() {
+    let script = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/web/app.js")).unwrap();
+    let start = script.find("function dictationLang(").expect("app.js has dictationLang()");
+    let end = start + script[start..].find("\n}\n").expect("dictationLang() ends") + 2;
+    let program = format!(
+        "{}\n\
+         console.log([dictationLang(\"en\", \"en-GB\"), dictationLang(\"en\", \"en\"), dictationLang(\"ka\", \"en-US\"),\n\
+           dictationLang(\"en\", \"eng-XX\"), dictationLang(\"\", \"de-DE\")].join(\" \"));",
+        &script[start..end]
+    );
+    let Ok(out) = Command::new("node").arg("-e").arg(program).output() else {
+        eprintln!("node isn't installed: not checked");
+        return;
+    };
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "en-GB en ka en de-DE");
+}

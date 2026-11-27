@@ -4,7 +4,7 @@ use rtveli_i18n::tr;
 use rune::{El, ScrollSpec, col, row, text};
 use rune_kit::{Dialog, Kit, ScrollBar};
 
-use crate::app::{App, SHORTCUTS};
+use crate::app::{App, DICTATION, SHORTCUTS};
 
 pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
     if !app.shortcuts {
@@ -13,7 +13,7 @@ pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
     // A sheet over the window: solid, whatever its Transparency.
     let k = &super::style::solid(k);
     let mut list = col().key("shortcut-list").w_full().gap(2.0).px(6.0).pb(10.0);
-    for (i, (keys, what)) in SHORTCUTS.iter().enumerate() {
+    for (i, (keys, what)) in SHORTCUTS.iter().chain(DICTATION.iter()).enumerate() {
         let keys = self::keys(&tr(keys));
         list = list.child(
             row()
