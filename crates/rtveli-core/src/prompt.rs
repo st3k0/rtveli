@@ -466,6 +466,17 @@ pub(crate) fn history_line(message: &Message, reader: &Agent) -> Option<String> 
             let line = outcome.line(&who, title, summary);
             format!("[{} (in its thread)]", clip(&line))
         }
+        // Only that it was asked and answered: the value is never in a message.
+        MessageBody::SecretAsk { name, why, answer, .. } => match answer {
+            Some(answer) if answer.kept => {
+                format!("[{who} asked for the secret {name}: {} ({} let it use the one there)]", clip(why), answer.by)
+            }
+            Some(answer) if answer.set => {
+                format!("[{who} asked for the secret {name}: {} ({} set it)]", clip(why), answer.by)
+            }
+            Some(answer) => format!("[{who} asked for the secret {name}: {} ({} said no)]", clip(why), answer.by),
+            None => format!("[{who} asked for the secret {name}: {} (no answer yet)]", clip(why)),
+        },
         MessageBody::Question { text, answer, .. } => match answer {
             Some(answer) => format!("[{who} asked: {} ({} answered: {})]", clip(text), answer.by, clip(&answer.text)),
             None => format!("[{who} asked: {} (no answer yet)]", clip(text)),

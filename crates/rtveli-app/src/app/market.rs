@@ -2,11 +2,13 @@
 //! skills to add, from the catalog shipped with Rtveli. Adding goes through the same commands as
 //! the agent editor and Settings, so it works on a server too.
 
+use std::collections::{BTreeMap, HashSet};
+
 use rtveli_core::Command;
-use rtveli_core::model::AgentId;
+use rtveli_core::model::{AgentId, SecretValue};
 use rune::TextEdit;
 
-use super::{App, Pane};
+use super::{App, Pane, scope_with, value_field};
 
 /// Which listings the Marketplace shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -30,6 +32,15 @@ pub struct MarketView {
     pub open: Option<String>,
     /// The agents chosen for the open app.
     pub picked: Vec<AgentId>,
+    /// Values typed for the keys the open app needs that aren't set, by name. They go once the
+    /// app is added or its card closes.
+    pub secrets: BTreeMap<String, TextEdit>,
+    /// The key whose value shows as typed.
+    pub revealed: Option<String>,
+    /// Keys already set, kept for other agents, that the picked agents shouldn't get too.
+    pub unshared: HashSet<String>,
+    /// Why the open app wasn't added, in the core's words.
+    pub error: Option<String>,
 }
 
 impl App {
@@ -58,12 +69,18 @@ impl App {
 
     pub fn set_market_tab(&mut self, tab: MarketTab) {
         self.market.tab = tab;
-        self.market.open = None;
+        if let Some(open) = self.market.open.clone() {
+            self.toggle_market_app(&open);
+        }
     }
 
     /// Open an app's card to choose agents for it, or close it again.
     pub fn toggle_market_app(&mut self, id: &str) {
         self.market.picked.clear();
+        self.market.secrets.clear();
+        self.market.revealed = None;
+        self.market.unshared.clear();
+        self.market.error = None;
         self.market.open = if self.market.open.as_deref() == Some(id) { None } else { Some(id.to_string()) };
     }
 
@@ -86,22 +103,72 @@ impl App {
             .collect()
     }
 
-    /// Add the app's server to each agent chosen that doesn't have it yet.
+    /// The field for a key the open app needs.
+    pub fn market_secret(&mut self, name: &str) -> &mut TextEdit {
+        self.market.secrets.entry(name.to_string()).or_insert_with(value_field)
+    }
+
+    pub fn toggle_market_secret_shown(&mut self, name: &str) {
+        let shown = self.market.revealed.as_deref() == Some(name);
+        self.market.revealed = (!shown).then(|| name.to_string());
+    }
+
+    /// Let the picked agents use a key that's kept for others, or not.
+    pub fn toggle_market_share(&mut self, name: &str) {
+        if !self.market.unshared.remove(name) {
+            self.market.unshared.insert(name.to_string());
+        }
+    }
+
+    /// Add the app to the agents chosen, in one step with the keys it needs: those typed are
+    /// saved for those agents, and those kept for others are shared with them unless unticked.
+    /// If a key can't be saved, nothing is added.
     pub fn add_app(&mut self, id: &str) {
         let Some(app) = rtveli_core::catalog().app(id) else { return };
-        let has = self.agents_with_app(id);
-        for agent in std::mem::take(&mut self.market.picked) {
-            if has.contains(&agent) {
-                continue;
+        let agents = self.market.picked.clone();
+        if agents.is_empty() {
+            return;
+        }
+        let vault = self.core.secrets();
+        let mut first = Vec::new();
+        let mut typed = BTreeMap::new();
+        for name in &app.needs {
+            let value = self.market.secrets.get(name).map(|t| t.text.trim().to_string()).unwrap_or_default();
+            match vault.iter().find(|s| &s.name == name) {
+                // One that can't be read is set again for these agents too.
+                Some(secret) if secret.unreadable && !value.is_empty() => first.push(Command::SetSecret {
+                    name: name.clone(),
+                    value: SecretValue::new(value),
+                    scope: scope_with(&secret.scope, &agents),
+                }),
+                Some(secret)
+                    if !secret.unreadable
+                        && !self.market.unshared.contains(name)
+                        && agents.iter().any(|&a| !secret.scope.allows(a)) =>
+                {
+                    first.push(Command::ScopeSecret { secret: secret.id, scope: scope_with(&secret.scope, &agents) })
+                }
+                Some(_) => {}
+                None if !value.is_empty() => {
+                    typed.insert(name.clone(), SecretValue::new(value));
+                }
+                None => {}
             }
-            let Some(mut spec) = self.core.agent(agent).map(|a| a.spec.clone()) else { continue };
-            spec.mcp_servers.push(app.mcp.clone());
-            if let Err(e) = self.core.execute(Command::UpdateAgent { agent, spec }) {
-                self.error = Some(e.to_string());
+        }
+        for command in first {
+            if let Err(e) = self.core.execute(command) {
+                self.market.error = Some(e.to_string());
+                self.market.revealed = None;
                 return;
             }
         }
-        self.market.open = None;
+        if let Err(e) = self.core.execute(Command::AddApp { app: id.to_string(), agents, secrets: typed }) {
+            self.market.error = Some(e.to_string());
+            self.market.revealed = None;
+            return;
+        }
+        tracing::info!(app = id, "added an app from the Marketplace");
+        self.toggle_market_app(id);
     }
 
     /// Whether the workspace has a skill by the catalog skill's name.

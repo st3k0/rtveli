@@ -53,7 +53,12 @@ impl Team {
         if in_thread {
             env.push((ENV_THREAD.into(), "1".into()));
         }
-        McpServer::Stdio { name: SERVER_NAME.into(), command: self.program.clone(), args: self.args.clone(), env }
+        McpServer::Stdio {
+            name: SERVER_NAME.into(),
+            command: self.program.clone(),
+            args: self.args.clone(),
+            env: env.into(),
+        }
     }
 }
 
@@ -72,7 +77,10 @@ impl Core {
                 }
                 continue;
             }
-            let result = self.run_tool(&call.token, &call.tool, &call.arguments);
+            // Whatever the agent passes is kept or posted with secrets' values hidden.
+            let mut arguments = call.arguments.clone();
+            super::secrets::redact_value(&self.secrets.redactor, &mut arguments);
+            let result = self.run_tool(&call.token, &call.tool, &arguments);
             if let Err(why) = &result {
                 tracing::info!(tool = call.tool, "team tool refused: {why}");
             }
@@ -130,6 +138,7 @@ impl Core {
                     .unwrap_or_default();
                 self.ask_person(key, text("question")?, options)
             }
+            tools::ASK_FOR_SECRET => self.ask_for_secret(key, text("name")?, text("why")?),
             tools::SEARCH_MESSAGES => self.search_by_agent(key, text("query")?),
             tools::PROPOSE_PLAN => {
                 let steps: Vec<String> = args

@@ -11,9 +11,13 @@ use rtveli_core::{Command, Outcome, SessionEvent};
 use crate::app::App;
 
 pub(crate) mod kinds;
+pub(crate) mod secrets;
 pub(crate) mod threads;
 pub(crate) mod triggers;
 pub use kinds::{workflow_kinds, workflow_kinds_narrow, workflow_split, workflow_split_live, workflow_waiting_wait};
+pub use secrets::{
+    agent_editor_key_new, market_keys, secret_ask, secrets, secrets_edit, secrets_empty, secrets_restored,
+};
 pub use threads::{thread_narrow, thread_pane, threads};
 pub use triggers::{
     workflow_fields, workflow_github, workflow_github_problem, workflow_github_run, workflow_run_from, workflow_start,
@@ -208,6 +212,13 @@ pub const SCENES: &[Scene] = &[
     ("plan-first", plan_first),
     ("several", several),
     ("market", market),
+    ("market-keys", market_keys),
+    ("secrets", secrets),
+    ("secrets-empty", secrets_empty),
+    ("secrets-restored", secrets_restored),
+    ("secrets-edit", secrets_edit),
+    ("secret-ask", secret_ask),
+    ("agent-editor-key-new", agent_editor_key_new),
     ("drafts", drafts),
     ("pinned", pinned),
 ];
@@ -299,6 +310,15 @@ pub fn needs(app: &mut App) {
             mcp_server: None,
         }),
     );
+    let ask = MessageBody::SecretAsk {
+        name: "GITHUB_TOKEN".into(),
+        why: "To open the pull request for the booking fix.".into(),
+        exists: false,
+        answer: None,
+    };
+    if let Err(e) = core(app).post_as(harvest, rusa, ask) {
+        panic!("preview ask: {e}");
+    }
     let spec = TaskSpec { title: "Fix the failing booking test".into(), assignee: Some(rusa), ..TaskSpec::default() };
     if let Ok(Outcome::TaskCreated(task)) = app.core.execute(Command::CreateTask { spec }) {
         let _ = app.core.execute(Command::MoveTask { task, status: TaskStatus::Review });

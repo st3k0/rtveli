@@ -300,6 +300,46 @@ fn echo_turn<W: Write>(
             .collect();
         agent.say(&format!(" Servers: {}.", names.join(", ")))?;
     }
+    // `[headers]`: the headers each MCP server at an address was given.
+    if text.contains("[headers]") {
+        let servers: Vec<String> = state
+            .mcp_servers
+            .iter()
+            .filter(|s| s.get("type").and_then(Value::as_str) == Some("http"))
+            .map(|s| {
+                let headers: Vec<String> = s["headers"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|h| format!("{}: {}", h["name"].as_str().unwrap_or("?"), h["value"].as_str().unwrap_or("")))
+                    .collect();
+                format!("{} [{}]", s["name"].as_str().unwrap_or("?"), headers.join("; "))
+            })
+            .collect();
+        agent.say(&format!(" Headers: {}.", servers.join(", ")))?;
+    }
+    // `[env NAME]`: NAME as this program's environment has it, and as each MCP server started by
+    // command was given it.
+    for rest in text.split("[env ").skip(1) {
+        let Some((name, _)) = rest.split_once(']') else { continue };
+        let mine = std::env::var(name).unwrap_or_else(|_| "unset".into());
+        let servers: Vec<String> = state
+            .mcp_servers
+            .iter()
+            .filter(|s| s.get("type").and_then(Value::as_str) != Some("http"))
+            .map(|s| {
+                let given = s["env"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|var| var["name"].as_str() == Some(name))
+                    .and_then(|var| var["value"].as_str())
+                    .unwrap_or("unset");
+                format!("{}={given}", s["name"].as_str().unwrap_or("?"))
+            })
+            .collect();
+        agent.say(&format!(" Env {name}={mine}; servers: {}.", servers.join(", ")))?;
+    }
     let mut stop = "end_turn";
     if text.contains("permission") {
         stop = run_with_permission(agent, lines, "t1", "Run `ls`", " Ran it.", " Skipped it.")?;

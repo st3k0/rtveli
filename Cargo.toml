@@ -31,6 +31,8 @@ notify-rust = "4"
 qrcodegen = "1.8"
 getrandom = "0.4"
 jiff = "1"
+# Sealing the vault's secrets (AES-256-GCM). Already in the tree through rustls.
+ring = { version = "0.17", default-features = false }
 rusqlite = { version = "0.43", features = ["bundled"] }
 sha2 = "0.11"
 # Unpacking Browse's release archive (a .tgz), which Rtveli downloads itself.

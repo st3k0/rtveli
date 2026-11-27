@@ -34,9 +34,9 @@ private func changed(_ messages: [Message], epoch: UInt64 = 7, rev: UInt64) -> C
 @Test func theFixturesChangesMergeAsTheCoresDo() throws {
     let view = ChannelView(try decode(ChannelMessages.self, "channel_complete"))
     let merged = try #require(view.merging(try decode(ChannelMessages.self, "channel_changes")))
-    #expect(merged.messages.count == 22 && merged.rev == 42)
+    #expect(merged.messages.count == 24 && merged.rev == 42)
     #expect(merged.messages[17].body.text == "Reading the diff. It looks right.")
-    #expect(merged.messages[21].id == 130)
+    #expect(merged.messages[23].id == 130)
 }
 
 @Test func anotherRunOfTheServerStartsOver() throws {
@@ -120,6 +120,16 @@ private func changed(_ messages: [Message], epoch: UInt64 = 7, rev: UInt64) -> C
         Alert(channel: 1, title: "Harvest notes needs your approval", body: "Approve or reject it in #harvest."),
     ])
     #expect(watch.alerts(for: next).isEmpty, "told once")
+
+    // Dato asks an owner for a key; a member isn't told, since only an owner can set it.
+    var key = next
+    key.secretAsks.append(SecretAsk(channel: 3, agent: 2, message: 140, name: "STRIPE_KEY", why: "To refund the order."))
+    var member = watch
+    key.me?.role = .member
+    #expect(member.alerts(for: key).isEmpty)
+    key.me?.role = .owner
+    #expect(watch.alerts(for: key) == [Alert(channel: 3, title: "Dato asks for STRIPE_KEY", body: "To refund the order.")])
+    next = key
 
     // News in #harvest while Rusa still works: told once her turn is over, not before.
     var busy = next
@@ -345,7 +355,7 @@ private func until(_ done: @MainActor () -> Bool) async {
     let (store, server, _) = try await signedIn()
     store.open(1)
     await until { store.views[1] != nil }
-    #expect(store.views[1]?.messages.count == 21)
+    #expect(store.views[1]?.messages.count == 23)
     #expect(store.channel?.name == "harvest")
 
     // The streamed reply grows and another entry arrives: only what changed is asked for.
@@ -357,8 +367,8 @@ private func until(_ done: @MainActor () -> Bool) async {
         state.messages[1]?.rev = 131
     }
     server.signal()
-    await until { store.views[1]?.messages.count == 22 }
-    #expect(store.views[1]?.messages.suffix(3).map(\.id) == [119, 120, 130])
+    await until { store.views[1]?.messages.count == 24 }
+    #expect(store.views[1]?.messages.suffix(3).map(\.id) == [121, 122, 130])
     #expect(store.views[1]?.messages.first { $0.id == 119 }?.body.text == "Reading the diff. It looks right.")
     #expect(server.asked.contains("messages 1 since 117"))
 
@@ -414,7 +424,7 @@ private func until(_ done: @MainActor () -> Bool) async {
     #expect(server.commands.isEmpty, "not while the app is in the background")
     store.isLooking = true
     await until { !server.commands.isEmpty }
-    #expect(server.commands == [.markRead(channel: 1, message: 120)])
+    #expect(server.commands == [.markRead(channel: 1, message: 122)])
     server.signal()
     await until { server.asked.filter { $0 == "state" }.count > 3 }
     #expect(server.commands.count == 1, "once per message")
@@ -733,25 +743,20 @@ private func until(_ done: @MainActor () -> Bool) async {
     let (store, server, _) = try await signedIn()
     #expect(store.views[1] == nil)
     await store.markChatRead(1)
-    #expect(server.commands.last == .markRead(channel: 1, message: 120))
+    #expect(server.commands.last == .markRead(channel: 1, message: 122))
     #expect(server.asked.contains("messages 1 whole"), "a chat not held is fetched for its last message")
 }
 
-@Test @MainActor func addingAnAppSendsOneUpdatePerAgentWithoutIt() async throws {
+@Test @MainActor func addingAnAppSendsOneCommandForTheAgentsPicked() async throws {
     let (store, server, _) = try await signedIn()
     let app = CatalogApp(
         id: "time", name: "Time", about: "", publisher: "", homepage: "", mcp: McpServer(name: "time", source: "uvx mcp-server-time"))
     #expect(await store.addApp(app, to: [1, 2]))
-    #expect(server.commands.count == 2)
-    guard case .updateAgent(1, let spec) = server.commands.first else {
-        Issue.record("expected an update to Rusa")
-        return
-    }
-    #expect(spec.mcpServers.last == app.mcp && spec.name == "Rusa")
+    #expect(server.commands == [.addApp(app: "time", agents: [1, 2])], "one command adds it to both")
 
     server.change { $0.refusal = .refused("No.") }
     #expect(await store.addApp(app, to: [1, 2]) == false)
-    #expect(server.commands.count == 3, "after a refusal the rest aren't sent")
+    #expect(server.commands.count == 2)
     #expect(store.banner == "No.")
 }
 

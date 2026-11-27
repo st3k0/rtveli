@@ -31,6 +31,7 @@ mod panes;
 mod plan;
 mod rail;
 mod rules;
+mod secret_ask;
 mod settings;
 mod shortcuts;
 mod sidebar;

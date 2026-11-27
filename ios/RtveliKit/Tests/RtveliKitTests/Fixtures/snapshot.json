@@ -752,6 +752,55 @@
   ],
   "tasks": [],
   "hooks": [],
+  "secrets": [
+    {
+      "id": 1,
+      "name": "GITHUB_TOKEN",
+      "scope": {
+        "kind": "all"
+      },
+      "hint": "••••9f2c",
+      "set_by": "Mirian",
+      "updated_at": 1762851600000,
+      "unreadable": false,
+      "next_start": [
+        1
+      ]
+    },
+    {
+      "id": 2,
+      "name": "OPENAI_API_KEY",
+      "scope": {
+        "kind": "agents",
+        "agents": [
+          2
+        ]
+      },
+      "hint": "••••",
+      "set_by": "Mirian",
+      "updated_at": 1762819200000,
+      "unreadable": true
+    }
+  ],
+  "secrets_gone": [
+    {
+      "name": "STRIPE_KEY",
+      "held_by": [
+        1
+      ]
+    }
+  ],
+  "app_secrets": [
+    {
+      "app": "context7",
+      "environment": [
+        "CONTEXT7_URL"
+      ],
+      "missing": [
+        "CONTEXT7_API_KEY"
+      ]
+    }
+  ],
   "needs": [
     {
       "kind": "permission",
@@ -797,6 +846,21 @@
       "message": 133,
       "text": "Quote every field, or only those with commas?",
       "thread": 5
+    },
+    {
+      "kind": "secret",
+      "channel": 1,
+      "agent": 1,
+      "message": 121,
+      "name": "SENTRY_AUTH_TOKEN",
+      "why": "To read the crash reports for the export bug.",
+      "exists": true,
+      "scope": {
+        "kind": "agents",
+        "agents": [
+          2
+        ]
+      }
     },
     {
       "kind": "browser",

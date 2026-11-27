@@ -168,6 +168,10 @@ impl App {
         if self.close_floating_details() {
             return true;
         }
+        if self.pane == Pane::Settings && self.secrets.form.is_some() {
+            self.cancel_secret();
+            return true;
+        }
         if self.pane == Pane::WorkflowEditor && self.workflow_escape() {
             return true;
         }

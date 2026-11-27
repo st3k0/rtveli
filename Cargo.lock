@@ -3815,6 +3815,7 @@ dependencies = [
  "directories",
  "getrandom 0.4.3",
  "jiff",
+ "ring",
  "rtveli-agents",
  "rtveli-hub",
  "rtveli-model",
@@ -3825,6 +3826,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

@@ -34,12 +34,15 @@ pub(crate) struct Program {
 }
 
 impl Program {
-    /// Start `program args…` in `cwd`. Every JSON line it prints goes to `dispatch`; when it
-    /// exits, waiting requests fail and [`SessionEvent::Exited`] is emitted.
+    /// Start `program args…` in `cwd`, with `env` added to its environment. Every JSON line it
+    /// prints goes to `dispatch`; when it exits, waiting requests fail and
+    /// [`SessionEvent::Exited`] is emitted. What it says on stderr is kept and logged with
+    /// `env`'s values hidden.
     pub(crate) fn start(
         program: &str,
         args: &[String],
         cwd: &Path,
+        env: &crate::Env,
         emit: &Emit,
         dispatch: impl Fn(&Conn, &Emit, &Value) + Send + 'static,
     ) -> io::Result<Program> {
@@ -51,6 +54,7 @@ impl Program {
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
         let mut child = command
             .args(args)
+            .envs(env.iter())
             .current_dir(&cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -69,8 +73,10 @@ impl Program {
 
         {
             let tail = tail.clone();
+            let redactor = env.redactor();
             thread::Builder::new().name("agent-stderr".into()).spawn(move || {
                 for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                    let line = redactor.redact(&line).into_owned();
                     tracing::debug!(target: "rtveli_agents::agent_stderr", "{line}");
                     let mut tail = lock(&tail);
                     if tail.len() == STDERR_TAIL {
@@ -183,7 +189,9 @@ mod tests {
         let script = format!("sleep 60 & echo $! > {}; wait", pid_file.display());
         let (tx, _events) = mpsc::channel();
         let emit = Emit::new(tx, Arc::new(|| {}));
-        let program = Program::start("sh", &["-c".into(), script], dir.path(), &emit, |_, _, _| {}).unwrap();
+        let program =
+            Program::start("sh", &["-c".into(), script], dir.path(), &crate::Env::default(), &emit, |_, _, _| {})
+                .unwrap();
         let start = std::time::Instant::now();
         while !pid_file.exists() {
             assert!(start.elapsed() < Duration::from_secs(5), "the helper never started");

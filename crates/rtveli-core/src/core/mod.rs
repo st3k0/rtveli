@@ -25,6 +25,7 @@ mod pulls;
 mod queue;
 mod reads;
 mod rules;
+mod secrets;
 mod skills;
 mod spend;
 mod tasks;
@@ -114,6 +115,11 @@ pub struct Core {
     rules: Vec<rtveli_model::PermissionRule>,
     /// Skills, by name.
     skills: Vec<rtveli_model::Skill>,
+    /// The Marketplace's catalog: the one shipped, unless a test gives another.
+    catalog: &'static rtveli_model::Catalog,
+    /// The vault's key, and its secrets with the values that opened.
+    vault: crate::vault::Vault,
+    secrets: secrets::Secrets,
     /// The task board, oldest first.
     tasks: Vec<rtveli_model::Task>,
     /// Webhooks that put tasks on it.
@@ -209,6 +215,9 @@ impl Core {
             rules: store.rules()?,
             memories: store.memories()?,
             skills: store.skills()?,
+            catalog: crate::catalog(),
+            vault: crate::vault::Vault::open(files),
+            secrets: secrets::Secrets::default(),
             tasks: store.tasks()?,
             hooks: store.hooks()?,
             reads: store.reads()?.into_iter().map(|(reader, channel, message)| ((reader, channel), message)).collect(),
@@ -251,6 +260,7 @@ impl Core {
             commands_run: 0,
             wake: Arc::new(Mutex::new(wake)),
         };
+        core.load_secrets()?;
         core.reload_channels()?;
         core.load_threads()?;
         core.load_branches();
@@ -299,6 +309,11 @@ impl Core {
         if let Err(e) = spawned {
             tracing::error!("no clock, so schedules only run when something else happens: {e}");
         }
+    }
+
+    /// Use a Marketplace catalog other than the one shipped (tests).
+    pub fn set_catalog(&mut self, catalog: &'static rtveli_model::Catalog) {
+        self.catalog = catalog;
     }
 
     /// Use a time zone other than the computer's, for schedules (tests).
@@ -646,6 +661,16 @@ impl Core {
                 None => self.mark_read(channel, message).map(done),
             },
             Command::PinChat { channel, pinned } => self.pin_chat(channel, pinned).map(done),
+            Command::SetSecret { name, value, scope } => self.set_secret(&name, &value, &scope).map(done),
+            Command::ScopeSecret { secret, scope } => self.scope_secret(secret, &scope).map(done),
+            Command::RenameSecret { secret, name } => self.rename_secret(secret, &name).map(done),
+            Command::DeleteSecret { secret } => self.delete_secret(secret).map(done),
+            Command::AnswerSecretAsk { channel, message, answer } => {
+                self.answer_secret_ask(channel, message, &answer)?;
+                self.flush();
+                Ok(Outcome::Done)
+            }
+            Command::AddApp { app, agents, secrets } => self.add_app(&app, &agents, &secrets),
             Command::Remember { agent, text } => self.remember(agent, &text).map(|_| Outcome::Done),
             Command::Forget { memory } => self.forget(memory).map(done),
             Command::CreateSkill { spec } => self.create_skill(&spec).map(|_| Outcome::Done),
@@ -748,8 +773,9 @@ impl Core {
         self.drop_worktree(id);
         self.store.delete_agent(id)?;
         self.agents.retain(|a| a.id != id);
-        // Its threads went with it in the store.
+        // Its threads went with it in the store, and it left its secrets' scopes.
         self.threads.retain(|t| t.thread.agent != id);
+        self.load_secrets()?;
         self.reload_channels()?;
         self.prune_batches();
         tracing::info!(agent = %id, "agent deleted");
@@ -851,6 +877,14 @@ fn normalized_agent(spec: &AgentSpec) -> AgentSpec {
             .map(|s| rtveli_model::McpServerSpec {
                 name: s.name.trim().to_string(),
                 source: s.source.trim().to_string(),
+                headers: s
+                    .headers
+                    .iter()
+                    .map(|h| rtveli_model::McpHeader {
+                        name: h.name.trim().to_string(),
+                        value: h.value.trim().to_string(),
+                    })
+                    .collect(),
             })
             .collect(),
         needs_review: spec.needs_review,

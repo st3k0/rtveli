@@ -207,7 +207,7 @@ enum Phase {
 /// A running (or just exited) agent session.
 pub(crate) struct Live {
     /// `None` for a session that exists only through [`Core::apply_event`] (previews, tests).
-    session: Option<Session>,
+    pub(super) session: Option<Session>,
     phase: Phase,
     /// A prompt is out and its turn hasn't ended.
     working: bool,
@@ -266,6 +266,10 @@ pub(crate) struct Live {
     /// Messages after `seen` the session already has, steered into a turn as it ran: the next
     /// prompt doesn't bring them again.
     pub(super) told: Vec<MessageId>,
+    /// When it was made: a secret changed after its program started reaches it next time.
+    pub(super) started_at: rtveli_model::Timestamp,
+    /// Streamed text held back while it could be the start of a secret's value.
+    held: super::secrets::Held,
 }
 
 /// What people steered an agent's running turn with: words sent into it that the provider hasn't
@@ -328,6 +332,8 @@ impl Live {
             attempt_card: None,
             steering: Steering::default(),
             told: Vec::new(),
+            started_at: rtveli_model::Timestamp::now(),
+            held: super::secrets::Held::default(),
         }
     }
 
@@ -803,9 +809,13 @@ impl Core {
             None => self.store.saved_session(key.agent, key.channel)?,
         };
         let saved = saved.filter(|s| s.provider == provider.kind().id());
+        // The secrets it may have, in its program's environment and its own MCP servers'; a chat
+        // API looks its key up there first.
+        let env = self.env_for(agent.id);
         let mut launch = Launch::for_provider(&provider, &place)?
             .with_effort(agent.spec.effort)
-            .with_resume(saved.as_ref().map(|s| s.session_id.clone()));
+            .with_resume(saved.as_ref().map(|s| s.session_id.clone()))
+            .with_env(env.clone());
         // Its own MCP servers, read before the team's token is handed out so a bad one fails
         // first, and given after Rtveli's. Chat-only providers take none.
         let own: Vec<rtveli_agents::McpServer> = if provider.has_tools() {
@@ -819,7 +829,8 @@ impl Core {
             && provider.has_tools()
         {
             let new = rtveli_hub::new_token().map_err(|e| CoreError::Io(e.to_string()))?;
-            launch = launch.with_mcp_server(team.server(&new, pages, key.thread.is_some()));
+            launch =
+                launch.with_mcp_server(Core::without_secrets(team.server(&new, pages, key.thread.is_some()), &env));
             team.tokens.insert(new.clone(), key);
             token = Some(new);
         }
@@ -827,7 +838,8 @@ impl Core {
         if agent.spec.uses_browse() && provider.has_tools() {
             match self.browse_program() {
                 Some(program) => {
-                    launch = launch.with_mcp_server(rtveli_agents::browse::server(program));
+                    launch =
+                        launch.with_mcp_server(Core::without_secrets(rtveli_agents::browse::server(program), &env));
                     browser = true;
                 }
                 None => {
@@ -843,7 +855,9 @@ impl Core {
             }
         }
         for server in own {
-            launch = launch.with_mcp_server(server);
+            if let Some(server) = self.ready_server(key, server, &env) {
+                launch = launch.with_mcp_server(server);
+            }
         }
         let session = match rtveli_agents::spawn(&launch, self.waker()) {
             Ok(session) => session,
@@ -1320,6 +1334,8 @@ impl Core {
     }
 
     fn apply(&mut self, key: SessionKey, event: SessionEvent) -> Result<(), StoreError> {
+        // Secrets' values never go further than here, whatever the agent sent.
+        let event = super::secrets::redact_event(&self.secrets.redactor, event);
         let agent = self.agent_ref(key.agent);
         let team_tools = self.team.is_some();
         let ruling = match &event {
@@ -1332,7 +1348,13 @@ impl Core {
             return Ok(());
         };
         let store = &self.store;
+        let redactor = &self.secrets.redactor;
         let by_agent = || Author::Agent(agent.clone());
+        if live.held.kind().is_some_and(|kind| super::secrets::ends_text(&event, kind))
+            && let Some((kind, text)) = live.held.release()
+        {
+            conversation.stream(store, &agent, kind, &text)?;
+        }
         match event {
             SessionEvent::Starting => live.phase = Phase::Starting,
             SessionEvent::Ready { session_id, resumed } => {
@@ -1355,8 +1377,18 @@ impl Core {
                     }
                 }
             }
-            SessionEvent::MessageChunk(text) => conversation.stream(store, &agent, Stream::Reply, &text)?,
-            SessionEvent::ThoughtChunk(text) => conversation.stream(store, &agent, Stream::Thought, &text)?,
+            SessionEvent::MessageChunk(text) => {
+                let shown = live.held.take(redactor, Stream::Reply, &text);
+                if !shown.is_empty() {
+                    conversation.stream(store, &agent, Stream::Reply, &shown)?;
+                }
+            }
+            SessionEvent::ThoughtChunk(text) => {
+                let shown = live.held.take(redactor, Stream::Thought, &text);
+                if !shown.is_empty() {
+                    conversation.stream(store, &agent, Stream::Thought, &shown)?;
+                }
+            }
             // A turn that plans changes nothing: an edit stops it.
             SessionEvent::ToolCall(call) if live.planning && super::plans::changes_files(&call) && !live.tripped => {
                 live.tripped = true;

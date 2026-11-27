@@ -34,15 +34,23 @@ public enum Market {
         return snapshot.agents.filter { agent in agent.spec?.mcpServers.contains { $0.name.lowercased() == name } ?? false }
     }
 
-    /// What adds an app to the agents picked: each one's settings, sent whole with the app's
-    /// server after its own. An agent that already calls it is skipped, so none gets it twice.
-    public static func adding(_ app: CatalogApp, to picked: [AgentID], in snapshot: Snapshot) -> [Command] {
+    /// What adds an app to the agents picked, in one step: the core adds its server after each
+    /// one's own, and keeps the keys typed for it (`secrets`) for those agents. An agent that
+    /// already calls it, or isn't there, is left out, so none gets it twice; nil when none is left.
+    public static func adding(
+        _ app: CatalogApp, to picked: [AgentID], in snapshot: Snapshot, secrets: [String: String] = [:]
+    ) -> Command? {
         let has = Set(agents(with: app, in: snapshot).map(\.id))
-        return picked.compactMap { id in
-            guard !has.contains(id), var spec = snapshot.agent(id)?.spec else { return nil }
-            spec.mcpServers.append(app.mcp)
-            return .updateAgent(agent: id, spec: spec)
-        }
+        let agents = picked.filter { !has.contains($0) && snapshot.agent($0) != nil }
+        guard !agents.isEmpty else { return nil }
+        return .addApp(app: app.id, agents: agents, secrets: secrets)
+    }
+
+    /// The variables an app reads that are set nowhere, as the server last said (owners only:
+    /// a member hears nothing, so nothing is missing).
+    public static func missing(_ app: CatalogApp, in snapshot: Snapshot) -> [String] {
+        guard let stand = snapshot.appSecrets(for: app.id) else { return [] }
+        return app.needs.filter { !stand.isSet($0) }
     }
 
     /// Whether the workspace already has a skill by this name.

@@ -18,6 +18,7 @@ use crate::{poll, scenes, ui};
 
 mod canvas_multi;
 mod run_path;
+mod secrets;
 mod split;
 mod threads;
 mod triggers;
@@ -2596,7 +2597,7 @@ fn what_waits_on_you_is_answered_from_one_page() {
     assert_eq!(rt.state.pane, Pane::Needs);
     assert_on_screen(&rt, &["needs", "needs-holding", "needs-over", "rail-needs", "rail-needs-count", "left"]);
     let needs = rt.state.core.needs();
-    assert_eq!(needs.len(), 4, "{needs:?}");
+    assert_eq!(needs.len(), 5, "{needs:?}");
     assert_eq!(rt.state.notifier.sent(), [], "what was there when the window opened isn't news");
 
     // Each kind, answered where it's listed; the chat that holds it never opens.
@@ -2620,6 +2621,13 @@ fn what_waits_on_you_is_answered_from_one_page() {
                 press(&mut rt, &format!("need-approval-{}{step}-approve", run.0));
                 let status = rt.state.core.active_run(*workflow).map(|r| r.status);
                 assert_eq!(status, Some(RunStatus::Running), "approved: on to the next step");
+            }
+            Need::Secret { channel, message, .. } => {
+                press(&mut rt, &format!("need-secret-{}-no", message.0));
+                let declined = rt.state.core.messages(*channel).iter().any(|m| {
+                    m.id == *message && matches!(&m.body, MessageBody::SecretAsk { answer: Some(a), .. } if !a.set)
+                });
+                assert!(declined, "No declines it");
             }
             Need::Review { task, .. } => {
                 press(&mut rt, &format!("need-review-{}-done", task.0));
@@ -2658,7 +2666,7 @@ fn a_question_is_answered_in_words_or_opened_in_its_chat() {
     };
     let answer = format!("need-question-{}-answer", message.0);
     press(&mut rt, &answer);
-    assert_eq!(rt.state.core.needs().len(), 4, "nothing typed, nothing answered");
+    assert_eq!(rt.state.core.needs().len(), 5, "nothing typed, nothing answered");
     set(&mut rt, |app| {
         app.answers.insert(message, TextEdit::new("Keep the last two"));
     });
@@ -2993,7 +3001,7 @@ fn every_screen_shows_its_words_translated() {
             || (scene, said) == ("permission", "Reject")
             || (scene, said) == ("activity", "You")
             // The Marketplace's listings are the catalog's names, as written there.
-            || (scene == "market" && rtveli_core::catalog().apps.iter().any(|a| a.name == said))
+            || (scene.starts_with("market") && rtveli_core::catalog().apps.iter().any(|a| a.name == said))
     };
     rtveli_i18n::use_marked();
     let mut plain = Vec::new();

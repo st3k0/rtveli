@@ -17,6 +17,8 @@ pub struct BackupView {
     pub error: Option<String>,
     /// A backup chosen to restore, waiting for the second press.
     pub restoring: Option<PathBuf>,
+    /// Secrets the last restore brought back without their values, to set again.
+    pub unreadable: usize,
 }
 
 /// "2026-11-09 0130", in the computer's time zone: for folder names.
@@ -44,6 +46,7 @@ impl App {
         };
         match core.backup(&folder) {
             Ok(BackupMade { folder, files, .. }) => {
+                self.backup.unreadable = 0;
                 self.backup.done = Some(trn(
                     files as u64,
                     "Backed up, with {n} attached file, to {folder}.",
@@ -113,6 +116,8 @@ impl App {
         }
         match restored {
             Ok(aside) => {
+                // Backups don't carry values: what came back has to be set again.
+                self.backup.unreadable = self.core.secrets().iter().filter(|s| s.unreadable).count();
                 self.backup.done = Some(trf(
                     "Restored. What was here before is kept in {folder}.",
                     &[("folder", &aside.display().to_string())],

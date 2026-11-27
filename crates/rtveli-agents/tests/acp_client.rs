@@ -19,6 +19,7 @@ fn launch(program: impl Into<String>, cwd: impl Into<std::path::PathBuf>) -> Lau
         model: None,
         effort: None,
         resume: None,
+        env: Default::default(),
     })
 }
 
@@ -137,6 +138,7 @@ fn start_with(model: Option<&str>, args: &[&str]) -> Session {
         effort: None,
         model: model.map(String::from),
         resume: None,
+        env: Default::default(),
     });
     spawn(&launch, Arc::new(|| {})).unwrap_or_else(|e| panic!("spawn: {e}"))
 }
@@ -184,4 +186,62 @@ fn a_missing_folder_is_an_error_not_a_panic() {
     let launch = launch("true", "/rtveli/no/such/folder");
     let err = spawn(&launch, Arc::new(|| {})).err().map(|e| e.to_string()).unwrap_or_default();
     assert!(err.contains("/rtveli/no/such/folder"), "{err}");
+}
+
+#[test]
+fn the_program_and_its_mcp_servers_get_the_env_they_are_given() {
+    use rtveli_agents::{Env, McpServer};
+    let var = |name: &str, value: &str| (name.to_string(), value.to_string());
+    let launch = Launch::Acp(AcpLaunch {
+        program: env!("CARGO_BIN_EXE_fake_agent").into(),
+        args: vec![],
+        cwd: std::env::temp_dir(),
+        mcp_servers: vec![
+            McpServer::Stdio {
+                name: "own".into(),
+                command: "/bin/true".into(),
+                args: vec![],
+                env: Env::new([var("VAULT_TOKEN", "for-the-server")]),
+            },
+            McpServer::Stdio { name: "plain".into(), command: "/bin/true".into(), args: vec![], env: Env::default() },
+        ],
+        model: None,
+        effort: None,
+        resume: None,
+        env: Env::new([var("VAULT_TOKEN", "for-the-program")]),
+    });
+    let session = spawn(&launch, Arc::new(|| {})).unwrap();
+    session.send(SessionCommand::Prompt("[env VAULT_TOKEN] [env RTVELI_TEST_NOT_SET]".into()));
+    let reply: String = turn(&session)
+        .iter()
+        .filter_map(|e| if let SessionEvent::MessageChunk(t) = e { Some(t.as_str()) } else { None })
+        .collect();
+    assert!(reply.contains("Env VAULT_TOKEN=for-the-program; servers: own=for-the-server, plain=unset."), "{reply}");
+    assert!(reply.contains("Env RTVELI_TEST_NOT_SET=unset;"), "{reply}");
+}
+
+#[test]
+fn an_address_gets_its_headers() {
+    use rtveli_agents::{Env, McpServer};
+    let launch = Launch::Acp(AcpLaunch {
+        program: env!("CARGO_BIN_EXE_fake_agent").into(),
+        args: vec!["--mcp-http".into()],
+        cwd: std::env::temp_dir(),
+        mcp_servers: vec![McpServer::Http {
+            name: "github".into(),
+            url: "https://api.githubcopilot.com/mcp/".into(),
+            headers: Env::new([("Authorization".to_string(), "Bearer ghp-filled".to_string())]),
+        }],
+        model: None,
+        effort: None,
+        resume: None,
+        env: Env::default(),
+    });
+    let session = spawn(&launch, Arc::new(|| {})).unwrap();
+    session.send(SessionCommand::Prompt("[headers]".into()));
+    let reply: String = turn(&session)
+        .iter()
+        .filter_map(|e| if let SessionEvent::MessageChunk(t) = e { Some(t.as_str()) } else { None })
+        .collect();
+    assert!(reply.contains("Headers: github [Authorization: Bearer ghp-filled]."), "{reply}");
 }

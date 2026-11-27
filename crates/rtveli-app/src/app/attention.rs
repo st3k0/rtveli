@@ -79,6 +79,9 @@ impl App {
     /// The window gained or lost focus.
     pub fn focus_changed(&mut self, focused: bool) {
         self.focused = focused;
+        if !focused {
+            self.hide_secret_values(false);
+        }
         self.mark_read();
     }
 
@@ -158,6 +161,19 @@ impl App {
                             } else {
                                 text.clone()
                             },
+                        },
+                    ),
+                    // Only an owner can answer one, so only owners hear of it.
+                    Need::Secret { channel, agent, name, why, .. } if self.core.place().can_manage() => (
+                        *channel,
+                        *agent,
+                        format!("secret: {name}"),
+                        Alert {
+                            title: trf(
+                                "{agent} asks for {secret}",
+                                &[("agent", &self.agent_name(*agent)), ("secret", name)],
+                            ),
+                            body: why.clone(),
                         },
                     ),
                     Need::PageSite { channel, agent, site } => (

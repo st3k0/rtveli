@@ -10,7 +10,8 @@ What it does today: sign in (paste a link, scan its QR code, or open a `rtveli:/
 chats (swipe one to the right or hold it to **Pin** it at the top, with the same pins as your other
 clients), drafts that stay with each chat on the phone between launches, a chat with replies streaming in, steps, diffs, handoffs and checkpoints, permission
 questions, workflow approvals (with a note when you reject one), agents' questions and plans,
-attachments, `@` mentions, Stop, and notifications while the app is open or just left. Under the
+an agent's ask for a secret ("Rusa asks for GITHUB_TOKEN": owners answer **Set**, **Keep**,
+**Replace** or **No**, and members see "Waiting for an owner."), attachments, `@` mentions, Stop, and notifications while the app is open or just left. Under the
 message box, **Plan first**, **Ask
 several** (in a channel, then **Keep this one** or **Keep and merge** on the attempts card) and,
 for a message to one agent, the model that answers it. While the one agent a message goes to is
@@ -31,13 +32,18 @@ stands, such as **Waiting until 09:12** on a Wait step, and what started it, **S
 #42 Fix the booking time**, with **Open on GitHub** in its menu, or **Started at step 3 by hand**
 for a run started part-way on the desktop or the web; and a button to start it, always at the first step), usage (the last thirty days, budgets, who spent it) and the people
 here; the rings at the top of the list show how much of each provider's plan is left, and open
-every window of it. The drawer also opens the **Marketplace** (apps to add to agents, ready-made
-agents to start from, skills), and Settings has **Help**: the documentation, reporting a problem,
-and what's new. Holding a chat, an agent or a workflow opens its menu, as a right-click does on the
+every window of it. The drawer also opens the **Marketplace** (apps to add to agents, with which
+of the keys each needs are set or missing; ready-made agents to start from; skills), and Settings
+has **Help**: the documentation, reporting a problem, and what's new. For owners, Settings also
+has **Secrets**: the list (each name with `••••` and its last four characters, who can use it, and
+"Set it again" for one whose value can't be read), adding one (a name, a value hidden unless you
+tap the eye, and **Every agent** or chosen agents), tapping one to replace its value, and swiping
+to delete it. Holding a chat, an agent or a workflow opens its menu, as a right-click does on the
 desktop; owners can edit an agent (its look, name, instructions, provider, model, folder, branch
 and planning; the rest stays as it was) or a channel from that menu or the details' … menu. Not yet: the task board, branch
 review (and merging a thread), editing workflows (and their templates, import, export and **Run
-from this step**), budgets and people; for threads, the **Threads at once** setting, the threads
+from this step**), budgets and people; renaming a secret, changing who can use it, and typing a Marketplace app's
+missing keys as you add it (the phone points to Settings → Secrets); for threads, the **Threads at once** setting, the threads
 in a chat's details and the strip's rows for them.
 
 ## Layout

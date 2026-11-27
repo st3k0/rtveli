@@ -574,6 +574,18 @@ const short = (at) => (sameDay(at, Date.now()) ? clock(at) : dayLabel(at));
 
 function render() {
   const data = state.data;
+  // A field that outlives the redraw (a secret's value, the vault's editor) keeps the focus and
+  // the caret it had, unless the redraw put the focus somewhere on purpose.
+  const held = document.activeElement !== document.body ? document.activeElement : null;
+  const caret = held && typeof held.selectionStart === "number" ? [held.selectionStart, held.selectionEnd] : null;
+  drawPage(data);
+  if (held && held.isConnected && (document.activeElement === document.body || document.activeElement == null)) {
+    held.focus({ preventScroll: true });
+    if (caret) held.setSelectionRange(...caret);
+  }
+  sweepSecrets();
+}
+function drawPage(data) {
   settleApprovals();
   const unread = data.channels.reduce((sum, c) => sum + (c.unread || 0), 0);
   document.title = unread ? `(${unread}) Rtveli` : "Rtveli";
@@ -725,12 +737,13 @@ function rowButton(current, onclick, face, name, tag, when, line, marker, unread
 // Settings' parts, in the list's place while Settings is open.
 const SETTINGS_TABS = [
   ["general", mark("General"), "palette"], ["workspace", mark("Workspace"), "server"], ["providers", mark("Providers"), "plug"],
-  ["skills", mark("Skills"), "sparkles"], ["memory", mark("Team memory"), "brain"], ["permissions", mark("Permissions"), "shield-check"],
+  ["secrets", mark("Secrets"), "key-round"], ["skills", mark("Skills"), "sparkles"], ["memory", mark("Team memory"), "brain"], ["permissions", mark("Permissions"), "shield-check"],
   ["webhooks", mark("Webhooks"), "webhook"], ["activity", mark("Activity"), "history"], ["about", mark("About"), "info"],
 ];
-const settingsTabs = () => SETTINGS_TABS.filter(([id]) => !["webhooks", "activity"].includes(id) || isOwner());
-// Parts that read from the server when they open.
-const loadTab = (id) => (id === "activity" ? loadActivity() : null);
+const settingsTabs = () => SETTINGS_TABS.filter(([id]) => !["secrets", "webhooks", "activity"].includes(id) || isOwner());
+// Parts that read from the server when they open; Secrets reads the Marketplace's apps, to say
+// which need a secret.
+const loadTab = (id) => (id === "activity" ? loadActivity() : id === "secrets" ? loadCatalog() : null);
 const settingsTab = () => (settingsTabs().some(([id]) => id === state.settingsTab) ? state.settingsTab : "general");
 
 function renderSidebar(data) {
@@ -1412,6 +1425,253 @@ function browserRow(data) {
     browseButton(data, "browser-setup"));
 }
 
+// Secrets: API keys and tokens kept in the vault by name, given to the agents each may use.
+// A value lives only in its field: a node kept across redraws by key (never in `state`, drafts or
+// storage), as the thread's box is, until it's sent or let go; then it's emptied and dropped.
+// Once saved, a value is never put back in a field.
+// It's a text field drawn masked, not a password field: browsers offer to save what's typed in a
+// password field whatever `autocomplete` says, and a key isn't a sign-in. Where a browser can't
+// mask text, it falls back to a password field marked for password managers to leave alone.
+const secretFields = new Map();
+const MASKED_TEXT = typeof CSS !== "undefined" && CSS.supports("-webkit-text-security", "disc");
+function secretField(key, { placeholder = "", onEnter = null, onInput = null } = {}) {
+  let f = secretFields.get(key);
+  if (!f) {
+    const input = el("input", {
+      id: key, type: MASKED_TEXT ? "text" : "password", autocomplete: MASKED_TEXT ? "off" : "new-password", spellcheck: "false", autocapitalize: "off",
+      "data-secret": "", "data-1p-ignore": "", "data-lpignore": "true", "data-bwignore": "", "data-form-type": "other",
+    });
+    const eye = el("button", { type: "button", class: "ghost icon secret-eye", id: `${key}-show` });
+    f = { input, eye, onEnter, onInput, masked: true, wrap: el("div", { class: "secret-field" }, input, eye) };
+    eye.addEventListener("click", () => maskSecret(f, !f.masked));
+    input.addEventListener("input", () => f.onInput?.());
+    // Enter presses the area's primary button, when it may be pressed.
+    input.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" || event.isComposing) return;
+      event.preventDefault();
+      f.onEnter?.();
+    });
+    secretFields.set(key, f);
+    maskSecret(f, true);
+  }
+  f.onEnter = onEnter;
+  f.onInput = onInput;
+  f.input.placeholder = placeholder;
+  return f.wrap;
+}
+function maskSecret(f, masked) {
+  f.masked = masked;
+  if (MASKED_TEXT) f.input.classList.toggle("masked", masked);
+  else f.input.type = masked ? "password" : "text";
+  const label = masked ? tr("Show") : tr("Hide");
+  f.eye.title = label;
+  f.eye.setAttribute("aria-label", label);
+  f.eye.replaceChildren(icon(masked ? "eye" : "eye-off", 15));
+}
+// What's typed, trimmed at both ends (a pasted key often ends in a line break); "" for nothing.
+const secretValue = (key) => (secretFields.get(key)?.input.value || "").trim();
+function dropSecret(key) {
+  const f = secretFields.get(key);
+  if (!f) return;
+  f.input.value = "";
+  secretFields.delete(key);
+}
+// Fields no longer on the page let go of what was typed in them; the vault's editor goes with its page.
+function sweepSecrets() {
+  for (const [key, f] of secretFields) if (!f.wrap.isConnected) dropSecret(key);
+  if (secretEditor && !secretEditor.node.isConnected) secretEditor = null;
+}
+// A value shown while typing is hidden again when the window loses the focus.
+window.addEventListener("blur", () => { for (const f of secretFields.values()) maskSecret(f, true); });
+
+// A name as the vault keeps it, and what's wrong with it, as the core says (`Secret::validate_name`).
+const RESERVED_SECRETS = ["PATH", "HOME", "USER", "SHELL"];
+const secretName = (text) => text.trim().replace(/[ -]/g, "_").replace(/[a-z]/g, (c) => c.toUpperCase());
+function secretNameProblem(name, except) {
+  if (!name) return null;
+  if (!/^[A-Z_][A-Z0-9_]*$/.test(name) || name.length > 64) return tr("A name uses capital letters, digits and _, and doesn't start with a digit.");
+  if (RESERVED_SECRETS.includes(name) || name.startsWith("RTVELI_")) return trf("{name} is set by the system. Pick another name.", { name });
+  if ((state.data.secrets || []).some((s) => s.name === name && s.id !== except)) return trf("A secret named “{name}” already exists.", { name });
+  return null;
+}
+const secretNamed = (name) => (state.data?.secrets || []).find((s) => s.name === name);
+const scopeAllows = (scope, agent) => scope.kind === "all" || (scope.agents || []).includes(agent);
+// Two names joined, and how many more.
+function someNames(names) {
+  if (names.length <= 2) return names.join(", ");
+  return trn(names.length - 2, "{names} and {count} more", "{names} and {count} more", { names: names.slice(0, 2).join(", "), count: names.length - 2 });
+}
+// Who may use a secret, in words, and whether that says nobody can.
+function scopeWords(scope) {
+  if (scope.kind === "all") return [tr("Every agent"), false];
+  const names = (scope.agents || []).map((id) => agentOf(id)?.name).filter(Boolean);
+  return names.length ? [someNames(names), false] : [tr("No agent can use it"), true];
+}
+// Sends a command and waits for the core's answer, which a refusal throws.
+const command = (body) => api("/api/command", { method: "POST", body: JSON.stringify(body) });
+
+// Settings → Secrets (owners): the vault's list, and one editor open at a time, below the list
+// for a new secret or in an edited one's place. Its parts outlive a redraw: what's typed stays.
+let secretEditor = null;
+let secretSaved = null;
+function secretsParts(data) {
+  const list = [...(data.secrets || [])].sort((a, b) => (b.unreadable - a.unreadable) || a.name.localeCompare(b.name));
+  const unreadable = list.filter((s) => s.unreadable).length;
+  const intro = el("div", { class: "settings-row note secrets-intro", id: "secrets-intro" }, el("div", {},
+    el("div", {}, tr("Keys and tokens your agents use. Rtveli keeps them encrypted on the server and never shows a value again after you save it.")),
+    el("div", {}, tr("An agent gets the ones it may use, and so do its MCP servers, the next time it starts. Backups leave them out."))));
+  const editing = secretEditor?.editing;
+  const done = secretSaved ? el("p", { class: "secret-done", id: "secret-done" }, trf("{name} is saved. Agents get it the next time they start.", { name: secretSaved })) : null;
+  if (!list.length && !secretEditor) {
+    return [el("div", { class: "settings-card" }, intro), done, el("div", { class: "welcome", id: "secrets-nothing" },
+      el("span", { class: "tile big" }, icon("key-round", 22)),
+      el("div", { class: "heading" }, tr("No secrets yet")),
+      el("div", { class: "hint" }, tr("Add the API keys and tokens your agents and apps need, instead of setting environment variables.")),
+      el("button", { class: "primary", id: "secret-new", onclick: () => openSecretEditor(null) }, icon("plus", 14), tr("Add a secret")))];
+  }
+  const rows = list.map((s) => (editing === s.id ? secretEditor.node : secretRow(s)));
+  const foot = editing === "new" ? secretEditor.node
+    : el("div", { class: "settings-row" }, el("button", { id: "secret-new", class: "with-icon", onclick: () => openSecretEditor(null) }, icon("plus", 14), tr("Add a secret")));
+  return [
+    el("div", { class: "settings-card" }, intro),
+    unreadable ? el("p", { class: "secrets-unreadable", id: "secrets-unreadable" }, icon("circle-alert", 14),
+      el("span", {}, trn(unreadable, "{count} secret needs setting again. Agents that use it start without it.", "{count} secrets need setting again. Agents that use them start without them.", { count: unreadable }))) : null,
+    el("section", {}, el("h3", {}, tr("Secrets")), el("div", { class: "settings-card", id: "secrets" }, ...rows, foot)),
+    done,
+  ];
+}
+
+// What uses a secret, for its Delete button's help: agents whose API key it is, and apps that read it.
+function secretUsers(name) {
+  const lines = state.data.agents.filter((a) => a.provider?.kind === "open_ai" && a.provider.api_key_env === name)
+    .map((a) => trf("{name}'s API key comes from it.", { name: a.name }));
+  const apps = (market.catalog?.apps || []).filter((app) => app.needs.includes(name) && agentsWithApp(app).length);
+  return [...lines, ...apps.map((app) => trf("{app} needs it.", { app: app.name }))];
+}
+
+function secretRow(s) {
+  const [scope, nobody] = scopeWords(s.scope);
+  const meta = s.unreadable
+    ? el("div", { class: "secret-meta warn-text", title: tr("Backups leave values out, and a value saved on another computer can't be read on this one.") },
+      icon("circle-alert", 13), el("span", {}, tr("Its value can't be read here. Set it again.")))
+    : el("div", { class: "note secret-meta" }, `${s.hint} · `, el("span", { class: nobody ? "warn-text" : null }, scope),
+      ` · ${trf("Set by {name}, {when}", { name: s.set_by, when: short(s.updated_at) })}`);
+  const help = [tr("Agents lose it from their next start."), ...secretUsers(s.name)].join(" ");
+  return el("div", { class: "settings-row secret-row", id: `secret-${s.name}` },
+    el("div", { class: "grow" }, el("div", { class: "secret-name", title: s.name }, s.name), meta),
+    el("button", { class: s.unreadable ? null : "ghost", id: `secret-edit-${s.name}`, onclick: () => openSecretEditor(s) }, s.unreadable ? tr("Set again") : tr("Edit")),
+    removeButton(`secret-delete-${s.name}`, tr("Delete"), tr("Sure? Press again"), async () => {
+      secretSaved = null;
+      if (secretEditor?.editing === s.id) {
+        dropSecret("secret-value");
+        secretEditor = null;
+      }
+      await run({ command: "delete_secret", secret: s.id });
+    }, { id: `secret-delete-${s.name}`, title: help }));
+}
+
+// The editor: name, value and who may use it. Its nodes are made once per opening, and updated
+// in place as things change, so what's typed and the focus survive the page drawing again.
+function openSecretEditor(s) {
+  dropSecret("secret-value");
+  secretSaved = null;
+  const agents = state.data.agents;
+  const e = {
+    editing: s ? s.id : "new", old: s, saving: false, error: null,
+    every: s ? s.scope.kind === "all" : true,
+    picked: new Set(s?.scope.kind === "agents" ? s.scope.agents : []),
+  };
+  const name = el("input", { id: "secret-name", class: "mono", placeholder: "OPENAI_API_KEY", autocomplete: "off", spellcheck: "false", autocapitalize: "characters", value: s?.name || "" });
+  const nameHelp = el("p", { class: "help", id: "secret-name-help" });
+  const renameNote = el("p", { class: "help", id: "secret-rename-note" });
+  const value = secretField("secret-value", {
+    placeholder: !s ? tr("Paste the key or token") : s.unreadable ? tr("Paste it again") : trf("Leave empty to keep {hint}", { hint: s.hint }),
+    onEnter: () => save(), onInput: () => update(),
+  });
+  const valueHelp = el("p", { class: "help" }, !s ? tr("Shown only while you type. After you save, Rtveli shows its last four characters.") : tr("Type a new value to replace it."));
+  const everyButton = el("button", { type: "button", onclick: () => { e.every = true; update(); } }, tr("Every agent"));
+  const chosenButton = el("button", { type: "button", disabled: !agents.length, title: agents.length ? null : tr("Make an agent first."), onclick: () => { e.every = false; update(); } }, tr("Chosen agents"));
+  const scopeNote = el("p", { class: "help" }, tr("Including agents you make later."));
+  const chips = el("div", { class: "chips" }, agents.map((a) => el("button", {
+    type: "button", class: "chip", id: `secret-agent-${a.id}`,
+    onclick: () => { if (e.picked.has(a.id)) e.picked.delete(a.id); else e.picked.add(a.id); update(); },
+  }, agentFace(a.id, 16), el("span", {}, a.name))));
+  const pickNote = el("p", { class: "help warn-text" }, tr("Pick at least one agent."));
+  const saveButton = el("button", { class: "primary", id: "secret-save", onclick: () => save() });
+  const error = el("p", { class: "error", id: "secret-error" });
+  const cancel = () => {
+    dropSecret("secret-value");
+    secretEditor = null;
+    render();
+  };
+  const node = el("div", { class: "secret-editor", id: "secret-editor" },
+    el("strong", {}, s ? trf("Edit {name}", { name: s.name }) : tr("Add a secret")),
+    el("div", {}, el("label", { for: "secret-name" }, tr("Name")), name, nameHelp, renameNote),
+    el("div", {}, el("label", { for: "secret-value" }, tr("Value")), value, valueHelp),
+    el("div", {}, el("label", {}, tr("Who can use it")), el("div", { class: "segmented", id: "secret-scope", role: "group" }, everyButton, chosenButton), scopeNote, chips, pickNote),
+    el("div", { class: "secret-foot" }, el("button", { class: "ghost", id: "secret-cancel", onclick: cancel }, tr("Cancel")), saveButton),
+    error);
+  node.addEventListener("keydown", (event) => { if (event.key === "Escape") { event.preventDefault(); cancel(); } });
+  name.addEventListener("input", () => update());
+  name.addEventListener("keydown", (event) => { if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); save(); } });
+  const ready = () => {
+    const kept = secretName(name.value);
+    return kept && !secretNameProblem(kept, s?.id) && (s || secretValue("secret-value")) && (e.every || e.picked.size) && !e.saving;
+  };
+  function update() {
+    const kept = secretName(name.value);
+    const problem = secretNameProblem(kept, s?.id);
+    nameHelp.id = problem ? "secret-name-error" : "secret-name-help";
+    nameHelp.className = problem ? "help error" : "help";
+    nameHelp.textContent = problem || (kept && kept !== name.value ? trf("Saved as {name}.", { name: kept }) : tr("What programs ask for, in capitals: OPENAI_API_KEY."));
+    renameNote.hidden = !s || !kept || kept === s.name;
+    renameNote.textContent = s ? trf("Agents and apps that ask for {old} won't find it under the new name.", { old: s.name }) : "";
+    everyButton.setAttribute("aria-pressed", String(e.every));
+    chosenButton.setAttribute("aria-pressed", String(!e.every));
+    scopeNote.hidden = !e.every;
+    chips.hidden = e.every;
+    for (const chip of chips.children) chip.setAttribute("aria-pressed", String(e.picked.has(Number(chip.id.slice("secret-agent-".length)))));
+    pickNote.hidden = e.every || e.picked.size > 0;
+    saveButton.disabled = !ready();
+    saveButton.textContent = e.saving ? tr("Saving…") : s ? tr("Save") : tr("Add");
+    error.textContent = e.error || "";
+    error.hidden = !e.error;
+  }
+  async function save() {
+    if (!ready()) return;
+    const kept = secretName(name.value);
+    const typed = secretValue("secret-value");
+    const scope = e.every ? { kind: "all" } : { kind: "agents", agents: [...e.picked] };
+    const widened = s && JSON.stringify(scope) !== JSON.stringify(s.scope);
+    e.saving = true;
+    e.error = null;
+    update();
+    try {
+      if (s && kept !== s.name) await command({ command: "rename_secret", secret: s.id, name: kept });
+      if (typed) await command({ command: "set_secret", name: kept, value: typed, scope });
+      else if (widened) await command({ command: "scope_secret", secret: s.id, scope });
+    } catch (err) {
+      e.saving = false;
+      e.error = err.message;
+      update();
+      refresh();
+      return;
+    }
+    dropSecret("secret-value");
+    secretEditor = null;
+    secretSaved = kept;
+    // Pressing anything else lets the line go.
+    document.addEventListener("pointerdown", () => { secretSaved = null; $("secret-done")?.remove(); }, { once: true, capture: true });
+    refresh();
+  }
+  e.node = node;
+  e.update = update;
+  secretEditor = e;
+  update();
+  render();
+  (s ? (s.unreadable ? secretFields.get("secret-value").input : name) : name).focus();
+}
+
 function renderSettings(data) {
   const card = (...children) => el("div", { class: "settings-card" }, ...children);
   const section = (title, ...children) => el("section", {}, el("h3", {}, tr(title)), ...children);
@@ -1458,6 +1718,7 @@ function renderSettings(data) {
       section(mark("People"), card(...people, isOwner() ? el("div", { class: "settings-row" }, el("button", { onclick: invite }, tr("Invite a teammate"))) : null)),
     ],
     providers: () => [section(mark("Providers"), card(...providers)), section(mark("Browser"), card(browserRow(data)))],
+    secrets: () => secretsParts(data),
     skills: () => [section(mark("Skills"), card(...skills(data)))],
     memory: () => [section(mark("What every agent knows"), card(...memories(data)))],
     permissions: () => [section(mark("Permission rules"), card(...rules(data)))],
@@ -1466,7 +1727,7 @@ function renderSettings(data) {
     about: () => [section("Rtveli", card(el("div", { class: "settings-row note" }, [tr("Rtveli, served by rtveli-server."), tr("Icons from Lucide (ISC)."), tr("Provider and app marks from Simple Icons (CC0), and Playwright's logo (© Microsoft, from playwright.dev, CC BY 4.0, cropped); they are their owners' trademarks.")].join(" "))))],
   };
   const tab = settingsTab();
-  $("page").replaceChildren(el("h2", {}, tr(SETTINGS_TABS.find(([id]) => id === tab)[1])), ...parts[tab]());
+  $("page").replaceChildren(el("h2", {}, tr(SETTINGS_TABS.find(([id]) => id === tab)[1])), ...parts[tab]().filter(Boolean));
 }
 
 // A choice of a few, as one row of buttons.
@@ -1555,6 +1816,12 @@ function watch(data) {
         alerts.push({ channel: c.id, title: trf("{name} asks to open pages on {site}", { name: agentName(n.agent), site: n.site }),
           body: tr("In the browser panel, beside the chat. You can see what it does there.") });
       }
+      asked.add(key);
+    }
+    // An agent asking for a secret: only owners can answer it.
+    for (const n of (data.needs || []).filter((n) => n.kind === "secret" && n.channel === c.id && isOwner())) {
+      const key = `${c.id}:secret:${n.message}`;
+      if (!w.asked.has(key)) alerts.push({ channel: c.id, thread: n.thread ?? undefined, title: trf("{agent} asks for {secret}", { agent: agentName(n.agent), secret: n.name }), body: n.why });
       asked.add(key);
     }
     for (const n of (data.needs || []).filter((n) => n.kind === "browser" && n.channel === c.id)) {
@@ -2491,6 +2758,7 @@ function entry(m, channel) {
     case "error": return el("div", { class: "oops" }, body.text);
     case "checkpoint": return checkpoint(m);
     case "question": return question(m, channel);
+    case "secret_ask": return secretAsk(m, channel);
     case "plan": return planCard(m, channel);
     default: return el("div", { class: "note" }, body.text || "");
   }
@@ -2736,6 +3004,91 @@ function question(m, channel) {
   card.append(el("div", { class: "actions" },
     (q.options || []).map((option, i) => el("button", { id: `question-${m.id}-option-${i}`, onclick: () => send(option) }, option)),
     el("button", { class: (q.options || []).length ? "ghost" : "primary", id: `question-${m.id}-write`, onclick: write }, (q.options || []).length ? tr("Write another answer…") : tr("Answer…"))));
+  return card;
+}
+
+// An agent asks for a secret it needs. An owner sets it (for that agent, or every agent), keeps
+// the readable one by that name for it, replaces that one, or says no; members see who asks and wait. Answered, it's one line, never the
+// value. What's typed is a secret field, so it outlives the chat drawing again.
+const secretAsks = { replacing: new Set(), every: new Set(), sending: new Set(), errors: new Map() };
+function secretAsk(m, place) {
+  const a = m.body;
+  const agent = m.author.kind === "agent" ? m.author.name : tr("An agent");
+  const key = `need-secret-${m.id}`;
+  const head = el("div", { class: "secret-ask-head" }, trf("{agent} asks for {secret}", { agent, secret: "\u0000" }).split("\u0000")
+    .flatMap((part, i) => (i ? [el("code", {}, a.name), part] : [part])));
+  if (a.answer) {
+    const me = a.answer.by === state.data.me.name;
+    const line = a.answer.kept
+      ? (me ? trf("You kept {secret} for {agent}.", { secret: a.name, agent }) : trf("{name} kept {secret} for {agent}.", { name: a.answer.by, secret: a.name, agent }))
+      : a.answer.set
+      ? (me ? trf("You set {secret} for {agent}.", { secret: a.name, agent }) : trf("{name} set {secret} for {agent}.", { name: a.answer.by, secret: a.name, agent }))
+      : (me ? trf("You said no to {secret}.", { secret: a.name }) : trf("{name} said no to {secret}.", { name: a.answer.by, secret: a.name }));
+    return el("div", { class: "note secret-asked", id: `${key}-answered` }, icon("key-round", 13), el("span", {}, line));
+  }
+  const card = el("div", { class: "card secret-ask waiting", id: key }, el("div", { class: "label" }, icon("key-round", 14), head), markdown(a.why));
+  if (!isOwner()) {
+    card.append(el("p", { class: "note" }, tr("Waiting for an owner.")));
+    return card;
+  }
+  const kept = secretNamed(a.name);
+  const replacing = secretAsks.replacing.has(m.id);
+  const sending = secretAsks.sending.has(m.id);
+  const error = secretAsks.errors.get(m.id);
+  // "set" (with what's typed; replacing the one by that name, if any), "keep" or "no".
+  const answer = async (kind) => {
+    const value = kind === "set" ? secretValue(`${key}-value`) : null;
+    if (kind === "set" && !value) return;
+    const reply = kind !== "set" ? { kind }
+      : { kind, value, ...(secretAsks.every.has(m.id) && !kept ? { every: true } : {}), ...(kept ? { replace: true } : {}) };
+    secretAsks.sending.add(m.id);
+    secretAsks.errors.delete(m.id);
+    render();
+    try {
+      await command({ command: "answer_secret_ask", channel: place.id, message: m.id, answer: reply });
+      dropSecret(`${key}-value`);
+      secretAsks.replacing.delete(m.id);
+      secretAsks.every.delete(m.id);
+    } catch (e) {
+      secretAsks.errors.set(m.id, e.message);
+    }
+    secretAsks.sending.delete(m.id);
+    refresh();
+  };
+  const no = el("button", { class: "ghost", id: `${key}-no`, disabled: sending, onclick: () => answer("no") }, tr("No"));
+  // Already kept, and readable: Keep lets the agent use it as it is; no field until Replace.
+  if (kept && !kept.unreadable && !replacing) {
+    const left = m.author.kind === "agent" && !scopeAllows(kept.scope, m.author.id);
+    // Keeping it for an agent outside its scope widens who has it: the button says so, and isn't
+    // the one Return or a quick press picks.
+    card.append(el("p", { class: "note" }, trf("{secret} is already set ({hint}).", { secret: a.name, hint: kept.hint })),
+      left ? el("p", { class: "note" }, trf("It's kept for {names}. Keep lets {agent} use it too.", { names: scopeWords(kept.scope)[0], agent })) : "",
+      el("div", { class: "actions" },
+        el("button", { class: left ? null : "primary", id: `${key}-keep`, disabled: sending, onclick: () => answer("keep") },
+          left ? trf("Keep, and let {agent} use it", { agent }) : tr("Keep")),
+        el("button", { id: `${key}-replace`, disabled: sending, onclick: () => { secretAsks.replacing.add(m.id); render(); secretFields.get(`${key}-value`)?.input.focus(); } }, tr("Replace")),
+        no), error ? el("p", { class: "error", id: `${key}-error` }, error) : "");
+    return card;
+  }
+  const setButton = el("button", { class: "primary", id: `${key}-set`, disabled: sending || !secretValue(`${key}-value`), onclick: () => answer("set") }, tr("Set"));
+  const field = secretField(`${key}-value`, {
+    placeholder: trf("Paste {secret}", { secret: a.name }),
+    onEnter: () => answer("set"),
+    onInput: () => { setButton.disabled = sending || !secretValue(`${key}-value`); },
+  });
+  const every = el("input", { type: "checkbox", id: `${key}-every`, onchange: (event) => { if (event.target.checked) secretAsks.every.add(m.id); else secretAsks.every.delete(m.id); } });
+  every.checked = secretAsks.every.has(m.id);
+  card.append(
+    kept?.unreadable ? el("p", { class: "note warn-text" }, tr("Its saved value can't be read here. Paste it again.")) : "",
+    field,
+    // A new value for one by that name reaches everyone in its scope, and the agent that asked.
+    el("p", { class: "note" }, !kept ? trf("Saved encrypted on the server, for {agent} only. {agent} gets it the next time it starts.", { agent })
+      : kept.scope.kind === "all" ? tr("Every agent gets the new value.")
+      : trf("Agents in its scope ({names}) get the new value too.", { names: scopeWords(kept.scope)[0] })),
+    kept ? "" : el("label", { class: "secret-check" }, every, tr("Let every agent use it")),
+    el("div", { class: "actions" }, setButton,
+      replacing ? el("button", { class: "ghost", id: `${key}-cancel`, disabled: sending, onclick: () => { dropSecret(`${key}-value`); secretAsks.replacing.delete(m.id); render(); } }, tr("Cancel")) : no),
+    error ? el("p", { class: "error", id: `${key}-error` }, error) : "");
   return card;
 }
 
@@ -3967,6 +4320,8 @@ $("dialog").addEventListener("cancel", (event) => { if (!mayClose()) event.preve
 $("dialog-close").addEventListener("click", () => { if (mayClose()) $("dialog").close(); });
 $("dialog-body").addEventListener("input", disarmClose);
 $("dialog").addEventListener("close", disarmClose);
+// A secret typed in a form goes with it, saved or not.
+$("dialog").addEventListener("close", () => { for (const [key, f] of secretFields) if ($("dialog-body").contains(f.wrap)) dropSecret(key); });
 
 const field = (label, input, help) => [el("label", { for: input.id }, label), input, help ? el("p", { class: "help" }, help) : null];
 
@@ -4028,7 +4383,8 @@ function invite() {
 
 // A provider, as the agent form chooses it: its kind, then what that kind needs. The model list
 // comes from what the provider said (owners can ask it with List models); any model can be typed.
-function providerPicker(prefix, provider, optional) {
+// `agent` is the agent being changed (none for a new one); `who()`, its name as typed.
+function providerPicker(prefix, provider, optional, agent = null, who = () => tr("this agent")) {
   const kinds = [...PROGRAMS, "ollama", "open_ai", "custom"];
   const kind = el("select", { id: `${prefix}-kind` },
     optional ? el("option", { value: "" }, tr("No fallback")) : null,
@@ -4043,8 +4399,8 @@ function providerPicker(prefix, provider, optional) {
   const keyEnv = el("input", { id: `${prefix}-key-env`, value: provider?.api_key_env || "", placeholder: "OPENAI_API_KEY", autocomplete: "off" });
   const command = el("input", { id: `${prefix}-command`, value: provider?.command || "", placeholder: "my-agent --acp", autocomplete: "off" });
   const modelPart = el("div", {}, el("label", { for: model.id }, tr("Model")), el("div", { class: "inline" }, model, listModels), models, modelHelp);
-  const apiPart = el("div", {}, ...field(tr("Address"), baseUrl, tr("The API's base address, ending in /v1 for most.")),
-    ...field(tr("Key's environment variable"), keyEnv, tr("Read on the server when the agent starts; the key itself is never stored. Empty for servers without one.")));
+  const key = apiKeyPicker(prefix, provider, agent, who, baseUrl);
+  const apiPart = el("div", {}, ...field(tr("Address"), baseUrl, tr("The API's base address, ending in /v1 for most.")), ...key.elements(keyEnv));
   const commandPart = el("div", {}, ...field(tr("Command"), command, tr("Any program that speaks ACP, with its arguments.")));
   const fill = () => {
     const k = kind.value;
@@ -4079,8 +4435,102 @@ function providerPicker(prefix, provider, optional) {
       const m = model.value.trim();
       if (k === "custom") return { kind: k, command: command.value.trim() };
       if (k === "ollama") return { kind: k, model: m };
-      if (k === "open_ai") return { kind: k, base_url: baseUrl.value.trim(), model: m, api_key_env: keyEnv.value.trim() || null };
+      if (k === "open_ai") return { kind: k, base_url: baseUrl.value.trim(), model: m, api_key_env: key.name(keyEnv) };
       return m ? { kind: k, model: m } : { kind: k };
+    },
+    // Before saving: what's wrong with a new secret's name or value, thrown.
+    check() { if (kind.value === "open_ai") key.check(); },
+    // Keep the key's secret for the agent (once it has an id): a new one, one set again, or one
+    // widened to it.
+    async keep(id) { if (kind.value === "open_ai") await key.keep(id); },
+  };
+}
+
+// An OpenAI-compatible agent's API key: a secret from the vault, a new secret saved with the
+// agent, or (as before, so agents saved that way keep working) an environment variable's name.
+function apiKeyPicker(prefix, provider, agent, who, baseUrl) {
+  const secrets = [...(state.data.secrets || [])].sort((a, b) => a.name.localeCompare(b.name));
+  const saved = provider?.kind === "open_ai" ? provider.api_key_env : null;
+  const pick = el("select", { id: `${prefix}-api-key` },
+    secrets.map((s) => el("option", { value: `secret:${s.name}`, id: `${prefix}-api-key-${s.name}` }, `${s.name}  ${s.unreadable ? tr("Set it again") : s.hint}`)),
+    secrets.length ? el("option", { disabled: true }, "──────────") : null,
+    el("option", { value: "new", id: `${prefix}-api-key-new` }, tr("New secret…")),
+    el("option", { value: "env", id: `${prefix}-api-key-env` }, tr("An environment variable…")));
+  pick.value = saved ? (secretNamed(saved) ? `secret:${saved}` : "env")
+    : provider?.kind === "open_ai" ? "env"
+    : secretNamed("OPENAI_API_KEY") ? "secret:OPENAI_API_KEY" : "new";
+  // A new secret's name follows the address until it's typed in: OPENROUTER_API_KEY for
+  // OpenRouter, else OPENAI_API_KEY, with _2 (and so on) when that's taken.
+  const suggested = () => {
+    const base = /openrouter\.ai/i.test(baseUrl.value) ? "OPENROUTER_API_KEY" : "OPENAI_API_KEY";
+    let name = base;
+    for (let n = 2; secretNamed(name); n += 1) name = `${base}_${n}`;
+    return name;
+  };
+  const name = el("input", { id: `${prefix}-api-key-name`, class: "mono", autocomplete: "off", spellcheck: "false", value: suggested() });
+  let nameTyped = false;
+  name.addEventListener("input", () => { nameTyped = true; show(); });
+  baseUrl.addEventListener("input", () => { if (!nameTyped) name.value = suggested(); });
+  const nameHelp = el("p", { class: "help" });
+  const value = secretField(`${prefix}-api-key-value`, { placeholder: tr("Paste the key or token") });
+  const newNote = el("p", { class: "help" });
+  const newPart = el("div", {}, el("label", { for: name.id }, tr("Secret's name")), name, nameHelp,
+    el("label", { for: `${prefix}-api-key-value` }, tr("Value")));
+  const valuePart = el("div", {}, value);
+  const warning = el("p", { class: "help warn-text", id: `${prefix}-api-key-warning` });
+  let fixing = false;
+  const fix = el("button", { type: "button", class: "ghost", id: `${prefix}-api-key-fix`, onclick: () => { fixing = true; show(); secretFields.get(`${prefix}-api-key-value`)?.input.focus(); } }, tr("Set it now"));
+  const fixPart = el("div", { class: "inline" }, warning, fix);
+  const envPart = el("div");
+  const chosen = () => (pick.value.startsWith("secret:") ? secretNamed(pick.value.slice("secret:".length)) : null);
+  function show() {
+    const s = chosen();
+    const agentName = who();
+    newPart.hidden = pick.value !== "new";
+    newNote.hidden = pick.value !== "new";
+    envPart.hidden = pick.value !== "env";
+    // The value field shows for a new secret, or to set an unreadable one again.
+    valuePart.hidden = pick.value !== "new" && !(s?.unreadable && fixing);
+    const problem = secretNameProblem(secretName(name.value), null);
+    nameHelp.className = problem ? "help error" : "help";
+    nameHelp.textContent = problem || (secretName(name.value) !== name.value ? trf("Saved as {name}.", { name: secretName(name.value) }) : "");
+    newNote.textContent = trf("Saved as a secret for {agent} only, when you save. Change who can use it in Settings → Secrets.", { agent: agentName });
+    // Kept for others: saving widens it to this agent (a new agent is never among them yet).
+    const left = s?.scope.kind === "agents" && !(agent && s.scope.agents.includes(agent.id));
+    fixPart.hidden = !s || !(s.unreadable || left);
+    fix.hidden = !s?.unreadable || fixing;
+    warning.textContent = !s ? ""
+      : s.unreadable ? trf("{secret} can't be read here. Set it again in Settings → Secrets.", { secret: s.name })
+      : trf("{secret} is kept for {names}. Saving lets {agent} use it too.", { secret: s.name, names: scopeWords(s.scope)[0], agent: agentName });
+  }
+  pick.addEventListener("change", () => { fixing = false; show(); });
+  const keyHelp = el("p", { class: "help" }, tr("Rtveli keeps it encrypted and gives it to this agent when it starts."));
+  const widened = (scope, id) => (scope.kind === "all" ? scope : { kind: "agents", agents: [...new Set([...scope.agents, id])] });
+  return {
+    elements(keyEnv) {
+      envPart.replaceChildren(...field(tr("Key's environment variable"), keyEnv, tr("Read on the server when the agent starts; the key itself is never stored. Empty for servers without one.")));
+      show();
+      return [el("label", { for: pick.id }, tr("API key")), pick, keyHelp, fixPart, newPart, valuePart, newNote, envPart];
+    },
+    name(keyEnv) {
+      if (pick.value === "env") return keyEnv.value.trim() || null;
+      if (pick.value === "new") return secretName(name.value) || null;
+      return chosen()?.name || null;
+    },
+    check() {
+      if (pick.value !== "new") return;
+      const problem = secretNameProblem(secretName(name.value), null);
+      if (problem) throw new Error(problem);
+      if (!secretName(name.value)) throw new Error(tr("Name the secret, like OPENAI_API_KEY."));
+      if (!secretValue(`${prefix}-api-key-value`)) throw new Error(tr("Paste the secret's value."));
+    },
+    async keep(id) {
+      const s = chosen();
+      const typed = secretValue(`${prefix}-api-key-value`);
+      if (pick.value === "new") await command({ command: "set_secret", name: secretName(name.value), value: typed, scope: { kind: "agents", agents: [id] } });
+      else if (s && s.unreadable && fixing && typed) await command({ command: "set_secret", name: s.name, value: typed, scope: widened(s.scope, id) });
+      else if (s && !scopeAllows(s.scope, id)) await command({ command: "scope_secret", secret: s.id, scope: widened(s.scope, id) });
+      dropSecret(`${prefix}-api-key-value`);
     },
   };
 }
@@ -4089,19 +4539,22 @@ function providerPicker(prefix, provider, optional) {
 function mcpEditor(servers) {
   const list = el("div", { class: "mcp-list", id: "agent-mcp" });
   const row = (server) => {
-    const line = el("div", { class: "mcp-row" },
+    // Headers (`Authorization: Bearer ${GITHUB_TOKEN}`) aren't edited here, but stay as they were.
+    const headers = server.headers || [];
+    const line = el("div", { class: "mcp-row", title: headers.length ? trf("Sends {headers}", { headers: headers.map((h) => h.name).join(", ") }) : null },
       el("input", { class: "mcp-name", value: server.name, placeholder: "github", autocomplete: "off", "aria-label": tr("Name") }),
       el("input", { class: "mcp-source", value: server.source, placeholder: tr("npx -y some-mcp-server, or https://…"), autocomplete: "off", "aria-label": tr("Command or address") }),
       el("button", { type: "button", class: "ghost", onclick: () => line.remove() }, tr("Remove")));
+    line.headers = headers;
     return line;
   };
   list.append(...servers.map(row));
   return {
     elements: [el("label", {}, tr("MCP servers")), list,
       el("button", { type: "button", id: "agent-mcp-add", onclick: () => list.append(row({ name: "", source: "" })) }, tr("Add a server")),
-      el("p", { class: "help" }, tr("Tools of its own, next to Rtveli's: a command it starts on the server, or an address it reaches. Claude Code, Gemini, OpenCode, Cursor, Grok, Cline, Hermes and Codex take them."))],
+      el("p", { class: "help" }, tr("Tools of its own, next to Rtveli's: a command it starts, or an address it reaches (https://…). A command gets the secrets this agent may use (Settings → Secrets), so keep keys there, not here. Chat-only providers take none."))],
     read: () => [...list.querySelectorAll(".mcp-row")]
-      .map((r) => ({ name: r.querySelector(".mcp-name").value.trim(), source: r.querySelector(".mcp-source").value.trim() }))
+      .map((r) => ({ name: r.querySelector(".mcp-name").value.trim(), source: r.querySelector(".mcp-source").value.trim(), ...(r.headers?.length ? { headers: r.headers } : {}) }))
       .filter((s) => s.name || s.source),
   };
 }
@@ -4133,7 +4586,8 @@ function agentDialog(agent, preset) {
   const name = el("input", { id: "agent-name", placeholder: "Ada", autocomplete: "off", value: agent?.name || preset?.name || "" });
   const instructions = el("textarea", { id: "agent-instructions", rows: 3, placeholder: tr("You fix failing tests.") });
   instructions.value = agent?.instructions || preset?.instructions || "";
-  const provider = providerPicker("agent", agent?.provider, false);
+  const named = () => name.value.trim() || tr("this agent");
+  const provider = providerPicker("agent", agent?.provider, false, agent, named);
   const effort = el("select", { id: "agent-effort" },
     [["default", tr("The provider's default")], ["low", tr("Low")], ["medium", tr("Medium")], ["high", tr("High")], ["max", tr("Max")]]
       .map(([value, label]) => el("option", { value }, label)));
@@ -4142,7 +4596,7 @@ function agentDialog(agent, preset) {
   const showEffort = () => { effortPart.hidden = !HAS_EFFORT.includes(provider.kind.value); };
   provider.kind.addEventListener("change", showEffort);
   showEffort();
-  const fallback = providerPicker("fallback", agent?.fallback, true);
+  const fallback = providerPicker("fallback", agent?.fallback, true, agent, named);
   // The look: a shape in a colour, like the desktop app's agent page.
   const look = { ...(agent?.look || preset?.look || lookForId(agent?.id ?? (state.data.agents.reduce((m, a) => Math.max(m, a.id), 0)) + 1)) };
   const preview = el("div", { class: "look-preview" });
@@ -4212,6 +4666,7 @@ function agentDialog(agent, preset) {
   isolated.addEventListener("change", showReview);
   showReview();
   const servers = mcpEditor(agent?.mcp_servers || []);
+  let created = null;
   // Until someone types a folder, a new agent's follows its name, like the desktop app's form.
   let folderTyped = Boolean(agent);
   folder.addEventListener("input", () => { folderTyped = true; });
@@ -4256,9 +4711,24 @@ function agentDialog(agent, preset) {
       // Kept as it was while it has no branch of its own: it runs one at a time then anyway.
       threads_at_once: isolated.checked ? Math.min(8, Math.max(1, Math.round(Number(atOnce.value) || 3))) : (agent?.threads_at_once ?? 3),
     };
-    const command = agent ? { command: "update_agent", agent: agent.id, spec } : { command: "create_agent", spec };
-    const answer = await api("/api/command", { method: "POST", body: JSON.stringify(command) });
-    if (answer.outcome?.AgentCreated != null) state.opening = answer.outcome.AgentCreated;
+    provider.check();
+    fallback.check();
+    // An API key's secret is kept for the agent first; a new agent gets its id first. Made once,
+    // it's changed from then on, if keeping the secret was refused.
+    const id = agent?.id ?? created;
+    if (id != null) {
+      await provider.keep(id);
+      await fallback.keep(id);
+    }
+    const change = id != null ? { command: "update_agent", agent: id, spec } : { command: "create_agent", spec };
+    const answer = await api("/api/command", { method: "POST", body: JSON.stringify(change) });
+    if (answer.outcome?.AgentCreated != null) {
+      created = answer.outcome.AgentCreated;
+      state.opening = created;
+      refresh();
+      await provider.keep(created);
+      await fallback.keep(created);
+    }
     refresh();
     return true;
   });
@@ -4305,32 +4775,101 @@ loadLanguage().finally(start);
 
 // The Marketplace: apps (MCP servers) to add to agents, ready-made agents to start from, and
 // skills to add, from the catalog Rtveli ships (`assets/catalog.json`), as the desktop app has it.
-const market = { tab: "apps", query: "", open: null, picked: new Set(), catalog: null };
+// `keep`: set secrets an app reads whose scope leaves out a picked agent, and whether Add lets those
+// agents use them too (on unless unticked); `error`: why the last Add was refused.
+const market = { tab: "apps", query: "", open: null, picked: new Set(), catalog: null, keep: new Map(), error: null };
 async function openMarket() {
   state.page = "market";
   render();
-  if (!market.catalog) {
-    try { market.catalog = await (await fetch("/catalog.json")).json(); } catch (e) { showError(e.message); }
-    if (state.page === "market") render();
-  }
+  await loadCatalog();
+}
+// The catalog, read once, then the page that wants it drawn again.
+async function loadCatalog() {
+  if (market.catalog) return;
+  try { market.catalog = await (await fetch("/catalog.json")).json(); } catch (e) { showError(e.message); }
+  if (state.page === "market" || state.page === "settings") render();
 }
 // The agents that already call an app's server, by its name.
 const agentsWithApp = (app) => state.data.agents.filter((a) => (a.mcp_servers || []).some((m) => m.name.toLowerCase() === app.mcp.name.toLowerCase()));
+// Where each variable an app reads stands: "set" (in the vault, readable, or where Rtveli runs),
+// "again" (in the vault, but its value can't be read here) or "missing".
+function appNeeds(app) {
+  const known = (state.data.app_secrets || []).find((x) => x.app === app.id) || {};
+  return app.needs.map((name) => {
+    const secret = secretNamed(name);
+    const set = (known.vault || []).includes(name) || (known.environment || []).includes(name);
+    return { name, secret, state: set ? "set" : secret?.unreadable ? "again" : "missing" };
+  });
+}
+// Add an app to the picked agents in one step, with the keys typed for it, kept for those agents.
+// Keys it reads that are set but kept for others are widened first, when that's left ticked.
 async function addApp(app) {
   const has = agentsWithApp(app).map((a) => a.id);
-  for (const id of market.picked) {
-    const a = agentOf(id);
-    if (!a || has.includes(id)) continue;
-    const spec = {
-      name: a.name, instructions: a.instructions, provider: a.provider, folder: a.folder, fallback: a.fallback ?? null,
-      effort: a.effort ?? null, look: a.look, isolated: a.isolated, needs_review: a.needs_review, plan_first: a.plan_first,
-      threads_at_once: a.threads_at_once ?? 3, mcp_servers: [...(a.mcp_servers || []), app.mcp],
-    };
-    if (!(await run({ command: "update_agent", agent: id, spec }))) return;
+  const agents = [...market.picked].filter((id) => !has.includes(id) && agentOf(id));
+  if (!agents.length) return;
+  const secrets = {};
+  const again = [];
+  const widen = [];
+  for (const need of appNeeds(app)) {
+    const value = secretValue(`market-secret-${app.id}-${need.name}`);
+    if (need.state === "missing" && value) secrets[need.name] = value;
+    if (need.state === "again" && value) again.push([need, value]);
+    if (need.state === "set" && need.secret?.scope.kind === "agents" && market.keep.get(need.name) !== false && agents.some((id) => !need.secret.scope.agents.includes(id))) widen.push(need.secret);
   }
+  const union = (scope) => (scope.kind === "all" ? scope : { kind: "agents", agents: [...new Set([...scope.agents, ...agents])] });
+  market.error = null;
+  try {
+    // One by that name can't be read here: it's set again, as the vault's editor would.
+    for (const [need, value] of again) await command({ command: "set_secret", name: need.name, value, scope: union(need.secret.scope) });
+    for (const secret of widen) await command({ command: "scope_secret", secret: secret.id, scope: union(secret.scope) });
+    await command({ command: "add_app", app: app.id, agents, ...(Object.keys(secrets).length ? { secrets } : {}) });
+  } catch (e) {
+    market.error = e.message;
+    refresh();
+    return;
+  }
+  for (const need of app.needs) dropSecret(`market-secret-${app.id}-${need}`);
   market.open = null;
   market.picked.clear();
+  market.keep.clear();
   refresh();
+}
+// The keys an app reads, on its card: a tick for each that's set, a warning for each that isn't.
+function needsRow(app) {
+  if (!app.needs.length || !isOwner()) return null;
+  const words = { set: tr("Set"), again: tr("Set it again"), missing: tr("Not set yet") };
+  return el("div", { class: "secret-needs" }, appNeeds(app).map((need) => el("span", {
+    class: `secret-need ${need.state === "set" ? "set" : "missing"}`, id: `market-need-${app.id}-${need.name}`, title: words[need.state],
+  }, el("span", { class: "need-mark" }, icon(need.state === "set" ? "check" : "circle-alert", 12)), el("span", { class: "mono" }, need.name))));
+}
+// In the open Add panel: each key it reads, set (and for whom) or a field to paste it in.
+function needsPanel(app, picked) {
+  if (!app.needs.length) return [];
+  const needs = appNeeds(app);
+  const names = (ids) => ids.map((id) => agentOf(id)?.name).filter(Boolean);
+  const note = el("p", { class: "note", id: `market-needs-note-${app.id}` });
+  const say = () => {
+    const left = needs.filter((n) => n.state !== "set" && !secretValue(`market-secret-${app.id}-${n.name}`)).map((n) => n.name);
+    note.hidden = needs.every((n) => n.state === "set");
+    note.textContent = left.length ? trf("{app} needs {names} to start. Add them now, or later in Settings → Secrets.", { app: app.name, names: left.join(", ") })
+      : tr("Saved encrypted on the server, for the agents you picked.");
+  };
+  const lines = needs.map((need) => {
+    if (need.state === "set") {
+      const scope = need.secret?.scope;
+      const left = scope?.kind === "agents" ? picked.filter((id) => !scope.agents.includes(id)) : [];
+      const keep = el("input", { type: "checkbox", id: `market-scope-${app.id}-${need.name}`, onchange: (event) => market.keep.set(need.name, event.target.checked) });
+      keep.checked = market.keep.get(need.name) !== false;
+      return el("div", { class: "secret-need-line" },
+        el("div", { class: "secret-need-set" }, el("span", { class: "mono" }, need.name), need.secret ? el("span", { class: "note" }, need.secret.hint) : null, el("span", { class: "ok-text" }, tr("Set"))),
+        left.length ? el("p", { class: "note" }, trf("It's kept for {names}.", { names: scopeWords(scope)[0] })) : null,
+        left.length ? el("label", { class: "secret-check" }, keep, trf("Let {picked} use it too", { picked: someNames(names(left)) })) : null);
+    }
+    return el("div", { class: "secret-need-line" }, el("label", { class: "mono", for: `market-secret-${app.id}-${need.name}` }, need.name),
+      secretField(`market-secret-${app.id}-${need.name}`, { placeholder: trf("Paste {name}", { name: need.name }), onInput: say, onEnter: () => $(`market-add-${app.id}`)?.click() }));
+  });
+  say();
+  return [el("div", { class: "secret-need-group" }, el("div", { class: "note strong" }, tr("Keys it needs")), ...lines, note)];
 }
 function renderMarket(data) {
   const catalog = market.catalog;
@@ -4351,7 +4890,7 @@ function renderMarket(data) {
       const has = agentsWithApp(app);
       const open = market.open === app.id;
       const actions = el("div", { class: "market-actions" },
-        owner && data.agents.length ? el("button", { id: `market-install-${app.id}`, class: open ? "ghost" : null, onclick: () => { market.open = open ? null : app.id; market.picked.clear(); render(); } }, open ? tr("Close") : tr("Add to agents…")) : null,
+        owner && data.agents.length ? el("button", { id: `market-install-${app.id}`, class: open ? "ghost" : null, onclick: () => { market.open = open ? null : app.id; market.picked.clear(); market.keep.clear(); market.error = null; render(); } }, open ? tr("Close") : tr("Add to agents…")) : null,
         el("span", { class: "grow" }),
         el("a", { class: "ghost-link", href: app.homepage, target: "_blank", rel: "noopener noreferrer" }, icon("external-link", 14), tr("Homepage")));
       const pick = open ? el("div", { class: "market-pick" },
@@ -4361,9 +4900,11 @@ function renderMarket(data) {
           return el("button", { type: "button", class: "chip", id: `market-agent-${app.id}-${a.id}`, "aria-pressed": String(on), disabled: already,
             onclick: () => { if (market.picked.has(a.id)) market.picked.delete(a.id); else market.picked.add(a.id); render(); } }, agentFace(a.id, 16), el("span", {}, a.name));
         })),
-        app.needs.length ? el("p", { class: "note" }, trf("Set {variables} where Rtveli runs: the server reads them there.", { variables: app.needs.join(", ") })) : null,
-        el("div", {}, el("button", { class: "primary", id: `market-add-${app.id}`, disabled: market.picked.size === 0, onclick: () => addApp(app) }, tr("Add")))) : null;
+        ...needsPanel(app, [...market.picked].filter((id) => !has.some((h) => h.id === id))),
+        el("div", {}, el("button", { class: "primary", id: `market-add-${app.id}`, disabled: market.picked.size === 0, onclick: () => addApp(app) }, tr("Add"))),
+        market.error ? el("p", { class: "error", id: `market-error-${app.id}` }, market.error) : null) : null;
       return card(`market-app-${app.id}`, face(app), app.name, app.tags.length ? `${app.publisher} · ${app.tags.join(", ")}` : app.publisher, app.about,
+        needsRow(app),
         has.length ? el("div", { class: "market-added" }, icon("check", 13), trf("Added to {agents}", { agents: has.map((a) => a.name).join(", ") })) : null,
         actions, pick);
     });

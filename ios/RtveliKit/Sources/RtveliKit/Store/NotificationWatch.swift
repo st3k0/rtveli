@@ -61,6 +61,18 @@ public struct NotificationWatch: Sendable {
                 }
                 asking.insert(key)
             }
+            // Only an owner can set a secret, so only an owner is told.
+            for ask in snapshot.secretAsks where ask.channel == channel.id && snapshot.isOwner {
+                let key = "\(channel.id):secret:\(ask.message)"
+                if !asked.contains(key) {
+                    alerts.append(
+                        Alert(
+                            channel: channel.id,
+                            title: trf("{agent} asks for {secret}", ["agent": snapshot.agentName(ask.agent), "secret": ask.name]),
+                            body: ask.why, thread: ask.thread))
+                }
+                asking.insert(key)
+            }
             if channel.unread > unread[channel.id] ?? 0 {
                 pending.insert(channel.id)
             } else if channel.unread == 0 {

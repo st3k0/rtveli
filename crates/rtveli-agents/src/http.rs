@@ -56,12 +56,14 @@ impl Api<'_> {
 
 fn run(launch: &HttpLaunch, emit: &Emit, commands: &Receiver<SessionCommand>) {
     emit.send(SessionEvent::Starting);
+    // The vault's secret first, then Rtveli's own environment.
     let key = match &launch.api_key_env {
-        Some(var) => match std::env::var(var) {
-            Ok(key) if !key.trim().is_empty() => Some(key.trim().to_string()),
+        Some(var) => match launch.env.get(var).map(String::from).or_else(|| std::env::var(var).ok()) {
+            Some(key) if !key.trim().is_empty() => Some(key.trim().to_string()),
             _ => {
                 emit.send(SessionEvent::Error(format!(
-                    "Set the environment variable {var} to your API key, then start Rtveli again."
+                    "Add your API key as the secret {var}, or set the environment variable {var} where Rtveli \
+                     runs, then send your message again."
                 )));
                 return emit.send(SessionEvent::Exited(None));
             }
@@ -357,7 +359,7 @@ mod tests {
     }
 
     fn launch(api: HttpApi, base_url: String) -> HttpLaunch {
-        HttpLaunch { api, base_url, model: "tiny".into(), api_key_env: None }
+        HttpLaunch { api, base_url, model: "tiny".into(), api_key_env: None, env: crate::Env::default() }
     }
 
     fn until_turn_end(session: &Session) -> Vec<SessionEvent> {
@@ -471,6 +473,21 @@ mod tests {
         let events =
             until_turn_end(&spawn(&launch(HttpApi::Ollama, "http://127.0.0.1:9".into()), Arc::new(|| {})).unwrap());
         assert!(matches!(&events[1], SessionEvent::Error(e) if e.contains("Is the server running?")), "{events:?}");
+    }
+
+    #[test]
+    fn the_key_comes_from_the_vault_before_the_environment() {
+        let (url, _seen) = fake_server(r#"{"data":[{"id":"tiny"}]}"#, 200, &["data: [DONE]"]);
+        let from_vault = HttpLaunch {
+            api_key_env: Some("RTVELI_TEST_VAULT_ONLY_KEY".into()),
+            env: crate::Env::new([("RTVELI_TEST_VAULT_ONLY_KEY".to_string(), "sk-from-the-vault".to_string())]),
+            ..launch(HttpApi::OpenAi, url)
+        };
+        let session = spawn(&from_vault, Arc::new(|| {})).unwrap();
+        session.send(SessionCommand::Prompt("hi".into()));
+        let events = until_turn_end(&session);
+        assert!(!events.iter().any(|e| matches!(e, SessionEvent::Error(_))), "{events:?}");
+        assert!(events.contains(&SessionEvent::TurnEnded { stop_reason: "end_turn".into() }), "{events:?}");
     }
 
     #[test]

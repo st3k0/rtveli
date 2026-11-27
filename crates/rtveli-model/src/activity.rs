@@ -37,10 +37,12 @@ pub enum ActivityKind {
     Removal,
     /// A webhook put a task on the board.
     Webhook,
+    /// A secret set, scoped, renamed or deleted (never its value).
+    Secret,
 }
 
 impl ActivityKind {
-    pub const ALL: [ActivityKind; 9] = [
+    pub const ALL: [ActivityKind; 10] = [
         ActivityKind::Permission,
         ActivityKind::Approval,
         ActivityKind::Review,
@@ -50,6 +52,7 @@ impl ActivityKind {
         ActivityKind::Invite,
         ActivityKind::Removal,
         ActivityKind::Webhook,
+        ActivityKind::Secret,
     ];
 
     /// Its name in JSON, the database and CSV: `pull_request`.
@@ -64,6 +67,7 @@ impl ActivityKind {
             ActivityKind::Invite => "invite",
             ActivityKind::Removal => "removal",
             ActivityKind::Webhook => "webhook",
+            ActivityKind::Secret => "secret",
         }
     }
 
@@ -83,6 +87,7 @@ impl ActivityKind {
             ActivityKind::Invite => "Invite",
             ActivityKind::Removal => "Removal",
             ActivityKind::Webhook => "Webhook",
+            ActivityKind::Secret => "Secret",
         }
     }
 }

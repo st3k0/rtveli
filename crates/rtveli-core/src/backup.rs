@@ -1,6 +1,8 @@
 //! Backups: the database, copied consistently while it's open (`VACUUM INTO`), and the attached
 //! files, in a folder of their own. Restoring puts them back in a data folder, the data that was
-//! there set aside first. Agents' folders and branches are their repositories' to keep.
+//! there set aside first. Agents' folders and branches are their repositories' to keep. Secrets
+//! aren't carried: the copy has their names without their values, and the vault's key stays in
+//! the data folder, so after a restore each secret shows as unreadable until it's set again.
 
 use std::path::{Path, PathBuf};
 
@@ -16,7 +18,8 @@ pub struct BackupMade {
 }
 
 const README: &str = "This is a backup of a Rtveli workspace: its database (rtveli.db) and the files attached to \
-its messages (attachments/). Agents' folders and branches aren't in it: they live in your repositories.\n\n\
+its messages (attachments/). Agents' folders and branches aren't in it: they live in your repositories. \
+Secrets' values aren't in it either: set them again after restoring.\n\n\
 To restore it in the desktop app: Settings > Workspace > Restore from a backup. On a server: stop it, put \
 rtveli.db and attachments/ in its data folder (keeping the old ones somewhere else), and start it.\n";
 

@@ -819,3 +819,49 @@ button.steer { display: inline-flex; gap: 6px; align-items: center; }
 @media (max-width: 720px) {
   .thread-pane { width: auto; }
 }
+
+/* Secrets: the one masked field with its eye, the vault's rows and editor in Settings, the keys an
+   app reads in the Marketplace, and an agent's ask in the chat. */
+.secret-field { display: flex; align-items: center; gap: 4px; }
+.secret-field input { flex: 1; min-width: 0; font: var(--mono) var(--mono-family); }
+button.ghost.icon.secret-eye { flex: none; min-width: 28px; min-height: 28px; }
+.mono { font-family: var(--mono-family); }
+.warn-text { color: var(--warn); }
+.ok-text { color: var(--ok); }
+button.with-icon, .welcome button { display: inline-flex; gap: 6px; align-items: center; }
+.secrets-intro > div > div + div { margin-top: 4px; }
+.secrets-unreadable { display: flex; gap: 6px; align-items: center; color: var(--warn); font: var(--small) var(--sans); margin: 14px 0 0; }
+.secret-row .secret-name { font: var(--mono) var(--mono-family); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.secret-meta { display: flex; align-items: center; gap: 4px; font: var(--small) var(--sans); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.secret-meta.note { display: block; }
+.secret-editor { display: flex; flex-direction: column; gap: 10px; padding: 12px var(--m); }
+.settings-row + .secret-editor, .secret-editor + .settings-row { border-top: 1px solid var(--border); }
+.secret-editor label { display: block; font: 600 var(--text) var(--sans); margin-bottom: 4px; }
+.secret-editor .help, .secret-ask .help { color: var(--muted); font: var(--small) var(--sans); margin: 4px 0 0; }
+.secret-editor .help.error { color: var(--bad); }
+.secret-editor .chips { margin-top: 6px; }
+.secret-foot { display: flex; justify-content: flex-end; gap: 8px; }
+.secret-editor p.error { margin: 0; font: var(--small) var(--sans); }
+.secret-done { color: var(--ok); font: var(--small) var(--sans); margin: 10px 0 0; }
+.secret-check { display: flex; gap: 8px; align-items: center; font: var(--small) var(--sans); }
+.secret-check input { width: auto; }
+.secret-needs { display: flex; flex-wrap: wrap; gap: 4px 12px; font: var(--small) var(--sans); }
+.secret-need { display: inline-flex; gap: 4px; align-items: center; }
+.secret-need .need-mark { display: inline-flex; }
+.secret-need.set .need-mark { color: var(--ok); }
+.secret-need.set .mono { color: var(--muted); }
+.secret-need.missing .need-mark { color: var(--warn); }
+.secret-need-group { display: flex; flex-direction: column; gap: 8px; }
+.secret-need-group .strong { font-weight: 500; }
+.secret-need-line { display: flex; flex-direction: column; gap: 4px; }
+.secret-need-line label.mono { font: var(--small) var(--mono-family); }
+.secret-need-set { display: flex; gap: 8px; align-items: baseline; font: var(--small) var(--sans); }
+.market-pick p.error { margin: 0; font: var(--small) var(--sans); }
+.card.secret-ask { display: flex; flex-direction: column; gap: 8px; }
+.card.secret-ask .label { display: flex; gap: 6px; align-items: center; color: var(--ink); font: 600 var(--text) var(--sans); margin: 0; }
+.card.secret-ask p { margin: 0; }
+.card.secret-ask .actions { margin-top: 0; }
+.secret-asked { display: flex; gap: 6px; align-items: center; }
+dialog .inline .help { flex: 1; }
+dialog .help.warn-text, .secret-editor .help.warn-text { color: var(--warn); }
+.secret-field input.masked { -webkit-text-security: disc; }

@@ -1,8 +1,9 @@
 use rtveli_agents::LaunchError;
 use rtveli_model::{
     AgentId, AgentSpec, AttachmentId, ChannelError, ChannelId, ChannelSpec, HookId, HookSpec, MemoryError, MemoryId,
-    MessageId, PersonError, Provider, ProviderKind, RuleId, RunId, SkillId, SkillSpec, SpecError, StepId, TaskError,
-    TaskId, TaskSpec, TaskStatus, ThreadId, WorkflowError, WorkflowId, WorkflowSpec,
+    MessageId, PersonError, Provider, ProviderKind, RuleId, RunId, SecretError, SecretId, SecretScope, SecretValue,
+    SkillId, SkillSpec, SpecError, StepId, TaskError, TaskId, TaskSpec, TaskStatus, ThreadId, WorkflowError,
+    WorkflowId, WorkflowSpec,
 };
 use rtveli_store::StoreError;
 
@@ -120,6 +121,43 @@ pub enum Command {
     },
     DeleteSkill {
         skill: SkillId,
+    },
+    /// Keep a secret in the vault (owners): create it, or give the one by that name a new value
+    /// and scope. Agents in its scope get it as an environment variable from their next start;
+    /// nothing running restarts. The value travels only here: no snapshot, log, activity entry or
+    /// error ever holds it.
+    SetSecret {
+        name: String,
+        value: SecretValue,
+        scope: SecretScope,
+    },
+    /// Change which agents get a secret, from their next start (owners).
+    ScopeSecret {
+        secret: SecretId,
+        scope: SecretScope,
+    },
+    RenameSecret {
+        secret: SecretId,
+        name: String,
+    },
+    DeleteSecret {
+        secret: SecretId,
+    },
+    /// Answer an agent's ask for a secret (`ask_for_secret`; owners). The agent hears whether it
+    /// has it now, never the value.
+    AnswerSecretAsk {
+        channel: ChannelId,
+        message: MessageId,
+        answer: SecretReply,
+    },
+    /// Add a Marketplace app (its id in the catalog) to agents, skipping those that have a
+    /// server by its name (owners). `secrets` sets variables the app reads that aren't set yet,
+    /// for those agents, in the same step.
+    AddApp {
+        app: String,
+        agents: Vec<AgentId>,
+        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        secrets: std::collections::BTreeMap<String, SecretValue>,
     },
     /// Keep a note for an agent, or the whole team (`agent: None`), for its sessions from now on.
     Remember {
@@ -456,6 +494,26 @@ impl Command {
     }
 }
 
+/// An answer to an agent's ask for a secret.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SecretReply {
+    /// Set it to `value`: for that agent (added to the scope of one already there), or with
+    /// `every`, for every agent. One by that name is replaced only with `replace`.
+    Set {
+        value: SecretValue,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        every: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        replace: bool,
+    },
+    /// Let the agent use the readable secret by that name as it is, adding it to the scope if
+    /// it's left out.
+    Keep,
+    /// Don't give it.
+    No,
+}
+
 /// An answer to a proposed plan.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -514,6 +572,22 @@ pub enum CoreError {
     Memory(#[from] MemoryError),
     #[error(transparent)]
     Task(#[from] TaskError),
+    #[error(transparent)]
+    Secret(#[from] SecretError),
+    #[error("A secret named \u{201c}{name}\u{201d} already exists. Choose Replace to change it.")]
+    SecretExists { name: String },
+    #[error(
+        "There's no secret named \u{201c}{name}\u{201d} that can be read, so there's nothing to keep. Set it instead."
+    )]
+    NothingToKeep { name: String },
+    #[error("That ask is gone, or someone answered it already.")]
+    NoSuchSecretAsk,
+    #[error("That app isn't in the Marketplace.")]
+    NoSuchApp,
+    #[error("Choose the agents to add it to.")]
+    AddAppToNobody,
+    #[error("{app} doesn't read {name}, so it can't be set here.")]
+    NotNeeded { app: String, name: String },
     #[error("That task is gone.")]
     NoSuchTask,
     #[error("Name the webhook (up to 60 characters), like GitHub issues.")]

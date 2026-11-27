@@ -7,6 +7,7 @@ mod activity;
 mod general;
 pub(in crate::ui) mod people;
 mod phones;
+pub(in crate::ui) mod secrets;
 
 use rtveli_core::Place;
 use rtveli_core::model::ProviderKind;
@@ -27,6 +28,7 @@ pub fn view(app: &App, k: &Kit) -> El {
             Place::Server { .. } => vec![workspace(app, k), people::people(app, k)],
         },
         SettingsTab::Providers => vec![providers(app, k), browser(app, k)],
+        SettingsTab::Secrets => secrets::view(app, k),
         SettingsTab::Skills => vec![section(mark("Skills"), card(k).child(super::skills::view(app, k)), k)],
         SettingsTab::Memory => {
             vec![section(mark("What every agent knows"), card(k).child(super::memory::view(app, None, k)), k)]
@@ -55,7 +57,7 @@ fn shown(app: &App) -> SettingsTab {
 fn offered(app: &App, tab: SettingsTab) -> bool {
     match tab {
         SettingsTab::Webhooks => matches!(app.core.place(), Place::Server { .. }) && app.core.place().can_manage(),
-        SettingsTab::Activity => app.core.place().can_manage(),
+        SettingsTab::Activity | SettingsTab::Secrets => app.core.place().can_manage(),
         _ => true,
     }
 }
@@ -70,6 +72,7 @@ pub fn nav(app: &App, k: &Kit) -> El {
             SettingsTab::General => &icons::PALETTE,
             SettingsTab::Workspace => &icons::SERVER,
             SettingsTab::Providers => &icons::PLUG,
+            SettingsTab::Secrets => &icons::KEY_ROUND,
             SettingsTab::Skills => &icons::SPARKLES,
             SettingsTab::Memory => &icons::BRAIN,
             SettingsTab::Permissions => &icons::SHIELD_CHECK,
@@ -190,7 +193,8 @@ fn backups(app: &App, k: &Kit) -> El {
         .key("backups")
         .child(
             text(tr("A backup is a folder with your chats, agents, tasks and settings, and the files attached to \
-                 messages. Agents' folders and branches stay in your repositories."))
+                 messages. Agents' folders and branches stay in your repositories. Secrets' values stay out of it: \
+                 set them again after you restore."))
             .font(k.ty.small)
             .color(k.c.text_muted)
             .wrap()
@@ -244,6 +248,35 @@ fn backups(app: &App, k: &Kit) -> El {
     }
     if let Some(done) = &view.done {
         body = body.child(text(done.clone()).key("backup-done").font(k.ty.small).color(k.c.success.fg).wrap().w_full());
+    }
+    if view.unreadable > 0 {
+        body = body.child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .center_y()
+                .child(
+                    text(trn(
+                        view.unreadable as u64,
+                        "{n} secret needs setting again in Settings \u{2192} Secrets.",
+                        "{n} secrets need setting again in Settings \u{2192} Secrets.",
+                        &[],
+                    ))
+                    .key("backup-secrets")
+                    .font(k.ty.small)
+                    .color(k.c.warning.fg)
+                    .wrap()
+                    .grow(1.0)
+                    .shrink(),
+                )
+                .child(
+                    Button::new(tr("Open Secrets"))
+                        .variant(ButtonVariant::GhostMuted)
+                        .on_press(|s: &mut App| s.choose_settings_tab(SettingsTab::Secrets))
+                        .build(k)
+                        .key("backup-open-secrets"),
+                ),
+        );
     }
     if let Some(error) = &view.error {
         body = body.child(form::error("backup-error", error, k));

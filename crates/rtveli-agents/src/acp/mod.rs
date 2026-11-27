@@ -29,7 +29,7 @@ pub(crate) fn spawn(launch: &AcpLaunch, wake: Wake) -> io::Result<Session> {
     let (event_tx, events) = mpsc::channel();
     let emit = Emit::new(event_tx, wake);
     let (commands, command_rx) = mpsc::channel();
-    let program = Program::start(&launch.program, &launch.args, &launch.cwd, &emit, dispatch)?;
+    let program = Program::start(&launch.program, &launch.args, &launch.cwd, &launch.env, &emit, dispatch)?;
     let setup = Setup {
         cwd: program.cwd.clone(),
         mcp_servers: launch.mcp_servers.iter().map(mcp_server_json).collect(),
@@ -74,7 +74,12 @@ fn mcp_server_json(server: &McpServer) -> Value {
             "args": args,
             "env": env.iter().map(|(name, value)| json!({ "name": name, "value": value })).collect::<Vec<_>>(),
         }),
-        McpServer::Http { name, url } => json!({ "type": "http", "name": name, "url": url, "headers": [] }),
+        McpServer::Http { name, url, headers } => json!({
+            "type": "http",
+            "name": name,
+            "url": url,
+            "headers": headers.iter().map(|(name, value)| json!({ "name": name, "value": value })).collect::<Vec<_>>(),
+        }),
     }
 }
 

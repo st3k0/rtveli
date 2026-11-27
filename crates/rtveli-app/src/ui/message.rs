@@ -707,6 +707,16 @@ fn entry_body(app: &App, channel: &Channel, message: &Message, k: &Kit) -> El {
         MessageBody::Question { text: question, options, answer } => {
             question_card(app, channel.id, message.id, question, options, answer.as_ref(), k).key(key)
         }
+        MessageBody::SecretAsk { name, why, answer, .. } => super::secret_ask::card(
+            app,
+            channel.id,
+            message.id,
+            message.author.agent(),
+            (name, why),
+            answer.as_ref(),
+            k,
+        )
+        .key(key),
         MessageBody::Plan { .. } => plan_card(app, channel.id, message, k).key(key),
         MessageBody::Attempts { .. } => attempts_card(app, channel.id, message, k).key(key),
     }

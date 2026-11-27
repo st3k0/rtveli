@@ -278,7 +278,7 @@ pub fn locate(system: &dyn System) -> Option<PathBuf> {
 
 /// Browse's server for an agent, from where it's installed.
 pub fn server(program: PathBuf) -> McpServer {
-    McpServer::Stdio { name: NAME.to_string(), command: program, args: vec!["mcp".into()], env: Vec::new() }
+    McpServer::Stdio { name: NAME.to_string(), command: program, args: vec!["mcp".into()], env: crate::Env::default() }
 }
 
 #[cfg(test)]
@@ -444,6 +444,9 @@ mod tests {
         let server = server(PathBuf::from("/home/nino/.local/bin/browse"));
         assert_eq!(server.name(), "browse");
         let McpServer::Stdio { command, args, env, .. } = server else { panic!("Browse is started, not reached") };
-        assert_eq!((command, args, env), (PathBuf::from("/home/nino/.local/bin/browse"), vec!["mcp".into()], vec![]));
+        assert_eq!(
+            (command, args, env),
+            (PathBuf::from("/home/nino/.local/bin/browse"), vec!["mcp".into()], crate::Env::default())
+        );
     }
 }

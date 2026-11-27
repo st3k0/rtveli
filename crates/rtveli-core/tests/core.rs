@@ -2753,8 +2753,8 @@ fn an_agents_own_mcp_servers_reach_its_sessions() {
     use rtveli_core::model::McpServerSpec;
     let dir = tempfile::tempdir().unwrap();
     let servers = vec![
-        McpServerSpec { name: "github".into(), source: "npx -y @modelcontextprotocol/server-github".into() },
-        McpServerSpec { name: "docs".into(), source: "https://mcp.example.com/mcp".into() },
+        McpServerSpec::new("github", "npx -y @modelcontextprotocol/server-github"),
+        McpServerSpec::new("docs", "https://mcp.example.com/mcp"),
     ];
     let mut core = with_team_tools();
     let plain = AgentSpec { mcp_servers: servers.clone(), ..spec("Ada", dir.path(), "") };
@@ -2783,10 +2783,10 @@ fn an_agents_own_mcp_servers_reach_its_sessions() {
 
     // Names are checked.
     for (bad, why) in [
-        (vec![McpServerSpec { name: "rtveli".into(), source: "x".into() }], "another"),
-        (vec![servers[0].clone(), McpServerSpec { name: "GitHub".into(), source: "y".into() }], "same name"),
-        (vec![McpServerSpec { name: "my server".into(), source: "x".into() }], "letters, digits"),
-        (vec![McpServerSpec { name: "x".into(), source: " ".into() }], "command"),
+        (vec![McpServerSpec::new("rtveli", "x")], "another"),
+        (vec![servers[0].clone(), McpServerSpec::new("GitHub", "y")], "same name"),
+        (vec![McpServerSpec::new("my server", "x")], "letters, digits"),
+        (vec![McpServerSpec::new("x", " ")], "command"),
     ] {
         let spec = AgentSpec { mcp_servers: bad, ..core.agent(ada).unwrap().spec.clone() };
         let error = core.execute(Command::UpdateAgent { agent: ada, spec }).unwrap_err().to_string();
@@ -2856,7 +2856,7 @@ fn an_agent_that_may_browse_gets_browse_after_rtveli() {
     let mut core = with_team_tools();
     assert_eq!(core.browse_state(), None, "nobody looked yet");
     core.set_browse_work(Arc::new(FakeBrowse::installed("/home/nino/.local/bin/browse")));
-    let github = McpServerSpec { name: "github".into(), source: "npx -y @modelcontextprotocol/server-github".into() };
+    let github = McpServerSpec::new("github", "npx -y @modelcontextprotocol/server-github");
     let browsing = AgentSpec { browser: true, browse: true, mcp_servers: vec![github], ..spec("Ada", dir.path(), "") };
     let ada = create(&mut core, browsing);
     let ada_dm = dm(&core, ada);
@@ -2867,7 +2867,7 @@ fn an_agent_that_may_browse_gets_browse_after_rtveli() {
 
     // A server of its own can't take Browse's name while it browses.
     let mut spec = core.agent(ada).unwrap().spec.clone();
-    spec.mcp_servers.push(McpServerSpec { name: "Browse".into(), source: "browse mcp".into() });
+    spec.mcp_servers.push(McpServerSpec::new("Browse", "browse mcp"));
     let error = core.execute(Command::UpdateAgent { agent: ada, spec }).unwrap_err().to_string();
     assert!(error.contains("browser this agent uses"), "{error}");
 }

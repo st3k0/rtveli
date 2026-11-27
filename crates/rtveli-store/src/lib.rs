@@ -19,6 +19,8 @@ mod reads;
 mod reviews;
 mod rules;
 mod search;
+mod secrets;
+pub use secrets::{NewValue, SavedSecret, SecretWrite};
 mod sessions;
 pub use sessions::SavedSession;
 mod skills;
@@ -56,6 +58,10 @@ pub enum StoreError {
     NoSuchWorkflow(rtveli_model::WorkflowId),
     #[error(transparent)]
     Skill(#[from] rtveli_model::SkillError),
+    #[error(transparent)]
+    Secret(#[from] rtveli_model::SecretError),
+    #[error("Could not keep the secret: {0}")]
+    Seal(String),
     #[error("A direct channel belongs to its agent and changes with it.")]
     DirectChannel,
     #[error("This data was written by a newer Rtveli (schema {found}; this build reads up to {supported}).")]
@@ -81,8 +87,14 @@ impl Store {
     }
 
     /// Write a consistent copy of the database to `path`, which mustn't exist yet, while it's open.
+    /// Secrets' sealed values are left out of the copy, wiped rather than just unlinked: backups
+    /// don't carry secrets.
     pub fn backup_to(&self, path: &Path) -> Result<()> {
         self.conn.execute("VACUUM INTO ?1", [path.to_string_lossy()])?;
+        let copy = Connection::open(path)?;
+        copy.pragma_update(None, "secure_delete", true)?;
+        copy.execute("UPDATE secrets SET sealed = NULL", [])?;
+        copy.close().map_err(|(_, e)| e)?;
         Ok(())
     }
 

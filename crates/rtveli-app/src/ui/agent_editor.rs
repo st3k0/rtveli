@@ -5,14 +5,14 @@
 use std::path::{Path, PathBuf};
 
 use rtveli_core::Place;
-use rtveli_core::model::{AgentSpec, ProviderKind, Shape, Swatch};
+use rtveli_core::model::{AgentSpec, ProviderKind, SecretScope, Shape, Swatch};
 use rtveli_i18n::{mark, tr, trf, trn};
 use rune::{El, FileDialogOptions, col, icon, row, spacer, text};
 use rune_kit::glyphs::CHEVRON_DOWN;
-use rune_kit::{Button, ButtonVariant, Checkbox, Kit, TextArea, TextInput};
+use rune_kit::{Button, ButtonVariant, Checkbox, Kit, Menu, MenuItem, Placement, TextArea, TextInput};
 
 use super::{avatar, form, header_bar, icons, logos, model_picker, separator, style};
-use crate::app::{App, Which};
+use crate::app::{App, KeySource, Which};
 
 /// The form's width.
 const WIDTH: f32 = style::FORM;
@@ -250,18 +250,253 @@ fn provider_extras(app: &App, which: Which, k: &Kit) -> Vec<El> {
             labelled(
                 mark("API address"),
                 mark("Where the API lives, up to /v1."),
-                input("base-url", "https://api.openai.com/v1", |f| &mut f.base_url, &fields.base_url),
+                TextInput::new(&fields.base_url)
+                    .placeholder("https://api.openai.com/v1")
+                    .width(None)
+                    .on_edit(move |s: &mut App| &mut s.provider_fields(which).base_url)
+                    .on_change(move |s: &mut App, _| s.follow_key_name(which))
+                    .build(k)
+                    .key(format!("{prefix}-base-url")),
                 k,
             ),
-            labelled(
-                mark("API key variable"),
-                mark("The environment variable that holds your key. Rtveli reads it there and never stores it."),
-                input("api-key-env", "OPENAI_API_KEY", |f| &mut f.api_key_env, &fields.api_key_env),
-                k,
-            ),
+            api_key(app, which, prefix, k),
         ],
         _ => Vec::new(),
     }
+}
+
+/// Where the OpenAI-compatible API's key comes from: a secret (picked in a menu), a new one saved
+/// with the agent, or an environment variable as before the vault.
+fn api_key(app: &App, which: Which, prefix: &'static str, k: &Kit) -> El {
+    let editor = &app.agent_editor;
+    let fields = editor.fields(which);
+    let secret = match &fields.key {
+        KeySource::Secret(name) => app.core.secrets().into_iter().find(|s| &s.name == name),
+        _ => None,
+    };
+    let mut value = row().gap(8.0).center_y().shrink().min_w(0.0);
+    value = match &fields.key {
+        KeySource::Secret(name) => {
+            let (hint, ink) = match &secret {
+                Some(s) if s.unreadable => (tr("Set it again"), k.c.warning.fg),
+                Some(s) => (s.hint.clone(), k.c.text_muted),
+                None => (String::new(), k.c.text_muted),
+            };
+            value
+                .child(text(name.clone()).font(k.ty.mono).color(k.c.text_base).truncate().shrink())
+                .child(text(hint).font(k.ty.mono).color(ink))
+        }
+        KeySource::New => value.child(text(tr("New secret")).font(k.ty.ui_medium).color(k.c.text_base)),
+        KeySource::Env => value.child(text(tr("An environment variable")).font(k.ty.ui_medium).color(k.c.text_base)),
+    };
+    let open = editor.key_menu == Some(which);
+    let button = k.interactive(
+        row()
+            .key(format!("{prefix}-api-key"))
+            .role("button")
+            .label(tr("API key: choose"))
+            .focusable(true)
+            .w_full()
+            .h(36.0)
+            .px(style::M)
+            .gap(style::S)
+            .center_y()
+            .radius(style::R_ROW)
+            .fill(style::subtle(k))
+            .border(1.0, if open { k.c.border_focus } else { k.c.border_weak })
+            .child(value)
+            .child(spacer())
+            .child(icon(&CHEVRON_DOWN, 12.0).color(k.c.text_muted))
+            .on_press(move |s: &mut App| s.toggle_key_menu(which)),
+    );
+    let mut control =
+        col().w_full().gap(8.0).child(style::menu_trigger(&format!("{prefix}-api-key-menu"), open, button, k)).child(
+            text(tr("Rtveli keeps it encrypted and gives it to this agent when it starts."))
+                .font(k.ty.small)
+                .color(k.c.text_muted)
+                .wrap()
+                .w_full(),
+        );
+    let agent = match editor.name.text.trim() {
+        "" => tr("this agent"),
+        name => name.to_string(),
+    };
+    let warn = |words: String, key: &str| {
+        row().w_full().gap(6.0).child(icon(&icons::CIRCLE_ALERT, 13.0).color(k.c.warning.fg)).child(
+            text(words)
+                .key(format!("{prefix}-api-key-{key}"))
+                .font(k.ty.small)
+                .color(k.c.warning.fg)
+                .wrap()
+                .grow(1.0)
+                .shrink(),
+        )
+    };
+    let value_field = |placeholder: String| {
+        form::secret_value(
+            form::SecretInput {
+                key: &format!("{prefix}-api-key-value"),
+                draft: &fields.key_value,
+                revealed: fields.key_revealed,
+                placeholder,
+            },
+            move |s: &mut App| &mut s.provider_fields(which).key_value,
+            move |s: &mut App| {
+                let fields = s.provider_fields(which);
+                fields.key_revealed = !fields.key_revealed;
+            },
+            App::save_agent,
+            k,
+        )
+    };
+    match &fields.key {
+        KeySource::Secret(name) => match &secret {
+            Some(secret) if secret.unreadable => {
+                control = control.child(warn(
+                    trf("{secret} can't be read here. Set it again in Settings \u{2192} Secrets.", &[("secret", name)]),
+                    "unreadable",
+                ));
+                control = if fields.key_fixing {
+                    control.child(value_field(tr("Paste it again")))
+                } else {
+                    control.child(
+                        row().child(
+                            Button::new(tr("Set it now"))
+                                .variant(ButtonVariant::GhostMuted)
+                                .on_press(move |s: &mut App| s.fix_key(which))
+                                .build(k)
+                                .key(format!("{prefix}-api-key-fix")),
+                        ),
+                    )
+                };
+            }
+            Some(secret) => {
+                let left_out = match (&secret.scope, editor.agent) {
+                    (SecretScope::All, _) => false,
+                    (scope, Some(id)) => !scope.allows(id),
+                    (_, None) => true,
+                };
+                if left_out {
+                    let kept = super::settings::secrets::scope_words(app, &secret.scope).0;
+                    control = control.child(warn(
+                        trf(
+                            "{secret} is kept for {names}. Saving lets {agent} use it too.",
+                            &[("secret", name), ("names", &kept), ("agent", &agent)],
+                        ),
+                        "scope",
+                    ));
+                }
+            }
+            None => {
+                control = control.child(warn(
+                    trf(
+                        "There's no secret named {secret} any more. Pick another, or make a new one.",
+                        &[("secret", name)],
+                    ),
+                    "gone",
+                ));
+            }
+        },
+        KeySource::New => {
+            let name = TextInput::new(&fields.key_name)
+                .placeholder("OPENAI_API_KEY")
+                .text_style(k.ty.mono)
+                .width(None)
+                .on_edit(move |s: &mut App| &mut s.provider_fields(which).key_name)
+                .on_change(move |s: &mut App, _| {
+                    let fields = s.provider_fields(which);
+                    fields.key_name_edited = true;
+                    fields.key_error = None;
+                })
+                .build(k)
+                .key(format!("{prefix}-api-key-name"));
+            control = control.child(name);
+            if let Some(problem) = &fields.key_error {
+                control = control.child(
+                    text(problem.clone())
+                        .key(format!("{prefix}-api-key-name-error"))
+                        .font(k.ty.small)
+                        .color(k.c.danger.fg)
+                        .wrap()
+                        .w_full(),
+                );
+            }
+            control = control.child(value_field(tr("Paste the key"))).child(
+                text(trf(
+                    "Saved as a secret for {agent} only, when you save. Change who can use it in Settings \u{2192} Secrets.",
+                    &[("agent", &agent)],
+                ))
+                .key(format!("{prefix}-api-key-note"))
+                .font(k.ty.small)
+                .color(k.c.text_muted)
+                .wrap()
+                .w_full(),
+            );
+        }
+        KeySource::Env => {
+            control = control
+                .child(
+                    TextInput::new(&fields.api_key_env)
+                        .placeholder("OPENAI_API_KEY")
+                        .width(None)
+                        .on_edit(move |s: &mut App| &mut s.provider_fields(which).api_key_env)
+                        .build(k)
+                        .key(format!("{prefix}-api-key-env")),
+                )
+                .child(
+                    text(tr(
+                        "The environment variable that holds your key. Rtveli reads it there and never stores it.",
+                    ))
+                    .font(k.ty.small)
+                    .color(k.c.text_muted)
+                    .wrap()
+                    .w_full(),
+                );
+        }
+    }
+    labelled(mark("API key"), "", control, k)
+}
+
+/// The API key menu, while open: the vault's secrets, then a new one or a variable.
+fn key_menu(app: &App, k: &Kit) -> Vec<El> {
+    let Some(which) = app.agent_editor.key_menu else { return Vec::new() };
+    let prefix = match which {
+        Which::Main => "agent",
+        Which::Fallback => "fallback",
+    };
+    let current = app.agent_editor.fields(which).key.clone();
+    let mut menu = Menu::new(format!("{prefix}-api-key-menu")).label(tr("API key")).open(true).min_width(280.0);
+    let mut secrets = app.core.secrets();
+    secrets.sort_by(|a, b| a.name.cmp(&b.name));
+    for secret in &secrets {
+        let name = secret.name.clone();
+        let chosen = current == KeySource::Secret(name.clone());
+        let under = if secret.unreadable { tr("Set it again") } else { secret.hint.clone() };
+        menu = menu.item(
+            MenuItem::new(name.clone())
+                .key(format!("{prefix}-api-key-{name}"))
+                .description(under)
+                .checked(chosen)
+                .on_select(move |s: &mut App| s.choose_key(which, KeySource::Secret(name.clone()))),
+        );
+    }
+    if !secrets.is_empty() {
+        menu = menu.separator();
+    }
+    let menu = menu
+        .item(
+            MenuItem::new(tr("New secret…"))
+                .key(format!("{prefix}-api-key-new"))
+                .icon(&icons::PLUS)
+                .on_select(move |s: &mut App| s.choose_key(which, KeySource::New)),
+        )
+        .item(
+            MenuItem::new(tr("An environment variable…"))
+                .key(format!("{prefix}-api-key-use-env"))
+                .on_select(move |s: &mut App| s.choose_key(which, KeySource::Env)),
+        )
+        .on_close(App::close_key_menu);
+    style::menu_layer(menu, Placement::BottomStart, k)
 }
 
 /// The folder and the fallback, folded under one line that says what they are.
@@ -511,8 +746,8 @@ fn mcp_servers(app: &App, k: &Kit) -> El {
         mark("MCP servers"),
         mark(
             "Tools of its own, next to Rtveli's: a command it starts, or an address it reaches (https://…). A \
-             command gets Rtveli's environment, so keep keys there (GITHUB_TOKEN), not here. Chat-only providers \
-             take none.",
+             command gets the secrets this agent may use (Settings \u{2192} Secrets), so keep keys there, not here. \
+             Chat-only providers take none.",
         ),
         list,
         k,
@@ -679,5 +914,7 @@ fn shape_name(shape: Shape) -> String {
 
 /// The picker over the page while it's open.
 pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
-    model_picker::overlays(app, k)
+    let mut out = model_picker::overlays(app, k);
+    out.extend(key_menu(app, k));
+    out
 }

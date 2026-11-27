@@ -111,6 +111,23 @@ one can claim another address.
 
 Only the token's SHA-256 is stored, so the database alone can't sign anyone in.
 
+## Secrets
+
+Owners keep agents' API keys and tokens in Settings → Secrets, in the web client or the desktop app
+connected to the server, so you don't set them as environment variables for the service. Their
+values are encrypted in the workspace's database with a key Rtveli makes in the data folder the
+first time one is saved: `vault.key`, readable only by the user the server runs as (`/data/vault.key`
+in the Docker volume, `/var/lib/rtveli/data/vault.key` with systemd). Keep it private: with it and
+the database, anyone can read every secret. Without it, the secrets are still listed but each one
+says "Its value can't be read here. Set it again."
+
+Members don't see secrets in Settings, but a secret an agent may use can be read by anyone who can
+message that agent: an agent can be talked into printing it in a form Rtveli's masking doesn't
+catch, and a value a tool prints goes to the model provider with the rest of what the agent sees.
+Give each secret only to the agents that need it, and think about which members may message those
+agents. An MCP server header's `${NAME}` that isn't in Secrets is filled from the server's own
+environment, so a variable set for the service reaches any agent with that server.
+
 ## Upgrading and backups
 
 Stop the server, replace the binary (or rebuild the image), start it again. Migrations run on start;
@@ -120,3 +137,8 @@ To back up, run `rtveli-server --data DIR backup /backups/rtveli-2026-11-09` (a 
 server runs or not: it copies the database consistently and the attached files, with a README on
 restoring. To restore, stop the server, put that folder's `rtveli.db` and `attachments/` in the data
 folder (keeping the old ones elsewhere), and start it.
+
+A backup leaves secrets' values out (their names and who can use them stay), so after restoring
+one, set each secret again. If you want secrets to survive a move or a lost machine, keep a copy
+yourself: stop the server and copy the data folder's `rtveli.db` together with `vault.key` (one
+without the other opens nothing), and keep that copy as private as the key.

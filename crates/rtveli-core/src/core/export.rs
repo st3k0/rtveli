@@ -114,6 +114,15 @@ fn body(message: &Message, who: &str) -> String {
             out
         }
         MessageBody::ThreadReport { title, summary, outcome, .. } => format!("*{}*", outcome.line(who, title, summary)),
+        MessageBody::SecretAsk { name, why, answer, .. } => {
+            let answer = match answer {
+                Some(answer) if answer.kept => format!(" *({} let it use the one there)*", answer.by),
+                Some(answer) if answer.set => format!(" *({} set it)*", answer.by),
+                Some(answer) => format!(" *({} said no)*", answer.by),
+                None => String::new(),
+            };
+            format!("**{who} asked for the secret {name}:** {}{answer}", why.trim())
+        }
         MessageBody::Attempts { text, attempts, kept, by } => {
             let mut out = format!("**Asked of several:** {}", text.trim());
             for attempt in attempts {

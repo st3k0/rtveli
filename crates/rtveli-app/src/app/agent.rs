@@ -4,13 +4,14 @@
 use std::path::PathBuf;
 
 use rtveli_core::model::{
-    Agent, AgentId, AgentSpec, Effort, Look, McpServerSpec, Provider, ProviderKind, Shape, Swatch,
+    Agent, AgentId, AgentSpec, Effort, Look, McpServerSpec, Provider, ProviderKind, Secret, SecretScope, SecretValue,
+    Shape, Swatch,
 };
 use rtveli_core::{Command, Outcome, Place, paths};
 use rtveli_i18n::{mark, tr};
 use rune::TextEdit;
 
-use super::{App, Followup, Pane, focused};
+use super::{App, Followup, Pane, focused, name_problem, scope_with, value_field};
 
 /// The agent form's fields.
 #[derive(Default)]
@@ -50,6 +51,8 @@ pub struct AgentEditor {
     pub more: bool,
     /// The model picker, while it's open.
     pub picker: Option<Picker>,
+    /// The API key menu, while it's open, for the main provider or the fallback.
+    pub key_menu: Option<Which>,
     /// The suggestion last taken, so taking another replaces its words but not the person's.
     template: Option<usize>,
     pub confirm_delete: bool,
@@ -151,6 +154,7 @@ impl AgentEditor {
         let server = McpServerSpec {
             name: self.mcp_name.text.trim().to_string(),
             source: self.mcp_source.text.trim().to_string(),
+            headers: Vec::new(),
         };
         let taken = self.mcp.iter().any(|s| s.name.eq_ignore_ascii_case(&server.name));
         match server.validate() {
@@ -199,28 +203,181 @@ impl App {
         let base = self.core.agents_folder();
         if let Some(agent) = self.core.agent(agent) {
             self.agent_editor = AgentEditor::for_agent(agent, base);
+            let names: Vec<String> = self.core.secrets().into_iter().map(|s| s.name).collect();
+            self.agent_editor.provider.settle_key(&names);
+            self.agent_editor.fallback.settle_key(&names);
             self.pane = Pane::AgentEditor;
             self.error = None;
             self.form_kept();
         }
     }
 
+    /// Save the agent. A key it takes from the vault is saved first, so a name that can't be used
+    /// stops here with nothing saved; for a new agent it's saved as soon as the agent has an id.
     pub fn save_agent(&mut self) {
+        let mut keys = Vec::new();
+        for which in [Which::Main, Which::Fallback] {
+            if which == Which::Fallback && !self.agent_editor.has_fallback {
+                continue;
+            }
+            match self.key_plan(which) {
+                Ok(plan) => keys.extend(plan),
+                Err(problem) => {
+                    self.provider_fields(which).key_error = Some(problem);
+                    return;
+                }
+            }
+        }
         let spec = self.agent_editor.spec(self.core.place() == Place::Here);
-        let command = match self.agent_editor.agent {
-            Some(agent) => Command::UpdateAgent { agent, spec },
-            None => Command::CreateAgent { spec },
-        };
-        match self.core.execute(command) {
+        if let Some(agent) = self.agent_editor.agent {
+            if let Err(e) = self.save_keys(agent, keys) {
+                self.agent_editor.error = Some(e);
+                return;
+            }
+            match self.core.execute(Command::UpdateAgent { agent, spec }) {
+                Ok(_) => {
+                    self.form_done();
+                    self.close_editor();
+                }
+                Err(e) => self.agent_editor.error = Some(e.to_string()),
+            }
+            return;
+        }
+        match self.core.execute(Command::CreateAgent { spec }) {
             Ok(Outcome::AgentCreated(id)) => {
+                let saved = self.save_keys(id, keys);
                 self.form_done();
                 self.open_agent(id);
+                // The agent is made: what's left to say is that its key isn't.
+                self.error = saved.err();
             }
             Ok(_) => {
                 self.form_done();
                 self.close_editor();
             }
             Err(e) => self.agent_editor.error = Some(e.to_string()),
+        }
+    }
+
+    /// What saving the agent does to the vault for one of its providers' keys: a new secret, one
+    /// set again, or one shared with it. `Err` says what's wrong with a new secret's name.
+    fn key_plan(&self, which: Which) -> Result<Option<KeyPlan>, String> {
+        let fields = self.agent_editor.fields(which);
+        if fields.kind != ProviderKind::OpenAi {
+            return Ok(None);
+        }
+        let value = fields.key_value.text.trim().to_string();
+        match &fields.key {
+            KeySource::New if value.is_empty() => Ok(None),
+            KeySource::New => {
+                let name = Secret::normalize_name(&fields.key_name.text);
+                match name_problem(self, &name, None) {
+                    Some(problem) => Err(problem),
+                    None => Ok(Some(KeyPlan::New { name, value: SecretValue::new(value) })),
+                }
+            }
+            KeySource::Secret(name) => {
+                let Some(secret) = self.core.secrets().into_iter().find(|s| &s.name == name) else { return Ok(None) };
+                if secret.unreadable && fields.key_fixing && !value.is_empty() {
+                    return Ok(Some(KeyPlan::Again {
+                        name: name.clone(),
+                        value: SecretValue::new(value),
+                        scope: secret.scope,
+                    }));
+                }
+                let shared = self.agent_editor.agent.is_some_and(|a| secret.scope.allows(a));
+                Ok((!shared && secret.scope != SecretScope::All)
+                    .then_some(KeyPlan::Share { secret: secret.id, scope: secret.scope }))
+            }
+            KeySource::Env => Ok(None),
+        }
+    }
+
+    /// Carry out `keys` for `agent`, in the core's words when one fails.
+    fn save_keys(&mut self, agent: AgentId, keys: Vec<KeyPlan>) -> Result<(), String> {
+        for key in keys {
+            let command = match key {
+                KeyPlan::New { name, value } => {
+                    Command::SetSecret { name, value, scope: SecretScope::Agents(vec![agent]) }
+                }
+                KeyPlan::Again { name, value, scope } => {
+                    Command::SetSecret { name, value, scope: scope_with(&scope, &[agent]) }
+                }
+                KeyPlan::Share { secret, scope } => {
+                    Command::ScopeSecret { secret, scope: scope_with(&scope, &[agent]) }
+                }
+            };
+            self.core.execute(command).map_err(|e| e.to_string())?;
+        }
+        for fields in [&mut self.agent_editor.provider, &mut self.agent_editor.fallback] {
+            fields.key_value = value_field();
+            fields.key_revealed = false;
+            fields.key_fixing = false;
+        }
+        Ok(())
+    }
+
+    /// Open or close the API key menu.
+    pub fn toggle_key_menu(&mut self, which: Which) {
+        self.agent_editor.key_menu = if self.agent_editor.key_menu == Some(which) { None } else { Some(which) };
+    }
+
+    pub fn close_key_menu(&mut self) {
+        self.agent_editor.key_menu = None;
+    }
+
+    /// Take the API key from a secret, a new one, or an environment variable.
+    pub fn choose_key(&mut self, which: Which, key: KeySource) {
+        self.agent_editor.key_menu = None;
+        let names: Vec<String> = self.core.secrets().into_iter().map(|s| s.name).collect();
+        let fields = self.provider_fields(which);
+        if key == KeySource::New {
+            fields.key_name = TextEdit::new(fields.suggested_key_name(&names));
+            fields.key_name_edited = false;
+        }
+        fields.key = key;
+        fields.key_value = value_field();
+        fields.key_value.focused = fields.key == KeySource::New;
+        fields.key_revealed = false;
+        fields.key_fixing = false;
+        fields.key_error = None;
+    }
+
+    /// Set a picked secret that can't be read again, here: its value field shows.
+    pub fn fix_key(&mut self, which: Which) {
+        let fields = self.provider_fields(which);
+        fields.key_fixing = true;
+        fields.key_value = value_field();
+        fields.key_value.focused = true;
+    }
+
+    /// The address changed: a new secret's name follows it until the person types one.
+    pub fn follow_key_name(&mut self, which: Which) {
+        let names: Vec<String> = self.core.secrets().into_iter().map(|s| s.name).collect();
+        let fields = self.provider_fields(which);
+        if fields.key == KeySource::New && !fields.key_name_edited {
+            fields.key_name = TextEdit::new(fields.suggested_key_name(&names));
+        }
+    }
+
+    /// The provider became the OpenAI-compatible one: its key comes from the vault, from a
+    /// secret named as the address suggests if there is one, else a new one.
+    fn start_key(&mut self, which: Which) {
+        let names: Vec<String> = self.core.secrets().into_iter().map(|s| s.name).collect();
+        let fields = self.provider_fields(which);
+        if fields.kind != ProviderKind::OpenAi
+            || fields.key != KeySource::Env
+            || !fields.api_key_env.text.trim().is_empty()
+        {
+            return;
+        }
+        let base = fields.key_base();
+        if names.iter().any(|n| n == base) {
+            fields.key = KeySource::Secret(base.to_string());
+        } else {
+            fields.key = KeySource::New;
+            fields.key_name = TextEdit::new(fields.suggested_key_name(&names));
+            fields.key_value = value_field();
         }
     }
 
@@ -343,6 +500,7 @@ impl App {
         let fields = self.provider_fields(picker.which);
         fields.kind = picker.tab;
         fields.model = TextEdit::new(model.unwrap_or_default());
+        self.start_key(picker.which);
     }
 
     /// Keep the picker's provider, with no model chosen yet: a command or an API's address comes
@@ -353,6 +511,7 @@ impl App {
             self.agent_editor.has_fallback = true;
         }
         self.provider_fields(picker.which).kind = picker.tab;
+        self.start_key(picker.which);
     }
 
     pub fn choose_no_fallback(&mut self) {
@@ -404,6 +563,48 @@ pub struct ProviderFields {
     pub command: TextEdit,
     pub base_url: TextEdit,
     pub api_key_env: TextEdit,
+    /// Where the OpenAI-compatible API's key comes from.
+    pub key: KeySource,
+    /// A new secret's name and value, and whether the value shows as typed. The value also
+    /// sets a picked secret that can't be read again (`key_fixing`).
+    pub key_name: TextEdit,
+    pub key_name_edited: bool,
+    pub key_value: TextEdit,
+    pub key_revealed: bool,
+    pub key_fixing: bool,
+    /// What's wrong with the new secret's name, found on Save.
+    pub key_error: Option<String>,
+}
+
+/// Where an OpenAI-compatible agent's API key comes from.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum KeySource {
+    /// A secret in the vault, by name.
+    Secret(String),
+    /// A secret made when the agent is saved.
+    New,
+    /// An environment variable where Rtveli runs, as agents had before the vault.
+    #[default]
+    Env,
+}
+
+/// What saving an agent does to the vault for its key.
+enum KeyPlan {
+    New {
+        name: String,
+        value: SecretValue,
+    },
+    /// A secret that can't be read, set again, and given to the agent.
+    Again {
+        name: String,
+        value: SecretValue,
+        scope: SecretScope,
+    },
+    /// A secret kept for other agents, given to this one too.
+    Share {
+        secret: rtveli_core::model::SecretId,
+        scope: SecretScope,
+    },
 }
 
 impl ProviderFields {
@@ -432,10 +633,41 @@ impl ProviderFields {
             ProviderKind::OpenAi => Provider::OpenAi {
                 base_url: text(&self.base_url),
                 model: text(&self.model),
-                api_key_env: optional(&self.api_key_env),
+                api_key_env: match &self.key {
+                    KeySource::Secret(name) => Some(name.clone()),
+                    KeySource::New => {
+                        (!self.key_value.text.trim().is_empty()).then(|| Secret::normalize_name(&self.key_name.text))
+                    }
+                    KeySource::Env => optional(&self.api_key_env),
+                },
             },
             _ => Provider::Custom { command: text(&self.command) },
         }
+    }
+
+    /// An agent opened to edit: a variable that names a secret is that secret.
+    fn settle_key(&mut self, secrets: &[String]) {
+        let var = self.api_key_env.text.trim();
+        if self.kind == ProviderKind::OpenAi && secrets.iter().any(|s| s == var) {
+            self.key = KeySource::Secret(var.to_string());
+        }
+    }
+
+    /// The name a new secret for this address would have, before one is taken.
+    fn key_base(&self) -> &'static str {
+        if self.base_url.text.contains("openrouter.ai") { "OPENROUTER_API_KEY" } else { "OPENAI_API_KEY" }
+    }
+
+    /// [`key_base`](Self::key_base), or with `_2`, `_3`… when that's taken.
+    fn suggested_key_name(&self, taken: &[String]) -> String {
+        let base = self.key_base();
+        let mut name = base.to_string();
+        let mut n = 2;
+        while taken.contains(&name) {
+            name = format!("{base}_{n}");
+            n += 1;
+        }
+        name
     }
 
     /// The model as people read it: its name when the provider listed it, else the id typed.

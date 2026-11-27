@@ -14,6 +14,7 @@ mod message;
 mod permission;
 mod person;
 mod pull;
+mod secret;
 mod skill;
 mod spend;
 mod task;
@@ -23,21 +24,22 @@ mod workflow;
 
 pub use activity::{Activity, ActivityId, ActivityKind, activity_csv};
 pub use agent::{
-    Agent, AgentId, AgentSpec, Branch, BrowseState, BrowseStep, CheckState, McpServerSpec, ModelOption, Provider,
-    ProviderCheck, ProviderKind, Review, SpecError, UsageWindow,
+    Agent, AgentId, AgentSpec, Branch, BrowseState, BrowseStep, CheckState, McpHeader, McpServerSpec, ModelOption,
+    Provider, ProviderCheck, ProviderKind, Review, SpecError, UsageWindow, fill_secrets, secret_refs,
 };
-pub use catalog::{Catalog, CatalogAgent, CatalogApp, CatalogSkill};
+pub use catalog::{AppSecrets, Catalog, CatalogAgent, CatalogApp, CatalogSkill};
 pub use channel::{Channel, ChannelError, ChannelId, ChannelKind, ChannelSpec, MAX_CHANNEL_NAME_LEN};
 pub use look::{Effort, Look, Shape, Swatch};
 pub use memory::{Memory, MemoryError, MemoryId, memory_text};
 pub use mention::{MENTION_ALL, file_mentions, mentions};
 pub use message::{
     AgentRef, Answer, Attachment, AttachmentId, Attempt, AttemptStatus, Author, Changes, FileEdit, Message,
-    MessageBody, MessageId, PlanState, PlanStep, Reply, SearchHit, StepStatus, ToolCall, ToolStatus,
+    MessageBody, MessageId, PlanState, PlanStep, Reply, SearchHit, SecretAnswer, StepStatus, ToolCall, ToolStatus,
 };
 pub use permission::{PermissionKind, PermissionOption, PermissionRequest, PermissionRule, RequestId, RuleId};
 pub use person::{MAX_PERSON_NAME_LEN, Person, PersonError, PersonId, PersonRef, Role, validate_person_name};
 pub use pull::{Checks, PullReport, PullRequest, PullState, pull_number};
+pub use secret::{GoneSecret, Redactor, Secret, SecretError, SecretId, SecretScope, SecretValue};
 pub use skill::{Skill, SkillError, SkillId, SkillSpec, skill_call};
 pub use spend::{
     Budget, BudgetState, DaySpend, Limit, ModelPrice, ModelShare, Share, Spend, Tokens, UsageReport, count_label,
