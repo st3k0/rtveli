@@ -177,6 +177,8 @@ fn drive(
     };
     lock(turn).thread = Some(thread_id.clone());
     emit.send(SessionEvent::Ready { session_id: thread_id.clone(), resumed });
+    // `thread/compact/start` compacts the thread, as Codex's own `/compact` does.
+    emit.send(SessionEvent::CanCompact);
 
     // The model the next `turn/start` names. Codex keeps a turn's model for the turns after it,
     // so going back to the thread's own one is said too.
@@ -210,6 +212,23 @@ fn drive(
                     Err(e) if e == crate::rpc::PROGRAM_STOPPED => {}
                     Err(e) => {
                         emit.send(error_event(&e, None));
+                        emit.send(SessionEvent::TurnEnded { stop_reason: "error".into() });
+                    }
+                }
+            }
+            // It runs as a turn of its own: `turn/started`, the `contextCompaction` item, then
+            // `turn/completed`. The answer itself is empty.
+            SessionCommand::Compact(_) => {
+                {
+                    let mut turn = lock(turn);
+                    turn.failed = false;
+                    turn.streamed.clear();
+                }
+                match wait(conn.request("thread/compact/start", json!({ "threadId": thread_id }))) {
+                    Ok(_) => {}
+                    Err(e) if e == crate::rpc::PROGRAM_STOPPED => {}
+                    Err(e) => {
+                        emit.send(SessionEvent::CompactFailed(e));
                         emit.send(SessionEvent::TurnEnded { stop_reason: "error".into() });
                     }
                 }
@@ -348,6 +367,15 @@ fn notification(method: &str, params: &Value, turn: &Mutex<Turn>) -> Vec<Session
             vec![SessionEvent::MessageChunk(text("/delta"))]
         }
         "item/reasoning/summaryTextDelta" => vec![SessionEvent::ThoughtChunk(text("/delta"))],
+        // A turn Rtveli didn't start with `turn/start` (a compaction) is known from here, so it
+        // can be stopped.
+        "turn/started" => {
+            let mut turn = lock(turn);
+            if turn.id.is_none() {
+                turn.id = params.pointer("/turn/id").and_then(Value::as_str).map(String::from);
+            }
+            Vec::new()
+        }
         "item/started" => item(params.get("item").unwrap_or(&Value::Null), true, turn),
         "item/completed" => item(params.get("item").unwrap_or(&Value::Null), false, turn),
         "turn/plan/updated" => {
@@ -447,6 +475,10 @@ fn item(item: &Value, started: bool, turn: &Mutex<Turn>) -> Vec<SessionEvent> {
         }
         Some("mcpToolCall") => (format!("mcp__{}__{}", text("server"), text("tool")), "other", Vec::new()),
         Some("webSearch") => (format!("Search the web: {}", text("query")), "fetch", Vec::new()),
+        // Codex compacting the thread, asked to or because it reached its own limit. It says no
+        // token counts: the next usage report does.
+        Some("contextCompaction") if started => return vec![SessionEvent::Compacting],
+        Some("contextCompaction") => return vec![SessionEvent::Compacted { before: None, after: None }],
         Some("agentMessage") if !started => {
             // Normally streamed as deltas; a message that wasn't arrives whole.
             let message = text("text");
@@ -506,6 +538,17 @@ mod tests {
         let done = |status: &str| events("turn/completed", json!({ "turn": { "id": "t", "status": status } }));
         assert_eq!(done("completed"), [SessionEvent::TurnEnded { stop_reason: "end_turn".into() }]);
         assert_eq!(done("interrupted"), [SessionEvent::TurnEnded { stop_reason: "cancelled".into() }]);
+    }
+
+    #[test]
+    fn a_compaction_is_its_own_turn_and_can_be_stopped() {
+        let turn = Mutex::new(Turn::default());
+        notification("turn/started", &json!({ "threadId": "th", "turn": { "id": "t9" } }), &turn);
+        assert_eq!(lock(&turn).id.as_deref(), Some("t9"), "a turn Rtveli didn't start is known, to stop it");
+        let item =
+            |method: &str| notification(method, &json!({ "item": { "type": "contextCompaction", "id": "c1" } }), &turn);
+        assert_eq!(item("item/started"), [SessionEvent::Compacting]);
+        assert_eq!(item("item/completed"), [SessionEvent::Compacted { before: None, after: None }]);
     }
 
     #[test]

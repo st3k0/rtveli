@@ -26,7 +26,9 @@ replies"), and tapping it opens the thread's screen: its history, a message box 
 owners, delete it). The reports threads post show in the chat, and a notification from a thread
 opens it. The chat's title opens its details: an agent's face, status and the
 step it's on while it works, with Pause and **Export chat…** in its … menu; a channel's members
-and how each is. A drawer over the chats opens the workflows (how each starts, such as **Mondays at 09:00** or
+and how each is. Its context shows how full it is, with **Compact now** for owners (also
+**Compact its context** in the agent's and a thread's menus), **Compacting its context** while it
+runs, and the last compaction. A drawer over the chats opens the workflows (how each starts, such as **Mondays at 09:00** or
 **New issues in st3k0/rtveli**, or what's wrong, such as **GitHub isn't signed in**; how a run
 stands, such as **Waiting until 09:12** on a Wait step, and what started it, **Started by GitHub:
 #42 Fix the booking time**, with **Open on GitHub** in its menu, or **Started at step 3 by hand**
@@ -39,8 +41,8 @@ has **Secrets**: the list (each name with `••••` and its last four chara
 "Set it again" for one whose value can't be read), adding one (a name, a value hidden unless you
 tap the eye, and **Every agent** or chosen agents), tapping one to replace its value, and swiping
 to delete it. Holding a chat, an agent or a workflow opens its menu, as a right-click does on the
-desktop; owners can edit an agent (its look, name, instructions, provider, model, folder, branch
-and planning; the rest stays as it was) or a channel from that menu or the details' … menu. Not yet: the task board, branch
+desktop; owners can edit an agent (its look, name, instructions, provider, model, folder, branch,
+planning and **Compact its context**; the rest stays as it was) or a channel from that menu or the details' … menu. Not yet: the task board, branch
 review (and merging a thread), editing workflows (and their templates, import, export and **Run
 from this step**), budgets and people; renaming a secret, changing who can use it, and typing a Marketplace app's
 missing keys as you add it (the phone points to Settings → Secrets); for threads, the **Threads at once** setting, the threads

@@ -278,10 +278,12 @@ struct WorkingRows: View {
             row(session.agent, snapshot) {
                 ProgressView().controlSize(.small)
                 Text(
-                    (session.status == .starting ? trf("Starting {name}…", ["name": name(session.agent)]) : trf("{name} is working…", ["name": name(session.agent)]))
+                    (session.status == .starting ? trf("Starting {name}…", ["name": name(session.agent)])
+                        : session.compacting ? name(session.agent) + " · " + tr("Compacting its context")
+                        : trf("{name} is working…", ["name": name(session.agent)]))
                         + (session.queued > 0 ? " · " + trn(session.queued, "{n} more waiting", "{n} more waiting") : ""))
             }
-            .accessibilityIdentifier("working-\(session.agent)")
+            .accessibilityIdentifier(session.compacting ? "compacting-\(session.agent)" : "working-\(session.agent)")
         }
         ForEach(channel.sessions.filter { $0.queued > 0 && snapshot?.agent($0.agent)?.held != nil }, id: \.agent) { session in
             row(session.agent, snapshot) {

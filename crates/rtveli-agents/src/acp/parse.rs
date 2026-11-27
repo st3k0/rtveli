@@ -45,8 +45,61 @@ pub fn parse_update(update: &Value) -> Option<SessionEvent> {
         "usage_update" => {
             Some(SessionEvent::Usage { used: update.get("used")?.as_u64()?, size: update.get("size")?.as_u64()? })
         }
+        // ACP's own compaction report, for clients that say they take it (Rtveli doesn't yet).
+        "compaction_update" => match update.get("status")?.as_str()? {
+            "in_progress" => Some(SessionEvent::Compacting),
+            "completed" => Some(SessionEvent::Compacted { before: None, after: None }),
+            "failed" => Some(SessionEvent::CompactFailed(
+                str_of(update, "error").unwrap_or_else(|| "the agent didn't say why".into()),
+            )),
+            _ => None,
+        },
         _ => None,
     }
+}
+
+/// The command an `available_commands_update` lists for shortening the context: `compact`
+/// (Claude Code, Grok Build), else `compress` (Hermes).
+pub fn compact_command(update: &Value) -> Option<String> {
+    if update.get("sessionUpdate")?.as_str()? != "available_commands_update" {
+        return None;
+    }
+    let names: Vec<&str> = update
+        .get("availableCommands")?
+        .as_array()?
+        .iter()
+        .filter_map(|c| c.get("name")?.as_str())
+        .map(|n| n.trim_start_matches('/'))
+        .collect();
+    ["compact", "compress"].into_iter().find(|wanted| names.contains(wanted)).map(String::from)
+}
+
+/// Claude Code's adapter reports a compaction, its own or one it was asked for, as a tool call
+/// named `compact` ("Compact conversation") with the token counts in `rawOutput`. `Some` for an
+/// update about that call, with what it means (`None` inside: nothing new), so it isn't shown as
+/// a tool call too.
+pub fn compaction_of(update: &Value) -> Option<Option<SessionEvent>> {
+    let kind = update.get("sessionUpdate")?.as_str()?;
+    if !matches!(kind, "tool_call" | "tool_call_update")
+        || update.pointer("/_meta/claudeCode/toolName").and_then(Value::as_str) != Some("compact")
+    {
+        return None;
+    }
+    let facts = update.get("rawOutput");
+    let tokens = |key: &str| facts.and_then(|f| f.get(key)).and_then(Value::as_u64);
+    let event = match update.get("status").and_then(Value::as_str) {
+        Some("completed") => Some(SessionEvent::Compacted { before: tokens("preTokens"), after: tokens("postTokens") }),
+        Some("failed") => {
+            let why = output_of(update)
+                .map(|o| o.trim_start_matches("Compaction failed: ").to_string())
+                .or_else(|| facts.and_then(|f| str_of(f, "error")))
+                .unwrap_or_else(|| "the agent didn't say why".into());
+            Some(SessionEvent::CompactFailed(why))
+        }
+        _ if kind == "tool_call" => Some(SessionEvent::Compacting),
+        _ => None,
+    };
+    Some(event)
 }
 
 /// What a call was given (`rawInput`): the command it runs, or its arguments as JSON.
@@ -266,5 +319,36 @@ mod tests {
         assert_eq!(tokens_of(&reply), Some(rtveli_model::Tokens { input: 1200, output: 300, cached: 200 }));
         assert_eq!(tokens_of(&json!({ "stopReason": "end_turn" })), None);
         assert_eq!(tokens_of(&json!({ "usage": { "inputTokens": 0 } })), None);
+    }
+
+    #[test]
+    fn the_command_that_compacts_is_read_from_the_commands_offered() {
+        let offered = |names: &[&str]| {
+            let commands: Vec<Value> = names.iter().map(|n| json!({ "name": n, "description": "" })).collect();
+            compact_command(&json!({ "sessionUpdate": "available_commands_update", "availableCommands": commands }))
+        };
+        assert_eq!(offered(&["review", "compact", "init"]).as_deref(), Some("compact"));
+        assert_eq!(offered(&["help", "compress"]).as_deref(), Some("compress"), "as Hermes names it");
+        assert_eq!(offered(&["memory", "about"]), None, "as the Gemini CLI offers them");
+    }
+
+    #[test]
+    fn claude_codes_compaction_call_becomes_a_compaction() {
+        let meta = json!({ "claudeCode": { "toolName": "compact" } });
+        let started = json!({ "sessionUpdate": "tool_call", "toolCallId": "c1", "title": "Compact conversation",
+            "kind": "think", "status": "in_progress", "_meta": meta });
+        assert_eq!(compaction_of(&started), Some(Some(SessionEvent::Compacting)));
+        let done = json!({ "sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "completed",
+            "rawOutput": { "trigger": "automatic", "preTokens": 182_000, "postTokens": 24_000 }, "_meta": meta });
+        assert_eq!(
+            compaction_of(&done),
+            Some(Some(SessionEvent::Compacted { before: Some(182_000), after: Some(24_000) }))
+        );
+        let failed = json!({ "sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "failed",
+            "content": [{ "type": "content", "content": { "type": "text", "text": "Compaction failed: too short" } }],
+            "_meta": meta });
+        assert_eq!(compaction_of(&failed), Some(Some(SessionEvent::CompactFailed("too short".into()))));
+        let other = json!({ "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Read", "status": "completed" });
+        assert_eq!(compaction_of(&other), None, "other calls are tool calls");
     }
 }

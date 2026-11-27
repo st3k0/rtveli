@@ -420,6 +420,11 @@ pub struct AgentSpec {
     /// they'd change the same files.
     #[serde(default = "default_threads_at_once")]
     pub threads_at_once: u8,
+    /// How full its context may get, as a percent of the context window, before Rtveli compacts
+    /// it between turns; `None`: never by itself (it can still be compacted by hand). Absent
+    /// means the default, and `null` never.
+    #[serde(default = "default_compact_at")]
+    pub compact_at: Option<u8>,
 }
 
 impl AgentSpec {
@@ -427,10 +432,18 @@ impl AgentSpec {
     pub const THREADS_AT_ONCE: u8 = 3;
     /// The most threads an agent may work on at once.
     pub const MAX_THREADS_AT_ONCE: u8 = 8;
+    /// How full an agent's context gets before it's compacted, unless told otherwise.
+    pub const COMPACT_AT: u8 = 80;
+    /// The percents of the context window compacting may be set to start at.
+    pub const COMPACT_AT_RANGE: std::ops::RangeInclusive<u8> = 10..=95;
 }
 
 fn default_threads_at_once() -> u8 {
     AgentSpec::THREADS_AT_ONCE
+}
+
+fn default_compact_at() -> Option<u8> {
+    Some(AgentSpec::COMPACT_AT)
 }
 
 impl Default for AgentSpec {
@@ -450,6 +463,7 @@ impl Default for AgentSpec {
             browser: false,
             browse: false,
             threads_at_once: AgentSpec::THREADS_AT_ONCE,
+            compact_at: Some(AgentSpec::COMPACT_AT),
         }
     }
 }
@@ -617,6 +631,9 @@ impl AgentSpec {
         if !(1..=AgentSpec::MAX_THREADS_AT_ONCE).contains(&self.threads_at_once) {
             return Err(SpecError::ThreadsAtOnce);
         }
+        if self.compact_at.is_some_and(|at| !AgentSpec::COMPACT_AT_RANGE.contains(&at)) {
+            return Err(SpecError::CompactAt);
+        }
         for (i, server) in self.mcp_servers.iter().enumerate() {
             server.validate()?;
             if self.mcp_servers[..i].iter().any(|s| s.name.trim().eq_ignore_ascii_case(server.name.trim())) {
@@ -666,6 +683,12 @@ pub enum SpecError {
     McpHeaderInvalid,
     #[error("An agent works on 1 to {} threads at once.", AgentSpec::MAX_THREADS_AT_ONCE)]
     ThreadsAtOnce,
+    #[error(
+        "Compact the context when it's between {}% and {}% full.",
+        AgentSpec::COMPACT_AT_RANGE.start(),
+        AgentSpec::COMPACT_AT_RANGE.end()
+    )]
+    CompactAt,
 }
 
 /// A named AI worker with a role.
@@ -753,6 +776,18 @@ mod tests {
         assert!(json.get("browser").is_none());
         let on = serde_json::to_value(AgentSpec { browser: true, ..spec("Ada") }).unwrap();
         assert_eq!(on["browser"], true);
+    }
+
+    #[test]
+    fn compacting_starts_at_80_percent_unless_set_and_null_means_never() {
+        let mut json = serde_json::to_value(spec("Ada")).unwrap();
+        assert_eq!(json["compact_at"], 80);
+        json.as_object_mut().unwrap().remove("compact_at");
+        assert_eq!(serde_json::from_value::<AgentSpec>(json.clone()).unwrap().compact_at, Some(80), "older clients");
+        json["compact_at"] = serde_json::Value::Null;
+        assert_eq!(serde_json::from_value::<AgentSpec>(json).unwrap().compact_at, None);
+        assert_eq!(AgentSpec { compact_at: Some(5), ..spec("Ada") }.validate(), Err(SpecError::CompactAt));
+        assert_eq!(AgentSpec { compact_at: None, ..spec("Ada") }.validate(), Ok(()));
     }
 
     #[test]

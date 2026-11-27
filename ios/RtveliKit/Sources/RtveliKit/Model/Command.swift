@@ -54,6 +54,8 @@ public enum Command: Encodable, Equatable, Sendable {
     case steerQueued(channel: ChannelID, item: WorkID, thread: ThreadID? = nil)
     /// Pause an agent, or let it carry on (owners).
     case pauseAgent(agent: AgentID, paused: Bool)
+    /// Compact the agent's context in the chat, or in `thread`, once its turn there is over (owners).
+    case compactAgent(channel: ChannelID, agent: AgentID, thread: ThreadID? = nil)
     /// Answer an agent's plan: carry it out, change it (with what to change), or drop it.
     case answerPlan(channel: ChannelID, message: MessageID, answer: PlanAnswer)
     /// Start an agent that stopped again, with the work it kept.
@@ -231,6 +233,11 @@ public enum Command: Encodable, Equatable, Sendable {
             try c.encode("pause_agent", forKey: .command)
             try c.encode(agent, forKey: .agent)
             try c.encode(paused, forKey: .paused)
+        case .compactAgent(let channel, let agent, let thread):
+            try c.encode("compact_agent", forKey: .command)
+            try c.encode(channel, forKey: .channel)
+            try c.encode(agent, forKey: .agent)
+            try c.encodeIfPresent(thread, forKey: .thread)
         case .answerPlan(let channel, let message, let answer):
             try c.encode("answer_plan", forKey: .command)
             try c.encode(channel, forKey: .channel)

@@ -18,6 +18,15 @@ const threadOpen = () => !state.page && (threadOf(state.thread)?.channel === sta
 // messages and its questions, with `thread` for the commands that take one.
 const threadPlace = (t, channel) => ({ ...channel, sessions: t.sessions || [], streaming: t.streaming || [], permissions: t.permissions || [], thread: t.id });
 
+// Compact now for the agent's session in the thread (owners), held with the reason while it works.
+function compactButton(t, s) {
+  const agent = agentOf(s.agent);
+  if (!isOwner() || !agent) return null;
+  const held = compactHeld(agent, s);
+  return el("button", { type: "button", class: "ghost small", id: `thread-compact-${s.agent}`, disabled: Boolean(held), title: held || tr("Shorten its context now, before its next turn"),
+    onclick: () => compactAgent(s.agent, t.channel, t.id) }, tr("Compact now"));
+}
+
 // The agent a thread from `m` would be with: the agent who wrote it; for a person's message, the
 // one it went to (the one it mentions, the direct chat's, the only one, or the lead). Null when it
 // went to nobody.
@@ -380,11 +389,13 @@ function renderThreadPane(data) {
   if (t) {
     for (const s of t.sessions || []) {
       const who = agentName(s.agent);
-      const step = s.status === "Starting" ? tr("Starting") : busy(s.status) ? threadStep(t)
+      const step = s.status === "Starting" ? tr("Starting") : s.compacting ? tr("Compacting its context") : busy(s.status) ? threadStep(t)
         : t.state === "waiting" && s.agent === t.agent ? tr("Waiting its turn")
           : t.state === "asking" ? trf("{name} asks you something", { name: who }) : statusWord(s.status);
       strip.push(el("div", { class: "thread-strip-row", id: `thread-strip-${s.agent}` }, agentFace(s.agent, 20, s.status), el("strong", {}, who),
-        busy(s.status) ? el("span", { class: "mark spinner" }) : null, el("span", { class: "note grow" }, step)));
+        busy(s.status) ? el("span", { class: "mark spinner" }) : null, el("span", { class: "note grow" }, step),
+        // While work runs here, Stop takes the row's end; compacting waits for it anyway.
+        threadBusy(t) ? null : compactButton(t, s)));
       const queue = queueList(place, s);
       if (queue) strip.push(queue);
     }

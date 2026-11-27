@@ -8,16 +8,16 @@
 mod parse;
 
 use std::io;
-use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Mutex};
 use std::thread;
 
 use rtveli_model::{Effort, ModelOption};
 use serde_json::{Value, json};
 
-pub use self::parse::{parse_permission, parse_update};
+pub use self::parse::{compact_command, compaction_of, parse_permission, parse_update};
 use crate::limits::is_limit_error;
-use crate::process::Program;
+use crate::process::{Program, lock};
 use crate::rpc::{Conn, wait};
 use crate::session::Emit;
 use crate::{AcpLaunch, McpServer, Session, SessionCommand, SessionEvent, Wake};
@@ -29,7 +29,14 @@ pub(crate) fn spawn(launch: &AcpLaunch, wake: Wake) -> io::Result<Session> {
     let (event_tx, events) = mpsc::channel();
     let emit = Emit::new(event_tx, wake);
     let (commands, command_rx) = mpsc::channel();
-    let program = Program::start(&launch.program, &launch.args, &launch.cwd, &launch.env, &emit, dispatch)?;
+    // The command the agent lists for compacting, once it says: read as updates arrive, used by
+    // the driver when asked to compact.
+    let compact = Arc::new(Mutex::new(None));
+    let listed = compact.clone();
+    let program =
+        Program::start(&launch.program, &launch.args, &launch.cwd, &launch.env, &emit, move |conn, emit, msg| {
+            dispatch(conn, emit, &listed, msg);
+        })?;
     let setup = Setup {
         cwd: program.cwd.clone(),
         mcp_servers: launch.mcp_servers.iter().map(mcp_server_json).collect(),
@@ -38,7 +45,9 @@ pub(crate) fn spawn(launch: &AcpLaunch, wake: Wake) -> io::Result<Session> {
         resume: launch.resume.clone(),
     };
     let conn = program.conn.clone();
-    thread::Builder::new().name("acp-driver".into()).spawn(move || drive(&conn, &emit, &setup, &command_rx))?;
+    thread::Builder::new()
+        .name("acp-driver".into())
+        .spawn(move || drive(&conn, &emit, &setup, &compact, &command_rx))?;
     Ok(Session::new(events, commands, program.killer()))
 }
 
@@ -84,7 +93,13 @@ fn mcp_server_json(server: &McpServer) -> Value {
 }
 
 /// Handshake, open a session, then turn commands into requests until the session is dropped.
-fn drive(conn: &Arc<Conn>, emit: &Emit, setup: &Setup, commands: &Receiver<SessionCommand>) {
+fn drive(
+    conn: &Arc<Conn>,
+    emit: &Emit,
+    setup: &Setup,
+    compact: &Mutex<Option<String>>,
+    commands: &Receiver<SessionCommand>,
+) {
     emit.send(SessionEvent::Starting);
     let init = json!({
         "protocolVersion": PROTOCOL_VERSION,
@@ -130,32 +145,15 @@ fn drive(conn: &Arc<Conn>, emit: &Emit, setup: &Setup, commands: &Receiver<Sessi
 
     for command in commands {
         match command {
-            SessionCommand::Prompt(text) => {
-                let prompt = json!({ "sessionId": session_id, "prompt": [{ "type": "text", "text": text }] });
-                let reply = conn.request("session/prompt", prompt);
-                let emit = emit.clone();
-                // The reply only comes when the whole turn ends: wait off this thread so permission
-                // answers and cancels still get through meanwhile.
-                thread::spawn(move || match wait(reply) {
-                    Ok(r) => {
-                        if let Some(tokens) = parse::tokens_of(&r) {
-                            emit.send(SessionEvent::Tokens(tokens));
-                        }
-                        let stop = r.get("stopReason").and_then(Value::as_str).unwrap_or("end_turn");
-                        emit.send(SessionEvent::TurnEnded { stop_reason: stop.into() });
-                    }
-                    // The program stopped: its exit tells the rest.
-                    Err(e) if e == crate::rpc::PROGRAM_STOPPED => {}
-                    Err(e) => {
-                        emit.send(if is_limit_error(&e) {
-                            SessionEvent::LimitReached(e)
-                        } else {
-                            SessionEvent::Error(e)
-                        });
-                        emit.send(SessionEvent::TurnEnded { stop_reason: "error".into() });
-                    }
-                });
-            }
+            SessionCommand::Prompt(text) => prompt(conn, emit, &session_id, &text),
+            // ACP runs an agent's commands as prompts that start with them.
+            SessionCommand::Compact(_) => match lock(compact).clone() {
+                Some(command) => prompt(conn, emit, &session_id, &format!("/{command}")),
+                None => {
+                    emit.send(SessionEvent::CompactFailed("This agent has no command to compact its context.".into()));
+                    emit.send(SessionEvent::TurnEnded { stop_reason: "error".into() });
+                }
+            },
             SessionCommand::Permission { request_id, option_id } => {
                 let outcome = match option_id {
                     Some(id) => json!({ "outcome": "selected", "optionId": id }),
@@ -195,6 +193,30 @@ fn drive(conn: &Arc<Conn>, emit: &Emit, setup: &Setup, commands: &Receiver<Sessi
             SessionCommand::Steer { id, .. } => emit.send(SessionEvent::Steered { id, injected: false }),
         }
     }
+}
+
+/// Send a prompt; its turn's end (or failure) comes as events.
+fn prompt(conn: &Arc<Conn>, emit: &Emit, session_id: &str, text: &str) {
+    let prompt = json!({ "sessionId": session_id, "prompt": [{ "type": "text", "text": text }] });
+    let reply = conn.request("session/prompt", prompt);
+    let emit = emit.clone();
+    // The reply only comes when the whole turn ends: wait off this thread so permission
+    // answers and cancels still get through meanwhile.
+    thread::spawn(move || match wait(reply) {
+        Ok(r) => {
+            if let Some(tokens) = parse::tokens_of(&r) {
+                emit.send(SessionEvent::Tokens(tokens));
+            }
+            let stop = r.get("stopReason").and_then(Value::as_str).unwrap_or("end_turn");
+            emit.send(SessionEvent::TurnEnded { stop_reason: stop.into() });
+        }
+        // The program stopped: its exit tells the rest.
+        Err(e) if e == crate::rpc::PROGRAM_STOPPED => {}
+        Err(e) => {
+            emit.send(if is_limit_error(&e) { SessionEvent::LimitReached(e) } else { SessionEvent::Error(e) });
+            emit.send(SessionEvent::TurnEnded { stop_reason: "error".into() });
+        }
+    });
 }
 
 /// The ACP steering extension's request: words for the turn under way, instead of a prompt that
@@ -426,7 +448,7 @@ fn model_options(option: &Value) -> Vec<ModelOption> {
 }
 
 /// One message from the agent: a request to us, a notification, or a reply to our request.
-fn dispatch(conn: &Conn, emit: &Emit, msg: &Value) {
+fn dispatch(conn: &Conn, emit: &Emit, compact: &Mutex<Option<String>>, msg: &Value) {
     let method = msg.get("method").and_then(Value::as_str);
     match (method, msg.get("id")) {
         (Some("session/request_permission"), Some(id)) => {
@@ -439,8 +461,20 @@ fn dispatch(conn: &Conn, emit: &Emit, msg: &Value) {
             let _ = conn.respond_error(id, -32601, &format!("Rtveli does not support `{method}` yet"));
         }
         (Some("session/update"), None) => {
-            if let Some(event) = msg.pointer("/params/update").and_then(parse_update) {
-                emit.send(event);
+            let update = msg.pointer("/params/update").unwrap_or(&Value::Null);
+            if let Some(command) = compact_command(update) {
+                let first = lock(compact).replace(command).is_none();
+                if first {
+                    emit.send(SessionEvent::CanCompact);
+                }
+            }
+            match compaction_of(update) {
+                Some(event) => event.into_iter().for_each(|e| emit.send(e)),
+                None => {
+                    if let Some(event) = parse_update(update) {
+                        emit.send(event);
+                    }
+                }
             }
             // Claude Code passes its plan's rate-limit events on with its usage updates.
             if let Some(window) =

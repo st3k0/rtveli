@@ -630,3 +630,39 @@ private func snapshotFixture() throws -> Snapshot { try decode(Snapshot.self, "s
     #expect(Secrets.answered(SecretAnswer(set: false, by: "Lela"), secret: "GITHUB_TOKEN", agent: "Rusa", me: "Mk") == "Lela said no to GITHUB_TOKEN.")
     #expect(Secrets.answered(SecretAnswer(set: true, kept: true, by: "Mk"), secret: "GITHUB_TOKEN", agent: "Rusa", me: "Mk") == "You kept GITHUB_TOKEN for Rusa.")
 }
+
+@Test func aCompactionIsSaidHowItWent() {
+    let now = Date(timeIntervalSince1970: Double(noon) / 1000)
+    let native = Compaction(at: noon - 5 * minute, how: .native, before: 182_000, after: 24_000)
+    #expect(compactedWords(native, provider: "Codex", now: now, calendar: utc) == "Compacted 5 min ago: 182k → 24k")
+    #expect(compactedWords(Compaction(at: noon - 2 * 60 * minute, how: .notes, before: 182_000), provider: "Codex", now: now, calendar: utc)
+        == "Started afresh with notes 2 h ago")
+    #expect(compactedWords(Compaction(at: noon, how: .provider), provider: "Claude Code", now: now, calendar: utc)
+        == "Compacted by Claude Code by itself just now")
+    #expect(ago(noon - 26 * 60 * minute, now: now, calendar: utc) == "Yesterday")
+    #expect([950, 24_000, 24_500, 182_000, 1_200_000, 2_000_000].map(tokenCount) == ["950", "24k", "25k", "182k", "1.2M", "2M"])
+    #expect(compactAtWords(80) == "Compacts by itself at 80% full" && compactAtWords(nil) == "Never compacts by itself")
+}
+
+@Test func compactingWaitsForTheTurnAndSaysWhy() {
+    #expect(compactHeld(name: "Rusa", session: nil) == "Rusa has no conversation to compact here yet.")
+    #expect(compactHeld(name: "Rusa", session: SessionState(agent: 1, status: .idle), briefly: true) == "Nothing to compact yet")
+    #expect(compactHeld(name: "Rusa", session: SessionState(agent: 1, status: .working)) == "Rusa is working. It can compact once its turn is over.")
+    #expect(compactHeld(name: "Rusa", session: SessionState(agent: 1, status: .working), briefly: true) == "Once its turn is over")
+    #expect(compactHeld(name: "Rusa", session: SessionState(agent: 1, status: .working, compacting: true)) == "Rusa is already compacting its context.")
+    #expect(compactHeld(name: "Rusa", session: SessionState(agent: 1, status: .working, compacting: true), briefly: true) == "Already compacting")
+    #expect(compactHeld(name: "Rusa", session: SessionState(agent: 1, status: .ready)) == nil)
+}
+
+@Test func theAgentFormKeepsWhenItCompacts() {
+    let spec = AgentSpec(name: "Eka", instructions: "", provider: .object(["kind": "codex"]), folder: "/a/Eka", compactAt: 60)
+    var draft = AgentDraft(agent: 3, spec: spec, face: Look(shape: "round", color: "red"))
+    #expect(draft.spec.compactAt == 60)
+    draft.compactAt = nil
+    #expect(draft.spec.compactAt == nil)
+    draft.stepCompact(more: true)
+    #expect(draft.spec.compactAt == 65, "stepping picks the percent again, as it was")
+    for _ in 0..<10 { draft.stepCompact(more: true) }
+    #expect(draft.compactPercent == 95)
+    #expect(AgentDraft(look: Look(shape: "round", color: "red"), agentsFolder: nil).spec.compactAt == 80)
+}

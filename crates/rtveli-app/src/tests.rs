@@ -17,6 +17,7 @@ use crate::app::{App, Pane, Places};
 use crate::{poll, scenes, ui};
 
 mod canvas_multi;
+mod compaction;
 mod run_path;
 mod secrets;
 mod split;
@@ -121,6 +122,10 @@ fn every_scene_lays_out_its_parts() {
             "thread-strip",
             "thread-stop",
         ],
+    );
+    assert_on_screen(
+        &preview(scenes::compaction),
+        &["team-strip", "team-1", "details-now", "usage", "about-compact", "about-compacted", "about-compact-at"],
     );
     assert_on_screen(
         &preview(scenes::phones),

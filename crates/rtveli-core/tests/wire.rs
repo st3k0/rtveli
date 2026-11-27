@@ -112,12 +112,22 @@ fn agent_state(agent: Agent, status: Status, direct: i64) -> AgentState {
         branch: None,
         held: None,
         paused: false,
+        compact_off: None,
         agent,
     }
 }
 
 fn session(agent: AgentId, status: Status, queued: usize, streaming: bool) -> SessionState {
-    SessionState { agent, status, queued, waiting: Vec::new(), usage: None, streaming }
+    SessionState {
+        agent,
+        status,
+        queued,
+        waiting: Vec::new(),
+        usage: None,
+        streaming,
+        compacting: false,
+        compacted: None,
+    }
 }
 
 fn direct(id: i64, agent: AgentId, name: &str, status: Status) -> ChannelState {
@@ -175,6 +185,12 @@ fn snapshot() -> Snapshot {
     );
     eka_state.held = Some("Eka reached today's budget.".into());
     eka_state.paused = true;
+    eka_state.compact_off = Some(
+        "Eka's provider doesn't say how big its context window is, so Rtveli won't compact it by itself. Compact \
+         it by hand when it gets long."
+            .into(),
+    );
+    eka_state.agent.spec.compact_at = None;
 
     let harvest = ChannelState {
         channel: Channel {
@@ -214,6 +230,14 @@ fn snapshot() -> Snapshot {
                 ],
                 usage: Some(Usage { used: 41_200, size: 200_000 }),
                 streaming: false,
+                compacting: true,
+                compacted: Some(rtveli_core::Compaction {
+                    at: at(16),
+                    how: rtveli_core::CompactHow::Native,
+                    before: Some(182_000),
+                    after: Some(24_000),
+                    automatic: true,
+                }),
             },
             session(DATO, Status::Ready, 0, true),
         ],
@@ -1190,6 +1214,8 @@ fn commands() -> Vec<Command> {
         Command::StopSideQuestion { agent: RUSA },
         Command::DismissSideQuestion { agent: RUSA },
         Command::PauseAgent { agent: EKA, paused: true },
+        Command::CompactAgent { channel: LAUNCH, agent: RUSA, thread: None },
+        Command::CompactAgent { channel: LAUNCH, agent: RUSA, thread: Some(ThreadId(4)) },
         Command::AnswerPlan { channel: LAUNCH, message: MessageId(118), answer: rtveli_core::PlanAnswer::Approve },
         Command::AnswerPlan {
             channel: LAUNCH,

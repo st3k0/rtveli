@@ -236,6 +236,18 @@ button.send { display: inline-flex; align-items: center; justify-content: center
 .details .note { color: var(--muted); font: var(--small) var(--sans); margin: 0; }
 .fact { display: flex; gap: 8px; align-items: flex-start; color: var(--muted); font: var(--small) var(--sans); overflow-wrap: anywhere; }
 .fact svg { flex: none; color: var(--faint); margin-top: 1px; }
+/* The context's line holds Compact now at its end; Rtveli's reason it won't compact by itself is quieter. */
+.fact.compact-row { align-items: center; }
+.fact .grow { flex: 1; min-width: 0; }
+.fact-list .fact.muted { color: var(--muted); font: var(--small) var(--sans); }
+button.ghost.small { padding: 2px 8px; font: var(--small) var(--sans); color: var(--accent-ink); }
+button.ghost.small:disabled { color: var(--muted); }
+/* The agent form's compacting choice: the percent's radio with its − and + at the row's end. */
+.compact-choice { display: flex; flex-direction: column; gap: 6px; }
+.compact-choice label.check { margin: 0; font-weight: 400; }
+.compact-at { display: flex; align-items: center; gap: 4px; }
+.compact-at label.check { flex: 1; }
+.compact-at button.stepper { width: 30px; padding: 3px 0; }
 .part { display: flex; flex-direction: column; gap: 6px; }
 .part-head { display: flex; gap: 4px; align-items: center; justify-content: space-between; width: 100%; background: none; border: none; box-shadow: none; padding: 2px 0; color: var(--muted); font: 500 var(--small) var(--sans); }
 .part-head svg { color: var(--faint); }

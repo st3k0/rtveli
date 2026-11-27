@@ -498,6 +498,15 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (secret_id, agent_id)
     ) STRICT, WITHOUT ROWID;
     "#,
+    // 36: compacting an agent's context. How full it may get before Rtveli compacts it between
+    // turns, as a percent of the window (NULL: never by itself); and the notes an agent wrote
+    // before Rtveli started it afresh, kept with its session until its next first prompt has them
+    // (such a row's session_id is empty: there's nothing to pick up again).
+    r#"
+    ALTER TABLE agents ADD COLUMN compact_at INTEGER DEFAULT 80;
+    ALTER TABLE sessions ADD COLUMN notes TEXT;
+    ALTER TABLE thread_sessions ADD COLUMN notes TEXT;
+    "#,
 ];
 
 /// The schema version this build writes.

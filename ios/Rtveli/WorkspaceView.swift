@@ -266,7 +266,13 @@ struct ChatRow: View {
                     }
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    line(snapshot).font(Theme.small).foregroundStyle(.secondary).lineLimit(2)
+                    // An agent compacting its context says so in place of the latest line.
+                    if let agent, channel.sessions.contains(where: { $0.agent == agent.id && $0.compacting }) {
+                        Spinner(size: 10)
+                        Text(tr("Compacting its context")).font(Theme.small).foregroundStyle(.secondary).lineLimit(1)
+                    } else {
+                        line(snapshot).font(Theme.small).foregroundStyle(.secondary).lineLimit(2)
+                    }
                     Spacer(minLength: 4)
                     if channel.asking {
                         Circle().fill(Theme.warn).frame(width: 9, height: 9).accessibilityLabel(tr("Waits for an answer"))

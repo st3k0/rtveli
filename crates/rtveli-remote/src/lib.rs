@@ -389,6 +389,18 @@ impl Workspace for Remote {
         self.session(agent, channel).and_then(|s| s.usage)
     }
 
+    fn compacting(&self, agent: AgentId, channel: ChannelId) -> bool {
+        self.session(agent, channel).is_some_and(|s| s.compacting)
+    }
+
+    fn compacted(&self, agent: AgentId, channel: ChannelId) -> Option<rtveli_core::Compaction> {
+        self.session(agent, channel).and_then(|s| s.compacted.clone())
+    }
+
+    fn compact_off(&self, agent: AgentId) -> Option<String> {
+        self.state.snapshot.agents.iter().find(|a| a.agent.id == agent).and_then(|a| a.compact_off.clone())
+    }
+
     fn any_busy(&self) -> bool {
         self.state.snapshot.busy
     }

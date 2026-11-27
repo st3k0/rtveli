@@ -99,6 +99,28 @@ impl Branched {
     }
 }
 
+/// How many of the latest messages a session started afresh from notes is shown, and how many a
+/// chat model keeps besides its summary.
+pub const RECENT_MESSAGES: usize = 6;
+
+/// What an agent is asked before Rtveli starts it afresh to keep its context short: its reply is
+/// the notes its next session starts from.
+pub const NOTES_ASK: &str = "Rtveli is about to start you afresh to keep your context short, and your next session \
+     starts from what you write now. Write notes for yourself: what you're working on, the decisions made and why, \
+     the files involved, and what's left to do. Be brief and specific. Reply with the notes only, and don't change \
+     anything.";
+
+/// What the first prompt of a session started afresh says before the notes.
+pub const NOTES_PREFACE: &str = "Rtveli started you afresh to keep your context short. Your notes from before:";
+
+/// What a chat model is asked, after the conversation so far, to shorten it.
+pub const SUMMARY_ASK: &str = "Summarise our conversation so far for yourself, to carry on from: what we're working \
+     on, the decisions made and why, and what's left to do. Be brief and specific. Reply with the summary only.";
+
+/// What comes before a chat model's summary, in place of the messages it summarised.
+pub const SUMMARY_PREFACE: &str =
+    "Rtveli shortened the conversation to keep your context short. A summary of what came before:";
+
 /// What a turn that plans first is told, after what it was asked. With the team tools it proposes
 /// through `propose_plan`; without them, its reply is the plan.
 pub fn plan_first(team_tools: bool) -> &'static str {
@@ -155,12 +177,22 @@ pub struct Prompt<'a> {
     pub trigger: Trigger<'a>,
     /// The thread the session works in; `None` in the main chat.
     pub thread: Option<InThread<'a>>,
+    /// Notes the agent wrote before Rtveli started it afresh to keep its context short: a fresh
+    /// session starts from them and only the latest [`RECENT_MESSAGES`].
+    pub notes: Option<&'a str>,
 }
 
 impl Prompt<'_> {
     pub fn render(&self) -> String {
-        let name = self.agent.name();
-        let lines: Vec<String> = self.history.iter().filter_map(|m| history_line(m, self.agent)).collect();
+        // Started afresh from notes, it's shown only what people and agents said last, so the
+        // person's last request is always there; tool steps and Rtveli's lines would crowd it out.
+        let afresh = self.fresh && self.notes.is_some();
+        let lines: Vec<String> = self
+            .history
+            .iter()
+            .filter(|m| !afresh || matches!(m.body, MessageBody::User { .. } | MessageBody::Agent { .. }))
+            .filter_map(|m| history_line(m, self.agent))
+            .collect();
         let instructions = self.agent.spec.instructions.trim();
         let direct = self.channel.kind == ChannelKind::Direct;
 
@@ -174,6 +206,7 @@ impl Prompt<'_> {
             && instructions.is_empty()
             && lines.is_empty()
             && self.memory.is_empty()
+            && self.notes.is_none()
             && let Trigger::Message { text, .. } = self.trigger
         {
             return text.to_string();
@@ -181,64 +214,13 @@ impl Prompt<'_> {
 
         let mut prompt = String::new();
         if self.fresh {
-            let with = if direct { "for the user" } else { "with the user and other agents" };
-            let _ = writeln!(prompt, "You are {name}, an AI agent working {with} in the Rtveli app.");
-            if let Some(folder) = self.folder {
-                let _ = writeln!(
-                    prompt,
-                    "You work in the folder {}: the files you're asked about are there, and your commands \
-                     run there.",
-                    folder.display()
-                );
-            }
-            if !instructions.is_empty() {
-                let _ = write!(prompt, "\nYour instructions:\n{instructions}\n");
-            }
-            if let Some(branch) = self.branch {
-                let _ = write!(
-                    prompt,
-                    "\nYou work on the branch `{}`, in a copy of the repository of your own, forked from `{}`. \
-                     Other agents can't see your changes until the user merges your branch, so you never get \
-                     in each other's way. Don't switch branches.\n",
-                    branch.name, branch.base_branch
-                );
-            }
-            self.describe_memory(&mut prompt);
-            if let Some(thread) = &self.thread {
-                let place =
-                    if direct { "your chat with the user".to_string() } else { format!("#{}", self.channel.name()) };
-                let _ = write!(
-                    prompt,
-                    "\nYou're in a thread of {place}, \u{201c}{}\u{201d}: a side conversation that runs beside the \
-                     main chat, in a session of its own. Keep to what the thread is for; your replies stay in it. When \
-                     you're done, the main chat gets one line from you, the first line of your last reply, so make it \
-                     say what you did.\n",
-                    thread.title
-                );
-            }
-            if !direct {
-                self.describe_channel(&mut prompt);
-            } else if self.team_tools {
-                prompt.push_str(
-                    "\nYou have Rtveli tools: remember keeps a fact for your next sessions (or, with team, for \
-                     every agent), read_channel and search_messages read what was said, create_task and the other \
-                     task tools work the board, and ask_person asks the user something only they can decide. \
-                     They come from the MCP server named rtveli; your program may show them under a longer name \
-                     with rtveli in it.\n",
-                );
-                if self.thread.is_none() {
-                    prompt.push_str(THREADS);
-                }
-            }
-            if self.browser {
-                prompt.push_str(BROWSER);
-            }
-            if self.pages {
-                prompt.push_str(PAGES);
-            }
+            self.standing_into(&mut prompt);
         }
+        // Notes stand in for the chat before a thread, too.
         let before: Vec<String> = match &self.thread {
-            Some(thread) if self.fresh => thread.before.iter().filter_map(|m| history_line(m, self.agent)).collect(),
+            Some(thread) if self.fresh && self.notes.is_none() => {
+                thread.before.iter().filter_map(|m| history_line(m, self.agent)).collect()
+            }
             _ => Vec::new(),
         };
         if !before.is_empty() {
@@ -261,7 +243,8 @@ impl Prompt<'_> {
                 }
                 (false, _, false) => format!("New in #{} since your last turn:", self.channel.name()),
             };
-            let skip = lines.len().saturating_sub(HISTORY_MESSAGES);
+            let shown = if self.fresh && self.notes.is_some() { RECENT_MESSAGES } else { HISTORY_MESSAGES };
+            let skip = lines.len().saturating_sub(shown);
             let _ = write!(prompt, "\n{heading}\n");
             if skip > 0 {
                 let _ = writeln!(prompt, "({skip} earlier messages left out)");
@@ -276,6 +259,78 @@ impl Prompt<'_> {
         }
         prompt.push_str(&self.trigger_text());
         prompt
+    }
+
+    /// What a session stands on, said at its start: who and where it is, its instructions,
+    /// memory and tools; no history and no trigger. A chat model's summary follows it.
+    pub fn standing(&self) -> String {
+        let mut prompt = String::new();
+        self.standing_into(&mut prompt);
+        prompt.trim_end().to_string()
+    }
+
+    fn standing_into(&self, prompt: &mut String) {
+        let name = self.agent.name();
+        let instructions = self.agent.spec.instructions.trim();
+        let direct = self.channel.kind == ChannelKind::Direct;
+        let with = if direct { "for the user" } else { "with the user and other agents" };
+        let _ = writeln!(prompt, "You are {name}, an AI agent working {with} in the Rtveli app.");
+        if let Some(folder) = self.folder {
+            let _ = writeln!(
+                prompt,
+                "You work in the folder {}: the files you're asked about are there, and your commands \
+                 run there.",
+                folder.display()
+            );
+        }
+        if !instructions.is_empty() {
+            let _ = write!(prompt, "\nYour instructions:\n{instructions}\n");
+        }
+        if let Some(branch) = self.branch {
+            let _ = write!(
+                prompt,
+                "\nYou work on the branch `{}`, in a copy of the repository of your own, forked from `{}`. \
+                 Other agents can't see your changes until the user merges your branch, so you never get \
+                 in each other's way. Don't switch branches.\n",
+                branch.name, branch.base_branch
+            );
+        }
+        self.describe_memory(prompt);
+        if let Some(notes) = self.notes {
+            let _ = write!(prompt, "\n{NOTES_PREFACE}\n{}\n", notes.trim());
+        }
+        if let Some(thread) = &self.thread {
+            let place =
+                if direct { "your chat with the user".to_string() } else { format!("#{}", self.channel.name()) };
+            let _ = write!(
+                prompt,
+                "\nYou're in a thread of {place}, \u{201c}{}\u{201d}: a side conversation that runs beside the \
+                 main chat, in a session of its own. Keep to what the thread is for; your replies stay in it. When \
+                 you're done, the main chat gets one line from you, the first line of your last reply, so make it \
+                 say what you did.\n",
+                thread.title
+            );
+        }
+        if !direct {
+            self.describe_channel(prompt);
+        } else if self.team_tools {
+            prompt.push_str(
+                "\nYou have Rtveli tools: remember keeps a fact for your next sessions (or, with team, for \
+                 every agent), read_channel and search_messages read what was said, create_task and the other \
+                 task tools work the board, and ask_person asks the user something only they can decide. \
+                 They come from the MCP server named rtveli; your program may show them under a longer name \
+                 with rtveli in it.\n",
+            );
+            if self.thread.is_none() {
+                prompt.push_str(THREADS);
+            }
+        }
+        if self.browser {
+            prompt.push_str(BROWSER);
+        }
+        if self.pages {
+            prompt.push_str(PAGES);
+        }
     }
 
     fn describe_memory(&self, prompt: &mut String) {
@@ -558,6 +613,7 @@ mod tests {
             trigger: Trigger::Message { text: "Fix the test", from: None },
             folder: None,
             thread: None,
+            notes: None,
         };
         assert_eq!(prompt.render(), "Fix the test");
         assert_eq!(Prompt { fresh: false, ..prompt }.render(), "Fix the test");
@@ -604,6 +660,7 @@ mod tests {
             trigger: Trigger::Workflow { workflow: "Release", text: "Fix it.", branched: Some(&failed), decide: false },
             folder: None,
             thread: None,
+            notes: None,
         };
         assert!(prompt.render().ends_with(
             "asks you to do this:\nFix it.\n\nYou're here because step 2 didn't finish: the agent stopped\n\nWhen you \
@@ -634,6 +691,7 @@ mod tests {
             },
             folder: None,
             thread: None,
+            notes: None,
         };
         assert_eq!(
             prompt.render(),
@@ -677,6 +735,7 @@ mod tests {
             trigger: Trigger::Message { text: "Fix it", from: None },
             folder: None,
             thread: None,
+            notes: None,
         };
         let expected = "You are Ada, an AI agent working for the user in the Rtveli app.\n\
             \nYour instructions:\nYou fix bugs. Be brief.\n\
@@ -686,6 +745,68 @@ mod tests {
             Ada: The sign-in test fails.\n\
             \nThe user's new message:\nFix it";
         assert_eq!(prompt.render(), expected);
+    }
+
+    #[test]
+    fn a_session_started_afresh_has_its_notes_and_only_the_latest_messages() {
+        let ada = agent(1, "Ada", "");
+        // Tool steps and notices in between don't count among the latest messages.
+        let history: Vec<Message> = (1..=8)
+            .flat_map(|n| {
+                [
+                    message(Author::User, MessageBody::user(format!("Step {n}"))),
+                    message(by(&ada), MessageBody::Tool(ToolCall { title: "Run tests".into(), ..ToolCall::default() })),
+                    message(Author::System, MessageBody::Notice { text: "Stopped.".into() }),
+                ]
+            })
+            .collect();
+        let dm = channel(ChannelKind::Direct, "Ada", "");
+        let prompt = Prompt {
+            agent: &ada,
+            channel: &dm,
+            others: &[],
+            team_tools: false,
+            browser: false,
+            pages: false,
+            branch: None,
+            memory: &[],
+            fresh: true,
+            history: &history,
+            trigger: Trigger::Message { text: "Go on", from: None },
+            folder: None,
+            thread: None,
+            notes: Some("Fixing the CSV export. Quotes are left.\n"),
+        };
+        let expected = "You are Ada, an AI agent working for the user in the Rtveli app.\n\
+            \nRtveli started you afresh to keep your context short. Your notes from before:\n\
+            Fixing the CSV export. Quotes are left.\n\
+            \nYour conversation with the user so far, restored from Rtveli's history:\n\
+            (2 earlier messages left out)\n\
+            User: Step 3\nUser: Step 4\nUser: Step 5\nUser: Step 6\nUser: Step 7\nUser: Step 8\n\
+            \nThe user's new message:\nGo on";
+        assert_eq!(prompt.render(), expected);
+        let empty = Prompt { history: &[], ..prompt };
+        assert!(empty.render().contains("Your notes from before:"), "even with nothing to restore");
+    }
+
+    #[test]
+    fn the_words_asking_for_notes_and_a_summary_stay_as_written() {
+        assert_eq!(
+            NOTES_ASK,
+            "Rtveli is about to start you afresh to keep your context short, and your next session starts from \
+             what you write now. Write notes for yourself: what you're working on, the decisions made and why, the \
+             files involved, and what's left to do. Be brief and specific. Reply with the notes only, and don't \
+             change anything."
+        );
+        assert_eq!(
+            SUMMARY_ASK,
+            "Summarise our conversation so far for yourself, to carry on from: what we're working on, the \
+             decisions made and why, and what's left to do. Be brief and specific. Reply with the summary only."
+        );
+        assert_eq!(
+            SUMMARY_PREFACE,
+            "Rtveli shortened the conversation to keep your context short. A summary of what came before:"
+        );
     }
 
     #[test]
@@ -707,6 +828,7 @@ mod tests {
             fresh: true,
             history: &[],
             trigger: Trigger::Message { text: "Fix it", from: None },
+            notes: None,
         };
         let expected = "You are Ada, an AI agent working for the user in the Rtveli app.\n\
             You work in the folder /work/calc: the files you're asked about are there, and your commands run there.\n\
@@ -746,6 +868,7 @@ mod tests {
             trigger: Trigger::Message { text: "Fix it", from: None },
             folder: None,
             thread: None,
+            notes: None,
         };
         let expected = "You are Ada, an AI agent working for the user in the Rtveli app.\n\
             \nWhat you remember from earlier sessions:\n- Tests run with cargo test\n\
@@ -780,6 +903,7 @@ mod tests {
             trigger: Trigger::Message { text: "@Ada fix the sign-in test", from: None },
             folder: None,
             thread: None,
+            notes: None,
         };
         let text = prompt.render();
         assert!(text.starts_with("You are Ada, an AI agent working with the user and other agents in the Rtveli app."));
@@ -811,6 +935,7 @@ mod tests {
             trigger: Trigger::Message { text: "Check the dashboard", from: None },
             folder: None,
             thread: None,
+            notes: None,
         };
         let expected = "You are Ada, an AI agent working for the user in the Rtveli app.\n\
             \nYou can use the user's web browser through the MCP server named browse. When a page needs a sign-in, \
@@ -840,6 +965,7 @@ mod tests {
             trigger: Trigger::Message { text: "Check the booking page", from: None },
             folder: None,
             thread: None,
+            notes: None,
         };
         let text = prompt.render();
         assert!(text.contains(
@@ -882,6 +1008,7 @@ mod tests {
             trigger: Trigger::Handoff { from: "Ada", task: "Review src/session.rs" },
             folder: None,
             thread: None,
+            notes: None,
         };
         let expected = "\nNew in #launch since your last turn:\n\
             Ada: Fixed the expiry check.\n\
@@ -917,6 +1044,7 @@ mod tests {
             trigger: Trigger::Message { text: "next", from: None },
             folder: None,
             thread: None,
+            notes: None,
         };
         let text = prompt.render();
         assert!(text.contains("(10 earlier messages left out)"));
@@ -946,6 +1074,7 @@ mod tests {
             trigger: Trigger::Steer { text: "Use the blue one.", from: None, interrupted },
             folder: None,
             thread: None,
+            notes: None,
         };
         assert_eq!(
             prompt(true).render(),
@@ -979,6 +1108,7 @@ mod tests {
             trigger: Trigger::Aside { text: "Which test?", from: Some("Lela") },
             folder: None,
             thread: None,
+            notes: None,
         };
         assert_eq!(
             prompt.render(),

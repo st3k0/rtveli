@@ -26,6 +26,10 @@ pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
         MenuTarget::File(path) => file_items(path),
     };
     let mut m = context_menu("context-menu", rune::el(), Some(at)).on_close(App::close_menu);
+    // Wide enough for "Compact its context" and the few words under it when it's off.
+    if matches!(menu.target, MenuTarget::Agent(_)) {
+        m = m.min_width(super::style::MENU);
+    }
     for item in items {
         m = m.item(item);
     }
@@ -94,6 +98,20 @@ fn agent_items(app: &App, agent: AgentId, manage: bool) -> Vec<MenuItem> {
             s.close_menu();
             s.pause_agent(agent, !paused);
         }));
+        // In the open thread when it works there, else in the chat; off, saying why, while it can't.
+        if let Some(session) = app.compact_session(agent) {
+            let blocked = app.compact_blocked_briefly(&session);
+            let (channel, thread) = (session.channel, session.thread);
+            let mut item = MenuItem::new(tr("Compact its context"))
+                .key("menu-compact")
+                .icon(&icons::BRAIN)
+                .disabled(blocked.is_some())
+                .on_select(move |s: &mut App| s.compact_now(agent, channel, thread));
+            if let Some(why) = blocked {
+                item = item.description(why);
+            }
+            items.push(item);
+        }
     }
     if app.core.branch_of(agent).is_some() {
         items.push(MenuItem::new(tr("Review changes")).icon(&icons::GIT_BRANCH).on_select(move |s: &mut App| {

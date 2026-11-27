@@ -210,11 +210,11 @@ pub(crate) struct Live {
     pub(super) session: Option<Session>,
     phase: Phase,
     /// A prompt is out and its turn hasn't ended.
-    working: bool,
+    pub(super) working: bool,
     pub(super) permission: Option<PermissionRequest>,
     pub(super) usage: Option<Usage>,
     /// No prompt sent yet: the next one carries instructions and history.
-    fresh: bool,
+    pub(super) fresh: bool,
     /// The last channel message the agent has been shown.
     pub(super) seen: Option<MessageId>,
     /// The running turn's handoff depth (0 when the user started it).
@@ -226,11 +226,11 @@ pub(crate) struct Live {
     /// The session was given the browser panel's tools.
     pages: bool,
     /// The provider's limit message, when this turn hit the plan's limit.
-    limit: Option<String>,
+    pub(super) limit: Option<String>,
     /// The workflow run, and its step, this turn is.
     pub(super) run: Option<RunAt>,
     /// How the last turn ended.
-    last_stop: Option<String>,
+    pub(super) last_stop: Option<String>,
     /// What the running turn was asked, in one line.
     pub(super) task: Option<String>,
     /// The message the running work answers ([`Work::origin`]).
@@ -246,7 +246,7 @@ pub(crate) struct Live {
     /// What the running turn has spent so far.
     pub(super) tokens: rtveli_model::Tokens,
     /// The model the session was last told to use for a turn of its own; `None`: the agent's.
-    model: Option<String>,
+    pub(super) model: Option<String>,
     /// The model picked for the running turn alone, if one was.
     pub(super) turn_model: Option<String>,
     /// The session was last told to only look (a turn that plans).
@@ -270,6 +270,21 @@ pub(crate) struct Live {
     pub(super) started_at: rtveli_model::Timestamp,
     /// Streamed text held back while it could be the start of a secret's value.
     held: super::secrets::Held,
+    /// Its provider compacts the context itself when asked ([`SessionEvent::CanCompact`]).
+    pub(super) native_compact: bool,
+    /// The compaction it's running instead of a turn.
+    pub(super) compaction: Option<super::compaction::Running>,
+    /// Its provider is compacting the context by itself, unasked.
+    pub(super) provider_compacting: bool,
+    /// Its provider compacted the context by itself during the running (or last) turn, so Rtveli
+    /// doesn't again at its end.
+    pub(super) provider_compacted: bool,
+    /// Notes it wrote before Rtveli started it afresh, for its first prompt.
+    pub(super) notes: Option<String>,
+    /// How its last turn ended, for a compaction after it: a thread's run settles as it did.
+    pub(super) turn_ended_with: Option<String>,
+    /// Its first prompt carried notes, kept until that turn ends as turns do, in case it doesn't.
+    notes_unconfirmed: bool,
 }
 
 /// What people steered an agent's running turn with: words sent into it that the provider hasn't
@@ -334,7 +349,19 @@ impl Live {
             told: Vec::new(),
             started_at: rtveli_model::Timestamp::now(),
             held: super::secrets::Held::default(),
+            native_compact: false,
+            compaction: None,
+            provider_compacting: false,
+            provider_compacted: false,
+            notes: None,
+            turn_ended_with: None,
+            notes_unconfirmed: false,
         }
+    }
+
+    /// It has a conversation to compact: it has been prompted, and is there to ask.
+    pub(super) fn has_context(&self) -> bool {
+        self.phase == Phase::Ready && !self.fresh && !self.resuming
     }
 
     pub(super) fn is_working(&self) -> bool {
@@ -523,7 +550,12 @@ impl Core {
                         return Err(CoreError::StepNotSteerable { name: self.agent_ref(agent).name });
                     }
                     // An agent that plans first takes it as an ordinary message: steering can't plan.
-                    Some(live) if live.working && !self.agent(agent).is_some_and(|a| a.spec.plan_first) => {
+                    // Nor can compacting: the message waits for it.
+                    Some(live)
+                        if live.working
+                            && live.compaction.is_none()
+                            && !self.agent(agent).is_some_and(|a| a.spec.plan_first) =>
+                    {
                         steered.push(agent);
                     }
                     _ => {}
@@ -643,6 +675,10 @@ impl Core {
         if self.live.get(&key).is_some_and(|l| l.working || l.steering.turn_over) {
             return Ok(());
         }
+        // A compaction it waits for goes before its next work.
+        if self.try_compacting(key)? {
+            return Ok(());
+        }
         if !self.queue.has_waiting(&key)
             || self.paused.contains(&key.agent)
             || self.plan_waiting(key)
@@ -689,6 +725,7 @@ impl Core {
         live.planning = planning;
         live.proposed = false;
         live.tripped = false;
+        live.provider_compacted = false;
         live.plan_card = match &work {
             Work::Plan { card, plan: false, .. } => Some(*card),
             _ => None,
@@ -702,6 +739,9 @@ impl Core {
         }
         live.fresh = false;
         live.working = true;
+        // Its notes are in this first prompt. They stay, here and in the store (its id may be
+        // saved after this), until its turn ends as turns do.
+        live.notes_unconfirmed |= live.notes.is_some();
         live.depth = work.depth();
         live.run = work.run();
         live.task = Some(work.summary());
@@ -739,6 +779,23 @@ impl Core {
     /// The prompt for a turn `trigger` starts, leaving the messages that are its trigger out of
     /// the history it carries.
     fn prompt_with(&self, key: SessionKey, trigger: Trigger<'_>, triggers: &[MessageId]) -> Result<String, CoreError> {
+        self.build_prompt(key, trigger, triggers, false)
+    }
+
+    /// What the session stands on, as its first prompt says it: instructions, where it is, its
+    /// memory and tools, without history or a trigger.
+    pub(super) fn standing_prompt(&self, key: SessionKey) -> Result<String, CoreError> {
+        self.build_prompt(key, Trigger::Plan(""), &[], true)
+    }
+
+    /// [`Core::prompt_with`]; `standing`: only what a first prompt stands on.
+    fn build_prompt(
+        &self,
+        key: SessionKey,
+        trigger: Trigger<'_>,
+        triggers: &[MessageId],
+        standing: bool,
+    ) -> Result<String, CoreError> {
         let agent = self.agent(key.agent).ok_or(StoreError::NoSuchAgent(key.agent))?;
         let channel = self.channel(key.channel).ok_or(StoreError::NoSuchChannel(key.channel))?;
         let live = self.live.get(&key).ok_or(StoreError::NoSuchAgent(key.agent))?;
@@ -790,7 +847,11 @@ impl Core {
             trigger,
             folder: folder.as_deref(),
             thread: in_thread,
+            notes: live.notes.as_deref().filter(|_| live.fresh),
         };
+        if standing {
+            return Ok(Prompt { fresh: true, notes: None, thread: None, ..prompt }.standing());
+        }
         Ok(prompt.render())
     }
 
@@ -808,7 +869,10 @@ impl Core {
             Some(thread) => self.store.saved_thread_session(key.agent, thread)?,
             None => self.store.saved_session(key.agent, key.channel)?,
         };
-        let saved = saved.filter(|s| s.provider == provider.kind().id());
+        // Notes it wrote before being started afresh hold on any provider; such a session has no id
+        // to pick up.
+        let notes = saved.as_ref().and_then(|s| s.notes.clone());
+        let saved = saved.filter(|s| s.provider == provider.kind().id() && !s.session_id.is_empty());
         // The secrets it may have, in its program's environment and its own MCP servers'; a chat
         // API looks its key up there first.
         let env = self.env_for(agent.id);
@@ -874,7 +938,8 @@ impl Core {
         }
         let resuming = saved.is_some() && provider.has_tools();
         let seen = saved.and_then(|s| s.seen).filter(|_| resuming);
-        self.live.insert(key, Live { session: Some(session), token, browser, pages, resuming, seen, ..Live::new() });
+        self.live
+            .insert(key, Live { session: Some(session), token, browser, pages, resuming, seen, notes, ..Live::new() });
         Ok(())
     }
 
@@ -894,6 +959,7 @@ impl Core {
             if let Some(conversation) = self.conversations.get_mut(&key.at()) {
                 conversation.end_session(key.agent);
             }
+            self.compactions.drop_wish(key);
         }
     }
 
@@ -902,6 +968,7 @@ impl Core {
     pub(super) fn cancel_where(&mut self, which: impl Fn(&SessionKey) -> bool) {
         let dropped = self.threads_only_waiting(&which);
         self.queue.retain(|k| !which(k));
+        self.compactions.drop_wishes_where(&which);
         self.stop_turns_where(which);
         self.settle_dropped(dropped);
     }
@@ -1145,6 +1212,9 @@ impl Core {
 
     /// [`Core::after_turn`]; `next: false` starts nothing after it (its program has gone).
     fn end_turn(&mut self, key: SessionKey, next: bool) {
+        if self.live.get(&key).is_some_and(|l| l.compaction.is_some()) {
+            return self.compaction_ended(key, next);
+        }
         if self.steered_on(key) {
             return;
         }
@@ -1163,10 +1233,25 @@ impl Core {
         }
         let Some(live) = self.live.get_mut(&key) else { return };
         let (limit, run, stop) = (live.limit.take(), live.run.take(), live.last_stop.take());
+        live.turn_ended_with.clone_from(&stop);
+        // Its notes reached a session that got through a turn: they've done their job.
+        let notes_done = stop.as_deref() == Some("end_turn") && std::mem::take(&mut live.notes_unconfirmed);
+        if notes_done {
+            live.notes = None;
+        }
         let turn = super::workflow_runs::StepTurn { agent: key.agent, after: live.seen };
         let planned = std::mem::take(&mut live.planning).then_some((live.proposed, live.tripped, live.seen));
         let carried = live.plan_card.take();
         let attempted = live.attempt_card.take().map(|card| (card, live.seen));
+        if notes_done {
+            let cleared = match key.thread {
+                Some(thread) => self.store.clear_thread_session_notes(key.agent, thread),
+                None => self.store.clear_session_notes(key.agent, key.channel),
+            };
+            if let Err(e) = cleared {
+                tracing::error!("could not let go of an agent's notes: {e}");
+            }
+        }
         if let Some(limit) = limit {
             self.fall_back(key, &limit, run);
             // A thread that stopped there (no fallback to carry on on) ends its run, and leaves
@@ -1195,6 +1280,9 @@ impl Core {
                 if stop == "cancelled" { "it was stopped".to_string() } else { format!("the turn ended with {stop}") };
             self.step_done(run, stop == "end_turn", &why, Some(turn));
         }
+        if next && stop.as_deref() == Some("end_turn") {
+            self.consider_compacting(key);
+        }
         if next {
             // Work that waited for this worktree goes first; then this session's own.
             self.start_blocked_by(key);
@@ -1211,6 +1299,7 @@ impl Core {
     /// once; stopping again right after, it stays stopped with its work kept, for a person to
     /// restart ([`Command::RestartAgent`](crate::Command::RestartAgent)) or to send it something.
     fn after_exit(&mut self, key: SessionKey) {
+        self.compaction_cut_short(key);
         let Some((interrupted, code)) = self.live.get_mut(&key).and_then(|l| l.crashed.take()) else { return };
         let name = self.agent_ref(key.agent).name;
         if let Some(work) = interrupted {
@@ -1353,7 +1442,12 @@ impl Core {
         if live.held.kind().is_some_and(|kind| super::secrets::ends_text(&event, kind))
             && let Some((kind, text)) = live.held.release()
         {
-            conversation.stream(store, &agent, kind, &text)?;
+            match live.compaction.as_mut() {
+                // What a compaction says isn't a reply: notes are kept for its end.
+                Some(running) if kind == Stream::Reply => running.text.push_str(&text),
+                Some(_) => {}
+                None => conversation.stream(store, &agent, kind, &text)?,
+            }
         }
         match event {
             SessionEvent::Starting => live.phase = Phase::Starting,
@@ -1370,7 +1464,13 @@ impl Core {
                     self.waking.push(key);
                 }
                 if let Some(kind) = kind {
-                    let saved = SavedSession { provider: kind.id().to_string(), session_id, seen: live.seen };
+                    // Notes it hasn't been prompted with yet stay until it has.
+                    let saved = SavedSession {
+                        provider: kind.id().to_string(),
+                        session_id,
+                        seen: live.seen,
+                        notes: live.notes.clone(),
+                    };
                     match key.thread {
                         Some(thread) => store.save_thread_session(key.agent, thread, &saved)?,
                         None => store.save_session(key.agent, key.channel, &saved)?,
@@ -1379,10 +1479,13 @@ impl Core {
             }
             SessionEvent::MessageChunk(text) => {
                 let shown = live.held.take(redactor, Stream::Reply, &text);
-                if !shown.is_empty() {
+                if let Some(running) = live.compaction.as_mut() {
+                    running.text.push_str(&shown);
+                } else if !shown.is_empty() {
                     conversation.stream(store, &agent, Stream::Reply, &shown)?;
                 }
             }
+            SessionEvent::ThoughtChunk(_) if live.compaction.is_some() => {}
             SessionEvent::ThoughtChunk(text) => {
                 let shown = live.held.take(redactor, Stream::Thought, &text);
                 if !shown.is_empty() {
@@ -1471,15 +1574,28 @@ impl Core {
                     _ => live.permission = Some(request),
                 }
             }
-            SessionEvent::Usage { used, size } => live.usage = Some(Usage { used, size }),
+            SessionEvent::Usage { used, size } => {
+                live.usage = Some(Usage { used, size });
+                // The size a compaction left it at, when the provider says it next.
+                if let Some(running) = live.compaction.as_mut().filter(|r| r.done && r.after.is_none()) {
+                    running.after = Some(used);
+                }
+                if live.compaction.is_none() {
+                    self.compactions.usage_said(key, used);
+                }
+            }
             SessionEvent::Tokens(tokens) => live.tokens.add(tokens),
             SessionEvent::TurnEnded { stop_reason } => {
                 live.last_stop = Some(stop_reason.clone());
                 live.working = false;
                 live.permission = None;
+                live.provider_compacting = false;
                 conversation.end_stream(key.agent);
                 // Stopped to carry on with someone's steering: not stopped, as far as people go.
-                if let Some(note) = turn_note(&stop_reason).filter(|_| live.steering.carry.is_empty()) {
+                // A compaction says how it went when it ends.
+                if let Some(note) =
+                    turn_note(&stop_reason).filter(|_| live.steering.carry.is_empty() && live.compaction.is_none())
+                {
                     conversation.push(store, by_agent(), MessageBody::Notice { text: note.into() })?;
                 }
             }
@@ -1512,6 +1628,47 @@ impl Core {
             SessionEvent::Notice(text) => {
                 conversation.push(store, by_agent(), MessageBody::Notice { text })?;
             }
+            SessionEvent::CanCompact => live.native_compact = true,
+            SessionEvent::Compacting => {
+                if live.compaction.is_none() {
+                    live.provider_compacting = true;
+                }
+            }
+            SessionEvent::Compacted { before, after } => match live.compaction.as_mut() {
+                Some(running) => {
+                    running.done = true;
+                    running.before = before.or(running.before);
+                    running.after = after.or(running.after);
+                }
+                // The provider did it by itself: said here, and not done again at the turn's end.
+                None => {
+                    live.provider_compacting = false;
+                    live.provider_compacted = true;
+                    let compaction = super::compaction::Compaction {
+                        at: rtveli_model::Timestamp::now(),
+                        how: super::compaction::CompactHow::Provider,
+                        before: before.or(live.usage.map(|u| u.used)),
+                        after,
+                        automatic: false,
+                    };
+                    let text = compaction.describe(&agent.name);
+                    conversation.push(store, Author::System, MessageBody::Notice { text })?;
+                    self.compactions.done(key, compaction);
+                }
+            },
+            SessionEvent::NothingToCompact => {
+                if let Some(running) = live.compaction.as_mut() {
+                    running.nothing = true;
+                }
+            }
+            SessionEvent::CompactFailed(why) => match live.compaction.as_mut() {
+                Some(running) => running.failed = Some(why),
+                None => {
+                    live.provider_compacting = false;
+                    let text = format!("{} couldn't compact its context: {why}", agent.name);
+                    conversation.push(store, Author::System, MessageBody::Error { text })?;
+                }
+            },
             SessionEvent::LimitReached(text) => {
                 live.limit = Some(text.clone());
                 conversation.push(store, by_agent(), MessageBody::Error { text })?;
@@ -1521,7 +1678,10 @@ impl Core {
             }
             SessionEvent::Exited(code) => {
                 live.phase = Phase::Exited;
-                let working = std::mem::replace(&mut live.working, false);
+                // A compaction cut short leaves nothing to carry on with: [`Core::after_exit`]
+                // says so.
+                let compacting = live.compaction.is_some();
+                let working = std::mem::replace(&mut live.working, false) && !compacting;
                 live.permission = None;
                 let waiting = self.queue.has_waiting(&key);
                 if working || waiting {
@@ -1533,7 +1693,7 @@ impl Core {
                         origin: live.origin.take(),
                     });
                     live.crashed = Some((interrupted, code));
-                } else {
+                } else if !compacting {
                     let text = format!("{} stopped{}.", agent.name, exit_note(code));
                     conversation.push(store, by_agent(), MessageBody::Error { text })?;
                 }

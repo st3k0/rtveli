@@ -55,6 +55,13 @@ impl Core {
             self.held.remove(&key.agent);
             return true;
         }
+        self.hold_for_budget(key, reason);
+        false
+    }
+
+    /// Hold the agent's work in `key`'s channel on a budget, for `reason`: the channel hears why
+    /// the first time.
+    pub(super) fn hold_for_budget(&mut self, key: SessionKey, reason: String) {
         if self.held.insert(key.agent, reason.clone()).is_none()
             && let Some(conversation) = self.conversations.get_mut(&key.at())
         {
@@ -65,7 +72,6 @@ impl Core {
                 tracing::error!("could not store a notice: {e}");
             }
         }
-        false
     }
 
     /// Set a budget; work it held may go on now.
@@ -125,9 +131,15 @@ impl Core {
         any
     }
 
-    /// The agent's channels with work waiting.
+    /// The agent's channels with work waiting, or a compaction.
     fn waiting_keys(&self, agent: AgentId) -> Vec<SessionKey> {
-        self.queue.keys().filter(|k| k.agent == agent).copied().collect()
+        let mut keys: Vec<SessionKey> = self.queue.keys().filter(|k| k.agent == agent).copied().collect();
+        for key in self.compactions_waiting(agent) {
+            if !keys.contains(&key) {
+                keys.push(key);
+            }
+        }
+        keys
     }
 
     /// Spent since the budget's period began: today for an agent's, this month for the

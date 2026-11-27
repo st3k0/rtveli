@@ -407,6 +407,15 @@ pub enum Command {
         agent: AgentId,
         paused: bool,
     },
+    /// Compact an agent's context in a chat or thread, once its turn there is over and before
+    /// anything waiting (owners, as pausing is).
+    CompactAgent {
+        channel: ChannelId,
+        agent: AgentId,
+        /// The thread whose session it is; `None`: the main chat's.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread: Option<ThreadId>,
+    },
     /// Cap spending: an agent's in a day, or the workspace's in a month (owners).
     SetBudget {
         budget: rtveli_model::Budget,
@@ -690,6 +699,10 @@ pub enum CoreError {
     SideQuestionHeld { reason: String },
     #[error("That thread is gone.")]
     NoSuchThread,
+    #[error("{name} has no conversation to compact here yet.")]
+    NothingToCompact { name: String },
+    #[error("{name} is already compacting its context.")]
+    AlreadyCompacting { name: String },
     #[error("A thread is with one agent. Mention just one.")]
     ThreadForOne,
     #[error("Mention an agent to start a thread.")]

@@ -268,6 +268,7 @@ impl Core {
             trigger: Trigger::Aside { text, from },
             folder: folder.as_deref(),
             thread: in_thread,
+            notes: None,
         }
         .render()
     }

@@ -82,6 +82,14 @@ pub trait Workspace {
     /// The channel's pending permission questions, in member order.
     fn permissions(&self, channel: ChannelId) -> Vec<(AgentId, &PermissionRequest)>;
     fn usage(&self, agent: AgentId, channel: ChannelId) -> Option<Usage>;
+    /// Whether the agent is compacting its context in the channel now.
+    fn compacting(&self, agent: AgentId, channel: ChannelId) -> bool;
+    /// The agent's last compaction in the channel since Rtveli started.
+    fn compacted(&self, agent: AgentId, channel: ChannelId) -> Option<crate::Compaction>;
+    /// Why Rtveli won't compact the agent's context by itself although its `compact_at` asks.
+    fn compact_off(&self, _agent: AgentId) -> Option<String> {
+        None
+    }
     /// Whether anything runs or waits anywhere.
     fn any_busy(&self) -> bool;
 
@@ -517,6 +525,15 @@ impl Workspace for Core {
     fn usage(&self, agent: AgentId, channel: ChannelId) -> Option<Usage> {
         Core::usage(self, agent, channel)
     }
+    fn compacting(&self, agent: AgentId, channel: ChannelId) -> bool {
+        Core::compacting(self, agent, channel)
+    }
+    fn compacted(&self, agent: AgentId, channel: ChannelId) -> Option<crate::Compaction> {
+        Core::compacted(self, agent, channel).cloned()
+    }
+    fn compact_off(&self, agent: AgentId) -> Option<String> {
+        Core::compact_off(self, agent)
+    }
     fn any_busy(&self) -> bool {
         Core::any_busy(self)
     }
@@ -730,6 +747,10 @@ pub struct AgentState {
     /// a time.
     #[serde(default)]
     pub threads_share_folder: bool,
+    /// Why Rtveli won't compact its context by itself although its `compact_at` asks: its
+    /// provider doesn't say how big its context window is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compact_off: Option<String>,
 }
 
 fn one() -> u8 {
@@ -832,6 +853,12 @@ pub struct SessionState {
     pub usage: Option<Usage>,
     /// Whether its streamed text is arriving now.
     pub streaming: bool,
+    /// It is compacting its context now, asked to or by itself.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub compacting: bool,
+    /// Its last compaction here since Rtveli started: when, how, and the tokens before and after.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compacted: Option<crate::Compaction>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -950,6 +977,7 @@ impl Core {
                 paused: Core::is_paused(self, agent.id),
                 thread_limit: Core::thread_limit(self, agent.id),
                 threads_share_folder: Core::threads_share_folder(self, agent.id),
+                compact_off: Core::compact_off(self, agent.id),
                 agent: agent.clone(),
             })
             .collect();
@@ -1024,6 +1052,8 @@ impl Core {
                 waiting: Core::waiting(self, agent, id),
                 usage: Core::usage(self, agent, id),
                 streaming: Core::is_streaming_from(self, id, agent),
+                compacting: Core::compacting(self, agent, id),
+                compacted: Core::compacted(self, agent, id).cloned(),
             })
             .collect();
         let permissions: Vec<Asking> = Core::permissions(self, id)
@@ -1119,6 +1149,8 @@ impl Core {
                 waiting: Core::thread_waiting(self, agent, thread),
                 usage: self.thread_usage(agent, thread),
                 streaming: self.conversation_at(at).is_some_and(|c| c.is_streaming_from(agent)),
+                compacting: self.thread_compacting(agent, thread),
+                compacted: self.thread_compacted(agent, thread).cloned(),
             })
             .collect();
         let streaming = self

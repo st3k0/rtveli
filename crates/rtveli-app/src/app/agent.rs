@@ -39,6 +39,11 @@ pub struct AgentEditor {
     pub plan_first: bool,
     /// How many threads it works on at the same time.
     pub threads_at_once: u8,
+    /// How full its context gets, in percent, before Rtveli compacts it by itself; kept while
+    /// `compact_never` is on, so turning it off again brings the number back.
+    pub compact_at: u8,
+    /// Rtveli never compacts its context by itself (it can still be compacted by hand).
+    pub compact_never: bool,
     /// It may use a web browser: the browser panel, or with `browse` the person's own.
     pub browser: bool,
     /// The person's own browser, through Browse, rather than the panel.
@@ -84,6 +89,7 @@ impl AgentEditor {
             // Agents in one repository stay out of each other's way unless you say otherwise.
             isolated: true,
             threads_at_once: AgentSpec::THREADS_AT_ONCE,
+            compact_at: AgentSpec::COMPACT_AT,
             ..AgentEditor::default()
         }
     }
@@ -109,6 +115,8 @@ impl AgentEditor {
             needs_review: spec.needs_review,
             plan_first: spec.plan_first,
             threads_at_once: spec.threads_at_once,
+            compact_at: spec.compact_at.unwrap_or(AgentSpec::COMPACT_AT),
+            compact_never: spec.compact_at.is_none(),
             browser: spec.browser,
             browse: spec.browse,
             mcp: spec.mcp_servers.clone(),
@@ -146,6 +154,7 @@ impl AgentEditor {
             browser: self.browser && self.provider.provider().has_tools(),
             browse: self.browse && self.browser,
             threads_at_once: self.threads_at_once.clamp(1, AgentSpec::MAX_THREADS_AT_ONCE),
+            compact_at: (!self.compact_never).then(|| clamp_compact_at(self.compact_at)),
         }
     }
 
@@ -427,6 +436,20 @@ impl App {
         let now = self.agent_editor.threads_at_once.clamp(1, AgentSpec::MAX_THREADS_AT_ONCE);
         self.agent_editor.threads_at_once =
             if more { (now + 1).min(AgentSpec::MAX_THREADS_AT_ONCE) } else { now.saturating_sub(1).max(1) };
+    }
+
+    /// The Compact its context stepper: 5% fuller, or 5% less, from 10% to 95%. Stepping picks
+    /// "When it's this full" over Never.
+    pub fn step_compact_at(&mut self, more: bool) {
+        let now = clamp_compact_at(self.agent_editor.compact_at);
+        let next = if more { now.saturating_add(COMPACT_STEP) } else { now.saturating_sub(COMPACT_STEP) };
+        self.agent_editor.compact_at = clamp_compact_at(next);
+        self.agent_editor.compact_never = false;
+    }
+
+    /// Compact its context: by itself at the percent shown, or (`never`) never by itself.
+    pub fn set_compact_never(&mut self, never: bool) {
+        self.agent_editor.compact_never = never;
     }
 
     pub fn toggle_plan_first(&mut self) {
@@ -723,6 +746,14 @@ pub fn hint(kind: ProviderKind) -> &'static str {
         }
         ProviderKind::Custom => mark("Any program that speaks the Agent Client Protocol (ACP) on stdin and stdout."),
     }
+}
+
+/// How far one press of the Compact its context stepper moves it, in percent.
+const COMPACT_STEP: u8 = 5;
+
+/// A percent compacting may start at: within the range the core takes.
+pub fn clamp_compact_at(at: u8) -> u8 {
+    at.clamp(*AgentSpec::COMPACT_AT_RANGE.start(), *AgentSpec::COMPACT_AT_RANGE.end())
 }
 
 /// `~/x` → the home folder's `x`, as people type folders.

@@ -485,8 +485,11 @@ fn permission(app: &App, asking: &rtveli_core::Asking, k: &Kit) -> El {
         .child(buttons)
 }
 
-/// What the agent is on in the thread: the step it's running.
+/// What the agent is on in the thread: compacting its context, else the step it's running.
 pub fn doing_in_thread(app: &App, info: &ThreadInfo, agent: AgentId) -> Option<String> {
+    if info.sessions.iter().any(|s| s.agent == agent && s.compacting) {
+        return Some(tr("Compacting its context"));
+    }
     app.core.thread_messages(info.thread.id).iter().rev().take(80).find_map(|m| match &m.body {
         MessageBody::Tool(call)
             if m.author.agent() == Some(agent)

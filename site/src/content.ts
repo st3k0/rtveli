@@ -64,7 +64,7 @@ export const MORE: { title: string; text: string; shot: ShotName }[] = [
   },
   {
     title: "What agents spend",
-    text: "Each turn shows its tokens and cost. Cap an agent's spending in a day or the workspace's in a month, and an agent at its cap waits.",
+    text: "Each turn shows its tokens and cost. Cap an agent's spending in a day or the workspace's in a month, and an agent at its cap waits. A long conversation is compacted between turns, before it fills, so it stays quick and costs less.",
     shot: "usage",
   },
   {

@@ -5,7 +5,7 @@ use rusqlite::{OptionalExtension, Row, params};
 
 use crate::{Result, Store, StoreError, unique_or};
 
-const COLUMNS: &str = "id, name, instructions, provider, folder, fallback, look, effort, isolated, mcp_servers, needs_review, plan_first, browser, browse, threads_at_once";
+const COLUMNS: &str = "id, name, instructions, provider, folder, fallback, look, effort, isolated, mcp_servers, needs_review, plan_first, browser, browse, threads_at_once, compact_at";
 
 impl Store {
     /// Every agent, in the order they were created.
@@ -31,8 +31,8 @@ impl Store {
         tx.prepare_cached(
             "INSERT INTO agents
              (name, instructions, provider, folder, fallback, look, effort, isolated, mcp_servers, needs_review,
-              plan_first, browser, browse, threads_at_once, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?15)",
+              plan_first, browser, browse, threads_at_once, compact_at, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?16)",
         )?
         .execute(params![
             spec.name,
@@ -49,6 +49,7 @@ impl Store {
             spec.browser,
             spec.browse,
             spec.threads_at_once,
+            spec.compact_at,
             now
         ])
         .map_err(|e| unique_or(e, || StoreError::NameTaken(spec.name.clone())))?;
@@ -72,7 +73,7 @@ impl Store {
             .prepare_cached(
                 "UPDATE agents SET name = ?2, instructions = ?3, provider = ?4, folder = ?5, fallback = ?6,
                  look = ?7, effort = ?8, isolated = ?9, mcp_servers = ?10, needs_review = ?11, plan_first = ?12,
-                 browser = ?13, browse = ?14, threads_at_once = ?15, updated_at = ?16
+                 browser = ?13, browse = ?14, threads_at_once = ?15, compact_at = ?16, updated_at = ?17
                  WHERE id = ?1",
             )?
             .execute(params![
@@ -91,6 +92,7 @@ impl Store {
                 spec.browser,
                 spec.browse,
                 spec.threads_at_once,
+                spec.compact_at,
                 now
             ])
             .map_err(|e| unique_or(e, || StoreError::NameTaken(spec.name.clone())))?;
@@ -149,6 +151,7 @@ struct AgentRow {
     browser: bool,
     browse: bool,
     threads_at_once: u8,
+    compact_at: Option<u8>,
 }
 
 /// An agent's MCP servers as stored: `None` for none.
@@ -174,6 +177,7 @@ impl AgentRow {
             browser: row.get(12)?,
             browse: row.get(13)?,
             threads_at_once: row.get(14)?,
+            compact_at: row.get(15)?,
         })
     }
 
@@ -195,6 +199,7 @@ impl AgentRow {
                 browser: self.browser,
                 browse: self.browse,
                 threads_at_once: self.threads_at_once,
+                compact_at: self.compact_at,
             },
         })
     }
