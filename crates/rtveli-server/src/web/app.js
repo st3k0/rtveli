@@ -585,6 +585,7 @@ function render() {
     if (caret) held.setSelectionRange(...caret);
   }
   sweepSecrets();
+  if (accountForm && !accountForm.node.isConnected) accountForm = null;
 }
 function drawPage(data) {
   settleApprovals();
@@ -670,11 +671,16 @@ function renderRail(data) {
   }));
 }
 
-// How much of a provider's plan is used, as its sessions last said.
-const planWindows = (kind) => (state.data.plan_usage || []).find((u) => u.kind === kind)?.windows || [];
+// How much of a provider's plan is used, as its sessions last said: on the account new sessions
+// use now. An older server sends one per provider, without accounts.
+const planWindowsOf = (kind, account) => (state.data.plan_usage || []).find((u) => u.kind === kind && (u.account ?? null) === (account ?? null))?.windows || [];
+// The account new sessions on a provider use: an added one's id, or null for its own sign-in.
+const accountInUse = (kind) => (state.data.accounts || []).find((s) => s.account.kind === kind && s.in_use)?.account.id ?? null;
+const planWindows = (kind) => (state.data.own_sign_ins ? planWindowsOf(kind, accountInUse(kind))
+  : (state.data.plan_usage || []).find((u) => u.kind === kind)?.windows || []);
 const planUsed = (kind) => { const w = planWindows(kind); return w.length ? Math.max(...w.map((x) => x.used_percent)) : null; };
-function planText(kind) {
-  const windows = planWindows(kind);
+const planText = (kind) => planWords(planWindows(kind));
+function planWords(windows) {
   return windows.length ? windows.map((w) => {
     const vars = { label: w.label, percent: Math.round(w.used_percent) };
     if (!w.resets_at) return `${vars.label} ${vars.percent}%`;
@@ -1693,6 +1699,315 @@ function openSecretEditor(s) {
   (s ? (s.unreadable ? secretFields.get("secret-value").input : name) : name).focus();
 }
 
+// Settings → Providers → Accounts: more than one account on a provider (a second Claude plan,
+// another ChatGPT plan for Codex). Agents use the provider's own sign-in first, then its accounts
+// in order, moving to the next when one hits its plan's limit. Owners add, edit, order and remove
+// them; members see the same list without controls, and without folders' paths or secrets' names.
+// One form is open at a time, below a provider's list for a new account or in an edited one's
+// place; like the vault's editor, its nodes outlive a redraw.
+const ACCOUNT_KINDS = ["claude_code", "codex", "gemini", "custom"];
+const FOLDER_ACCOUNTS = ["claude_code", "codex", "gemini"];
+const SECRET_ACCOUNTS = ["claude_code", "gemini", "custom"];
+let accountForm = null;
+// A move or a removal the core refused, under that provider's list: { kind, message }.
+let accountListError = null;
+
+// The providers whose accounts show: those that take accounts and that an agent uses (or falls
+// back to), or that have some already.
+function accountKinds(data) {
+  const own = data.own_sign_ins || [];
+  return ACCOUNT_KINDS.filter((kind) => own.some((o) => o.kind === kind)
+    && ((data.accounts || []).some((s) => s.account.kind === kind)
+      || data.agents.some((a) => a.provider?.kind === kind || a.fallback?.kind === kind)));
+}
+const ownSignInName = () => (state.data.desktop ? tr("This computer's sign-in") : tr("The server's sign-in"));
+// When a limit ends: a time today, else its day and time.
+const backAt = (at) => (sameDay(at, Date.now()) ? clock(at)
+  : new Date(at).toLocaleString(dateLocale(), { weekday: "short", hour: "2-digit", minute: "2-digit" }));
+
+// Where an account stands, as a dot and words: at its limit (which wins), in use, or nothing.
+function accountState(limitedUntil, inUse, id) {
+  if (limitedUntil) {
+    return el("span", { class: "account-state warn-text", id }, el("span", { class: "dot warn" }),
+      trf("Limit reached · back at {time}", { time: backAt(limitedUntil) }));
+  }
+  return inUse ? el("span", { class: "account-state note", id }, el("span", { class: "dot ok" }), tr("In use")) : null;
+}
+
+// How an account signs in, in words; `warn` when its token can't be read where agents run.
+function accountSignIn(account) {
+  const how = account.sign_in;
+  if (how.kind === "folder") return { text: how.path ? trf("Own folder · {path}", { path: how.path }) : tr("Own folder") };
+  if (!isOwner()) return { text: tr("A token from Secrets") };
+  const secret = (state.data.secrets || []).find((s) => s.id === how.secret);
+  if (!secret || secret.unreadable) return { text: tr("Its token can't be read here. Set it again in Secrets."), warn: true };
+  return {
+    text: how.variable ? trf("Token from Secrets: {name}, as {variable}", { name: secret.name, variable: how.variable })
+      : trf("Token from Secrets: {name}", { name: secret.name }),
+  };
+}
+
+function accountUsage(kind, account, id) {
+  const usage = planWords(planWindowsOf(kind, account));
+  return usage ? el("div", { class: "plan-used", id }, trf("Plan used: {usage}", { usage })) : null;
+}
+
+// The provider's own sign-in: always first, and neither editable nor movable.
+function ownAccountRow(kind, data) {
+  const own = (data.own_sign_ins || []).find((o) => o.kind === kind) || {};
+  return el("div", { class: "settings-row account-row", id: `account-own-${kind}` },
+    el("div", { class: "grow" },
+      el("div", { class: "account-top" }, el("strong", { class: "account-name" }, ownSignInName()),
+        accountState(own.limited_until, own.in_use, `account-own-state-${kind}`)),
+      el("div", { class: "note account-how" }, kind === "custom" ? tr("The environment its agents already get.")
+        : tr("Whatever you signed in with in a terminal.")),
+      accountUsage(kind, null, `account-own-usage-${kind}`)));
+}
+
+function accountRow(s, i, list) {
+  const a = s.account;
+  const how = accountSignIn(a);
+  const moveButton = (to, name, label, id) => el("button", {
+    type: "button", class: "ghost icon", id, title: label, "aria-label": label,
+    onclick: () => accountCommand(a.kind, { command: "move_account", id: a.id, to }),
+  }, icon(name, 15));
+  return el("div", { class: "settings-row account-row", id: `account-${a.id}` },
+    el("div", { class: "grow" },
+      el("div", { class: "account-top" }, el("strong", { class: "account-name", title: a.name }, a.name),
+        accountState(s.limited_until, s.in_use, `account-state-${a.id}`)),
+      el("div", { class: how.warn ? "account-how warn-text" : "note account-how", id: `account-sign-in-${a.id}`, title: how.text },
+        how.warn ? icon("circle-alert", 13) : null, el("span", {}, how.text)),
+      accountUsage(a.kind, a.id, `account-usage-${a.id}`)),
+    isOwner() ? el("div", { class: "account-controls" },
+      i > 0 ? moveButton(i - 1, "arrow-up", tr("Move up"), `account-up-${a.id}`) : null,
+      i < list.length - 1 ? moveButton(i + 1, "arrow-down", tr("Move down"), `account-down-${a.id}`) : null,
+      el("button", { type: "button", class: "ghost", id: `account-edit-${a.id}`, onclick: () => openAccountForm(a.kind, s) }, tr("Edit")),
+      removeButton(`account-remove-${a.id}`, tr("Remove"), tr("Sure? Press again"), () => {
+        if (accountForm?.editing === a.id) accountForm = null;
+        return accountCommand(a.kind, { command: "remove_account", id: a.id });
+      }, {
+        id: `account-remove-${a.id}`,
+        title: s.in_use ? tr("Agents working on it move to the next account now.") : tr("Agents on it move to the next account."),
+      })) : null);
+}
+
+// A move or a removal; what the core refuses shows under that provider's list.
+async function accountCommand(kind, body) {
+  accountListError = null;
+  try {
+    await command(body);
+  } catch (e) {
+    accountListError = { kind, message: e.message };
+  }
+  render();
+  refresh();
+}
+
+function accountsSection(data) {
+  const kinds = accountKinds(data);
+  if (!kinds.length) return null;
+  const owner = isOwner();
+  const f = accountForm;
+  if (f?.signingIn != null) f.step(data);
+  const groups = kinds.map((kind) => {
+    const list = (data.accounts || []).filter((s) => s.account.kind === kind);
+    const mine = f?.kind === kind ? f : null;
+    const adding = Boolean(mine?.adding);
+    const rows = list.map((s, i) => (mine && !adding && mine.editing === s.account.id ? mine.node : accountRow(s, i, list)));
+    const provider = providerLabel(kind);
+    return el("div", { class: "account-kind" },
+      el("div", { class: "account-kind-head", id: `accounts-kind-${kind}` }, logo(kind, 14), el("span", {}, provider)),
+      el("div", { class: "settings-card", id: `accounts-${kind}` }, ownAccountRow(kind, data), ...rows),
+      accountListError?.kind === kind ? el("p", { class: "error account-list-error", id: "account-list-error" }, accountListError.message) : null,
+      adding ? el("div", { class: "settings-card" }, mine.node) : null,
+      owner && !list.length && !adding ? el("p", { class: "note", id: `accounts-none-${kind}` },
+        trf("Have a second {provider} plan? Add it, and agents carry on with it when this one reaches its limit.", { provider })) : null,
+      owner && !adding ? el("div", {}, el("button", { class: "with-icon", id: `account-new-${kind}`, onclick: () => openAccountForm(kind, null) },
+        icon("plus", 14), trf("Add a {provider} account", { provider }))) : null);
+  });
+  return el("section", { id: "accounts" }, el("h3", {}, tr("Accounts")),
+    el("p", { class: "note accounts-intro", id: "accounts-intro" }, owner
+      ? tr("Agents use the first account in the list that hasn't reached its plan's limit. When one does, they carry on with the next one, on the same provider.")
+      : tr("Agents use the first of the server's accounts that hasn't reached its plan's limit. Owners add accounts and choose their order.")),
+    ...groups);
+}
+
+// What to run to sign in to a folder account, with Copy. On a server, the desktop's words for
+// running it there.
+const SERVER_LEAD_INS = {
+  claude_code: mark("In a terminal on the server (over ssh), run this, then type /login:"),
+  gemini: mark("In a terminal on the server (over ssh), run this, then choose how to sign in:"),
+};
+function signInCommand(cmd, kind) {
+  const leadIn = state.data.desktop ? tr(cmd.lead_in) : tr(SERVER_LEAD_INS[kind] || "In a terminal on the server (over ssh), run this:");
+  const copy = el("button", { type: "button", class: "with-icon", id: "account-command-copy", onclick: () => copyText(cmd.command, copy) },
+    icon("copy", 14), tr("Copy"));
+  return el("div", { class: "account-command-part" },
+    el("p", { class: "help" }, leadIn),
+    el("div", { class: "account-command" }, el("code", { id: "account-command", title: cmd.command }, cmd.command), copy));
+}
+
+// The form: a name, and how it signs in (its own folder, or a token or key from Secrets, as the
+// provider allows). After adding a folder account it shows how to sign in there.
+function openAccountForm(kind, s) {
+  const a = s?.account;
+  confirmRemove(null);
+  accountListError = null;
+  const byFolder = FOLDER_ACCOUNTS.includes(kind);
+  const bySecret = SECRET_ACCOUNTS.includes(kind);
+  const f = {
+    kind, adding: !a, editing: a ? a.id : null, folder: a ? a.sign_in.kind === "folder" : byFolder,
+    saving: false, error: null, signingIn: null, shown: null,
+  };
+  const provider = providerLabel(kind);
+  const name = el("input", { id: "account-name", placeholder: tr("Work"), autocomplete: "off", maxlength: "40", value: a?.name || "" });
+  const nameHelp = el("p", { class: "help", id: "account-name-help" });
+  const folderButton = el("button", { type: "button", onclick: () => { f.folder = true; update(); } }, tr("Its own folder"));
+  const secretButton = el("button", { type: "button", onclick: () => { f.folder = false; update(); } }, tr("A token or key from Secrets"));
+  const how = byFolder && bySecret
+    ? el("div", {}, el("label", { id: "account-sign-in-label" }, tr("Signs in with")),
+      el("div", { class: "segmented", id: "account-sign-in", role: "group", "aria-labelledby": "account-sign-in-label" }, folderButton, secretButton))
+    // One way only: said, as the desktop does.
+    : el("p", { class: "help", id: "account-sign-in" }, byFolder ? trf("{provider} signs in with its own folder.", { provider }) : tr("A token or key from Secrets."));
+  const folder = el("input", {
+    id: "account-folder", class: "mono", autocomplete: "off", spellcheck: "false", autocapitalize: "off",
+    placeholder: tr("Leave empty, and Rtveli makes one"), value: a?.sign_in.kind === "folder" ? a.sign_in.path : "",
+  });
+  const folderPart = el("div", {}, el("label", { for: "account-folder" }, tr("Folder")), folder,
+    el("p", { class: "help" }, state.data.desktop
+      ? tr("Rtveli makes this folder when you add the account. Already signed in somewhere else? Put that folder here.")
+      : tr("A folder on the server. Rtveli makes it when you add the account.")),
+    s?.sign_in_command ? signInCommand(s.sign_in_command, kind) : null);
+  const secrets = [...(state.data.secrets || [])].sort((x, y) => x.name.localeCompare(y.name));
+  const secret = el("select", { id: "account-secret" }, el("option", { value: "" }, tr("Choose a secret")),
+    secrets.map((x) => el("option", { value: String(x.id) }, x.name)));
+  if (a?.sign_in.kind === "secret") secret.value = String(a.sign_in.secret);
+  const secretHelp = { claude_code: tr("A token from `claude setup-token`, or an Anthropic API key."), gemini: tr("A Gemini API key."), custom: tr("The token its program needs.") }[kind];
+  const variable = el("input", {
+    id: "account-variable", class: "mono", placeholder: "API_KEY", autocomplete: "off", spellcheck: "false", autocapitalize: "characters",
+    value: a?.sign_in.kind === "secret" ? a.sign_in.variable || "" : "",
+  });
+  const variableHelp = el("p", { class: "help", id: "account-variable-help" });
+  const secretPart = el("div", { class: "account-secret-part" }, secrets.length
+    ? [el("div", {}, el("label", { for: "account-secret" }, tr("Token or key")), secret, el("p", { class: "help" }, secretHelp))]
+    : el("div", { class: "account-no-secrets" }, el("span", { class: "note" }, tr("Add the token in Secrets first.")),
+      el("button", { type: "button", class: "ghost", id: "account-open-secrets", onclick: () => openSettings("secrets") }, tr("Open Secrets"))),
+  kind === "custom" ? el("div", {}, el("label", { for: "account-variable" }, tr("Variable")), variable, variableHelp) : null);
+  const saveButton = el("button", { class: "primary", id: "account-save", onclick: () => save() });
+  const error = el("p", { class: "error", id: "account-error" });
+  const close = () => {
+    accountForm = null;
+    render();
+  };
+  const form = [
+    el("strong", {}, a ? trf("Edit “{name}”", { name: a.name }) : trf("Add a {provider} account", { provider })),
+    el("div", {}, el("label", { for: "account-name" }, tr("Name")), name, nameHelp),
+    how, folderPart, secretPart,
+    el("div", { class: "secret-foot" }, el("button", { type: "button", class: "ghost", id: "account-cancel", onclick: close }, tr("Cancel")), saveButton),
+    error,
+  ];
+  const node = el("div", { class: "secret-editor account-form", id: "account-form" }, form);
+  node.addEventListener("keydown", (event) => { if (event.key === "Escape") { event.preventDefault(); close(); } });
+  for (const input of [name, folder, variable]) {
+    input.addEventListener("input", () => update());
+    input.addEventListener("keydown", (event) => { if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); save(); } });
+  }
+  secret.addEventListener("change", () => update());
+  const kept = () => name.value.trim();
+  const nameProblem = () => {
+    const n = kept().toLowerCase();
+    const taken = (state.data.accounts || []).some((x) => x.account.kind === kind && x.account.id !== f.editing && x.account.name.toLowerCase() === n);
+    return n && taken ? trf("A {provider} account named “{name}” already exists.", { provider, name: kept() }) : null;
+  };
+  const variableKept = () => secretName(variable.value);
+  const variableProblem = () => {
+    const v = variableKept();
+    if (!v) return null;
+    if (!/^[A-Z_][A-Z0-9_]*$/.test(v) || v.length > 64) return tr("A variable's name uses capital letters, digits and _, and doesn't start with a digit.");
+    if (RESERVED_SECRETS.includes(v) || v.startsWith("RTVELI_")) return trf("{name} is set by the system. Pick another variable.", { name: v });
+    return null;
+  };
+  const ready = () => !f.saving && kept() && !nameProblem()
+    && (f.folder || (secret.value && (kind !== "custom" || (variableKept() && !variableProblem()))));
+  function update() {
+    const problem = nameProblem();
+    nameHelp.id = problem ? "account-name-error" : "account-name-help";
+    nameHelp.className = problem ? "help error" : "help";
+    nameHelp.textContent = problem || tr("Shown in chats when agents move to it.");
+    folderButton.setAttribute("aria-pressed", String(f.folder));
+    secretButton.setAttribute("aria-pressed", String(!f.folder));
+    folderPart.hidden = !f.folder;
+    secretPart.hidden = f.folder;
+    const vProblem = variableProblem();
+    variableHelp.className = vProblem ? "help error" : "help";
+    variableHelp.textContent = vProblem || (variableKept() && variableKept() !== variable.value ? trf("Saved as {name}.", { name: variableKept() })
+      : tr("The environment variable its program reads the token from."));
+    saveButton.disabled = !ready();
+    saveButton.textContent = f.saving ? tr("Saving…") : a ? tr("Save") : tr("Add");
+    error.textContent = f.error || "";
+    error.hidden = !f.error;
+  }
+  async function save() {
+    if (!ready()) return;
+    const signIn = f.folder ? { kind: "folder", path: folder.value.trim() }
+      : { kind: "secret", secret: Number(secret.value), ...(kind === "custom" ? { variable: variableKept() } : {}) };
+    const body = { command: "save_account", kind, name: kept(), sign_in: signIn };
+    if (f.editing != null) body.id = f.editing;
+    f.saving = true;
+    f.error = null;
+    update();
+    let answer;
+    try {
+      answer = await command(body);
+    } catch (err) {
+      f.saving = false;
+      f.error = err.message;
+      update();
+      refresh();
+      return;
+    }
+    const id = answer.outcome?.AccountSaved;
+    if (f.adding && f.folder && id != null) {
+      // Not closed: it shows how to sign in to the new folder, once the state has it.
+      f.signingIn = id;
+      f.savedName = kept();
+      f.step(state.data);
+    } else {
+      accountForm = null;
+    }
+    render();
+    refresh();
+  }
+  // The sign-in step, drawn again only when what it says changes, so Copy's "Copied" stays.
+  f.step = (data) => {
+    const saved = (data.accounts || []).find((x) => x.account.id === f.signingIn);
+    const cmd = saved?.sign_in_command;
+    const shown = cmd ? cmd.command : "";
+    if (f.shown === shown) return;
+    f.shown = shown;
+    node.replaceChildren(
+      el("strong", {}, trf("Sign in to “{name}”", { name: saved?.account.name ?? f.savedName })),
+      cmd ? signInCommand(cmd, kind) : null,
+      el("p", { class: "help", id: "account-sign-in-note" }, tr("Sign in there before this account is needed: Rtveli moves to it only when an account before it hits its limit.")),
+      el("div", { class: "secret-foot" }, el("button", { type: "button", class: "primary", id: "account-done", onclick: close }, tr("Done"))));
+  };
+  f.node = node;
+  accountForm = f;
+  update();
+  render();
+  name.focus();
+}
+
+// A provider's "Plan used" line: the account new sessions use, named when it's an added one.
+function providerUsage(kind) {
+  const usage = planText(kind);
+  if (!usage) return null;
+  const inUse = accountInUse(kind);
+  const account = inUse == null ? null : (state.data.accounts || []).find((s) => s.account.id === inUse)?.account.name;
+  return el("div", { class: "plan-used", id: `provider-usage-${kind}` }, account
+    ? trf("Plan used on “{account}”: {usage}", { account, usage }) : trf("Plan used: {usage}", { usage }));
+}
+
 function renderSettings(data) {
   const card = (...children) => el("div", { class: "settings-card" }, ...children);
   const section = (title, ...children) => el("section", {}, el("h3", {}, tr(title)), ...children);
@@ -1713,7 +2028,7 @@ function renderSettings(data) {
       ? el("button", { class: "ghost", id: `provider-check-${kind}`, disabled: checking, onclick: () => run({ command: "check_provider", provider: kind }) }, check ? tr("Check again") : tr("Check sign-in")) : null;
     return el("div", { class: "settings-row", id: `provider-row-${kind}` }, el("span", { class: "tile" }, logo(kind, 18)),
       el("div", { class: "grow" }, el("strong", {}, providerLabel(kind)), el("div", { class: "note" }, on.length ? on.join(", ") : tr("No agents")),
-        planText(kind) ? el("div", { class: "plan-used" }, trf("Plan used: {usage}", { usage: planText(kind) })) : null,
+        providerUsage(kind),
         checking ? el("div", { class: "note", id: `provider-checking-${kind}` }, tr("Checking…")) : check ? checkLine(check) : null), checkButton, right);
   });
   const parts = {
@@ -1738,7 +2053,7 @@ function renderSettings(data) {
           removeButton("sign-out", tr("Sign out"), tr("Sure? Press again"), () => { localStorage.removeItem(TOKEN_KEY); location.reload(); }, { id: "sign-out" })))),
       section(mark("People"), card(...people, isOwner() ? el("div", { class: "settings-row" }, el("button", { onclick: invite }, tr("Invite a teammate"))) : null)),
     ],
-    providers: () => [section(mark("Providers"), card(...providers)), section(mark("Browser"), card(browserRow(data)))],
+    providers: () => [accountsSection(data), section(mark("Providers"), card(...providers)), section(mark("Browser"), card(browserRow(data)))],
     secrets: () => secretsParts(data),
     skills: () => [section(mark("Skills"), card(...skills(data)))],
     memory: () => [section(mark("What every agent knows"), card(...memories(data)))],

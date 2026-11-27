@@ -117,6 +117,26 @@ one can claim another address.
 
 Only the token's SHA-256 is stored, so the database alone can't sign anyone in.
 
+## More accounts
+
+An owner can give a provider more accounts in Settings → Providers → **Accounts**, so agents carry
+on with a second plan when the first hits its limit. An account with its own folder keeps its
+sign-in in that folder on the server, by default under the data folder
+(`/data/accounts/claude_code-work` in the Docker volume, `/var/lib/rtveli/data/accounts/…` with
+systemd). After you add one, the form shows the command that signs in there, with **Copy**: run it
+on the server as the user the server runs as, over ssh if the server is another computer. With
+Docker, run it inside the container:
+
+```sh
+docker exec -it rtveli sh -c "CLAUDE_CONFIG_DIR='/data/accounts/claude_code-work' claude"   # then /login
+sudo -iu rtveli sh -c "CODEX_HOME='/var/lib/rtveli/data/accounts/codex-work' codex login"   # systemd
+```
+
+The first row of each list, **The server's sign-in**, is the one you made above with `claude` or
+`codex login`. Members see the accounts and where each stands, but not their folders or the
+commands. Which accounts are at their limit is kept in memory, so after a restart the server tries
+each again until one hits its limit.
+
 ## Secrets
 
 Owners keep agents' API keys and tokens in Settings → Secrets, in the web client or the desktop app
@@ -148,4 +168,6 @@ folder (keeping the old ones elsewhere), and start it.
 A backup leaves secrets' values out (their names and who can use them stay), so after restoring
 one, set each secret again. If you want secrets to survive a move or a lost machine, keep a copy
 yourself: stop the server and copy the data folder's `rtveli.db` together with `vault.key` (one
-without the other opens nothing), and keep that copy as private as the key.
+without the other opens nothing), and keep that copy as private as the key. A backup also leaves
+out the accounts' folders, where their sign-ins are (the accounts stay listed): restoring on
+another machine, copy the data folder's `accounts/` too, or sign in to each account again.

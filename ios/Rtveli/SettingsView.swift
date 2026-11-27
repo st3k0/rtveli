@@ -58,6 +58,29 @@ struct SettingsView: View {
                     }
                 }
 
+                if let snapshot = store.snapshot, !snapshot.shownAccountKinds.isEmpty {
+                    let limited = snapshot.accounts.contains { $0.limitedUntil != nil } || snapshot.ownSignIns.contains { $0.limitedUntil != nil }
+                    Section {
+                        NavigationLink {
+                            AccountsView()
+                        } label: {
+                            LabeledContent {
+                                if limited {
+                                    Image(systemName: "exclamationmark.circle").foregroundStyle(Theme.warn)
+                                        .accessibilityLabel(tr("An account reached its plan's limit."))
+                                } else if !snapshot.accounts.isEmpty {
+                                    Text(String(snapshot.accounts.count))
+                                }
+                            } label: {
+                                Label(tr("Accounts"), systemImage: "person.2")
+                            }
+                        }
+                        .accessibilityIdentifier("settings-accounts")
+                    } footer: {
+                        Text(tr("More than one account on a provider: agents move to the next when one reaches its plan's limit."))
+                    }
+                }
+
                 Section {
                     Picker(tr("Accent"), selection: $accent) {
                         ForEach(Accent.allCases) { choice in

@@ -514,6 +514,22 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE agents ADD COLUMN access TEXT NOT NULL DEFAULT 'ask_first';
     ALTER TABLE agents ADD COLUMN asked_by TEXT NOT NULL DEFAULT 'everyone';
     "#,
+    // 38: more accounts per provider, used in turn. Each account's provider (`ProviderKind::id`),
+    // name (unique per provider ignoring case), how it signs in (JSON: nothing queries it) and its
+    // place in its provider's list. A saved session remembers the account it ran on (NULL: this
+    // computer's own sign-in): it can be picked up only on that account.
+    r#"
+    CREATE TABLE accounts (
+        id          INTEGER PRIMARY KEY,
+        kind        TEXT    NOT NULL,
+        name        TEXT    NOT NULL,
+        sign_in     TEXT    NOT NULL,
+        position    INTEGER NOT NULL
+    ) STRICT;
+    CREATE UNIQUE INDEX accounts_name ON accounts (kind, name COLLATE NOCASE);
+    ALTER TABLE sessions ADD COLUMN account INTEGER;
+    ALTER TABLE thread_sessions ADD COLUMN account INTEGER;
+    "#,
 ];
 
 /// The schema version this build writes.

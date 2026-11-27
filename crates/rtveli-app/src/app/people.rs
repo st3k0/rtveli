@@ -48,6 +48,7 @@ impl App {
     pub fn reset_secrets(&mut self) {
         self.people = People::default();
         self.hooks = Hooks::default();
+        self.accounts = super::AccountsView::default();
         self.reset_phone_secret();
         self.hide_secret_values(true);
     }

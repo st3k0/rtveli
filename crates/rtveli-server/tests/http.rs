@@ -1580,3 +1580,50 @@ fn members_see_an_ask_without_what_the_vault_holds() {
     assert!(members.get("exists").is_none() && members.get("scope").is_none(), "{members}");
     drop(serving);
 }
+
+/// Accounts are the owners' to add, change, move and remove. Members see their names and where
+/// they stand, but not where their folders are on the server.
+#[test]
+fn members_see_accounts_but_not_their_folders() {
+    let server = server();
+    // No folder given: the server makes one in its own.
+    let save = json!({ "command": "save_account", "kind": "claude_code", "name": "Work",
+        "sign_in": { "kind": "folder", "path": "" } });
+    assert_eq!(server.command(&server.lela, save.clone()).0, 403);
+    let (status, answer) = server.command(&server.owner, save);
+    assert_eq!(status, 200, "{answer}");
+    let id = answer["outcome"]["AccountSaved"].clone();
+    for command in
+        [json!({ "command": "move_account", "id": id, "to": 0 }), json!({ "command": "remove_account", "id": id })]
+    {
+        assert_eq!(server.command(&server.lela, command.clone()).0, 403, "{command}");
+    }
+
+    let (_, owners) = server.get(&server.owner, "/api/state");
+    let path = owners["accounts"][0]["account"]["sign_in"]["path"].as_str().unwrap().to_string();
+    assert!(path.ends_with("claude_code-work"), "{path}");
+    assert!(owners["accounts"][0]["sign_in_command"]["command"].as_str().unwrap().contains(&path));
+    let (_, members) = server.get(&server.lela, "/api/state");
+    let account = &members["accounts"][0];
+    assert_eq!((account["account"]["name"].as_str(), account["in_use"].as_bool()), (Some("Work"), Some(false)));
+    assert_eq!(account["account"]["sign_in"], json!({ "kind": "folder", "path": "" }));
+    assert!(!members.to_string().contains(&path), "members never see the folder");
+    let own = members["own_sign_ins"].as_array().unwrap();
+    assert!(own.iter().any(|o| o["kind"] == "claude_code" && o["in_use"] == true), "{own:?}");
+
+    // Which secret and variable an account signs in with are the owners' too.
+    let set = json!({ "command": "set_secret", "name": "POOL_TOKEN", "value": "pool-token-0001",
+        "scope": { "kind": "all" } });
+    assert_eq!(server.command(&server.owner, set).0, 200);
+    let (_, state) = server.get(&server.owner, "/api/state");
+    let secret = state["secrets"][0]["id"].clone();
+    let save = json!({ "command": "save_account", "kind": "custom", "name": "Spare",
+        "sign_in": { "kind": "secret", "secret": secret, "variable": "POOL_KEY" } });
+    assert_eq!(server.command(&server.owner, save).0, 200);
+    let (_, owners) = server.get(&server.owner, "/api/state");
+    let spare = owners["accounts"].as_array().unwrap().iter().find(|a| a["account"]["name"] == "Spare").unwrap();
+    assert_eq!(spare["account"]["sign_in"], json!({ "kind": "secret", "secret": secret, "variable": "POOL_KEY" }));
+    let (_, members) = server.get(&server.lela, "/api/state");
+    let spare = members["accounts"].as_array().unwrap().iter().find(|a| a["account"]["name"] == "Spare").unwrap();
+    assert_eq!(spare["account"]["sign_in"], json!({ "kind": "secret", "secret": 0 }));
+}

@@ -1,9 +1,9 @@
 use rtveli_agents::LaunchError;
 use rtveli_model::{
-    AgentId, AgentSpec, AttachmentId, ChannelError, ChannelId, ChannelSpec, HookId, HookSpec, MemoryError, MemoryId,
-    MessageId, PersonError, Provider, ProviderKind, RuleId, RunId, SecretError, SecretId, SecretScope, SecretValue,
-    SkillId, SkillSpec, SpecError, StepId, TaskError, TaskId, TaskSpec, TaskStatus, ThreadId, WorkflowError,
-    WorkflowId, WorkflowSpec,
+    AccountError, AccountId, AgentId, AgentSpec, AttachmentId, ChannelError, ChannelId, ChannelSpec, HookId, HookSpec,
+    MemoryError, MemoryId, MessageId, PersonError, Provider, ProviderKind, RuleId, RunId, SecretError, SecretId,
+    SecretScope, SecretValue, SignIn, SkillId, SkillSpec, SpecError, StepId, TaskError, TaskId, TaskSpec, TaskStatus,
+    ThreadId, WorkflowError, WorkflowId, WorkflowSpec,
 };
 use rtveli_store::StoreError;
 
@@ -142,6 +142,28 @@ pub enum Command {
     },
     DeleteSecret {
         secret: SecretId,
+    },
+    /// Add an account to a provider (`id: None`), or change one (owners). Agents on that
+    /// provider use this computer's own sign-in first, then its accounts in order, moving to the
+    /// next when one hits its plan's limit. A folder left empty is made in Rtveli's own
+    /// (`<data>/accounts/<provider>-<name>`); `~/` is the home folder. Saving clears the
+    /// account's limit, so it's tried again.
+    SaveAccount {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<AccountId>,
+        kind: ProviderKind,
+        name: String,
+        sign_in: SignIn,
+    },
+    /// Remove an account (owners). Agents working on it carry on with the next.
+    RemoveAccount {
+        id: AccountId,
+    },
+    /// Move an account to place `to` in its provider's list, from 0 (owners). The computer's own
+    /// sign-in stays first.
+    MoveAccount {
+        id: AccountId,
+        to: usize,
     },
     /// Answer an agent's ask for a secret (`ask_for_secret`; owners). The agent hears whether it
     /// has it now, never the value.
@@ -565,6 +587,8 @@ pub enum Outcome {
         to: Vec<AgentId>,
     },
     ThreadStarted(ThreadId),
+    /// An account was added or changed ([`Command::SaveAccount`]).
+    AccountSaved(AccountId),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -583,6 +607,8 @@ pub enum CoreError {
     Task(#[from] TaskError),
     #[error(transparent)]
     Secret(#[from] SecretError),
+    #[error(transparent)]
+    Account(#[from] AccountError),
     #[error("A secret named \u{201c}{name}\u{201d} already exists. Choose Replace to change it.")]
     SecretExists { name: String },
     #[error(

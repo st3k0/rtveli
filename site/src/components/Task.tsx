@@ -46,7 +46,7 @@ const STOPS: { who: ReactNode; label: string; title: string; text: string; piece
     who: <Avatar {...RUSA} size={40} />,
     label: "Fallback",
     title: "A plan runs out, and the work goes on.",
-    text: "Give an agent a fallback, and when its plan hits a limit it moves there by itself, with the conversation so far. Or move it yourself, at any time, even mid-task.",
+    text: "Have a second plan? Agents carry on with it when the first hits its limit. Give an agent a fallback, and when every plan is at its limit it moves there by itself, with the conversation so far. Or move it yourself, at any time, even mid-task.",
     piece: <FallbackPiece />,
   },
   {

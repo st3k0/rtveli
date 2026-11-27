@@ -18,6 +18,7 @@ use rune_kit::shell::PaneState;
 
 use crate::ui::diff::DiffLines;
 
+mod accounts;
 mod activity;
 mod agent;
 mod agent_pages;
@@ -55,6 +56,7 @@ mod workflow;
 pub mod workflow_canvas;
 mod workflow_tools;
 
+pub use accounts::{ACCOUNT_COPIED, AccountForm, AccountsView};
 pub use activity::ActivityView;
 pub use agent::{AgentEditor, KeySource, Picker, ProviderFields, Which, clamp_compact_at, hint, short_label};
 pub use aside::Asides;
@@ -69,7 +71,7 @@ pub use keys::{ChatRef, DICTATION, SHORTCUTS};
 pub use market::{MarketTab, MarketView};
 pub use memory::MemoryForm;
 pub use palette::{Item, Palette, Target};
-pub use people::{HOOK_COPIED, Hooks, INVITE_COPIED, People, Secret};
+pub use people::{HOOK_COPIED, Hooks, INVITE_COPIED, People};
 pub use phones::{PHONE_COPIED, Paired, Phones};
 pub use places::{MCP_FLAG, Places};
 pub use prefs::{Accent, Prefs, TextSize, Theme};
@@ -223,6 +225,8 @@ pub struct App {
     pub answers: HashMap<MessageId, TextEdit>,
     /// Settings → Secrets: its editor and what it last said.
     pub secrets: Secrets,
+    /// Settings → Providers → Accounts: its form, and what its buttons are in the middle of.
+    pub accounts: AccountsView,
     /// Values being written for agents' asks for a secret, by ask; never kept anywhere else.
     pub secret_asks: SecretAsks,
     /// The plan whose "what to change" field is open (what's typed is in `answers`).
@@ -433,6 +437,7 @@ impl App {
             backup: BackupView::default(),
             answers: HashMap::new(),
             secrets: Secrets::default(),
+            accounts: AccountsView::default(),
             secret_asks: SecretAsks::new(),
             changing_plan: None,
             rejecting: None,

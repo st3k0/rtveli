@@ -172,7 +172,7 @@ struct ChatList: View {
                     .accessibilityIdentifier("open-menu")
             }
             // How much of each provider's plan is left, once any has said.
-            if let usage = store.snapshot?.planUsage, !usage.isEmpty {
+            if let usage = store.snapshot?.planInUse, !usage.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { showing = .limits } label: { PlanPill(usage: usage) }
                         .accessibilityIdentifier("open-limits")

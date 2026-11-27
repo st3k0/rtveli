@@ -2,6 +2,7 @@
 //! and agent and channel changes; `turns` runs agent sessions; `team` serves the team tools.
 
 mod access;
+mod accounts;
 mod activity;
 mod asides;
 mod attachments;
@@ -95,8 +96,15 @@ pub struct Core {
     team: Option<Team>,
     /// Agents running on their fallback provider, after their plan hit a limit.
     on_fallback: HashSet<AgentId>,
-    /// How much of each provider's plan is used, as its sessions last said.
-    plan_usage: HashMap<ProviderKind, Vec<rtveli_model::UsageWindow>>,
+    /// How much of each account's plan is used (`None`: the computer's own sign-in), as its
+    /// sessions last said.
+    plan_usage: HashMap<(ProviderKind, Option<rtveli_model::AccountId>), Vec<rtveli_model::UsageWindow>>,
+    /// Accounts added to providers, each provider's in order.
+    accounts: Vec<rtveli_model::Account>,
+    /// Accounts at their plan's limit, until when. In memory only, as plan usage is.
+    limited: HashMap<(ProviderKind, Option<rtveli_model::AccountId>), rtveli_model::Timestamp>,
+    /// Where accounts' own folders go by default.
+    accounts_folder: PathBuf,
     /// The models each kind of provider offered in its latest session.
     models: HashMap<ProviderKind, Vec<ModelOption>>,
     /// Where isolated agents' worktrees go.
@@ -228,6 +236,7 @@ impl Core {
             reads: store.reads()?.into_iter().map(|(reader, channel, message)| ((reader, channel), message)).collect(),
             pins: self::pins::load(&store)?,
             agents: store.agents()?,
+            accounts: store.accounts()?,
             store,
             channels: Vec::new(),
             conversations: HashMap::new(),
@@ -244,6 +253,9 @@ impl Core {
             on_fallback: HashSet::new(),
             models: HashMap::new(),
             plan_usage: HashMap::new(),
+            limited: HashMap::new(),
+            // Absolute, as programs run in their agents' folders (a server's `--data` may be relative).
+            accounts_folder: std::path::absolute(files.join("accounts")).unwrap_or_else(|_| files.join("accounts")),
             waking: Vec::new(),
             crashes: HashMap::new(),
             compactions: compaction::Compactions::default(),
@@ -680,6 +692,13 @@ impl Core {
             Command::ScopeSecret { secret, scope } => self.scope_secret(secret, &scope).map(done),
             Command::RenameSecret { secret, name } => self.rename_secret(secret, &name).map(done),
             Command::DeleteSecret { secret } => self.delete_secret(secret).map(done),
+            Command::SaveAccount { id, kind, name, sign_in } => self.save_account(id, kind, &name, sign_in),
+            Command::RemoveAccount { id } => {
+                let removed = self.remove_account(id);
+                self.flush();
+                removed
+            }
+            Command::MoveAccount { id, to } => self.move_account(id, to),
             Command::AnswerSecretAsk { channel, message, answer } => {
                 self.answer_secret_ask(channel, message, &answer)?;
                 self.flush();

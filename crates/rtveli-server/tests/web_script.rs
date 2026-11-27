@@ -138,3 +138,27 @@ fn dictation_listens_in_the_browsers_region_of_the_pages_language() {
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "en-GB en ka en de-DE");
 }
+
+#[test]
+fn accounts_show_for_providers_agents_use_or_that_have_some() {
+    let script = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/web/app.js")).unwrap();
+    let start = script.find("function accountKinds(").expect("app.js has accountKinds()");
+    let end = start + script[start..].find("\n}\n").expect("accountKinds() ends") + 2;
+    let program = format!(
+        "const ACCOUNT_KINDS = [\"claude_code\", \"codex\", \"gemini\", \"custom\"];\n\
+         {}\n\
+         const own = ACCOUNT_KINDS.map((kind) => ({{ kind, in_use: true }}));\n\
+         const data = {{ own_sign_ins: own, accounts: [{{ account: {{ id: 1, kind: \"gemini\", name: \"Work\" }} }}],\n\
+           agents: [{{ provider: {{ kind: \"claude_code\" }} }}, {{ provider: {{ kind: \"cursor\" }}, fallback: {{ kind: \"codex\" }} }}] }};\n\
+         console.log(accountKinds(data).join(\" \"));\n\
+         console.log(accountKinds({{ agents: data.agents }}).length);",
+        &script[start..end]
+    );
+    let Ok(out) = Command::new("node").arg("-e").arg(program).output() else {
+        eprintln!("node isn't installed: not checked");
+        return;
+    };
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    // An older server says nothing about accounts, so none show.
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "claude_code codex gemini\n0");
+}

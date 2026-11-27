@@ -8,7 +8,7 @@ use rune_kit::{Button, Kit, Switch, TextInput};
 
 use super::people::shown_once;
 use super::{card, divided, section};
-use crate::app::{App, PHONE_COPIED, Paired, Secret};
+use crate::app::{App, PHONE_COPIED, Paired};
 use crate::ui::style;
 use crate::ui::{avatar, form, icons};
 
@@ -103,9 +103,14 @@ fn just_paired(app: &App, paired: &Paired, k: &Kit) -> El {
          you remove the phone.",
         &[("name", &paired.name)],
     );
-    let secret = Secret { name: paired.name.clone(), address: paired.link.clone() };
-    let link =
-        shown_once("phone-link", &note, &secret, app.copied.as_deref() == Some(PHONE_COPIED), App::copy_phone_link, k);
+    let link = shown_once(
+        "phone-link",
+        &note,
+        &paired.link,
+        app.copied.as_deref() == Some(PHONE_COPIED),
+        App::copy_phone_link,
+        k,
+    );
     let Some(code) = &paired.code else { return link };
     // Black on white whatever the theme, with the white border a camera looks for.
     let picture = el()

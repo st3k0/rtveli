@@ -884,3 +884,31 @@ button.ghost.icon.dictate.listening { color: var(--accent); background: color-mi
 @keyframes listening { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 18%, transparent); } }
 @media (prefers-reduced-motion: reduce) { button.ghost.icon.dictate.listening { animation: none; } }
 .dictate-hint.warn { color: var(--warn); }
+
+/* Accounts in Settings → Providers: each provider's list (its own sign-in first), the form, and
+   the command that signs in to a new folder. */
+.accounts-intro { margin: 0 0 12px; }
+.account-kind { display: flex; flex-direction: column; gap: 8px; }
+.account-kind + .account-kind { margin-top: 16px; }
+.account-kind-head { display: flex; gap: 6px; align-items: center; font: 500 var(--small) var(--sans); color: var(--muted); }
+.account-kind > p { margin: 0; }
+.account-row .grow { display: flex; flex-direction: column; gap: 2px; }
+.account-top { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.account-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.account-state { display: inline-flex; gap: 6px; align-items: center; flex: none; font: var(--small) var(--sans); }
+.account-state .dot { width: 7px; height: 7px; }
+.account-how { display: flex; gap: 4px; align-items: center; font: var(--small) var(--sans); min-width: 0; }
+.account-how span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-controls { display: flex; gap: 4px; align-items: center; flex: none; }
+.account-form select { width: 100%; }
+.account-secret-part { display: flex; flex-direction: column; gap: 10px; }
+.account-no-secrets { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.account-command-part { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.account-command-part .help { margin: 0; }
+.account-command { display: flex; gap: 8px; align-items: center; }
+.account-command code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--r-row); background: var(--window); user-select: all; }
+.account-form p.help { margin: 4px 0 0; }
+@media (max-width: 720px) {
+  .account-row { flex-wrap: wrap; }
+  .account-controls { width: 100%; justify-content: flex-end; }
+}

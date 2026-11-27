@@ -445,7 +445,7 @@ fn webhook_fields(app: &App, k: &Kit) -> Option<El> {
                  It's shown only now.",
                 &[("name", &secret.name)],
             ),
-            secret,
+            &secret.address,
             app.copied.as_deref() == Some(WORKFLOW_HOOK_COPIED),
             App::copy_workflow_hook,
             k,

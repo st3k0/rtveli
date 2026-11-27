@@ -322,6 +322,18 @@ async fn state(State(engine): State<Engine>, Me(me): Me) -> Result<Json<Snapshot
         snapshot.secrets.clear();
         snapshot.app_secrets.clear();
         snapshot.secrets_gone.clear();
+        // Accounts' names and states are everyone's to see; where their folders are on the
+        // server, and which secret and variable they sign in with, are the owners'.
+        for state in &mut snapshot.accounts {
+            match &mut state.account.sign_in {
+                rtveli_core::model::SignIn::Folder { path } => path.clear(),
+                rtveli_core::model::SignIn::Secret { secret, variable } => {
+                    *secret = rtveli_core::model::SecretId(0);
+                    *variable = None;
+                }
+            }
+            state.sign_in_command = None;
+        }
         for need in &mut snapshot.needs {
             if let rtveli_core::Need::Secret { exists, scope, .. } = need {
                 *exists = false;

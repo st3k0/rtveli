@@ -433,7 +433,7 @@ impl Core {
     /// Keep the notes for the agent's next session there, which starts afresh from them: its
     /// session ends, and isn't picked up again.
     fn start_afresh(&mut self, key: SessionKey, provider: String, notes: String) {
-        let saved = SavedSession { provider, session_id: String::new(), seen: None, notes: Some(notes) };
+        let saved = SavedSession { provider, session_id: String::new(), seen: None, notes: Some(notes), account: None };
         let kept = match key.thread {
             Some(thread) => self.store.save_thread_session(key.agent, thread, &saved),
             None => self.store.save_session(key.agent, key.channel, &saved),

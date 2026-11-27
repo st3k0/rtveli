@@ -165,9 +165,35 @@ pub trait Workspace {
         false
     }
 
-    /// How much of the provider's plan is used, window by window, as its sessions last said.
+    /// How much of the provider's plan is used, window by window, as its sessions last said: on
+    /// the account new sessions use now ([`account_in_use`](Self::account_in_use)).
     fn plan_usage(&self, _kind: ProviderKind) -> &[rtveli_model::UsageWindow] {
         &[]
+    }
+
+    /// How much of one account's plan is used (`None`: the own sign-in), for Settings.
+    fn plan_usage_of(
+        &self,
+        _kind: ProviderKind,
+        _account: Option<rtveli_model::AccountId>,
+    ) -> &[rtveli_model::UsageWindow] {
+        &[]
+    }
+
+    /// The accounts added to providers, each provider's in the order they're used, after the
+    /// own sign-in. A server sends members folders' paths empty.
+    fn accounts(&self) -> Vec<rtveli_model::Account> {
+        Vec::new()
+    }
+
+    /// When an account's limit ends (`None`: the own sign-in), while it's at its limit.
+    fn account_limit(&self, _kind: ProviderKind, _account: Option<rtveli_model::AccountId>) -> Option<Timestamp> {
+        None
+    }
+
+    /// The account new sessions on `kind` use now; `None`: the own sign-in.
+    fn account_in_use(&self, _kind: ProviderKind) -> Option<rtveli_model::AccountId> {
+        None
     }
 
     /// What the latest check of the provider's program found ([`Command::CheckProvider`]).
@@ -558,6 +584,22 @@ impl Workspace for Core {
     fn plan_usage(&self, kind: ProviderKind) -> &[rtveli_model::UsageWindow] {
         Core::plan_usage(self, kind)
     }
+    fn plan_usage_of(
+        &self,
+        kind: ProviderKind,
+        account: Option<rtveli_model::AccountId>,
+    ) -> &[rtveli_model::UsageWindow] {
+        Core::plan_usage_of(self, kind, account)
+    }
+    fn accounts(&self) -> Vec<rtveli_model::Account> {
+        Core::accounts(self).to_vec()
+    }
+    fn account_limit(&self, kind: ProviderKind, account: Option<rtveli_model::AccountId>) -> Option<Timestamp> {
+        Core::account_limit(self, kind, account)
+    }
+    fn account_in_use(&self, kind: ProviderKind) -> Option<rtveli_model::AccountId> {
+        Core::account_in_use(self, kind)
+    }
     fn changes(&mut self, agent: AgentId) -> Result<Vec<rtveli_model::FileEdit>, CoreError> {
         Core::changes(self, agent)
     }
@@ -655,9 +697,17 @@ pub struct Snapshot {
     pub workflows: Vec<WorkflowState>,
     /// The models each kind of provider offered.
     pub models: Vec<ProviderModels>,
-    /// How much of each provider's plan is used, where providers say.
+    /// How much of each account's plan is used, where providers say. Each provider's account in
+    /// use comes first among its own, so a client that reads the first for a provider shows that.
     #[serde(default)]
     pub plan_usage: Vec<ProviderUsage>,
+    /// The accounts added to providers, each provider's in order, with their state. A server
+    /// sends members folders' paths empty, and no sign-in command.
+    #[serde(default)]
+    pub accounts: Vec<AccountState>,
+    /// The own sign-in of each provider that takes accounts, which comes before them.
+    #[serde(default)]
+    pub own_sign_ins: Vec<OwnSignIn>,
     /// Providers being asked for their models.
     #[serde(default)]
     pub loading_models: Vec<ProviderKind>,
@@ -898,11 +948,39 @@ pub struct ProviderModels {
     pub models: Vec<ModelOption>,
 }
 
-/// How much of a provider's plan is used.
+/// How much of a provider's plan is used, on one account.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ProviderUsage {
     pub kind: ProviderKind,
+    /// `None`: the own sign-in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<rtveli_model::AccountId>,
     pub windows: Vec<rtveli_model::UsageWindow>,
+}
+
+/// An account added to a provider, and where it stands.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AccountState {
+    pub account: rtveli_model::Account,
+    /// While it's at its plan's limit: when that ends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limited_until: Option<Timestamp>,
+    /// New sessions on its provider use it now.
+    #[serde(default)]
+    pub in_use: bool,
+    /// For an account in its own folder: what to run to sign in there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign_in_command: Option<rtveli_model::SignInCommand>,
+}
+
+/// A provider's own sign-in (this computer's, or the server's), first in its pool.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OwnSignIn {
+    pub kind: ProviderKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limited_until: Option<Timestamp>,
+    #[serde(default)]
+    pub in_use: bool,
 }
 
 /// One channel's messages, oldest first: its latest, or those that changed since a revision. The
@@ -1010,14 +1088,42 @@ impl Core {
             .map(|&kind| ProviderModels { kind, models: Core::models(self, kind).to_vec() })
             .filter(|m| !m.models.is_empty())
             .collect();
-        let plan_usage = ProviderKind::ALL
+        let mut plan_usage: Vec<ProviderUsage> = self
+            .all_plan_usage()
+            .filter(|(_, _, windows)| !windows.is_empty())
+            .map(|(kind, account, windows)| ProviderUsage { kind, account, windows: windows.to_vec() })
+            .collect();
+        // By provider, the account in use first, then the own sign-in, then the others in order.
+        let place = |u: &ProviderUsage| {
+            let kind = ProviderKind::ALL.iter().position(|&k| k == u.kind).unwrap_or(usize::MAX);
+            let in_use = u.account != Core::account_in_use(self, u.kind);
+            let order = u.account.map_or(0, |id| 1 + Core::accounts(self).iter().position(|a| a.id == id).unwrap_or(0));
+            (kind, in_use, order)
+        };
+        plan_usage.sort_by_key(place);
+        let accounts = Core::accounts(self)
             .iter()
-            .map(|&kind| ProviderUsage { kind, windows: Core::plan_usage(self, kind).to_vec() })
-            .filter(|u| !u.windows.is_empty())
+            .map(|account| AccountState {
+                limited_until: Core::account_limit(self, account.kind, Some(account.id)),
+                in_use: Core::account_in_use(self, account.kind) == Some(account.id),
+                sign_in_command: Core::sign_in_command(self, account),
+                account: account.clone(),
+            })
+            .collect();
+        let own_sign_ins = ProviderKind::ALL
+            .into_iter()
+            .filter(|kind| kind.takes_accounts())
+            .map(|kind| OwnSignIn {
+                kind,
+                limited_until: Core::account_limit(self, kind, None),
+                in_use: Core::account_in_use(self, kind).is_none(),
+            })
             .collect();
         Snapshot {
             me: None,
             plan_usage,
+            accounts,
+            own_sign_ins,
             people: self.people().unwrap_or_default(),
             agents,
             channels,

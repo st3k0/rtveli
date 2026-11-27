@@ -666,3 +666,61 @@ private func snapshotFixture() throws -> Snapshot { try decode(Snapshot.self, "s
     #expect(draft.compactPercent == 95)
     #expect(AgentDraft(look: Look(shape: "round", color: "red"), agentsFolder: nil).spec.compactAt == 80)
 }
+
+@Test func accountsSayWhereTheyStandAndHowTheySignIn() {
+    let work = Account(id: 2, kind: "claude_code", name: "Work", signIn: .folder(path: "/srv/accounts/work"))
+    let spare = Account(id: 3, kind: "claude_code", name: "Spare", signIn: .secret(4))
+    let pool = Account(id: 5, kind: "custom", name: "Pool", signIn: .secret(4, variable: "POOL_KEY"))
+    let token = Secret(id: 4, name: "CLAUDE_SPARE_TOKEN", scope: .all, hint: "••••", setBy: "Mk", updatedAt: noon)
+    let owner = Snapshot(
+        me: Person(id: 1, name: "Mk", role: .owner),
+        agents: [AgentState(id: 1, name: "Rusa", providerKind: "claude_code")],
+        accounts: [AccountState(account: work, inUse: true), AccountState(account: spare, limitedUntil: noon)],
+        ownSignIns: [OwnSignIn(kind: "claude_code", limitedUntil: noon), OwnSignIn(kind: "codex", inUse: true)],
+        secrets: [token])
+
+    // Only providers an agent is on (or that have accounts) show.
+    #expect(owner.shownAccountKinds == ["claude_code"])
+    #expect(owner.accountInUse("claude_code") == 2 && owner.accountInUse("codex") == nil)
+
+    // At its limit wins over in use.
+    #expect(Accounts.standing(limitedUntil: noon, inUse: true) == .limited(until: noon))
+    #expect(Accounts.words(.inUse) == "In use" && Accounts.words(.idle) == nil)
+    #expect(Accounts.words(.limited(until: noon), now: Date(timestamp: noon))?.hasPrefix("Limit reached · back at ") == true)
+
+    #expect(Accounts.signIn(work, in: owner).words == "Own folder · /srv/accounts/work")
+    #expect(Accounts.signIn(spare, in: owner).words == "Token from Secrets: CLAUDE_SPARE_TOKEN")
+    #expect(Accounts.signIn(pool, in: owner).words == "Token from Secrets: CLAUDE_SPARE_TOKEN, as POOL_KEY")
+    let unreadable = Snapshot(me: owner.me, secrets: [Secret(id: 4, name: "T", scope: .all, hint: "", setBy: "", updatedAt: 0, unreadable: true)])
+    #expect(Accounts.signIn(spare, in: unreadable).warn)
+
+    // A member sees neither folders' paths nor secrets' names.
+    let member = Snapshot(me: Person(id: 2, name: "Eka", role: .member))
+    #expect(Accounts.signIn(Account(id: 2, kind: "codex", name: "Work", signIn: .folder(path: "")), in: member).words == "Own folder")
+    #expect(Accounts.signIn(spare, in: member) == ("A token from Secrets", false))
+    #expect(member.ownSignInName == "The server's sign-in")
+}
+
+@Test func movingAnAccountCountsPlacesAsTheCoreDoes() {
+    let list = [2, 3, 5].map { AccountState(account: Account(id: $0, kind: "codex", name: "\($0)", signIn: .folder(path: ""))) }
+    #expect(Accounts.place(of: 2, up: true, in: list) == nil)
+    #expect(Accounts.place(of: 3, up: true, in: list) == 0)
+    #expect(Accounts.place(of: 3, up: false, in: list) == 2)
+    #expect(Accounts.place(of: 5, up: false, in: list) == nil)
+    // List's onMove counts the place before the moved row is taken out; the core, after.
+    #expect(Accounts.place(from: [0], to: 3).map { [$0.from, $0.to] } == [0, 2])
+    #expect(Accounts.place(from: [2], to: 0).map { [$0.from, $0.to] } == [2, 0])
+    #expect(Accounts.place(from: [1], to: 2) == nil)
+}
+
+@Test func thePillShowsEachProvidersAccountInUse() {
+    let windows = [UsageWindow(label: "5-hour", usedPercent: 40)]
+    let snapshot = Snapshot(
+        me: nil,
+        planUsage: [ProviderUsage(kind: "claude_code", windows: windows), ProviderUsage(kind: "claude_code", account: 2, windows: windows)],
+        accounts: [AccountState(account: Account(id: 2, kind: "claude_code", name: "Work", signIn: .folder(path: "")), inUse: true)],
+        ownSignIns: [OwnSignIn(kind: "claude_code")])
+    #expect(snapshot.planInUse.map(\.account) == [2])
+    // An older server: one per provider, no accounts.
+    #expect(Snapshot(me: nil, planUsage: [ProviderUsage(kind: "codex", windows: windows)]).planInUse.count == 1)
+}

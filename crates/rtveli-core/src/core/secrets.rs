@@ -227,6 +227,11 @@ impl Core {
         self.secrets.saved.iter().find(|s| s.id == secret).ok_or(CoreError::Secret(SecretError::NoSuchSecret))
     }
 
+    /// A secret's value, if it opened.
+    pub(super) fn secret_value(&self, secret: SecretId) -> Option<&str> {
+        self.secrets.values.get(&secret).map(SecretValue::expose)
+    }
+
     /// The secrets `agent` gets, by name: those whose value opened and whose scope reaches it.
     pub(super) fn env_for(&self, agent: AgentId) -> Env {
         Env::new(
@@ -420,6 +425,9 @@ impl Core {
     }
 
     pub(super) fn delete_secret(&mut self, secret: SecretId) -> Result<(), CoreError> {
+        if let Some(account) = self.account_using(secret) {
+            return Err(rtveli_model::AccountError::SecretInUse(account.name.clone()).into());
+        }
         let saved = self.saved_secret(secret)?;
         let (name, scope) = (saved.name.clone(), saved.scope.clone());
         // Everyone it reaches keeps it, and so does anyone still holding an earlier value.

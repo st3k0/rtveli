@@ -125,8 +125,9 @@ impl Core {
         let prompt = self.side_prompt(&agent, (channel_id, thread), text, from.as_deref(), provider.has_tools());
         // No team tools, Browse or MCP servers of its own: it only reads, and posts nothing.
         // Its secrets, as its own sessions have them: a chat API's key among them.
-        let launch =
-            Launch::for_provider(&provider, &place)?.with_effort(agent.spec.effort).with_env(self.env_for(agent_id));
+        // Signed in to the account the provider's pool gives now, as a new session would be.
+        let (env, _) = self.session_env(agent_id, provider.kind());
+        let launch = Launch::for_provider(&provider, &place)?.with_effort(agent.spec.effort).with_env(env);
         let session =
             rtveli_agents::spawn(&launch, self.waker()).map_err(|e| super::start_error(provider.kind(), &e))?;
         session.send(SessionCommand::ReadOnly(true));

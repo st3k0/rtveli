@@ -572,7 +572,12 @@ pub fn status_label(status: Status) -> &'static str {
 /// How much of a provider's plan is used, in a line: "5-hour 42% (until Mon 14:00) · Weekly 7%".
 /// `None` until the provider has said.
 pub fn plan_usage_text(app: &App, kind: rtveli_core::model::ProviderKind) -> Option<String> {
-    let windows = app.core.plan_usage(kind);
+    plan_usage_line(app, app.core.plan_usage(kind))
+}
+
+/// How much of a plan is used, window by window, in a line ("5-hour 62% (until 3:00 PM) ·
+/// Weekly 18%"); `None` while nothing's known.
+pub fn plan_usage_line(app: &App, windows: &[rtveli_core::model::UsageWindow]) -> Option<String> {
     if windows.is_empty() {
         return None;
     }
@@ -614,16 +619,34 @@ pub fn scrolling(key: impl Into<String>, content: El, k: &Kit) -> El {
 
 /// A path as people read it: the home folder as `~`.
 pub fn tidy_path(path: &std::path::Path) -> String {
-    let shown = path.display().to_string();
-    match std::env::var("HOME") {
-        Ok(home) if !home.is_empty() && shown.starts_with(&home) => format!("~{}", &shown[home.len()..]),
-        _ => shown,
+    tidy_path_in(path, std::env::var("HOME").ok().as_deref())
+}
+
+/// [`tidy_path`] with `home` as the home folder. Only whole folders match: with home `/Users/ada`,
+/// `/Users/adam/w` stays as it is.
+fn tidy_path_in(path: &std::path::Path, home: Option<&str>) -> String {
+    let rest = home.filter(|h| !h.is_empty()).and_then(|home| path.strip_prefix(home).ok());
+    match rest {
+        Some(rest) if rest.as_os_str().is_empty() => "~".to_string(),
+        Some(rest) => format!("~{}{}", std::path::MAIN_SEPARATOR, rest.display()),
+        None => path.display().to_string(),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paths_in_the_home_folder_are_shortened_only_at_a_whole_folder() {
+        use std::path::Path;
+        let home = Some("/Users/ada");
+        assert_eq!(tidy_path_in(Path::new("/Users/ada/work"), home), "~/work");
+        assert_eq!(tidy_path_in(Path::new("/Users/ada"), home), "~");
+        assert_eq!(tidy_path_in(Path::new("/Users/adam/w"), home), "/Users/adam/w");
+        assert_eq!(tidy_path_in(Path::new("/srv/rtveli/a"), home), "/srv/rtveli/a");
+        assert_eq!(tidy_path_in(Path::new("/Users/ada/work"), None), "/Users/ada/work");
+    }
 
     /// WCAG contrast between two opaque colours (linear sRGB, so luminance is a weighted sum).
     fn contrast(a: Color, b: Color) -> f32 {

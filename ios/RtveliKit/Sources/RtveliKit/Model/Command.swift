@@ -98,6 +98,15 @@ public enum Command: Encodable, Equatable, Sendable {
     /// Rename a secret (owners). The phone doesn't offer it yet.
     case renameSecret(secret: SecretID, name: String)
     case deleteSecret(secret: SecretID)
+    /// Add an account to a provider (`id` nil), or change one (owners). An empty folder gets one
+    /// of its own on the server. The phone doesn't offer it yet: the desktop app and the web
+    /// client do.
+    case saveAccount(id: AccountID? = nil, kind: String, name: String, signIn: SignIn)
+    /// Remove an account (owners). Agents working on it carry on with the next.
+    case removeAccount(id: AccountID)
+    /// Move an account to place `to` among its provider's, from 0 (owners). The provider's own
+    /// sign-in stays first.
+    case moveAccount(id: AccountID, to: Int)
     /// Answer an agent's ask for a secret (owners): set it, keep the one by that name for the
     /// agent, or say no. The agent hears which, never the value.
     case answerSecretAsk(channel: ChannelID, message: MessageID, answer: SecretReply)
@@ -108,7 +117,8 @@ public enum Command: Encodable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case command, channel, text, attachments, message, agent, pattern, allow, run, approve, answer, workflow
         case item, paused, kind, note, model, plan, agents, merge, up, spec, site, always, step, pinned, thread, parent, title
-        case name, value, scope, secret, replace, app, secrets, every
+        case name, value, scope, secret, replace, app, secrets, every, id, to
+        case signIn = "sign_in"
         case replyTo = "reply_to"
         case fromStep = "from_step"
         case optionID = "option_id"
@@ -320,6 +330,19 @@ public enum Command: Encodable, Equatable, Sendable {
         case .deleteSecret(let secret):
             try c.encode("delete_secret", forKey: .command)
             try c.encode(secret, forKey: .secret)
+        case .saveAccount(let id, let kind, let name, let signIn):
+            try c.encode("save_account", forKey: .command)
+            try c.encodeIfPresent(id, forKey: .id)
+            try c.encode(kind, forKey: .kind)
+            try c.encode(name, forKey: .name)
+            try c.encode(signIn, forKey: .signIn)
+        case .removeAccount(let id):
+            try c.encode("remove_account", forKey: .command)
+            try c.encode(id, forKey: .id)
+        case .moveAccount(let id, let to):
+            try c.encode("move_account", forKey: .command)
+            try c.encode(id, forKey: .id)
+            try c.encode(to, forKey: .to)
         case .answerSecretAsk(let channel, let message, let answer):
             try c.encode("answer_secret_ask", forKey: .command)
             try c.encode(channel, forKey: .channel)
@@ -372,6 +395,8 @@ public enum Outcome: Decodable, Equatable, Sendable {
     case workflowHook(workflow: WorkflowID, token: String)
     /// A thread was started: the one to open.
     case threadStarted(ThreadID)
+    /// An account was added or changed: its id.
+    case accountSaved(AccountID)
     /// One this app has no use for (or doesn't know yet), by its name.
     case other(String)
 
@@ -407,6 +432,8 @@ public enum Outcome: Decodable, Equatable, Sendable {
             self = .channelCreated(id)
         } else if name.stringValue == "ThreadStarted", let id = try? c.decode(ThreadID.self, forKey: name) {
             self = .threadStarted(id)
+        } else if name.stringValue == "AccountSaved", let id = try? c.decode(AccountID.self, forKey: name) {
+            self = .accountSaved(id)
         } else if name.stringValue == "WorkflowHook", let hook = try? c.decode(Hook.self, forKey: name) {
             self = .workflowHook(workflow: hook.workflow, token: hook.token)
         } else {

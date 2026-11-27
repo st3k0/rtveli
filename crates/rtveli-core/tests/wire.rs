@@ -11,6 +11,7 @@
 use std::path::{Path, PathBuf};
 
 use rtveli_core::git::DiffStat;
+use rtveli_core::model::{Account, AccountId, ChatThread, SignIn, ThreadId, ThreadOutcome, ThreadState};
 use rtveli_core::model::{
     Agent, AgentId, AgentRef, AgentSpec, Answer, Attachment, AttachmentId, Author, Budget, BudgetState, Channel,
     ChannelId, ChannelKind, ChannelSpec, DaySpend, Effort, FileEdit, HookId, Limit, Look, McpServerSpec, Message,
@@ -20,13 +21,13 @@ use rtveli_core::model::{
     Swatch, TaskId, Thread, ThreadStatus, Timestamp, Tokens, ToolCall, ToolStatus, UsageReport, UsageWindow, WaitFor,
     Weekday, Workflow, WorkflowId, WorkflowSpec,
 };
-use rtveli_core::model::{ChatThread, ThreadId, ThreadOutcome, ThreadState};
 use rtveli_core::model::{
     Delivery, DeliveryOutcome, GitHubEvent, GitHubWatch, IgnoreReason, Trigger, TriggerEvent, WatchProblem,
 };
 use rtveli_core::{
-    AgentState, Asking, BranchState, ChannelMessages, ChannelState, Command, EarlierMessages, Need, Outcome, Preview,
-    ProviderModels, ProviderUsage, SessionState, Snapshot, Status, ThreadInfo, Usage, WorkflowState,
+    AccountState, AgentState, Asking, BranchState, ChannelMessages, ChannelState, Command, EarlierMessages, Need,
+    Outcome, OwnSignIn, Preview, ProviderModels, ProviderUsage, SessionState, Snapshot, Status, ThreadInfo, Usage,
+    WorkflowState,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -643,10 +644,46 @@ fn snapshot() -> Snapshot {
             kind: ProviderKind::Codex,
             models: vec![ModelOption { id: "gpt-6-luna".into(), name: "GPT-6-Luna".into() }],
         }],
-        plan_usage: vec![ProviderUsage {
-            kind: ProviderKind::ClaudeCode,
-            windows: vec![UsageWindow { label: "5-hour".into(), used_percent: 42.5, resets_at: Some(at(120)) }],
-        }],
+        plan_usage: vec![
+            ProviderUsage {
+                kind: ProviderKind::ClaudeCode,
+                account: Some(AccountId(2)),
+                windows: vec![UsageWindow { label: "5-hour".into(), used_percent: 42.5, resets_at: Some(at(120)) }],
+            },
+            ProviderUsage {
+                kind: ProviderKind::ClaudeCode,
+                account: None,
+                windows: vec![UsageWindow { label: "5-hour".into(), used_percent: 100.0, resets_at: Some(at(90)) }],
+            },
+        ],
+        accounts: vec![
+            AccountState {
+                account: Account {
+                    id: AccountId(2),
+                    kind: ProviderKind::ClaudeCode,
+                    name: "Work".into(),
+                    sign_in: SignIn::Folder { path: "/srv/rtveli/accounts/claude_code-work".into() },
+                },
+                limited_until: None,
+                in_use: true,
+                sign_in_command: SignIn::command(ProviderKind::ClaudeCode, "/srv/rtveli/accounts/claude_code-work"),
+            },
+            AccountState {
+                account: Account {
+                    id: AccountId(3),
+                    kind: ProviderKind::ClaudeCode,
+                    name: "Spare".into(),
+                    sign_in: SignIn::Secret { secret: rtveli_core::model::SecretId(4), variable: None },
+                },
+                limited_until: None,
+                in_use: false,
+                sign_in_command: None,
+            },
+        ],
+        own_sign_ins: vec![
+            OwnSignIn { kind: ProviderKind::ClaudeCode, limited_until: Some(at(90)), in_use: false },
+            OwnSignIn { kind: ProviderKind::Codex, limited_until: None, in_use: true },
+        ],
         loading_models: vec![ProviderKind::Gemini],
         checks: Vec::new(),
         checking: Vec::new(),
@@ -1352,6 +1389,20 @@ fn commands() -> Vec<Command> {
         Command::ScopeSecret { secret: rtveli_core::model::SecretId(1), scope: rtveli_core::model::SecretScope::All },
         Command::RenameSecret { secret: rtveli_core::model::SecretId(1), name: "GH_TOKEN".into() },
         Command::DeleteSecret { secret: rtveli_core::model::SecretId(2) },
+        Command::SaveAccount {
+            id: None,
+            kind: ProviderKind::ClaudeCode,
+            name: "Work".into(),
+            sign_in: SignIn::Folder { path: String::new() },
+        },
+        Command::SaveAccount {
+            id: Some(AccountId(3)),
+            kind: ProviderKind::Custom,
+            name: "Spare".into(),
+            sign_in: SignIn::Secret { secret: rtveli_core::model::SecretId(4), variable: Some("POOL_KEY".into()) },
+        },
+        Command::RemoveAccount { id: AccountId(3) },
+        Command::MoveAccount { id: AccountId(2), to: 0 },
         Command::AnswerSecretAsk {
             channel: LAUNCH,
             message: MessageId(121),
@@ -1430,6 +1481,7 @@ fn outcomes() -> Vec<Outcome> {
         Outcome::Sent { to: vec![RUSA, DATO] },
         Outcome::Sent { to: Vec::new() },
         Outcome::ThreadStarted(ThreadId(4)),
+        Outcome::AccountSaved(AccountId(2)),
     ];
     for outcome in &all {
         match outcome {
@@ -1443,7 +1495,8 @@ fn outcomes() -> Vec<Outcome> {
             | Outcome::HookCreated { .. }
             | Outcome::Imported { .. }
             | Outcome::Sent { .. }
-            | Outcome::ThreadStarted(_) => {}
+            | Outcome::ThreadStarted(_)
+            | Outcome::AccountSaved(_) => {}
         }
     }
     all

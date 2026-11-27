@@ -41,9 +41,15 @@ public struct Snapshot: Decodable, Equatable, Sendable {
     public var skills: [Skill]
     /// The models each kind of provider offered, once an agent on it has started.
     public var models: [ProviderModels]
-    /// How much of each provider's plan is used, as its sessions last said. Empty until an agent
-    /// on that provider has run: the server doesn't keep it.
+    /// How much of each account's plan is used, as its sessions last said. Empty until an agent
+    /// on that provider has run: the server doesn't keep it. Each provider's account in use comes
+    /// first among its own; `planInUse` has only those.
     public var planUsage: [ProviderUsage]
+    /// The accounts added to providers, each provider's in order, with their state. Members get
+    /// folders' paths empty and no sign-in commands.
+    public var accounts: [AccountState]
+    /// The own sign-in of each provider that takes accounts, which comes before them.
+    public var ownSignIns: [OwnSignIn]
     /// Whether anything runs or waits anywhere.
     public var busy: Bool
     /// Whether this is someone's own computer, sharing its workspace from the desktop app: what
@@ -75,6 +81,8 @@ public struct Snapshot: Decodable, Equatable, Sendable {
         case me, people, agents, channels, workflows, skills, busy, desktop, models, needs, pinned, threads, secrets
         case appSecrets = "app_secrets"
         case planUsage = "plan_usage"
+        case ownSignIns = "own_sign_ins"
+        case accounts
         case agentsFolder = "agents_folder"
         case sideQuestions = "side_questions"
     }
@@ -89,6 +97,8 @@ public struct Snapshot: Decodable, Equatable, Sendable {
         skills = try c.decodeIfPresent(Lossy<Skill>.self, forKey: .skills)?.items ?? []
         models = try c.decodeIfPresent(Lossy<ProviderModels>.self, forKey: .models)?.items ?? []
         planUsage = try c.decodeIfPresent(Lossy<ProviderUsage>.self, forKey: .planUsage)?.items ?? []
+        accounts = (try? c.decodeIfPresent(Lossy<AccountState>.self, forKey: .accounts))?.items ?? []
+        ownSignIns = (try? c.decodeIfPresent(Lossy<OwnSignIn>.self, forKey: .ownSignIns))?.items ?? []
         busy = try c.decodeIfPresent(Bool.self, forKey: .busy) ?? false
         desktop = try c.decodeIfPresent(Bool.self, forKey: .desktop) ?? false
         agentsFolder = try c.decodeIfPresent(String.self, forKey: .agentsFolder)
@@ -104,7 +114,8 @@ public struct Snapshot: Decodable, Equatable, Sendable {
 
     init(
         me: Person?, people: [Person] = [], agents: [AgentState] = [], channels: [ChannelState] = [],
-        workflows: [WorkflowState] = [], skills: [Skill] = [], models: [ProviderModels] = [], planUsage: [ProviderUsage] = [], busy: Bool = false,
+        workflows: [WorkflowState] = [], skills: [Skill] = [], models: [ProviderModels] = [], planUsage: [ProviderUsage] = [],
+        accounts: [AccountState] = [], ownSignIns: [OwnSignIn] = [], busy: Bool = false,
         desktop: Bool = false, agentsFolder: String? = nil, browserWaits: [BrowserWait] = [],
         pageSites: [PageSite] = [], sideQuestions: [SideQuestion] = [], pinned: [ChannelID] = [], threads: [ThreadInfo] = [],
         secrets: [Secret] = [], appSecrets: [AppSecrets] = [], secretAsks: [SecretAsk] = []
@@ -117,6 +128,8 @@ public struct Snapshot: Decodable, Equatable, Sendable {
         self.skills = skills
         self.models = models
         self.planUsage = planUsage
+        self.accounts = accounts
+        self.ownSignIns = ownSignIns
         self.busy = busy
         self.desktop = desktop
         self.agentsFolder = agentsFolder
@@ -1007,12 +1020,15 @@ public struct StepOutcome: Decodable, Hashable, Sendable {
 public struct ProviderUsage: Decodable, Hashable, Sendable, Identifiable {
     /// The provider's id: "claude_code", "codex". A string, so one this app doesn't know still shows.
     public var kind: String
+    /// The account it's on; nil: the provider's own sign-in.
+    public var account: AccountID?
     public var windows: [UsageWindow]
 
-    public var id: String { kind }
+    public var id: String { account.map { "\(kind)#\($0)" } ?? kind }
 
-    public init(kind: String, windows: [UsageWindow]) {
+    public init(kind: String, account: AccountID? = nil, windows: [UsageWindow]) {
         self.kind = kind
+        self.account = account
         self.windows = windows
     }
 }

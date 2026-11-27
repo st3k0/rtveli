@@ -140,7 +140,7 @@ export const QUESTIONS: { question: string; answer: string }[] = [
   {
     question: "What happens when a plan hits its limit?",
     answer:
-      "Give an agent a fallback, and it moves there by itself and carries on where it stopped. The app shows how much of each plan is used and when it starts again.",
+      "Add a second plan for the same provider, and the agent carries on with it where it stopped, on the same model. Give an agent a fallback, and it moves there by itself once every plan it has is at its limit. The app shows how much of each plan is used and when it starts again.",
   },
   {
     question: "Where does my data go?",

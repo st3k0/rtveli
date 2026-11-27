@@ -143,6 +143,8 @@ fn template() -> BTreeMap<String, Value> {
     let root = root();
     let mut files = Vec::new();
     rust_files(&root.join("crates/rtveli-app/src"), &mut files);
+    // Words the model gives clients to show, like how to sign in to an account.
+    rust_files(&root.join("crates/rtveli-model/src"), &mut files);
     for script in [
         "app.js",
         "workflow.js",

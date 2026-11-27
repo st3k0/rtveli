@@ -18,7 +18,8 @@ rtveli-remote           │           rtveli-server
 
 - **model** holds plain data (serde, validation, no I/O): agents, providers, channels, messages, tool
   calls, permissions, and `@mention` parsing. The same types can later cross a network to the web and
-  phone clients.
+  phone clients. It depends on `rtveli-i18n`, a leaf crate with no Rtveli dependencies, only to mark
+  words it gives clients to show (`mark`), such as how to sign in to an account.
 - **store** owns the SQLite file. It is the source of truth for agents, channels and history.
 - **agents** runs agent sessions behind one `Session` type: ACP agent programs (Claude Code through its
   pinned adapter, the Gemini CLI, OpenCode, Cursor, Grok Build, Cline, or any ACP program as a custom
@@ -415,9 +416,54 @@ stops."
 
 Plan limits are recognised from Codex's error kinds (`usageLimitExceeded`, `rateLimitExceeded`), HTTP
 429, and the phrases providers use in errors ("usage limit reached", "quota", …), never from an agent's
-replies. When a turn hits one, an agent with a fallback moves there the same way, once, until its
-provider is changed by hand. Without a fallback, its waiting work is dropped (it would only hit the
-limit again) and the channel says how to set one.
+replies. When a turn hits one, the agent first moves to another account of the same provider
+(below). When every account is at its limit, an agent with a fallback moves there the same way,
+once, until its provider is changed by hand. Without a fallback, its waiting work is dropped (it
+would only hit the limit again) and the channel says how to set one.
+
+**More accounts per provider** (`core/accounts.rs`, the model's `Account` and `SignIn`). Claude
+Code, Codex, Gemini and custom commands can have accounts besides the computer's own sign-in. An
+account signs in with a folder of its own, named in the variable that points the program at
+another settings folder (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GEMINI_CLI_HOME`), or with a secret,
+put in the variable the provider reads it from (Claude Code: `CLAUDE_CODE_OAUTH_TOKEN`, or
+`ANTHROPIC_API_KEY` for a value starting `sk-ant-api`; Gemini: `GEMINI_API_KEY`; a custom command:
+the one the account names). Codex takes only a folder, since its app server has no reliable key
+variable; a custom command only a secret. Each provider kind has a pool: the own sign-in (`None`)
+first, then its accounts in their saved order, leaving out one whose secret doesn't open.
+`start_session`, side questions and threads take the first that isn't limited now, or, when all
+are, the one whose limit ends first; model probes keep to the own sign-in. The account's variables
+are set over the agent's secrets, and the provider's other sign-in variables are left out of the
+program's environment (removed, not set empty: Claude Code reads an empty `CLAUDE_CONFIG_DIR` as a
+folder), so neither Secrets nor Rtveli's own environment overrides it. A Claude Code account drops
+whichever of `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` it doesn't
+set, and a token one `CLAUDE_CONFIG_DIR` too; a Gemini folder drops `GEMINI_API_KEY` and
+`GOOGLE_API_KEY`; a Codex folder `OPENAI_API_KEY` and `CODEX_API_KEY`. Gemini CLI takes an auth type
+saved in its home's `settings.json` over `GEMINI_API_KEY`, so a Gemini account with a key runs with
+`GEMINI_CLI_HOME` at a home of Rtveli's (`<data>/accounts/gemini-key-<id>`) whose settings choose
+the key. Only the agent's program gets the sign-in: the team tools, Browse and the agent's own MCP
+servers get those names set empty, since the program would pass its environment on. The account
+rides on `Live.account` and on the saved session.
+
+When a turn hits a limit, `next_account` marks the session's account limited until the Unix time
+after `|` in Claude's "usage limit reached|…" when that's ahead, else the latest reset among the
+account's plan windows at 99% or more, else an hour from now. If the pool then gives an account
+that isn't limited, the agent restarts on it through the same path a provider move takes (same
+provider and model; the turn that hit the limit runs again), told "Your Claude Code plan hit its
+limit on one account, so Rtveli moved you to another Claude Code account to carry on.", and the
+channel notes both accounts' names. That doesn't use up the once-only fallback. A limit hit while
+compacting goes the same way. Limits are kept in memory (`Core.limited`, by kind and account), as
+plan usage is: a restart forgets them, and the next limit finds them again.
+
+`SaveAccount` (add or edit; it clears the account's limit; an empty folder becomes
+`<data>/accounts/<provider>-<name>`, with `-2`, `-3`… while another account has that one, and the
+folder is made on save; a folder that isn't absolute where the core runs, after `~/` is expanded, is
+refused; a taken name is refused before any folder is made), `RemoveAccount` (agents on
+it restart on the next account) and `MoveAccount` are owners' only. `DeleteSecret` refuses a secret
+an account signs in with (`AccountError::SecretInUse`). The snapshot's `accounts` gives each
+`AccountState` (the account, `limited_until`, `in_use`, and for a folder the `sign_in_command`,
+POSIX or PowerShell by the path's shape), and `own_sign_ins` the own sign-in's state per kind that
+takes accounts. A server sends members folders' paths empty, no command, and for a secret neither
+its variable nor its id (0).
 
 ### Falling over
 
@@ -1007,16 +1053,20 @@ repository never touch each other's files or the user's checkout.
 
 ## Picking sessions up again
 
-- **Saved.** When a session is ready the core saves the agent's session id for that channel and
-  provider kind (`sessions`), and after each prompt the last message it was shown.
-- **Resumed.** A new session for an agent in a channel, on the same kind of provider, asks to pick
+- **Saved.** When a session is ready the core saves the agent's session id for that channel,
+  provider kind and account (`sessions`, `account` NULL for the own sign-in), and after each
+  prompt the last message it was shown.
+- **Resumed.** A new session for an agent in a channel, on the same kind of provider and the same
+  account, asks to pick
   the saved one up: ACP `session/resume` when the agent offers it (`sessionCapabilities.resume`),
   Codex `thread/resume`. A refusal (or an agent without it) opens a new session, as before.
 - **The first prompt waits** for the answer (`Ready { resumed }`): picked up, the agent is told only
   what was said since the saved place (`fresh: false`); not, it gets the instructions and the
   replayed conversation.
 - **Forgotten** when the agent's instructions, folder or isolation change, since its sessions
-  knew the old ones; a different provider kind never matches.
+  knew the old ones; a different provider kind or account never matches (a Claude Code session
+  lives in its config folder, where another account can't find it), so moving accounts replays
+  the conversation as moving providers does.
 - **Started afresh from notes.** After a compaction by notes, the saved row has an empty session id
   and the agent's notes, so nothing is picked up: the next first prompt carries the notes and the
   last 6 messages.
@@ -1028,11 +1078,15 @@ repository never touch each other's files or the user's checkout.
   SDK's rate-limit events on in a usage update's `_meta["_claude/rateLimit"]`. `plan_usage.rs`
   turns both into `UsageWindow`s (a label from the window's length or kind, the percent used, when
   it resets) and the session emits `SessionEvent::PlanUsage`.
-- **Kept per provider.** The core merges windows by label (updates are sparse) per provider kind,
-  for the snapshot (`plan_usage`) and `Workspace::plan_usage`. Nothing is stored: it's as fresh as
-  the provider's last word since the core started.
+- **Kept per account.** The core merges windows by label (updates are sparse) per provider kind
+  and account (`None`: the own sign-in; a model probe's land there), for the snapshot
+  (`plan_usage`, each `ProviderUsage` naming its `account`, the account in use first among its
+  provider's) and `Workspace::plan_usage_of`. `Workspace::plan_usage(kind)` is the account new
+  sessions would use now, so the rail's ring follows it. Nothing is stored: it's as fresh as the
+  provider's last word since the core started.
 - **Shown** as a ring of the fullest window inside each provider's mark on the rail (desktop:
-  rune-kit's `ProgressCircle`; web: a masked conic gradient), and as text in Settings.
+  rune-kit's `ProgressCircle`; web: a masked conic gradient), and as text in Settings, for each
+  account under Providers → Accounts.
 
 ## Skills
 
@@ -1374,17 +1428,18 @@ One SQLite file, WAL mode, foreign keys on. Migrations are SQL strings applied i
 | `attachments` | files attached to messages: name, size, and where Rtveli kept its copy |
 | `tasks` | the board: title, notes, assignee and channel (set to NULL when they go), source, status, the starting message |
 | `hooks` | webhooks: name, the token's hash, assignee and channel for their tasks, whether to start them |
-| `sessions` | each agent's session per channel: provider kind, session id, last message shown; the notes it starts afresh from after a compaction by notes (`notes`, migration 36, with an empty session id) (deleted with either) |
+| `sessions` | each agent's session per channel: provider kind, session id, last message shown; the notes it starts afresh from after a compaction by notes (`notes`, migration 36, with an empty session id); the account it ran on (`account`, NULL for the own sign-in, migration 38) (deleted with either) |
 | `skills` | instructions used with a slash: a unique name, what it's for, the instructions |
 | `memories` | what agents remember: an agent's notes, or (NULL agent) the team's (deleted with the agent) |
 | `reads` | each reader's last-read message per channel; reader 0 is the person at this computer (deleted with the channel) |
 | `pins` | each reader's pinned chats, in the order pinned; reader 0 as in `reads` (deleted with the channel or the person) |
 | `threads` | a chat's threads (migration 34): channel, the message it started from, agent, title, who started it, the `start_threads` call it came from, branch, worktree and base commit, archived, whether it has reported and how its run ended (deleted with the channel or the agent); `messages.thread` says which thread a message is in, and `agents.threads_at_once` how many an agent works on at once |
 | `thread_batches` | each `start_threads` call: its agent and channel, the handoff depth, and whether it is open, waiting to combine or closed (deleted with the agent or the channel) |
-| `thread_sessions` | each agent's session in a thread, as `sessions` is per channel, `notes` included (deleted with either) |
+| `thread_sessions` | each agent's session in a thread, as `sessions` is per channel, `notes` and `account` included (deleted with either) |
 | `thread_reads` | each reader's last-read message per thread, as `reads` (deleted with the thread or the person) |
 | `secrets` | the vault (migration 35): a unique name, whether every agent may use it, the hint, the value sealed with `vault.key` (NULL in a backup's copy), who set it and when |
 | `secret_agents` | the agents a secret is kept for, when not every agent (deleted with the secret or the agent) |
+| `accounts` | more accounts per provider (migration 38): provider kind, a name unique per kind ignoring case, how it signs in (JSON: a folder, or a secret and its variable), its place in its provider's list |
 
 Messages keep their author's name, so what a deleted agent said in a group channel still reads well.
 

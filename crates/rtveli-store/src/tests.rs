@@ -856,8 +856,13 @@ fn a_thread_keeps_its_messages_sessions_and_places_apart_from_the_main_chat() {
     store.save_thread(&saved).unwrap();
     assert_eq!(store.threads().unwrap(), [saved.clone()]);
 
-    let session =
-        crate::SavedSession { provider: "codex".into(), session_id: "s1".into(), seen: Some(reply.id), notes: None };
+    let session = crate::SavedSession {
+        provider: "codex".into(),
+        session_id: "s1".into(),
+        seen: Some(reply.id),
+        notes: None,
+        account: None,
+    };
     store.save_thread_session(ada.id, thread, &session).unwrap();
     assert_eq!(store.saved_thread_session(ada.id, thread).unwrap(), Some(session));
     assert_eq!(store.saved_session(ada.id, launch.id).unwrap(), None, "the main chat's session is its own");
@@ -932,6 +937,7 @@ fn notes_wait_with_a_session_until_its_next_one_has_them() {
         session_id: String::new(),
         seen: None,
         notes: Some("Fixing the CSV export; quotes are left.".into()),
+        account: None,
     };
     store.save_session(ada.id, channel, &afresh).unwrap();
     assert_eq!(store.saved_session(ada.id, channel).unwrap(), Some(afresh.clone()));
@@ -1149,4 +1155,69 @@ fn a_backup_carries_no_sealed_values() {
     let restored = Store::open(&copy).unwrap().secrets().unwrap();
     assert_eq!((restored[0].name.as_str(), restored[0].sealed.clone()), ("API_KEY", None));
     assert_eq!(store.secrets().unwrap()[0].sealed.as_deref(), Some(&sealed[..]));
+}
+
+#[test]
+fn accounts_keep_their_order_and_names_are_unique_per_provider_ignoring_case() {
+    use rtveli_model::{AccountError, ProviderKind, SecretId, SignIn};
+    let mut store = Store::open_in_memory().unwrap();
+    let folder = |path: &str| SignIn::Folder { path: path.into() };
+    let work = store.add_account(ProviderKind::ClaudeCode, "Work", &folder("/a")).unwrap();
+    let home = store.add_account(ProviderKind::ClaudeCode, "Home", &folder("/b")).unwrap();
+    // Another provider may use the same name.
+    let codex = store.add_account(ProviderKind::Codex, "work", &folder("/c")).unwrap();
+    let again = store.add_account(ProviderKind::ClaudeCode, "WORK", &folder("/d"));
+    assert!(matches!(again, Err(StoreError::Account(AccountError::Taken { .. }))), "{again:?}");
+    let names = |store: &Store| store.accounts().unwrap().into_iter().map(|a| a.name).collect::<Vec<_>>();
+    assert_eq!(names(&store), ["Work", "Home", "work"]);
+
+    store.order_accounts(&[home, work]).unwrap();
+    assert_eq!(names(&store), ["Home", "Work", "work"]);
+    let mut changed = store.accounts().unwrap().remove(1);
+    changed.sign_in = SignIn::Secret { secret: SecretId(4), variable: None };
+    store.update_account(&changed).unwrap();
+    assert_eq!(store.accounts().unwrap()[1], changed);
+    store.delete_account(codex).unwrap();
+    assert_eq!(names(&store), ["Home", "Work"]);
+}
+
+#[test]
+fn a_session_remembers_its_account_until_the_account_goes() {
+    use rtveli_model::{ProviderKind, SignIn};
+    let mut store = Store::open_in_memory().unwrap();
+    let ada = store.create_agent(&spec("Ada")).unwrap();
+    let channel = store.direct_channel(ada.id).unwrap();
+    let work = store.add_account(ProviderKind::Codex, "Work", &SignIn::Folder { path: "/a".into() }).unwrap();
+    let session = crate::SavedSession {
+        provider: "codex".into(),
+        session_id: "s1".into(),
+        seen: None,
+        notes: Some("notes".into()),
+        account: Some(work),
+    };
+    store.save_session(ada.id, channel, &session).unwrap();
+    assert_eq!(store.saved_session(ada.id, channel).unwrap(), Some(session));
+    store.delete_account(work).unwrap();
+    let left = store.saved_session(ada.id, channel).unwrap().unwrap();
+    assert_eq!((left.session_id.as_str(), left.account, left.notes.as_deref()), ("", None, Some("notes")));
+}
+
+#[test]
+fn sessions_from_before_accounts_ran_on_the_own_sign_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rtveli.db");
+    {
+        let mut conn = Connection::open(&path).unwrap();
+        migrations::migrate_to(&mut conn, 37).unwrap();
+        conn.execute_batch(
+            r#"INSERT INTO agents (id, name, instructions, provider, folder, created_at, updated_at)
+                   VALUES (1, 'Ada', '', '{"kind":"codex"}', '/w', 1, 1);
+               INSERT INTO channels (id, kind, name, created_at, updated_at) VALUES (3, 'group', 'launch', 1, 1);
+               INSERT INTO sessions (agent_id, channel_id, provider, session_id) VALUES (1, 3, 'codex', 's1');"#,
+        )
+        .unwrap();
+    }
+    let store = Store::open(&path).unwrap();
+    let saved = store.saved_session(AgentId(1), rtveli_model::ChannelId(3)).unwrap().unwrap();
+    assert_eq!((saved.session_id.as_str(), saved.account), ("s1", None));
 }
