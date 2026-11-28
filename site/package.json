@@ -1,6 +1,7 @@
 {
   "name": "rtveli-site",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "assets": "bun scripts/assets.mjs",

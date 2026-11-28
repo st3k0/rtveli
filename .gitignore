@@ -4,6 +4,10 @@
 !docs/**/*.png
 .DS_Store
 
+# Claude Code: each person's own settings and its worktrees.
+.claude/settings.local.json
+.claude/worktrees/
+
 # The iOS app: build output, Xcode's per-person files, and signing for a real device.
 ios/**/.build/
 ios/**/xcuserdata/

@@ -4,7 +4,7 @@ A native desktop app, written in Rust with [Rune](https://github.com/anomalyco/r
 agents works together on your own computer. *Rtveli* (rt-VEH-lee) is the Georgian grape harvest, when the
 whole village works together.
 
-**Status: milestone M5, "server mode and teammates" (in progress).** Create agents with a name, instructions, a provider, a model and a
+**Early and moving fast: expect rough edges.** Create agents with a name, instructions, a provider, a model and a
 folder. Put them in channels and `@mention` them. They hand work to each other through Rtveli's team
 tools, and replies stream in under each agent's avatar, with its steps folded into one line and its
 diffs inline. Move an agent to another provider at any
@@ -24,6 +24,8 @@ and scan the code.
 ## Try the demo
 
 ```sh
+git clone https://github.com/st3k0/rtveli.git
+cd rtveli
 cargo run -p rtveli-app -- --demo
 ```
 

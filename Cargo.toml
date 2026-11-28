@@ -9,6 +9,8 @@ license = "MIT"
 version = "0.0.1"
 rust-version = "1.99"
 publish = false
+repository = "https://github.com/st3k0/rtveli"
+homepage = "https://github.com/st3k0/rtveli"
 
 [workspace.dependencies]
 # Internal crates. Dependencies point one way: app → core → {store, agents, hub} → model.

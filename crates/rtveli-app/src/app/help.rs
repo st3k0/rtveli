@@ -5,8 +5,7 @@ use rune::Tx;
 
 use super::App;
 
-/// Where Rtveli's documentation lives. The repository is private for now, so this works for
-/// people with access to it; change it here once Rtveli has a public home.
+/// Where Rtveli's documentation lives.
 pub const DOCS: &str = "https://github.com/st3k0/rtveli#readme";
 
 /// Where problems are reported: a new issue, with the version filled in (see [`issue_url`]).
