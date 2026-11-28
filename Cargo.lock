@@ -4022,7 +4022,7 @@ dependencies = [
 
 [[package]]
 name = "rtveli-agents"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "flate2",
  "rtveli-model",
@@ -4038,7 +4038,7 @@ dependencies = [
 
 [[package]]
 name = "rtveli-app"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "jiff",
  "notify-rust",
@@ -4064,7 +4064,7 @@ dependencies = [
 
 [[package]]
 name = "rtveli-core"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "directories",
  "getrandom 0.4.3",
@@ -4085,7 +4085,7 @@ dependencies = [
 
 [[package]]
 name = "rtveli-hub"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "getrandom 0.4.3",
  "serde_json",
@@ -4094,7 +4094,7 @@ dependencies = [
 
 [[package]]
 name = "rtveli-i18n"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4102,7 +4102,7 @@ dependencies = [
 
 [[package]]
 name = "rtveli-model"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "rtveli-i18n",
  "serde",
@@ -4112,7 +4112,7 @@ dependencies = [
 
 [[package]]
 name = "rtveli-remote"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "rtveli-core",
  "rtveli-server",
@@ -4126,7 +4126,7 @@ dependencies = [
 
 [[package]]
 name = "rtveli-server"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "axum",
  "mermaid-rs-renderer",
@@ -4153,7 +4153,7 @@ dependencies = [
 
 [[package]]
 name = "rtveli-store"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "rtveli-model",
  "rusqlite",
@@ -4166,7 +4166,7 @@ dependencies = [
 
 [[package]]
 name = "rtveli-update"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "flate2",
