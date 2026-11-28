@@ -396,6 +396,22 @@ button.ghost.small:disabled { color: var(--muted); }
 .text pre { background: var(--weak); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; overflow-x: auto; }
 .text pre code { background: none; padding: 0; }
 .text ul { margin: 4px 0; padding-left: 20px; }
+.text ol { margin: 4px 0; padding-left: 24px; font-variant-numeric: tabular-nums; }
+.text li > ul, .text li > ol { margin: 2px 0; }
+/* A task's box sits where its bullet would, as the desktop's does; it can't be pressed. */
+.text li.task { list-style: none; }
+.text .task-box { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; width: 14px; height: 14px; margin: 0 6px 0 -20px; vertical-align: -2px; border: 1px solid var(--border-strong); border-radius: 4px; color: var(--muted); }
+.text .task-box.done { background: var(--selected); border-color: var(--border-bold); color: var(--ink); }
+.text blockquote { margin: 6px 0; padding-left: 12px; border-left: 2px solid var(--border-bold); color: var(--muted); }
+/* A table as wide as its columns, scrolling sideways when that's wider than the message. */
+.text .table-wrap { width: fit-content; max-width: 100%; overflow-x: auto; margin: 8px 0; border: 1px solid var(--border); border-radius: 8px; }
+.text table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.text th, .text td { min-width: 120px; padding: 6px 10px; text-align: left; vertical-align: top; border-top: 1px solid var(--border); }
+.text th { background: var(--tone); font-weight: 600; border-top: none; }
+.text th.align-right, .text td.align-right { text-align: right; }
+.text th.align-center, .text td.align-center { text-align: center; }
+.text blockquote:first-child, .text .table-wrap:first-child, .text ol:first-child, .text ul:first-child { margin-top: 0; }
+.text blockquote:last-child, .text .table-wrap:last-child, .text ol:last-child, .text ul:last-child { margin-bottom: 0; }
 .streaming::after { content: "▍"; color: var(--muted); }
 .actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
 .answer { font: 600 var(--text) var(--sans); margin-top: 6px; }
