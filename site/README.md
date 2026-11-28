@@ -69,9 +69,11 @@ the team section, under the list of platforms, on the Get Rtveli page and in the
 
 The repository's `vercel.json` already says how to install, build and serve the site.
 
-**Vercel:** Add New → Project, import this repository, and accept the defaults. Every push to
-`main` that touches `site/`, `docs/shots/`, `assets/logo/` or `vercel.json` deploys; others are
-skipped.
+**Vercel:** Add New → Project, import this repository, and accept the defaults. A push builds
+when `site/`, `docs/shots/`, `assets/logo/` or `vercel.json` changed since the branch's last
+successful deployment (`main` goes live, other branches get a preview); others are skipped. It
+builds anyway when the branch has no deployment yet, or when the last deployed commit is too old
+to be in the copy of the repository Vercel downloads.
 
 **Netlify, Cloudflare Pages or another static host:** use these settings.
 
