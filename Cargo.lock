@@ -4049,6 +4049,7 @@ dependencies = [
  "rtveli-i18n",
  "rtveli-remote",
  "rtveli-server",
+ "rtveli-update",
  "rune",
  "rune-kit",
  "serde",
@@ -4161,6 +4162,24 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
+]
+
+[[package]]
+name = "rtveli-update"
+version = "0.0.1"
+dependencies = [
+ "base64 0.22.1",
+ "flate2",
+ "ring",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tar",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "ureq",
 ]
 
 [[package]]

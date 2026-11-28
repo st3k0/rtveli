@@ -8,7 +8,9 @@ use rtveli_core::model::{
 };
 use rtveli_core::{Command, Outcome, SessionEvent};
 
-use crate::app::App;
+use rtveli_core::model::Timestamp;
+
+use crate::app::{App, SettingsTab, UpdateState};
 
 pub(crate) mod accounts;
 pub(crate) mod kinds;
@@ -231,6 +233,15 @@ pub const SCENES: &[Scene] = &[
     ("agent-editor-key-new", agent_editor_key_new),
     ("drafts", drafts),
     ("pinned", pinned),
+    ("about-up-to-date", about_up_to_date),
+    ("about-update-ready", about_update_ready),
+    ("about-update-busy", about_update_busy),
+    ("about-update-failed", about_update_failed),
+    ("about-update-source", about_update_source),
+    ("about-update-installing", about_update_installing),
+    ("about-update-install-failed", about_update_install_failed),
+    ("about-update-move", about_update_move),
+    ("update-notice", update_notice),
 ];
 
 /// Messages being written in chats that aren't open: words on several lines in #harvest, and two
@@ -978,10 +989,85 @@ pub fn at_work(app: &mut App) {
     event(app, dato, harvest, tool("a1", "Run `cargo test booking`", "execute", ToolStatus::InProgress, vec![]));
 }
 
-/// Settings, with the team's providers.
+/// Settings, with the team's providers, in a copy that updates itself.
 pub fn settings(app: &mut App) {
     team(app);
+    app.force_update_state(UpdateState::Idle);
     app.open_settings();
+}
+
+/// What a release's notes look like: long enough to scroll.
+const NOTES: &str = "## Replies in threads\n\nReplies to a message can go in a **thread** of their own, beside the chat. \
+Open one from a message's menu, or press `T` while it's highlighted.\n\n\
+- Agents answer in the thread they were asked in.\n\
+- A thread's unread replies show on its line in the chat.\n\
+- Close a thread with `Esc`.\n\n\
+## Workflow steps\n\n\
+- A step can wait for a time of day, not just for a while.\n\
+- Runs started from GitHub say which pull request started them.\n\n\
+## Fixes\n\n\
+- Long code blocks scroll sideways instead of wrapping.\n\
+- The phone link works again after the computer sleeps.\n";
+
+/// Settings → About with updating in `state`.
+fn about(app: &mut App, state: UpdateState) {
+    team(app);
+    app.force_update_state(state);
+    app.open_settings_tab(SettingsTab::About);
+}
+
+/// Settings → About after a look found nothing newer, three minutes ago.
+pub fn about_up_to_date(app: &mut App) {
+    let at = Timestamp(Timestamp::now().0 - 3 * 60_000);
+    about(app, UpdateState::UpToDate { at });
+}
+
+/// Settings → About with 0.2.0 downloaded and ready, its notes below.
+pub fn about_update_ready(app: &mut App) {
+    about(app, UpdateState::Ready { version: "0.2.0".into(), notes: NOTES.into() });
+}
+
+/// Restart to update pressed while Dato works: About asks first.
+pub fn about_update_busy(app: &mut App) {
+    at_work(app);
+    app.force_update_state(UpdateState::Ready { version: "0.2.0".into(), notes: NOTES.into() });
+    app.restart_to_update();
+}
+
+/// Settings → About after a download that didn't match its checksum.
+pub fn about_update_failed(app: &mut App) {
+    let why = "The download didn't match the release's checksum, so it wasn't installed.";
+    about(app, UpdateState::Failed(why.into()));
+}
+
+/// Restart to update pressed: 0.2.0 is checked again and put in place.
+pub fn about_update_installing(app: &mut App) {
+    about(app, UpdateState::Installing { version: "0.2.0".into() });
+}
+
+/// Restart to update found the download changed since it came: it says so, and offers to try
+/// again.
+pub fn about_update_install_failed(app: &mut App) {
+    about(app, UpdateState::Ready { version: "0.2.0".into(), notes: NOTES.into() });
+    app.force_install_error("The download didn't match the release's checksum, so it wasn't installed.");
+}
+
+/// Opened from the disk image: it asks to be moved to Applications first.
+pub fn about_update_move(app: &mut App) {
+    about(app, UpdateState::Stuck);
+}
+
+/// Settings → About in a build from source.
+pub fn about_update_source(app: &mut App) {
+    about(app, UpdateState::NotHere);
+}
+
+/// 0.2.0 is ready and nobody has said so yet: a dot on the rail's ?, and the help menu (shown
+/// open here as well, with the dot it would clear) offers to restart.
+pub fn update_notice(app: &mut App) {
+    team(app);
+    app.force_update_state(UpdateState::Ready { version: "0.2.0".into(), notes: NOTES.into() });
+    app.help_menu = true;
 }
 
 /// Settings → General with the list of languages open under its field.

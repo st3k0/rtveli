@@ -38,6 +38,9 @@ pub enum Target {
     Settings,
     ToggleLeft,
     ToggleRight,
+    /// Settings → About, looking for a new version.
+    CheckUpdates,
+    RestartToUpdate,
 }
 
 /// One line of the palette.
@@ -140,6 +143,8 @@ impl App {
             (Target::Settings, tr("Settings"), true),
             (Target::ToggleLeft, if self.left.is_open() { tr("Hide the list") } else { tr("Show the list") }, true),
             (Target::ToggleRight, if self.right_shown() { tr("Hide details") } else { tr("Show details") }, true),
+            (Target::RestartToUpdate, tr("Restart to update"), self.update_ready().is_some()),
+            (Target::CheckUpdates, tr("Check for updates"), self.updates_offered()),
         ];
         items.truncate(if query.is_empty() { 6 } else { NAMES });
         // Asking on the side is about the open chat, so it lists only its agents.
@@ -204,6 +209,8 @@ impl App {
             Target::Settings => self.open_settings(),
             Target::ToggleLeft => self.toggle_left(),
             Target::ToggleRight => self.toggle_right(),
+            Target::CheckUpdates => self.check_for_updates_in_about(),
+            Target::RestartToUpdate => self.restart_to_update(),
             Target::Message(hit) => {
                 self.open_channel(hit.channel);
                 // Further back than what's held: bring everything back to it first.

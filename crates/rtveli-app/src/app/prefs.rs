@@ -162,6 +162,15 @@ pub struct Prefs {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
     pub phones: PhonePrefs,
+    /// Look for a new version once a day, and download it in the background.
+    pub check_updates: bool,
+    /// The newest version the person has been told is ready, so its dot on the rail shows once.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub update_seen: Option<String>,
+    /// When Rtveli last looked for a new version, in seconds since 1970: the next look is a day
+    /// later, across restarts and sleep.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub update_checked_at: Option<i64>,
 }
 
 impl Default for Prefs {
@@ -176,6 +185,9 @@ impl Default for Prefs {
             right: None,
             language: None,
             phones: PhonePrefs::default(),
+            check_updates: true,
+            update_seen: None,
+            update_checked_at: None,
         }
     }
 }
@@ -197,6 +209,8 @@ mod tests {
         let prefs: Prefs = serde_json::from_str(r#"{"theme":"dark"}"#).unwrap();
         assert_eq!((prefs.theme, prefs.text_size, prefs.notifications), (Theme::Dark, TextSize::Default, true));
         assert_eq!(prefs.phones, PhonePrefs { on: false, port: 7421, host: None }, "phones stay out until asked in");
+        assert_eq!((prefs.check_updates, prefs.update_seen), (true, None), "updates are looked for until turned off");
+        assert_eq!(prefs.update_checked_at, None, "never looked");
         let prefs: Prefs = serde_json::from_str(r#"{"phones":{"on":true}}"#).unwrap();
         assert_eq!((prefs.phones.on, prefs.phones.port), (true, 7421));
     }

@@ -26,6 +26,10 @@ impl App {
         self.help_menu = !self.help_menu;
         self.create_menu = false;
         self.workspace_menu = false;
+        // The menu offers the ready version first: opening it tells the person.
+        if self.help_menu {
+            self.see_update();
+        }
     }
 
     pub fn close_help_menu(&mut self) {

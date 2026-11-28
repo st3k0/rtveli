@@ -1,5 +1,13 @@
 # Next
 
+## Staying up to date
+
+- The Mac app checks for a new version once a day, downloads it in the background, and checks its
+  signature before anything happens.
+- Nothing installs until you press Restart to update, in Settings → About, in the ? on the rail, or
+  from ⌘K. If agents are at work, it asks first.
+- Settings → General → Check for updates automatically turns the checking off.
+
 ## A calmer window
 
 - One look across the desktop app, the web client and the iPhone: the same spacing, corners,

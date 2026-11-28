@@ -56,6 +56,10 @@ prerelease: installed apps don't update to it, and the image gets only the `0.2.
 `latest` and `0.2` stay where they were. When it's good, tag `v0.2.0` on the same commit, or on a
 later one with fixes. `tools/release.sh` doesn't run again in between.
 
+A candidate's app calls itself by the version it's a candidate for (0.2.0), so whoever installed it
+isn't offered the final 0.2.0: it updates with the next version after that. Candidates are for
+trying the release, not for handing out.
+
 ## Secrets
 
 Set them in the repository's Settings → Secrets and variables → Actions, or with `gh secret set`.
@@ -134,12 +138,15 @@ of a newer build and a `latest.json` naming it, written by hand the way the work
 Make the archive with `COPYFILE_DISABLE=1 tar --no-mac-metadata -czf Rtveli.app.tar.gz -C
 target/macos Rtveli.app`; `size` is its size in bytes (`stat -f %z`), `sha256` from `shasum -a 256`,
 and `signature` from `openssl pkeyutl -sign -rawin -inkey KEY.pem -in Rtveli.app.tar.gz | base64`,
-with the private key whose public half the installed app holds. Serve the folder (`python3 -m
-http.server 8000`) and start the installed app pointed at it:
+with the private key whose public half the installed app holds. That public half is `PUBLIC_KEY` in
+`crates/rtveli-update/src/lib.rs`, so sign with the real key (kept offline by the maintainer), or
+make a test pair as under Secrets and put its public half there for a local build only: never
+commit it. Serve the folder (`python3 -m http.server 8000`) and start the installed app pointed at
+it:
 
 ```sh
 RTVELI_UPDATE_URL=http://127.0.0.1:8000/latest.json /Applications/Rtveli.app/Contents/MacOS/rtveli
 ```
 
-The app accepts plain `http` only from this computer (`127.0.0.1` or `localhost`); anywhere else it
-needs `https`.
+With `RTVELI_UPDATE_URL` set, the app accepts plain `http` only from this computer (`localhost`,
+`127.0.0.1` or `[::1]`, any port); anywhere else it needs `https`.

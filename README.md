@@ -26,7 +26,9 @@ and scan the code.
 Download **Rtveli.dmg** from the [latest release](https://github.com/st3k0/rtveli/releases/latest),
 open it, and drag Rtveli to Applications. It runs on Macs with Apple silicon or Intel, on macOS 13
 or later. macOS blocks the first open for now, because the app isn't notarized yet: open it once,
-then press **Open Anyway** in System Settings → Privacy & Security. After that Rtveli updates itself.
+then press **Open Anyway** in System Settings → Privacy & Security. After that Rtveli updates
+itself: it fetches a new version in the background, and installs it when you press **Restart to
+update**.
 
 For a team, the server comes as an image, `ghcr.io/st3k0/rtveli-server`: see
 [docs/self-hosting.md](docs/self-hosting.md). To build Rtveli yourself, read on.
@@ -85,6 +87,17 @@ cargo run -p rtveli-app
   computer, or a server and who you are there, with a dot for whether it answers. Press it for
   the workspace's settings, connecting to a server, copying its address or going back to this
   computer.
+- **Updates.** The Mac app from a release checks for a new version a minute after it opens and once
+  a day, downloads it in the background, and checks its signature before anything happens. Nothing
+  installs until you press **Restart to update**: in Settings → About (with **Check for updates**
+  and what's new in that version), in **Help** on the rail (its **?** gets a dot once a version is
+  ready), or from the palette. If agents on this computer are at work, it asks first, since
+  restarting stops them mid-task. Rtveli then checks the download again, replaces itself where it
+  is and opens again. Opened from the disk image, or from a folder it can't write to, it asks to be
+  moved to Applications first and downloads nothing. Turn checking off with
+  Settings → General → **Check for updates automatically**. A copy built from source doesn't update
+  itself. Only the desktop app does this: the web client comes with the server (update its image),
+  and the iPhone app is installed on its own.
 - **Right-click menus.** A chat in the list (open it, mark it read, pin it, edit or export it), an
   agent (its chat, pinning its chat, editing it, pausing it, its changes), a workflow (run it now, edit it, export it), a step's card in the workflow editor (run from it,
   duplicate it, remove it), a task (its
@@ -244,7 +257,7 @@ cargo run -p rtveli-app
   `model` option; Codex takes it on the turn; chat APIs send it with the request. In both clients
   and on the phone.
 - **Settings** has a part for each thing, in the list's place: General (light, dark or as the
-  system is; default or large text; notifications), Workspace, Providers, Secrets, Skills, Team memory,
+  system is; default or large text; notifications; updates, on the Mac), Workspace, Providers, Secrets, Skills, Team memory,
   Permissions, Webhooks (on a server) and About. The window keeps these and the panes' layout in
   `prefs.json` in its data folder; the web client keeps them per browser.
 - **Secrets.** Keep the API keys and tokens your agents need in Rtveli instead of in environment
@@ -820,6 +833,7 @@ Versions, cutting a release, and the keys and certificates it uses: [docs/releas
 | [`rtveli-server`](crates/rtveli-server) | The core over HTTP and WebSocket, people and their tokens, and the web client: a program, and the library the desktop app serves phones with. |
 | [`rtveli-i18n`](crates/rtveli-i18n) | Translations, keyed by the English, shared by the desktop app and the web client. |
 | [`rtveli-remote`](crates/rtveli-remote) | A server's workspace for the desktop app, behind the same `Workspace` trait as the core. |
+| [`rtveli-update`](crates/rtveli-update) | The Mac app updating itself from GitHub Releases: finds the newest release, checks its signature, swaps the app for it. |
 | [`ios`](ios) | Rtveli for iPhone and iPad, in SwiftUI: a client of a server or of the desktop app, like the web client. |
 | [`site`](site) | The website: what Rtveli is and where to get it. Not part of the Rust workspace. |
 

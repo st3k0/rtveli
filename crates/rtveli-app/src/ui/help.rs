@@ -1,6 +1,6 @@
 //! The rail's help menu, and the What's new sheet it opens.
 
-use rtveli_i18n::tr;
+use rtveli_i18n::{tr, trf};
 use rune::{El, ScrollSpec, col};
 use rune_kit::{Dialog, Kit, Markdown, Menu, MenuItem, Placement, ScrollBar};
 
@@ -11,10 +11,20 @@ use crate::app::App;
 pub fn overlays(app: &App, k: &Kit) -> Vec<El> {
     let mut out = Vec::new();
     if app.help_menu {
-        let menu = Menu::new("help")
-            .label(tr("Help"))
-            .open(true)
-            .min_width(style::MENU)
+        let mut menu = Menu::new("help").label(tr("Help")).open(true).min_width(style::MENU);
+        // A version that's ready comes first, for as long as it waits.
+        if let Some(version) = app.update_ready() {
+            menu = menu
+                .item(
+                    MenuItem::new(tr("Restart to update"))
+                        .key("help-update")
+                        .icon(&icons::DOWNLOAD)
+                        .description(trf("Rtveli {version} is ready", &[("version", version)]))
+                        .on_select(App::restart_to_update),
+                )
+                .separator();
+        }
+        let menu = menu
             .item(
                 MenuItem::new(tr("Keyboard shortcuts"))
                     .key("help-shortcuts")
