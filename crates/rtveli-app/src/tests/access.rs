@@ -83,14 +83,14 @@ fn who_may_ask_shows_only_on_a_server_you_own() {
 
     let server = rtveli_server::test_support::demo_server();
     let mut owner = runtime(App::new(connect(&server, &server.owner)));
-    let rusa = named(&owner.state, "Rusa");
+    let giorgi = named(&owner.state, "Giorgi");
     for (key, asked_by) in [("agent-asked-by-owners", AskedBy::Owners), ("agent-asked-by-everyone", AskedBy::Everyone)]
     {
-        set(&mut owner, |app| app.edit_agent(rusa));
+        set(&mut owner, |app| app.edit_agent(giorgi));
         assert!(owner.find("agent-asked-by").is_some());
         press(&mut owner, key);
         press(&mut owner, "agent-save");
-        assert_eq!(owner.state.core.agent(rusa).map(|a| a.spec.asked_by), Some(asked_by));
+        assert_eq!(owner.state.core.agent(giorgi).map(|a| a.spec.asked_by), Some(asked_by));
     }
 }
 
@@ -128,49 +128,49 @@ fn the_about_card_says_what_it_may_do_and_who_may_ask() {
 fn members_cant_ask_an_owners_only_agent() {
     let server = rtveli_server::test_support::demo_server();
     let mut owner = runtime(App::new(connect(&server, &server.owner)));
-    let rusa = named(&owner.state, "Rusa");
-    let spec = owner.state.core.agent(rusa).map(|a| AgentSpec { asked_by: AskedBy::Owners, ..a.spec.clone() });
-    owner.state.core.execute(Command::UpdateAgent { agent: rusa, spec: spec.unwrap() }).unwrap();
+    let giorgi = named(&owner.state, "Giorgi");
+    let spec = owner.state.core.agent(giorgi).map(|a| AgentSpec { asked_by: AskedBy::Owners, ..a.spec.clone() });
+    owner.state.core.execute(Command::UpdateAgent { agent: giorgi, spec: spec.unwrap() }).unwrap();
     let mut member = runtime(App::new(connect(&server, &server.member)));
 
-    let chat = member.state.core.direct_channel(rusa).unwrap();
+    let chat = member.state.core.direct_channel(giorgi).unwrap();
     set(&mut member, |app| app.open_channel(chat));
-    assert_eq!(text_of(&member, "route").as_deref(), Some("Only owners may ask Rusa."));
+    assert_eq!(text_of(&member, "route").as_deref(), Some("Only owners may ask Giorgi."));
     assert!(off(&member, "composer") && off(&member, "send"), "the box is off");
     assert!(member.find("attach").is_none());
 
-    // The owner may still ask her.
+    // The owner may still ask him.
     set(&mut owner, |app| app.open_channel(chat));
-    assert_eq!(text_of(&owner, "route").as_deref(), Some("Goes to Rusa."));
+    assert_eq!(text_of(&owner, "route").as_deref(), Some("Goes to Giorgi."));
 
-    let harvest = member.state.core.channels().iter().find(|c| c.name() == "harvest").map(|c| c.id).unwrap();
+    let booking = member.state.core.channels().iter().find(|c| c.name() == "booking-app").map(|c| c.id).unwrap();
     set(&mut member, |app| {
-        app.open_channel(harvest);
-        app.composer = TextEdit::new("@Rusa why does the booking test fail?");
+        app.open_channel(booking);
+        app.composer = TextEdit::new("@Giorgi why does the booking test fail?");
     });
-    assert_eq!(text_of(&member, "route").as_deref(), Some("Only owners may ask Rusa."));
+    assert_eq!(text_of(&member, "route").as_deref(), Some("Only owners may ask Giorgi."));
     assert!(off(&member, "send"));
-    set(&mut member, |app| app.composer = TextEdit::new("@Dato please review the booking fix"));
-    assert_ne!(text_of(&member, "route").as_deref(), Some("Only owners may ask Rusa."));
+    set(&mut member, |app| app.composer = TextEdit::new("@Tamar please review the booking fix"));
+    assert_ne!(text_of(&member, "route").as_deref(), Some("Only owners may ask Giorgi."));
     assert!(!off(&member, "send"), "other agents can still be asked");
     set(&mut member, |app| app.composer = TextEdit::new("@all what's left before the release?"));
-    assert_eq!(text_of(&member, "route").as_deref(), Some("Only owners may ask Rusa."), "@all includes her");
+    assert_eq!(text_of(&member, "route").as_deref(), Some("Only owners may ask Giorgi."), "@all includes him");
     set(&mut member, |app| {
-        app.composer = TextEdit::new("@Rusa look into the booking test");
+        app.composer = TextEdit::new("@Giorgi look into the booking test");
         app.composer_thread = true;
     });
-    assert_eq!(text_of(&member, "route").as_deref(), Some("Only owners may ask Rusa."), "nor start her threads");
+    assert_eq!(text_of(&member, "route").as_deref(), Some("Only owners may ask Giorgi."), "nor start his threads");
     assert!(off(&member, "send"));
     set(&mut member, |app| app.composer_thread = false);
 
     // Sent anyway (Return), the server refuses and says why where refusals show.
     set(&mut member, |app| {
-        app.composer = TextEdit::new("@Rusa fix it");
+        app.composer = TextEdit::new("@Giorgi fix it");
         app.submit();
     });
     super::pump(&mut member, std::time::Duration::from_secs(10), |app| app.hint.is_some());
     member.frame(1.0 / 60.0);
-    assert_eq!(text_of(&member, "send-hint").as_deref(), Some("Only owners may ask Rusa."));
+    assert_eq!(text_of(&member, "send-hint").as_deref(), Some("Only owners may ask Giorgi."));
 }
 
 /// Codex already edits and runs sandboxed commands in its folder by itself: Ask first says so, and
@@ -208,23 +208,23 @@ fn members_see_an_owners_only_agents_asks_read_only() {
 
     let server = rtveli_server::test_support::demo_server();
     let mut owner = runtime(App::new(connect(&server, &server.owner)));
-    let rusa = named(&owner.state, "Rusa");
-    let spec = owner.state.core.agent(rusa).map(|a| AgentSpec {
+    let giorgi = named(&owner.state, "Giorgi");
+    let spec = owner.state.core.agent(giorgi).map(|a| AgentSpec {
         provider: super::fake(),
         asked_by: AskedBy::Owners,
         ..a.spec.clone()
     });
     let core = &mut owner.state.core;
-    core.execute(Command::UpdateAgent { agent: rusa, spec: spec.unwrap() }).unwrap();
-    let chat = core.direct_channel(rusa).unwrap();
+    core.execute(Command::UpdateAgent { agent: giorgi, spec: spec.unwrap() }).unwrap();
+    let chat = core.direct_channel(giorgi).unwrap();
     let channel = |name: &str| core.channels().iter().find(|c| c.name() == name).map(|c| c.id).unwrap();
-    let (harvest, cellar) = (channel("harvest"), channel("cellar"));
+    let (booking, docs_chat) = (channel("booking-app"), channel("docs"));
     core.execute(Command::send(chat, r#"mcp ask_person {"question": "Ship on Friday?", "options": ["Yes", "No"]}"#))
         .unwrap();
-    let plan = r#"@Rusa
+    let plan = r#"@Giorgi
 mcp propose_plan {"summary": "Fix the booking check", "steps": ["Read booking.rs"]}"#;
     let planning = Command::Send {
-        channel: harvest,
+        channel: booking,
         text: plan.into(),
         attachments: Vec::new(),
         reply_to: None,
@@ -233,11 +233,11 @@ mcp propose_plan {"summary": "Fix the booking check", "steps": ["Read booking.rs
         thread: None,
     };
     core.execute(planning).unwrap();
-    core.execute(Command::send(cellar, "@Rusa run the permission check")).unwrap();
+    core.execute(Command::send(docs_chat, "@Giorgi run the permission check")).unwrap();
     let start = Command::StartThread {
         channel: chat,
         parent: None,
-        agent: Some(rusa),
+        agent: Some(giorgi),
         text: "[hold] on the side".into(),
         attachments: Vec::new(),
     };
@@ -247,7 +247,8 @@ mcp propose_plan {"summary": "Fix the booking check", "steps": ["Read booking.rs
     let find = |app: &App, channel, question: bool| {
         app.core.messages(channel).iter().find_map(|m| match &m.body {
             MessageBody::Question { .. } if question => Some(m.id),
-            MessageBody::Plan { .. } if !question => Some(m.id),
+            // Giorgi's: #booking-app already holds a plan of Nino's.
+            MessageBody::Plan { .. } if !question && m.author.agent() == Some(giorgi) => Some(m.id),
             _ => None,
         })
     };
@@ -257,37 +258,44 @@ mcp propose_plan {"summary": "Fix the booking check", "steps": ["Read booking.rs
     let asked = find(&member.state, chat, true).unwrap();
     assert_eq!(
         text_of(&member, &format!("question-{}-owners-only", asked.0)).as_deref(),
-        Some("Only owners may answer Rusa.")
+        Some("Only owners may answer Giorgi.")
     );
     assert!(member.find(&format!("question-{}-answer", asked.0)).is_none());
 
-    set(&mut member, |app| app.open_channel(harvest));
-    super::pump(&mut member, Duration::from_secs(20), |app| find(app, harvest, false).is_some());
+    set(&mut member, |app| app.open_channel(booking));
+    super::pump(&mut member, Duration::from_secs(20), |app| find(app, booking, false).is_some());
     member.frame(1.0 / 60.0);
-    let planned = find(&member.state, harvest, false).unwrap();
+    let planned = find(&member.state, booking, false).unwrap();
     assert!(visible(&member, &format!("plan-{}-owners-only", planned.0)));
     assert!(member.find(&format!("plan-{}-approve", planned.0)).is_none());
 
-    set(&mut member, |app| app.open_channel(cellar));
+    set(&mut member, |app| app.open_channel(docs_chat));
     let asking =
-        |app: &App| app.core.needs().iter().any(|n| matches!(n, Need::Permission { agent, .. } if *agent == rusa));
+        |app: &App| app.core.needs().iter().any(|n| matches!(n, Need::Permission { agent, .. } if *agent == giorgi));
     super::pump(&mut member, Duration::from_secs(20), asking);
     member.frame(1.0 / 60.0);
-    assert!(visible(&member, &format!("perm-{}-owners-only", rusa.0)));
-    assert!(member.find(&format!("permission-buttons-{}", rusa.0)).is_none());
+    assert!(visible(&member, &format!("perm-{}-owners-only", giorgi.0)));
+    assert!(member.find(&format!("permission-buttons-{}", giorgi.0)).is_none());
 
     // None of it waits on the member; all of it on the owner.
     let cards = [
         format!("need-question-{}", asked.0),
         format!("need-plan-{}", planned.0),
-        format!("need-permission-{}-{}", cellar.0, rusa.0),
+        format!("need-permission-{}-{}", docs_chat.0, giorgi.0),
     ];
     set(&mut member, App::open_needs);
     for card in &cards {
         assert!(member.find(card).is_none(), "{card} isn't the member's");
     }
     set(&mut owner, App::open_needs);
-    super::pump(&mut owner, Duration::from_secs(20), |app| app.core.needs().len() >= 3);
+    // The demo's own plan and question wait on the owner too, so wait for these three.
+    let mine = |n: &Need| match n {
+        Need::Permission { agent, .. } => *agent == giorgi,
+        Need::Question { message, .. } => *message == asked,
+        Need::Plan { message, .. } => *message == planned,
+        _ => false,
+    };
+    super::pump(&mut owner, Duration::from_secs(20), |app| app.core.needs().iter().filter(|n| mine(n)).count() == 3);
     owner.frame(1.0 / 60.0);
     for card in &cards {
         assert!(owner.find(card).is_some(), "{card} is the owner's");
@@ -301,7 +309,7 @@ mcp propose_plan {"summary": "Fix the booking check", "steps": ["Read booking.rs
     });
     super::pump(&mut member, Duration::from_secs(10), |app| app.thread_info().is_some());
     member.frame(1.0 / 60.0);
-    assert_eq!(text_of(&member, "thread-hint").as_deref(), Some("Only owners may ask Rusa."));
+    assert_eq!(text_of(&member, "thread-hint").as_deref(), Some("Only owners may ask Giorgi."));
     assert!(off(&member, "thread-send"));
     assert!(member.find("thread-aside").is_none());
 }

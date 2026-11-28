@@ -47,7 +47,7 @@ fn main() -> io::Result<()> {
         compacts: compacts(),
     };
     eprintln!("fake agent ready");
-    scripted::run(BufReader::new(io::stdin().lock()), io::stdout().lock(), &options)
+    scripted::run(BufReader::new(io::stdin()), io::stdout().lock(), &options)
 }
 
 /// `--limited-unless <VAR>` without `VAR` set: this sign-in is out of credit.

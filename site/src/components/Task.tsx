@@ -12,7 +12,7 @@ const you = (
   </span>
 );
 
-// One task from the app's own demo, in the order it happens. `who` is the face on the vine.
+// One task as the app's preview scenes tell it, in the order it happens. `who` is the face on the vine.
 const STOPS: { who: ReactNode; label: string; title: string; text: string; piece: ReactNode }[] = [
   {
     who: you,

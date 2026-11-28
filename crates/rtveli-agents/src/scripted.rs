@@ -14,7 +14,8 @@
 
 use std::io::{self, BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -68,8 +69,23 @@ pub enum Compacts {
     DoesNothing,
 }
 
-/// Serve ACP on `input`/`output` until `input` closes.
-pub fn run(input: impl BufRead, output: impl Write, options: &Options) -> io::Result<()> {
+/// Serve ACP on `input`/`output` until `input` closes. Input is read on a thread of its own, so a
+/// long turn can notice a cancel while it works.
+pub fn run(input: impl BufRead + Send, output: impl Write, options: &Options) -> io::Result<()> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            for line in input.lines() {
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        serve(Lines { rx }, output, options)
+    })
+}
+
+fn serve(mut lines: Lines, output: impl Write, options: &Options) -> io::Result<()> {
     let mut agent = Agent {
         out: output,
         delay: options.delay,
@@ -77,7 +93,6 @@ pub fn run(input: impl BufRead, output: impl Write, options: &Options) -> io::Re
         steered: Vec::new(),
         mode: "default".into(),
     };
-    let mut lines = input.lines();
     let cwd = std::env::current_dir()?;
     let mut state = State {
         mcp_servers: Vec::new(),
@@ -284,7 +299,18 @@ struct State {
     turns: usize,
 }
 
-type Lines<'a> = dyn Iterator<Item = io::Result<String>> + 'a;
+/// What the client sends, line by line, as the reading thread passes it on.
+struct Lines {
+    rx: mpsc::Receiver<io::Result<String>>,
+}
+
+impl Iterator for Lines {
+    type Item = io::Result<String>;
+
+    fn next(&mut self) -> Option<io::Result<String>> {
+        self.rx.recv().ok()
+    }
+}
 
 /// `[context N/S]` in a prompt: N of S tokens of context in use, to report. The last one counts:
 /// replayed history may hold earlier ones.
@@ -316,7 +342,7 @@ fn compaction_started<W: Write>(agent: &mut Agent<W>, id: &str) -> io::Result<()
 /// `/compact`: shorten the context, or with `holds` run until stopped, leaving it as it was.
 fn compact_turn<W: Write>(
     agent: &mut Agent<W>,
-    lines: &mut Lines<'_>,
+    lines: &mut Lines,
     state: &mut State,
     holds: bool,
 ) -> io::Result<&'static str> {
@@ -340,7 +366,7 @@ fn compact_turn<W: Write>(
 
 fn echo_turn<W: Write>(
     agent: &mut Agent<W>,
-    lines: &mut Lines<'_>,
+    lines: &mut Lines,
     state: &mut State,
     cwd: &std::path::Path,
     text: &str,
@@ -541,7 +567,7 @@ fn learn(state: &mut State, prompt: &str) {
 
 fn demo_turn<W: Write>(
     agent: &mut Agent<W>,
-    lines: &mut Lines<'_>,
+    lines: &mut Lines,
     state: &mut State,
     cwd: &std::path::Path,
     prompt: &str,
@@ -629,6 +655,31 @@ fn demo_turn<W: Write>(
         agent.type_out("Picking up where the conversation stopped: the work above is done up to the last step, so I'll carry on from there.")?;
         return Ok("end_turn");
     }
+    // Someone answered a question it asked.
+    if let Some(rest) = prompt.split("answered your question (").nth(1) {
+        let answer = rest.split_once("): ").map_or("", |(_, answer)| answer).lines().next().unwrap_or_default().trim();
+        agent.type_out(&format!("Thanks: I'll go with \u{201c}{answer}\u{201d}, and carry on from there."))?;
+        return Ok("end_turn");
+    }
+    // Whole words, so "workflow" isn't a flow, "stable" no table and "along" not long.
+    let words: Vec<&str> = ask.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let said = |list: &[&str]| words.iter().any(|w| list.iter().any(|l| w == l || w.strip_suffix('s') == Some(l)));
+    if said(&["long", "slow"]) {
+        return long_turn(agent, lines, turn);
+    }
+    if said(&["question"]) || ask.contains("ask me") {
+        agent.tool(&id("q1"), "Read the cellars' calendars", "read", "completed", json!([]))?;
+        let question = json!({ "question": "Which cellar should host the autumn tasting?",
+            "options": ["Tsinandali", "Kvareli", "Sighnaghi"] });
+        let answer = call_tool(agent, lines, state, "ask_person", question)?;
+        agent.type_out(&if answer.starts_with("Asked") {
+            "I've asked on the card above: pick a cellar, or write your own answer, and I'll carry on from there."
+                .to_string()
+        } else {
+            format!("I couldn't ask: {answer}")
+        })?;
+        return Ok("end_turn");
+    }
     // The opening verb decides between reviewing and fixing ("Review the expiry fix" is a review).
     let verb = ask.split_whitespace().find(|w| !w.starts_with('@') && *w != "please").unwrap_or_default();
     if matches!(verb.trim_matches(|c: char| !c.is_alphanumeric()), "review" | "check" | "look") {
@@ -642,7 +693,22 @@ fn demo_turn<W: Write>(
         agent.type_out("**Approved.** `fits` now uses `<=`, so a tasting that ends exactly at closing time is accepted, and the tests pass.\n\nOne suggestion: add a test for the last slot of the day, so this can't come back.")?;
         return Ok("end_turn");
     }
-    if has(&["fix", "bug", "failing", "test", "broken"]) {
+    if verb == "run" && has(&["test"]) {
+        agent.run(
+            &id("t1"),
+            "cargo test",
+            "completed",
+            "running 58 tests\n...\ntest result: ok. 58 passed; 0 failed",
+        )?;
+        agent.type_out("All 58 tests pass: nothing fails this morning.")?;
+        return Ok("end_turn");
+    }
+    // "Deploy the hotfix" is a deploy: an opening verb that ships wins over the words of a fix.
+    let ships = matches!(
+        verb.trim_matches(|c: char| !c.is_alphanumeric()),
+        "deploy" | "ship" | "release" | "publish" | "commit"
+    );
+    if !ships && has(&["fix", "bug", "failing", "test", "broken"]) {
         agent.run(
             &id("f1"),
             "cargo test booking",
@@ -675,29 +741,51 @@ fn demo_turn<W: Write>(
         }
         return Ok("end_turn");
     }
-    if matches!(verb.trim_matches(|c: char| !c.is_alphanumeric()), "deploy" | "ship" | "release" | "publish" | "commit")
-        || has(&["deploy"])
-    {
+    if ships || has(&["deploy"]) {
+        let deployed = format!("Deployed **{}** to production. Health checks are green.", version_in(request));
         let (intro, title, done, declined) = if has(&["report", "notes"]) {
             (
                 "I'll publish it. That posts to the team wiki, so I'm asking first.\n\n",
                 "Run `./scripts/publish-notes.sh notes.md`",
-                "Published the harvest notes to the team wiki.",
+                "Published the weekly notes to the team wiki.",
                 "Fine, I didn't publish it.",
             )
         } else {
             (
                 "I'll ship it. That runs the deploy script, so I'm asking first.\n\n",
                 "Run `./scripts/deploy.sh production`",
-                "Deployed **v3.1.0** to production. Health checks are green.",
+                deployed.as_str(),
                 "Fine, I didn't deploy. Say the word when you're ready.",
             )
         };
         agent.type_out(intro)?;
         return run_with_permission(agent, lines, &id("d1"), title, done, declined);
     }
+    let drawing = said(&["diagram", "flow", "flowchart", "chart", "sequence", "gantt", "pie", "state", "architecture"]);
+    let maths =
+        said(&["math", "maths", "formula", "formulae", "equation", "latex", "forecast", "average", "statistics"]);
+    if drawing || maths || said(&["table"]) {
+        agent.tool(&id("m1"), "Read bookings.csv", "read", "completed", json!([]))?;
+        let mut parts = Vec::new();
+        if maths {
+            parts.push(MATHS);
+        }
+        if said(&["table"]) {
+            parts.push(TABLE);
+        }
+        if drawing {
+            parts.push(diagram(&said));
+        }
+        agent.type_out(&parts.join("\n\n"))?;
+        return Ok("end_turn");
+    }
+    if said(&["link"]) {
+        agent.tool(&id("k1"), "Open the links in docs/", "fetch", "completed", json!([]))?;
+        agent.type_out("I opened all 14 links in the guides, and every one still works.")?;
+        return Ok("end_turn");
+    }
     if has(&["report", "summary", "weekly", "notes"]) {
-        let report = "# Harvest notes\n\n- The last tasting of the day can be booked again\n- Group bookings show the cellar's opening hours\n\
+        let report = "# Weekly notes\n\n- The last tasting of the day can be booked again\n- Group bookings show the cellar's opening hours\n\
                       - Guides: a new setup guide\n\nNext week: deposits for groups of eight or more.\n";
         agent.run(
             &id("g1"),
@@ -713,12 +801,12 @@ fn demo_turn<W: Write>(
             "completed",
             json!([{ "type": "diff", "path": path, "newText": report }]),
         )?;
-        agent.type_out("This week's harvest notes are in `notes.md`:\n\n- **3 changes** shipped: the last-slot booking fix, opening hours on group bookings, and the setup guide.\n- Next up: deposits for big groups.")?;
+        agent.type_out("This week's notes are in `notes.md`:\n\n- **3 changes** shipped: the last-slot booking fix, opening hours on group bookings, and the setup guide.\n- Next up: deposits for big groups.")?;
         return Ok("end_turn");
     }
     let me = state.name.clone().unwrap_or_else(|| "a demo agent".into());
     agent.type_out(&format!(
-        "Sure. Here's how I'd go about it:\n\n1. Look at what's there now.\n2. Make the smallest change that does it.\n3. Check it, and tell you what changed.\n\n_I'm {me}, a scripted demo agent, so I only pretend. Try asking me to fix a bug, review a change, write the harvest notes, or deploy. To do it for real, switch me to Claude Code, Codex or another provider in my settings._"
+        "Sure. Here's how I'd go about it:\n\n1. Look at what's there now.\n2. Make the smallest change that does it.\n3. Check it, and tell you what changed.\n\n_I'm {me}, a scripted demo agent, so I only pretend. Try asking me to fix a bug, review a change, write the weekly notes or deploy; to draw a diagram (a flowchart, or a sequence, gantt, pie, state or architecture diagram), write a formula or a table, ask you a question, or take a long turn you can stop or steer. To do it for real, switch me to Claude Code, Codex or another provider in my settings._"
     ))?;
     Ok("end_turn")
 }
@@ -733,7 +821,7 @@ fn demo_plan(request: &str) -> (String, Vec<&'static str>) {
                 "Add a deposit field to group bookings in `src/booking.rs`",
                 "Charge it when a group of eight or more books",
                 "Refund it when the cellar cancels",
-                "Test all three, then hand the review to Dato",
+                "Test all three, then hand the review to Tamar",
             ],
         );
     }
@@ -745,12 +833,189 @@ fn demo_plan(request: &str) -> (String, Vec<&'static str>) {
     )
 }
 
+/// The version a request names (`v3.2.1`), or the release's.
+fn version_in(request: &str) -> String {
+    request
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c: char| !(c.is_alphanumeric() || c == '.')).trim_end_matches('.'))
+        .find(|w| w.strip_prefix('v').is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit())))
+        .unwrap_or("v3.2.0")
+        .to_string()
+}
+
+/// A longer turn, slow enough to stop, steer or queue behind: steps one after another, then a
+/// reply in pieces, a few seconds in all at the demo's pace. A cancel stops it between pieces.
+fn long_turn<W: Write>(agent: &mut Agent<W>, lines: &mut Lines, turn: usize) -> io::Result<&'static str> {
+    agent.type_out("A longer one, then. I'll go step by step: stop me or steer me at any point.\n\n")?;
+    let steps = [
+        ("Read src/booking.rs", "read"),
+        ("Read src/cellar.rs", "read"),
+        ("Run `cargo test`", "execute"),
+        ("Edit src/booking.rs", "edit"),
+        ("Run `cargo test` again", "execute"),
+    ];
+    for (i, (title, kind)) in steps.into_iter().enumerate() {
+        let call = format!("l{i}-{turn}");
+        agent.update(json!({ "sessionUpdate": "tool_call", "toolCallId": call, "title": title, "kind": kind,
+            "status": "in_progress" }))?;
+        if pause(agent, lines, agent.delay * 12)? {
+            agent.tool_done(&call, "failed")?;
+            return Ok("cancelled");
+        }
+        agent.tool_done(&call, "completed")?;
+    }
+    for piece in [
+        "Done. I read the booking and cellar code, ",
+        "ran the tests, tightened the closing-time check, ",
+        "and ran the tests again: all 58 pass.",
+    ] {
+        agent.type_out(piece)?;
+        if pause(agent, lines, agent.delay * 3)? {
+            return Ok("cancelled");
+        }
+    }
+    for words in std::mem::take(&mut agent.steered) {
+        agent.type_out(&format!("\n\nAnd as you asked along the way: {words}"))?;
+    }
+    Ok("end_turn")
+}
+
+/// Wait `wait`, seeing to what the client sends meanwhile: `true` once the turn is cancelled.
+fn pause<W: Write>(agent: &mut Agent<W>, lines: &mut Lines, wait: Duration) -> io::Result<bool> {
+    let until = Instant::now() + wait;
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        let line = match lines.rx.recv_timeout(left) {
+            Ok(line) => line?,
+            Err(mpsc::RecvTimeoutError::Timeout) => return Ok(false),
+            // The input closed: nothing more can come, so the turn goes on at its pace.
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                std::thread::sleep(left);
+                return Ok(false);
+            }
+        };
+        let Ok(msg) = serde_json::from_str::<Value>(&line) else { continue };
+        let id = msg.get("id").cloned().unwrap_or(Value::Null);
+        match msg.get("method").and_then(Value::as_str) {
+            Some("session/cancel") => return Ok(true),
+            Some("session/set_mode") => agent.set_mode(&id, &msg)?,
+            Some("_session/steering") if agent.steerable => {
+                let words = msg.pointer("/params/prompt/0/text").and_then(Value::as_str).unwrap_or_default();
+                agent.steered.push(words.to_string());
+                agent.reply(&id, json!({ "outcome": "injected" }))?;
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The diagram a request asks for, by its words; a flowchart unless it names another kind.
+fn diagram(said: &impl Fn(&[&str]) -> bool) -> &'static str {
+    if said(&["sequence"]) {
+        SEQUENCE
+    } else if said(&["gantt"]) {
+        GANTT
+    } else if said(&["pie", "chart"]) {
+        PIE
+    } else if said(&["state"]) {
+        STATE
+    } else if said(&["architecture"]) {
+        ARCHITECTURE
+    } else {
+        FLOWCHART
+    }
+}
+
+// What the demo persona draws and writes. Every diagram and formula here must draw on the desktop
+// and on the server: the server's render tests draw each one.
+
+const FLOWCHART: &str = "How a booking goes, from the guest's pick to a seat:
+
+```mermaid
+flowchart LR
+    A[Guest picks a slot] --> B{Seats left?}
+    B -->|Yes| C[Hold the seats]
+    C --> D[Booking confirmed]
+    B -->|No| E[Waiting list]
+```";
+
+const SEQUENCE: &str = "What happens when a guest books:
+
+```mermaid
+sequenceDiagram
+    participant G as Guest
+    participant A as Booking app
+    participant C as Cellar
+    G->>A: Pick a tasting slot
+    A->>C: Seats left?
+    C-->>A: Three seats
+    A-->>G: Booking confirmed
+```";
+
+const GANTT: &str = "The harvest season:
+
+```mermaid
+gantt
+    title Harvest season
+    dateFormat YYYY-MM-DD
+    section Vineyard
+    Picking :done, pick, 2026-09-01, 21d
+    Pressing :active, press, after pick, 10d
+    section Cellar
+    Fermentation :ferm, after press, 14d
+    Open tastings :taste, 2026-09-15, 30d
+```";
+
+const PIE: &str = "Last week's bookings by cellar:
+
+```mermaid
+pie
+    title Bookings by cellar
+    \"Tsinandali\" : 148
+    \"Kvareli\" : 97
+    \"Sighnaghi\" : 67
+```";
+
+const STATE: &str = "The states a booking goes through:
+
+```mermaid
+stateDiagram-v2
+    [*] --> Held
+    Held --> Released : timed out
+    Held --> Confirmed : paid
+    Confirmed --> Tasted
+    Confirmed --> Cancelled : cancelled
+```";
+
+const ARCHITECTURE: &str = "How the booking app fits together:
+
+```mermaid
+flowchart TD
+    W[Website] --> API[Booking API]
+    P[Phone app] --> API
+    API --> DB[(Bookings database)]
+    API --> M[Mail service]
+    API --> C[Cellar calendars]
+```";
+
+const MATHS: &str = "The average of the last four weeks is $\\bar{x} = \\frac{1}{4} \\sum_{i=1}^{4} b_i = 298$ bookings. A straight line through the season forecasts the next week:
+
+$$\\hat{y} = \\beta_0 + \\beta_1 x$$
+
+With $\\beta_0 = 182$ and $\\beta_1 = 14.6$, week 38 comes out at about 328 bookings, give or take 28.";
+
+const TABLE: &str = "| Cellar | Seats | Booked | Full |
+|---|---:|---:|---:|
+| Tsinandali | 24 | 21 | 88% |
+| Kvareli | 16 | 9 | 56% |
+| Sighnaghi | 12 | 12 | 100% |";
+
 // Shared
 
 /// Report a command, ask before running it, and say how it went. Returns the stop reason.
 fn run_with_permission<W: Write>(
     agent: &mut Agent<W>,
-    lines: &mut Lines<'_>,
+    lines: &mut Lines,
     call: &str,
     title: &str,
     done: &str,
@@ -773,7 +1038,7 @@ fn run_with_permission<W: Write>(
 /// Ask permission for `tool_call` and wait: `Some(option id)`, or `None` once cancelled.
 fn ask<W: Write>(
     agent: &mut Agent<W>,
-    lines: &mut Lines<'_>,
+    lines: &mut Lines,
     request_id: &str,
     tool_call: Value,
 ) -> io::Result<Option<String>> {
@@ -810,7 +1075,7 @@ fn ask<W: Write>(
 /// handshake, call, and return the tool's text.
 fn call_tool<W: Write>(
     agent: &mut Agent<W>,
-    lines: &mut Lines<'_>,
+    lines: &mut Lines,
     state: &mut State,
     tool: &str,
     arguments: Value,
@@ -868,9 +1133,9 @@ mod tests {
     #[test]
     fn the_request_is_found_inside_rtveli_prompts() {
         assert_eq!(request_of("Fix the build"), "Fix the build");
-        let mention = "You are Rusa, an AI agent…\n\nThe user wrote, mentioning you:\n@Rusa fix the booking test";
-        assert_eq!(request_of(mention), "@Rusa fix the booking test");
-        let handoff = "New in #harvest…\n\nRusa handed you a task:\nReview it.\n\nWhen you are done, reply in the channel with what you did.";
+        let mention = "You are Giorgi, an AI agent…\n\nThe user wrote, mentioning you:\n@Giorgi fix the booking test";
+        assert_eq!(request_of(mention), "@Giorgi fix the booking test");
+        let handoff = "New in #booking-app…\n\nGiorgi handed you a task:\nReview it.\n\nWhen you are done, reply in the channel with what you did.";
         assert_eq!(request_of(handoff), "Review it.");
     }
 
@@ -880,10 +1145,10 @@ mod tests {
             State { mcp_servers: vec![], calls: 0, model: None, name: None, others: vec![], turns: 0, context: None };
         learn(
             &mut state,
-            "You are Rusa, an AI agent working with the user and other agents in the Rtveli app.\n\nYou are in the channel #harvest.\nOther agents here:\n- Dato: You review changes. (Custom command)\n- Eka (Codex)\nYou have Rtveli tools…",
+            "You are Giorgi, an AI agent working with the user and other agents in the Rtveli app.\n\nYou are in the channel #booking-app.\nOther agents here:\n- Tamar: You review changes. (Custom command)\n- Mariam (Codex)\nYou have Rtveli tools…",
         );
-        assert_eq!(state.name.as_deref(), Some("Rusa"));
-        assert_eq!(state.others, ["Dato", "Eka"]);
+        assert_eq!(state.name.as_deref(), Some("Giorgi"));
+        assert_eq!(state.others, ["Tamar", "Mariam"]);
     }
 
     fn demo(prompt: &str) -> String {
@@ -921,14 +1186,92 @@ mod tests {
     fn the_demo_persona_acts_on_what_is_asked() {
         let fix = demo("Fix the failing booking test");
         assert!(fix.contains("Edit src/booking.rs") && fix.contains("Fixed."), "{fix}");
-        let report = demo("Write this week's harvest notes");
-        assert!(report.contains("Edit notes.md") && report.contains("harvest notes"));
+        let report = demo("Write this week's notes");
+        assert!(report.contains("Edit notes.md") && report.contains("This week's notes are in"), "{report}");
         let review = demo("Review the booking fix in `src/booking.rs`.");
         assert!(review.contains("Approved.") && !review.contains("Edit src/booking.rs"), "{review}");
-        let mentioned = demo("@Dato please review the change");
+        let mentioned = demo("@Tamar please review the change");
         assert!(mentioned.contains("Approved."));
         let other = demo("What's the weather?");
         assert!(other.contains("scripted demo agent"));
+    }
+
+    #[test]
+    fn the_demo_persona_draws_writes_maths_and_tables() {
+        let mermaid = |reply: &str| reply.split("```mermaid\n").nth(1).and_then(|r| r.lines().next()).map(String::from);
+        for (ask, first) in [
+            ("Draw a diagram of the booking flow", "flowchart LR"),
+            ("Show me a sequence diagram", "sequenceDiagram"),
+            ("@Levan draw a gantt chart of the harvest", "gantt"),
+            ("A pie of bookings by cellar", "pie"),
+            ("What states does a booking have?", "stateDiagram-v2"),
+            ("Sketch the architecture", "flowchart TD"),
+        ] {
+            assert_eq!(mermaid(&demo(ask)).as_deref(), Some(first), "{ask}");
+        }
+        let maths = demo("@Levan forecast next week's bookings");
+        assert!(maths.contains("$$\\hat{y} = \\beta_0 + \\beta_1 x$$") && maths.contains("$\\bar{x}"), "{maths}");
+        let table = demo("Put yesterday's bookings in a table");
+        assert!(table.contains("| Cellar | Seats |"), "{table}");
+        let both = demo("Write the month's numbers with formulas and a chart.");
+        assert!(both.contains("$$") && both.contains("```mermaid\npie"), "{both}");
+    }
+
+    #[test]
+    fn the_demo_persona_goes_by_whole_words() {
+        let reply = demo("Is the workflow stable, along the way?");
+        assert!(!reply.contains("```mermaid") && !reply.contains("| Cellar") && !reply.contains("longer"), "{reply}");
+        assert!(reply.contains("scripted demo agent"), "the fallback: {reply}");
+        assert!(
+            reply.contains("draw a diagram") && reply.contains("ask you a question") && reply.contains("long turn")
+        );
+    }
+
+    #[test]
+    fn the_demo_persona_asks_and_hears_the_answer() {
+        // Without the team tools it can only say so.
+        assert!(demo("@Mariam ask me a question").contains("I couldn't ask"));
+        let answered = "The user's new message:\nThe user answered your question (\"Which cellar?\"): Kvareli";
+        assert!(demo(answered).contains("I'll go with \u{201c}Kvareli\u{201d}"));
+    }
+
+    #[test]
+    fn the_demo_persona_deploys_the_version_asked_for() {
+        assert_eq!(version_in("Deploy the hotfix as v3.2.1."), "v3.2.1");
+        assert_eq!(version_in("Deploy it."), "v3.2.0");
+    }
+
+    /// Runs `prompt` on a demo agent with a pace, then cancels: the stop reason it gives.
+    fn cancelled(prompt: &str) -> Value {
+        let input = format!(
+            "{}\n{}\n{}\n{}\n",
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }),
+            json!({ "jsonrpc": "2.0", "id": 2, "method": "session/new", "params": { "cwd": "/w", "mcpServers": [] } }),
+            json!({ "jsonrpc": "2.0", "id": 3, "method": "session/prompt", "params": { "sessionId": SESSION, "prompt": [{ "type": "text", "text": prompt }] } }),
+            json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": SESSION } }),
+        );
+        let mut output = Vec::new();
+        let options = Options {
+            persona: Persona::Demo,
+            delay: Duration::from_millis(50),
+            limited: false,
+            resumable: false,
+            mcp_http: false,
+            steerable: false,
+            compacts: Compacts::No,
+        };
+        run(input.as_bytes(), &mut output, &options).unwrap();
+        let messages: Vec<Value> =
+            String::from_utf8(output).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        messages.iter().find(|m| m["id"] == 3).map(|m| m["result"]["stopReason"].clone()).unwrap_or_default()
+    }
+
+    #[test]
+    fn a_long_demo_turn_stops_when_cancelled() {
+        // The cancel waits in the input from the start; a long turn sees it between its steps,
+        // which take seconds in all, long after the input was read.
+        assert_eq!(cancelled("Take a long turn"), "cancelled");
+        assert_eq!(demo("Take a long turn").lines().filter(|l| l.starts_with("Read src/")).count(), 2);
     }
 
     #[test]
@@ -939,5 +1282,12 @@ mod tests {
         let text = reply.lines().last().unwrap_or_default();
         assert!(text.starts_with("Yes. "), "{reply}");
         assert!(!reply.contains("Edit src/booking.rs"), "it answers rather than fixing: {reply}");
+    }
+
+    #[test]
+    fn deploying_a_hotfix_deploys_rather_than_fixing() {
+        let reply = demo("The workflow \u{201c}Hotfix\u{201d} asks you to do this:\nDeploy the hotfix as v3.2.1.");
+        assert!(reply.contains("./scripts/deploy.sh production"), "{reply}");
+        assert!(!reply.contains("Edit src/booking.rs"), "{reply}");
     }
 }

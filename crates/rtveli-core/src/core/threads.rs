@@ -543,6 +543,15 @@ impl Core {
         }
     }
 
+    /// The channel is going, but its threads' worktrees stay on disk: the log says where.
+    pub(super) fn leave_channel_worktrees(&self, channel: ChannelId) {
+        for saved in self.threads.iter().filter(|t| t.thread.channel == channel) {
+            if let Some(tree) = &saved.worktree {
+                tracing::warn!(%channel, worktree = %tree.display(), "left a thread's worktree in place");
+            }
+        }
+    }
+
     /// Remove a thread's worktree, if it has one; its branch stays in the repository.
     fn remove_thread_worktree(&self, saved: &SavedThread) {
         let Some(tree) = &saved.worktree else { return };
@@ -670,6 +679,27 @@ impl Core {
         self.threads.push(saved);
         tracing::info!(%channel, thread = %id, agent = %agent, "thread started");
         Ok(id)
+    }
+
+    /// A thread put in as it was, for the demo workspace: no session, nothing queued. With an
+    /// outcome, its run is over and it has reported (its report is the caller's to put in); without
+    /// one, it should hold a question still waiting, so a restart leaves it as it is.
+    pub(crate) fn seed_thread(
+        &mut self,
+        channel: ChannelId,
+        parent: MessageId,
+        agent: AgentId,
+        title: &str,
+        outcome: Option<ThreadOutcome>,
+    ) -> Result<ThreadId, CoreError> {
+        let started_by = self.actor.clone();
+        let thread = self.new_thread(channel, parent, agent, title, &started_by, None)?;
+        if let Some(saved) = self.saved_thread_mut(thread) {
+            saved.outcome = outcome;
+            saved.reported = outcome.is_some();
+        }
+        self.save_thread(thread);
+        Ok(thread)
     }
 
     /// Stop what runs in the thread and drop what waits there; the rest of the chat goes on.

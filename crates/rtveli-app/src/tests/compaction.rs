@@ -183,12 +183,12 @@ fn members_get_no_compact_now() {
     let server = rtveli_server::test_support::demo_server();
     let mut owner = runtime(App::new(connect(&server, &server.owner)));
     let mut member = runtime(App::new(connect(&server, &server.member)));
-    let rusa = owner.state.core.agents().iter().find(|a| a.name() == "Rusa").map(|a| a.id).unwrap();
-    let spec = owner.state.core.agent(rusa).map(|a| AgentSpec { provider: fake_with(""), ..a.spec.clone() });
-    owner.state.core.execute(Command::UpdateAgent { agent: rusa, spec: spec.unwrap() }).unwrap();
-    let chat = owner.state.core.direct_channel(rusa).unwrap();
+    let giorgi = owner.state.core.agents().iter().find(|a| a.name() == "Giorgi").map(|a| a.id).unwrap();
+    let spec = owner.state.core.agent(giorgi).map(|a| AgentSpec { provider: fake_with(""), ..a.spec.clone() });
+    owner.state.core.execute(Command::UpdateAgent { agent: giorgi, spec: spec.unwrap() }).unwrap();
+    let chat = owner.state.core.direct_channel(giorgi).unwrap();
     owner.state.core.execute(Command::send(chat, "hi [context 150000/200000]")).unwrap();
-    let used = |app: &App| app.core.usage(rusa, chat).is_some_and(|u| u.used == 150_000) && !app.core.any_busy();
+    let used = |app: &App| app.core.usage(giorgi, chat).is_some_and(|u| u.used == 150_000) && !app.core.any_busy();
     owner.state.open_channel(chat);
     pump(&mut owner, Duration::from_secs(30), used);
     member.state.open_channel(chat);
@@ -199,7 +199,7 @@ fn members_get_no_compact_now() {
     assert!(visible(&owner, "about-compact"), "the owner has it");
     assert!(visible(&member, "usage"), "the member sees the context");
     assert!(member.find("about-compact").is_none(), "but not Compact now");
-    right_click(&mut member, &format!("agent-{}", rusa.0));
+    right_click(&mut member, &format!("agent-{}", giorgi.0));
     assert!(member.state.menu.is_some());
     assert!(member.find("menu-compact").is_none());
 }

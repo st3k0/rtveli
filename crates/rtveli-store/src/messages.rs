@@ -107,7 +107,19 @@ impl Store {
         author: Author,
         body: MessageBody,
     ) -> Result<Message> {
-        let at = Timestamp::now();
+        self.append_message_at(channel, thread, author, body, Timestamp::now())
+    }
+
+    /// [`Store::append_message`], written as said at `at`: history put in as it was, like the demo
+    /// workspace's. Messages are read in the order they were added, so times should only grow.
+    pub fn append_message_at(
+        &self,
+        channel: ChannelId,
+        thread: Option<ThreadId>,
+        author: Author,
+        body: MessageBody,
+        at: Timestamp,
+    ) -> Result<Message> {
         self.conn
             .prepare_cached(
                 "INSERT INTO messages (channel_id, author, author_agent, kind, body, created_at, thread)

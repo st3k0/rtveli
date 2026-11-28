@@ -13,7 +13,9 @@
 use std::collections::{BTreeSet, HashMap};
 
 use rtveli_agents::ToolCallUpdate;
-use rtveli_model::{AgentId, AgentRef, Author, ChannelId, Message, MessageBody, MessageId, ThreadId, ToolCall};
+use rtveli_model::{
+    AgentId, AgentRef, Author, ChannelId, Message, MessageBody, MessageId, ThreadId, Timestamp, ToolCall,
+};
 use rtveli_store::{Store, StoreError};
 
 /// How much history is loaded for display.
@@ -128,6 +130,25 @@ impl Conversation {
         }
         let i = self.append(store, author, body)?;
         Ok(&self.messages[i])
+    }
+
+    /// [`Conversation::push`], said at `at` rather than now: history put in as it was.
+    pub(crate) fn push_at(
+        &mut self,
+        store: &Store,
+        author: Author,
+        body: MessageBody,
+        at: Timestamp,
+    ) -> Result<MessageId, StoreError> {
+        if let Some(agent) = author.agent() {
+            self.end_stream(agent);
+        }
+        let message = store.append_message_at(self.channel, self.thread, author, body, at)?;
+        let id = message.id;
+        self.messages.push(message);
+        self.rev += 1;
+        self.revs.push(self.rev);
+        Ok(id)
     }
 
     /// Change entry `message`, if it's held, and store it with the next flush. `false`: it isn't.

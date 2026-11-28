@@ -139,9 +139,7 @@ fn open(options: &Options, wake: rtveli_core::Wake) -> Result<(Core, Option<Stri
     let mut core = Core::open(&options.data.join(paths::DATABASE_FILE), wake).map_err(|e| e.to_string())?;
     let program = std::env::current_exe().map_err(|e| e.to_string())?;
     core.enable_team_tools(program.clone(), vec![MCP_FLAG.into()]).map_err(|e| e.to_string())?;
-    if options.demo {
-        demo::seed(&mut core, &program, &options.data.join("agents")).map_err(|e| e.to_string())?;
-    }
+    // The owner first, so the demo's history is written as theirs.
     let owner_token = if core.people().map_err(|e| e.to_string())?.is_empty() {
         // The server itself, at its first start: the log says so.
         let (_, token) = core
@@ -151,6 +149,15 @@ fn open(options: &Options, wake: rtveli_core::Wake) -> Result<(Core, Option<Stri
     } else {
         None
     };
+    if options.demo {
+        // The server's owner: the one made now, or at an earlier start.
+        let owner = core.people().map_err(|e| e.to_string())?.into_iter().find(|p| p.role == Role::Owner);
+        // The owner exists now, and their link is shown only once: a demo that didn't seed
+        // mustn't lose it.
+        if let Err(e) = demo::seed(&mut core, &program, &options.data.join("agents"), owner.map(|p| p.id)) {
+            tracing::error!("could not set up the demo: {e}");
+        }
+    }
     Ok((core, owner_token))
 }
 
@@ -263,7 +270,7 @@ fn serve_demo_agent() -> ExitCode {
         steerable: false,
         compacts: scripted::Compacts::No,
     };
-    match scripted::run(BufReader::new(io::stdin().lock()), io::stdout().lock(), &options) {
+    match scripted::run(BufReader::new(io::stdin()), io::stdout().lock(), &options) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("rtveli-server --demo-agent: {e}");

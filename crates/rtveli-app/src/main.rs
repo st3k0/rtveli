@@ -293,7 +293,7 @@ fn serve_demo_agent() -> ExitCode {
         steerable: false,
         compacts: scripted::Compacts::No,
     };
-    match scripted::run(BufReader::new(io::stdin().lock()), io::stdout().lock(), &options) {
+    match scripted::run(BufReader::new(io::stdin()), io::stdout().lock(), &options) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("rtveli --demo-agent: {e}");

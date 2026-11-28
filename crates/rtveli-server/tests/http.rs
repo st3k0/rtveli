@@ -71,51 +71,57 @@ fn two_people_and_three_agents_share_a_channel() {
     let server = server();
     let (_, state) = server.get(&server.owner, "/api/state");
     assert_eq!(state["me"]["name"], "Mirian");
-    let harvest = ids(&state, "channels", "harvest");
-    let (rusa, dato, eka) =
-        (ids(&state, "agents", "Rusa"), ids(&state, "agents", "Dato"), ids(&state, "agents", "Eka"));
+    let booking = ids(&state, "channels", "booking-app");
+    let (giorgi, tamar, mariam) =
+        (ids(&state, "agents", "Giorgi"), ids(&state, "agents", "Tamar"), ids(&state, "agents", "Mariam"));
 
-    // The owner brings Eka into #harvest; a member may not.
-    let spec = json!({ "name": "harvest", "topic": "Open the autumn bookings", "members": [rusa, dato, eka] });
+    // The owner brings Mariam into #booking-app; a member may not.
+    let spec =
+        json!({ "name": "booking-app", "topic": "Open the autumn bookings", "members": [giorgi, tamar, mariam] });
     let (status, _) =
-        server.command(&server.lela, json!({ "command": "update_channel", "channel": harvest, "spec": spec }));
+        server.command(&server.lela, json!({ "command": "update_channel", "channel": booking, "spec": spec }));
     assert_eq!(status, 403);
     let (status, _) =
-        server.command(&server.owner, json!({ "command": "update_channel", "channel": harvest, "spec": spec }));
+        server.command(&server.owner, json!({ "command": "update_channel", "channel": booking, "spec": spec }));
     assert_eq!(status, 200);
 
-    // Two people write; three agents work, one handing off to another.
-    let text = "@Rusa fix the failing booking test, then get Dato to review";
-    assert_eq!(server.command(&server.lela, json!({ "command": "send", "channel": harvest, "text": text })).0, 200);
-    let text = "@Eka write this week's report";
-    assert_eq!(server.command(&server.owner, json!({ "command": "send", "channel": harvest, "text": text })).0, 200);
-    let view = server.wait(harvest, |state, v| {
+    // Two people write; three agents work, one handing off to another. The demo's history
+    // comes before what they do.
+    let (_, view) = server.get(&server.owner, &format!("/api/channels/{booking}"));
+    let before = view["messages"].as_array().unwrap().len();
+    let text = "@Giorgi fix the failing booking test, then get Tamar to review";
+    assert_eq!(server.command(&server.lela, json!({ "command": "send", "channel": booking, "text": text })).0, 200);
+    let text = "@Mariam write this week's report";
+    assert_eq!(server.command(&server.owner, json!({ "command": "send", "channel": booking, "text": text })).0, 200);
+    let view = server.wait(booking, |state, v| {
         let said = |id: i64| {
-            v["messages"].as_array().unwrap().iter().any(|m| m["author"]["id"] == id && m["body"]["type"] == "agent")
+            v["messages"].as_array().unwrap()[before..]
+                .iter()
+                .any(|m| m["author"]["id"] == id && m["body"]["type"] == "agent")
         };
-        let channel = state["channels"].as_array().unwrap().iter().find(|c| c["id"] == harvest).unwrap();
+        let channel = state["channels"].as_array().unwrap().iter().find(|c| c["id"] == booking).unwrap();
         let idle = channel["sessions"]
             .as_array()
             .unwrap()
             .iter()
             .all(|s| s["status"] != "Working" && s["status"] != "Starting" && s["queued"] == 0);
-        idle && said(dato) && said(eka)
+        idle && said(tamar) && said(mariam)
     });
 
-    let messages = view["messages"].as_array().unwrap();
+    let messages = &view["messages"].as_array().unwrap()[before..];
     let people: Vec<&str> = messages
         .iter()
         .filter(|m| m["author"]["kind"] == "person")
         .filter_map(|m| m["author"]["name"].as_str())
         .collect();
     assert_eq!(people, ["Lela", "Mirian"]);
-    assert!(messages.iter().any(|m| m["body"]["type"] == "handoff" && m["body"]["to"]["name"] == "Dato"));
+    assert!(messages.iter().any(|m| m["body"]["type"] == "handoff" && m["body"]["to"]["name"] == "Tamar"));
     let agents: std::collections::BTreeSet<&str> = messages
         .iter()
         .filter(|m| m["author"]["kind"] == "agent")
         .filter_map(|m| m["author"]["name"].as_str())
         .collect();
-    assert_eq!(agents.into_iter().collect::<Vec<_>>(), ["Dato", "Eka", "Rusa"]);
+    assert_eq!(agents.into_iter().collect::<Vec<_>>(), ["Giorgi", "Mariam", "Tamar"]);
 }
 
 #[test]
@@ -362,30 +368,31 @@ fn phones_paired_with_a_computer_share_its_owners_pins() {
 fn members_review_branches_but_only_owners_merge_them() {
     let server = server();
     let (_, state) = server.get(&server.owner, "/api/state");
-    let rusa = ids(&state, "agents", "Rusa");
+    let giorgi = ids(&state, "agents", "Giorgi");
     // The demo team isn't isolated: the route answers with why there's nothing to show.
-    let (status, body) = server.get(&server.lela, &format!("/api/agents/{rusa}/changes"));
-    assert_eq!((status, body["error"].as_str()), (400, Some("Rusa doesn't work on a branch of its own.")));
+    let (status, body) = server.get(&server.lela, &format!("/api/agents/{giorgi}/changes"));
+    assert_eq!((status, body["error"].as_str()), (400, Some("Giorgi doesn't work on a branch of its own.")));
     for command in ["merge_branch", "discard_branch", "open_pull_request"] {
-        let (status, _) = server.command(&server.lela, json!({ "command": command, "agent": rusa }));
+        let (status, _) = server.command(&server.lela, json!({ "command": command, "agent": giorgi }));
         assert_eq!(status, 403, "{command}");
     }
-    let (status, body) = server.command(&server.owner, json!({ "command": "merge_branch", "agent": rusa }));
-    assert_eq!((status, body["error"].as_str()), (400, Some("Rusa doesn't work on a branch of its own.")));
+    let (status, body) = server.command(&server.owner, json!({ "command": "merge_branch", "agent": giorgi }));
+    assert_eq!((status, body["error"].as_str()), (400, Some("Giorgi doesn't work on a branch of its own.")));
 }
 
 #[test]
 fn only_owners_set_permission_rules_and_everyone_sees_them() {
     let server = server();
     let (_, state) = server.get(&server.owner, "/api/state");
-    let rusa = ids(&state, "agents", "Rusa");
-    let rule = json!({ "command": "add_permission_rule", "agent": rusa, "pattern": "Run `cargo test*", "allow": true });
+    let giorgi = ids(&state, "agents", "Giorgi");
+    let rule =
+        json!({ "command": "add_permission_rule", "agent": giorgi, "pattern": "Run `cargo test*", "allow": true });
     assert_eq!(server.command(&server.lela, rule.clone()).0, 403);
     assert_eq!(server.command(&server.owner, rule).0, 200);
     let (_, state) = server.get(&server.lela, "/api/state");
     let rules = state["rules"].as_array().unwrap();
     assert_eq!(rules.len(), 1);
-    assert_eq!((rules[0]["agent"].as_i64(), rules[0]["pattern"].as_str()), (Some(rusa), Some("Run `cargo test*")));
+    assert_eq!((rules[0]["agent"].as_i64(), rules[0]["pattern"].as_str()), (Some(giorgi), Some("Run `cargo test*")));
     let remove = json!({ "command": "remove_permission_rule", "rule": rules[0]["id"] });
     assert_eq!(server.command(&server.lela, remove.clone()).0, 403);
     assert_eq!(server.command(&server.owner, remove).0, 200);
@@ -395,23 +402,26 @@ fn only_owners_set_permission_rules_and_everyone_sees_them() {
 fn each_person_reads_for_themselves() {
     let server = server();
     let (_, state) = server.get(&server.owner, "/api/state");
-    let rusa = state["agents"].as_array().unwrap().iter().find(|a| a["name"] == "Rusa").unwrap()["direct_channel"]
+    let giorgi = state["agents"].as_array().unwrap().iter().find(|a| a["name"] == "Giorgi").unwrap()["direct_channel"]
         .as_i64()
         .unwrap();
-    assert_eq!(server.command(&server.owner, json!({ "command": "send", "channel": rusa, "text": "status?" })).0, 200);
-    let view = server.wait(rusa, |state, v| {
-        let channel = state["channels"].as_array().unwrap().iter().find(|c| c["id"] == rusa).unwrap();
+    assert_eq!(
+        server.command(&server.owner, json!({ "command": "send", "channel": giorgi, "text": "status?" })).0,
+        200
+    );
+    let view = server.wait(giorgi, |state, v| {
+        let channel = state["channels"].as_array().unwrap().iter().find(|c| c["id"] == giorgi).unwrap();
         let replied = v["messages"].as_array().unwrap().iter().any(|m| m["body"]["type"] == "agent");
         replied && channel["sessions"].as_array().unwrap().iter().all(|s| s["status"] != "Working")
     });
     let unread = |token: &str| {
         let (_, state) = server.get(token, "/api/state");
-        state["channels"].as_array().unwrap().iter().find(|c| c["id"] == rusa).unwrap()["unread"].as_i64().unwrap()
+        state["channels"].as_array().unwrap().iter().find(|c| c["id"] == giorgi).unwrap()["unread"].as_i64().unwrap()
     };
-    // Rusa's reply is news to both; the owner's own message is news to Lela only.
+    // Giorgi's reply is news to both; the owner's own message is news to Lela only.
     assert_eq!((unread(&server.owner), unread(&server.lela)), (1, 2));
     let last = view["messages"].as_array().unwrap().last().unwrap()["id"].clone();
-    let read = json!({ "command": "mark_read", "channel": rusa, "message": last });
+    let read = json!({ "command": "mark_read", "channel": giorgi, "message": last });
     assert_eq!(server.command(&server.lela, read).0, 200, "members mark their own reading");
     assert_eq!((unread(&server.owner), unread(&server.lela)), (1, 0));
 }
@@ -423,32 +433,34 @@ fn each_person_pins_for_themselves() {
     let direct = |name: &str| {
         state["agents"].as_array().unwrap().iter().find(|a| a["name"] == name).unwrap()["direct_channel"].clone()
     };
-    let (rusa, eka) = (direct("Rusa"), direct("Eka"));
+    let (giorgi, mariam) = (direct("Giorgi"), direct("Mariam"));
     let pin = |token: &str, channel: &Value| {
         server.command(token, json!({ "command": "pin_chat", "channel": channel, "pinned": true })).0
     };
-    assert_eq!(pin(&server.lela, &eka), 200, "members pin their own chats");
-    assert_eq!(pin(&server.lela, &rusa), 200);
-    assert_eq!(pin(&server.owner, &rusa), 200);
+    assert_eq!(pin(&server.lela, &mariam), 200, "members pin their own chats");
+    assert_eq!(pin(&server.lela, &giorgi), 200);
+    assert_eq!(pin(&server.owner, &giorgi), 200);
     let pinned = |token: &str| server.get(token, "/api/state").1["pinned"].clone();
-    assert_eq!(pinned(&server.lela), json!([eka, rusa]), "in the order pinned");
-    assert_eq!(pinned(&server.owner), json!([rusa]), "never someone else's");
+    // The demo pinned #start-here for everyone already there.
+    let start = ids(&state, "channels", "start-here");
+    assert_eq!(pinned(&server.lela), json!([start, mariam, giorgi]), "in the order pinned");
+    assert_eq!(pinned(&server.owner), json!([start, giorgi]), "never someone else's");
 }
 
 #[test]
 fn anyone_signed_in_searches_what_was_said() {
     let server = server();
     let (_, state) = server.get(&server.owner, "/api/state");
-    let rusa = state["agents"].as_array().unwrap().iter().find(|a| a["name"] == "Rusa").unwrap()["direct_channel"]
+    let giorgi = state["agents"].as_array().unwrap().iter().find(|a| a["name"] == "Giorgi").unwrap()["direct_channel"]
         .as_i64()
         .unwrap();
     let text = "please look at the token expiry";
-    assert_eq!(server.command(&server.owner, json!({ "command": "send", "channel": rusa, "text": text })).0, 200);
+    assert_eq!(server.command(&server.owner, json!({ "command": "send", "channel": giorgi, "text": text })).0, 200);
     let (status, hits) = server.get(&server.lela, "/api/search?q=token%20EXP");
     assert_eq!(status, 200);
     let hits = hits.as_array().unwrap();
     assert_eq!(hits.len(), 1);
-    assert_eq!((hits[0]["channel"].as_i64(), hits[0]["author"]["kind"].as_str()), (Some(rusa), Some("person")));
+    assert_eq!((hits[0]["channel"].as_i64(), hits[0]["author"]["kind"].as_str()), (Some(giorgi), Some("person")));
     assert!(hits[0]["snippet"].as_str().unwrap().contains("\u{2}token\u{3}"));
     assert_eq!(
         http().get(format!("{}/api/search?q=x", server.url)).call().map(|r| r.status().as_u16()).unwrap_or(401),
@@ -460,7 +472,7 @@ fn anyone_signed_in_searches_what_was_said() {
 fn members_attach_files_that_agents_and_people_can_read() {
     let server = server();
     let (_, state) = server.get(&server.owner, "/api/state");
-    let rusa = state["agents"].as_array().unwrap().iter().find(|a| a["name"] == "Rusa").unwrap()["direct_channel"]
+    let giorgi = state["agents"].as_array().unwrap().iter().find(|a| a["name"] == "Giorgi").unwrap()["direct_channel"]
         .as_i64()
         .unwrap();
     let upload = http()
@@ -472,10 +484,10 @@ fn members_attach_files_that_agents_and_people_can_read() {
         .read_json::<Value>()
         .unwrap();
     assert_eq!((upload["name"].as_str(), upload["size"].as_i64()), (Some("todo.txt"), Some(14)));
-    let send = json!({ "command": "send", "channel": rusa, "text": "see the notes", "attachments": [upload["id"]] });
+    let send = json!({ "command": "send", "channel": giorgi, "text": "see the notes", "attachments": [upload["id"]] });
     assert_eq!(server.command(&server.lela, send).0, 200);
-    let view =
-        server.wait(rusa, |_, v| v["messages"].as_array().unwrap().iter().any(|m| m["body"]["attachments"].is_array()));
+    let view = server
+        .wait(giorgi, |_, v| v["messages"].as_array().unwrap().iter().any(|m| m["body"]["attachments"].is_array()));
     let sent = view["messages"].as_array().unwrap().iter().find(|m| m["body"]["attachments"].is_array()).unwrap();
     assert_eq!(sent["body"]["attachments"][0]["name"], "todo.txt");
 
@@ -491,11 +503,11 @@ fn members_attach_files_that_agents_and_people_can_read() {
 fn anyone_signed_in_lists_a_channels_files() {
     let server = server();
     let (_, state) = server.get(&server.owner, "/api/state");
-    let rusa = state["agents"].as_array().unwrap().iter().find(|a| a["name"] == "Rusa").unwrap();
-    let folder = std::path::PathBuf::from(rusa["folder"].as_str().unwrap());
+    let giorgi = state["agents"].as_array().unwrap().iter().find(|a| a["name"] == "Giorgi").unwrap();
+    let folder = std::path::PathBuf::from(giorgi["folder"].as_str().unwrap());
     std::fs::create_dir_all(folder.join("src")).unwrap();
     std::fs::write(folder.join("src/session.rs"), "").unwrap();
-    let channel = rusa["direct_channel"].as_i64().unwrap();
+    let channel = giorgi["direct_channel"].as_i64().unwrap();
     let (status, files) = server.get(&server.lela, &format!("/api/channels/{channel}/files"));
     assert_eq!(status, 200);
     assert!(files.as_array().unwrap().iter().any(|f| f == "src/session.rs"), "{files}");
@@ -508,9 +520,10 @@ fn only_owners_change_what_agents_remember_and_everyone_sees_it() {
     assert_eq!(server.command(&server.lela, note.clone()).0, 403);
     assert_eq!(server.command(&server.owner, note).0, 200);
     let (_, state) = server.get(&server.lela, "/api/state");
+    // The demo's memories are there too.
     let memories = state["memories"].as_array().unwrap();
-    assert_eq!((memories.len(), memories[0]["text"].as_str()), (1, Some("We ship on Fridays")));
-    let forget = json!({ "command": "forget", "memory": memories[0]["id"] });
+    let ours = memories.iter().find(|m| m["text"] == "We ship on Fridays").unwrap();
+    let forget = json!({ "command": "forget", "memory": ours["id"] });
     assert_eq!(server.command(&server.lela, forget.clone()).0, 403);
     assert_eq!(server.command(&server.owner, forget).0, 200);
 }
@@ -523,22 +536,22 @@ fn only_owners_write_skills_and_everyone_uses_them() {
     assert_eq!(server.command(&server.owner, json!({ "command": "create_skill", "spec": spec })).0, 200);
     let (_, state) = server.get(&server.lela, "/api/state");
     let names: Vec<&str> = state["skills"].as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["deploy", "explain", "fix-tests", "review"]);
+    assert_eq!(names, ["deploy", "explain", "fix-tests", "release-notes", "review"]);
 }
 
 #[test]
 fn members_work_the_board_and_owners_delete_from_it() {
     let server = server();
     let (_, state) = server.get(&server.owner, "/api/state");
-    let rusa = ids(&state, "agents", "Rusa");
-    let spec = json!({ "title": "Fix sign-in", "notes": "", "assignee": rusa, "channel": null });
+    let giorgi = ids(&state, "agents", "Giorgi");
+    let spec = json!({ "title": "Fix sign-in", "notes": "", "assignee": giorgi, "channel": null });
     let (status, body) = server.command(&server.lela, json!({ "command": "create_task", "spec": spec }));
     assert_eq!(status, 200);
     let task = body["outcome"]["TaskCreated"].clone();
     assert_eq!(server.command(&server.lela, json!({ "command": "start_task", "task": task })).0, 200);
     let (_, state) = server.get(&server.lela, "/api/state");
-    // Started, and Rusa may have finished it already: her turn ending moves it on to review.
-    let started = state["tasks"][0]["status"].as_str();
+    // Started, and Giorgi may have finished it already: her turn ending moves it on to review.
+    let started = state["tasks"].as_array().unwrap().iter().find(|t| t["id"] == task).unwrap()["status"].as_str();
     assert!(matches!(started, Some("doing" | "review")), "{started:?}");
     assert_eq!(server.command(&server.lela, json!({ "command": "move_task", "task": task, "status": "done" })).0, 200);
     assert_eq!(server.command(&server.lela, json!({ "command": "delete_task", "task": task })).0, 403);
@@ -567,7 +580,7 @@ fn a_webhook_takes_tasks_from_anyone_with_its_address() {
     assert_eq!(post(&format!("/api/hooks/{token}"), json!({ "zen": "ping" })), 202);
     assert_eq!(post("/api/hooks/nope", json!({ "title": "x" })), 404);
     let (_, state) = server.get(&server.lela, "/api/state");
-    assert_eq!(state["tasks"][0]["title"], "Nightly build failed");
+    assert!(state["tasks"].as_array().unwrap().iter().any(|t| t["title"] == "Nightly build failed"));
     assert!(
         state["hooks"][0].get("token").is_none() && state["hooks"][0].get("token_hash").is_none(),
         "no secret in the state"
@@ -588,8 +601,8 @@ fn post_raw(url: &str, path: &str, headers: &[(&str, &str)], body: &str) -> (u16
 fn a_workflows_webhook_starts_runs_for_anyone_with_its_address_and_keeps_what_it_ignored() {
     let server = server();
     let (_, state) = server.get(&server.owner, "/api/state");
-    let harvest = ids(&state, "channels", "harvest");
-    let spec = json!({ "name": "Frost watch", "channel": harvest, "trigger": { "type": "webhook" },
+    let booking = ids(&state, "channels", "booking-app");
+    let spec = json!({ "name": "Frost watch", "channel": booking, "trigger": { "type": "webhook" },
         "steps": [{ "type": "approve", "text": "Cover the {{trigger.field}} rows?" }], "enabled": true });
     let create = json!({ "command": "create_workflow", "spec": spec });
     assert_eq!(server.command(&server.lela, create.clone()).0, 403, "members don't make workflows");
@@ -681,7 +694,7 @@ fn a_desktop_sharing_its_core_with_phones_takes_no_workflow_webhooks() {
 fn earlier_messages_come_in_pages_for_anyone_signed_in() {
     let server = server();
     let (_, state) = server.get(&server.owner, "/api/state");
-    let docs = ids(&state, "channels", "cellar");
+    let docs = ids(&state, "channels", "docs");
     for i in 0..5 {
         server.command(&server.owner, json!({ "command": "send", "channel": docs, "text": format!("note {i}") }));
     }
@@ -704,13 +717,15 @@ fn earlier_messages_come_in_pages_for_anyone_signed_in() {
 fn anyone_reads_what_was_spent_and_only_owners_price_models() {
     let server = server();
     let (_, state) = server.get(&server.owner, "/api/state");
-    let rusa = state["agents"].as_array().unwrap().iter().find(|a| a["name"] == "Rusa").unwrap()["direct_channel"]
+    let giorgi = state["agents"].as_array().unwrap().iter().find(|a| a["name"] == "Giorgi").unwrap()["direct_channel"]
         .as_i64()
         .unwrap();
-    server
-        .command(&server.owner, json!({ "command": "send", "channel": rusa, "text": "fix the failing booking test" }));
+    server.command(
+        &server.owner,
+        json!({ "command": "send", "channel": giorgi, "text": "fix the failing booking test" }),
+    );
     let view = server
-        .wait(rusa, |_, view| view["messages"].as_array().is_some_and(|m| m.iter().any(|m| m["spent"].is_object())));
+        .wait(giorgi, |_, view| view["messages"].as_array().is_some_and(|m| m.iter().any(|m| m["spent"].is_object())));
     let spent = view["messages"].as_array().unwrap().iter().find_map(|m| m["spent"].as_object().cloned()).unwrap();
     assert_eq!(spent["tokens"]["input"], 1200);
 
@@ -733,7 +748,7 @@ fn anyone_reads_what_was_spent_and_only_owners_price_models() {
 fn a_budget_holds_an_agent_and_only_owners_let_it_continue() {
     let server = server();
     let (_, state) = server.get(&server.owner, "/api/state");
-    let agent = state["agents"].as_array().unwrap().iter().find(|a| a["name"] == "Rusa").unwrap().clone();
+    let agent = state["agents"].as_array().unwrap().iter().find(|a| a["name"] == "Giorgi").unwrap().clone();
     let (id, channel) = (agent["id"].as_i64().unwrap(), agent["direct_channel"].as_i64().unwrap());
     let budget =
         json!({ "command": "set_budget", "budget": { "agent": id, "limit": { "kind": "tokens", "amount": 1 } } });
@@ -783,22 +798,22 @@ fn owners_check_a_providers_sign_in_and_everyone_sees_it() {
 fn owners_edit_and_delete_agents_and_channels_as_the_web_sends_them() {
     let server = server();
     let (_, state) = server.get(&server.owner, "/api/state");
-    let rusa = ids(&state, "agents", "Rusa");
-    let folder = state["agents"].as_array().unwrap().iter().find(|a| a["id"] == rusa).unwrap()["folder"].clone();
+    let giorgi = ids(&state, "agents", "Giorgi");
+    let folder = state["agents"].as_array().unwrap().iter().find(|a| a["id"] == giorgi).unwrap()["folder"].clone();
     let spec = json!({
-        "name": "Rusa", "instructions": "You fix failing tests.",
+        "name": "Giorgi", "instructions": "You fix failing tests.",
         "provider": { "kind": "open_ai", "base_url": "https://api.example.com/v1", "model": "gpt-5", "api_key_env": "EXAMPLE_KEY" },
         "folder": folder, "fallback": { "kind": "codex", "model": "gpt-6-luna" }, "effort": null,
         "look": { "shape": "triangle", "color": "teal" }, "isolated": true,
         "mcp_servers": [{ "name": "docs", "source": "https://mcp.example.com/docs" }], "needs_review": true,
         "browser": true,
     });
-    let update = json!({ "command": "update_agent", "agent": rusa, "spec": spec });
+    let update = json!({ "command": "update_agent", "agent": giorgi, "spec": spec });
     assert_eq!(server.command(&server.lela, update.clone()).0, 403, "members don't change agents");
     let (status, answer) = server.command(&server.owner, update);
     assert_eq!(status, 200, "{answer}");
     let (_, state) = server.get(&server.owner, "/api/state");
-    let agent = state["agents"].as_array().unwrap().iter().find(|a| a["id"] == rusa).unwrap();
+    let agent = state["agents"].as_array().unwrap().iter().find(|a| a["id"] == giorgi).unwrap();
     assert_eq!(agent["provider"]["kind"], "open_ai");
     assert_eq!(agent["provider"]["api_key_env"], "EXAMPLE_KEY");
     assert_eq!(agent["fallback"]["model"], "gpt-6-luna");
@@ -811,17 +826,17 @@ fn owners_edit_and_delete_agents_and_channels_as_the_web_sends_them() {
     assert_eq!(status, 200, "{answer}");
     assert_eq!(server.command(&server.lela, json!({ "command": "set_up_browse" })).0, 403, "owners set Browse up");
 
-    let harvest = ids(&state, "channels", "harvest");
-    let delete = json!({ "command": "delete_channel", "channel": harvest });
+    let booking = ids(&state, "channels", "booking-app");
+    let delete = json!({ "command": "delete_channel", "channel": booking });
     assert_eq!(server.command(&server.lela, delete.clone()).0, 403);
     assert_eq!(server.command(&server.owner, delete).0, 200);
-    let dato = ids(&state, "agents", "Dato");
-    let delete = json!({ "command": "delete_agent", "agent": dato });
+    let tamar = ids(&state, "agents", "Tamar");
+    let delete = json!({ "command": "delete_agent", "agent": tamar });
     assert_eq!(server.command(&server.lela, delete.clone()).0, 403);
     assert_eq!(server.command(&server.owner, delete).0, 200);
     let (_, state) = server.get(&server.lela, "/api/state");
-    assert!(state["channels"].as_array().unwrap().iter().all(|c| c["name"] != "harvest"));
-    assert!(state["agents"].as_array().unwrap().iter().all(|a| a["name"] != "Dato"));
+    assert!(state["channels"].as_array().unwrap().iter().all(|c| c["name"] != "booking-app"));
+    assert!(state["agents"].as_array().unwrap().iter().all(|a| a["name"] != "Tamar"));
 }
 
 /// Anyone signed in reads a workflow's runs, newest first.
@@ -829,12 +844,12 @@ fn owners_edit_and_delete_agents_and_channels_as_the_web_sends_them() {
 fn a_workflows_runs_are_listed_for_anyone() {
     let server = server();
     let (_, state) = server.get(&server.owner, "/api/state");
-    let report = ids(&state, "workflows", "Harvest notes");
+    let report = ids(&state, "workflows", "Weekly notes");
     let (status, runs) = server.get(&server.lela, &format!("/api/workflows/{report}/runs"));
     assert_eq!((status, runs.as_array().map(Vec::len)), (200, Some(0)), "not run yet");
 
     assert_eq!(server.command(&server.lela, json!({ "command": "run_workflow", "workflow": report })).0, 200);
-    let docs = ids(&state, "channels", "cellar");
+    let docs = ids(&state, "channels", "docs");
     server.wait(docs, |state, _| {
         state["workflows"]
             .as_array()
@@ -858,18 +873,18 @@ fn a_workflows_runs_are_listed_for_anyone() {
 fn editing_a_workflow_on_the_web_keeps_its_steps_ids_and_positions() {
     let server = server();
     let (_, state) = server.get(&server.owner, "/api/state");
-    let report = ids(&state, "workflows", "Harvest notes");
+    let report = ids(&state, "workflows", "Weekly notes");
     let flow = state["workflows"].as_array().unwrap().iter().find(|w| w["id"] == report).unwrap().clone();
     let ids_of = |flow: &serde_json::Value| -> Vec<u64> {
         flow["steps"].as_array().unwrap().iter().map(|s| s["id"].as_u64().unwrap()).collect()
     };
     assert_eq!(ids_of(&flow), [1, 2, 3]);
-    let eka = ids(&state, "agents", "Eka");
+    let mariam = ids(&state, "agents", "Mariam");
     let spec = json!({
-        "name": "Harvest notes", "channel": flow["channel"], "schedule": flow["schedule"],
+        "name": "Weekly notes", "channel": flow["channel"], "schedule": flow["schedule"],
         "steps": [
-            { "id": 3, "at": { "x": -40, "y": 120 }, "type": "ask", "agent": eka, "text": "Publish the harvest notes." },
-            { "id": 2, "type": "ask", "agent": eka, "text": "Check `notes.md` before it goes out." },
+            { "id": 3, "at": { "x": -40, "y": 120 }, "type": "ask", "agent": mariam, "text": "Publish the booking notes." },
+            { "id": 2, "type": "ask", "agent": mariam, "text": "Check `notes.md` before it goes out." },
             { "type": "approve", "text": "Publish the notes?" },
         ],
         "enabled": true,
@@ -908,15 +923,15 @@ fn editing_a_workflow_on_the_web_keeps_its_steps_ids_and_positions() {
 fn branches_made_on_the_web_lead_where_they_say_and_a_rejection_carries_its_note() {
     let server = server();
     let (_, state) = server.get(&server.owner, "/api/state");
-    let cellar = ids(&state, "channels", "cellar");
-    let eka = ids(&state, "agents", "Eka");
-    let spec = |steps: Value| json!({ "name": "Bottling", "channel": cellar, "schedule": null, "steps": steps, "enabled": true });
+    let docs = ids(&state, "channels", "docs");
+    let mariam = ids(&state, "agents", "Mariam");
+    let spec = |steps: Value| json!({ "name": "Bottling", "channel": docs, "schedule": null, "steps": steps, "enabled": true });
     let (status, answer) = server.command(
         &server.owner,
         json!({ "command": "create_workflow", "spec": spec(json!([
-            { "id": 1, "type": "ask", "agent": eka, "text": "Write the bottling plan.", "on_fail": 3 },
+            { "id": 1, "type": "ask", "agent": mariam, "text": "Write the bottling plan.", "on_fail": 3 },
             { "id": 2, "type": "approve", "text": "Bottle it?", "on_reject": 1 },
-            { "id": 3, "type": "ask", "agent": eka, "text": "Bottle it." },
+            { "id": 3, "type": "ask", "agent": mariam, "text": "Bottle it." },
         ])) }),
     );
     assert_eq!(status, 200, "{answer}");
@@ -932,7 +947,7 @@ fn branches_made_on_the_web_lead_where_they_say_and_a_rejection_carries_its_note
     let mut rows = steps.as_array().unwrap().clone();
     rows[1]["on_reject"] = json!(4);
     rows[2]["next"] = json!("end");
-    rows.push(json!({ "id": 4, "type": "ask", "agent": eka, "text": "Fix what was rejected." }));
+    rows.push(json!({ "id": 4, "type": "ask", "agent": mariam, "text": "Fix what was rejected." }));
     let update =
         |rows: &[Value]| json!({ "command": "update_workflow", "workflow": flow_id, "spec": spec(json!(rows)) });
     let (status, answer) = server.command(&server.owner, update(&rows));
@@ -956,13 +971,13 @@ fn branches_made_on_the_web_lead_where_they_say_and_a_rejection_carries_its_note
     assert_eq!((status, answer["error"].as_str()), (400, Some("Step 3 goes on to a step that was removed.")));
 
     assert_eq!(server.command(&server.owner, json!({ "command": "run_workflow", "workflow": flow_id })).0, 200);
-    server.wait(cellar, |state, _| flow(state)["run"]["status"] == "awaiting_approval");
+    server.wait(docs, |state, _| flow(state)["run"]["status"] == "awaiting_approval");
     let run = flow(&server.get(&server.owner, "/api/state").1)["run"]["id"].clone();
     let reject =
         json!({ "command": "answer_approval", "run": run, "approve": false, "note": "Use the green bottles." });
     let (status, answer) = server.command(&server.lela, reject);
     assert_eq!(status, 200, "{answer}");
-    let view = server.wait(cellar, |_, v| {
+    let view = server.wait(docs, |_, v| {
         v["messages"].as_array().unwrap().iter().any(|m| {
             m["body"]["type"] == "workflow_step"
                 && m["body"]["text"].as_str().is_some_and(|t| t.contains("Fix what was rejected."))
@@ -987,16 +1002,17 @@ fn branches_made_on_the_web_lead_where_they_say_and_a_rejection_carries_its_note
 fn a_workflow_whose_links_the_web_reset_after_a_removal_saves() {
     let server = server();
     let (_, state) = server.get(&server.owner, "/api/state");
-    let cellar = ids(&state, "channels", "cellar");
-    let eka = ids(&state, "agents", "Eka");
-    let spec = |steps: Value| json!({ "name": "Labels", "channel": cellar, "schedule": null, "steps": steps, "enabled": true });
+    let docs = ids(&state, "channels", "docs");
+    let mariam = ids(&state, "agents", "Mariam");
+    let spec =
+        |steps: Value| json!({ "name": "Labels", "channel": docs, "schedule": null, "steps": steps, "enabled": true });
     let (status, answer) = server.command(
         &server.owner,
         json!({ "command": "create_workflow", "spec": spec(json!([
-            { "id": 1, "type": "ask", "agent": eka, "text": "Draft the labels.", "next": 3 },
-            { "id": 2, "type": "ask", "agent": eka, "text": "Fix the labels." },
+            { "id": 1, "type": "ask", "agent": mariam, "text": "Draft the labels.", "next": 3 },
+            { "id": 2, "type": "ask", "agent": mariam, "text": "Fix the labels." },
             { "id": 3, "type": "approve", "text": "Print them?", "on_reject": 2 },
-            { "id": 4, "type": "ask", "agent": eka, "text": "Print the labels.", "on_fail": 3 },
+            { "id": 4, "type": "ask", "agent": mariam, "text": "Print the labels.", "on_fail": 3 },
         ])) }),
     );
     assert_eq!(status, 200, "{answer}");
@@ -1019,9 +1035,9 @@ fn a_workflow_whose_links_the_web_reset_after_a_removal_saves() {
     let (status, answer) = server.command(
         &server.owner,
         json!({ "command": "update_workflow", "workflow": flow_id, "spec": spec(json!([
-            { "id": 1, "type": "ask", "agent": eka, "text": "Draft the labels." },
-            { "id": 2, "type": "ask", "agent": eka, "text": "Fix the labels." },
-            { "id": 4, "type": "ask", "agent": eka, "text": "Print the labels." },
+            { "id": 1, "type": "ask", "agent": mariam, "text": "Draft the labels." },
+            { "id": 2, "type": "ask", "agent": mariam, "text": "Fix the labels." },
+            { "id": 4, "type": "ask", "agent": mariam, "text": "Print the labels." },
             { "id": 5, "type": "approve", "text": "Did they print well?" },
         ])) }),
     );
@@ -1067,7 +1083,12 @@ fn a_webhook_flood_is_turned_away_and_the_log_has_what_got_through() {
     let hooks: Vec<&Value> = log.as_array().unwrap().iter().filter(|a| a["kind"] == "webhook").collect();
     assert_eq!(hooks.len(), 10);
     assert_eq!(hooks[0]["who"], "Webhook \u{201c}CI\u{201d}");
-    assert_eq!(hooks[9]["text"], "Put task #1 on the board: Build 0 failed", "newest first");
+    // The demo's own tasks come first, so the numbers start after them.
+    let oldest = hooks[9]["text"].as_str().unwrap();
+    assert!(
+        oldest.starts_with("Put task #") && oldest.ends_with(" on the board: Build 0 failed"),
+        "newest first: {oldest}"
+    );
 }
 
 /// Each token has its own budget of requests: one client running wild doesn't stop the others.
@@ -1104,7 +1125,7 @@ fn a_token_over_its_limit_gets_429_and_others_carry_on() {
 fn people_edit_their_own_messages_only() {
     let server = server();
     let (_, state) = server.get(&server.owner, "/api/state");
-    let docs = ids(&state, "channels", "cellar");
+    let docs = ids(&state, "channels", "docs");
     let sent = |token: &str, text: &str| {
         server.command(token, json!({ "command": "send", "channel": docs, "text": text }));
         let (_, view) = server.get(token, &format!("/api/channels/{docs}"));
@@ -1129,9 +1150,11 @@ fn people_edit_their_own_messages_only() {
 fn a_chat_exports_as_markdown_for_anyone() {
     let server = server();
     let (_, state) = server.get(&server.owner, "/api/state");
-    let docs = ids(&state, "channels", "cellar");
-    server
-        .command(&server.lela, json!({ "command": "send", "channel": docs, "text": "@Eka the weekly report, please" }));
+    let docs = ids(&state, "channels", "docs");
+    server.command(
+        &server.lela,
+        json!({ "command": "send", "channel": docs, "text": "@Mariam the weekly report, please" }),
+    );
     server.wait(docs, |_, view| {
         view["messages"].as_array().is_some_and(|m| m.iter().any(|m| m["author"]["kind"] == "agent"))
     });
@@ -1143,8 +1166,8 @@ fn a_chat_exports_as_markdown_for_anyone() {
     assert_eq!(response.status().as_u16(), 200);
     assert!(response.headers().get("content-type").unwrap().to_str().unwrap().starts_with("text/markdown"));
     let text = response.body_mut().read_to_string().unwrap();
-    assert!(text.starts_with("# #cellar\n"), "{text}");
-    assert!(text.contains("**Lela** · ") && text.contains("@Eka the weekly report, please"), "{text}");
+    assert!(text.starts_with("# #docs\n"), "{text}");
+    assert!(text.contains("**Lela** · ") && text.contains("@Mariam the weekly report, please"), "{text}");
     assert_eq!(server.get(&server.lela, "/api/channels/999/export").0, 404);
 }
 
@@ -1152,29 +1175,29 @@ fn a_chat_exports_as_markdown_for_anyone() {
 fn members_steer_the_queue_and_owners_pause() {
     let server = server();
     let (_, state) = server.get(&server.owner, "/api/state");
-    let harvest = ids(&state, "channels", "harvest");
-    let rusa = ids(&state, "agents", "Rusa");
+    let booking = ids(&state, "channels", "booking-app");
+    let giorgi = ids(&state, "agents", "Giorgi");
 
-    let pause = json!({ "command": "pause_agent", "agent": rusa, "paused": true });
+    let pause = json!({ "command": "pause_agent", "agent": giorgi, "paused": true });
     assert_eq!(server.command(&server.lela, pause.clone()).0, 403, "pausing is the owner's");
     assert_eq!(server.command(&server.owner, pause).0, 200);
-    for text in ["@Rusa write the harvest notes", "@Rusa then review them"] {
-        assert_eq!(server.command(&server.lela, json!({ "command": "send", "channel": harvest, "text": text })).0, 200);
+    for text in ["@Giorgi write the booking notes", "@Giorgi then review them"] {
+        assert_eq!(server.command(&server.lela, json!({ "command": "send", "channel": booking, "text": text })).0, 200);
     }
 
     let (_, state) = server.get(&server.lela, "/api/state");
-    let agent = state["agents"].as_array().unwrap().iter().find(|a| a["id"] == rusa).unwrap();
+    let agent = state["agents"].as_array().unwrap().iter().find(|a| a["id"] == giorgi).unwrap();
     assert_eq!(agent["paused"], true);
-    let channel = state["channels"].as_array().unwrap().iter().find(|c| c["id"] == harvest).unwrap();
-    let session = channel["sessions"].as_array().unwrap().iter().find(|s| s["agent"] == rusa).unwrap();
+    let channel = state["channels"].as_array().unwrap().iter().find(|c| c["id"] == booking).unwrap();
+    let session = channel["sessions"].as_array().unwrap().iter().find(|s| s["agent"] == giorgi).unwrap();
     let waiting = session["waiting"].as_array().unwrap();
     assert_eq!(waiting.len(), 2);
     assert_eq!((waiting[0]["kind"].as_str(), waiting[0]["from"].as_str()), (Some("message"), Some("Lela")));
     let (first, second) = (waiting[0]["id"].clone(), waiting[1]["id"].clone());
 
-    let moved = json!({ "command": "move_queued", "channel": harvest, "item": second, "up": true });
+    let moved = json!({ "command": "move_queued", "channel": booking, "item": second, "up": true });
     assert_eq!(server.command(&server.lela, moved).0, 200);
-    let cancel = json!({ "command": "cancel_queued", "channel": harvest, "item": first });
+    let cancel = json!({ "command": "cancel_queued", "channel": booking, "item": first });
     assert_eq!(server.command(&server.lela, cancel.clone()).0, 200);
     let (status, body) = server.command(&server.lela, cancel);
     assert_eq!(status, 400);
@@ -1185,22 +1208,22 @@ fn members_steer_the_queue_and_owners_pause() {
 fn owners_fork_a_chat_and_anyone_picks_a_model_for_a_message() {
     let server = server();
     let (_, state) = server.get(&server.owner, "/api/state");
-    let cellar = ids(&state, "channels", "cellar");
-    let text = json!({ "command": "send", "channel": cellar, "text": "@Eka write the harvest notes" });
+    let docs = ids(&state, "channels", "docs");
+    let text = json!({ "command": "send", "channel": docs, "text": "@Mariam write the booking notes" });
     assert_eq!(server.command(&server.lela, text).0, 200);
-    let view = server.wait(cellar, |_, v| v["messages"].as_array().is_some_and(|m| m.len() >= 2));
+    let view = server.wait(docs, |_, v| v["messages"].as_array().is_some_and(|m| m.len() >= 2));
     let first = view["messages"][0]["id"].clone();
 
-    let fork = json!({ "command": "fork_channel", "channel": cellar, "message": first });
+    let fork = json!({ "command": "fork_channel", "channel": docs, "message": first });
     assert_eq!(server.command(&server.lela, fork.clone()).0, 403, "forking makes a channel: the owner's");
     let (status, body) = server.command(&server.owner, fork);
     assert_eq!(status, 200, "{body}");
     let forked = body["outcome"]["ChannelCreated"].clone();
     let (_, state) = server.get(&server.owner, "/api/state");
-    assert!(state["channels"].as_array().unwrap().iter().any(|c| c["id"] == forked && c["name"] == "cellar-fork"));
+    assert!(state["channels"].as_array().unwrap().iter().any(|c| c["id"] == forked && c["name"] == "docs-fork"));
 
     // A model picked for one message goes with it; one for several agents is refused.
-    let unknown = json!({ "command": "send", "channel": cellar, "text": "@all hi", "model": "fake-2" });
+    let unknown = json!({ "command": "send", "channel": docs, "text": "@all hi", "model": "fake-2" });
     let (status, body) = server.command(&server.lela, unknown);
     assert_eq!(status, 400);
     assert!(body.to_string().contains("mention just one"), "{body}");
@@ -1210,14 +1233,14 @@ fn owners_fork_a_chat_and_anyone_picks_a_model_for_a_message() {
 fn owners_choose_an_agents_access_and_who_may_ask_it() {
     let server = server();
     let (_, state) = server.get(&server.owner, "/api/state");
-    let rusa = ids(&state, "agents", "Rusa");
-    let harvest = ids(&state, "channels", "harvest");
-    let agent = state["agents"].as_array().unwrap().iter().find(|a| a["id"] == rusa).unwrap().clone();
+    let giorgi = ids(&state, "agents", "Giorgi");
+    let booking = ids(&state, "channels", "booking-app");
+    let agent = state["agents"].as_array().unwrap().iter().find(|a| a["id"] == giorgi).unwrap().clone();
     assert_eq!((agent["access"].as_str(), agent["asked_by"].as_str()), (Some("ask_first"), Some("everyone")));
     let mut spec = agent.clone();
     spec["access"] = json!("full_access");
     spec["asked_by"] = json!("owners");
-    let update = json!({ "command": "update_agent", "agent": rusa, "spec": spec });
+    let update = json!({ "command": "update_agent", "agent": giorgi, "spec": spec });
     assert_eq!(server.command(&server.lela, update.clone()).0, 403, "members don't change agents");
     assert_eq!(server.command(&server.owner, update).0, 200);
     // A client from before them saves the agent without them: they stay.
@@ -1226,24 +1249,24 @@ fn owners_choose_an_agents_access_and_who_may_ask_it() {
     fields.remove("access");
     fields.remove("asked_by");
     older["instructions"] = json!("You fix failing tests, carefully.");
-    let update = json!({ "command": "update_agent", "agent": rusa, "spec": older });
+    let update = json!({ "command": "update_agent", "agent": giorgi, "spec": older });
     assert_eq!(server.command(&server.owner, update).0, 200);
 
     // Everyone sees it, so a member's composer can say why it's off.
     let (_, state) = server.get(&server.lela, "/api/state");
-    let agent = state["agents"].as_array().unwrap().iter().find(|a| a["id"] == rusa).unwrap();
+    let agent = state["agents"].as_array().unwrap().iter().find(|a| a["id"] == giorgi).unwrap();
     assert_eq!((agent["access"].as_str(), agent["asked_by"].as_str()), (Some("full_access"), Some("owners")));
     assert_eq!(agent["instructions"], "You fix failing tests, carefully.");
     let direct = agent["direct_channel"].as_i64().unwrap();
 
-    for text in ["hello", "@Rusa hello"] {
-        let channel = if text.starts_with('@') { harvest } else { direct };
+    for text in ["hello", "@Giorgi hello"] {
+        let channel = if text.starts_with('@') { booking } else { direct };
         let (status, body) =
             server.command(&server.lela, json!({ "command": "send", "channel": channel, "text": text }));
-        assert_eq!((status, body["error"].as_str()), (400, Some("Only owners may ask Rusa.")), "{body}");
+        assert_eq!((status, body["error"].as_str()), (400, Some("Only owners may ask Giorgi.")), "{body}");
     }
-    let side = json!({ "command": "ask_side_question", "channel": harvest, "agent": rusa, "text": "why?" });
-    assert_eq!(server.command(&server.lela, side).1["error"], "Only owners may ask Rusa.");
+    let side = json!({ "command": "ask_side_question", "channel": booking, "agent": giorgi, "text": "why?" });
+    assert_eq!(server.command(&server.lela, side).1["error"], "Only owners may ask Giorgi.");
     // Owners still ask, and members still read the chat, but can't fork it.
     let text = json!({ "command": "send", "channel": direct, "text": "hello" });
     assert_eq!(server.command(&server.owner, text).0, 200);
@@ -1259,20 +1282,20 @@ fn owners_choose_an_agents_access_and_who_may_ask_it() {
 fn members_answer_an_agents_plan() {
     let server = server();
     let (_, state) = server.get(&server.owner, "/api/state");
-    let cellar = ids(&state, "channels", "cellar");
-    let text = json!({ "command": "send", "channel": cellar, "text": "@Eka write the harvest notes", "plan": true });
+    let docs = ids(&state, "channels", "docs");
+    let text = json!({ "command": "send", "channel": docs, "text": "@Mariam write the booking notes", "plan": true });
     assert_eq!(server.command(&server.lela, text).0, 200);
     let view = server
-        .wait(cellar, |_, v| v["messages"].as_array().is_some_and(|m| m.iter().any(|m| m["body"]["type"] == "plan")));
+        .wait(docs, |_, v| v["messages"].as_array().is_some_and(|m| m.iter().any(|m| m["body"]["type"] == "plan")));
     let card = view["messages"].as_array().unwrap().iter().find(|m| m["body"]["type"] == "plan").unwrap();
     assert_eq!(card["body"]["state"], "proposed");
     let (_, state) = server.get(&server.lela, "/api/state");
     assert!(state["needs"].as_array().unwrap().iter().any(|n| n["kind"] == "plan"), "{}", state["needs"]);
 
     let approve =
-        json!({ "command": "answer_plan", "channel": cellar, "message": card["id"], "answer": { "kind": "approve" } });
+        json!({ "command": "answer_plan", "channel": docs, "message": card["id"], "answer": { "kind": "approve" } });
     assert_eq!(server.command(&server.lela, approve.clone()).0, 200);
-    let view = server.wait(cellar, |_, v| {
+    let view = server.wait(docs, |_, v| {
         v["messages"]
             .as_array()
             .is_some_and(|m| m.iter().any(|m| m["body"]["type"] == "plan" && m["body"]["state"] == "done"))
@@ -1291,11 +1314,11 @@ fn members_answer_an_agents_plan() {
 fn members_ask_several_and_owners_keep_one() {
     let server = server();
     let (_, state) = server.get(&server.owner, "/api/state");
-    let harvest = ids(&state, "channels", "harvest");
-    let (rusa, dato) = (ids(&state, "agents", "Rusa"), ids(&state, "agents", "Dato"));
-    let ask = json!({ "command": "send_attempts", "channel": harvest, "text": "Fix the booking test", "agents": [rusa, dato] });
+    let booking = ids(&state, "channels", "booking-app");
+    let (giorgi, tamar) = (ids(&state, "agents", "Giorgi"), ids(&state, "agents", "Tamar"));
+    let ask = json!({ "command": "send_attempts", "channel": booking, "text": "Fix the booking test", "agents": [giorgi, tamar] });
     assert_eq!(server.command(&server.lela, ask).0, 200);
-    let view = server.wait(harvest, |_, v| {
+    let view = server.wait(booking, |_, v| {
         v["messages"].as_array().is_some_and(|m| {
             m.iter().any(|m| {
                 m["body"]["type"] == "attempts"
@@ -1304,16 +1327,16 @@ fn members_ask_several_and_owners_keep_one() {
         })
     });
     let card = view["messages"].as_array().unwrap().iter().find(|m| m["body"]["type"] == "attempts").unwrap();
-    let keep = json!({ "command": "keep_attempt", "channel": harvest, "message": card["id"], "agent": dato });
+    let keep = json!({ "command": "keep_attempt", "channel": booking, "message": card["id"], "agent": tamar });
     assert_eq!(server.command(&server.lela, keep.clone()).0, 403, "keeping one is the owner's");
     assert_eq!(server.command(&server.owner, keep).0, 200);
-    let view = server.wait(harvest, |_, v| {
+    let view = server.wait(booking, |_, v| {
         v["messages"]
             .as_array()
-            .is_some_and(|m| m.iter().any(|m| m["body"]["type"] == "attempts" && m["body"]["kept"] == dato))
+            .is_some_and(|m| m.iter().any(|m| m["body"]["type"] == "attempts" && m["body"]["kept"] == tamar))
     });
-    assert!(view["messages"].as_array().unwrap().iter().any(|m| m["body"]["text"] == "Owner kept Dato's attempt."
-        || m["body"]["text"].as_str().is_some_and(|t| t.ends_with("kept Dato's attempt."))));
+    assert!(view["messages"].as_array().unwrap().iter().any(|m| m["body"]["text"] == "Owner kept Tamar's attempt."
+        || m["body"]["text"].as_str().is_some_and(|t| t.ends_with("kept Tamar's attempt."))));
 }
 
 impl Server {
@@ -1351,18 +1374,18 @@ fn download(server: &Server, token: &str, workflow: i64) -> (u16, String, String
 fn owners_download_a_workflow_as_a_file() {
     let server = server();
     let (_, state) = server.get(&server.owner, "/api/state");
-    let notes = ids(&state, "workflows", "Harvest notes");
+    let notes = ids(&state, "workflows", "Weekly notes");
     let (status, disposition, text) = download(&server, &server.owner, notes);
     assert_eq!(status, 200, "{text}");
     assert_eq!(
         disposition,
-        "attachment; filename=\"harvest-notes.rtveli-workflow.json\"; filename*=UTF-8''harvest-notes.rtveli-workflow.json"
+        "attachment; filename=\"weekly-notes.rtveli-workflow.json\"; filename*=UTF-8''weekly-notes.rtveli-workflow.json"
     );
     let file: Value = serde_json::from_str(&text).unwrap();
-    assert_eq!((file["rtveli_workflow"].clone(), file["name"].clone()), (json!(1), json!("Harvest notes")));
-    assert_eq!((file["channel"].clone(), file["trigger"]["type"].clone()), (json!("cellar"), json!("schedule")));
+    assert_eq!((file["rtveli_workflow"].clone(), file["name"].clone()), (json!(1), json!("Weekly notes")));
+    assert_eq!((file["channel"].clone(), file["trigger"]["type"].clone()), (json!("docs"), json!("schedule")));
     let agents: Vec<&Value> = file["steps"].as_array().unwrap().iter().map(|s| &s["agent"]).collect();
-    assert_eq!(agents, [&json!("Eka"), &Value::Null, &json!("Eka")], "agents by name");
+    assert_eq!(agents, [&json!("Mariam"), &Value::Null, &json!("Mariam")], "agents by name");
     assert!(file.get("enabled").is_none());
 
     assert_eq!(download(&server, &server.lela, notes).0, 403, "making workflows is the owner's");
@@ -1373,31 +1396,31 @@ fn owners_download_a_workflow_as_a_file() {
 fn owners_import_a_file_and_create_it_paused_through_create_workflow() {
     let server = server();
     let (_, state) = server.get(&server.owner, "/api/state");
-    let notes = ids(&state, "workflows", "Harvest notes");
-    let (cellar, harvest) = (ids(&state, "channels", "cellar"), ids(&state, "channels", "harvest"));
-    let eka = ids(&state, "agents", "Eka");
+    let notes = ids(&state, "workflows", "Weekly notes");
+    let (docs, booking) = (ids(&state, "channels", "docs"), ids(&state, "channels", "booking-app"));
+    let mariam = ids(&state, "agents", "Mariam");
     let (_, _, text) = download(&server, &server.owner, notes);
 
     assert_eq!(server.post_text(&server.lela, "/api/workflow-file", &text).0, 403, "members don't make workflows");
     let (status, read) = server.post_text(&server.owner, "/api/workflow-file", &text);
     assert_eq!(status, 200, "{read}");
-    assert_eq!(read["channel"], cellar, "the channel the file names");
-    assert_eq!(read["slots"], json!([{ "name": "Eka", "steps": 2 }]));
-    assert_eq!(read["suggestions"], json!([eka]));
-    let (_, elsewhere) = server.post_text(&server.owner, &format!("/api/workflow-file?channel={harvest}"), &text);
-    assert_eq!((elsewhere["channel"].clone(), elsewhere["suggestions"].clone()), (json!(harvest), json!([null])));
+    assert_eq!(read["channel"], docs, "the channel the file names");
+    assert_eq!(read["slots"], json!([{ "name": "Mariam", "steps": 2 }]));
+    assert_eq!(read["suggestions"], json!([mariam]));
+    let (_, elsewhere) = server.post_text(&server.owner, &format!("/api/workflow-file?channel={booking}"), &text);
+    assert_eq!((elsewhere["channel"].clone(), elsewhere["suggestions"].clone()), (json!(booking), json!([null])));
 
-    let matching = json!({ "file": read["file"], "channel": harvest });
+    let matching = json!({ "file": read["file"], "channel": booking });
     assert_eq!(server.post_json(&server.lela, "/api/workflow-file/match", matching.clone()).0, 403);
     let (status, matched) = server.post_json(&server.owner, "/api/workflow-file/match", matching);
-    assert_eq!((status, matched["suggestions"].clone()), (200, json!([null])), "no Eka in #harvest");
+    assert_eq!((status, matched["suggestions"].clone()), (200, json!([null])), "no Mariam in #booking-app");
 
     // The web fills its editor from the file as it does a template: agents by the picks, paused.
-    let mut spec = json!({ "name": read["file"]["name"], "channel": cellar, "trigger": read["file"]["trigger"],
+    let mut spec = json!({ "name": read["file"]["name"], "channel": docs, "trigger": read["file"]["trigger"],
         "steps": read["file"]["steps"], "enabled": false });
     for step in spec["steps"].as_array_mut().unwrap() {
         if step.get("agent").is_some() {
-            step["agent"] = json!(eka);
+            step["agent"] = json!(mariam);
         }
     }
     let (status, created) = server.command(&server.owner, json!({ "command": "create_workflow", "spec": spec }));
@@ -1407,7 +1430,7 @@ fn owners_import_a_file_and_create_it_paused_through_create_workflow() {
     let (_, state) = server.get(&server.owner, "/api/state");
     let workflow = |id: i64| state["workflows"].as_array().unwrap().iter().find(|w| w["id"] == id).unwrap().clone();
     let (original, copied) = (workflow(notes), workflow(copy));
-    assert_eq!((copied["enabled"].clone(), copied["channel"].clone()), (json!(false), json!(cellar)));
+    assert_eq!((copied["enabled"].clone(), copied["channel"].clone()), (json!(false), json!(docs)));
     assert_eq!(copied["steps"], original["steps"]);
     assert_eq!(copied["trigger"], original["trigger"]);
 }
@@ -1469,8 +1492,8 @@ fn members_run_a_workflow_from_a_step() {
 fn members_start_and_read_threads_and_owners_delete_them() {
     let server = server();
     let (_, state) = server.get(&server.owner, "/api/state");
-    let rusa = ids(&state, "agents", "Rusa");
-    let direct = state["agents"].as_array().unwrap().iter().find(|a| a["id"] == rusa).unwrap()["direct_channel"]
+    let giorgi = ids(&state, "agents", "Giorgi");
+    let direct = state["agents"].as_array().unwrap().iter().find(|a| a["id"] == giorgi).unwrap()["direct_channel"]
         .as_i64()
         .unwrap();
     let start = json!({ "command": "start_thread", "channel": direct, "text": "Look at the bookings" });

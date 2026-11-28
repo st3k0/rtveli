@@ -259,11 +259,11 @@ fn members_see_no_secrets_and_a_card_they_cant_answer() {
     assert!(member.find("secrets-intro").is_none(), "nor can they open it");
 
     // An agent that asks for a secret: the fake agent, as the owner sets it up.
-    let rusa = owner.state.core.agents().iter().find(|a| a.name() == "Rusa").map(|a| a.id).unwrap();
+    let giorgi = owner.state.core.agents().iter().find(|a| a.name() == "Giorgi").map(|a| a.id).unwrap();
     let spec =
-        owner.state.core.agent(rusa).map(|a| rtveli_core::model::AgentSpec { provider: fake(), ..a.spec.clone() });
-    owner.state.core.execute(Command::UpdateAgent { agent: rusa, spec: spec.unwrap() }).unwrap();
-    let chat = owner.state.core.direct_channel(rusa).unwrap();
+        owner.state.core.agent(giorgi).map(|a| rtveli_core::model::AgentSpec { provider: fake(), ..a.spec.clone() });
+    owner.state.core.execute(Command::UpdateAgent { agent: giorgi, spec: spec.unwrap() }).unwrap();
+    let chat = owner.state.core.direct_channel(giorgi).unwrap();
     let words = r#"mcp ask_for_secret {"name": "SENTRY_TOKEN", "why": "To read the crash reports."}"#;
     owner.state.core.execute(Command::send(chat, words)).unwrap();
     let asked = |app: &App| {

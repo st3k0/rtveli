@@ -196,6 +196,32 @@ impl Store {
         })
     }
 
+    /// Write a run as it is, with its own start, status and path: a past run put in as it went,
+    /// like the demo workspace's. Returns its id; the run's own `id` is ignored.
+    pub fn insert_run(&mut self, run: &Run) -> Result<RunId> {
+        let event_json = run.event.as_ref().map(serde_json::to_string).transpose()?;
+        self.conn
+            .prepare_cached(
+                "INSERT INTO workflow_runs (workflow_id, trigger, status, step, started_at, event, from_step) \
+                 VALUES (?1, ?2, ?3, 0, ?4, ?5, ?6)",
+            )?
+            .execute(params![
+                run.workflow.0,
+                trigger_text(run.trigger),
+                run.status.as_str(),
+                run.started_at.0,
+                event_json,
+                run.from_step.map(|s| s.0)
+            ])
+            .map_err(|e| match e.sqlite_error_code() {
+                Some(rusqlite::ErrorCode::ConstraintViolation) => StoreError::NoSuchWorkflow(run.workflow),
+                _ => e.into(),
+            })?;
+        let id = RunId(self.conn.last_insert_rowid());
+        self.update_run(&Run { id, ..run.clone() })?;
+        Ok(id)
+    }
+
     /// Save a run's status, step, threads, end and path, together, so the path never disagrees with the
     /// run. A path only grows, and only its last steps change, but every step is written so one
     /// missed save is caught up by the next.

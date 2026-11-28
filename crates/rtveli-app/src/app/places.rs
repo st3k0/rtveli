@@ -145,9 +145,9 @@ impl Places {
         })?;
         let mut problem = enable_team_tools(&mut core).err();
         if self.demo {
-            let seeded = std::env::current_exe()
-                .map_err(|e| e.to_string())
-                .and_then(|exe| demo::seed(&mut core, &exe, &self.data.join("agents")).map_err(|e| e.to_string()));
+            let seeded = std::env::current_exe().map_err(|e| e.to_string()).and_then(|exe| {
+                demo::seed(&mut core, &exe, &self.data.join("agents"), None).map_err(|e| e.to_string())
+            });
             if let Err(e) = seeded {
                 problem = Some(trf("Could not set up the demo: {error}", &[("error", &e)]));
             }
