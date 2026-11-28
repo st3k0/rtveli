@@ -8,6 +8,7 @@
 //!   channels and workflows (`RTVELI_DEMO=1` works too). Those agents are `rtveli --demo-agent`.
 //! - `cargo run -p rtveli-app -- --connect https://rtveli.example.com/#token=…` opens a server's
 //!   workspace, and remembers it for the next start. Disconnect in Settings to come back.
+//! - `rtveli --version` prints the version and exits.
 //! - `rtveli --mcp` is the team tools' MCP server, which agents start themselves. It lives in this
 //!   binary so the app is one program to ship.
 
@@ -243,6 +244,10 @@ fn main() -> ExitCode {
     match std::env::args().nth(1).as_deref() {
         Some(MCP_FLAG) => return serve_team_tools(),
         Some(demo::AGENT_FLAG) => return serve_demo_agent(),
+        Some("--version" | "-V") => {
+            println!("rtveli {}", env!("CARGO_PKG_VERSION"));
+            return ExitCode::SUCCESS;
+        }
         _ => {}
     }
     tracing_subscriber::fmt()

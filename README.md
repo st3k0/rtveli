@@ -21,6 +21,16 @@ and scan the code.
 
 ![Choosing Rusa's model: providers by their logos, their models, and effort](docs/shots/model-picker.png)
 
+## Install
+
+Download **Rtveli.dmg** from the [latest release](https://github.com/st3k0/rtveli/releases/latest),
+open it, and drag Rtveli to Applications. It runs on Macs with Apple silicon or Intel, on macOS 13
+or later. macOS blocks the first open for now, because the app isn't notarized yet: open it once,
+then press **Open Anyway** in System Settings → Privacy & Security. After that Rtveli updates itself.
+
+For a team, the server comes as an image, `ghcr.io/st3k0/rtveli-server`: see
+[docs/self-hosting.md](docs/self-hosting.md). To build Rtveli yourself, read on.
+
 ## Try the demo
 
 ```sh
@@ -795,6 +805,8 @@ cargo run -p rtveli-app -- --snap team.png --scene team
 
 `RTVELI_LOG=debug` logs what the core, the hub and agents do, including each agent program's own output.
 
+Versions, cutting a release, and the keys and certificates it uses: [docs/releasing.md](docs/releasing.md).
+
 ## Layout
 
 | Crate | Job |
@@ -838,5 +850,5 @@ How the pieces fit, and why: [docs/architecture.md](docs/architecture.md). Conve
 - **More accounts per provider** haven't been tried with a second real plan yet: the moves are tested
   against the fake agent, but whether each provider's program honours its own folder or token the
   way its docs say is still to be seen.
-- Only tested on macOS so far. The server's Docker image and systemd unit are written but not yet
-  tried on a real Linux machine.
+- Only tested on macOS so far. The server's Docker image is built on Linux for every release, but
+  neither it nor the systemd unit has been tried on a real server yet.

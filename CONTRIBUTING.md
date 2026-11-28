@@ -18,6 +18,10 @@ fixtures again; then make its tests pass.
 After changing the website (`site/`), `cd site && bun run build`
 ([site/README.md](site/README.md)).
 
+A change people will notice adds a line to the `# Next` section at the top of
+[assets/whats-new.md](assets/whats-new.md): it becomes the next release's notes. Cutting a
+release: [docs/releasing.md](docs/releasing.md).
+
 ## Conventions
 
 - **Crate boundaries.** Dependencies point app → core → {store, agents, hub} → model. The app never

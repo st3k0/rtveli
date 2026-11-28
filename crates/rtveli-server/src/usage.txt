@@ -4,6 +4,7 @@ rtveli-server: Rtveli for a team, on a server.
   rtveli-server [--data DIR] invite NAME
   rtveli-server [--data DIR] link NAME
   rtveli-server [--data DIR] backup FOLDER
+  rtveli-server --version
 
   --listen ADDR      where to listen (default 127.0.0.1:7420; 0.0.0.0:7420 for other machines,
                      behind HTTPS)

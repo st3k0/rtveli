@@ -7,17 +7,23 @@ signed in there.
 
 ## With Docker
 
+Each release publishes the server as an image, for amd64 and arm64:
+`ghcr.io/st3k0/rtveli-server`, tagged with its version (`0.2.0`), its minor version (`0.2`, the
+newest 0.2.x) and `latest`.
+
 ```sh
-docker build -t rtveli .
 docker run -d --name rtveli --restart unless-stopped \
   -p 127.0.0.1:7420:7420 \
   -v rtveli-data:/data -v rtveli-home:/home/rtveli -v rtveli-work:/work \
-  rtveli rtveli-server --listen 0.0.0.0:7420 --data /data \
+  ghcr.io/st3k0/rtveli-server:latest rtveli-server --listen 0.0.0.0:7420 --data /data \
     --public-url https://rtveli.example.com --owner Mirian
 docker logs rtveli                    # your owner link, printed on the first start
 docker exec -it rtveli claude         # sign Claude Code in, once
 docker exec -it rtveli codex login    # sign Codex in, once
 ```
+
+To build the image yourself instead, from a checkout, run `docker build -t rtveli .` and use
+`rtveli` in place of `ghcr.io/st3k0/rtveli-server:latest` above.
 
 The image has Node (for Claude Code's and Gemini's adapters), git, the `claude` and `codex` CLIs, and
 the DejaVu fonts, for the labels in the diagrams the server draws as pictures for the iOS app.
@@ -167,8 +173,23 @@ environment, so a variable set for the service reaches any agent with that serve
 
 ## Upgrading and backups
 
-Stop the server, replace the binary (or rebuild the image), start it again. Migrations run on start;
-a database newer than the build is refused, never changed.
+`rtveli-server --version` says which version is running (`docker exec rtveli rtveli-server
+--version` in Docker). What each release brings is on the
+[releases page](https://github.com/st3k0/rtveli/releases).
+
+With the published image, pull the new tag, then remove the container and start it again with the
+same `docker run` and the new tag; the volumes keep the workspace and the sign-ins:
+
+```sh
+docker pull ghcr.io/st3k0/rtveli-server:latest
+docker rm -f rtveli
+docker run -d --name rtveli …         # as before
+```
+
+Otherwise, stop the server, replace the binary (or rebuild the image), start it again.
+
+Either way, migrations run on start, and a database newer than the server is refused, never
+changed.
 
 To back up, run `rtveli-server --data DIR backup /backups/rtveli-2026-11-09` (a new folder), while the
 server runs or not: it copies the database consistently and the attached files, with a README on
