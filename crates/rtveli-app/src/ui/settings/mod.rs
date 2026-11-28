@@ -13,12 +13,13 @@ pub(in crate::ui) mod secrets;
 use rtveli_core::Place;
 use rtveli_core::model::ProviderKind;
 use rtveli_i18n::{mark, tr, trf, trn};
-use rune::{El, col, icon, row, text};
-use rune_kit::{Button, ButtonVariant, Kit, Spinner, TextInput};
+use rune::{El, ScrollSpec, col, icon, row, spacer, text};
+use rune_kit::{Button, ButtonVariant, Kit, Markdown, ScrollBar, Spinner, TextInput};
 
 use super::style::{self, L, M, S};
-use super::{avatar, form, header_bar, icons, logos, rules, sidebar, tidy_path};
-use crate::app::{App, Pane, SettingsTab, hint, short_label};
+use super::{avatar, form, header_bar, icons, logos, rules, sidebar, tidy_path, time};
+use crate::app::{App, Pane, SettingsTab, UpdateState, hint, short_label};
+use rtveli_core::model::Timestamp;
 
 pub fn view(app: &App, k: &Kit) -> El {
     let tab = shown(app);
@@ -527,15 +528,26 @@ fn permission_rules(app: &App, k: &Kit) -> El {
     section(mark("Permission rules"), body, k)
 }
 
-/// Rtveli's version, and where it keeps this computer's workspace.
+/// Rtveli's version, whether a newer one is out, and where it keeps this computer's workspace.
 fn about(app: &App, k: &Kit) -> El {
-    let mut body = card(k).child(
-        row()
-            .gap(10.0)
-            .center_y()
-            .child(sidebar::logo(24.0))
-            .child(text(format!("Rtveli {}", env!("CARGO_PKG_VERSION"))).font(k.ty.ui_medium).color(k.c.text_base)),
-    );
+    let mut head = row()
+        .key("about-version")
+        .w_full()
+        .gap(10.0)
+        .center_y()
+        .child(sidebar::logo(24.0))
+        .child(text(format!("Rtveli {}", env!("CARGO_PKG_VERSION"))).font(k.ty.ui_medium).color(k.c.text_base))
+        .child(spacer());
+    if let Some(button) = update_button(app, k) {
+        head = head.child(button);
+    }
+    let mut body = card(k).child(col().w_full().gap(6.0).child(head).child(update_status(app, k)));
+    if app.updates.confirm && app.agents_at_work() {
+        body = body.child(update_confirm(k));
+    }
+    if let UpdateState::Ready { version, notes } = &app.updates.state {
+        body = body.child(update_notes(version, notes, k));
+    }
     if let Some(places) = &app.places {
         body = body.child(
             text(trf("This computer's workspace is in {folder}.", &[("folder", &tidy_path(places.data()))]))
@@ -559,4 +571,123 @@ fn about(app: &App, k: &Kit) -> El {
             .w_full(),
     );
     section(mark("Rtveli"), body, k)
+}
+
+/// The one button beside the version: look for a new one, or restart into the one that's ready.
+fn update_button(app: &App, k: &Kit) -> Option<El> {
+    let check = |label: String, busy: bool| {
+        Button::new(label)
+            .variant(ButtonVariant::Neutral)
+            .disabled(busy)
+            .on_press(App::check_for_updates)
+            .build(k)
+            .key("update-check")
+    };
+    let restart = |busy: bool| {
+        Button::new(tr("Restart to update"))
+            .variant(ButtonVariant::Submit)
+            .disabled(busy)
+            .on_press(App::restart_to_update)
+            .build(k)
+            .key("update-restart")
+    };
+    Some(match &app.updates.state {
+        UpdateState::NotHere | UpdateState::Stuck => return None,
+        UpdateState::Ready { .. } if app.updates.confirm && app.agents_at_work() => return None,
+        // Pressed again after a failed install, it tries the same download again.
+        UpdateState::Ready { .. } => restart(false),
+        UpdateState::Installing { .. } => restart(true),
+        UpdateState::Failed(_) => check(tr("Try again"), false),
+        UpdateState::Checking | UpdateState::Downloading { .. } => check(tr("Check for updates"), true),
+        UpdateState::Idle | UpdateState::UpToDate { .. } => check(tr("Check for updates"), false),
+    })
+}
+
+/// Where updating stands, in a line under the version.
+fn update_status(app: &App, k: &Kit) -> El {
+    let (line, color) = match &app.updates.state {
+        UpdateState::Idle if app.prefs.check_updates => {
+            (tr("Rtveli looks for a new version once a day."), k.c.text_muted)
+        }
+        UpdateState::Idle => (tr("Automatic checks are off."), k.c.text_muted),
+        UpdateState::Checking => (tr("Checking for updates…"), k.c.text_muted),
+        UpdateState::UpToDate { at } => {
+            (trf("Up to date. Checked {when}.", &[("when", &time::ago(*at, Timestamp::now()))]), k.c.text_muted)
+        }
+        UpdateState::Downloading { version } => {
+            (trf("Downloading Rtveli {version}…", &[("version", version)]), k.c.text_muted)
+        }
+        UpdateState::Ready { .. } if app.updates.install_error.is_some() => {
+            (app.updates.install_error.clone().unwrap_or_default(), k.c.warning.fg)
+        }
+        UpdateState::Ready { version, .. } => (
+            trf("Rtveli {version} is ready. Restarting installs it and reopens the window.", &[("version", version)]),
+            k.c.text_muted,
+        ),
+        UpdateState::Installing { version } => {
+            (trf("Installing Rtveli {version}…", &[("version", version)]), k.c.text_muted)
+        }
+        UpdateState::Failed(why) => (why.clone(), k.c.warning.fg),
+        UpdateState::NotHere => (tr("This copy was built from source; it doesn't update itself."), k.c.text_muted),
+        UpdateState::Stuck => (
+            tr("Move Rtveli to your Applications folder, then open it from there, to keep it up to date."),
+            k.c.text_muted,
+        ),
+    };
+    text(line).key("update-status").font(k.ty.small).color(color).wrap().w_full()
+}
+
+/// Restarting would stop agents at work: asked first.
+fn update_confirm(k: &Kit) -> El {
+    row()
+        .key("update-confirm")
+        .w_full()
+        .gap(8.0)
+        .center_y()
+        .child(
+            text(tr("Agents are at work. Restarting stops them mid-task."))
+                .font(k.ty.small)
+                .color(k.c.warning.fg)
+                .wrap()
+                .grow(1.0)
+                .shrink(),
+        )
+        .child(
+            Button::new(tr("Cancel"))
+                .variant(ButtonVariant::GhostMuted)
+                .on_press(App::cancel_restart_to_update)
+                .build(k)
+                .key("update-cancel"),
+        )
+        .child(
+            Button::new(tr("Stop and restart"))
+                .variant(ButtonVariant::Danger)
+                .on_press(App::stop_and_restart_to_update)
+                .build(k)
+                .key("update-confirm-yes"),
+        )
+}
+
+/// What's new in the version that's ready, from its release notes.
+fn update_notes(version: &str, notes: &str, k: &Kit) -> El {
+    let body = Markdown::new(notes.to_string()).style(super::markdown_style(k)).build(k);
+    col()
+        .w_full()
+        .gap(S)
+        .child(style::separator(k))
+        .child(
+            text(trf("New in Rtveli {version}", &[("version", version)])).font(k.ty.small_medium).color(k.c.text_base),
+        )
+        .child(
+            col()
+                .key("update-notes")
+                .w_full()
+                // Padded inside what scrolls, so the end keeps its margin.
+                .child(col().w_full().pr(S).pb(S).child(body))
+                .scroll(ScrollSpec { stick_bottom: false })
+                .shrink()
+                .min_h(0.0)
+                .max_h(240.0)
+                .scroll_bar(k),
+        )
 }

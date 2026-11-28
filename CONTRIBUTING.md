@@ -31,7 +31,8 @@ release: [docs/releasing.md](docs/releasing.md).
   `rtveli-core` only (and on the server in its tests). The app depends on the server's library for
   one thing, serving its own core to phones (`app/phones.rs`): nothing else in the app imports it,
   and the server never depends on the app. `rtveli-i18n` is a leaf (no Rtveli dependencies), so any
-  crate may use it: the model does, to `mark` words it gives clients to show.
+  crate may use it: the model does, to `mark` words it gives clients to show. `rtveli-update` is a
+  leaf too, used only by the app, to update itself.
 - **The app reads a `Workspace`, not a `Core`.** Add a read to the `Workspace` trait (and to
   `Snapshot`, so a server sends it) rather than reaching for `Core`; `Workspace::local()` is for
   previews, tests, and what only this computer's workspace can do: being shared with phones.

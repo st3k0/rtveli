@@ -63,24 +63,21 @@ pub fn view(app: &App, k: &Kit) -> El {
             App::open_settings,
             k,
         ))
-        .child(slot(
-            super::style::menu_trigger(
-                "help",
-                app.help_menu,
-                tile(
-                    "rail-help",
-                    &tr("Help"),
-                    icon(&icons::CIRCLE_HELP, 20.0).color(if app.help_menu { k.c.text_base } else { k.c.text_muted }),
-                    app.help_menu,
-                    App::toggle_help_menu,
-                    k,
-                ),
-                k,
-            ),
-            app.help_menu,
-            k,
-        ))
+        .child(slot(super::style::menu_trigger("help", app.help_menu, help_tile(app, k), k), app.help_menu, k))
         .child(row().w(WIDTH).justify_center().child(super::topbar::workspace_tile(app, k)))
+}
+
+/// ? : the help menu, with a dot when a new version is ready and the person hasn't been told.
+fn help_tile(app: &App, k: &Kit) -> El {
+    let color = if app.help_menu { k.c.text_base } else { k.c.text_muted };
+    let mut face = el().size(20.0, 20.0).child(icon(&icons::CIRCLE_HELP, 20.0).color(color).absolute(0.0, 0.0));
+    let mut label = tr("Help");
+    if let Some(version) = app.update_ready().filter(|_| app.update_unseen()) {
+        let dot = super::dot(k.c.info.fg, super::style::DOT).border(2.0, k.c.bg_deep).absolute(13.0, -1.0);
+        face = face.child(dot.key("rail-help-update"));
+        label = trf("Help — Rtveli {version} is ready", &[("version", version)]);
+    }
+    tile("rail-help", &label, face, app.help_menu, App::toggle_help_menu, k)
 }
 
 /// + : a menu of what can be made.

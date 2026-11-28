@@ -22,12 +22,16 @@ rtveli-core = { path = "crates/rtveli-core" }
 rtveli-server = { path = "crates/rtveli-server" }
 rtveli-remote = { path = "crates/rtveli-remote" }
 rtveli-i18n = { path = "crates/rtveli-i18n" }
+# A leaf: the desktop app updates itself with it, and nothing else depends on it.
+rtveli-update = { path = "crates/rtveli-update" }
 
 # Rune is pre-release: pin one `dev` commit and upgrade on purpose (both crates at the same rev).
 rune = { git = "https://github.com/anomalyco/rune", rev = "2a1d6caf9d73c02cfe18662ed169fe562b8e7e0e" }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "2a1d6caf9d73c02cfe18662ed169fe562b8e7e0e", features = ["markdown", "mermaid", "math"] }
 
 axum = { version = "0.8", features = ["ws"] }
+# Reading an update's signature and the key it's checked with. Already in the tree.
+base64 = "0.22"
 directories = "6"
 notify-rust = "4"
 qrcodegen = "1.8"
@@ -40,6 +44,8 @@ sha2 = "0.11"
 # Unpacking Browse's release archive (a .tgz), which Rtveli downloads itself.
 flate2 = "1"
 tar = { version = "0.4", default-features = false }
+# Comparing the running version with the newest release's. Already in the tree.
+semver = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 shell-words = "1"

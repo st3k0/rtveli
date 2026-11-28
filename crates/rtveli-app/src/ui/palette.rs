@@ -120,6 +120,8 @@ fn line(app: &App, i: usize, item: &Item, chosen: bool, k: &Kit) -> El {
         Target::Settings => glyph(&icons::SETTINGS, k),
         Target::ToggleLeft => glyph(&icons::PANEL_LEFT, k),
         Target::ToggleRight => glyph(&icons::PANEL_RIGHT, k),
+        Target::CheckUpdates => glyph(&icons::INFO, k),
+        Target::RestartToUpdate => glyph(&icons::DOWNLOAD, k),
     };
     let title = match &item.target {
         Target::Message(hit) => matched(hit, k),

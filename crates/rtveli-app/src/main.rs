@@ -60,6 +60,8 @@ fn init() -> App {
     app.opener = Opener::System;
     // Phones paired before come back when the switch was left on.
     app.resume_phones();
+    // A Mac app from a release looks for new versions; a build from source doesn't.
+    app.start_updates();
     if app.first_run() {
         app.check_programs();
     }
@@ -144,10 +146,23 @@ fn setup(app: &mut App, wake: rune::Waker) {
 fn poll(app: &mut App, time: f64, tx: &mut Tx) -> bool {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     start_pages(app);
-    let changed = app.poll();
+    let mut changed = app.poll();
     // What's typed is kept a moment after typing stops: the window wakes then to write it.
     if let Some(wait) = app.keep_drafts_soon(time) {
         tx.wake_after(wait);
+    }
+    // A look for a new version, when one is due; the window wakes to ask again.
+    let (looked, wait) = app.updates_soon();
+    changed |= looked;
+    if let Some(wait) = wait {
+        tx.wake_after(wait);
+    }
+    // Restart to update put the new version in place: quit, and start again (the same arguments,
+    // so `--demo` stays), opening the new bundle at the same path once this process has exited.
+    // Quitting skips `on_close`, so drafts are kept first.
+    if app.take_relaunch() {
+        app.closing();
+        tx.relaunch();
     }
     changed
 }

@@ -52,6 +52,7 @@ mod suggest;
 mod tasks;
 mod templates;
 mod threads;
+pub mod update;
 mod workflow;
 pub mod workflow_canvas;
 mod workflow_tools;
@@ -85,6 +86,7 @@ pub use suggest::Suggestion;
 pub use tasks::{Import, TaskForm};
 pub use templates::templates as offered_templates;
 pub use threads::{Opened, ThreadItem, ThreadPane};
+pub use update::{UpdateState, Updates};
 pub use workflow::{StepFields, StepType, WORKFLOW_HOOK_COPIED, When, WorkflowEditor};
 pub use workflow_canvas::{CanvasDrag, Node, Selected};
 
@@ -366,6 +368,8 @@ pub struct App {
     logos: RefCell<HashMap<(&'static str, u32), rune::Image>>,
     /// How the window looks and behaves on this computer.
     pub prefs: Prefs,
+    /// Rtveli updating itself.
+    pub updates: Updates,
 }
 
 /// Something removed for good from a list, which takes two presses: the first only asks.
@@ -502,6 +506,7 @@ impl App {
             details_closed: HashSet::new(),
             settings_tab: SettingsTab::default(),
             prefs: Prefs::default(),
+            updates: Updates::default(),
             hovered: None,
             menu: None,
             copied: None,
@@ -587,6 +592,7 @@ impl App {
         // Agents' page tools wait for the browser panel, which is this window's.
         changed |= self.take_page_calls();
         changed |= self.expire_page_calls();
+        changed |= self.take_update_news();
         for (ticket, answer) in self.core.answers() {
             if let Some(followup) = self.pending.remove(&ticket) {
                 self.answered(followup, answer);
@@ -959,6 +965,9 @@ impl App {
         self.settings_tab = tab;
         self.language_menu = false;
         self.look_at_browse(tab);
+        if tab == SettingsTab::About {
+            self.see_update();
+        }
         self.confirming = None;
         self.reset_secrets();
         if tab == SettingsTab::Workspace {

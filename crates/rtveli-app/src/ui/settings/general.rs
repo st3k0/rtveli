@@ -1,4 +1,5 @@
-//! General settings: how the window looks, how big its text is, and whether it notifies.
+//! General settings: how the window looks, how big its text is, whether it notifies, and whether
+//! it looks for new versions.
 
 use rtveli_i18n::{mark, tr};
 use rune::{El, el, row};
@@ -12,7 +13,12 @@ use crate::ui::style;
 const LANGUAGE_W: f32 = 220.0;
 
 pub fn view(app: &App, k: &Kit) -> Vec<El> {
-    vec![appearance(app, k), language(app, k), notifications(app, k)]
+    let mut parts = vec![appearance(app, k), language(app, k), notifications(app, k)];
+    // A build from source has nothing to look for, nor a copy that can't replace itself.
+    if app.updates_offered() {
+        parts.push(updates(app, k));
+    }
+    parts
 }
 
 /// The language list, open over the page.
@@ -171,4 +177,23 @@ fn notifications(app: &App, k: &Kit) -> El {
         k,
     );
     section(mark("Notifications"), style::card_list(vec![row], k), k)
+}
+
+/// Whether to look for a new version once a day.
+fn updates(app: &App, k: &Kit) -> El {
+    let on = app.prefs.check_updates;
+    let switch = Switch::new(on)
+        .on_toggle(move |s: &mut App| s.set_check_updates(!on))
+        .build(k)
+        .key("auto-update")
+        .label(tr("Check for updates automatically"));
+    let row = style::setting_row(
+        "setting-auto-update".into(),
+        tr("Check for updates automatically"),
+        tr("Once a day. A new version downloads in the background and installs only when you press Restart to \
+            update."),
+        switch,
+        k,
+    );
+    section(mark("Updates"), style::card_list(vec![row], k), k)
 }

@@ -22,6 +22,8 @@ rtveli-hub.workspace = true
 rtveli-remote.workspace = true
 # The same API the server speaks, served from this window's core while phones may connect.
 rtveli-server.workspace = true
+# Updating itself from GitHub Releases, on a Mac.
+rtveli-update.workspace = true
 rune.workspace = true
 rune-kit.workspace = true
 serde.workspace = true

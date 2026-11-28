@@ -36,6 +36,10 @@ rtveli-remote           │           rtveli-server
   client. See [Server](#server).
 - **remote** is a server's workspace for the app: the server's state, mirrored behind the same
   `Workspace` trait. See [The desktop app on a server](#the-desktop-app-on-a-server).
+- **update** is how the app updates itself on a Mac, a leaf with no Rtveli dependencies: it reads the
+  newest release's list from GitHub, downloads the app's archive, checks its size, checksum and
+  Ed25519 signature before unpacking anything, then swaps the app's bundle for the new one and opens
+  it once the old one has quit.
 
 ## The core's contract
 
@@ -993,6 +997,32 @@ client of a running Rtveli: `rtveli-server`, or the desktop app with "Let phones
 - **A walkthrough** (`RtveliUITests`) drives the real app against a demo workspace, a server's or
   the desktop app's: sign in, a streamed turn with a handoff, a permission question, a workflow's
   approval. It needs one running, so it's skipped unless given a link.
+
+## Updating the Mac app
+
+Only a program inside an app bundle (`Rtveli.app`) updates itself; one `cargo run` builds says it
+was built from source. One that can't replace itself (opened from the disk image, from where macOS
+keeps an app it hasn't moved apart, App Translocation, or from a folder it can't write to) asks to
+be moved to Applications and downloads nothing (`rtveli_update::replaceable`). A minute after it
+opens, unless it looked less than a day ago, and then once a day by the computer's clock, sleep
+included (the last look is kept in `prefs.json`; Settings → General turns this off), the app reads the latest release's `latest.json` from GitHub (`RTVELI_UPDATE_URL` points it elsewhere,
+for trying updates locally). The list names the version, its notes and, for each kind of Mac, an
+archive of `Rtveli.app` with its size, SHA-256 and an Ed25519 signature. `rtveli-update` downloads
+the archive, checks all three before unpacking anything, unpacks it once to make sure it's the
+release, and keeps only the archive, in the data folder's `updates`; it refuses links, anything outside `Rtveli.app`, and a bundle whose version isn't the one the list
+named, so an older signed archive can't pass for a newer one. The public key is a constant in the
+crate; the private key lives only in the release workflow's secret, so whoever controls the
+download can't make the app install anything else.
+
+Nothing installs until **Restart to update** (asking first if agents here are at work). On the
+update thread, so the window stays live, the kept archive is read back and its size, checksum,
+signature and version checked again (hours may have passed since it came), then unpacked afresh
+beside the running app (`Rtveli.app.new`, on the same disk); two renames swap them, keeping the old
+copy as `Rtveli.app.old` and putting it back if the second rename fails. A failure leaves the
+archive to try again and shows why in Settings → About, wherever Restart was pressed. Once the new
+bundle is in place the app quits through Rune's `Tx::relaunch`, which opens the bundle again with
+the same arguments (`open -n`) once this process has exited; the next start removes the old copy
+and `updates`.
 
 ## Agents on branches of their own
 

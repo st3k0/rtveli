@@ -26,6 +26,7 @@ mod secrets;
 mod split;
 mod threads;
 mod triggers;
+mod update;
 mod workflow_kinds;
 mod workflow_tools;
 
@@ -150,6 +151,22 @@ fn every_scene_lays_out_its_parts() {
         &preview(scenes::phones),
         &["phones-switch", "phones-warning", "phones-address", "phone-1", "phone-2", "phone-pair", "phone-code"],
     );
+    assert_on_screen(&preview(scenes::settings), &["setting-notifications", "setting-auto-update", "auto-update"]);
+    assert_on_screen(&preview(scenes::about_up_to_date), &["about-version", "update-status", "update-check"]);
+    assert_on_screen(&preview(scenes::about_update_ready), &["update-status", "update-restart", "update-notes"]);
+    assert_on_screen(
+        &preview(scenes::about_update_busy),
+        &["update-confirm", "update-cancel", "update-confirm-yes", "update-notes"],
+    );
+    assert_on_screen(&preview(scenes::about_update_failed), &["update-status", "update-check"]);
+    assert_on_screen(&preview(scenes::about_update_source), &["update-status"]);
+    assert_on_screen(&preview(scenes::about_update_installing), &["update-status", "update-restart"]);
+    assert_on_screen(
+        &preview(scenes::about_update_install_failed),
+        &["update-status", "update-restart", "update-notes"],
+    );
+    assert_on_screen(&preview(scenes::about_update_move), &["update-status"]);
+    assert_on_screen(&preview(scenes::update_notice), &["rail-help-update", "help-update", "help-whats-new"]);
 }
 
 #[test]
@@ -3778,8 +3795,15 @@ fn every_scroller_reaches_its_end() {
     let mut cases: Vec<Case> = scenes::SCENES
         .iter()
         .filter(|(name, _)| {
-            !matches!(*name, "model-picker" | "palette" | "shortcuts" | "workflow-kinds-narrow" | "workflow-fields")
-                && !name.ends_with("-menu")
+            !matches!(
+                *name,
+                "model-picker"
+                    | "palette"
+                    | "shortcuts"
+                    | "workflow-kinds-narrow"
+                    | "workflow-fields"
+                    | "update-notice"
+            ) && !name.ends_with("-menu")
         })
         .map(|&(name, scene)| (name.to_string(), Box::new(scene) as Box<dyn Fn(&mut App)>))
         .collect();
@@ -3816,9 +3840,11 @@ fn every_scroller_reaches_its_end() {
             let Some(scroller) = elements.iter().find(|e| e.key.as_deref() == Some(key.as_str())) else { continue };
             let bottom = scroller.visible[1] + scroller.visible[3];
             let inside = format!("{}/", scroller.path);
-            // What the content wrapper holds: two levels in, past the padding.
+            // What the content wrapper holds: two levels in, past the padding. A scroller inside
+            // it (an update's notes in About) clips its own content, and isn't this one's.
             let content = |e: &&rune::ElementInfo| {
-                e.path.strip_prefix(&inside).is_some_and(|rest| rest.contains('/')) && !e.exiting
+                e.path.strip_prefix(&inside).is_some_and(|rest| rest.contains('/') && !rest.contains("-scroll-area/"))
+                    && !e.exiting
             };
             let short: Vec<String> = elements
                 .iter()
