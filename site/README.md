@@ -67,21 +67,20 @@ the team section, under the list of platforms, on the Get Rtveli page and in the
 
 ## Put it online
 
-The repository's `vercel.json` already says how to install, build and serve the site.
-
-**Vercel:** Add New → Project, import this repository, and accept the defaults. A push builds
-when `site/`, `docs/shots/`, `assets/logo/` or `vercel.json` changed since the branch's last
-successful deployment (`main` goes live, other branches get a preview); others are skipped. It
-builds anyway when the branch has no deployment yet, or when the last deployed commit is too old
-to be in the copy of the repository Vercel downloads.
-
-**Netlify, Cloudflare Pages or another static host:** use these settings.
+The repository holds no host's settings; set these in the host's project settings:
 
 | Setting | Value |
 | --- | --- |
 | Install command | `cd site && bun install --frozen-lockfile` |
 | Build command | `cd site && bun run build` |
 | Output folder | `site/dist/client` |
+| Root folder | the repository's root (leave it empty) |
 
 The build needs the whole repository, not only `site/`, because the pictures come from
 `docs/shots/` and `assets/logo/`.
+
+The build writes the Get Rtveli page as `get/index.html` and a `404.html`, which static hosts
+serve at `/get` and for missing pages without extra settings.
+
+On Vercel, choose "Other" as the framework preset, and turn on the override for each command and
+the output folder in Build and Output Settings.
