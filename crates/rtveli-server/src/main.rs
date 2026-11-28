@@ -61,6 +61,10 @@ fn main() -> ExitCode {
             println!("{}", include_str!("usage.txt"));
             return ExitCode::SUCCESS;
         }
+        Some("--version" | "-V") => {
+            println!("rtveli-server {}", env!("CARGO_PKG_VERSION"));
+            return ExitCode::SUCCESS;
+        }
         _ => {}
     }
     tracing_subscriber::fmt()

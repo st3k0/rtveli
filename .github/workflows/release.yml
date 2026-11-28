@@ -1,0 +1,253 @@
+name: Release
+
+# A tag `v0.2.0` releases Cargo.toml's version 0.2.0: the Mac app (a disk image to install, and
+# the archive and release list the app updates itself from) and the server's image on GHCR.
+# `v0.2.0-rc.1` builds the same as a prerelease, which installed apps never update to and which
+# doesn't move the image's `latest`. docs/releasing.md says how to cut one.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: version and notes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      cargo-version: ${{ steps.version.outputs.cargo-version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: version
+        name: The tag names Cargo.toml's version
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          base="${tag%%-*}"
+          cargo=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          if [ "$base" != "$cargo" ]; then
+            echo "::error::The tag $GITHUB_REF_NAME doesn't match Cargo.toml's version $cargo. Run tools/release.sh first."
+            exit 1
+          fi
+          echo "version=$tag" >> "$GITHUB_OUTPUT"
+          echo "cargo-version=$cargo" >> "$GITHUB_OUTPUT"
+          if [ "$tag" != "$base" ]; then echo "prerelease=true" >> "$GITHUB_OUTPUT"; else echo "prerelease=false" >> "$GITHUB_OUTPUT"; fi
+      - name: The release notes, from What's new
+        run: |
+          cargo=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          if [ "$(grep -m1 '^# ' assets/whats-new.md)" != "# $cargo" ]; then
+            echo "::error::assets/whats-new.md doesn't start with \"# $cargo\". Run tools/release.sh first."
+            exit 1
+          fi
+          # The top section, without its heading.
+          awk 'NR > 1 && /^# / { exit } NR > 1 { print }' assets/whats-new.md > notes.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: notes
+          path: notes.md
+
+  mac:
+    name: Mac app
+    needs: check
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      HAS_DEVELOPER_ID: ${{ secrets.MACOS_CERTIFICATE != '' }}
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ hashFiles('Cargo.toml') }}
+      - name: Build for Apple silicon and Intel, as one program
+        run: |
+          cargo build --release --locked -p rtveli-app --target aarch64-apple-darwin
+          cargo build --release --locked -p rtveli-app --target x86_64-apple-darwin
+          lipo -create -output target/rtveli \
+            target/aarch64-apple-darwin/release/rtveli \
+            target/x86_64-apple-darwin/release/rtveli
+      - name: Third-party notices
+        run: |
+          cargo install cargo-about --locked
+          cargo about generate -c deploy/licenses/about.toml deploy/licenses/about.hbs -o target/THIRD_PARTY_LICENSES.txt
+      - name: Developer ID certificate
+        if: env.HAS_DEVELOPER_ID == 'true'
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/release.keychain-db"
+          password=$(openssl rand -hex 16)
+          echo "$MACOS_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -k "$password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          identity=$(security find-identity -v -p codesigning "$keychain" | sed -n 's/.*"\(Developer ID Application: .*\)"/\1/p' | head -1)
+          [ -n "$identity" ] || { echo "::error::No Developer ID Application identity in MACOS_CERTIFICATE."; exit 1; }
+          echo "MACOS_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+      - name: Rtveli.app and Rtveli.dmg
+        env:
+          THIRD_PARTY_LICENSES: target/THIRD_PARTY_LICENSES.txt
+        run: tools/bundle-mac.sh target/rtveli target/macos
+      - name: Notarize
+        if: env.HAS_DEVELOPER_ID == 'true'
+        env:
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          if [ -z "$APPLE_API_KEY" ] || [ -z "$APPLE_API_KEY_ID" ] || [ -z "$APPLE_API_ISSUER" ]; then
+            echo "::error::MACOS_CERTIFICATE is set, so the app is signed for notarizing, but APPLE_API_KEY, APPLE_API_KEY_ID or APPLE_API_ISSUER isn't. Set all five (docs/releasing.md)."
+            exit 1
+          fi
+          echo "$APPLE_API_KEY" > "$RUNNER_TEMP/notary.p8"
+          xcrun notarytool submit target/macos/Rtveli.dmg \
+            --key "$RUNNER_TEMP/notary.p8" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER" --wait
+          xcrun stapler staple target/macos/Rtveli.dmg
+          xcrun stapler staple target/macos/Rtveli.app
+      - name: The archive the app updates itself from
+        # Without the Mac's extended attributes: they'd come out as stray ._ files.
+        run: COPYFILE_DISABLE=1 tar --no-mac-metadata -czf target/macos/Rtveli.app.tar.gz -C target/macos Rtveli.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac
+          path: |
+            target/macos/Rtveli.dmg
+            target/macos/Rtveli.app.tar.gz
+
+  image:
+    name: server image (${{ matrix.arch }})
+    needs: check
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/${{ matrix.arch }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.description=Rtveli for a team, on a server
+            org.opencontainers.image.licenses=MIT
+            org.opencontainers.image.version=${{ needs.check.outputs.version }}
+          outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/rtveli-server,push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.arch }}
+      - run: mkdir -p digests && touch "digests/${DIGEST#sha256:}"
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: digest-${{ matrix.arch }}
+          path: digests/*
+
+  image-tags:
+    name: server image
+    needs: [check, image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: digest-*
+          path: digests
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: One image for both, tagged
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+          PRERELEASE: ${{ needs.check.outputs.prerelease }}
+        run: |
+          image="ghcr.io/${{ github.repository_owner }}/rtveli-server"
+          tags="-t $image:$VERSION"
+          if [ "$PRERELEASE" = "false" ]; then
+            tags="$tags -t $image:${VERSION%.*} -t $image:latest"
+          fi
+          docker buildx imagetools create $tags $(cd digests && printf "$image@sha256:%s " *)
+          docker buildx imagetools inspect "$image:$VERSION"
+
+  publish:
+    name: GitHub release
+    needs: [check, mac, image-tags]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Sign the update and write the release list
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          # The app's own version, as its Info.plist says it: a release candidate's is the version
+          # it's a candidate for.
+          VERSION: ${{ needs.check.outputs.cargo-version }}
+        run: |
+          [ -n "$UPDATE_SIGNING_KEY" ] || { echo "::error::UPDATE_SIGNING_KEY isn't set; docs/releasing.md says how to make it."; exit 1; }
+          printf '%s\n' "$UPDATE_SIGNING_KEY" > "$RUNNER_TEMP/update.pem"
+          archive=dist/Rtveli.app.tar.gz
+          signature=$(openssl pkeyutl -sign -rawin -inkey "$RUNNER_TEMP/update.pem" -in "$archive" | base64 -w0)
+          rm "$RUNNER_TEMP/update.pem"
+          jq -n \
+            --arg version "$VERSION" \
+            --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --rawfile notes dist/notes.md \
+            --arg url "https://github.com/${{ github.repository }}/releases/download/$GITHUB_REF_NAME/Rtveli.app.tar.gz" \
+            --argjson size "$(stat -c %s "$archive")" \
+            --arg sha256 "$(sha256sum "$archive" | cut -d' ' -f1)" \
+            --arg signature "$signature" \
+            '{version: $version, date: $date, notes: $notes,
+              targets: {"macos-universal": {url: $url, size: $size, sha256: $sha256, signature: $signature}}}' \
+            > dist/latest.json
+          cat dist/latest.json
+      - name: Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PRERELEASE: ${{ needs.check.outputs.prerelease }}
+        run: |
+          flags=""
+          [ "$PRERELEASE" = "true" ] && flags="--prerelease"
+          gh release create "$GITHUB_REF_NAME" --repo "${{ github.repository }}" --verify-tag \
+            --title "Rtveli ${GITHUB_REF_NAME#v}" --notes-file dist/notes.md $flags \
+            dist/Rtveli.dmg dist/Rtveli.app.tar.gz dist/latest.json

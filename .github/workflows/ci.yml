@@ -26,6 +26,11 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
+      - name: The iPhone app has Cargo.toml's version
+        run: |
+          cargo=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          ios=$(sed -n 's/^MARKETING_VERSION = //p' ios/Config.xcconfig)
+          [ "$cargo" = "$ios" ] || { echo "::error::Cargo.toml says $cargo but ios/Config.xcconfig says $ios; tools/release.sh sets both."; exit 1; }
       # Rune's Linux keyboard handling links libxkbcommon.
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq libxkbcommon-dev
       # rust-toolchain.toml picks the toolchain and its components.
