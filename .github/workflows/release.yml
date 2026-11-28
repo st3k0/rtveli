@@ -78,7 +78,7 @@ jobs:
             target/x86_64-apple-darwin/release/rtveli
       - name: Third-party notices
         run: |
-          cargo install cargo-about --locked
+          cargo install cargo-about@0.9.3 --locked --features cli
           cargo about generate -c deploy/licenses/about.toml deploy/licenses/about.hbs -o target/THIRD_PARTY_LICENSES.txt
       - name: Developer ID certificate
         if: env.HAS_DEVELOPER_ID == 'true'
