@@ -50,7 +50,7 @@ export function Header() {
                     ))}
                   </nav>
                   <div className="mt-6 flex flex-col gap-2" onClick={() => setOpen(false)}>
-                    <GetRtveli tag />
+                    <GetRtveli />
                     <Contact />
                   </div>
                 </Dialog.Popup>

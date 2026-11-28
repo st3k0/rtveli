@@ -158,16 +158,16 @@ export function Questions() {
 
 // ── Get Rtveli ──
 
-/** What Rtveli will come as: three ruled rows, each leading to its part of the Get page. */
+/** What Rtveli comes as: three ruled rows, each leading to its part of the Get page. */
 export function GetRows() {
   return (
     <Section id="get" className="border-t border-rule py-24 sm:py-32">
       <Reveal>
         <Kicker>Get Rtveli</Kicker>
-        <h2 className={heading}>Not out yet. This is what's coming.</h2>
+        <h2 className={heading}>On your Mac today. On your phone soon.</h2>
       </Reveal>
       <ul className="mt-12 border-t border-ink">
-        {PLATFORMS.map(({ id, name, line }) => (
+        {PLATFORMS.map(({ id, name, line, soon }) => (
           <li key={id} className="border-b border-rule">
             <Link
               to="/get"
@@ -177,7 +177,7 @@ export function GetRows() {
               <span className="display text-3xl transition-colors group-hover:text-grape sm:text-4xl">{name}</span>
               <span className="col-start-1 row-start-2 text-[16px] leading-relaxed text-muted md:col-start-2 md:row-start-1">{line}</span>
               <span className="row-span-2 flex items-center gap-4 md:row-span-1">
-                <Soon />
+                {soon && <Soon />}
                 <ArrowRight size={20} aria-hidden="true" className="hidden text-faint transition-transform group-hover:translate-x-1 group-hover:text-grape sm:block" />
               </span>
             </Link>
@@ -185,7 +185,7 @@ export function GetRows() {
         ))}
       </ul>
       <div className="mt-10 flex flex-wrap gap-3">
-        <GetRtveli tag />
+        <GetRtveli />
         <Contact />
       </div>
     </Section>

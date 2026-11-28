@@ -54,7 +54,7 @@ export function Footer() {
 
       <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 border-t border-paper/15 px-5 py-6 text-xs text-paper/50 sm:px-8">
         <span>© 2026 Rtveli</span>
-        <span>Coming soon for Mac, iPhone and iPad</span>
+        <span>For Mac now; for iPhone and iPad soon</span>
       </div>
     </footer>
   );

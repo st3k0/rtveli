@@ -7,6 +7,13 @@ import type { ShotName } from "./shots";
  *  button is shown anywhere. */
 export const CONTACT: string | null = null;
 
+/** Where Rtveli is had: the Mac app's disk image from the latest release, its source, and the
+ *  server's image. */
+export const DOWNLOAD = "https://github.com/st3k0/rtveli/releases/latest/download/Rtveli.dmg";
+export const SOURCE = "https://github.com/st3k0/rtveli";
+export const SELF_HOSTING = "https://github.com/st3k0/rtveli/blob/main/docs/self-hosting.md";
+export const IMAGE = "ghcr.io/st3k0/rtveli-server";
+
 export const TAGLINE = "A team of AI agents, working together on your own computer.";
 
 /** What the name means, as the README says it. */
@@ -83,22 +90,26 @@ export const PLATFORMS: {
   id: "mac" | "phone" | "server";
   name: string;
   line: string;
+  /** Not out yet: a "Coming soon" label stands where it would be had. */
+  soon: boolean;
   rows: [label: string, value: string][];
 }[] = [
   {
     id: "mac",
     name: "Mac",
-    line: "The desktop app. Your agents run here, on your own plans.",
+    line: "The desktop app. Your agents run here, on your own plans. It updates itself.",
+    soon: false,
     rows: [
-      ["System", "macOS, the only system tested so far"],
+      ["System", "macOS 13 or later, on Apple silicon or Intel"],
       ["Needs", "A plan with one of the agents, or Ollama for local models"],
-      ["File", "Coming soon"],
+      ["File", "Rtveli.dmg"],
     ],
   },
   {
     id: "phone",
     name: "iPhone and iPad",
     line: "Opens the workspace on your computer, or on your team's server.",
+    soon: true,
     rows: [
       ["System", "iOS 18 or later"],
       ["Needs", "Rtveli on your computer, on the same network, or a server"],
@@ -109,10 +120,11 @@ export const PLATFORMS: {
     id: "server",
     name: "Server for teams",
     line: "The same app without a window, with a web client for teammates.",
+    soon: false,
     rows: [
       ["System", "A machine that stays on"],
       ["Needs", "A browser, the desktop app or the phone app for each teammate"],
-      ["File", "Coming soon"],
+      ["Image", IMAGE],
     ],
   },
 ];
@@ -158,7 +170,8 @@ export const QUESTIONS: { question: string; answer: string }[] = [
       "An agent asks before it does something: you allow it once, always, or reject it, and Settings lists the rules you've made. Each agent works on a branch of its own, in its own copy of the repository, so you can review what it changed before it's merged.",
   },
   {
-    question: "When is it out?",
-    answer: "Soon. Rtveli is still being built, and there's nothing to download yet.",
+    question: "Where do I get it?",
+    answer:
+      "Download Rtveli.dmg from the Get page, for a Mac on macOS 13 or later, and it updates itself from then on. A team's server comes as an image, and the iPhone and iPad app is coming soon.",
   },
 ];

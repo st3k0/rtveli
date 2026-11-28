@@ -24,7 +24,7 @@ export function Hero() {
         </p>
 
         <div className="mt-10 flex flex-wrap items-center gap-x-6 gap-y-4">
-          <GetRtveli tag />
+          <GetRtveli />
           <Contact />
           <Link to="/" hash="task" className={`${textLink} inline-flex items-center gap-1.5 text-[15px]`}>
             Follow one task

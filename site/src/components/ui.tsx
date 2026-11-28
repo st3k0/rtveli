@@ -12,22 +12,19 @@ export const secondary = `${button} border border-ink/25 text-ink hover:border-i
 export const textLink = "underline decoration-rule decoration-2 underline-offset-4 transition-colors hover:decoration-grape";
 
 /** The small label that stands where a download button will. */
-export function Soon({ onGrape = false }: { onGrape?: boolean }) {
+export function Soon() {
   return (
-    <span
-      className={`rounded px-1.5 py-0.5 text-[11px] font-medium tracking-wider uppercase ${onGrape ? "bg-paper/20 text-paper" : "bg-amber/25 text-amber-ink"}`}
-    >
+    <span className="rounded bg-amber/25 px-1.5 py-0.5 text-[11px] font-medium tracking-wider text-amber-ink uppercase">
       Coming soon
     </span>
   );
 }
 
 /** The main button, everywhere: to the Get Rtveli page. */
-export function GetRtveli({ tag = false, className = "" }: { tag?: boolean; className?: string }) {
+export function GetRtveli({ className = "" }: { className?: string }) {
   return (
     <Link to="/get" className={`${primary} ${className}`}>
       Get Rtveli
-      {tag && <Soon onGrape />}
     </Link>
   );
 }
