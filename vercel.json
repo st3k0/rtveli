@@ -5,5 +5,5 @@
   "buildCommand": "cd site && bun run build",
   "outputDirectory": "site/dist/client",
   "cleanUrls": true,
-  "ignoreCommand": "git diff --quiet HEAD^ HEAD -- site docs/shots assets/logo vercel.json"
+  "ignoreCommand": "[ -n \"$VERCEL_GIT_PREVIOUS_SHA\" ] && git diff --quiet \"$VERCEL_GIT_PREVIOUS_SHA\" HEAD -- site docs/shots assets/logo vercel.json"
 }
