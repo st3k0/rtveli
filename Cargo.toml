@@ -6,7 +6,7 @@ default-members = ["crates/*"]
 [workspace.package]
 edition = "2024"
 license = "MIT"
-version = "0.0.1"
+version = "0.1.0"
 rust-version = "1.99"
 publish = false
 repository = "https://github.com/st3k0/rtveli"
