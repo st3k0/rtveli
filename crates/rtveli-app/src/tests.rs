@@ -3726,10 +3726,15 @@ fn branches_are_reviewed_merged_and_discarded_from_the_window() {
 fn settings_scroll_to_their_end_margin_and_all() {
     let mut app = App::new(Core::in_memory(Arc::new(|| {})).unwrap());
     scenes::team(&mut app);
+    // Opening Providers looks for Browse, and its answer adds a line to the last row: a pretend
+    // Browse answers the same on every computer, and the scrolling waits for it, or a slow
+    // machine grows the page under a scroll that has already ended.
+    app.core.local().unwrap().set_browse_work(Arc::new(PretendBrowse::default()));
     app.open_settings_tab(crate::app::SettingsTab::Providers);
     let height = 600.0;
     let mut rt = Runtime::new(app, ui::view, (1240.0, height), Env::new(true, 2.0));
     rt.poll = Some(poll);
+    pump(&mut rt, Duration::from_secs(5), |app| app.core.browse_state().is_some());
     rt.frame(0.0);
     // The middle of what shows: the form's own runs past the window's foot.
     let (x, y) = rt.find("settings-page-providers-scroll").unwrap();
