@@ -209,9 +209,39 @@ private func tool(_ id: MessageID, _ title: String, at: Timestamp, status: ToolS
         .code(language: "rust", text: "if now >= expires_at {\n\n}"),
         .quote("Careful:\nit ships today."),
         .rule,
-        .table(header: ["File", "Lines"], rows: [["a.rs", "3"], ["b.rs", "12"]]),
+        .table(header: ["File", "Lines"], rows: [["a.rs", "3"], ["b.rs", "12"]], align: [.leading, .trailing]),
         .paragraph("Done."),
     ])
+}
+
+@Test func taskListsTickTheirBoxesAndNumbersCountOnFromTheFirst() {
+    #expect(markdownBlocks("- [x] The last slot can be booked\n- [ ] Deposits\n- [y] not a task") == [
+        .list([
+            .init(marker: "•", text: "The last slot can be booked", depth: 0, checked: true),
+            .init(marker: "•", text: "Deposits", depth: 0, checked: false),
+            .init(marker: "•", text: "[y] not a task", depth: 0),
+        ]),
+    ])
+    #expect(markdownBlocks("3. three\n3. four\n  - detail\n  1. sub\n  1. sub\n3. five") == [
+        .list([
+            .init(marker: "3.", text: "three", depth: 0),
+            .init(marker: "4.", text: "four", depth: 0),
+            .init(marker: "•", text: "detail", depth: 1),
+            .init(marker: "1.", text: "sub", depth: 1),
+            .init(marker: "2.", text: "sub", depth: 1),
+            .init(marker: "5.", text: "five", depth: 0),
+        ]),
+    ])
+    #expect(markdownBlocks("| a | b | c |\n|:-:|---:|:--|\n| 1 | 2 | 3 |") == [
+        .table(header: ["a", "b", "c"], rows: [["1", "2", "3"]], align: [.center, .trailing, .leading]),
+    ])
+}
+
+@Test func singleAsterisksAreItalicsButNotArithmetic() {
+    let line = inlineMarkdown("**Bold**, *italic*, and 2 * 3 * 4")
+    #expect(String(line.characters) == "Bold, italic, and 2 * 3 * 4")
+    let italic = line.runs.filter { $0.inlinePresentationIntent?.contains(.emphasized) == true }
+    #expect(italic.map { String(line[$0.range].characters) } == ["italic"])
 }
 
 @Test func aFenceStillOpenHoldsWhatThereIs() {

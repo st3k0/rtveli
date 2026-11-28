@@ -1306,28 +1306,30 @@ mod tests {
     #[test]
     fn a_snapshot_survives_the_wire_and_answers_like_the_core() {
         let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
-        crate::demo::seed(&mut core, Path::new("/bin/true"), Path::new("/tmp/rtveli-agents")).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        crate::demo::seed(&mut core, Path::new("/bin/true"), dir.path(), None).unwrap();
         let snapshot = core.snapshot();
         let wire: Snapshot = serde_json::from_str(&serde_json::to_string(&snapshot).unwrap()).unwrap();
         assert_eq!(wire, snapshot);
 
-        let rusa = &wire.agents[0];
+        let nino = &wire.agents[0];
         assert_eq!(
-            (rusa.agent.name(), rusa.status, rusa.direct_channel),
-            ("Rusa", Status::Idle, core.direct_channel(rusa.agent.id))
+            (nino.agent.name(), nino.status, nino.direct_channel),
+            ("Nino", Status::Idle, core.direct_channel(nino.agent.id))
         );
         let names: Vec<&str> = wire.channels.iter().map(|c| c.channel.name()).collect();
         assert_eq!(names, core.channels().iter().map(Channel::name).collect::<Vec<_>>());
         let release = wire.workflows.iter().find(|w| w.workflow.name() == "Release").unwrap();
         assert_eq!((release.run.as_ref(), release.schedule_text.as_deref()), (None, None));
-        let report = wire.workflows.iter().find(|w| w.workflow.name() == "Harvest notes").unwrap();
+        let report = wire.workflows.iter().find(|w| w.workflow.name() == "Weekly notes").unwrap();
         assert!(report.schedule_text.is_some() && report.next_run_text.is_some());
     }
 
     #[test]
     fn clients_get_only_what_changed_since_they_looked() {
         let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
-        crate::demo::seed(&mut core, Path::new("/bin/true"), Path::new("/tmp/rtveli-agents")).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        crate::demo::seed(&mut core, Path::new("/bin/true"), dir.path(), None).unwrap();
         let ada = core.agents()[0].id;
         let channel = core.direct_channel(ada).unwrap();
         core.post_as(channel, ada, MessageBody::Agent { text: "One.".into() }).unwrap();

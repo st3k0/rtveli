@@ -386,6 +386,19 @@ impl Core {
 
     /// The agent is going: remove its worktree. Its branch stays in the repository, so no
     /// work is lost.
+    /// The agent is going, but its worktrees stay on disk with whatever is uncommitted in them:
+    /// the log says where.
+    pub(super) fn leave_worktrees(&mut self, agent: AgentId) {
+        for saved in self.threads.iter().filter(|t| t.thread.agent == agent) {
+            if let Some(tree) = &saved.worktree {
+                tracing::warn!(%agent, worktree = %tree.display(), "left a thread's worktree in place");
+            }
+        }
+        if let Some((branch, _)) = self.branches.remove(&agent) {
+            tracing::warn!(%agent, worktree = %branch.worktree.display(), "left the agent's worktree in place");
+        }
+    }
+
     pub(super) fn drop_worktree(&mut self, agent: AgentId) {
         self.drop_thread_worktrees(agent);
         let Some((branch, _)) = self.branches.remove(&agent) else { return };

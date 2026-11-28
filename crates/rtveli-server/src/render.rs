@@ -561,4 +561,163 @@ mod tests {
         assert!(cache.get(&key(0)).is_none());
         assert!(cache.get(&key(CACHE_ENTRIES)).is_some());
     }
+
+    /// The diagrams (Mermaid fences) and maths (`$…$`, `$$…$$`, and paragraphs that are one
+    /// `$$` equation) in a message, as the clients find them: (kind, source, display).
+    fn drawings(text: &str) -> Vec<(Kind, String, bool)> {
+        fn paragraph(lines: &mut Vec<&str>, out: &mut Vec<(Kind, String, bool)>) {
+            let joined = lines.join("\n");
+            let whole = joined.trim();
+            if whole.len() > 4
+                && whole.starts_with("$$")
+                && whole.ends_with("$$")
+                && !whole[2..whole.len() - 2].contains("$$")
+            {
+                out.push((Kind::Math, whole[2..whole.len() - 2].trim().to_string(), true));
+            } else {
+                for line in lines.iter() {
+                    // Code spans are never maths.
+                    let prose: String = line.split('`').step_by(2).collect::<Vec<_>>().join(" ");
+                    inline(&prose, out);
+                }
+            }
+            lines.clear();
+        }
+        fn inline(line: &str, out: &mut Vec<(Kind, String, bool)>) {
+            let s: Vec<char> = line.chars().collect();
+            let mut i = 0;
+            while i < s.len() {
+                if s[i] != '$' {
+                    i += 1;
+                    continue;
+                }
+                let display = s.get(i + 1) == Some(&'$');
+                let open = if display { i + 2 } else { i + 1 };
+                let after_word = i > 0 && s[i - 1].is_alphanumeric();
+                let starts = s.get(open).is_some_and(|c| !c.is_whitespace() && *c != '$');
+                // Inline maths ends at the next `$`, closed after a non-space and not before a
+                // word; display maths at the next `$$`.
+                let close = if display {
+                    (open..s.len()).find(|&j| s[j] == '$' && s.get(j + 1) == Some(&'$'))
+                } else {
+                    (open..s.len()).find(|&j| s[j] == '$').filter(|&j| {
+                        !s[j - 1].is_whitespace() && !s.get(j + 1).is_some_and(|c| c.is_alphanumeric() || *c == '_')
+                    })
+                };
+                match close {
+                    Some(end) if starts && (display || !after_word) => {
+                        out.push((Kind::Math, s[open..end].iter().collect(), display));
+                        i = end + if display { 2 } else { 1 };
+                    }
+                    _ => i += 1,
+                }
+            }
+        }
+        let mut out = Vec::new();
+        let mut para = Vec::new();
+        let mut fence: Option<(bool, Vec<&str>)> = None;
+        for line in text.lines() {
+            if let Some((mermaid, body)) = &mut fence {
+                if line.trim_start().starts_with("```") {
+                    if *mermaid {
+                        out.push((Kind::Mermaid, body.join("\n"), false));
+                    }
+                    fence = None;
+                } else {
+                    body.push(line);
+                }
+            } else if let Some(lang) = line.trim_start().strip_prefix("```") {
+                paragraph(&mut para, &mut out);
+                fence = Some((lang.trim() == "mermaid", Vec::new()));
+            } else if line.trim().is_empty() {
+                paragraph(&mut para, &mut out);
+            } else {
+                para.push(line);
+            }
+        }
+        paragraph(&mut para, &mut out);
+        out
+    }
+
+    #[test]
+    fn maths_and_diagrams_are_found_as_the_clients_find_them() {
+        let found = drawings("Costs $5 and $6, or $x_1$ here.\n\n$$\na + b\n$$\n\n`$code$`\n\n```mermaid\npie\n```");
+        let kinds: Vec<(Kind, &str, bool)> = found.iter().map(|(k, s, d)| (*k, s.as_str(), *d)).collect();
+        assert_eq!(kinds, [(Kind::Math, "x_1", false), (Kind::Math, "a + b", true), (Kind::Mermaid, "pie", false)]);
+    }
+
+    /// What the demo persona says to `prompt`, as one text.
+    fn persona(prompt: &str) -> String {
+        use rtveli_agents::scripted::{self, Compacts, Options, Persona};
+        let input = [
+            serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }),
+            serde_json::json!({ "jsonrpc": "2.0", "id": 2, "method": "session/new", "params": { "cwd": "/w", "mcpServers": [] } }),
+            serde_json::json!({ "jsonrpc": "2.0", "id": 3, "method": "session/prompt",
+                "params": { "sessionId": "s", "prompt": [{ "type": "text", "text": prompt }] } }),
+        ]
+        .map(|m| m.to_string())
+        .join("\n");
+        let options = Options {
+            persona: Persona::Demo,
+            delay: Duration::ZERO,
+            limited: false,
+            resumable: false,
+            mcp_http: false,
+            steerable: false,
+            compacts: Compacts::No,
+        };
+        let mut output = Vec::new();
+        scripted::run(input.as_bytes(), &mut output, &options).unwrap();
+        String::from_utf8(output)
+            .unwrap()
+            .lines()
+            .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+            .filter_map(|m| m.pointer("/params/update/content/text").and_then(|t| t.as_str()).map(String::from))
+            .collect()
+    }
+
+    /// Every diagram and formula the demo workspace holds, or its agents answer with, draws here
+    /// (the desktop draws the same kinds with rune-kit).
+    #[test]
+    fn every_diagram_and_formula_in_the_demo_draws() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut core = rtveli_core::Core::in_memory(Arc::new(|| {})).unwrap();
+        rtveli_core::demo::seed(&mut core, std::path::Path::new("/demo/rtveli"), dir.path(), None).unwrap();
+        let mut texts: Vec<String> = core
+            .channels()
+            .iter()
+            .flat_map(|c| core.messages(c.id).to_vec())
+            .chain(core.all_threads().flat_map(|t| core.thread_messages(t.id).to_vec()))
+            .filter_map(|m| m.body.text().map(String::from))
+            .collect();
+        let seeded = texts.len();
+        for prompt in [
+            "Draw a diagram",
+            "A sequence diagram",
+            "A gantt chart",
+            "A pie of bookings",
+            "The booking states",
+            "The architecture",
+            "Forecast next week with a formula",
+            "Put it in a table",
+        ] {
+            texts.push(persona(prompt));
+        }
+        let mut drawn = (0, 0, 0);
+        for (i, text) in texts.iter().enumerate() {
+            for (kind, source, display) in drawings(text) {
+                let request = Request { display, ..request(kind, &source) };
+                if let Err(e) = draw(&request) {
+                    panic!("{kind:?} {source:?} doesn't draw: {e}");
+                }
+                match (kind, i < seeded) {
+                    (Kind::Mermaid, true) => drawn.0 += 1,
+                    (Kind::Math, true) => drawn.1 += 1,
+                    (_, false) => drawn.2 += 1,
+                }
+            }
+        }
+        // The seed's six diagrams and its formulas; the persona's six diagrams and its maths.
+        assert!(drawn.0 >= 6 && drawn.1 >= 14 && drawn.2 >= 10, "{drawn:?}");
+    }
 }

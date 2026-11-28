@@ -6,8 +6,9 @@ import XCTest
 ///     TEST_RUNNER_RTVELI_LINK="http://127.0.0.1:7420/#token=…" xcodebuild test -project ios/Rtveli.xcodeproj \
 ///         -scheme Rtveli -destination 'platform=iOS Simulator,name=iPhone 17'
 ///
-/// It presses the real buttons: signs in with the link, asks Rusa in #harvest (streaming, steps,
-/// a diff, a handoff), answers her permission question, and approves a workflow. Skipped when
+/// It presses the real buttons: signs in with the link, asks Giorgi in #booking-app (streaming,
+/// steps, a diff, a handoff), answers Sopo's permission question, and approves the Release
+/// workflow in #ops. Skipped when
 /// no link is given, so it never fails for want of a server. `TEST_RUNNER_RTVELI_SHOTS=<folder>`
 /// keeps a screenshot of each stage there.
 @MainActor
@@ -74,42 +75,52 @@ final class WalkthroughTests: XCTestCase {
         element("connect-sign-in").tap()
 
         // The list: the demo's channels and agents.
-        let harvest = element("chat-harvest")
-        if !harvest.waitForExistence(timeout: 15) { shot("failed-sign-in") }
-        XCTAssertTrue(harvest.exists, "the chats, after signing in")
-        XCTAssertTrue(element("chat-Rusa").exists && element("chat-Dato").exists && element("chat-Eka").exists)
+        let booking = element("chat-booking-app")
+        if !booking.waitForExistence(timeout: 15) { shot("failed-sign-in") }
+        XCTAssertTrue(booking.exists, "the chats, after signing in")
         shot("02-chats")
+        // The newest chats come first; the agents' own chats are further down the list.
+        XCTAssertTrue(element("chat-start-here").exists && element("chat-ops").exists && element("chat-analytics").exists)
 
-        // Ask Rusa: her reply streams in, with steps, a diff, and a handoff to Dato.
-        harvest.tap()
-        shot("03-empty-chat")
-        say("@Rusa fix the failing booking test, then get Dato to review")
-        XCTAssertTrue(text(containing: "handed a task to Dato").waitForExistence(timeout: 60), "Rusa hands the review on")
+        // Ask Giorgi: his reply streams in, with steps, a diff, and a handoff to Tamar. The demo's
+        // history already has one handoff to Tamar, so count them.
+        booking.tap()
+        // Count only once the history is in: Tamar's seeded review is in it.
+        XCTAssertTrue(text(containing: "One suggestion").waitForExistence(timeout: 15), "the chat's history")
+        shot("03-chat-with-history")
+        let handoffs = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'handed a task to Tamar'"))
+        let before = handoffs.count
+        say("@Giorgi fix the failing booking test, then get Tamar to review")
+        let handedOn = NSPredicate { _, _ in handoffs.count > before }
+        let handed = expectation(for: handedOn, evaluatedWith: nil)
+        await fulfillment(of: [handed], timeout: 60)
         shot("04-handoff")
         XCTAssertTrue(element("stop").waitForNonExistence(timeout: 90), "the turns end")
         shot("05-turns-over")
 
         // A permission question, answered from the phone.
-        say("@Rusa deploy")
+        say("@Sopo deploy")
         let ask = element("ask")
-        XCTAssertTrue(ask.waitForExistence(timeout: 60), "Rusa asks before deploying")
+        XCTAssertTrue(ask.waitForExistence(timeout: 60), "Sopo asks before deploying")
         shot("06-permission")
         app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'ask-'")).firstMatch.tap()
         XCTAssertTrue(ask.waitForNonExistence(timeout: 30), "answered")
         XCTAssertTrue(element("stop").waitForNonExistence(timeout: 90))
         shot("07-allowed")
 
-        // A workflow that waits for approval.
-        try await command(link, #"{"command": "run_workflow", "workflow": 2}"#)
+        // A workflow that waits for approval: Release, in #ops.
+        if app.navigationBars.buttons.firstMatch.exists, !booking.exists { app.navigationBars.buttons.firstMatch.tap() }
+        element("chat-ops").tap()
+        try await command(link, #"{"command": "run_workflow", "workflow": 1}"#)
         let approve = element("approve")
         XCTAssertTrue(approve.waitForExistence(timeout: 90), "the Release workflow asks")
         shot("08-approval")
         approve.tap()
-        XCTAssertTrue(text(containing: "Approved").waitForExistence(timeout: 30))
+        XCTAssertTrue(approve.waitForNonExistence(timeout: 30), "approved")
         shot("09-approved")
 
         // Back in the list, the chat shows what was said last.
-        if app.navigationBars.buttons.firstMatch.exists, !harvest.exists { app.navigationBars.buttons.firstMatch.tap() }
+        if app.navigationBars.buttons.firstMatch.exists, !booking.exists { app.navigationBars.buttons.firstMatch.tap() }
         shot("10-chats-after")
     }
 }

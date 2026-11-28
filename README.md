@@ -27,13 +27,26 @@ and scan the code.
 cargo run -p rtveli-app -- --demo
 ```
 
-A separate demo workspace (your own agents and history are untouched) with a harvest crew of four
-scripted agents (Rusa fixes bugs, Dato reviews, Eka writes the guides and the weekly harvest notes,
-Sandro designs the bigger changes), working on a tasting-booking app in two channels, with two
-workflows. The agents only pretend, so nothing spends a plan, but everything around them is real:
-streaming, tool calls with diffs, permission prompts, handoffs through the team tools, workflow runs
-and approvals. Try `@Rusa fix the failing booking test, then get Dato to review` in #harvest, or run the
-Release workflow. To make an agent real, switch its provider in its settings.
+A separate demo workspace, in a data folder of its own, so your own agents and history are untouched.
+A crew of six scripted agents works on a wine-tasting booking app: Nino, the tech lead, lays out a plan
+before anyone writes code; Giorgi fixes bugs; Tamar reviews; Levan does the numbers, formulas and
+charts; Mariam writes the guides and release notes; Sopo deploys, and asks first.
+
+The channels already have history in them. #start-here says what to try, and one message there shows
+every kind of formatting, maths and a diagram. #booking-app has a fix with its diff, a handoff, a
+review, two threads and a plan waiting for your approval; #analytics has formulas, charts and a
+forecast thread; #docs has a guide with diagrams and an answered question; #ops has a past release,
+whose approval was rejected and then approved, and a deploy that was allowed. There are direct
+messages with Levan and Mariam, four tasks on the board, two memories, a skill, and five workflows:
+Release, Weekly notes, Morning check, Hotfix and Monthly report, between them every kind of step.
+
+The agents only pretend, so nothing spends a plan, but everything around them is real: streaming,
+tool calls with diffs, permission prompts, handoffs through the team tools, workflow runs and
+approvals. Try `@Giorgi fix the failing booking test, then get Tamar to review` in #booking-app, or run
+the Release workflow in #ops; each channel's topic says what to try there. Ask any agent for a diagram,
+a formula, a table, or to ask you a question; ask for something long, and the turn is slow enough to
+try **Stop**, steering and the queue. To make an agent real, switch its provider in its settings. A
+demo set up by an older version of Rtveli is cleared and set up again the next time it opens.
 
 ## Run it
 
@@ -205,7 +218,7 @@ cargo run -p rtveli-app
   with a read-only mode switch to it (Claude Code's plan mode, Codex's read-only sandbox), whatever
   it asks to do is refused, and if it changes files anyway the turn stops and, on a branch of its
   own, the changes are undone (without one, they stay, and the chat says so). In both clients and
-  on the phone. In the demo, Sandro plans first.
+  on the phone. In the demo, Nino plans first.
 - **Ask several, pick one.** In a channel, press **Ask several** in the message box, pick two or
   three of its agents, and send: each tries on its own, at once. A card shows their attempts side
   by side, each one's answer, what it changed (+/−) and what it spent, and their turns show in the

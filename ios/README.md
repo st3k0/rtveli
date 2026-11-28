@@ -103,8 +103,8 @@ Settings → Workspace → Let phones connect → Pair a phone, and open the lin
 simulator on the same Mac, with `127.0.0.1` in place of the address). What's typed at the computer
 shows on the phone as "The computer".
 
-The walkthrough signs in, asks Rusa in #harvest, answers her permission question and approves a
-workflow, pressing the real buttons. It is skipped unless it's given a link:
+The walkthrough signs in, asks Giorgi in #booking-app, answers Sopo's permission question and
+approves the Release workflow in #ops, pressing the real buttons. It is skipped unless it's given a link:
 
 ```sh
 TEST_RUNNER_RTVELI_LINK="http://127.0.0.1:7420/#token=…" xcodebuild test -project ios/Rtveli.xcodeproj \
@@ -112,7 +112,7 @@ TEST_RUNNER_RTVELI_LINK="http://127.0.0.1:7420/#token=…" xcodebuild test -proj
 ```
 
 `TEST_RUNNER_RTVELI_SHOTS=/some/folder` keeps a screenshot of each stage there. Give it a fresh
-demo each time, a server's or the desktop app's: it expects the demo's empty chats.
+demo each time, a server's or the desktop app's: it expects the demo's history as it was set up.
 
 ## Conventions
 

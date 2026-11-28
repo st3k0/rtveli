@@ -193,8 +193,7 @@ fn web_inline_maths(sources: &[&str]) -> Option<Vec<Vec<String>>> {
 }
 
 // The cases below are rune-kit's (`markdown/parser/math_tests.rs` at the pinned commit), which the
-// desktop draws by, so the clients find the same maths. The web client reads `*` as text, not
-// italics, but finds emphasis's edges as the desktop does.
+// desktop draws by, so the clients find the same maths, and emphasis's edges as the desktop does.
 
 #[test]
 fn web_maths_dollars_around_tex_are_maths_and_keep_their_source() {
@@ -313,7 +312,6 @@ fn web_maths_several_in_a_line_and_around_emphasis_and_links() {
 
 #[test]
 fn web_maths_headings_lists_quotes_and_tables_find_maths() {
-    // The web client draws no quotes or tables: their lines are a paragraph's, maths and all.
     let cases: &[(&str, &[&str])] = &[
         ("# Euler $e^{i\\pi}$", &[r"$e^{i\pi}$"]),
         ("- one $a$\n- two $b$\n", &["$a$", "$b$"]),
@@ -328,6 +326,150 @@ fn web_maths_headings_lists_quotes_and_tables_find_maths() {
     for ((source, want), found) in cases.iter().zip(got) {
         assert_eq!(found, *want, "{source:?}");
     }
+}
+
+/// What the web client's `markdown()` builds from each source, as compact HTML (classes, `start`
+/// and labels kept; maths and diagrams as their source), or `None` where Node isn't installed.
+fn web_markdown(sources: &[&str], streaming: bool) -> Option<Vec<String>> {
+    let rules = app_js_between("function markdown(", "// End of the maths rules.");
+    let program = format!(
+        "function el(tag, props = {{}}, ...children) {{ return {{ tag, props, children: children.flat().filter((c) => c != null && c !== false), append(...c) {{ this.children.push(...c); }}, addEventListener() {{}} }}; }}\n\
+         const icon = (name) => el(\"svg\", {{ class: name }}), tr = (s) => s, copyText = () => {{}}, state = {{ data: null }};\n\
+         function mathNode(source) {{ return source; }}\n\
+         function diagramNode(source) {{ return source; }}\n\
+         const KEPT = [\"class\", \"start\", \"aria-label\"];\n\
+         const html = (n) => typeof n === \"string\" ? n : n.tag === \"br\" ? \"<br>\" : `<${{n.tag}}${{KEPT.filter((k) => n.props?.[k] != null).map((k) => ` ${{k}}=${{n.props[k]}}`).join(\"\")}}>${{n.children.map(html).join(\"\")}}</${{n.tag}}>`;\n\
+         {rules}\n\
+         const sources = JSON.parse(require(\"fs\").readFileSync(0, \"utf8\"));\n\
+         console.log(JSON.stringify(sources.map((s) => markdown(s, {streaming}).children.map(html).join(\"\"))));"
+    );
+    let mut child = Command::new("node")
+        .arg("-e")
+        .arg(program)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .ok()?;
+    use std::io::Write;
+    child.stdin.take().unwrap().write_all(serde_json::to_string(sources).unwrap().as_bytes()).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    Some(serde_json::from_slice(&out.stdout).unwrap())
+}
+
+/// Checks each source's HTML from `markdown()`, done or `streaming`.
+fn assert_markdown(cases: &[(&str, &str)], streaming: bool) {
+    let sources: Vec<&str> = cases.iter().map(|c| c.0).collect();
+    let Some(got) = web_markdown(&sources, streaming) else {
+        eprintln!("node isn't installed: not checked");
+        return;
+    };
+    for ((source, want), html) in cases.iter().zip(got) {
+        assert_eq!(html, *want, "{source:?}");
+    }
+}
+
+#[test]
+fn web_markdown_tables_align_their_columns_and_hold_inline_markdown() {
+    assert_markdown(
+        &[
+            (
+                "| Cellar | Seats | Note |\n|---|---:|:-:|\n| **Tsinandali** | 24 | $r$ |\n| Kvareli | 9 |",
+                "<div class=table-wrap><table><thead><tr><th>Cellar</th><th class=align-right>Seats</th><th class=align-center>Note</th></tr></thead>\
+                 <tbody><tr><td><strong>Tsinandali</strong></td><td class=align-right>24</td><td class=align-center>$r$</td></tr>\
+                 <tr><td>Kvareli</td><td class=align-right>9</td><td class=align-center></td></tr></tbody></table></div>",
+            ),
+            // Outer bars are optional, `\|` is a bar in a cell, and text before the header is a paragraph.
+            (
+                "Seats:\na | b\n--|--\n`x \\| y` | z",
+                "<p>Seats:</p><div class=table-wrap><table><thead><tr><th>a</th><th>b</th></tr></thead>\
+                 <tbody><tr><td><code>x | y</code></td><td>z</td></tr></tbody></table></div>",
+            ),
+            // A rule with a different number of cells makes no table.
+            ("| a | b |\n|---|\n", "<p>| a | b |<br>|---|</p>"),
+        ],
+        false,
+    );
+}
+
+#[test]
+fn web_markdown_a_table_still_arriving_shows_its_header() {
+    assert_markdown(
+        &[
+            (
+                "| Cellar | Seats |",
+                "<div class=table-wrap><table><thead><tr><th>Cellar</th><th>Seats</th></tr></thead></table></div>",
+            ),
+            (
+                "| Cellar | Seats |\n|---|--",
+                "<div class=table-wrap><table><thead><tr><th>Cellar</th><th>Seats</th></tr></thead></table></div>",
+            ),
+            ("| Cellar", "<p>| Cellar</p>"),
+        ],
+        true,
+    );
+    // Done, a lone row is text.
+    assert_markdown(&[("| Cellar | Seats |", "<p>| Cellar | Seats |</p>")], false);
+}
+
+#[test]
+fn web_markdown_task_lists_show_a_box_that_is_ticked_or_not() {
+    assert_markdown(
+        &[(
+            "- [x] The last slot can be booked\n- [ ] Deposits for *groups*\n- [y] not a task",
+            "<ul><li class=task><span class=task-box done aria-label=Checked><svg class=check></svg></span>The last slot can be booked</li>\
+             <li class=task><span class=task-box aria-label=Not checked></span>Deposits for <em>groups</em></li><li>[y] not a task</li></ul>",
+        )],
+        false,
+    );
+}
+
+#[test]
+fn web_markdown_quotes_hold_consecutive_lines_and_their_own_markdown() {
+    assert_markdown(
+        &[
+            (
+                "> Wine is *bottled* poetry.\n> (Stevenson)\ncarried on\n\nafter",
+                "<blockquote><p>Wine is <em>bottled</em> poetry.<br>(Stevenson)<br>carried on</p></blockquote><p>after</p>",
+            ),
+            ("> one\n>\n> - two $x$", "<blockquote><p>one</p><ul><li>two $x$</li></ul></blockquote>"),
+            ("text\n> quoted", "<p>text</p><blockquote><p>quoted</p></blockquote>"),
+        ],
+        false,
+    );
+}
+
+#[test]
+fn web_markdown_numbered_lists_keep_their_first_number_and_nest() {
+    assert_markdown(
+        &[
+            ("1. one\n2. two", "<ol><li>one</li><li>two</li></ol>"),
+            ("3. three\n4. four", "<ol start=3><li>three</li><li>four</li></ol>"),
+            (
+                "1. step\n   - detail\n     wrapped\n2. next",
+                "<ol><li>step<ul><li>detail wrapped</li></ul></li><li>next</li></ol>",
+            ),
+            // Bullets and numbers side by side are two lists; a list may follow a line of text.
+            ("Do:\n- a\n1) b", "<p>Do:</p><ul><li>a</li></ul><ol><li>b</li></ol>"),
+            // Only a list from 1 interrupts a paragraph.
+            ("In\n2024. it rained", "<p>In<br>2024. it rained</p>"),
+        ],
+        false,
+    );
+}
+
+#[test]
+fn web_markdown_single_asterisks_are_italics_but_not_bold_bullets_or_maths() {
+    assert_markdown(
+        &[
+            ("**Bold**, *italic*, _too_", "<p><strong>Bold</strong>, <em>italic</em>, <em>too</em></p>"),
+            ("* a bullet *with* italics", "<ul><li>a bullet <em>with</em> italics</li></ul>"),
+            ("2 * 3 * 4 and $a*b*c$", "<p>2 * 3 * 4 and $a*b*c$</p>"),
+            ("*$x$ holds*", "<p><em>$x$ holds</em></p>"),
+        ],
+        false,
+    );
 }
 
 #[test]

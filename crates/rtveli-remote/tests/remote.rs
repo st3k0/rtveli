@@ -48,27 +48,29 @@ fn a_member_works_with_the_team_from_another_computer() {
     assert!(address.starts_with("127.0.0.1:"));
     assert!(!remote.place().can_manage());
     let names: Vec<&str> = remote.agents().iter().map(|a| a.name()).collect();
-    assert_eq!(names, ["Rusa", "Dato", "Eka", "Sandro"]);
+    assert_eq!(names, ["Nino", "Giorgi", "Tamar", "Levan", "Mariam", "Sopo"]);
 
-    // The window shows #harvest: its messages come, and a message gets an agent's answer.
-    let harvest = channel(&remote, "harvest");
-    remote.show(Some(harvest));
-    let rusa = remote.agents().iter().find(|a| a.name() == "Rusa").unwrap().id;
-    let outcome = remote.execute(Command::send(harvest, "@Rusa fix the failing booking test"));
-    assert_eq!(outcome.unwrap(), Outcome::Sent { to: vec![rusa] });
-    let mine = remote.messages(harvest).iter().any(|m| matches!(&m.author, Author::Person(p) if p.name == "Lela"));
+    // The window shows #booking-app: its messages come, and a message gets an agent's answer.
+    let booking = channel(&remote, "booking-app");
+    remote.show(Some(booking));
+    // The demo's history comes first.
+    let before = remote.messages(booking).len();
+    let giorgi = remote.agents().iter().find(|a| a.name() == "Giorgi").unwrap().id;
+    let outcome = remote.execute(Command::send(booking, "@Giorgi fix the failing booking test"));
+    assert_eq!(outcome.unwrap(), Outcome::Sent { to: vec![giorgi] });
+    let mine = remote.messages(booking).iter().any(|m| matches!(&m.author, Author::Person(p) if p.name == "Lela"));
     assert!(mine, "the message shows at once, without waiting for the events");
 
-    wait(&mut remote, "Rusa's answer", |r| {
-        r.messages(harvest)
+    wait(&mut remote, "Giorgi's answer", |r| {
+        r.messages(booking)[before..]
             .iter()
-            .any(|m| m.author.agent() == Some(rusa) && matches!(m.body, MessageBody::Agent { .. }))
+            .any(|m| m.author.agent() == Some(giorgi) && matches!(m.body, MessageBody::Agent { .. }))
             && !r.any_busy()
     });
     assert!(wakes.load(Ordering::SeqCst) > 0, "the events woke the window");
 
     // Members can't change what runs on the server; the server's reason comes back.
-    let error = remote.execute(Command::DeleteAgent { agent: rusa }).unwrap_err();
+    let error = remote.execute(Command::DeleteAgent { agent: giorgi }).unwrap_err();
     assert_eq!(error.to_string(), "Only the workspace's owner can do that.");
 }
 
@@ -77,22 +79,27 @@ fn the_owner_manages_and_other_channels_load_when_shown() {
     let server = demo_server();
     let (mut remote, _) = connect(&server, &server.owner);
     assert!(remote.place().can_manage());
-    let (harvest, docs) = (channel(&remote, "harvest"), channel(&remote, "cellar"));
-    remote.show(Some(harvest));
-    remote.execute(Command::send(harvest, "Morning, team.")).unwrap();
-    assert_eq!(remote.messages(harvest).len(), 1);
+    let (booking, docs) = (channel(&remote, "booking-app"), channel(&remote, "docs"));
+    remote.show(Some(booking));
+    let before = remote.messages(booking).len();
+    remote.execute(Command::send(booking, "Morning, team.")).unwrap();
+    assert_eq!(remote.messages(booking).len(), before + 1);
     // Another channel: its messages load, and only the shown channel's are kept.
     remote.execute(Command::send(docs, "Docs day.")).unwrap();
     remote.show(Some(docs));
-    assert!(remote.messages(harvest).is_empty());
+    assert!(remote.messages(booking).is_empty());
     assert!(
         remote.messages(docs).iter().any(|m| matches!(&m.body, MessageBody::User { text, .. } if text == "Docs day."))
     );
 
-    let spec =
-        rtveli_core::model::ChannelSpec { name: "ops".into(), topic: "On call".into(), members: vec![], lead: None };
-    let Outcome::ChannelCreated(ops) = remote.execute(Command::CreateChannel { spec }).unwrap() else { panic!() };
-    assert_eq!(remote.channel(ops).unwrap().spec.topic, "On call", "reads answer with the command's effect");
+    let spec = rtveli_core::model::ChannelSpec {
+        name: "on-call".into(),
+        topic: "On call".into(),
+        members: vec![],
+        lead: None,
+    };
+    let Outcome::ChannelCreated(on_call) = remote.execute(Command::CreateChannel { spec }).unwrap() else { panic!() };
+    assert_eq!(remote.channel(on_call).unwrap().spec.topic, "On call", "reads answer with the command's effect");
     assert!(remote.agents_folder().is_absolute());
 }
 
@@ -114,7 +121,7 @@ fn owners_invite_and_remove_people() {
 
     let (mut member, _) = connect(&server, &server.member);
     assert!(names(&mut member).contains(&"Gio".to_string()), "members see who's here");
-    assert!(member.invite_member("Eka").is_err());
+    assert!(member.invite_member("Mariam").is_err());
     assert!(member.remove_member(gio.id).is_err());
 
     owner.remove_member(gio.id).unwrap();
@@ -140,24 +147,25 @@ fn bad_links_and_old_tokens_are_refused() {
 fn posted_messages_show_at_once_and_merged_changes_match_the_server() {
     let server = demo_server();
     let (mut remote, _) = connect(&server, &server.member);
-    let harvest = channel(&remote, "harvest");
-    remote.show(Some(harvest));
-    let rusa = remote.agents().iter().find(|a| a.name() == "Rusa").unwrap().id;
+    let booking = channel(&remote, "booking-app");
+    remote.show(Some(booking));
+    let before = remote.messages(booking).len();
+    let giorgi = remote.agents().iter().find(|a| a.name() == "Giorgi").unwrap().id;
 
-    let text = "@Rusa fix the failing booking test";
-    let Posted::Pending(ticket) = remote.post(Command::send(harvest, text)) else {
+    let text = "@Giorgi fix the failing booking test";
+    let Posted::Pending(ticket) = remote.post(Command::send(booking, text)) else {
         panic!("a server's commands don't block")
     };
     let mine = |r: &Remote| {
-        r.messages(harvest).iter().filter(|m| matches!(&m.body, MessageBody::User { text: t, .. } if t == text)).count()
+        r.messages(booking).iter().filter(|m| matches!(&m.body, MessageBody::User { text: t, .. } if t == text)).count()
     };
     assert_eq!(mine(&remote), 1, "it shows before the server answers");
 
     let mut answered = None;
-    wait(&mut remote, "the answer and Rusa's reply", |r| {
-        r.messages(harvest)
+    wait(&mut remote, "the answer and Giorgi's reply", |r| {
+        r.messages(booking)[before..]
             .iter()
-            .any(|m| m.author.agent() == Some(rusa) && matches!(m.body, MessageBody::Agent { .. }))
+            .any(|m| m.author.agent() == Some(giorgi) && matches!(m.body, MessageBody::Agent { .. }))
             && !r.any_busy()
     });
     for (t, answer) in remote.answers() {
@@ -165,21 +173,21 @@ fn posted_messages_show_at_once_and_merged_changes_match_the_server() {
             answered = Some(answer);
         }
     }
-    assert_eq!(answered.unwrap().unwrap(), Outcome::Sent { to: vec![rusa] });
+    assert_eq!(answered.unwrap().unwrap(), Outcome::Sent { to: vec![giorgi] });
     assert_eq!(mine(&remote), 1, "the server's copy replaced the one shown while sending");
 
     // What came in as changes adds up to what the server has.
     let http = ureq::Agent::config_builder().http_status_as_error(false).build();
     let http: ureq::Agent = http.into();
     let full: rtveli_core::ChannelMessages = http
-        .get(format!("{}/api/channels/{}", server.url, harvest.0))
+        .get(format!("{}/api/channels/{}", server.url, booking.0))
         .header("Authorization", format!("Bearer {}", server.member))
         .call()
         .unwrap()
         .body_mut()
         .read_json()
         .unwrap();
-    assert_eq!(remote.messages(harvest), full.messages.as_slice());
+    assert_eq!(remote.messages(booking), full.messages.as_slice());
 }
 
 /// A channel longer than what's sent at first: its older messages come a page at a time, in
@@ -189,27 +197,31 @@ fn older_messages_load_a_page_at_a_time() {
     // It sends hundreds of messages at once, on purpose.
     let server = rtveli_server::test_support::demo_server_with(rtveli_server::limits::Rates::unlimited());
     let (mut remote, _) = connect(&server, &server.owner);
-    let (harvest, docs) = (channel(&remote, "harvest"), channel(&remote, "cellar"));
+    // A channel of its own, which starts empty, unlike the demo's.
+    let booking = channel(&remote, "booking-app");
+    let spec =
+        rtveli_core::model::ChannelSpec { name: "notes".into(), topic: String::new(), members: vec![], lead: None };
+    let Outcome::ChannelCreated(notes) = remote.execute(Command::CreateChannel { spec }).unwrap() else { panic!() };
     for i in 0..420 {
-        remote.execute(Command::send(docs, format!("note {i}"))).unwrap();
+        remote.execute(Command::send(notes, format!("note {i}"))).unwrap();
     }
-    remote.show(Some(harvest));
-    remote.show(Some(docs));
-    let first = |r: &Remote| r.messages(docs).first().and_then(|m| m.body.text()).unwrap_or_default().to_string();
-    assert_eq!(remote.messages(docs).len(), 300);
+    remote.show(Some(booking));
+    remote.show(Some(notes));
+    let first = |r: &Remote| r.messages(notes).first().and_then(|m| m.body.text()).unwrap_or_default().to_string();
+    assert_eq!(remote.messages(notes).len(), 300);
     assert_eq!(first(&remote), "note 120");
-    assert!(remote.has_earlier(docs));
+    assert!(remote.has_earlier(notes));
 
-    assert_eq!(remote.load_earlier(docs).unwrap(), 100);
-    assert_eq!((remote.messages(docs).len(), first(&remote)), (400, "note 20".to_string()));
-    assert_eq!(remote.load_earlier(docs).unwrap(), 20);
+    assert_eq!(remote.load_earlier(notes).unwrap(), 100);
+    assert_eq!((remote.messages(notes).len(), first(&remote)), (400, "note 20".to_string()));
+    assert_eq!(remote.load_earlier(notes).unwrap(), 20);
     assert_eq!(first(&remote), "note 0");
-    assert!(!remote.has_earlier(docs));
+    assert!(!remote.has_earlier(notes));
 
-    remote.execute(Command::send(docs, "one more")).unwrap();
-    wait(&mut remote, "the new message", |r| r.messages(docs).iter().any(|m| m.body.text() == Some("one more")));
+    remote.execute(Command::send(notes, "one more")).unwrap();
+    wait(&mut remote, "the new message", |r| r.messages(notes).iter().any(|m| m.body.text() == Some("one more")));
     assert_eq!(first(&remote), "note 0", "what was loaded stays");
-    assert!(!remote.has_earlier(harvest), "only the shown channel pages");
+    assert!(!remote.has_earlier(booking), "only the shown channel pages");
 }
 
 /// Attachments come to this computer: a picture in the background (waking the window), a file
@@ -244,8 +256,8 @@ fn attachments_are_brought_here_to_show_and_open() {
 fn a_threads_messages_come_off_the_window_thread_and_its_sends_show_in_it() {
     let server = demo_server();
     let (mut remote, _) = connect(&server, &server.member);
-    let rusa = remote.agents().iter().find(|a| a.name() == "Rusa").unwrap().id;
-    let direct = remote.direct_channel(rusa).unwrap();
+    let giorgi = remote.agents().iter().find(|a| a.name() == "Giorgi").unwrap().id;
+    let direct = remote.direct_channel(giorgi).unwrap();
     remote.show(Some(direct));
     let start = Command::StartThread {
         channel: direct,
@@ -293,8 +305,8 @@ fn a_threads_messages_come_off_the_window_thread_and_its_sends_show_in_it() {
 fn a_thread_deleted_while_shown_closes_and_the_state_keeps_coming() {
     let server = demo_server();
     let (mut remote, _) = connect(&server, &server.owner);
-    let rusa = remote.agents().iter().find(|a| a.name() == "Rusa").unwrap().id;
-    let direct = remote.direct_channel(rusa).unwrap();
+    let giorgi = remote.agents().iter().find(|a| a.name() == "Giorgi").unwrap().id;
+    let direct = remote.direct_channel(giorgi).unwrap();
     remote.show(Some(direct));
     let start = Command::StartThread {
         channel: direct,
@@ -316,7 +328,7 @@ fn a_thread_deleted_while_shown_closes_and_the_state_keeps_coming() {
     let said = |r: &Remote| {
         r.messages(direct)
             .iter()
-            .filter(|m| m.author.agent() == Some(rusa) && matches!(m.body, MessageBody::Agent { .. }))
+            .filter(|m| m.author.agent() == Some(giorgi) && matches!(m.body, MessageBody::Agent { .. }))
             .count()
     };
     let before = said(&remote);

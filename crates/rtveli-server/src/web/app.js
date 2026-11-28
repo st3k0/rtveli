@@ -3738,8 +3738,8 @@ function textLines(before, after) {
   return out.filter((l, k) => !(l[1] === "" && k === out.length - 1));
 }
 
-// Markdown, the safe subset: paragraphs, lists, code, bold, italics, and diagrams and maths
-// drawn by the server. Built from text nodes and images.
+// Markdown, the safe subset: paragraphs, headings, lists and task lists, quotes, tables, code,
+// bold, italics, and diagrams and maths drawn by the server. Built from text nodes and images.
 
 function markdown(text, streaming) {
   const root = el("div", { class: `text${streaming ? " streaming" : ""}` });
@@ -3760,44 +3760,195 @@ function markdown(text, streaming) {
       root.append(el("div", { class: "code-wrap" }, el("pre", {}, el("code", {}, code)), copy));
       return;
     }
-    const paragraphs = block.split(/\n{2,}/);
-    paragraphs.forEach((paragraph, at) => {
-      // Whether this paragraph's last line is where the streamed text ends so far.
-      const tail = open && index === blocks.length - 1 && at === paragraphs.length - 1;
-      let lines = paragraph.split("\n").filter((l) => l.trim());
-      // A heading starts a paragraph of its own, as the desktop's Markdown draws it.
-      while (lines.length && /^#{1,3}\s/.test(lines[0])) {
-        const level = lines[0].match(/^#+/)[0].length;
-        root.append(el(level === 1 ? "h2" : "h3", {}, ...inline(lines[0].replace(/^#+\s+/, ""), true, tail && lines.length === 1)));
-        lines = lines.slice(1);
-      }
-      if (!lines.length) return;
-      const tex = tail ? null : displayMath(lines);
-      if (tex != null) {
-        root.append(mathNode(lines.join("\n"), tex, true, true));
-        return;
-      }
-      // A list item wrapped onto indented lines is one item.
-      if (/^\s*([-*]|\d+\.)\s/.test(lines[0])) {
-        lines = lines.reduce((items, l) => {
-          if (/^\s*([-*]|\d+\.)\s/.test(l) || !items.length) items.push(l);
-          else items[items.length - 1] += ` ${l.trim()}`;
-          return items;
-        }, []);
-      }
-      if (lines.every((l) => /^\s*([-*]|\d+\.)\s/.test(l))) {
-        root.append(el("ul", {}, lines.map((l, k) => el("li", {}, inline(l.replace(/^\s*([-*]|\d+\.)\s/, ""), true, tail && k === lines.length - 1)))));
-      } else {
-        const p = el("p");
-        lines.forEach((l, k) => { if (k) p.append(el("br")); p.append(...inline(l, k === 0, tail && k === lines.length - 1)); });
-        root.append(p);
-      }
-    });
+    const last = index === blocks.length - 1;
+    mdText(root, block, open && last, Boolean(streaming) && last);
   });
   return root;
 }
 
-const INLINE_PATTERN = /(`[^`]+`|\*\*[^*]+\*\*|_[^_]+_|\[[^\]]+\]\(https?:\/\/[^)\s]+\)|https?:\/\/[^\s<>()\uE000]+[^\s<>().,;:!?'"\uE000]|@[\p{L}\p{N}_-]+)/gu;
+// Text between fences into `root`, paragraph by paragraph. `tail` when its end is where the streamed
+// text ends so far, `growing` while the reply it ends is still arriving.
+function mdText(root, text, tail, growing) {
+  const paragraphs = text.split(/\n[ \t]*\n/);
+  paragraphs.forEach((paragraph, at) => {
+    const end = at === paragraphs.length - 1;
+    let lines = paragraph.split("\n").filter((l) => l.trim());
+    // A heading starts a paragraph of its own, as the desktop's Markdown draws it.
+    while (lines.length && /^#{1,3}\s/.test(lines[0])) {
+      const level = lines[0].match(/^#+/)[0].length;
+      root.append(el(level === 1 ? "h2" : "h3", {}, ...inline(lines[0].replace(/^#+\s+/, ""), true, tail && end && lines.length === 1)));
+      lines = lines.slice(1);
+    }
+    if (!lines.length) return;
+    const tex = tail && end ? null : displayMath(lines);
+    if (tex != null) {
+      root.append(mathNode(lines.join("\n"), tex, true, true));
+      return;
+    }
+    mdBlocks(root, lines, tail && end, growing && end);
+  });
+}
+
+// The blocks of a paragraph's lines, read as rune-kit's Markdown (CommonMark and GitHub's tables
+// and task lists) reads them: headings, quotes, tables, lists and text, each line in the first
+// that takes it. Lists nest by indent; a quote holds Markdown of its own.
+const LIST_ITEM = /^(\s*)([-*+]|(\d{1,9})[.)])\s+/;
+const TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+const QUOTE_LINE = /^ {0,3}>/;
+const HEADING_LINE = /^ {0,3}#{1,3}\s/;
+
+function mdBlocks(root, lines, tail, growing) {
+  const ends = (k) => tail && k === lines.length - 1;
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (HEADING_LINE.test(line)) {
+      const level = line.trim().match(/^#+/)[0].length;
+      root.append(el(level === 1 ? "h2" : "h3", {}, ...inline(line.trim().replace(/^#+\s+/, ""), true, ends(i))));
+      i++;
+      continue;
+    }
+    if (QUOTE_LINE.test(line)) {
+      // Consecutive `>` lines, and the plain lines carrying their text on.
+      const quoted = [];
+      while (i < lines.length && (QUOTE_LINE.test(lines[i]) || (quoted.length && !mdOpens(lines, i, true)))) {
+        quoted.push(lines[i].replace(/^ {0,3}> ?/, ""));
+        i++;
+      }
+      const quote = el("blockquote");
+      mdText(quote, quoted.join("\n"), tail && i === lines.length, growing && i === lines.length);
+      root.append(quote);
+      continue;
+    }
+    // A table's header and rule, or while a reply arrives, a header that may be one: its last
+    // paragraph, a row of two cells or more and what there is of the rule under it.
+    let table = mdTableAt(lines, i);
+    if (!table && growing && lines.length - i <= 2 && line.trim().startsWith("|") && mdCells(line).length >= 2
+      && (i + 1 === lines.length || /^\s*\|[|:\- ]*$/.test(lines[i + 1]))) {
+      const head = mdCells(line);
+      const rule = i + 1 < lines.length ? mdCells(lines[i + 1]) : [];
+      table = { head, align: head.map((_, k) => mdAlign(rule[k] || "")) };
+    }
+    if (table) {
+      const headTail = ends(i);
+      i += 2;
+      // Rows run until a line starts another block: one without bars is a row of one cell.
+      const rows = [];
+      while (i < lines.length && !HEADING_LINE.test(lines[i]) && !QUOTE_LINE.test(lines[i]) && !LIST_ITEM.test(lines[i])) {
+        rows.push({ cells: mdCells(lines[i]), tail: ends(i) });
+        i++;
+      }
+      root.append(mdTable(table, headTail, rows));
+      continue;
+    }
+    if (LIST_ITEM.test(line)) {
+      const items = [];
+      while (i < lines.length) {
+        const item = LIST_ITEM.exec(lines[i]);
+        if (item) items.push({ indent: item[1].replace(/\t/g, "    ").length, ordered: item[3] !== undefined, number: Number(item[3] ?? 1), text: lines[i].slice(item[0].length) });
+        // A list item wrapped onto the next lines is one item.
+        else if (!mdOpens(lines, i, false)) items[items.length - 1].text += ` ${lines[i].trim()}`;
+        else break;
+        i++;
+      }
+      root.append(...mdList(items, tail && i === lines.length));
+      continue;
+    }
+    const p = el("p");
+    const from = i;
+    while (i < lines.length && (i === from || !mdOpens(lines, i, true))) {
+      if (i > from) p.append(el("br"));
+      p.append(...inline(lines[i], i === from, ends(i)));
+      i++;
+    }
+    root.append(p);
+  }
+}
+
+// Whether line `i` starts a block of its own rather than carrying on the text above: a heading, a
+// quote, a table's header or a list item (one that interrupts a paragraph numbered from 1).
+function mdOpens(lines, i, paragraph) {
+  const line = lines[i];
+  if (HEADING_LINE.test(line) || QUOTE_LINE.test(line) || mdTableAt(lines, i)) return true;
+  const item = LIST_ITEM.exec(line);
+  return Boolean(item) && (!paragraph || item[3] === undefined || item[3] === "1");
+}
+
+// A table's header at line `i`, with its rule below it: { head, align }, or null.
+function mdTableAt(lines, i) {
+  if (i + 1 >= lines.length || !lines[i].includes("|") || !TABLE_RULE.test(lines[i + 1])) return null;
+  const head = mdCells(lines[i]), rule = mdCells(lines[i + 1]);
+  return head.length === rule.length ? { head, align: rule.map(mdAlign) } : null;
+}
+
+// The cells of a `| a | b |` row, trimmed: the outer bars are optional, and `\|` is a bar in a cell.
+function mdCells(line) {
+  let s = line.trim();
+  if (s.startsWith("|")) s = s.slice(1);
+  if (s.endsWith("|") && !s.endsWith("\\|")) s = s.slice(0, -1);
+  const cells = [""];
+  for (let k = 0; k < s.length; k++) {
+    if (s[k] === "\\" && s[k + 1] === "|") { cells[cells.length - 1] += "|"; k++; }
+    else if (s[k] === "|") cells.push("");
+    else cells[cells.length - 1] += s[k];
+  }
+  return cells.map((c) => c.trim());
+}
+
+// A column's alignment from its rule: `:--` (or none) the start, `--:` the end, `:-:` the middle.
+function mdAlign(rule) {
+  const right = rule.length > 1 && rule.endsWith(":");
+  return rule.startsWith(":") && right ? "center" : right ? "right" : null;
+}
+
+// A table, scrolling sideways when it's wider than the message. Every row has the header's cells.
+function mdTable({ head, align }, headTail, rows) {
+  const last = head.length - 1;
+  const cell = (tag, text, k, tail) => el(tag, { class: align[k] ? `align-${align[k]}` : null }, inline(text, true, tail && k === last));
+  return el("div", { class: "table-wrap" }, el("table", {},
+    el("thead", {}, el("tr", {}, head.map((text, k) => cell("th", text, k, headTail)))),
+    rows.length ? el("tbody", {}, rows.map((row) => el("tr", {}, head.map((_, k) => cell("td", row.cells[k] ?? "", k, row.tail))))) : null));
+}
+
+// List items as lists: one indented under an item goes in a list inside it, and a change between
+// bullets and numbers starts a new list. Numbers count on from the first, as the desktop's do.
+function mdList(items, tail) {
+  const out = [], levels = [];
+  items.forEach((item, k) => {
+    while (levels.length && item.indent < levels[levels.length - 1].indent) levels.pop();
+    let top = levels[levels.length - 1];
+    const nested = top && item.indent >= top.indent + 2;
+    if (top && !nested && top.ordered !== item.ordered) {
+      levels.pop();
+      top = null;
+    }
+    if (!top || nested) {
+      const list = item.ordered ? el("ol", { start: item.number === 1 ? null : item.number }) : el("ul");
+      // A nested list goes in the item above it; every level has one by now.
+      const parent = levels[levels.length - 1];
+      if (parent) parent.li.append(list); else out.push(list);
+      top = { indent: item.indent, ordered: item.ordered, list, li: null };
+      levels.push(top);
+    }
+    top.li = mdItem(item.text, tail && k === items.length - 1);
+    top.list.append(top.li);
+  });
+  return out;
+}
+
+// A list item; `[ ]` or `[x]` before its words makes it a task, its box shown and not pressed.
+function mdItem(text, tail) {
+  const task = /^\[([ xX])\]\s+/.exec(text);
+  if (!task) return el("li", {}, inline(text, true, tail));
+  const done = task[1] !== " ";
+  return el("li", { class: "task" },
+    el("span", { class: `task-box${done ? " done" : ""}`, role: "img", "aria-label": done ? tr("Checked") : tr("Not checked") }, done ? icon("check", 12) : null),
+    inline(text.slice(task[0].length), true, tail));
+}
+
+// `*italic*` opens before a non-space and closes after one, so `2 * 3 * 4` stays text; `**bold**`
+// is tried first.
+const INLINE_PATTERN = /(`[^`]+`|\*\*[^*]+\*\*|\*[^\s*](?:[^*]*[^\s*])?\*|_[^_]+_|\[[^\]]+\]\(https?:\/\/[^)\s]+\)|https?:\/\/[^\s<>()\uE000]+[^\s<>().,;:!?'"\uE000]|@[\p{L}\p{N}_-]+)/gu;
 
 // One line of a block's text; `first` when it starts the block (see `mathSpans`), `tail` when it
 // ends a reply still streaming. Maths is drawn, not read as Markdown: the pattern looks past it,

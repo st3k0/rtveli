@@ -1488,9 +1488,16 @@ marked dirty and written in one transaction per poll.
   `rtveli_agents::test_support`.
 - `Core::apply_event` and `Core::post_as` put the core in any state without a process; preview scenes
   use them.
-- The demo workspace (`rtveli --demo`) runs the same scripted agent in its demo persona
-  (`rtveli --demo-agent`), which answers like a teammate; a test drives the seeded team through a
-  handoff and the whole Release workflow.
+- The demo workspace (`rtveli --demo`) is set up by `rtveli_core::demo`: six agents, five
+  channels, direct messages, five workflows (one for each kind of step), tasks, memories and a
+  skill. The history (`demo/history.rs`) is written straight into the store, backdated over three
+  days, with no agent run and no session made for it, so the agents' first real turns start fresh.
+  The demo's agents folder keeps the `VERSION` that set it up in `.demo-version`; an older one, or
+  none, clears the demo workspace and sets it up again, so the demo always shows the current crew,
+  and the same version keeps whatever was done in it. The agents run the same scripted agent in its
+  demo persona (`rtveli --demo-agent`), which answers like a teammate; a test drives the seeded team
+  through a handoff and the whole Release workflow, and the server's render tests draw every diagram
+  and formula in the history.
 - The app's tests run the real view in Rune's headless runtime, hover and press its controls.
 - Real agents are covered by opt-in tests (see the README), because they need a login and use a plan.
 

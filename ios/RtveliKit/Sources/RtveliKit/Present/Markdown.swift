@@ -1,7 +1,7 @@
 import Foundation
 
-// Markdown, as much of it as agents write: paragraphs, headings, lists, fenced code, quotes,
-// tables and rules, with Foundation reading what's inside a line (bold, italics, code, links);
+// Markdown, as much of it as agents write: paragraphs, headings, lists and task lists, fenced
+// code, quotes, tables and rules, with Foundation reading what's inside a line (bold, italics, code, links);
 // diagrams and maths are found in `Maths.swift`.
 // Blocks compare equal when their text does, so while a reply streams in only its last block
 // is drawn again.
@@ -14,7 +14,8 @@ public enum MarkdownBlock: Equatable, Sendable {
     /// Fenced code. A fence still open (a reply mid-stream) holds what there is so far.
     case code(language: String?, text: String)
     case quote(String)
-    case table(header: [String], rows: [[String]])
+    /// A table; `align` has each column's alignment, from the rule under its header.
+    case table(header: [String], rows: [[String]], align: [Align] = [])
     case rule
 
     public struct ListItem: Equatable, Sendable {
@@ -23,6 +24,13 @@ public enum MarkdownBlock: Equatable, Sendable {
         public var text: String
         /// How far in it sits: 0 for the outermost.
         public var depth: Int
+        /// A task's box, ticked or not (`- [x] done`, `- [ ] to do`); nil when it isn't one.
+        public var checked: Bool? = nil
+    }
+
+    /// `|:--|` (or no colon) the start, `|--:|` the end, `|:-:|` the middle.
+    public enum Align: Equatable, Sendable {
+        case leading, center, trailing
     }
 }
 
@@ -81,8 +89,19 @@ public func markdownBlocks(_ text: String) -> [MarkdownBlock] {
         } else if listItem(line) != nil {
             flush()
             var items: [MarkdownBlock.ListItem] = []
+            // The number each depth's list is at: numbers count on from a list's first, as the
+            // desktop and web client number them.
+            var numbers: [Int: Int] = [:]
             while i < lines.count {
-                if let item = listItem(lines[i]) {
+                if var item = listItem(lines[i]) {
+                    numbers = numbers.filter { $0.key <= item.depth }
+                    if let written = Int(item.marker.dropLast()) {
+                        let number = numbers[item.depth].map { $0 + 1 } ?? written
+                        numbers[item.depth] = number
+                        item.marker = "\(number)."
+                    } else {
+                        numbers[item.depth] = nil
+                    }
                     items.append(item)
                 } else if !lines[i].trimmingCharacters(in: .whitespaces).isEmpty, lines[i].hasPrefix(" "), !items.isEmpty {
                     // An indented line carries the item above on: one item, wrapped where it's shown (as the web client reads it).
@@ -97,13 +116,14 @@ public func markdownBlocks(_ text: String) -> [MarkdownBlock] {
         } else if trimmed.contains("|"), i + 1 < lines.count, isTableRule(lines[i + 1]) {
             flush()
             let header = cells(trimmed)
+            let align = cells(lines[i + 1]).map(alignment)
             var rows: [[String]] = []
             i += 2
             while i < lines.count, lines[i].contains("|"), !lines[i].trimmingCharacters(in: .whitespaces).isEmpty {
                 rows.append(cells(lines[i]))
                 i += 1
             }
-            out.append(.table(header: header, rows: rows))
+            out.append(.table(header: header, rows: rows, align: align))
             continue
         } else {
             paragraph.append(trimmed)
@@ -153,14 +173,30 @@ private func listItem(_ line: String) -> MarkdownBlock.ListItem? {
     let width = indent.reduce(0) { $0 + ($1 == "\t" ? 4 : 1) }
     let depth = min(width / 2, 4)
     if let first = rest.first, "-*+".contains(first), rest.dropFirst().hasPrefix(" ") {
-        return .init(marker: "•", text: rest.dropFirst(2).trimmingCharacters(in: .whitespaces), depth: depth)
+        return task(.init(marker: "•", text: rest.dropFirst(2).trimmingCharacters(in: .whitespaces), depth: depth))
     }
     let digits = rest.prefix { $0.isASCII && $0.isNumber }
     let after = rest.dropFirst(digits.count)
     if !digits.isEmpty, digits.count <= 9, let dot = after.first, ".)".contains(dot), after.dropFirst().hasPrefix(" ") {
-        return .init(marker: "\(digits).", text: after.dropFirst(2).trimmingCharacters(in: .whitespaces), depth: depth)
+        return task(.init(marker: "\(digits).", text: after.dropFirst(2).trimmingCharacters(in: .whitespaces), depth: depth))
     }
     return nil
+}
+
+/// The item as a task when its words start with `[ ]` or `[x]` and a space.
+private func task(_ item: MarkdownBlock.ListItem) -> MarkdownBlock.ListItem {
+    for (box, checked) in [("[ ] ", false), ("[x] ", true), ("[X] ", true)] where item.text.hasPrefix(box) {
+        var task = item
+        task.text = item.text.dropFirst(box.count).trimmingCharacters(in: .whitespaces)
+        task.checked = checked
+        return task
+    }
+    return item
+}
+
+private func alignment(_ rule: String) -> MarkdownBlock.Align {
+    let end = rule.count > 1 && rule.hasSuffix(":")
+    return rule.hasPrefix(":") && end ? .center : end ? .trailing : .leading
 }
 
 /// The line under a table's header: dashes between bars, with colons for alignment.

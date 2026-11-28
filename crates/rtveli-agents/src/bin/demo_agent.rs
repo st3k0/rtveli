@@ -16,5 +16,5 @@ fn main() -> io::Result<()> {
         steerable: false,
         compacts: scripted::Compacts::No,
     };
-    scripted::run(BufReader::new(io::stdin().lock()), io::stdout().lock(), &options)
+    scripted::run(BufReader::new(io::stdin()), io::stdout().lock(), &options)
 }

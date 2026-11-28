@@ -29,6 +29,7 @@ mod queue;
 mod reads;
 mod rules;
 mod secrets;
+mod seeding;
 mod skills;
 mod spend;
 mod tasks;
@@ -184,6 +185,15 @@ pub struct Core {
     /// How many commands have run and succeeded ([`Core::commands_run`]).
     commands_run: u64,
     wake: Arc<Mutex<Wake>>,
+}
+
+/// What deleting an agent or a channel does with the worktrees on disk it leaves behind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Worktrees {
+    /// Remove them, uncommitted changes and all: what a person deleting it asked for.
+    Remove,
+    /// Leave them where they are, saying so in the log: a reset that shouldn't lose work.
+    Keep,
 }
 
 /// How often the clock wakes the client, so schedules are checked while nothing else happens.
@@ -525,10 +535,10 @@ impl Core {
                 spec.provider = provider;
                 self.update_agent(agent, &spec).map(done)
             }
-            Command::DeleteAgent { agent } => self.delete_agent(agent).map(done),
+            Command::DeleteAgent { agent } => self.delete_agent(agent, Worktrees::Remove).map(done),
             Command::CreateChannel { spec } => self.create_channel(&spec).map(Outcome::ChannelCreated),
             Command::UpdateChannel { channel, spec } => self.update_channel(channel, &spec).map(done),
-            Command::DeleteChannel { channel } => self.delete_channel(channel).map(done),
+            Command::DeleteChannel { channel } => self.delete_channel(channel, Worktrees::Remove).map(done),
             Command::Send { channel, text, attachments, reply_to, model, plan, thread } => {
                 let how = self::turns::Posting { model, plan, thread, steer: false };
                 self.send(channel, &text, &attachments, reply_to, how)
@@ -802,12 +812,15 @@ impl Core {
         Ok(())
     }
 
-    fn delete_agent(&mut self, id: AgentId) -> Result<(), CoreError> {
+    pub(super) fn delete_agent(&mut self, id: AgentId, worktrees: Worktrees) -> Result<(), CoreError> {
         self.end_sessions_where(|k| k.agent == id);
         self.drop_side_questions_where(|_, agent, _| agent == id);
         self.queue.retain(|k| k.agent != id);
         self.paused.remove(&id);
-        self.drop_worktree(id);
+        match worktrees {
+            Worktrees::Remove => self.drop_worktree(id),
+            Worktrees::Keep => self.leave_worktrees(id),
+        }
         self.store.delete_agent(id)?;
         self.agents.retain(|a| a.id != id);
         // Its threads went with it in the store, and it left its secrets' scopes.
@@ -840,9 +853,12 @@ impl Core {
         Ok(())
     }
 
-    fn delete_channel(&mut self, id: ChannelId) -> Result<(), CoreError> {
+    pub(super) fn delete_channel(&mut self, id: ChannelId, worktrees: Worktrees) -> Result<(), CoreError> {
         self.cancel_runs(Some(id));
-        self.drop_channel_worktrees(id);
+        match worktrees {
+            Worktrees::Remove => self.drop_channel_worktrees(id),
+            Worktrees::Keep => self.leave_channel_worktrees(id),
+        }
         self.store.delete_channel(id)?;
         // Its workflows went with it.
         self.workflows.retain(|w| w.spec.channel != id);

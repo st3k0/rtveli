@@ -13,7 +13,7 @@ private func maths(_ src: String) -> [String] {
         switch block {
         case .paragraph(let text), .heading(_, let text), .quote(let text): texts = [text]
         case .list(let items): texts = items.map(\.text)
-        case .table(let header, let rows): texts = header + rows.flatMap { $0 }
+        case .table(let header, let rows, _): texts = header + rows.flatMap { $0 }
         case .code, .rule: texts = []
         }
         return texts.flatMap { maskMaths($0).maths.map(\.source) }

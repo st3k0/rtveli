@@ -626,6 +626,36 @@ fn runs_are_saved_and_active_ones_found_again() {
 }
 
 #[test]
+fn a_past_run_and_its_messages_keep_their_own_times() {
+    use rtveli_model::{RunStatus, RunStep, RunTrigger, StepId, StepOutcome, Timestamp};
+    let mut store = Store::open_in_memory().unwrap();
+    let ada = store.create_agent(&spec("Ada")).unwrap().id;
+    let launch = store.create_channel(&group("launch", &[ada])).unwrap().id;
+    let workflow = store.create_workflow(&weekly_report(launch, ada)).unwrap().id;
+    let step = RunStep {
+        step: StepId(1),
+        number: 1,
+        started_at: Timestamp(1_000),
+        finished_at: Some(Timestamp(2_000)),
+        outcome: StepOutcome::Done,
+        thread: 0,
+    };
+    let mut past = store.create_run(workflow, RunTrigger::Manual, None, None).unwrap();
+    past.status = RunStatus::Done;
+    past.started_at = Timestamp(1_000);
+    past.finished_at = Some(Timestamp(2_000));
+    past.step_id = StepId(1);
+    past.path = vec![step];
+    let id = store.insert_run(&past).unwrap();
+    assert_eq!(store.latest_run(workflow).unwrap(), Some(rtveli_model::Run { id, ..past }));
+
+    let said =
+        store.append_message_at(launch, None, Author::User, MessageBody::user("Then"), Timestamp(1_500)).unwrap();
+    assert_eq!(store.recent_messages(launch, None, 10).unwrap(), std::slice::from_ref(&said));
+    assert_eq!(said.at, Timestamp(1_500));
+}
+
+#[test]
 fn a_run_keeps_the_step_it_was_started_at() {
     use rtveli_model::{RunTrigger, StepId};
     let mut store = Store::open_in_memory().unwrap();

@@ -40,9 +40,10 @@ pub fn demo_server_with(rates: crate::limits::Rates) -> TestServer {
     let engine = Engine::start(move |wake| {
         let mut core = Core::in_memory(wake).map_err(|e| e.to_string())?;
         core.enable_team_tools(rtveli_mcp(), vec![]).map_err(|e| e.to_string())?;
-        demo::seed(&mut core, &demo_agent(), &folder).map_err(|e| e.to_string())?;
-        let (_, owner) = core.invite("Mirian", Role::Owner).map_err(|e| e.to_string())?;
+        // People first, as the server makes its owner before seeding the demo.
+        let (mirian, owner) = core.invite("Mirian", Role::Owner).map_err(|e| e.to_string())?;
         let (_, member) = core.invite("Lela", Role::Member).map_err(|e| e.to_string())?;
+        demo::seed(&mut core, &demo_agent(), &folder, Some(mirian.id)).map_err(|e| e.to_string())?;
         let _ = tokens_tx.send((owner, member));
         Ok(core)
     })

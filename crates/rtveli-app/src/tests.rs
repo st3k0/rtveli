@@ -3370,16 +3370,16 @@ fn the_window_connects_to_a_server_and_back() {
     assert_on_screen(&rt, &["server", "disconnect"]);
     press(&mut rt, "rail-chats");
 
-    let harvest = rt.state.core.channels().iter().find(|c| c.name() == "harvest").map(|c| c.id).unwrap();
-    let rusa = rt.state.core.agents().iter().find(|a| a.name() == "Rusa").map(|a| a.id).unwrap();
-    press(&mut rt, &format!("channel-{}", harvest.0));
-    set(&mut rt, |app| app.composer = TextEdit::new("@Rusa fix the failing booking test"));
+    let booking = rt.state.core.channels().iter().find(|c| c.name() == "booking-app").map(|c| c.id).unwrap();
+    let giorgi = rt.state.core.agents().iter().find(|a| a.name() == "Giorgi").map(|a| a.id).unwrap();
+    press(&mut rt, &format!("channel-{}", booking.0));
+    set(&mut rt, |app| app.composer = TextEdit::new("@Giorgi fix the failing booking test"));
     press(&mut rt, "send");
     pump(&mut rt, Duration::from_secs(20), |app| {
         app.core
-            .messages(harvest)
+            .messages(booking)
             .iter()
-            .any(|m| m.author.agent() == Some(rusa) && matches!(m.body, MessageBody::Agent { .. }))
+            .any(|m| m.author.agent() == Some(giorgi) && matches!(m.body, MessageBody::Agent { .. }))
     });
 
     press(&mut rt, "rail-settings");
@@ -3527,15 +3527,15 @@ fn owners_make_and_delete_webhooks_from_settings() {
 
     press(&mut rt, "hook-create");
     assert!(rt.state.hooks.error.is_some(), "a webhook needs a name");
-    let rusa = rt.state.core.agents().iter().find(|a| a.name() == "Rusa").map(|a| a.id).unwrap();
+    let giorgi = rt.state.core.agents().iter().find(|a| a.name() == "Giorgi").map(|a| a.id).unwrap();
     set(&mut rt, |app| app.hooks.name = TextEdit::new("GitHub issues"));
-    press(&mut rt, &format!("hook-assignee-{}", rusa.0));
+    press(&mut rt, &format!("hook-assignee-{}", giorgi.0));
     press(&mut rt, "hook-start");
     assert!(rt.state.hooks.start);
     press(&mut rt, "hook-create");
     assert_eq!(rt.state.hooks.error, None);
     let hook = rt.state.core.hooks().iter().find(|h| h.spec.name == "GitHub issues").cloned().unwrap();
-    assert_eq!((hook.spec.assignee, hook.spec.start), (Some(rusa), true));
+    assert_eq!((hook.spec.assignee, hook.spec.start), (Some(giorgi), true));
     press(&mut rt, "hook-made-copy");
     let address = clipboard.text().map(|t| t.to_string()).unwrap_or_default();
     assert!(address.starts_with(&format!("{}/api/hooks/", server.url)), "{address}");
@@ -3837,12 +3837,18 @@ fn every_scroller_reaches_its_end() {
 fn scrolling_up_loads_older_messages() {
     let server = rtveli_server::test_support::demo_server_with(rtveli_server::limits::Rates::unlimited());
     let mut remote = connect(&server, &server.owner);
-    let docs = rtveli_core::Workspace::channels(&remote).iter().find(|c| c.name() == "cellar").map(|c| c.id).unwrap();
+    // A channel of its own: the demo's channels start with history in them.
+    let spec = ChannelSpec { name: "notes".into(), topic: String::new(), members: Vec::new(), lead: None };
+    let Ok(Outcome::ChannelCreated(notes)) =
+        rtveli_core::Workspace::execute(&mut remote, Command::CreateChannel { spec })
+    else {
+        panic!("a channel")
+    };
     for i in 0..420 {
-        rtveli_core::Workspace::execute(&mut remote, Command::send(docs, format!("note {i}"))).unwrap();
+        rtveli_core::Workspace::execute(&mut remote, Command::send(notes, format!("note {i}"))).unwrap();
     }
     let mut app = App::new(remote);
-    app.open_channel(docs);
+    app.open_channel(notes);
     let mut rt = runtime(app);
     let frames = |rt: &mut Runtime<App>| {
         for _ in 0..20 {
@@ -3850,11 +3856,11 @@ fn scrolling_up_loads_older_messages() {
         }
     };
     frames(&mut rt);
-    let held = |rt: &Runtime<App>| rt.state.core.messages(docs).len();
+    let held = |rt: &Runtime<App>| rt.state.core.messages(notes).len();
     assert_eq!(held(&rt), 300);
     assert!(!visible(&rt, "earlier"), "far below, at the latest");
 
-    let first = rt.state.core.messages(docs)[0].id;
+    let first = rt.state.core.messages(notes)[0].id;
     let (x, y) = rt.find("conversation").unwrap();
     for _ in 0..200 {
         rt.wheel(x, y, 2_000.0);
@@ -3877,7 +3883,7 @@ fn scrolling_up_loads_older_messages() {
     }
     frames(&mut rt);
     assert_eq!(held(&rt), 420);
-    assert!(!rt.state.core.has_earlier(docs));
+    assert!(!rt.state.core.has_earlier(notes));
     assert!(rt.find("earlier").is_none(), "that was the first message");
 }
 
@@ -3887,7 +3893,7 @@ fn scrolling_up_loads_older_messages() {
 fn search_goes_to_messages_from_long_ago() {
     let server = rtveli_server::test_support::demo_server_with(rtveli_server::limits::Rates::unlimited());
     let mut remote = connect(&server, &server.owner);
-    let docs = rtveli_core::Workspace::channels(&remote).iter().find(|c| c.name() == "cellar").map(|c| c.id).unwrap();
+    let docs = rtveli_core::Workspace::channels(&remote).iter().find(|c| c.name() == "docs").map(|c| c.id).unwrap();
     rtveli_core::Workspace::execute(&mut remote, Command::send(docs, "the zebra migration plan")).unwrap();
     for i in 0..450 {
         rtveli_core::Workspace::execute(&mut remote, Command::send(docs, format!("note {i}"))).unwrap();
@@ -4002,7 +4008,7 @@ fn attachments_show_and_open_here() {
 fn attachments_from_a_server_come_here_to_show_and_open() {
     let server = rtveli_server::test_support::demo_server();
     let mut app = App::new(connect(&server, &server.owner));
-    let docs = app.core.channels().iter().find(|c| c.name() == "cellar").map(|c| c.id).unwrap();
+    let docs = app.core.channels().iter().find(|c| c.name() == "docs").map(|c| c.id).unwrap();
     app.open_channel(docs);
     let mut rt = runtime(app);
     let (picture, notes) = send_files(&mut rt, attach_and_send);

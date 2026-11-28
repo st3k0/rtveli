@@ -35,7 +35,14 @@ private struct MarkdownBlockView: View, Equatable {
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(item.marker).foregroundStyle(.secondary).monospacedDigit()
+                        // A task's box in place of its marker, shown and not pressed, as on the desktop.
+                        if let checked = item.checked {
+                            Image(systemName: checked ? "checkmark.square.fill" : "square")
+                                .foregroundStyle(.secondary)
+                                .accessibilityLabel(checked ? tr("Checked") : tr("Not checked"))
+                        } else {
+                            Text(item.marker).foregroundStyle(.secondary).monospacedDigit()
+                        }
                         line(item.text, caret: caret && index == items.count - 1)
                     }
                     .padding(.leading, CGFloat(item.depth) * 16)
@@ -53,11 +60,13 @@ private struct MarkdownBlockView: View, Equatable {
             line(text).foregroundStyle(.secondary)
                 .padding(.leading, 10)
                 .overlay(alignment: .leading) { Rectangle().fill(Theme.border).frame(width: 2) }
-        case .table(let header, let rows):
+        case .table(let header, let rows, let align):
             ScrollView(.horizontal, showsIndicators: false) {
                 Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
                     GridRow {
-                        ForEach(Array(header.enumerated()), id: \.offset) { _, cell in line(cell).fontWeight(.semibold) }
+                        ForEach(Array(header.enumerated()), id: \.offset) { k, cell in
+                            line(cell).fontWeight(.semibold).gridColumnAlignment(horizontal(k < align.count ? align[k] : .leading))
+                        }
                     }
                     Divider()
                     ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
@@ -67,11 +76,20 @@ private struct MarkdownBlockView: View, Equatable {
                     }
                 }
                 .font(Theme.text)
+                .monospacedDigit()
                 .padding(10)
             }
             .boxed()
         case .rule:
             Divider()
+        }
+    }
+
+    private func horizontal(_ align: MarkdownBlock.Align) -> HorizontalAlignment {
+        switch align {
+        case .leading: .leading
+        case .center: .center
+        case .trailing: .trailing
         }
     }
 
