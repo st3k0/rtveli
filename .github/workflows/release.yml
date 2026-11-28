@@ -213,10 +213,16 @@ jobs:
     permissions:
       contents: write
     steps:
+      # Only what the release needs, by name: the run also holds the image's digests and the build
+      # records Docker's action saves, and fetching those can fail the release for nothing.
       - uses: actions/download-artifact@v4
         with:
+          name: mac
           path: dist
-          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: notes
+          path: dist
       - name: Sign the update and write the release list
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
