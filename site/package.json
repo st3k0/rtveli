@@ -5,11 +5,8 @@
   "type": "module",
   "scripts": {
     "assets": "bun scripts/assets.mjs",
-    "predev": "bun scripts/assets.mjs",
     "dev": "vite dev",
-    "predev:host": "bun scripts/assets.mjs",
     "dev:host": "vite dev --host",
-    "prebuild": "bun scripts/assets.mjs",
     "build": "vite build && tsc --noEmit"
   },
   "dependencies": {
