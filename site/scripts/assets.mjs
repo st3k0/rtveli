@@ -1,4 +1,4 @@
-// Runs before `dev` and `build`.
+// Runs whenever Vite starts, for `dev` and `build` (vite.config.ts), or alone as `bun run assets`.
 //
 // The site keeps no pictures of its own in git: the screenshots are the app's reference shots in
 // docs/shots and the logo is in assets/logo. This copies the ones the pages use into public/,

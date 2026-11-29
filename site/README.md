@@ -34,7 +34,7 @@ or later. To look at the finished site as a host would serve it:
 | `src/styles.css` | Tailwind, the site's colours and typefaces as theme tokens, and the headline font. |
 | `src/shots.json` | The screenshots the pages show, with their alt text and size. |
 | `src/looks.ts` | The agents' shapes and colours. |
-| `scripts/assets.mjs` | Runs before `dev` and `build`; see below. |
+| `scripts/assets.mjs` | Runs whenever Vite starts, for `dev` and `build`; see below. |
 
 ## Pictures come from the app
 
