@@ -5,8 +5,8 @@
 
 /* The site's look, declared once: the app's own dark theme, so the screenshots and the pieces of
    the app sit on a page of the same colours. Values are the dark side of the web client's
-   light-dark() pairs (crates/rtveli-server/src/web/style.css); change them together. The logo's
-   violet, amber and leaf stay as accents, with the serif for headlines. */
+   light-dark() pairs (crates/rtveli-server/src/web/style.css); change them together. Violet,
+   amber and leaf stay as accents, with the serif for headlines. */
 @theme {
   --color-page: oklch(0.165 0.008 300);
   --color-panel: oklch(0.225 0.008 300);
@@ -43,15 +43,18 @@
   --font-display: "Fraunces Variable", ui-serif, "New York", Georgia, serif;
   --font-mono: ui-monospace, Menlo, monospace;
 
-  --animate-speak: speak 1.4s ease-in-out infinite;
+  --animate-blink: blink 4.5s ease-in-out infinite;
 
-  @keyframes speak {
+  /* The hero's bot blinks: its lids stay open (flat) most of the time and close for a moment. The
+     lids are flat when nothing moves too, so with reduced motion the bot just doesn't blink. */
+  @keyframes blink {
     0%,
+    90%,
     100% {
-      opacity: 0.35;
+      scale: 1 0;
     }
-    40% {
-      opacity: 1;
+    94% {
+      scale: 1 1;
     }
   }
 }

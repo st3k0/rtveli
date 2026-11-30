@@ -33,28 +33,29 @@ export function Hero() {
         </div>
       </div>
 
-      <Bunch />
+      <Bot />
     </Section>
   );
 }
 
-/** The logo, large, on a seal. Its amber grape is the one speaking: three dots, drawn over the
- *  logo's own, take turns fading so they look typed. The logo file itself is not copied here. */
-function Bunch() {
-  // Where the logo's three dots are, as parts of its 1024-unit box (assets/logo/rtveli-chat-cluster.svg).
-  const dots = [466, 512, 558].map((cx) => ({ left: `${(cx / 1024) * 100}%`, top: `${(802 / 1024) * 100}%` }));
+/** The logo, large, on a seal. Now and then the bot blinks: a lid the colour of its visor closes
+ *  over each eye and opens again. The logo file itself is not copied here. */
+function Bot() {
+  // Where the logo's eyes are, as parts of its 1024-unit box (assets/logo/rtveli-logo-on-dark.svg).
+  const eyes = [396, 564].map((x) => ({
+    left: `${(x / 1024) * 100}%`,
+    top: `${(414 / 1024) * 100}%`,
+    width: `${(64 / 1024) * 100}%`,
+    height: `${(80 / 1024) * 100}%`,
+  }));
   return (
     <div aria-hidden="true" className="mx-auto w-full max-w-72 lg:max-w-none">
       <div className="rounded-full border border-rule p-3">
         <div className="relative rounded-full border border-rule bg-panel p-[13%]">
           <div className="relative">
             <img src="/logo.svg" alt="" width={1024} height={1024} className="block h-auto w-full" />
-            {dots.map((at, index) => (
-              <i
-                key={index}
-                className="absolute size-[3.6%] -translate-x-1/2 -translate-y-1/2 animate-speak rounded-full bg-amber"
-                style={{ ...at, animationDelay: `${index * 0.22}s` }}
-              />
+            {eyes.map((at, index) => (
+              <i key={index} className="absolute origin-top animate-blink bg-[#1C1B1F] [scale:1_0]" style={at} />
             ))}
           </div>
         </div>

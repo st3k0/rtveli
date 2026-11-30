@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="42 26 940 940" width="940" height="940">
+  <!-- The qvevri bot for small sizes, up to about 100 px, where the apps show it: a shorter,
+       thicker antenna and bigger eyes, and cropped close so the bot fills its square. -->
+  <path d="M512 176 L512 128" fill="none" stroke="#4E7F45" stroke-width="40" stroke-linecap="round"/>
+  <circle cx="512" cy="92" r="54" fill="#5EEAD4"/>
+  <path d="M430 230 C300 262 262 330 262 410 C262 560 380 760 470 880 C490 905 534 905 554 880 C644 760 762 560 762 410 C762 330 724 262 594 230 Z" fill="#5B2A9E"/>
+  <rect x="392" y="168" width="240" height="68" rx="34" fill="#7C4DDB"/>
+  <rect x="322" y="372" width="380" height="164" rx="82" fill="#1C1B1F"/>
+  <rect x="386" y="404" width="80" height="100" rx="40" fill="#5EEAD4"/>
+  <rect x="558" y="404" width="80" height="100" rx="40" fill="#5EEAD4"/>
+</svg>

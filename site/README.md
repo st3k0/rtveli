@@ -6,7 +6,7 @@ Vite, TypeScript), styled with Tailwind, and written out as plain HTML at build 
 host can serve it.
 
 It wears the app's own dark theme, so it looks like the app it describes: the same greys and grape
-accent as the web client, the logo's violet, amber and leaf, and serif headlines. Pieces of the app
+accent as the web client, violet, amber and leaf, and serif headlines. Pieces of the app
 (the hand-built pictures and the screenshots) sit on the page as cards, a step lighter than it.
 
 ## Run it
@@ -46,7 +46,8 @@ The site keeps no pictures of its own in git.
   screen changes and its shot is rendered again, the site has the new one at its next build.
   Render a shot at the size `src/shots.json` gives it, halved for points: most are the default
   window, but `phones` is taller (`--snap docs/shots/phones.png --scene phones --size 1240x900`).
-- **The logo** is copied from `assets/logo/`.
+- **The logo** is copied from `assets/logo/`: the mark drawn for dark backgrounds, and the app icon
+  for the tab.
 - **Agents' avatars** are drawn by `src/components/Avatar.tsx` from `src/looks.ts`, where
   `SHAPES`, `EYE_LINE` and `SWATCHES` are copies of the ones in
   `crates/rtveli-server/src/web/app.js`. The script compares them and stops the build, naming the

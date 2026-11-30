@@ -90,7 +90,7 @@ export function Task() {
           ))}
         </ol>
 
-        {/* The vine ends in the bunch. */}
+        {/* The vine ends at the bot, the qvevri the harvest goes into. */}
         <div className="relative mt-20 pl-14 sm:mt-28 sm:pl-20">
           <span className="absolute top-1/2 left-5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-page p-1.5">
             <Logo size={56} />

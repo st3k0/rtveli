@@ -122,45 +122,56 @@ fn pinned_end(k: &Kit) -> El {
     row().key("sidebar-pinned-end").role("separator").w_full().px(S).py(2.0).child(style::separator(k))
 }
 
-/// Rtveli's mark, a bunch of grapes whose lowest one is speaking: the drawing in
-/// `assets/logo/rtveli-chat-cluster.svg`, which the web client and the iOS app show too. An icon
-/// has one colour, so each colour is a layer of its own. Change them together.
-pub fn logo(size: f32) -> El {
+/// Rtveli's mark, a qvevri (the clay jar Georgian wine is made in) as a bot with mint eyes: the
+/// drawing in `assets/logo/rtveli-logo-small.svg` (and `-small-on-dark.svg` on a dark theme), the
+/// version made for the sizes the apps show it at. The web client and the iOS app show it too. An
+/// icon has one colour, so each colour is a layer of its own, with its light and dark colours.
+/// Change them together.
+pub fn logo(size: f32, k: &Kit) -> El {
     macro_rules! layer {
-        ($name:literal, $color:literal, $body:literal) => {
-            (Icon { name: $name, view: 1024.0, body: $body }, $color)
+        ($name:literal, $light:literal, $dark:literal, $body:literal) => {
+            (Icon { name: $name, view: 940.0, body: $body }, $light, $dark)
         };
     }
-    static LAYERS: [(Icon, u32); 9] = [
+    // In the small drawing's crop (it starts at 42, 26 of the full one's 1024 box).
+    static LAYERS: [(Icon, u32, u32); 5] = [
         layer!(
-            "logo-stem",
+            "logo-antenna",
             0x4E7F45,
-            r#"<path d="M512 252 C510 204 520 168 550 136" stroke="currentColor" stroke-width="28" stroke-linecap="round"/>"#
+            0x6FBF5E,
+            r#"<path d="M470 150 L470 102" stroke="currentColor" stroke-width="40" stroke-linecap="round"/>"#
         ),
         layer!(
-            "logo-leaf",
-            0x6BAA5B,
-            r#"<path d="M534 204 C566 112 676 84 778 112 C764 204 660 262 534 204 Z" fill="currentColor"/>"#
-        ),
-        layer!("logo-grape-1", 0x7C4DDB, r#"<circle cx="260" cy="366" r="120" fill="currentColor"/>"#),
-        layer!("logo-grape-2", 0x5B2A9E, r#"<circle cx="512" cy="366" r="120" fill="currentColor"/>"#),
-        layer!("logo-grape-3", 0x9B74F0, r#"<circle cx="764" cy="366" r="120" fill="currentColor"/>"#),
-        layer!("logo-grape-4", 0xA78BFA, r#"<circle cx="386" cy="584" r="120" fill="currentColor"/>"#),
-        layer!("logo-grape-5", 0x6D3FC4, r#"<circle cx="638" cy="584" r="120" fill="currentColor"/>"#),
-        layer!(
-            "logo-speaking",
-            0xF5A623,
-            r#"<path d="M492 896 L420 850 L408 930 Z" fill="currentColor" stroke="currentColor" stroke-width="14" stroke-linejoin="round"/><circle cx="512" cy="802" r="120" fill="currentColor"/>"#
+            "logo-jar",
+            0x5B2A9E,
+            0x8A4DDB,
+            r#"<path d="M388 204 C258 236 220 304 220 384 C220 534 338 734 428 854 C448 879 492 879 512 854 C602 734 720 534 720 384 C720 304 682 236 552 204 Z" fill="currentColor"/>"#
         ),
         layer!(
-            "logo-dots",
-            0xFFFFFF,
-            r#"<circle cx="466" cy="802" r="15" fill="currentColor"/><circle cx="512" cy="802" r="15" fill="currentColor"/><circle cx="558" cy="802" r="15" fill="currentColor"/>"#
+            "logo-rim",
+            0x7C4DDB,
+            0xA97BF5,
+            r#"<rect x="350" y="142" width="240" height="68" rx="34" fill="currentColor"/>"#
+        ),
+        layer!(
+            "logo-visor",
+            0x1C1B1F,
+            0x1C1B1F,
+            r#"<rect x="280" y="346" width="380" height="164" rx="82" fill="currentColor"/>"#
+        ),
+        layer!(
+            "logo-lights",
+            0x5EEAD4,
+            0x5EEAD4,
+            r#"<circle cx="470" cy="66" r="54" fill="currentColor"/><rect x="344" y="378" width="80" height="100" rx="40" fill="currentColor"/><rect x="516" y="378" width="80" height="100" rx="40" fill="currentColor"/>"#
         ),
     ];
-    let channel = |rgb: u32, shift: u32| ((rgb >> shift) & 0xFF) as f32 / 255.0;
-    LAYERS.iter().fold(el().size(size, size), |mark, (layer, rgb)| {
-        let color = Color { r: channel(*rgb, 16), g: channel(*rgb, 8), b: channel(*rgb, 0), a: 1.0 };
+    // The colours are sRGB, as written in the SVG; a `Color` holds linear light, so each channel
+    // is decoded. Without it every colour came out washed toward white.
+    let channel = |rgb: u32, shift: u32| rune::color::srgb_decode(((rgb >> shift) & 0xFF) as f32 / 255.0);
+    LAYERS.iter().fold(el().size(size, size), |mark, (layer, light, dark)| {
+        let rgb = if k.dark { *dark } else { *light };
+        let color = Color { r: channel(rgb, 16), g: channel(rgb, 8), b: channel(rgb, 0), a: 1.0 };
         mark.child(icon(layer, size).color(color).absolute(0.0, 0.0))
     })
 }

@@ -103,6 +103,11 @@ notarize, and stapled.
 `deploy/macos/Rtveli.icns` is made from `assets/logo/rtveli-app-icon.svg`. After changing the SVG,
 run `tools/icns.sh` on a Mac and commit the new `.icns`; the release doesn't make it again.
 
+The iPhone app's icon and logo, `AppIcon` and `Logo` in `ios/Rtveli/Assets.xcassets`, are pictures
+of the drawings in `assets/logo/` too, each with a dark version: the icon is `rtveli-logo.svg` (and
+`-on-dark`) on a full square, as iOS rounds the corners itself, and the logo is
+`rtveli-logo-small.svg` (and `-small-on-dark`). Render them again when the drawings change.
+
 ## Third-party notices
 
 The workflow runs [cargo-about](https://github.com/EmbarkStudios/cargo-about) with
