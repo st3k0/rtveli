@@ -7,7 +7,7 @@ import { AskPiece, BranchPiece, FallbackPiece, HandoffPiece, MergePiece, Permiss
 import { Kicker, Logo, Section } from "./ui";
 
 const you = (
-  <span className="flex size-10 items-center justify-center rounded-full bg-grape text-paper">
+  <span className="flex size-10 items-center justify-center rounded-full bg-grape-fill text-white">
     <User size={20} aria-hidden="true" />
   </span>
 );
@@ -92,7 +92,7 @@ export function Task() {
 
         {/* The vine ends in the bunch. */}
         <div className="relative mt-20 pl-14 sm:mt-28 sm:pl-20">
-          <span className="absolute top-1/2 left-5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-paper p-1.5">
+          <span className="absolute top-1/2 left-5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-page p-1.5">
             <Logo size={56} />
           </span>
           <Reveal>
@@ -116,7 +116,7 @@ function Stop({ who, label, title, text, piece, index }: (typeof STOPS)[number] 
       {/* The face on the vine: pale until the reader gets here. */}
       <span
         aria-hidden="true"
-        className={`absolute top-0 left-5 -translate-x-1/2 rounded-full bg-paper py-1.5 transition-[filter,opacity] duration-700 ${reached ? "" : "opacity-45 grayscale"}`}
+        className={`absolute top-0 left-5 -translate-x-1/2 rounded-full bg-page py-1.5 transition-[filter,opacity] duration-700 ${reached ? "" : "opacity-45 grayscale"}`}
       >
         {who}
       </span>

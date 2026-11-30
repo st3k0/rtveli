@@ -41,7 +41,7 @@ export function More() {
                 className="group flex w-full cursor-default gap-5 py-6 text-left lg:cursor-pointer"
               >
                 <span
-                  className={`display w-9 flex-none pt-1 text-xl transition-colors ${active === index ? "text-faint lg:text-grape" : "text-faint"}`}
+                  className={`display w-9 flex-none pt-1 text-xl transition-colors ${active === index ? "text-muted lg:text-grape" : "text-muted"}`}
                 >
                   {String(index + 1).padStart(2, "0")}
                 </span>

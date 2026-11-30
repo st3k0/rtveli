@@ -8,7 +8,7 @@ import { Contact, GetRtveli, Logo } from "./ui";
 export function Header() {
   const [open, setOpen] = useState(false);
   return (
-    <header className="sticky top-0 z-40 border-b border-rule bg-paper/90 backdrop-blur">
+    <header className="sticky top-0 z-40 border-b border-rule bg-page/90 backdrop-blur">
       <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-6 px-5 sm:px-8">
         <Link to="/" className="display flex items-center gap-2.5 text-[22px]">
           <Logo size={30} />
@@ -31,8 +31,8 @@ export function Header() {
                 <Menu size={22} aria-hidden="true" />
               </Dialog.Trigger>
               <Dialog.Portal>
-                <Dialog.Backdrop className="fixed inset-0 z-50 min-h-dvh bg-ink/40 transition-opacity duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0 supports-[-webkit-touch-callout:none]:absolute" />
-                <Dialog.Popup className="fixed inset-x-0 top-0 z-50 border-b border-rule bg-paper px-5 pb-6 transition-[opacity,translate] duration-150 data-ending-style:-translate-y-2 data-ending-style:opacity-0 data-starting-style:-translate-y-2 data-starting-style:opacity-0">
+                <Dialog.Backdrop className="fixed inset-0 z-50 min-h-dvh bg-black/60 transition-opacity duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0 supports-[-webkit-touch-callout:none]:absolute" />
+                <Dialog.Popup className="fixed inset-x-0 top-0 z-50 border-b border-rule bg-page px-5 pb-6 transition-[opacity,translate] duration-150 data-ending-style:-translate-y-2 data-ending-style:opacity-0 data-starting-style:-translate-y-2 data-starting-style:opacity-0">
                   <div className="flex h-16 items-center justify-between">
                     <Dialog.Title className="display flex items-center gap-2.5 text-[22px]">
                       <Logo size={30} />

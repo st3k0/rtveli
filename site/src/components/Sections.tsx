@@ -73,8 +73,8 @@ export function Price() {
   return (
     <Section className="border-t border-rule py-24 sm:py-32">
       {/* A bottle label: a frame inside a frame. */}
-      <Reveal className="mx-auto max-w-md border-2 border-ink p-1.5">
-        <div className="border border-ink bg-panel px-8 py-12 text-center">
+      <Reveal className="mx-auto max-w-md border-2 border-ink/40 p-1.5">
+        <div className="border border-ink/40 bg-panel px-8 py-12 text-center">
           <Logo size={64} />
           <p className="mt-6 font-mono text-xs tracking-[0.18em] text-leaf uppercase">Price</p>
           <h2 className="display mt-3 text-4xl">Free and open source</h2>
@@ -166,7 +166,7 @@ export function GetRows() {
         <Kicker>Get Rtveli</Kicker>
         <h2 className={heading}>On your Mac today. On your phone soon.</h2>
       </Reveal>
-      <ul className="mt-12 border-t border-ink">
+      <ul className="mt-12 border-t border-ink/40">
         {PLATFORMS.map(({ id, name, line, soon }) => (
           <li key={id} className="border-b border-rule">
             <Link

@@ -3,23 +3,26 @@
 @import "@fontsource-variable/fraunces/opsz.css";
 @import "@fontsource-variable/fraunces/opsz-italic.css";
 
-/* The site's look, declared once: a wine label. Cream paper, grape ink, and the logo's own
-   violet, amber and leaf. Pieces of the app keep the app's dark colours (the web client's, in
-   crates/rtveli-server/src/web/style.css) and sit on the paper like framed prints. */
+/* The site's look, declared once: the app's own dark theme, so the screenshots and the pieces of
+   the app sit on a page of the same colours. Values are the dark side of the web client's
+   light-dark() pairs (crates/rtveli-server/src/web/style.css); change them together. The logo's
+   violet, amber and leaf stay as accents, with the serif for headlines. */
 @theme {
-  --color-paper: #f6f1e7;
-  --color-panel: #ede5d6;
-  --color-rule: #dcd2c0;
-  --color-ink: #2a1a3e;
-  --color-muted: #6b5f78;
-  --color-faint: #9a8fa3;
+  --color-page: oklch(0.165 0.008 300);
+  --color-panel: oklch(0.225 0.008 300);
+  --color-rule: #2f2e33;
+  --color-ink: #eff0f2;
+  --color-muted: #a2a5aa;
+  --color-faint: #74777c;
 
-  --color-grape: #5b2a9e;
+  /* The accent: `grape` for text and lines on the page, `grape-fill` behind white text. */
+  --color-grape: #c09aff;
+  --color-grape-fill: #7d40c8;
   --color-violet: #7c4ddb;
   --color-lilac: #a78bfa;
   --color-amber: #f5a623;
-  --color-amber-ink: #a8650a;
-  --color-leaf: #4e7f45;
+  --color-amber-ink: #eba000;
+  --color-leaf: #58cd78;
 
   /* The app's dark theme, for what is drawn as the app: the card the chat sits on, its subtle fill,
      a pill's fill, the hairline and the grape accent's fill, as crates/rtveli-app/src/ui/mod.rs
@@ -55,7 +58,7 @@
 
 @layer base {
   html {
-    color-scheme: light;
+    color-scheme: dark;
     scroll-behavior: smooth;
     scroll-padding-top: 5.5rem;
     -webkit-text-size-adjust: 100%;
@@ -63,7 +66,7 @@
   body {
     /* Base UI's backdrops need this on iOS 26 and later. */
     position: relative;
-    background: var(--color-paper);
+    background: var(--color-page);
     color: var(--color-ink);
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
@@ -78,7 +81,7 @@
     outline-offset: 2px;
   }
   ::selection {
-    background: var(--color-lilac);
+    background: color-mix(in srgb, var(--color-lilac) 35%, transparent);
     color: var(--color-ink);
   }
   @media (prefers-reduced-motion: reduce) {
@@ -103,13 +106,12 @@
   line-height: 1.04;
 }
 
-/* A piece of the app on the paper: dark, framed in grape, with a soft shadow under it. */
+/* A piece of the app on the page: the app's card, a step above the page, with a hairline and a
+   shadow under it. */
 @utility print {
   background: var(--color-app);
   color: var(--color-app-text);
-  border: 1px solid color-mix(in srgb, var(--color-grape) 55%, transparent);
+  border: 1px solid var(--color-rule);
   border-radius: 10px;
-  box-shadow:
-    0 1px 0 rgb(255 255 255 / 0.5),
-    0 18px 40px -18px rgb(42 26 62 / 0.45);
+  box-shadow: 0 18px 40px -18px rgb(0 0 0 / 0.6);
 }
