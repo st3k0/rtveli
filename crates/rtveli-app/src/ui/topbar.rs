@@ -119,7 +119,7 @@ pub fn workspace_tile(app: &App, k: &Kit) -> El {
     };
     let face = el()
         .size(28.0, 28.0)
-        .child(row().size(28.0, 28.0).absolute(0.0, 0.0).center().child(sidebar::logo(24.0)))
+        .child(row().size(28.0, 28.0).absolute(0.0, 0.0).center().child(sidebar::logo(24.0, k)))
         .child(super::dot(dot, style::DOT).key("workspace-state").border(2.0, k.c.bg_deep).absolute(20.0, 20.0));
     let tile = row()
         .key("workspace-menu")

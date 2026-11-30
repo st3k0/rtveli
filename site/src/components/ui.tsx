@@ -52,6 +52,7 @@ export function Kicker({ children }: { children: ReactNode }) {
   return <p className="font-mono text-xs tracking-[0.18em] text-leaf uppercase">{children}</p>;
 }
 
+/** Rtveli's mark at a small size: the cut drawn for it, with a thicker antenna and bigger eyes. */
 export function Logo({ size = 28 }: { size?: number }) {
-  return <img src="/logo.svg" width={size} height={size} alt="" className="inline-block" />;
+  return <img src="/logo-small.svg" width={size} height={size} alt="" className="inline-block" />;
 }

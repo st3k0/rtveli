@@ -98,10 +98,15 @@ pub fn router_with(engine: Engine, rates: crate::limits::Rates) -> Router {
             "/whats-new.md",
             get(|| async { file("text/markdown; charset=utf-8", include_str!("../../../assets/whats-new.md")) }),
         )
-        // Rtveli's mark, and the same on a tile for the browser's tab: the drawings in `assets/logo`.
+        // Rtveli's mark, for a light and a dark theme, and the same on a tile for the browser's
+        // tab: the drawings in `assets/logo`. The page shows the mark small, so it gets the small one.
         .route(
             "/logo.svg",
-            get(|| async { file("image/svg+xml", include_str!("../../../assets/logo/rtveli-chat-cluster.svg")) }),
+            get(|| async { file("image/svg+xml", include_str!("../../../assets/logo/rtveli-logo-small.svg")) }),
+        )
+        .route(
+            "/logo-dark.svg",
+            get(|| async { file("image/svg+xml", include_str!("../../../assets/logo/rtveli-logo-small-on-dark.svg")) }),
         )
         .route(
             "/icon.svg",

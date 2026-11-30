@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- rtveli-logo.svg for dark backgrounds: the jar a step lighter, so it doesn't sink. -->
+  <path d="M512 176 L512 104" fill="none" stroke="#6FBF5E" stroke-width="26" stroke-linecap="round"/>
+  <circle cx="512" cy="80" r="40" fill="#5EEAD4"/>
+  <path d="M430 230 C300 262 262 330 262 410 C262 560 380 760 470 880 C490 905 534 905 554 880 C644 760 762 560 762 410 C762 330 724 262 594 230 Z" fill="#8A4DDB"/>
+  <rect x="392" y="168" width="240" height="68" rx="34" fill="#A97BF5"/>
+  <rect x="322" y="372" width="380" height="164" rx="82" fill="#1C1B1F"/>
+  <rect x="396" y="414" width="64" height="80" rx="32" fill="#5EEAD4"/>
+  <rect x="564" y="414" width="64" height="80" rx="32" fill="#5EEAD4"/>
+</svg>

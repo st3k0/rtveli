@@ -1,3 +1,9 @@
+# Next
+
+- Rtveli has a new logo: a qvevri, the clay jar Georgian wine is made in, as a bot with mint
+  eyes. It's the app's icon on the Mac and on iPhone and iPad, and inside the apps it takes the
+  colours of the light or dark theme.
+
 # 0.1.0
 
 ## Staying up to date

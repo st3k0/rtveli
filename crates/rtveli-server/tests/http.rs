@@ -192,10 +192,14 @@ fn the_web_client_is_served() {
         "workflow.css loads after style.css"
     );
     // Its mark and its tab's icon are drawings, served as such.
-    for (path, inside) in [("/logo.svg", "grape bunch"), ("/icon.svg", "<rect")] {
+    for (path, inside) in [("/logo.svg", "qvevri bot"), ("/logo-dark.svg", "dark backgrounds"), ("/icon.svg", "<rect")]
+    {
         let mut answer = http().get(format!("{}{path}", server.url)).call().unwrap();
         assert_eq!(answer.headers().get("content-type").unwrap(), "image/svg+xml");
         assert!(answer.body_mut().read_to_string().unwrap().contains(inside), "{path}");
+    }
+    // The page names the mark and the tab's icon; the dark mark is swapped in by the script.
+    for path in ["/logo.svg", "/icon.svg"] {
         assert!(page.contains(path), "the page uses {path}");
     }
 }

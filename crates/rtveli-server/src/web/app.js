@@ -2045,7 +2045,7 @@ function renderSettings(data) {
       section(mark("Notifications"), card(notificationsRow())),
     ],
     workspace: () => [
-      section(mark("Workspace"), card(el("div", { class: "settings-row" }, el("img", { class: "logo", src: "/logo.svg", alt: "" }),
+      section(mark("Workspace"), card(el("div", { class: "settings-row" }, el("img", { class: "logo", src: logoSrc(), alt: "" }),
         el("div", { class: "grow" }, el("strong", {}, location.host), el("div", { class: "note" }, data.me.role === "owner"
           ? trf("You're {name}, an owner. Agents run on this server's plans.", { name: data.me.name })
           : trf("You're {name}, a member. Agents run on this server's plans.", { name: data.me.name })))),
@@ -2083,7 +2083,10 @@ function applyLook() {
   if (look.theme === "system") delete root.dataset.theme; else root.dataset.theme = look.theme;
   if (look.text === "large") root.dataset.text = "large"; else delete root.dataset.text;
   if (look.accent && look.accent !== "grape") root.dataset.accent = look.accent; else delete root.dataset.accent;
+  for (const img of document.querySelectorAll("img.logo")) img.src = logoSrc();
 }
+// Rtveli's mark in the theme's colours: a picture can't follow the page's chosen theme by itself.
+function logoSrc() { return darkTheme() ? "/logo-dark.svg" : "/logo.svg"; }
 
 // The accents Settings offers, as the desktop app's (`Accent` in prefs.rs), each with the fill its
 // swatch shows: the light one, which reads in both appearances.
@@ -4198,7 +4201,7 @@ const MATH_EM = 1.21 / 16;
 function darkTheme() {
   return look.theme === "dark" || (look.theme === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
 }
-matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { if (look.theme === "system" && state.data) render(); });
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { if (look.theme !== "system") return; applyLook(); if (state.data) render(); });
 
 // The drawing of `source`, or a promise of it.
 function drawn(kind, source, display) {

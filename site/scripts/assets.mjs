@@ -33,9 +33,12 @@ for (const [name, { width, height }] of Object.entries(shots)) {
   copyFileSync(from, join(site, "public/shots", `${name}.png`));
 }
 
-// The logo, under the names the server gives it.
+// The logo. The site is always dark, so it takes the drawings made for dark backgrounds: the full
+// mark for the hero (whose blinking lids are placed by its 1024 box) and the small cut for the
+// header, footer and the task's end. These aren't the server's files of the same names.
 for (const [from, to] of [
-  ["rtveli-chat-cluster.svg", "logo.svg"],
+  ["rtveli-logo-on-dark.svg", "logo.svg"],
+  ["rtveli-logo-small-on-dark.svg", "logo-small.svg"],
   ["rtveli-app-icon.svg", "icon.svg"],
 ]) {
   copyFileSync(join(repo, "assets/logo", from), join(site, "public", to));
