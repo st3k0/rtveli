@@ -4,37 +4,37 @@ import { Logo } from "./ui";
 
 export function Footer() {
   return (
-    <footer className="bg-ink text-paper">
+    <footer className="border-t border-rule bg-panel text-ink">
       <div className="mx-auto grid max-w-6xl grid-cols-1 gap-12 px-5 py-16 sm:px-8 md:grid-cols-[1.5fr_1fr_1fr]">
         <div>
           <Link to="/" className="display flex items-center gap-2.5 text-[22px]">
             <Logo size={30} />
             Rtveli
           </Link>
-          <p className="display mt-6 max-w-sm text-3xl text-paper/90">{TAGLINE}</p>
-          <p className="mt-5 text-sm text-paper/55">
+          <p className="display mt-6 max-w-sm text-3xl text-ink/90">{TAGLINE}</p>
+          <p className="mt-5 text-sm text-muted">
             <span lang="ka">{NAME.georgian}</span> · {NAME.said} · {NAME.means}.
           </p>
         </div>
 
         <nav aria-label="Rtveli">
-          <h2 className="font-mono text-xs tracking-[0.18em] text-paper/50 uppercase">On this site</h2>
-          <ul className="mt-4 space-y-3 text-[15px] text-paper/80">
+          <h2 className="font-mono text-xs tracking-[0.18em] text-muted uppercase">On this site</h2>
+          <ul className="mt-4 space-y-3 text-[15px] text-ink/80">
             {SECTIONS.map(({ label, hash }) => (
               <li key={hash}>
-                <Link to="/" hash={hash} className="hover:text-paper">
+                <Link to="/" hash={hash} className="hover:text-ink">
                   {label}
                 </Link>
               </li>
             ))}
             <li>
-              <Link to="/get" className="hover:text-paper">
+              <Link to="/get" className="hover:text-ink">
                 Get Rtveli
               </Link>
             </li>
             {CONTACT && (
               <li>
-                <a href={CONTACT} className="hover:text-paper">
+                <a href={CONTACT} className="hover:text-ink">
                   Contact
                 </a>
               </li>
@@ -43,8 +43,8 @@ export function Footer() {
         </nav>
 
         <div>
-          <h2 className="font-mono text-xs tracking-[0.18em] text-paper/50 uppercase">Runs on</h2>
-          <ul className="mt-4 space-y-3 text-[15px] text-paper/80">
+          <h2 className="font-mono text-xs tracking-[0.18em] text-muted uppercase">Runs on</h2>
+          <ul className="mt-4 space-y-3 text-[15px] text-ink/80">
             {PROVIDERS.map(({ name }) => (
               <li key={name}>{name}</li>
             ))}
@@ -52,7 +52,7 @@ export function Footer() {
         </div>
       </div>
 
-      <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 border-t border-paper/15 px-5 py-6 text-xs text-paper/50 sm:px-8">
+      <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 border-t border-rule px-5 py-6 text-xs text-muted sm:px-8">
         <span>© 2026 Rtveli</span>
         <span>For Mac now; for iPhone and iPad soon</span>
       </div>

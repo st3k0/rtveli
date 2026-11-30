@@ -5,16 +5,16 @@ import { CONTACT } from "../content";
 const button =
   "inline-flex h-11 items-center justify-center gap-2.5 rounded-lg px-5 text-[15px] font-medium whitespace-nowrap transition-colors select-none";
 
-export const primary = `${button} bg-grape text-paper hover:bg-ink`;
+export const primary = `${button} bg-grape-fill text-white hover:bg-violet`;
 export const secondary = `${button} border border-ink/25 text-ink hover:border-ink hover:bg-ink/5`;
 
 /** An underlined link in running text. */
-export const textLink = "underline decoration-rule decoration-2 underline-offset-4 transition-colors hover:decoration-grape";
+export const textLink = "underline decoration-faint decoration-2 underline-offset-4 transition-colors hover:decoration-grape";
 
 /** The small label that stands where a download button will. */
 export function Soon() {
   return (
-    <span className="rounded bg-amber/25 px-1.5 py-0.5 text-[11px] font-medium tracking-wider text-amber-ink uppercase">
+    <span className="rounded bg-amber/15 px-1.5 py-0.5 text-[11px] font-medium tracking-wider text-amber-ink uppercase">
       Coming soon
     </span>
   );

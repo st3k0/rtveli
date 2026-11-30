@@ -15,7 +15,7 @@ export const Route = createRootRoute({
       { name: "viewport", content: "width=device-width, initial-scale=1" },
       { title: `Rtveli: ${TAGLINE}` },
       { name: "description", content: DESCRIPTION },
-      { name: "theme-color", content: "#f6f1e7" },
+      { name: "theme-color", content: "#0f0e11" },
       { property: "og:title", content: "Rtveli" },
       { property: "og:description", content: TAGLINE },
       { property: "og:type", content: "website" },

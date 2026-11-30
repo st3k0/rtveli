@@ -5,9 +5,9 @@ merge, and a "Get Rtveli" page. Built with [TanStack Start](https://tanstack.com
 Vite, TypeScript), styled with Tailwind, and written out as plain HTML at build time, so any static
 host can serve it.
 
-It looks like a wine label: cream paper, grape ink, the logo's violet, amber and leaf, and serif
-headlines. Pieces of the app (the hand-built pictures and the screenshots) keep the app's dark
-colours and sit on the paper like framed prints.
+It wears the app's own dark theme, so it looks like the app it describes: the same greys and grape
+accent as the web client, the logo's violet, amber and leaf, and serif headlines. Pieces of the app
+(the hand-built pictures and the screenshots) sit on the page as cards, a step lighter than it.
 
 ## Run it
 

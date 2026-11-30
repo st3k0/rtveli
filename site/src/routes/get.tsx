@@ -53,7 +53,7 @@ function Get() {
           .
         </p>
 
-        <div className="mt-16 grid grid-cols-1 border-t border-ink md:grid-cols-3 md:divide-x md:divide-rule">
+        <div className="mt-16 grid grid-cols-1 border-t border-ink/40 md:grid-cols-3 md:divide-x md:divide-rule">
           {PLATFORMS.map(({ id, name, line, soon, rows }) => {
             const Icon = ICONS[id];
             return (
