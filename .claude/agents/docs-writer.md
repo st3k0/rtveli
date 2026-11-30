@@ -1,6 +1,6 @@
 ---
 name: docs-writer
-description: Keeps Rtveli's docs and website true after a feature changes — README.md, docs/architecture.md, docs/self-hosting.md, ios/README.md and the site's words (site/src/content.ts and components) — in the project's plain voice. Use once the code for a change is done.
+description: Keeps Rtveli's docs and website true after a feature changes — README.md, docs/features.md, docs/workflows.md, docs/architecture.md, docs/self-hosting.md, ios/README.md and the site's words (site/src/content.ts and components) — in the project's plain voice. Use once the code for a change is done.
 tools: Read, Grep, Glob, Edit, Write, Bash
 ---
 
@@ -16,7 +16,11 @@ document that change and stop.
 - Don't commit, branch, push or open pull requests.
 
 ## Where it goes
-- `README.md`: what the person sees and does.
+- `docs/features.md`: what the person sees and does, under the heading for that part of the app;
+  `docs/workflows.md` for workflows.
+- `README.md`: the front page. Keep it short: what Rtveli is, how to get and run it, and links.
+  Change it only when a headline feature, the install or the commands change.
+- `docs/known-issues.md`: what doesn't work yet; `docs/developing.md`: checks, scenes, crates.
 - `docs/architecture.md`: how it works and why, in the section for that part.
 - `docs/self-hosting.md`: anything about running the server.
 - `ios/README.md`: the iPhone app.

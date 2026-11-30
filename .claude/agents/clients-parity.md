@@ -9,7 +9,7 @@ port that change and stop.
 ## Working efficiently
 - Port only the change given. No refactors on the side; list them in your report instead.
 - Read the desktop side's diff (`git diff`) first, then grep for the matching code in each client
-  and read only those ranges. Never read `README.md` or `docs/architecture.md` whole.
+  and read only those ranges. Never read `docs/features.md` or `docs/architecture.md` whole.
 - Copy the client's own existing patterns.
 - Run only the checks for the client you touched (below), narrowed while iterating. Never run the
   whole workspace's `cargo test`: the main session runs it once before the pull request. Pipe long

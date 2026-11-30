@@ -8,7 +8,7 @@ You build and fix Rtveli's Rust core and server. You get one task; do that task 
 ## Working efficiently
 - Do only the task given. No refactors or fixes on the side; list them in your report instead.
 - Read narrowly: `grep -rn` or Glob to the spot, then read only those line ranges. Never read
-  `docs/architecture.md` or `README.md` whole: `grep -n '^#'` for headings, then read the one
+  `docs/architecture.md` or `docs/features.md` whole: `grep -n '^#'` for headings, then read the one
   section the task touches. Don't re-read a file you just edited.
 - Copy the nearest existing pattern in the same crate before inventing one.
 - Test only what you touched: `cargo test -p <crate>` for each crate you changed, narrowed to a

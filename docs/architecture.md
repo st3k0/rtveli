@@ -1529,7 +1529,9 @@ marked dirty and written in one transaction per poll.
   through a handoff and the whole Release workflow, and the server's render tests draw every diagram
   and formula in the history.
 - The app's tests run the real view in Rune's headless runtime, hover and press its controls.
-- Real agents are covered by opt-in tests (see the README), because they need a login and use a plan.
+- Real agents are covered by opt-in tests (see
+  [developing.md](developing.md#checks-against-real-agents)), because they need a login and use a
+  plan.
 
 ## Decisions
 

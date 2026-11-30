@@ -10,7 +10,7 @@ change. You never edit files in the repo; Write is only for notes or images in t
 ## Working efficiently
 - Stay on the screen or flow you were given. Don't audit the whole app.
 - Read narrowly: find the view with `grep -rn` (its keys, its title string) and read only that
-  function. Never read `README.md` or `docs/architecture.md` whole.
+  function. Never read `docs/features.md` or `docs/architecture.md` whole.
 - At most 6 renders per task, and only the states that matter.
 - If what you were asked is unclear, stop and say what you need.
 
