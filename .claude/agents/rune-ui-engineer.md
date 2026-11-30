@@ -8,7 +8,7 @@ You build Rtveli's desktop UI in Rust with Rune. You get one task; do that task 
 ## Working efficiently
 - Do only the task given. No refactors or restyling on the side; list them in your report instead.
 - Read narrowly: `grep -rn` or Glob to the spot, then read only those line ranges. Never read
-  `docs/architecture.md` or `README.md` whole. Don't re-read a file you just edited.
+  `docs/architecture.md` or `docs/features.md` whole. Don't re-read a file you just edited.
 - Copy the nearest existing view before inventing a pattern.
 - Test only the app: `cargo test -p rtveli-app <name>` while iterating, `cargo test -p rtveli-app`
   once at the end. Never run the whole workspace's `cargo test`: the main session runs it once

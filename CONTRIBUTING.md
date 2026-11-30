@@ -8,7 +8,8 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-CI runs the same three. Real-agent checks are opt-in; see the README.
+CI runs the same three. Real-agent checks are opt-in; see
+[docs/developing.md](docs/developing.md#checks-against-real-agents).
 
 After changing the iOS app (`ios/`), also `cd ios/RtveliKit && swift test`, and build the app
 ([ios/README.md](ios/README.md)). After changing a type that clients see (`Snapshot`, `Message`,

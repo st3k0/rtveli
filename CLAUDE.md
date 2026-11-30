@@ -62,7 +62,8 @@ cd site && bun run build                    # the website, built and type-checke
   past it; fix the code, or say why it can't be fixed.
 - **Fix a flaky test at its cause.** Tests run against real threads and timers; when one fails
   sometimes, find the race rather than adding a sleep or a retry.
-- **Keep the docs true.** A change in what the app does updates the README (and
+- **Keep the docs true.** A change in what the app does updates `docs/features.md` or
+  `docs/workflows.md` (the README only for a headline feature, the install or the commands; and
   `docs/architecture.md`, `docs/self-hosting.md` or `ios/README.md` where they describe it) in the
   same piece of work. The website in `site/` says what the app does too: when a feature it
   describes changes, change its words (`site/src/content.ts` and the components).

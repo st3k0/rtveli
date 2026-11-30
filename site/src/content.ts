@@ -1,5 +1,5 @@
-// Words and facts that appear in more than one place. They come from the repository's README;
-// when the app changes, change them here.
+// Words and facts that appear in more than one place. They come from the repository's README and
+// docs/features.md; when the app changes, change them here.
 
 import type { ShotName } from "./shots";
 
@@ -33,7 +33,7 @@ export const SECTIONS = [
 
 /** What agents can run on, as the README names them. `tried` are the agent programs that have
  *  been used with a real sign-in, `untried` the ones wired up but not yet used with one (the
- *  README's "Known issues" says which), and `chat` the models that only chat. */
+ *  repository's docs/known-issues.md says which), and `chat` the models that only chat. */
 export const PROVIDERS: { name: string; kind: "tried" | "untried" | "chat" }[] = [
   { name: "Claude Code", kind: "tried" },
   { name: "Codex", kind: "tried" },
