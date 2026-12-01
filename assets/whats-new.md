@@ -3,6 +3,8 @@
 - Rtveli has a new logo: a qvevri, the clay jar Georgian wine is made in, as a bot with mint
   eyes. It's the app's icon on the Mac and on iPhone and iPad, and inside the apps it takes the
   colours of the light or dark theme.
+- Agents' avatars are softer: rounder corners, a little shading, and their eyes blink when you
+  move the pointer onto one (or tap it on the phone). With Reduce Motion on, they don't blink.
 
 # 0.1.0
 

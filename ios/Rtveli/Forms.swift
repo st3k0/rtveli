@@ -215,7 +215,7 @@ private struct LookPicker: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            AgentFace(look: look, size: 64).accessibilityHidden(true)
+            AgentFace(look: look, size: 64, blinksOnTap: true).accessibilityHidden(true)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 9), spacing: 8) {
                 ForEach(Avatar.swatchOrder, id: \.self) { color in
                     Button { look.color = color } label: {

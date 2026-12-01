@@ -330,7 +330,7 @@ private struct TurnView: View {
 
     @ViewBuilder private var face: some View {
         switch turn.author {
-        case .agent(let id, _): agentFace(id, in: store.snapshot, size: 32)
+        case .agent(let id, _): agentFace(id, in: store.snapshot, size: 32, blinksOnTap: true)
         case .person(let id, let name): PersonFace(id: id, name: name)
         default: PersonFace(id: 0, name: "?")
         }

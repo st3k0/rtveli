@@ -118,6 +118,15 @@ input, textarea, select {
 .avatar.look { background: none; border-radius: 0; }
 .avatar.look svg { position: absolute; inset: 0; }
 .avatar.look .eye { position: absolute; border-radius: 999px; }
+/* An agent blinks once when the pointer arrives, as in the desktop app: each eye closes about its
+   middle to a dot as tall as it is wide over 60 ms, starts opening at 70 ms and is open by 140. */
+@media (prefers-reduced-motion: no-preference) {
+  .avatar.look.blinking .eye { animation: eye-blink 140ms; }
+}
+@keyframes eye-blink {
+  0% { animation-timing-function: ease-in; }
+  42.857%, 50% { height: var(--w); translate: 0 calc((var(--h) - var(--w)) / 2); animation-timing-function: ease-out; }
+}
 .stack .avatar.look, .cluster .avatar.look { box-shadow: none; }
 .picker-colors, .picker-shapes { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin: 6px auto; }
 .picker-colors { max-width: 310px; }

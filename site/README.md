@@ -49,7 +49,7 @@ The site keeps no pictures of its own in git.
 - **The logo** is copied from `assets/logo/`: the mark drawn for dark backgrounds, and the app icon
   for the tab.
 - **Agents' avatars** are drawn by `src/components/Avatar.tsx` from `src/looks.ts`, where
-  `SHAPES`, `EYE_LINE` and `SWATCHES` are copies of the ones in
+  `SHAPES`, `SHADING`, `EYE_LINE` and `SWATCHES` are copies of the ones in
   `crates/rtveli-server/src/web/app.js`. The script compares them and stops the build, naming the
   one that differs, so an agent looks the same here as in the app.
 

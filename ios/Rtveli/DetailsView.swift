@@ -49,7 +49,7 @@ struct DetailsView: View {
         let owner = store.snapshot?.isOwner == true
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
-                AgentFace(look: agent.face, size: Theme.hero, busy: status.isBusy)
+                AgentFace(look: agent.face, size: Theme.hero, busy: status.isBusy, blinksOnTap: true)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(agent.name).font(Theme.title).lineLimit(1)
                     HStack(spacing: 8) {

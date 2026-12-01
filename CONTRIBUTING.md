@@ -59,9 +59,10 @@ release: [docs/releasing.md](docs/releasing.md).
   kit `Field`: it takes presses to focus its one control. The history is grouped by
   `ui::message::blocks` (days, your messages, each author's turn with its steps, events), and the
   web client mirrors it in `blocks()` and the iOS app in `Present/Blocks.swift`: change them
-  together. Agents' avatars are drawn from their `Look` in `ui::avatar`, in `app.js` (`SHAPES`,
-  `SWATCHES`, `lookForId`) and in the iOS app's `Present/Avatar.swift`: change them together, so an
-  agent looks the same in every client. The website draws them too, from a copy in
+  together. Agents' avatars are drawn from their `Look` in `ui::avatar` (with the shading in its
+  `shaded!` macro), in `app.js` (`SHAPES`, `SHADING`, `SWATCHES`, `lookForId`) and in the iOS app's
+  `Present/Avatar.swift` (`Avatar.shading` for the shading): change them together, so an agent
+  looks the same in every client. The website draws them too, from a copy in
   `site/src/looks.ts` that its build checks against `app.js`. The rail's
   icons (`ui::icons`, `RAIL_ICONS` in `app.js`) are shared the same way. Fills that must show
   on the background in light and dark use `ui::tone`, not `surface_raised`.

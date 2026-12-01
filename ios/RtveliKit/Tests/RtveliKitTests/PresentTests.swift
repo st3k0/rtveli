@@ -336,6 +336,15 @@ private func snapshotFixture() throws -> Snapshot { try decode(Snapshot.self, "s
     #expect(Avatar.darkEyes(swatch: "amber") && !Avatar.darkEyes(swatch: "navy"))
 }
 
+@Test func avatarsAreShadedDarkerBelowAndLitUpperLeft() {
+    // The same numbers as `SHADING` in the web client's app.js.
+    let shading = Avatar.shading
+    #expect((shading.x1, shading.y1, shading.x2, shading.y2) == (0, 0, 0, 1))
+    #expect(shading.shade.map(\.white) == [0, 0] && shading.shade.map(\.opacity) == [0, 0.18])
+    #expect((shading.cx, shading.cy, shading.r) == (0.35, 0.22, 0.45))
+    #expect(shading.glow.map(\.white) == [1, 1] && shading.glow.map(\.opacity) == [0.38, 0])
+}
+
 @Test func oklchBecomesTheSameSRGBABrowserShows() {
     func close(_ color: RGB, _ r: Double, _ g: Double, _ b: Double) -> Bool {
         abs(color.red - r) < 0.006 && abs(color.green - g) < 0.006 && abs(color.blue - b) < 0.006

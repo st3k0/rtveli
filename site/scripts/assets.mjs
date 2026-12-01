@@ -44,14 +44,14 @@ for (const [from, to] of [
   copyFileSync(join(repo, "assets/logo", from), join(site, "public", to));
 }
 
-// Agents' looks: the shapes, eye lines and colours must match the web client's.
+// Agents' looks: the shapes, their shading, eye lines and colours must match the web client's.
 const app = readFileSync(join(repo, "crates/rtveli-server/src/web/app.js"), "utf8");
 const here = readFileSync(join(site, "src/looks.ts"), "utf8");
 const block = (source, name) => {
   const found = source.match(new RegExp(`const ${name} = (\\{[\\s\\S]*?\\});`));
   return found ? found[1].replace(/\s+/g, " ") : null;
 };
-for (const name of ["SHAPES", "EYE_LINE", "SWATCHES"]) {
+for (const name of ["SHAPES", "SHADING", "EYE_LINE", "SWATCHES"]) {
   const theirs = block(app, name);
   const ours = block(here, name);
   if (!theirs) problems.push(`Couldn't find ${name} in crates/rtveli-server/src/web/app.js.`);
