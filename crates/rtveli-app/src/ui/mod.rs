@@ -293,6 +293,7 @@ fn larger(mut ty: rune_kit::Type) -> rune_kit::Type {
 pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     let dark = app.prefs.theme.is_dark(cx.system_dark());
     let k = window_kit(app, dark);
+    avatar::begin_view(cx.is_reduced_motion());
     // Tooltips (every `.help`) in the kit's look and theme, rather than the system's: they match
     // the menus beside them, follow the app's light or dark, and show on keyboard focus too. Solid,
     // as the menus are, whatever the window's Transparency.

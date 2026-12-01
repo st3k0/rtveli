@@ -117,37 +117,65 @@ extension Color {
     }
 }
 
-/// An agent's avatar: its shape in its colour, with two eyes. Drawn from the same parts as the
-/// desktop app's and the web client's (`Avatar` in RtveliKit).
+/// An agent's avatar: its shape in its colour, shaded, with two eyes that blink when the pointer
+/// arrives, or when it's tapped where it asks for that. Drawn from the same parts as the desktop app's and the web client's
+/// (`Avatar` in RtveliKit).
 struct AgentFace: View {
     let look: Look
     var size: CGFloat = 32
     /// A dot in its corner while it works.
     var busy = false
+    /// Whether a tap blinks it. Only where the avatar isn't part of something tappable: any tap
+    /// gesture on it, even a simultaneous one, keeps a list row or button around it from taking
+    /// the tap.
+    var blinksOnTap = false
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// How many times it has blinked: each new one plays the blink once.
+    @State private var blinks = 0
 
     var body: some View {
         Canvas { context, canvas in
             let scale = canvas.width / Avatar.box
             let color = Color(Avatar.color(swatch: look.color))
-            for part in Avatar.parts(shape: look.shape) {
-                let (path, stroke) = Self.path(part)
-                let scaled = path.applying(CGAffineTransform(scaleX: scale, y: scale))
-                context.fill(scaled, with: .color(color))
-                if stroke > 0 {
-                    context.stroke(scaled, with: .color(color), style: StrokeStyle(lineWidth: stroke * scale, lineJoin: .round))
+            // The shape in its own layer, so the shading drawn over it with `sourceAtop` lands only
+            // where the shape is, and once where parts overlap: what the other clients' mask does.
+            context.drawLayer { layer in
+                for part in Avatar.parts(shape: look.shape) {
+                    let (path, stroke) = Self.path(part)
+                    let scaled = path.applying(CGAffineTransform(scaleX: scale, y: scale))
+                    layer.fill(scaled, with: .color(color))
+                    if stroke > 0 {
+                        layer.stroke(scaled, with: .color(color), style: StrokeStyle(lineWidth: stroke * scale, lineJoin: .round))
+                    }
                 }
-            }
-            let side = canvas.width
-            let (width, height, gap) = (max(side * 0.085, 1.5), max(side * 0.2, 3), side * 0.14)
-            let top = side * Avatar.eyeLine(shape: look.shape) - height / 2
-            let left = side / 2 - gap / 2 - width
-            let eyes = Avatar.darkEyes(swatch: look.color) ? Color(Avatar.darkEye) : .white
-            for x in [left, left + width + gap] {
-                let eye = Path(roundedRect: CGRect(x: x, y: top, width: width, height: height), cornerRadius: width / 2)
-                context.fill(eye, with: .color(eyes))
+                let side = canvas.width
+                let box = Path(CGRect(x: 0, y: 0, width: side, height: side))
+                let shading = Avatar.shading
+                layer.blendMode = .sourceAtop
+                layer.fill(
+                    box,
+                    with: .linearGradient(
+                        Self.gradient(shading.shade), startPoint: CGPoint(x: shading.x1 * side, y: shading.y1 * side),
+                        endPoint: CGPoint(x: shading.x2 * side, y: shading.y2 * side)))
+                layer.fill(
+                    box,
+                    with: .radialGradient(
+                        Self.gradient(shading.glow), center: CGPoint(x: shading.cx * side, y: shading.cy * side),
+                        startRadius: 0, endRadius: shading.r * side))
             }
         }
+        .keyframeAnimator(initialValue: 0.0, trigger: blinks) { face, shut in
+            face.overlay { Canvas { [look] context, canvas in Self.drawEyes(context, look: look, side: canvas.width, shut: shut) } }
+        } keyframes: { _ in
+            // As on the desktop: closed over 60 ms, opening from 70 ms, open again by 140.
+            LinearKeyframe(1.0, duration: 0.06, timingCurve: .easeIn)
+            LinearKeyframe(1.0, duration: 0.01)
+            LinearKeyframe(0.0, duration: 0.07, timingCurve: .easeOut)
+        }
         .frame(width: size, height: size)
+        .onHover { if $0 { blink() } }
+        .modifier(BlinkOnTap(on: blinksOnTap, blink: blink))
         .overlay(alignment: .bottomTrailing) {
             if busy {
                 Circle().fill(Theme.info)
@@ -156,6 +184,28 @@ struct AgentFace: View {
             }
         }
         .accessibilityHidden(true)
+    }
+
+    private func blink() {
+        if !reduceMotion { blinks += 1 }
+    }
+
+    /// The eyes, unshaded over the shading. `shut` from 0 (open) to 1 closes each about its middle
+    /// to a dot as tall as it is wide.
+    nonisolated private static func drawEyes(_ context: GraphicsContext, look: Look, side: CGFloat, shut: Double) {
+        let (width, open, gap) = (max(side * 0.085, 1.5), max(side * 0.2, 3), side * 0.14)
+        let height = open - (open - width) * shut
+        let top = side * Avatar.eyeLine(shape: look.shape) - height / 2
+        let left = side / 2 - gap / 2 - width
+        let eyes = Avatar.darkEyes(swatch: look.color) ? Color(Avatar.darkEye) : .white
+        for x in [left, left + width + gap] {
+            let eye = Path(roundedRect: CGRect(x: x, y: top, width: width, height: height), cornerRadius: width / 2)
+            context.fill(eye, with: .color(eyes))
+        }
+    }
+
+    private static func gradient(_ stops: [Avatar.Stop]) -> Gradient {
+        Gradient(stops: stops.map { Gradient.Stop(color: Color(white: $0.white, opacity: $0.opacity), location: $0.offset) })
     }
 
     /// One part as a path in the 24 by 24 box, and how thick to outline it.
@@ -186,6 +236,21 @@ struct AgentFace: View {
     }
 }
 
+/// A tap that blinks an avatar, added only when asked for: with none, taps go to whatever the
+/// avatar sits in.
+private struct BlinkOnTap: ViewModifier {
+    let on: Bool
+    let blink: () -> Void
+
+    func body(content: Content) -> some View {
+        if on {
+            content.contentShape(Rectangle()).onTapGesture(perform: blink)
+        } else {
+            content
+        }
+    }
+}
+
 /// A person's avatar: their name's first letter on their colour.
 struct PersonFace: View {
     let id: PersonID
@@ -204,8 +269,8 @@ struct PersonFace: View {
 
 /// An agent's face by its id: as the workspace has it, or (the agent gone) as its id gives.
 @MainActor
-func agentFace(_ agent: AgentID, in snapshot: Snapshot?, size: CGFloat = 32, busy: Bool = false) -> AgentFace {
-    AgentFace(look: snapshot?.agent(agent)?.face ?? Avatar.look(forID: agent), size: size, busy: busy)
+func agentFace(_ agent: AgentID, in snapshot: Snapshot?, size: CGFloat = 32, busy: Bool = false, blinksOnTap: Bool = false) -> AgentFace {
+    AgentFace(look: snapshot?.agent(agent)?.face ?? Avatar.look(forID: agent), size: size, busy: busy, blinksOnTap: blinksOnTap)
 }
 
 /// A count of news, as a pill: "3", or "99+".

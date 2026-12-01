@@ -1,8 +1,9 @@
 import Foundation
 
-// Agents' avatars: a shape in a colour, with two eyes. The same shapes and colours as the
-// desktop app (`ui/avatar.rs`) and the web client (`SHAPES`, `SWATCHES`, `lookForId` in
-// `app.js`), so an agent looks the same everywhere: change all three together.
+// Agents' avatars: a shape in a colour, shaded, with two eyes. The same shapes, colours and
+// shading as the desktop app (`ui/avatar.rs`) and the web client (`SHAPES`, `SWATCHES`,
+// `SHADING`, `lookForId` in `app.js`), so an agent looks the same everywhere: change all three
+// together.
 
 public enum Avatar {
     /// One piece of a shape, in a 24 by 24 box.
@@ -40,7 +41,7 @@ public enum Avatar {
     public static func parts(shape: String) -> [Part] {
         switch shape {
         case "square": [.rect(x: 1.5, y: 1.5, width: 21, height: 21, radius: 6.5)]
-        case "triangle": [.path([.move(12, 3.5), .line(21.5, 20), .line(2.5, 20), .close], stroke: 4)]
+        case "triangle": [.path([.move(12, 5.5), .line(19.75, 19), .line(4.25, 19), .close], stroke: 6)]
         case "flower":
             [(7.5, 7.5), (16.5, 7.5), (7.5, 16.5), (16.5, 16.5)].map { .circle(cx: $0.0, cy: $0.1, r: 5.8) }
                 + [.circle(cx: 12, cy: 12, r: 6)]
@@ -48,20 +49,20 @@ public enum Avatar {
             [
                 .path(
                     [
-                        .move(12, 2.5), .line(20.5, 7.25), .line(20.5, 16.75), .line(12, 21.5), .line(3.5, 16.75),
-                        .line(3.5, 7.25), .close,
-                    ], stroke: 3)
+                        .move(12, 4.2), .line(19, 8.15), .line(19, 15.85), .line(12, 19.8), .line(5, 15.85),
+                        .line(5, 8.15), .close,
+                    ], stroke: 6)
             ]
         case "pebble": [.ellipse(cx: 12, cy: 13, rx: 11, ry: 9.5)]
         case "gem":
             [
                 .path(
-                    [.move(12, 2.5), .line(21.5, 9.4), .line(17.9, 20.5), .line(6.1, 20.5), .line(2.5, 9.4), .close],
-                    stroke: 3)
+                    [.move(12, 4.35), .line(19.75, 9.95), .line(16.8, 19), .line(7.2, 19), .line(4.25, 9.95), .close],
+                    stroke: 6)
             ]
         case "pill": [.rect(x: 0.5, y: 5.5, width: 23, height: 13, radius: 6.5)]
         case "diamond":
-            [.path([.move(12, 2.5), .line(21.5, 12), .line(12, 21.5), .line(2.5, 12), .close], stroke: 3)]
+            [.path([.move(12, 4.6), .line(19.4, 12), .line(12, 19.4), .line(4.6, 12), .close], stroke: 6)]
         case "cloud":
             [
                 .circle(cx: 7, cy: 14, r: 6.5), .circle(cx: 17, cy: 14, r: 6.5), .circle(cx: 12, cy: 9, r: 7),
@@ -71,23 +72,48 @@ public enum Avatar {
             [
                 .path(
                     [
-                        .move(12, 2.5), .line(20.5, 5.5), .line(20.5, 12),
-                        .curve(c1x: 20.5, c1y: 16.6, c2x: 16.9, c2y: 20.2, x: 12, y: 21.5),
-                        .curve(c1x: 7.1, c1y: 20.2, c2x: 3.5, c2y: 16.6, x: 3.5, y: 12), .line(3.5, 5.5), .close,
-                    ], stroke: 2)
+                        .move(12, 4.1), .line(19, 6.55), .line(19, 12),
+                        .curve(c1x: 19, c1y: 15.9, c2x: 16, c2y: 18.8, x: 12, y: 19.95),
+                        .curve(c1x: 8, c1y: 18.8, c2x: 5, c2y: 15.9, x: 5, y: 12), .line(5, 6.55), .close,
+                    ], stroke: 5)
             ]
         case "drop":
             [
                 .path(
                     [
-                        .move(12, 1.5), .curve(c1x: 12, c1y: 1.5, c2x: 20.5, c2y: 9.8, x: 20.5, y: 15),
-                        .arc(cx: 12, cy: 15, r: 8.5, from: 0, to: 180),
-                        .curve(c1x: 3.5, c1y: 9.8, c2x: 12, c2y: 1.5, x: 12, y: 1.5), .close,
-                    ], stroke: 0)
+                        .move(12, 2.9), .curve(c1x: 12, c1y: 2.9, c2x: 19.5, c2y: 10.2, x: 19.5, y: 15),
+                        .arc(cx: 12, cy: 15, r: 7.5, from: 0, to: 180),
+                        .curve(c1x: 4.5, c1y: 10.2, c2x: 12, c2y: 2.9, x: 12, y: 2.9), .close,
+                    ], stroke: 2)
             ]
         default: [.circle(cx: 12, cy: 12, r: 11)]
         }
     }
+
+    /// One stop of a gradient: where along it (0 to 1), how light (0 black, 1 white) and how opaque.
+    public struct Stop: Equatable, Sendable {
+        public let offset: Double
+        public let white: Double
+        public let opacity: Double
+    }
+
+    /// The shading over every agent's body, clipped to its shape, the same as `SHADING` in
+    /// `app.js` and the desktop app's `shaded!`. Positions and the radius are parts of the box.
+    public struct Shading: Equatable, Sendable {
+        /// A shade from the top down: from (x1, y1) to (x2, y2).
+        public let x1, y1, x2, y2: Double
+        public let shade: [Stop]
+        /// A glow up and to the left: from its centre (cx, cy) out to `r`.
+        public let cx, cy, r: Double
+        public let glow: [Stop]
+    }
+
+    public static let shading = Shading(
+        x1: 0, y1: 0, x2: 0, y2: 1,
+        shade: [Stop(offset: 0, white: 0, opacity: 0), Stop(offset: 1, white: 0, opacity: 0.18)],
+        cx: 0.35, cy: 0.22, r: 0.45,
+        glow: [Stop(offset: 0, white: 1, opacity: 0.38), Stop(offset: 1, white: 1, opacity: 0)]
+    )
 
     /// How far down a shape its eyes sit, as a part of its height.
     public static func eyeLine(shape: String) -> Double {

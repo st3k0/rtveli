@@ -1549,8 +1549,10 @@ marked dirty and written in one transaction per poll.
   window already uses. Messages come as only what changed since the client's revision, so a
   streaming agent costs a few small fetches a second.
 - **Agents' looks are names, not pictures.** `Look` is a shape and a colour by name; the desktop
-  app (`ui/avatar.rs`) and the web client (`app.js`) each draw them, from the same shape paths and
-  colour values. An agent without one gets `Look::for_id`, the same everywhere.
+  app (`ui/avatar.rs`), the web client (`app.js`), the iOS app (`Present/Avatar.swift`) and the
+  website (`site/src/looks.ts`) each draw them, from the same shape paths, shading and colour
+  values (the shading is `shaded!` in `ui/avatar.rs`, `SHADING` in `app.js` and `looks.ts`, and
+  `Avatar.shading` in RtveliKit). An agent without one gets `Look::for_id`, the same everywhere.
 - **Providers' and apps' marks come from Simple Icons.** The Claude, OpenAI, Gemini, Ollama, OpenCode,
   Cursor and Cline paths, and the Marketplace's GitHub, Git, Linear, Sentry, SQLite, Upstash and Model
   Context Protocol paths, are Simple Icons 16.36.0 (CC0), in `ui/logos.rs`, `app.js` (`LOGOS`, and

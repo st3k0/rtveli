@@ -134,8 +134,9 @@ demo each time, a server's or the desktop app's: it expects the demo's history a
   `Theme`, which mirrors `ui/style.rs` (and the palette in `retone`) and the `:root` of `style.css`.
   A view uses a token there rather than a value of its own; change all three together.
 - **Shared with the other clients:** the history's grouping (`Present/Blocks.swift`, `ui::message::blocks`,
-  `blocks()` in `app.js`), agents' avatars (`Present/Avatar.swift`, `ui::avatar`, `SHAPES` and
-  `SWATCHES` in `app.js`), providers' marks (`Assets.xcassets/Providers`, `ui::logos`, `LOGOS` in
+  `blocks()` in `app.js`), agents' avatars (`Present/Avatar.swift` with
+  `Avatar.shading`, `ui::avatar` with its `shaded!` macro, `SHAPES`, `SHADING` and `SWATCHES` in
+  `app.js`), providers' marks (`Assets.xcassets/Providers`, `ui::logos`, `LOGOS` in
   `app.js`) and the Marketplace's app marks (`Assets.xcassets/Apps`, `ui::logos`, `APP_LOGOS` in
   `app.js`). Change all three together.
 - **After adding a target or a build setting,** change `project.yml` and run `xcodegen` in `ios/`

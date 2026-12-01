@@ -1527,6 +1527,83 @@ fn a_rail_button_names_itself_beside_it_on_hover() {
 }
 
 #[test]
+fn an_avatar_blinks_on_hover_without_rebuilding_the_view() {
+    let mut rt = preview(scenes::agent_editor);
+    // Debug builds re-run the view once after a live-only event to check it; that's not a rebuild.
+    rt.check_live_only(false);
+    rt.pointer_move(1.0, 700.0);
+    for _ in 0..30 {
+        rt.frame(1.0 / 60.0);
+    }
+    let commits = rt.stats.commits;
+    let (x, y) = at(&rt, "agent-avatar");
+    rt.pointer_move(x, y);
+    for _ in 0..30 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert_eq!(rt.stats.commits, commits, "the blink moves only live values");
+    assert!(visible(&rt, "agent-avatar"));
+}
+
+#[test]
+fn only_the_avatar_under_the_pointer_blinks() {
+    let mut rt = preview(scenes::team);
+    rt.pointer_move(1.0, 700.0);
+    for _ in 0..30 {
+        rt.frame(1.0 / 60.0);
+    }
+    // Rusa's first message: her 32-point avatar, the highest in the chat column. She shows twice
+    // more at that size (her next message and her row in the list), and those mustn't blink.
+    let mut faces: Vec<[f32; 4]> = rt
+        .elements()
+        .into_iter()
+        .map(|e| e.rect)
+        .filter(|r| {
+            (r[2] - 32.0).abs() < 0.5 && (r[3] - 32.0).abs() < 0.5 && r[0] > 280.0 && r[0] < 700.0 && r[1] > 90.0
+        })
+        .collect();
+    faces.sort_by(|a, b| a[1].total_cmp(&b[1]));
+    let Some(&face) = faces.first() else { panic!("no avatar in the chat") };
+    // A 32-point avatar's eyes: the pills whose offsets the blink moves.
+    let blinking = |rt: &Runtime<App>| -> Vec<[f32; 4]> {
+        rt.elements()
+            .into_iter()
+            .filter(|e| e.moving && (e.rect[2] - 32.0 * 0.085).abs() < 0.1 && (e.rect[3] - 32.0 * 0.2).abs() < 0.1)
+            .map(|e| e.rect)
+            .collect()
+    };
+    assert!(blinking(&rt).is_empty(), "no eyes move before the pointer arrives");
+    rt.pointer_move(face[0] + 16.0, face[1] + 16.0);
+    for _ in 0..3 {
+        rt.frame(1.0 / 60.0);
+    }
+    let eyes = blinking(&rt);
+    assert_eq!(eyes.len(), 4, "the hovered avatar's eyes close, both halves of both: {eyes:?}");
+    for r in &eyes {
+        let inside =
+            r[0] >= face[0] && r[0] + r[2] <= face[0] + face[2] && r[1] >= face[1] && r[1] + r[3] <= face[1] + face[3];
+        assert!(inside, "only the hovered avatar blinks: {r:?} is outside {face:?}");
+    }
+    for _ in 0..30 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(blinking(&rt).is_empty(), "and its eyes open again");
+}
+
+#[test]
+fn a_press_on_an_avatar_reaches_its_row() {
+    let mut rt = preview(scenes::chat);
+    let Some(row) = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("agent-2")).map(|e| e.rect) else {
+        panic!("no `agent-2` on screen")
+    };
+    let dato = rt.state.core.direct_channel(rtveli_core::model::AgentId(2));
+    assert_ne!(rt.state.selected, dato, "Rusa's chat is open first");
+    // The avatar sits at the row's left, before its name: the press lands on it, and blinks it.
+    click(&mut rt, (row[0] + 20.0, row[1] + row[3] / 2.0));
+    assert_eq!(rt.state.selected, dato, "pressing Dato's avatar opens his chat");
+}
+
+#[test]
 fn the_side_panes_fold_away_and_come_back() {
     let mut rt = preview(scenes::chat);
     assert_on_screen(&rt, &["left", "sidebar", "right", "details", "details-agent", "edit-agent", "usage"]);

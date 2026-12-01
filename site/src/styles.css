@@ -118,3 +118,24 @@
   border-radius: 10px;
   box-shadow: 0 18px 40px -18px rgb(0 0 0 / 0.6);
 }
+
+/* An agent blinks once when the pointer arrives, as in the app: each eye closes about its middle
+   to a round dot as tall as it is wide over 60 ms, starts opening at 70 ms and is open by 140. Its
+   height shrinks, not its scale, so its ends stay round. In Avatar.tsx's 24-unit box an eye is
+   2.04 wide and 4.8 tall, so a closed one is 2.04 tall, 1.38 lower. */
+@media (prefers-reduced-motion: no-preference) {
+  .agent-face:hover .agent-eye {
+    animation: agent-blink 140ms;
+  }
+}
+@keyframes agent-blink {
+  0% {
+    animation-timing-function: ease-in;
+  }
+  42.857%,
+  50% {
+    height: 2.04px;
+    translate: 0 1.38px;
+    animation-timing-function: ease-out;
+  }
+}
