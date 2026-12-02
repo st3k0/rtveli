@@ -121,8 +121,18 @@ public final class WorkspaceStore {
     public private(set) var uploading = 0
     /// The files that can be mentioned in each chat, once asked for.
     public private(set) var files: [ChannelID: [String]] = [:]
-    /// What was spent lately, once asked for (`loadUsage`).
+    /// What was spent lately, once asked for (`loadUsage`): the report the Usage page shows.
     public private(set) var usage: UsageReport?
+    /// The period the Usage page's switch is on: the one asked for last, or the one an older
+    /// server answered with instead.
+    public private(set) var usageRange = UsageRange.month
+    /// Why the last ask for usage failed; nil once one arrives.
+    public private(set) var usageError: String?
+    /// What the last thirty days spent, for the drawer's row: kept while the Usage page looks at
+    /// another period.
+    public private(set) var monthSpend: Spend?
+    /// Counts the asks for usage, so the answer to an earlier one (the period changed since) is dropped.
+    @ObservationIgnored private var usageAsked = 0
     /// The Marketplace's catalog, once asked for (`loadCatalog`).
     public private(set) var catalog: Catalog?
     /// What's new, as Markdown, once asked for (`loadWhatsNew`).
@@ -272,6 +282,9 @@ public final class WorkspaceStore {
         drafts = [:]
         files = [:]
         usage = nil
+        usageRange = .month
+        usageError = nil
+        monthSpend = nil
         marked = [:]
         opening = nil
         pictures = [:]
@@ -943,17 +956,36 @@ public final class WorkspaceStore {
         }
     }
 
-    /// What was spent over the last thirty days: fetched each time it's about to be shown. A
-    /// failure keeps what was shown before and says why.
-    public func loadUsage() async {
+    /// What was spent over the last 7, 30 or 90 days: fetched each time it's about to be shown, and
+    /// when the period changes. `days` moves the switch at once; nil asks again for the period it's
+    /// on. What was shown stays while the new report loads, and through a failure, which says why.
+    public func loadUsage(days: UsageRange? = nil) async {
         guard let api else { return }
-        let session = session
-        let result = await attempt { () async throws(APIError) in try await api.usage() }
-        guard session == self.session else { return }
+        if let days { usageRange = days }
+        let range = usageRange
+        usageAsked += 1
+        let (session, asked) = (session, usageAsked)
+        let result = await attempt { () async throws(APIError) in try await api.usage(days: range) }
+        guard session == self.session, asked == usageAsked else { return }
         switch result {
-        case .success(let report): usage = report
-        case .failure(let error): fail(error)
+        case .success(let report):
+            usage = report
+            usageError = nil
+            // An older server answers with thirty days whatever was asked: the switch says what's shown.
+            if report.days.count != range.days, let shown = UsageRange(days: report.days.count) { usageRange = shown }
+            if usageRange == .month { monthSpend = report.total }
+        case .failure(let error):
+            usageError = error.message
+            fail(error)
         }
+    }
+
+    /// Move the Usage page's switch to another period and fetch it. The switch moves at once,
+    /// before the first word from the server.
+    public func showUsage(days range: UsageRange) {
+        guard range != usageRange else { return }
+        usageRange = range
+        Task { await loadUsage() }
     }
 
     // The Marketplace and Help

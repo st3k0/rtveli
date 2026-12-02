@@ -572,6 +572,306 @@ private func snapshotFixture() throws -> Snapshot { try decode(Snapshot.self, "s
     #expect(BudgetState(agent: 3, limit: tokens, name: "Eka", spent: spent).text == "500k tokens of 500k tokens today")
 }
 
+// Usage
+
+private func spend(_ input: UInt64, _ output: UInt64 = 0, cached: UInt64 = 0, cost: UInt64? = nil) -> Spend {
+    Spend(tokens: .init(input: input, output: output, cached: cached), costMicros: cost)
+}
+
+/// A report of `count` days, the last of them `first` plus `count - 1` days on.
+private func report(
+    days count: Int, from first: (year: Int, month: Int, day: Int) = (2026, 11, 3), total: Spend = spend(100), previous: Spend? = nil,
+    unpriced: Spend.Tokens = .init(), each: Spend = spend(0)
+) -> UsageReport {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = .gmt
+    let start = calendar.date(from: DateComponents(year: first.year, month: first.month, day: first.day, hour: 12)) ?? .distantPast
+    let days = (0..<count).map { offset -> DaySpend in
+        let parts = calendar.dateComponents([.year, .month, .day], from: start.addingTimeInterval(Double(offset) * 86_400))
+        let date = String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+        return DaySpend(day: "Day \(offset + 1)", date: date, spend: each)
+    }
+    return UsageReport(days: days, total: total, previous: previous, unpriced: unpriced)
+}
+
+@Test func spendingReadsMoneyFirstOnUsageAndTokensFirstInAChat() {
+    let priced = spend(2_000_000, 600_000, cost: 4_780_000)
+    let plan = spend(1)
+    #expect(usageLabel(priced) == "$4.78 · 2.6M tokens" && spendLabel(priced) == "2.6M tokens · $4.78")
+    #expect(usageLabel(plan) == "1 token" && spendLabel(plan) == "1 token")
+    #expect(leadingLabel(priced) == "$4.78" && leadingLabel(plan) == "1 token")
+    #expect(tokensLabel(0) == "0 tokens" && tokensLabel(12_400) == "12.4k tokens")
+    #expect(inOutLabel(priced.tokens) == "2M in · 600k out")
+    #expect(inOutLabel(.init(input: 205_000, output: 26_000, cached: 130_000)) == "205k in · 26k out · 130k cached")
+}
+
+@Test func moneyLeadsOnlyWhereSomethingWasPaid() {
+    // A model that runs free is recorded as costing nothing: its tokens say more than "$0".
+    let free = spend(900, 100, cost: 0)
+    let paid = spend(900, 100, cost: 31_000)
+    #expect(free.money == nil && paid.money == 31_000 && spend(900, 100).money == nil)
+    #expect(usageLabel(free) == "1k tokens" && leadingLabel(free) == "1k tokens")
+    #expect(usageLabel(paid) == "$0.031 · 1k tokens" && leadingLabel(paid) == "$0.031")
+    #expect(report(days: 7, total: free).tokensLine == nil && !report(days: 7, total: free).hasCost)
+}
+
+@Test func aShareIsAWholePercentAndNeverRoundsSomethingToNothing() {
+    #expect(percentLabel(71, of: 100) == "71")
+    #expect(percentLabel(1, of: 1_000) == "<1")
+    #expect(percentLabel(0, of: 1_000) == "0")
+    #expect(percentLabel(5, of: 0) == "0")
+    #expect(percentLabel(999, of: 1_000) == "100")
+    // A half goes up, as it does on the web: an eighth is 13%, not 12%.
+    #expect(percentLabel(1, of: 8) == "13" && percentLabel(5, of: 200) == "3" && percentLabel(3, of: 8) == "38")
+    #expect([12.5, 13.5, 0.5, 12.49, .nan].map(wholeLabel) == ["13", "14", "1", "12", "0"])
+    #expect(share(1, of: 4) == 0.25 && share(9, of: 4) == 1 && share(3, of: 0) == 0)
+}
+
+@Test(arguments: [
+    (0.0, 1.0), (1.0, 1.0), (1.2, 1.5), (2.1, 2.5), (2.6, 3.0), (7.0, 8.0), (8.5, 10.0), (10.0, 10.0), (462_000.0, 500_000.0),
+    (2_400_000.0, 2_500_000.0), (2_600_000.0, 3_000_000.0), (0.03, 0.03), (0.26, 0.3), (-4.0, 1.0),
+])
+func aChartsScaleEndsOnARoundNumber(most: Double, ceiling: Double) {
+    // As `nice_ceiling` on the desktop: 1, 1.5, 2, 2.5, 3, 4, 5, 6 and 8 times a power of ten.
+    let got = niceCeiling(most)
+    #expect(abs(got - ceiling) <= ceiling * 1e-9, "\(most) ends on \(got), not \(ceiling)")
+    #expect(niceCeiling(.nan) == 1 && niceCeiling(.infinity) == 1)
+}
+
+@Test func theScaleReadsShort() {
+    #expect([0, 500, 1_250, 250_000, 1_000_000, 1_250_000, 2_500_000].map(scaleTokens) == ["0", "500", "1.25k", "250k", "1M", "1.25M", "2.5M"])
+    // Cents at least, and as many more places as the amount needs, down to a millionth of a dollar.
+    #expect(
+        [0, 4_000_000, 2_500_000, 1_250_000, 1_125_000, 500_000, 50_000, 25_000, 1_250, 1].map(scaleDollars)
+            == ["$0", "$4", "$2.50", "$1.25", "$1.125", "$0.50", "$0.05", "$0.025", "$0.00125", "$0.000001"])
+    #expect(scaleLabel(1_500_000, in: .tokens) == "1.5M" && scaleLabel(1_500_000, in: .cost) == "$1.50")
+}
+
+@Test func thePeriodIsComparedWithTheOneBeforeInASentence() {
+    let now = spend(1_000, 340)
+    #expect(report(days: 30, total: now, previous: spend(1_000)).changeLine == "34% more tokens than the 30 days before")
+    #expect(report(days: 7, total: now, previous: spend(2_680)).changeLine == "50% fewer tokens than the 7 days before")
+    // Within one percent of what came before, either way.
+    #expect(report(days: 90, total: now, previous: spend(1_350)).changeLine == "About the same as the 90 days before")
+    #expect(report(days: 90, total: spend(1_010), previous: spend(1_000)).changeLine == "About the same as the 90 days before")
+    #expect(report(days: 90, total: spend(1_011), previous: spend(1_000)).changeLine == "1% more tokens than the 90 days before")
+    #expect(report(days: 30, total: now, previous: spend(0)).changeLine == "Nothing spent in the 30 days before.")
+    #expect(report(days: 30, total: now).changeLine == nil, "an older server doesn't say what came before")
+    #expect(report(days: 7).periodTitle == "Last 7 days")
+}
+
+@Test func aTotalPartlyWithoutAPriceSaysSo() {
+    let mixed = report(days: 30, total: spend(30_000_000, 8_300_000, cost: 4_110_000), unpriced: .init(input: 10_000_000, output: 1_500_000))
+    #expect(mixed.tokensLine == "38.3M tokens · 11.5M with no price")
+    #expect(report(days: 30, total: spend(2_000_000, cost: 4_110_000)).tokensLine == "2M tokens")
+    #expect(report(days: 30, total: spend(2_000_000), unpriced: .init(input: 2_000_000)).tokensLine == nil, "the tokens lead: nothing to put under them")
+    #expect(mixed.ofSpending(spend(26_810_000)) == "70% of spending" && mixed.ofSpending(spend(1)) == "<1% of spending")
+}
+
+@Test func nothingSpentIsSaidForThePeriodWithALongerLookOffered() {
+    let quiet = report(days: 7, total: spend(0))
+    #expect(!quiet.spent && quiet.nothingSpentTitle == "Nothing spent in the last 7 days." && quiet.canShowLonger)
+    #expect(!report(days: 90, total: spend(0)).canShowLonger)
+    #expect(report(days: 30).spent && !UsageReport(total: spend(5)).spent)
+    #expect(quiet.today == spend(0) && UsageReport(total: spend(5)).today.tokens.isEmpty)
+    #expect(UsageRange.allCases.map(\.words) == ["7 days", "30 days", "90 days"])
+    #expect(UsageRange(days: 30) == .month && UsageRange(days: 2) == nil && UsageRange.quarter.days == 90)
+}
+
+@Test func aPlansWindowSaysHowMuchIsUsedAndWhenItStartsAgain() {
+    let now = Date(timestamp: noon)
+    func window(_ used: Double, in left: Double? = nil) -> UsageWindow {
+        UsageWindow(label: "5-hour", usedPercent: used, resetsAt: left.map { noon + Timestamp($0 * 60_000) })
+    }
+    #expect(window(83.6).usedText == "84% used" && !window(83.6).isReached)
+    #expect(window(99.6).usedText == "Limit reached" && window(130).isReached, "reached is said in words, not only in red")
+    #expect(window(-4).usedText == "0% used")
+    // Minutes under an hour, 1 to 59; hours under a day, 1 to 23; then the day and the time.
+    #expect(window(10, in: 12).resetsText(now: now) == "Resets in 12 min")
+    #expect(window(10, in: 0.2).resetsText(now: now) == "Resets in 1 min")
+    #expect(window(10, in: 59.9).resetsText(now: now) == "Resets in 59 min")
+    #expect(window(10, in: 60).resetsText(now: now) == "Resets in 1 h")
+    #expect(window(10, in: 150).resetsText(now: now) == "Resets in 3 h")
+    #expect(window(10, in: 23.9 * 60).resetsText(now: now) == "Resets in 23 h")
+    // Past a day, the date with its weekday and the time: a weekly window's weekday alone could be next week's.
+    let later = window(10, in: 26 * 60)
+    #expect(later.resetsText(now: now) == "Resets " + Clock.dayAndTime(noon + 26 * 60 * minute))
+    #expect(later.resetsText(now: now) != later.resetText, "more than the plan pill's day and time")
+    #expect(window(10, in: -5).resetsText(now: now) == nil && window(10).resetsText(now: now) == nil)
+
+    #expect(LimitLevel(used: 0.79, reached: false) == .fine && LimitLevel(used: 0.8, reached: false) == .near)
+    #expect(LimitLevel(used: 0.2, reached: true) == .reached)
+}
+
+@Test func eachPlanWindowIsARowNamedByItsAccountWhereThereAreSeveral() {
+    let now = Date(timestamp: noon)
+    let snapshot = Snapshot(
+        me: nil,
+        planUsage: [
+            ProviderUsage(kind: "claude_code", windows: [
+                UsageWindow(label: "5-hour", usedPercent: 84, resetsAt: noon + 120 * minute), UsageWindow(label: "Weekly", usedPercent: 12),
+            ]),
+            ProviderUsage(kind: "claude_code", account: 2, windows: [UsageWindow(label: "5-hour", usedPercent: 100)]),
+            ProviderUsage(kind: "codex", windows: [UsageWindow(label: "Weekly", usedPercent: 41)]),
+            ProviderUsage(kind: "gemini", windows: []),
+        ],
+        accounts: [AccountState(account: Account(id: 2, kind: "claude_code", name: "Work", signIn: .folder(path: "")))])
+    let rows = snapshot.planRows(now: now)
+    #expect(rows.map(\.id) == ["usage-plan-claude_code", "usage-plan-claude_code-1", "usage-plan-claude_code-2", "usage-plan-codex"])
+    #expect(rows.map(\.title) == ["Claude Code", "Claude Code", "Claude Code", "Codex"])
+    #expect(rows.map(\.sub) == [
+        "The server's sign-in · 5-hour · 84% used", "The server's sign-in · Weekly · 12% used", "Work · 5-hour · Limit reached",
+        "Weekly · 41% used",
+    ])
+    #expect(rows.map(\.level) == [.near, .fine, .reached, .fine] && rows.map(\.used) == [0.84, 0.12, 1, 0.41])
+    #expect(rows.map(\.resets) == ["Resets in 2 h", nil, nil, nil])
+    #expect(Snapshot(me: nil).planRows(now: now).isEmpty)
+    // The colour is judged on the number the words show: "80% used" is amber, "100%" is reached.
+    let rounded = Snapshot(me: nil, planUsage: [
+        ProviderUsage(kind: "codex", windows: [UsageWindow(label: "5-hour", usedPercent: 79.6), UsageWindow(label: "Weekly", usedPercent: 99.5)]),
+    ]).planRows(now: now)
+    #expect(rounded.map(\.sub) == ["5-hour · 80% used", "Weekly · Limit reached"] && rounded.map(\.level) == [.near, .reached])
+    #expect(rounded.map(\.id) == ["usage-plan-codex", "usage-plan-codex-1"])
+}
+
+@Test func aBudgetSaysWhereItStandsAndWhoWaitsOnIt() throws {
+    let usage = try decode(UsageReport.self, "usage")
+    // Eka's own budget is reached, so it waits there; Rusa has none of its own and waits on the workspace's.
+    let snapshot = Snapshot(
+        me: nil,
+        agents: [
+            AgentState(id: 1, name: "Rusa", held: "The workspace's budget is reached."),
+            AgentState(id: 3, name: "Eka the second", held: "Eka's budget is reached."), AgentState(id: 4, name: "Dato"),
+        ])
+    let rows = usage.budgetRows(in: snapshot)
+    #expect(rows.map(\.id) == ["budget-workspace", "budget-3"])
+    #expect(rows.map(\.title) == ["The workspace", "Eka the second"], "an agent by the name it has now")
+    #expect(rows.map(\.sub) == ["$2.17 of $20.00 this month", "500k tokens of 500k tokens today · Limit reached"])
+    #expect(rows.map(\.level) == [.fine, .reached] && rows[1].used == 1 && abs(rows[0].used - 0.1085) < 0.0001)
+    #expect(rows.map { $0.held.map(\.id) } == [[1], [3]])
+    #expect(waitingOnBudget("Rusa") == "Rusa is waiting on this budget.")
+
+    // An agent held while its own budget has room waits on the workspace's.
+    var roomy = usage
+    roomy.budgets[1].spent = spend(10)
+    #expect(roomy.budgetRows(in: snapshot).map { $0.held.map(\.id) } == [[1, 3], []])
+    // With no workspace budget, it's under its own all the same: one that's held is always under a budget.
+    roomy.budgets.removeFirst()
+    #expect(roomy.budgetRows(in: snapshot).map { $0.held.map(\.id) } == [[3]])
+    // Without the workspace: the name the report gave, and nobody known to wait.
+    #expect(usage.budgetRows(in: nil).map(\.title) == ["The workspace", "Eka"])
+    #expect(usage.budgetRows(in: nil).allSatisfy { $0.held.isEmpty })
+}
+
+@Test func aDayIsWordedAsTheDayTheServerNamed() throws {
+    let american = Locale(identifier: "en_US")
+    let day = try #require(CivilDate("2026-11-08"))
+    #expect(day.year == 2026 && day.month == 11 && day.day == 8)
+    #expect(day.weekday(locale: american) == "Sun" && day.dayMonth(locale: american) == "Nov 8")
+    #expect(day.weekdayDayMonth(locale: american) == "Sun, Nov 8")
+    #expect(day.dayMonth(locale: Locale(identifier: "en_GB")) == "8 Nov")
+    // The first and the last of a year stay themselves: no time zone moves them over its edge.
+    #expect(CivilDate("2026-01-01")?.dayMonth(locale: american) == "Jan 1" && CivilDate("2026-12-31")?.dayMonth(locale: american) == "Dec 31")
+    for text in ["", "Nov 8", "2026-02-31", "2026-13-01", "2026-1-08", "2026-11-08T00:00", "2026-11-0x", "20261108"] {
+        #expect(CivilDate(text) == nil, "\(text) is no day")
+    }
+}
+
+@Test func theChartIsLabelledByDayByWeekOrByFortnight() {
+    let american = Locale(identifier: "en_US")
+    #expect(usageTicks(days: 7) == [0, 1, 2, 3, 4, 5, 6])
+    #expect(usageTicks(days: 30) == [1, 8, 15, 22, 29])
+    #expect(usageTicks(days: 90) == [5, 19, 33, 47, 61, 75, 89])
+    #expect(usageTicks(days: 1) == [0] && usageTicks(days: 0).isEmpty)
+
+    // A week ending Sunday 8 November: each day by its weekday, the last "Today".
+    let week = report(days: 7, from: (2026, 11, 2))
+    #expect(week.ticks(locale: american).map(\.label) == ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Today"])
+    // Thirty days ending Wednesday 2 December.
+    let month = report(days: 30, from: (2026, 11, 3))
+    #expect(month.ticks(locale: american) == [
+        UsageTick(day: 1, label: "Nov 4"), UsageTick(day: 8, label: "Nov 11"), UsageTick(day: 15, label: "Nov 18"),
+        UsageTick(day: 22, label: "Nov 25"), UsageTick(day: 29, label: "Today"),
+    ])
+    #expect(month.dayName(29, locale: american) == "Wed, Dec 2" && month.dayName(0, locale: american) == "Tue, Nov 3")
+    #expect(month.dayName(30, locale: american).isEmpty)
+    #expect(month.chartSummary == "Spending by day, last 30 days")
+
+    // An older server names its days but doesn't date them: the first as it names it, and today.
+    var old = month
+    for index in old.days.indices { old.days[index].date = "" }
+    #expect(old.ticks(locale: american) == [UsageTick(day: 0, label: "Day 1"), UsageTick(day: 29, label: "Today")])
+    #expect(old.dayName(4, locale: american) == "Day 5")
+    #expect(UsageReport(total: spend(1)).ticks().isEmpty)
+}
+
+@Test func theChartMeasuresTokensOrCostWhereThereIsSome() {
+    var priced = report(days: 3, total: spend(3_000_000, cost: 4_110_000), unpriced: .init(input: 400_000))
+    priced.days[0].spend = spend(2_400_000, 200_000, cost: 2_600_000)
+    priced.days[1].spend = spend(400_000)
+    #expect(priced.hasCost && !report(days: 3).hasCost && !report(days: 3, total: spend(5, cost: 0)).hasCost)
+    #expect(priced.ceiling(in: .tokens) == 3_000_000 && priced.ceiling(in: .cost) == 3_000_000)
+    #expect(priced.amount(priced.days[0], in: .tokens) == 2_600_000 && priced.amount(priced.days[1], in: .cost) == 0)
+    #expect(priced.costLeavesSomeOut(in: .cost) && !priced.costLeavesSomeOut(in: .tokens))
+    #expect(!report(days: 3, total: spend(5, cost: 5)).costLeavesSomeOut(in: .cost))
+    #expect(report(days: 3).ceiling(in: .tokens) == 1, "a scale even when every day is empty")
+}
+
+@Test func whoSpentWhatIsARowThatOpensTheirChat() throws {
+    let usage = try decode(UsageReport.self, "usage")
+    let snapshot = try decode(Snapshot.self, "snapshot")
+    let agents = usage.agentRows(in: snapshot)
+    #expect(agents.map(\.id) == ["usage-agent-1", "usage-agent-gone-1"])
+    #expect(agents.map(\.name) == ["Rusa", "A deleted agent"] && agents.map(\.gone) == [false, true])
+    #expect(agents.map(\.percent) == ["97", "3"] && agents.map(\.spend) == ["$2.10 · 1.3M tokens", "42k tokens"])
+    #expect(agents[0].agent == 1 && agents[0].opens == 2 && agents[1].agent == nil && agents[1].opens == nil)
+    #expect(agents[0].label == "Rusa, 97% of spending, $2.10 · 1.3M tokens")
+    #expect(abs(agents[0].share - 1_260_000.0 / 1_302_000.0) < 1e-9)
+
+    let channels = usage.channelRows(in: snapshot)
+    #expect(channels.map(\.id) == ["usage-channel-1"] && channels[0].name == "harvest" && channels[0].percent == "100")
+    #expect(channels[0].agent == nil && channels[0].opens == 1)
+    // A channel this person can't see is named, with nowhere to go.
+    #expect(usage.channelRows(in: nil)[0].opens == nil && usage.agentRows(in: nil)[0].opens == nil)
+
+    // Past six, the top five and a row that shows the rest.
+    #expect(sharesShown(of: 6, all: false) == 6 && sharesToggle(of: 6, all: false) == nil)
+    #expect(sharesShown(of: 7, all: false) == 5 && sharesToggle(of: 7, all: false) == "Show all 7")
+    #expect(sharesShown(of: 7, all: true) == 7 && sharesToggle(of: 7, all: true) == "Show fewer")
+}
+
+@Test func modelsListWithTheirPriceAndMoneyFirst() throws {
+    var usage = try decode(UsageReport.self, "usage")
+    usage.models.append(ModelShare(provider: "claude_code", model: "claude_code/default", spend: spend(40_000, 2_000)))
+    usage.models.append(ModelShare(provider: "", model: "mystery", spend: spend(0)))
+    usage.prices.append(ModelPrice(model: "gpt-5", input: 3, output: 15, cached: 0.125))
+    let rows = usage.modelRows
+    #expect(rows.map(\.id) == ["usage-model-gpt-6-luna", "usage-model-claude_code-default", "usage-model-mystery", "usage-model-gpt-5"])
+    #expect(rows.map(\.under) == [
+        "Codex · $1.25 in · $10 out, per M tokens", "Claude Code · no price", "No price",
+        "$3 in · $15 out · $0.125 cached, per M tokens",
+    ])
+    #expect(rows.map(\.lead) == ["$2.17", "42k tokens", nil, nil], "money where it's priced; nothing for a model nobody used")
+    #expect(rows.map(\.tokens) == ["1.3M tokens", nil, nil, nil])
+    #expect(usage.unpricedHint == "42k tokens in this period are on models with no price. An owner can set prices.")
+    #expect(usage.showsModels)
+
+    // The same model on two providers is two rows, told apart by the provider; one that cost nothing leads with its tokens.
+    let twice = UsageReport(
+        models: [
+            ModelShare(provider: "codex", model: "gpt-6", spend: spend(1_000, cost: 31_000)),
+            ModelShare(provider: "open_ai", model: "gpt-6", spend: spend(2_000, cost: 0)),
+            ModelShare(provider: "ollama", model: "library/qwen", spend: spend(3_000, cost: 0)),
+        ], total: spend(6_000, cost: 31_000))
+    #expect(twice.modelRows.map(\.id) == ["usage-model-codex-gpt-6", "usage-model-open_ai-gpt-6", "usage-model-library-qwen"])
+    #expect(Set(twice.modelRows.map(\.id)).count == 3)
+    #expect(twice.modelRows.map(\.lead) == ["$0.031", "2k tokens", "3k tokens"] && twice.modelRows.map(\.tokens) == ["1k tokens", nil, nil])
+
+    let quiet = UsageReport(total: spend(0))
+    #expect(quiet.unpricedHint == nil && !quiet.showsModels && quiet.modelRows.isEmpty)
+    #expect(UsageReport(total: spend(0), prices: [ModelPrice(model: "gpt-5", input: 3, output: 15)]).showsModels, "a price set still lists")
+}
+
 // Details
 
 @Test func whatAnAgentIsOnIsTheStepItRuns() {

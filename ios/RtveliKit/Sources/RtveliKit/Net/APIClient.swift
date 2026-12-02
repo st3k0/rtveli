@@ -47,8 +47,9 @@ public protocol WorkspaceAPI: Sendable {
     func attachmentExists(_ id: AttachmentID) async throws(APIError) -> Bool
     /// A chat as Markdown, as the server writes it for Export chat….
     func exportChat(channel: ChannelID) async throws(APIError) -> Data
-    /// What was spent over the last thirty days, and the budgets.
-    func usage() async throws(APIError) -> UsageReport
+    /// What was spent over the last 7, 30 or 90 days, and the budgets. An older server answers
+    /// with thirty days whatever it's asked.
+    func usage(days: UsageRange) async throws(APIError) -> UsageReport
     func languages() async throws(APIError) -> [Language]
     /// A language's words, as the server's file.
     func words(language: String) async throws(APIError) -> Data
@@ -197,8 +198,8 @@ public struct APIClient: WorkspaceAPI {
         return try await data(request)
     }
 
-    public func usage() async throws(APIError) -> UsageReport {
-        try await json(request("GET", "/api/usage"))
+    public func usage(days: UsageRange) async throws(APIError) -> UsageReport {
+        try await json(request("GET", "/api/usage", query: [.init(name: "days", value: String(days.days))]))
     }
 
     public func languages() async throws(APIError) -> [Language] {

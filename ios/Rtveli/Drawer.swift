@@ -111,9 +111,10 @@ struct MenuView: View {
         count.flatMap { $0 > 0 ? String($0) : nil }
     }
 
-    /// What the last thirty days cost, or their tokens where nothing is priced.
+    /// What the last thirty days cost, or their tokens where nothing is priced: thirty days
+    /// whatever period the Usage page was left on.
     private var spent: String? {
-        guard let total = store.usage?.total, total.tokens.total > 0 else { return nil }
+        guard let total = store.monthSpend, total.tokens.total > 0 else { return nil }
         return total.costMicros.map { dollars($0) } ?? countLabel(total.tokens.total)
     }
 

@@ -39,9 +39,10 @@ struct WorkspaceView: View {
                 }
             }
         }
-        // The total on the drawer's Usage row: asked for each time it's drawn open.
+        // The total on the drawer's Usage row: the last thirty days, asked for each time it's drawn
+        // open. So the Usage page opens on thirty days too, with that number at its top.
         .onChange(of: menu) { _, open in
-            if open { Task { await store.loadUsage() } }
+            if open { Task { await store.loadUsage(days: .month) } }
         }
         .sheet(item: $showing) { destination in
             switch destination {
