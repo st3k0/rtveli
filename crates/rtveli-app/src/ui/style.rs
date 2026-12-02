@@ -156,6 +156,17 @@ pub fn track(k: &Kit) -> Color {
     tone(k, 0.1)
 }
 
+/// The filled part of a bar that only measures (a share of spending): plain on purpose, so the
+/// colours stay with the meters that warn.
+pub fn measure(k: &Kit) -> Color {
+    tone(k, 0.45)
+}
+
+/// A line across a chart, behind its bars.
+pub fn gridline(k: &Kit) -> Color {
+    tone(k, 0.08)
+}
+
 /// A pane floating over another (the details over a narrow chat).
 pub fn float(e: El) -> El {
     e.shadow(8.0, 24.0, Color::BLACK.alpha(0.25))
@@ -517,9 +528,15 @@ pub fn meter(used: f32, color: Color, k: &Kit) -> El {
     bar
 }
 
-/// The colour of a meter `used` full: info, then amber past 80%.
+/// The colour of a meter `used` full: info, amber from 80%, red once it's reached.
 pub fn meter_color(used: f32, k: &Kit) -> Color {
-    if used >= 0.8 { k.c.warning.fg } else { k.c.info.fg }
+    if used >= 1.0 {
+        k.c.danger.fg
+    } else if used >= 0.8 {
+        k.c.warning.fg
+    } else {
+        k.c.info.fg
+    }
 }
 
 /// A page or pane with nothing in it yet: an icon, what it would hold, and the way to fill it.

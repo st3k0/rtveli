@@ -12,7 +12,10 @@ const state = { token: null, data: null, channel: null, view: null, socket: null
   rejecting: null, answering: new Set(),
   // The thread open in the pane (threads.js), or the one about to start from a message
   // ({ channel, parent, agent }); its messages, as a channel's; the messages whose threads all show.
-  thread: null, threadDraft: null, threadView: null, threadsMore: new Set(), archivedOpen: false, renamingThread: false };
+  thread: null, threadDraft: null, threadView: null, threadsMore: new Set(), archivedOpen: false, renamingThread: false,
+  // Usage: the report on the page, the days it was asked for (7, 30 or 90), what its chart
+  // measures, and why the last load failed.
+  usage: null, usageDays: 30, usageMeasure: "tokens", usageError: null };
 const $ = (id) => document.getElementById(id);
 
 // Small DOM helper: el("div", { class: "x", onclick }, child, "text", …)
@@ -1258,7 +1261,80 @@ function activityParts() {
     card(...rows))];
 }
 
-// Usage, from the rail: the last 30 days, fetched each time the page opens.
+// Usage's sums, apart from the page so they can be checked on their own (tests/web_script.rs).
+// The top of the chart's scale: the first of 1, 1.5, 2, 2.5, 3, 4, 5, 6 and 8 times a power of
+// ten that holds the largest day, so the tallest bar fills most of the plot.
+function niceCeiling(most) {
+  if (!(most > 0)) return 1;
+  let power = 1;
+  while (power * 10 <= most) power *= 10;
+  while (power > most) power /= 10;
+  return [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].map((step) => step * power).find((top) => top >= most);
+}
+// A gridline's value, short but exact for a half step: "3M", "1.25M", "500", "$5", "$2.50".
+function axisLabel(value, cost) {
+  const trim = (n) => n.toFixed(2).replace(/\.?0+$/, "");
+  if (cost) {
+    const d = value / 1e6;
+    const places = (d.toFixed(6).replace(/0+$/, "").split(".")[1] || "").length;
+    return Number.isInteger(d) ? `$${d}` : `$${d.toFixed(Math.max(2, places))}`;
+  }
+  return value < 1000 ? trim(value) : value < 1e6 ? `${trim(value / 1e3)}k` : `${trim(value / 1e6)}M`;
+}
+// A part of a whole as a whole percent: "37", "<1" under one, "0" for nothing.
+function percentOf(part, whole) {
+  if (!(part > 0) || !(whole > 0)) return "0";
+  const percent = (part / whole) * 100;
+  return percent < 1 ? "<1" : String(Math.round(percent));
+}
+// How a period's tokens compare with the stretch before it: nothing before, about the same
+// (within 1%), or more or fewer by a whole percent. Null when the server didn't say what came
+// before.
+function usageChange(now, before) {
+  if (before == null) return null;
+  if (before === 0) return { kind: "none" };
+  if (Math.abs(now - before) * 100 <= before) return { kind: "same" };
+  return { kind: now > before ? "more" : "fewer", percent: Math.round((Math.abs(now - before) / before) * 100) };
+}
+// The days with a tick under the chart, oldest first: each day of a week, every 7th back from
+// today in a month, every 14th beyond. Today is always the last.
+function usageTicks(days) {
+  const step = days <= 7 ? 1 : days <= 30 ? 7 : 14;
+  const out = [];
+  for (let i = days - 1; i >= 0; i -= step) out.unshift(i);
+  return out;
+}
+// "2026-11-08" as the day it names: that day's midnight in UTC, to be worded in UTC too
+// (civilWords), so no time zone moves it to the day before. Null for anything else: an older
+// server sends no date.
+function civilDate(text) {
+  const parts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text || "");
+  return parts ? new Date(Date.UTC(Number(parts[1]), Number(parts[2]) - 1, Number(parts[3]))) : null;
+}
+const civilWords = (date, options) => date.toLocaleDateString(dateLocale(), { ...options, timeZone: "UTC" });
+// How long until a plan's window starts again: minutes under an hour, hours under a day, the
+// time itself beyond. Null once it has passed.
+function resetsIn(ms) {
+  if (!(ms > 0)) return null;
+  if (ms < 3600000) return { unit: "min", n: Math.min(59, Math.max(1, Math.round(ms / 60000))) };
+  if (ms < 86400000) return { unit: "h", n: Math.min(23, Math.round(ms / 3600000)) };
+  return { unit: "time" };
+}
+
+// Usage, from the rail: the last 7, 30 or 90 days, fetched each time the page opens or its
+// period changes.
+const USAGE_RANGES = [7, 30, 90];
+const RANGE_WORDS = { 7: mark("7 days"), 30: mark("30 days"), 90: mark("90 days") };
+// What only this page remembers: the day pointed at in the chart, and the lists shown whole.
+const usageView = { hover: null, all: { agents: false, channels: false } };
+// A spend as this page says it, money first where there is some: "$4.78 · 2.6M tokens". (A
+// turn's label in the chat, spendLabel, keeps its tokens first.)
+const usageLabel = (s) => `${s.cost_micros == null ? "" : `${dollars(s.cost_micros)} · `}${tokensLabel(tokensOf(s))}`;
+function usageInOut(t) {
+  const vars = { in: countLabel(t.input), out: countLabel(t.output), cached: countLabel(t.cached || 0) };
+  return t.cached ? trf("{in} in · {out} out · {cached} cached", vars) : trf("{in} in · {out} out", vars);
+}
+
 function openUsage() {
   state.page = "usage";
   loadUsage();
@@ -1266,78 +1342,299 @@ function openUsage() {
 }
 $("rail-usage").addEventListener("click", () => openUsage());
 
+// The report stays on the page while another loads, and when one fails: only the first load
+// shows "Loading…". An answer to an earlier ask (the period changed since) is dropped.
+let usageAsked = 0;
 async function loadUsage() {
+  const days = state.usageDays;
+  const asked = ++usageAsked;
   try {
-    state.usage = await api("/api/usage");
+    const report = await api(`/api/usage?days=${days}`);
+    if (asked !== usageAsked) return;
+    state.usage = report;
+    state.usageError = null;
+    // An older server answers with 30 days whatever was asked: the switch says what's shown.
+    if (report.days.length !== days && USAGE_RANGES.includes(report.days.length)) state.usageDays = report.days.length;
   } catch (e) {
-    state.usage = { error: e.message };
+    if (asked !== usageAsked) return;
+    state.usageError = e.message;
   }
   if (state.page === "usage") render();
 }
+function pickUsageRange(days) {
+  if (days === state.usageDays) return;
+  state.usageDays = days;
+  usageView.hover = null;
+  loadUsage();
+  render();
+}
+function retryUsage() {
+  state.usageError = null;
+  loadUsage();
+  render();
+}
+
+// The ticks under the chart that would run into a later one (or into "Today") are hidden, at
+// whatever width the chart has now.
+const usageTickWatch = new ResizeObserver((entries) => {
+  let edge = Infinity;
+  for (const tick of [...entries[entries.length - 1].target.children].reverse()) {
+    tick.style.visibility = "";
+    const box = tick.getBoundingClientRect();
+    if (box.right + 6 > edge) tick.style.visibility = "hidden";
+    else edge = box.left;
+  }
+});
 
 function renderUsage() {
-  $("page").replaceChildren(el("h2", {}, tr("Usage")), ...usageParts());
+  const page = $("page");
+  // A control pressed from the keyboard keeps the focus when the page is drawn again.
+  const focused = page.contains(document.activeElement) ? document.activeElement.id : "";
+  page.replaceChildren(...usageParts());
+  if (focused) $(focused)?.focus({ preventScroll: true });
+  usageTickWatch.disconnect();
+  if ($("usage-ticks")) usageTickWatch.observe($("usage-ticks"));
 }
+
+// A choice of a few, as `segmented` draws it, with an id on each button ("usage-range-7"): the
+// keys the desktop app gives the same switches.
+function usageSwitch(id, label, options, value, pick) {
+  return el("div", { class: "segmented", id, role: "group", "aria-label": label }, options.map(([v, text]) => el("button", {
+    type: "button", id: `${id}-${v}`, "aria-pressed": String(v === value), onclick: () => pick(v),
+  }, text)));
+}
+const usageSection = (title, ...children) => el("section", {}, el("h3", {}, tr(title)), ...children);
+const usageEmpty = (id, title, body, action) => el("div", { class: "welcome usage-empty", id },
+  el("div", { class: "heading" }, title), el("div", { class: "hint" }, body), action);
+// A small neutral tile with an icon: a channel's "#", the workspace, an agent that's gone.
+const usageFace = (name, size) => el("span", { class: "usage-face", style: `width:${size}px;height:${size}px`, "aria-hidden": "true" }, icon(name, Math.round(size * 0.65)));
 
 function usageParts() {
-  const card = (...children) => el("div", { class: "settings-card" }, ...children);
-  const section = (title, ...children) => el("section", {}, el("h3", {}, tr(title)), ...children);
   const report = state.usage;
-  if (!report) return [section(mark("Usage"), card(el("div", { class: "settings-row note" }, tr("Loading…"))))];
-  if (report.error) return [section(mark("Usage"), card(el("div", { class: "settings-row note" }, report.error)))];
-  const empty = tokensOf(report.total) === 0;
-  const most = Math.max(1, ...report.days.map((d) => tokensOf(d.spend)));
-  const bars = el("div", { class: "usage-days", id: "usage-days" }, report.days.map((d, i) => {
-    const n = tokensOf(d.spend);
-    return el("div", { class: n ? "bar" : "bar none", id: `usage-day-${i}`, title: `${d.day}: ${spendLabel(d.spend)}`, style: `height:${n ? Math.max(4, (n / most) * 96) : 2}px` });
-  }));
-  const shares = (list) => card(...list.map((s) => el("div", { class: "settings-row" }, el("span", { class: "grow" }, s.name), el("span", { class: "note" }, spendLabel(s.spend)))));
-  const priceText = (p) => (p.cached == null ? trf("${input} in · ${output} out, per M tokens", p) : trf("${input} in · ${output} out · ${cached} cached, per M tokens", p));
-  const unused = report.prices.filter((p) => !report.models.some((m) => m.model === p.model));
-  const models = [...report.models, ...unused.map((p) => ({ model: p.model, provider: "", spend: null, price: p }))];
-  const modelRows = models.map((m) => el("div", { class: "settings-row", id: `usage-model-${m.model.replace(/\//g, "-")}` },
-    el("div", { class: "grow" }, el("code", {}, m.model), el("div", { class: "note" }, m.price ? priceText(m.price)
-      : trf("{provider} · no price", { provider: (PROVIDER_IDS[m.provider] && tr(PROVIDER_IDS[m.provider])) || m.provider || tr("No provider") }))),
-    m.spend ? el("span", { class: "note" }, spendLabel(m.spend)) : null,
-    isOwner() ? el("button", { class: "ghost", id: `usage-price-${m.model.replace(/\//g, "-")}`, onclick: () => priceDialog(m.model, m.price) }, m.price ? tr("Change") : tr("Price…")) : null,
-    isOwner() && m.price ? removeButton(`price-${m.model}`, tr("Remove"), tr("Sure? Press again"), async () => { if (await run({ command: "remove_price", model: m.model })) loadUsage(); }) : null));
-  return [
-    section(mark("Last 30 days"), card(
-      el("div", { class: "settings-row" }, el("strong", { id: "usage-total" }, empty ? tr("Nothing spent in the last 30 days.") : spendLabel(report.total))),
-      empty ? null : el("div", { class: "settings-row usage-chart" }, bars),
-      empty ? null : el("div", { class: "settings-row note usage-ends" }, el("span", {}, report.days[0]?.day), el("span", {}, tr("Today"))),
-      el("div", { class: "settings-row note" }, tr("Agents on Claude Code, Codex and the other programs spend from their plans, so they count tokens; price a model below to count money too. Ollama runs on the server, free.")))),
-    // The lists in pairs, side by side where there's room for two, as the desktop lays them out.
-    report.agents.length ? el("div", { class: "usage-pair" },
-      section(mark("By agent"), shares(report.agents)),
-      section(mark("By channel"), shares(report.channels))) : null,
-    el("div", { class: "usage-pair" },
-      section(mark("Budgets"), budgetsCard(report.budgets || []),
-        isOwner() ? card(el("div", { class: "settings-row" }, el("button", { id: "budget-new", onclick: () => budgetDialog() }, tr("Set a budget…")))) : null),
-      section(mark("By model"), card(...(modelRows.length ? modelRows : [el("div", { class: "settings-row note" }, tr("No models used yet."))])),
-        isOwner() ? card(el("div", { class: "settings-row" }, el("button", { id: "price-new", onclick: () => priceDialog("", null) }, tr("Price a model…")))) : null)),
-  ].filter(Boolean);
+  const head = el("div", { class: "usage-head" }, el("h2", {}, tr("Usage")),
+    usageSwitch("usage-range", tr("Period"), USAGE_RANGES.map((n) => [n, tr(RANGE_WORDS[n])]), state.usageDays, pickUsageRange));
+  const retry = () => el("button", { type: "button", id: "usage-retry", onclick: retryUsage }, tr("Try again"));
+  if (!report) {
+    return [head, state.usageError ? usageEmpty("usage-failed", tr("Couldn't load usage"), state.usageError, retry())
+      : el("div", { class: "note usage-loading", id: "usage-loading" }, tr("Loading…"))];
+  }
+  // The words say the period the report covers, which is the switch's once its answer is in.
+  const n = report.days.length;
+  const total = tokensOf(report.total);
+  const unpriced = report.unpriced ? tokensOf({ tokens: report.unpriced }) : 0;
+  const spent = total > 0 && n > 0;
+  return [head, el("div", { class: "usage-body" },
+    state.usageError ? el("div", { class: "changes-error", id: "usage-error", role: "alert" }, el("span", { class: "grow" }, state.usageError), retry()) : null,
+    spent ? usageTiles(report, n, total, unpriced)
+      : usageEmpty("usage-empty", trf("Nothing spent in the last {n} days.", { n }), tr("What agents spend shows here, by day, agent, channel and model."),
+        n < 90 ? el("button", { type: "button", id: "usage-show-90", onclick: () => pickUsageRange(90) }, tr("Show 90 days")) : null),
+    // Limits don't follow the period: each row says its own.
+    usageSection(mark("Limits"), el("div", { class: "usage-pair cards" }, plansCard(),
+      el("div", {}, budgetsCard(report.budgets || []),
+        isOwner() ? el("div", { class: "usage-under" }, el("button", { type: "button", id: "budget-new", onclick: () => budgetDialog() }, tr("Set a budget…"))) : null))),
+    spent ? usageSection(mark("Over time"), usageChart(report, n, unpriced)) : null,
+    // The lists side by side where there's room for two, as the desktop lays them out.
+    spent && report.agents.length ? el("div", { class: "usage-pair" },
+      usageSection(mark("By agent"), usageShares("agents", report.agents, total)),
+      usageSection(mark("By channel"), usageShares("channels", report.channels, total))) : null,
+    spent || report.prices.length ? usageModels(report, unpriced) : null)];
 }
 
-// Each cap with this period's spending against it: an agent's today, the workspace's this month.
+// Today, the whole period against the one before, and who spent most.
+function usageTiles(report, n, total, unpriced) {
+  const priced = (s) => s.cost_micros != null;
+  const line = (text, faint) => (text ? el("div", { class: faint ? "note faint" : "note" }, text) : null);
+  // Money leads where there is some, with the tokens beside it.
+  const lead = (s, id) => el("div", { class: "big", id }, priced(s) ? dollars(s.cost_micros) : tokensLabel(tokensOf(s)));
+  const tile = (id, caption, ...lines) => el("div", { class: "usage-tile", id }, el("div", { class: "caption" }, caption), ...lines);
+  const nothing = () => el("div", { class: "big muted" }, tr("Nothing yet"));
+  const today = report.days[n - 1].spend;
+  const all = report.total;
+  const allTokens = !priced(all) ? null : unpriced ? trf("{tokens} · {unpriced} with no price", { tokens: tokensLabel(total), unpriced: countLabel(unpriced) }) : tokensLabel(total);
+  const change = usageChange(total, report.previous ? tokensOf(report.previous) : null);
+  const changeWords = !change ? null : change.kind === "none" ? trf("Nothing spent in the {n} days before.", { n })
+    : change.kind === "same" ? trf("About the same as the {n} days before", { n })
+    : change.kind === "more" ? trf("{percent}% more tokens than the {n} days before", { percent: change.percent, n })
+    : trf("{percent}% fewer tokens than the {n} days before", { percent: change.percent, n });
+  const top = report.agents[0];
+  const chat = top?.id == null ? null : agentOf(top.id)?.direct_channel;
+  const most = !top ? [nothing()] : [
+    el("div", { class: top.id == null ? "big muted" : "big" }, top.id == null ? usageFace("bot", 20) : agentFace(top.id, 20), el("span", {}, top.id == null ? tr("A deleted agent") : top.name)),
+    line(trf("{percent}% of spending", { percent: percentOf(tokensOf(top.spend), total) })),
+    line(usageLabel(top.spend), true)];
+  return el("div", { class: "usage-tiles" },
+    tile("usage-today", tr("Today"), ...(tokensOf(today) ? [lead(today), priced(today) ? line(tokensLabel(tokensOf(today))) : null, line(usageInOut(today.tokens), true)] : [nothing()])),
+    tile("usage-total", trf("Last {n} days", { n }), lead(all, "usage-total-label"), line(allTokens), line(changeWords), line(usageInOut(all.tokens), true)),
+    chat == null ? tile("usage-most", tr("Spent most"), ...most)
+      : el("button", { type: "button", class: "usage-tile", id: "usage-most", onclick: () => openChannel(chat) }, el("div", { class: "caption" }, tr("Spent most")), ...most));
+}
+
+// One limit, a plan's window or a budget: what it's on and how far along, over a meter the
+// whole row wide, so every meter starts and ends where the others do. Blue below 80%, amber from
+// there, red when reached; the words beside the title take the colour too.
+function limitRow(id, face, title, sub, used, reached, trailing, under) {
+  const level = reached ? " reached" : used >= 80 ? " near" : "";
+  return el("div", { class: "settings-row limit-row", id },
+    el("div", { class: "limit-top" }, face, el("div", { class: "limit-words" }, el("span", { class: "limit-title" }, title), el("span", { class: `note limit-sub${level}` }, sub)), trailing),
+    el("div", { class: `budget-meter${level}`, "aria-hidden": "true" }, el("div", { style: `width:${Math.min(100, Math.max(0, used))}%` })),
+    under);
+}
+
+// What each provider last said of its plan: a row per window, on each account that reported some.
+function plansCard() {
+  const card = (...children) => el("div", { class: "settings-card", id: "usage-plans" }, ...children);
+  const usage = (state.data.plan_usage || []).filter((u) => u.windows?.length);
+  if (!usage.length) return card(el("div", { class: "settings-row note" }, tr("No provider has reported its plan's limits yet.")));
+  const taken = new Set();
+  return card(...usage.flatMap((u) => {
+    const added = (state.data.accounts || []).filter((s) => s.account.kind === u.kind);
+    // An account is named only where there's more than one to tell apart: the provider's own
+    // sign-in and any added to it.
+    const several = added.length > 0 || usage.filter((x) => x.kind === u.kind).length > 1;
+    const account = !several ? null : u.account == null ? ownSignInName() : added.find((s) => s.account.id === u.account)?.account.name;
+    const base = u.account == null ? `usage-plan-${u.kind}` : `usage-plan-${u.kind}-${u.account}`;
+    return u.windows.map((w, i) => {
+      // A second window on the same account takes its place in the list, to tell them apart.
+      const id = taken.has(base) ? `${base}-${i}` : base;
+      taken.add(id);
+      const percent = Math.round(w.used_percent);
+      const reached = percent >= 100;
+      const reset = w.resets_at ? resetsIn(new Date(w.resets_at).getTime() - Date.now()) : null;
+      const resets = !reset ? null : reset.unit === "min" ? trf("Resets in {n} min", { n: reset.n }) : reset.unit === "h" ? trf("Resets in {n} h", { n: reset.n })
+        : trf("Resets {time}", { time: new Date(w.resets_at).toLocaleString(dateLocale(), { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) });
+      return limitRow(id, logo(u.kind, 16) || usageFace("plug", 16), PROVIDER_LABELS[u.kind] ? providerLabel(u.kind) : u.kind,
+        [account, w.label, reached ? tr("Limit reached") : trf("{percent}% used", { percent })].filter(Boolean).join(" · "),
+        w.used_percent, reached, resets ? el("span", { class: "limit-trail" }, resets) : null);
+    });
+  }));
+}
+
+// Each cap with this period's spending against it (an agent's today, the workspace's this
+// month), and under it the agents whose work waits on it.
 function budgetsCard(budgets) {
   const card = (...children) => el("div", { class: "settings-card", id: "budgets" }, ...children);
   if (!budgets.length) return card(el("div", { class: "settings-row note" }, tr("No budgets: agents spend as they need.")));
+  const spentOf = (b) => (b.limit.kind === "dollars" ? (b.spent.cost_micros || 0) : tokensOf(b.spent));
+  const reachedOf = (b) => spentOf(b) >= b.limit.amount;
+  // The budget an agent waits on: its own if that's reached, else the workspace's.
+  const holding = (a) => {
+    const own = budgets.find((b) => b.agent === a.id);
+    return own && reachedOf(own) ? own : budgets.find((b) => b.agent == null) || own;
+  };
+  const held = state.data.agents.filter((a) => a.held).map((a) => [a, holding(a)]);
   return card(...budgets.map((b) => {
-    const dollarsCap = b.limit.kind === "dollars";
-    const used = dollarsCap ? (b.spent.cost_micros || 0) : tokensOf(b.spent);
-    const label = (n) => (dollarsCap ? dollars(n) : tokensLabel(n));
-    const vars = { used: label(used), limit: label(b.limit.amount) };
-    const reached = used >= b.limit.amount;
+    const label = (n) => (b.limit.kind === "dollars" ? dollars(n) : tokensLabel(n));
+    const vars = { spent: label(spentOf(b)), limit: label(b.limit.amount) };
+    const reached = reachedOf(b);
     const key = b.agent == null ? "workspace" : b.agent;
-    return el("div", { class: "settings-row", id: `budget-${key}` },
-      el("div", { class: "grow" },
-        el("strong", {}, b.name || tr("The workspace")), " ",
-        el("span", { class: reached ? "note budget-reached" : "note" }, b.agent == null ? trf("{used} of {limit} this month", vars) : trf("{used} of {limit} today", vars)),
-        el("div", { class: "budget-meter" }, el("div", { class: reached ? "reached" : "", style: `width:${Math.min(100, (used / Math.max(1, b.limit.amount)) * 100)}%` }))),
-      isOwner() ? el("button", { class: "ghost", onclick: () => budgetDialog(b) }, tr("Change")) : null,
-      isOwner() ? removeButton(`budget-${key}`, tr("Remove"), tr("Sure? Press again"), async () => { if (await run({ command: "remove_budget", agent: b.agent ?? null })) loadUsage(); }, { id: `budget-remove-${key}` }) : null);
+    const words = b.agent == null ? trf("{spent} of {limit} this month", vars) : trf("{spent} of {limit} today", vars);
+    const waiting = held.filter(([, on]) => on === b).map(([a]) => el("div", { class: "usage-held", id: `usage-held-${a.id}` },
+      agentFace(a.id, 16), el("span", { class: "grow" }, trf("{name} is waiting on this budget.", { name: a.name })),
+      isOwner() ? el("button", { type: "button", id: `usage-continue-${a.id}`, onclick: () => run({ command: "continue_once", agent: a.id }) }, tr("Continue once")) : null));
+    return limitRow(`budget-${key}`, b.agent == null ? usageFace("users", 16) : agentFace(b.agent, 16),
+      b.agent == null ? tr("The workspace") : b.name || agentName(b.agent),
+      reached ? `${words} · ${tr("Limit reached")}` : words, (spentOf(b) / Math.max(1, b.limit.amount)) * 100, reached,
+      isOwner() ? el("div", { class: "limit-actions" }, el("button", { type: "button", class: "ghost", id: `budget-change-${key}`, onclick: () => budgetDialog(b) }, tr("Change")),
+        removeButton(`budget-${key}`, tr("Remove"), tr("Sure? Press again"), async () => { if (await run({ command: "remove_budget", agent: b.agent ?? null })) loadUsage(); }, { id: `budget-remove-${key}` })) : null,
+      waiting);
   }));
+}
+
+// A bar a day, in tokens or (where turns are priced) in money, under a line that says the day
+// pointed at, or today.
+function usageChart(report, n, unpriced) {
+  const cost = (report.total.cost_micros || 0) > 0 && state.usageMeasure === "cost";
+  const value = (d) => (cost ? d.spend.cost_micros || 0 : tokensOf(d.spend));
+  const top = niceCeiling(Math.max(0, ...report.days.map(value)));
+  const dates = report.days.map((d) => civilDate(d.date));
+  const dayName = (i) => (dates[i] ? civilWords(dates[i], { weekday: "short", day: "numeric", month: "short" }) : report.days[i].day);
+  if (usageView.hover != null && usageView.hover >= n) usageView.hover = null;
+  const readout = el("div", { class: "usage-readout", id: "usage-day-readout" });
+  const columns = report.days.map((d, i) => {
+    const label = `${dayName(i)}: ${usageLabel(d.spend)}`;
+    // A day nothing was spent on has no bar, not a stub.
+    return el("div", { class: "usage-col", id: `usage-day-${i}`, title: label, "aria-label": label, onpointerenter: () => point(i) },
+      value(d) > 0 ? el("div", { class: "bar", style: `height:${Math.min(100, (value(d) / top) * 100)}%` }) : null);
+  });
+  // The readout follows the pointer, and goes back to today when it leaves the bars. Drawn in
+  // place: drawing the page again would lose the pointer's place.
+  function point(i) {
+    usageView.hover = i;
+    const d = report.days[i ?? n - 1];
+    readout.replaceChildren(el("div", { class: "date" }, dayName(i ?? n - 1)),
+      el("div", { class: "note" }, el("span", {}, usageLabel(d.spend)), tokensOf(d.spend) ? el("span", {}, usageInOut(d.spend.tokens)) : null));
+    for (const [j, column] of columns.entries()) column.classList.toggle("on", j === i);
+  }
+  point(usageView.hover);
+  // A finger lifts as soon as it has pointed: the day it touched stays.
+  const bars = el("div", { class: n > 30 ? "usage-days dense" : "usage-days", id: "usage-days", onpointerleave: (e) => { if (e.pointerType !== "touch") point(null); } }, columns);
+  const tick = (i, text, place) => el("span", { class: place ? `tick ${place}` : "tick", style: place ? null : `left:${((i + 0.5) / n) * 100}%` }, text);
+  const ticks = el("div", { class: "usage-ticks", id: "usage-ticks" }, dates.every(Boolean)
+    ? usageTicks(n).map((i) => (i === n - 1 ? tick(i, tr("Today"), "last") : tick(i, civilWords(dates[i], n <= 7 ? { weekday: "short" } : { day: "numeric", month: "short" }))))
+    // An older server names its days but doesn't date them: the first, and today.
+    : [n > 1 ? tick(0, report.days[0].day, "first") : null, tick(n - 1, tr("Today"), "last")]);
+  return el("div", { class: "settings-card usage-chart-card" },
+    el("div", { class: "usage-chart-top" }, readout,
+      (report.total.cost_micros || 0) > 0 ? usageSwitch("usage-measure", null, [["tokens", tr("Tokens")], ["cost", tr("Cost")]], cost ? "cost" : "tokens", (v) => { state.usageMeasure = v; render(); }) : null),
+    el("div", { class: "usage-chart", role: "img", "aria-label": trf("Spending by day, last {n} days", { n }) },
+      el("div", { class: "usage-scale" }, [top, top / 2, 0].map((v) => el("span", {}, axisLabel(v, cost)))),
+      el("div", { class: "usage-plot" }, el("i"), el("i"), el("i"), bars),
+      ticks),
+    cost && unpriced ? el("div", { class: "note faint" }, tr("Cost counts priced models only.")) : null);
+}
+
+// Who spent what part of the period's tokens, most first: agents, or channels. Past six, the
+// top five and a row that shows the rest.
+function usageShares(kind, list, total) {
+  const agents = kind === "agents";
+  const all = usageView.all[kind];
+  if (!list.length) return el("div", { class: "settings-card" }, el("div", { class: "settings-row note" }, tr("Nothing yet")));
+  const rows = (list.length > 6 && !all ? list.slice(0, 5) : list).map((s) => {
+    const percent = percentOf(tokensOf(s.spend), total);
+    const label = usageLabel(s.spend);
+    const name = s.id != null ? s.name : agents ? tr("A deleted agent") : tr("A deleted channel");
+    const opens = s.id == null ? null : agents ? agentOf(s.id)?.direct_channel : channelOf(s.id)?.id;
+    const parts = [
+      !agents ? usageFace("hash", 20) : s.id == null ? usageFace("bot", 20) : agentFace(s.id, 20),
+      el("span", { class: "name" }, name),
+      el("span", { class: "share-bar" }, el("i", { style: `width:${Math.min(100, (tokensOf(s.spend) / total) * 100)}%` })),
+      el("span", { class: "percent" }, `${percent}%`),
+      el("span", { class: "note spend" }, label)];
+    const id = s.id == null ? null : `usage-${agents ? "agent" : "channel"}-${s.id}`;
+    return opens == null ? el("div", { class: s.id == null ? "usage-share gone" : "usage-share", id }, parts)
+      : el("button", { type: "button", class: "usage-share", id, "aria-label": `${name}, ${trf("{percent}% of spending", { percent })}, ${label}`, onclick: () => openChannel(opens) }, parts);
+  });
+  const more = list.length > 6 ? el("button", { type: "button", class: "usage-share more", id: `usage-${kind}-all`, onclick: () => { usageView.all[kind] = !all; render(); } },
+    all ? tr("Show fewer") : trf("Show all {n}", { n: list.length })) : null;
+  return el("div", { class: "settings-card usage-shares" }, el("div", { class: "usage-share-grid" }, rows, more));
+}
+
+// Each model with what it costs and what it spent, money first; the owner sets the prices.
+function usageModels(report, unpriced) {
+  const card = (...children) => el("div", { class: "settings-card" }, ...children);
+  const slug = (model) => model.replace(/\//g, "-");
+  const priceText = (p) => (p.cached == null ? trf("${input} in · ${output} out, per M tokens", p) : trf("${input} in · ${output} out · ${cached} cached, per M tokens", p));
+  // A model with a price that nobody used in the period still lists.
+  const unused = report.prices.filter((p) => !report.models.some((m) => m.model === p.model));
+  const models = [...report.models, ...unused.map((p) => ({ model: p.model, provider: "", spend: null, price: p }))];
+  const rows = models.map((m) => {
+    const provider = (PROVIDER_IDS[m.provider] && tr(PROVIDER_IDS[m.provider])) || m.provider;
+    const money = m.spend?.cost_micros != null;
+    return el("div", { class: "settings-row usage-model", id: `usage-model-${slug(m.model)}` },
+      el("div", { class: "grow" }, el("code", {}, m.model), el("div", { class: "note" }, m.price ? [provider, priceText(m.price)].filter(Boolean).join(" · ")
+        : trf("{provider} · no price", { provider: provider || tr("No provider") }))),
+      m.spend ? el("div", { class: "usage-model-spend" }, el("div", { class: "lead" }, money ? dollars(m.spend.cost_micros) : tokensLabel(tokensOf(m.spend))),
+        money ? el("div", { class: "note" }, tokensLabel(tokensOf(m.spend))) : null) : null,
+      isOwner() ? el("div", { class: "limit-actions" },
+        el("button", { type: "button", class: "ghost", id: `usage-price-${slug(m.model)}`, onclick: () => priceDialog(m.model, m.price) }, m.price ? tr("Change") : tr("Price…")),
+        m.price ? removeButton(`price-${m.model}`, tr("Remove"), tr("Sure? Press again"), async () => { if (await run({ command: "remove_price", model: m.model })) loadUsage(); }, { id: `usage-unprice-${slug(m.model)}` }) : null) : null);
+  });
+  // Having no price is the usual thing for agents on a plan: a quiet line, not a warning.
+  const hint = unpriced ? el("div", { class: "note usage-hint", id: "usage-unpriced-hint" }, icon("info", 13),
+    el("span", {}, [trf("{tokens} in this period are on models with no price.", { tokens: tokensLabel(unpriced) }), isOwner() ? null : tr("An owner can set prices.")].filter(Boolean).join(" "))) : null;
+  return usageSection(mark("By model"), hint,
+    card(...(rows.length ? rows : [el("div", { class: "settings-row note" }, tr("No models used yet."))])),
+    isOwner() ? el("div", { class: "usage-under" }, el("button", { type: "button", id: "price-new", onclick: () => priceDialog("", null) }, tr("Price another model…"))) : null);
 }
 
 // Whose cap (the workspace's monthly, or an agent's daily), in tokens or dollars, and how much.
@@ -1352,8 +1649,8 @@ function budgetDialog(budget) {
   const amount = el("input", { id: "budget-amount", value: shown, placeholder: tr("2M, 500k, or 20 dollars"), autocomplete: "off" });
   dialog(budget ? tr("Change the budget") : tr("Set a budget"), [
     ...field(tr("Whose"), whose),
-    ...field(tr("In"), unit, tr("Dollars count priced turns only; price models below.")),
-    ...field(tr("How much"), amount, tr("Reached, an agent's next turns wait (they aren't dropped) until the day or month turns over, the budget is raised, or someone lets one more through.")),
+    ...field(tr("In"), unit),
+    ...field(tr("How much"), amount, tr("When a budget is reached, the agent's next turns wait until the day or month ends, you raise it, or you let one through. Dollars count priced turns only.")),
   ], tr("Save budget"), async () => {
     const text = amount.value.trim().replace(/[,_$]/g, "").toLowerCase();
     const scale = unit.value === "dollars" ? 1e6 : text.endsWith("m") ? 1e6 : text.endsWith("k") ? 1e3 : 1;
@@ -1378,6 +1675,7 @@ function priceDialog(model, price) {
     ...field(tr("Model"), name, tr("As agents name it, or a provider's default, like claude_code/default.")),
     ...field(tr("Input, per million tokens"), fresh), ...field(tr("Output, per million tokens"), written),
     ...field(tr("Cached input (optional)"), cached, tr("Left empty, cached input costs what other input does.")),
+    el("p", { class: "help", id: "price-note" }, tr("Earlier turns on this model that had no cost get one too.")),
   ], tr("Save price"), async () => {
     const number = (field) => Number(field.value.trim().replace(/^\$/, ""));
     const price = { model: name.value.trim(), input: number(fresh), output: number(written), cached: cached.value.trim() ? number(cached) : null };
