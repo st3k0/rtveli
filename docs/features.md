@@ -29,11 +29,12 @@ The rail down the left starts with **+** (a new channel, agent, task or workflow
 direct messages: the ones you pinned at the top, then the latest first), Agents (every agent, with
 what each is on now), the task board and Workflows. Below them sit the providers your agents run on,
 each with a dot at its corner (green when ready, blue while working, amber when a plan ran out) and
-a ring around its mark for how much of the plan is used; then **Usage** (what the team spent and its
-budgets, across the whole window), the **Marketplace**, Settings, **Help** (the keyboard shortcuts,
-the documentation, reporting a problem, and what's new), and at the foot the **workspace**: this
-computer, or a server and who you are there, with a dot for whether it answers. Press it for the
-workspace's settings, connecting to a server, copying its address or going back to this computer.
+a ring around its mark for how much of the plan is used; then **Usage** (what the team spent and
+how near its limits it is, across the whole window), the **Marketplace**, Settings, **Help** (the
+keyboard shortcuts, the documentation, reporting a problem, and what's new), and at the foot the
+**workspace**: this computer, or a server and who you are there, with a dot for whether it answers.
+Press it for the workspace's settings, connecting to a server, copying its address or going back to
+this computer.
 
 ### Two side panes fold away
 
@@ -49,8 +50,8 @@ under its header.
 ### The palette
 
 Press ⌘K (Ctrl+K off macOS) to go to a chat, agent or workflow by typing its name, start a new agent
-or channel, open Settings, or find what was said in any chat: the matched words are in bold, and
-choosing a message opens its chat there, marked.
+or channel, open Settings or Usage, or find what was said in any chat: the
+matched words are in bold, and choosing a message opens its chat there, marked.
 
 ### Keys
 
@@ -196,8 +197,9 @@ and the web client; on the phone, the list, with Remove and Move.
 
 How much of your Claude Code and Codex plans is used, window by window (the five hours, the week,
 the month) with when each starts again, as the providers report it: a ring around each provider's
-mark on the rail, and the numbers in Settings. Each account has its own: the ring follows the
-account new sessions use, and Settings → Providers → **Accounts** shows every account's.
+mark on the rail, and the numbers in Settings and on Usage, under **Limits**, beside your
+[budgets](#budgets-that-hold). Each account has its own: the ring follows the account new sessions
+use, and Settings → Providers → **Accounts** shows every account's.
 
 ### Sessions that carry on
 
@@ -654,15 +656,39 @@ starts](workflows.md#how-a-workflow-starts).)
 
 ### What agents spend
 
-Each turn shows its tokens (and cost, once its model has a price) beside its time, and Usage, on the
-rail, adds up the last 30 days by day, agent, channel and model. Owners set prices per model there.
+Each turn shows its tokens (and cost, once its model has a price) beside its time, and **Usage**, on
+the rail, adds them up for the last 7, 30 or 90 days: the switch at its top chooses, and it starts
+on 30. From the top:
+
+- Three tiles: **Today**; the period, with how it compares with the equally long stretch before
+  ("34% more tokens than the 30 days before"); and who **Spent most**.
+- **Limits**: each provider's plan windows, with how much is used and when it resets, beside the
+  [budgets](#budgets-that-hold). These don't follow the switch, so each says its own period.
+- **Over time**: a bar for each day, with a scale and dates. Point at a bar to read that day; with
+  nothing pointed at, it reads today. When some of the period has a cost, switch between
+  **Tokens** and **Cost**.
+- **By agent** and **By channel**: each one's share of the period, as a bar and a percent. Press a
+  row to open that chat.
+- **By model**: what each model spent, money first where it has a price. Tokens on models with no
+  price are counted in a line above the list.
+
+Owners set prices per model under **By model**: **Price…** beside a model that has none,
+**Change** beside one that has, or **Price another model…**. A price also prices that model's
+earlier turns that had no cost. Turns already priced keep their cost, and a message in the chat
+keeps what it said its turn spent.
+
+In the desktop app and the web client. The phone's page still adds up the last 30 days.
 
 ### Budgets that hold
 
-Cap an agent's spending in a day, or the workspace's in a month, in tokens or dollars (Usage, on the
-rail). An agent at its cap doesn't start its next turn: the work waits, the chat says why, and it
-goes on when the day or month turns over, the budget is raised, or an owner presses Continue once to
-let one more turn through.
+Cap an agent's spending in a day, or the workspace's in a month, in tokens or dollars: **Set a
+budget…** on Usage, under **Limits**, where each budget shows how much of it is spent. An agent at
+its cap doesn't start its next turn: the work waits, the chat says why, and Usage names the agent
+under the budget that holds it. It goes on when the day or month turns over, the budget is raised
+(**Change**), or an owner presses **Continue once** to let one more turn through.
+
+A dollar budget counts priced turns only. Pricing a model prices its earlier turns too, in the day
+or month they fall in, so setting a price can bring an agent or the workspace up to its cap.
 
 ### Activity
 

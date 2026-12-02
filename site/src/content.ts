@@ -71,7 +71,7 @@ export const MORE: { title: string; text: string; shot: ShotName }[] = [
   },
   {
     title: "What agents spend",
-    text: "Each turn shows its tokens and cost. Cap an agent's spending in a day or the workspace's in a month, and an agent at its cap waits. A long conversation is compacted between turns, before it fills, so it stays quick and costs less.",
+    text: "Each turn shows its tokens and cost, and Usage adds them up: the last 7, 30 or 90 days against the stretch before, who spent most, and how near each plan and budget is to its limit. Cap an agent's spending in a day or the workspace's in a month, and an agent at its cap waits. A long conversation is compacted between turns, before it fills, so it stays quick and costs less.",
     shot: "usage",
   },
   {

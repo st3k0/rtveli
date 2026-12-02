@@ -1147,8 +1147,9 @@ repository never touch each other's files or the user's checkout.
   sessions would use now, so the rail's ring follows it. Nothing is stored: it's as fresh as the
   provider's last word since the core started.
 - **Shown** as a ring of the fullest window inside each provider's mark on the rail (desktop:
-  rune-kit's `ProgressCircle`; web: a masked conic gradient), and as text in Settings, for each
-  account under Providers → Accounts.
+  rune-kit's `ProgressCircle`; web: a masked conic gradient), as text in Settings, for each
+  account under Providers → Accounts, and on the Usage page under Limits, a row with a meter for
+  each window of each account, beside the budgets ([Spending](#spending)).
 
 ## Skills
 
@@ -1293,9 +1294,22 @@ repository never touch each other's files or the user's checkout.
   workspace's owners (`SetPrice`, `RemovePrice`). Rtveli ships none: providers change them. A
   provider left on its default model is priced as `<provider>/default`. Unpriced turns count tokens
   only, Ollama's cost nothing, and money is kept in millionths of a dollar so totals add up exactly.
-- **Reported.** `Workspace::usage_report` (on a server `GET /api/usage`, for anyone signed in) adds up
-  the last 30 days by day in the workspace's time zone, by agent, by channel and by model, for the
-  Usage page on the rail, with each budget and what's been spent against it.
+  Setting a price also gives that model's rows in the ledger that had no cost one, at that price
+  (`price_unpriced`), so the report shows money for turns from before the price. A row that already
+  cost something keeps it when the price changes, and `messages.spent` isn't rewritten: a message
+  keeps what it said its turn spent. Budgets sum the ledger, so those rows then count toward a
+  dollar budget for the day or month they fall in, and setting a price can hold an agent.
+- **Reported.** `Workspace::usage_report(UsageRange)` (on a server `GET /api/usage?days=7|30|90`,
+  for anyone signed in; 30 when `days` is left out, a 400 for anything else) adds up the last 7, 30
+  or 90 days, today included, by day in the workspace's time zone (each `DaySpend` carries its
+  civil `date`, "2026-11-08", for clients to write in their own style), by agent, by channel and by
+  model, for the Usage page on the rail, with each budget and what's been spent against it. Beside
+  the total it gives `previous`, what the equally long stretch just before spent up to the same
+  time of day, so a day half over is compared with as much of the stretch before; and `unpriced`,
+  the tokens of the period's turns that have no cost, so a client can say how much of a total its
+  money leaves out. Shares, who spent most and the comparison are worked out on tokens, the only
+  measure every turn has. The page draws the plan windows and held agents from the snapshot
+  (`plan_usage`, `AgentState.held`), not from the report, so they don't follow the range.
 - **Capped.** A budget (`budgets`, owners' `SetBudget`, `RemoveBudget`) is a `Limit` of tokens or
   millionths of a dollar: an agent's counts from the start of today, the workspace's from the first
   of the month, both in the workspace's time zone, summed from the ledger. `try_start_next` asks

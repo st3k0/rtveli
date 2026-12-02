@@ -5,6 +5,11 @@
   colours of the light or dark theme.
 - Agents' avatars are softer: rounder corners, a little shading, and their eyes blink when you
   move the pointer onto one (or tap it on the phone). With Reduce Motion on, they don't blink.
+- Usage says more at a glance, in the desktop app and the web client: the last 7, 30 or 90 days
+  against the stretch before, how near each plan and budget is to its limit, who spent most, and a
+  chart you can read day by day, in tokens or cost. Usage is in ⌘K too.
+- Setting a model's price now prices its earlier turns that had no cost as well. They count toward
+  dollar budgets, so a price can bring an agent up to its cap.
 
 # 0.1.0
 

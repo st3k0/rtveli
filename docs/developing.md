@@ -42,7 +42,8 @@ Preview scenes render headless, without data or agents:
 
 ```sh
 cargo run -p rtveli-app -- --snap team.png --scene team
-# also: welcome, chat, permission, agent-editor, channel-editor, workflow, approval, phones
+# also: welcome, chat, permission, agent-editor, channel-editor, workflow, approval, phones,
+# usage, usage-quarter, usage-empty
 ```
 
 ## Logs
