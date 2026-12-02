@@ -72,6 +72,11 @@ impl Host {
         let _ = self.versions.send(self.version);
     }
 
+    /// The version clients were last told: how many times this host has published.
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+
     /// What tells the host's thread a job waits, from now on.
     pub fn set_wake(&self, wake: rtveli_core::Wake) {
         *self.wake.lock().unwrap_or_else(PoisonError::into_inner) = wake;

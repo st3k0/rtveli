@@ -4745,6 +4745,36 @@ fn a_paired_phone_works_with_this_computers_agents() {
     assert!(matches!(refused, Err(ureq::Error::Io(_) | ureq::Error::ConnectionFailed)), "{refused:?}");
 }
 
+/// Maths typeset for a window is that window's to draw again, not news for phones: they
+/// typeset their own, and would fetch everything again for nothing. rune-kit says maths changed
+/// to every window in the program when any of it is typeset, so another window's will do.
+#[test]
+fn maths_typeset_in_the_window_tells_phones_nothing() {
+    let mut rt = runtime(App::new(Core::in_memory(Arc::new(|| {})).unwrap()));
+    set(&mut rt, |app| app.share_with_phones("127.0.0.1:0".parse().unwrap()));
+    let told = rt.state.phones.told_times();
+
+    // From here the shared window takes no news until maths has been typeset somewhere: what
+    // this sees finish, that window hasn't seen.
+    let typeset = rune_kit::math::Client::default();
+    let mut other = preview(scenes::chat);
+    let (channel, rusa) = (other.state.selected.unwrap(), other.state.core.agents()[0].id);
+    // Maths no other test shows: typeset once, it's kept for the whole program.
+    let reply = r"The cask holds $$ V = \pi r^2 h \cdot \tfrac{7}{11} $$ litres.";
+    let event = rtveli_core::SessionEvent::MessageChunk(reply.into());
+    other.state.core.local().unwrap().apply_event(rusa, channel, event).unwrap();
+    pump(&mut other, Duration::from_secs(20), |_| typeset.changed());
+
+    assert!(rt.state.poll(), "the window draws again, with the maths");
+    assert_eq!(rt.state.phones.told_times(), told, "nothing phones show changed");
+
+    // What they do show still reaches them.
+    let spec = ChannelSpec { name: "notes".into(), topic: String::new(), members: vec![], lead: None };
+    rt.state.core.execute(Command::CreateChannel { spec }).unwrap();
+    rt.state.poll();
+    assert_eq!(rt.state.phones.told_times(), told + 1);
+}
+
 /// Settings → Workspace → Phones, by its buttons: off until switched on, a phone paired by
 /// name with its code and link shown once, removed in two presses, and switched off again.
 #[test]
