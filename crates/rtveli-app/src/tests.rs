@@ -3333,6 +3333,9 @@ fn the_palette_goes_to_chats_and_finds_what_was_said() {
 /// busy machine a whole turn arrives in one poll, and a card it brought is still a few points
 /// tall, everything in it clipped away, when the test looks. Landed, what's on screen is what the
 /// state says, however the news was spread over the frames.
+///
+/// Landing also takes a chat that follows its end back there, as returning to the window does: a
+/// test that scrolls a conversation up and then waits here finds it at the latest message again.
 fn pump(rt: &mut Runtime<App>, limit: Duration, done: impl Fn(&App) -> bool) {
     let start = Instant::now();
     while start.elapsed() < limit {
