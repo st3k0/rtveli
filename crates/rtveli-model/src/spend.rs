@@ -149,16 +149,50 @@ pub struct BudgetState {
     pub spent: Spend,
 }
 
-/// What was spent over the last days, for Settings → Usage.
+/// How far back a usage report looks, today included.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum UsageRange {
+    Week,
+    #[default]
+    Month,
+    Quarter,
+}
+
+impl UsageRange {
+    pub const ALL: [UsageRange; 3] = [UsageRange::Week, UsageRange::Month, UsageRange::Quarter];
+
+    /// How many days it covers: 7, 30 or 90.
+    pub fn days(self) -> u32 {
+        match self {
+            UsageRange::Week => 7,
+            UsageRange::Month => 30,
+            UsageRange::Quarter => 90,
+        }
+    }
+
+    /// The range that covers `days` days, if there is one.
+    pub fn from_days(days: u32) -> Option<UsageRange> {
+        UsageRange::ALL.into_iter().find(|range| range.days() == days)
+    }
+}
+
+/// What was spent over the last days, for Usage.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct UsageReport {
-    /// Each day, oldest first, in the workspace's time zone: "Nov 8".
+    /// Each day of the range, oldest first, in the workspace's time zone.
     pub days: Vec<DaySpend>,
     /// By agent, by channel and by model, most tokens first.
     pub agents: Vec<Share>,
     pub channels: Vec<Share>,
     pub models: Vec<ModelShare>,
     pub total: Spend,
+    /// What was spent in the equally long stretch just before this one, up to the same time of
+    /// day. `None` only when a server didn't say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous: Option<Spend>,
+    /// Of `total`, the tokens of turns that have no cost: their model had no price.
+    #[serde(default)]
+    pub unpriced: Tokens,
     /// Every price set, priced models or not.
     pub prices: Vec<ModelPrice>,
     /// The workspace's budget first, then agents', with this period's spending.
@@ -168,7 +202,11 @@ pub struct UsageReport {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DaySpend {
+    /// "Nov 8": for clients from before `date`.
     pub day: String,
+    /// The civil date in the workspace's time zone: "2026-11-08".
+    #[serde(default)]
+    pub date: String,
     pub spend: Spend,
 }
 
@@ -238,5 +276,21 @@ mod tests {
             ("950".to_string(), "2M".to_string(), "$12.40".to_string(), "<$0.001".to_string())
         );
         assert!(!ModelPrice { model: "m".into(), input: -1.0, output: 0.0, cached: None }.is_valid());
+    }
+
+    #[test]
+    fn a_usage_range_is_a_week_a_month_or_a_quarter() {
+        assert_eq!(UsageRange::ALL.map(UsageRange::days), [7, 30, 90]);
+        assert_eq!(UsageRange::default().days(), 30);
+        assert_eq!(UsageRange::from_days(90), Some(UsageRange::Quarter));
+        assert_eq!((UsageRange::from_days(0), UsageRange::from_days(31)), (None, None));
+    }
+
+    #[test]
+    fn a_report_from_an_older_server_reads_without_the_new_fields() {
+        let old = r#"{"days":[{"day":"Nov 8","spend":{"tokens":{"input":1,"output":2}}}],"agents":[],"channels":[],
+            "models":[],"total":{"tokens":{"input":1,"output":2}},"prices":[]}"#;
+        let report: UsageReport = serde_json::from_str(old).unwrap();
+        assert_eq!((report.days[0].date.as_str(), report.previous, report.unpriced), ("", None, Tokens::default()));
     }
 }

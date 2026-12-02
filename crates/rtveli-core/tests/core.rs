@@ -9,7 +9,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use rtveli_agents::test_support::{fake_agent, rtveli_mcp};
-use rtveli_core::model::{AgentId, AgentSpec, ChannelId, ChannelSpec, MessageBody, Provider, ProviderKind, ToolStatus};
+use rtveli_core::model::{
+    AgentId, AgentSpec, ChannelId, ChannelSpec, MessageBody, Provider, ProviderKind, ToolStatus, UsageRange,
+};
 use rtveli_core::{Command, Core, CoreError, MAX_HANDOFF_DEPTH, Outcome, Status};
 use rtveli_store::StoreError;
 use serde_json::json;
@@ -2630,8 +2632,9 @@ fn an_agent_that_falls_over_twice_waits_to_be_restarted() {
     assert!(replies(&core, channel, ada).pop().unwrap().contains("started it again"));
 }
 
-/// Each turn's tokens go on its last message and into the ledger; a model's price makes later
-/// turns cost money; the report adds it all up by day, agent, channel and model.
+/// Each turn's tokens go on its last message and into the ledger; a model's price makes its
+/// turns cost money, the ones before it included; the report adds it all up by day, agent,
+/// channel and model.
 #[test]
 fn turns_record_what_they_spend_and_prices_make_it_money() {
     use rtveli_core::model::{ModelPrice, Spend, Tokens};
@@ -2657,10 +2660,10 @@ fn turns_record_what_they_spend_and_prices_make_it_money() {
     assert_eq!(cost, 3_000 + 60 + 4_500);
     assert_eq!(core.messages(channel).last().and_then(|m| m.spent).and_then(|s| s.cost_micros), Some(cost));
 
-    let report = core.usage_report().unwrap();
+    let report = core.usage_report(UsageRange::default()).unwrap();
     assert_eq!(report.days.len(), 30);
     let today = report.days.last().unwrap().spend;
-    assert_eq!((today.tokens.total(), today.cost_micros), (3_000, Some(cost)));
+    assert_eq!((today.tokens.total(), today.cost_micros), (3_000, Some(2 * cost)), "both turns, at the price");
     assert_eq!((report.total.tokens.input, report.total.tokens.cached), (2_400, 400));
     assert_eq!((report.agents.len(), report.agents[0].name.as_str()), (1, "Ada"));
     assert_eq!((report.channels.len(), report.models.len()), (1, 1));
@@ -2669,7 +2672,173 @@ fn turns_record_what_they_spend_and_prices_make_it_money() {
     let bad = ModelPrice { model: "x".into(), input: -1.0, output: 0.0, cached: None };
     assert!(core.execute(Command::SetPrice { price: bad }).is_err());
     core.execute(Command::RemovePrice { model: "custom/default".into() }).unwrap();
-    assert!(core.usage_report().unwrap().prices.is_empty());
+    assert!(core.usage_report(UsageRange::default()).unwrap().prices.is_empty());
+}
+
+/// A workspace in UTC (no clock changes: ten days ago is ten dates back) with Ada, whose model
+/// is "custom/default", and her chat.
+fn spending_team(dir: &Path) -> (Core, AgentId, ChannelId) {
+    let mut core = Core::in_memory(Arc::new(|| {})).unwrap();
+    core.set_time_zone(jiff::tz::TimeZone::UTC);
+    let ada = create(&mut core, spec("Ada", dir, ""));
+    let channel = dm(&core, ada);
+    (core, ada, channel)
+}
+
+/// `input` tokens read and none written.
+fn read(input: u64) -> rtveli_core::model::Tokens {
+    rtveli_core::model::Tokens { input, output: 0, cached: 0 }
+}
+
+/// The report covers the 7, 30 or 90 days asked for: a slot a day with its date, today last, and
+/// nothing from before them.
+#[test]
+fn the_usage_report_covers_the_days_asked_for() {
+    use rtveli_core::model::Timestamp;
+    const DAY: i64 = 24 * 60 * 60_000;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut core, ada, channel) = spending_team(dir.path());
+    let date_of = |at: Timestamp| {
+        jiff::Timestamp::from_millisecond(at.0).unwrap().to_zoned_datetime(jiff::tz::TimeZone::UTC).date()
+    };
+    let now = Timestamp::now();
+    let ten_days_ago = Timestamp(now.0 - 10 * DAY);
+    core.record_spend_at(ada, channel, read(1), now).unwrap();
+    core.record_spend_at(ada, channel, read(10), ten_days_ago).unwrap();
+    core.record_spend_at(ada, channel, read(100), Timestamp(now.0 - 40 * DAY)).unwrap();
+
+    for (range, days, total) in [(UsageRange::Week, 7, 1), (UsageRange::Month, 30, 11), (UsageRange::Quarter, 90, 111)]
+    {
+        let before = date_of(Timestamp::now());
+        let report = core.usage_report(range).unwrap();
+        let after = date_of(Timestamp::now());
+        assert_eq!((report.days.len(), report.total.tokens.input), (days, total), "{range:?}");
+
+        let dates: Vec<jiff::civil::Date> = report.days.iter().map(|day| day.date.parse().unwrap()).collect();
+        assert!(dates.windows(2).all(|pair| pair[0].tomorrow().unwrap() == pair[1]), "a slot a day, oldest first");
+        assert!(dates.last().is_some_and(|last| *last == before || *last == after), "today is last");
+        for (day, date) in report.days.iter().zip(&dates) {
+            assert_eq!(day.date, date.strftime("%Y-%m-%d").to_string());
+            assert_eq!(day.day, date.strftime("%b %-d").to_string(), "the label older clients show");
+        }
+        let spent_on = |at: Timestamp| {
+            let date = date_of(at).to_string();
+            report.days.iter().find(|day| day.date == date).map(|day| day.spend.tokens.input)
+        };
+        assert_eq!(spent_on(now), Some(1));
+        assert_eq!(spent_on(ten_days_ago), (days > 7).then_some(10));
+    }
+}
+
+/// Beside a stretch's spending comes that of the equally long one before it, up to the same
+/// time of day: today is a part of a day, and compares with a part of one.
+#[test]
+fn the_usage_report_compares_with_the_stretch_before() {
+    use rtveli_core::model::{Spend, Timestamp};
+    const HOUR: i64 = 60 * 60_000;
+    const DAY: i64 = 24 * HOUR;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut core, ada, channel) = spending_team(dir.path());
+    let now = Timestamp::now().0;
+    for (input, at) in [
+        (1, now),
+        // A week ago: a little earlier in the day than it is now, and a little later.
+        (10, now - 7 * DAY - 2 * HOUR),
+        (100, now - 7 * DAY + 2 * HOUR),
+        (1_000, now - 15 * DAY),
+        (10_000, now - 45 * DAY),
+    ] {
+        core.record_spend_at(ada, channel, read(input), Timestamp(at)).unwrap();
+    }
+
+    let week = core.usage_report(UsageRange::Week).unwrap();
+    assert_eq!(
+        week.previous,
+        Some(Spend { tokens: read(10), cost_micros: None }),
+        "the seven days before, to this hour"
+    );
+    let month = core.usage_report(UsageRange::Month).unwrap();
+    assert_eq!((month.total.tokens.input, month.previous.map(|p| p.tokens.input)), (1_111, Some(10_000)));
+    let quarter = core.usage_report(UsageRange::Quarter).unwrap();
+    assert_eq!(quarter.previous, Some(Spend::default()), "nothing spent before is nothing, not unknown");
+
+    // What the stretch before cost shows once its model has a price.
+    let price =
+        rtveli_core::model::ModelPrice { model: "custom/default".into(), input: 2.0, output: 0.0, cached: None };
+    core.execute(Command::SetPrice { price }).unwrap();
+    assert_eq!(core.usage_report(UsageRange::Week).unwrap().previous.and_then(|p| p.cost_micros), Some(20));
+}
+
+/// The tokens of turns whose model has no price are in the total and counted apart, so a total
+/// in dollars can say what it leaves out.
+#[test]
+fn turns_with_no_price_are_counted_apart() {
+    use rtveli_core::model::{ModelPrice, Timestamp, Tokens};
+    let dir = tempfile::tempdir().unwrap();
+    let (mut core, _, channel) = spending_team(dir.path());
+    let codex = Provider::Codex { model: Some("gpt-6-luna".into()) };
+    let linus = create(&mut core, AgentSpec { provider: codex, ..spec("Linus", dir.path(), "") });
+    let price = ModelPrice { model: "gpt-6-luna".into(), input: 2.0, output: 10.0, cached: None };
+    core.execute(Command::SetPrice { price: price.clone() }).unwrap();
+    assert_eq!(core.usage_report(UsageRange::Month).unwrap().unpriced, Tokens::default(), "nothing spent yet");
+
+    send(&mut core, channel, "fix the failing test");
+    settle(&mut core);
+    let adas = Tokens { input: 1200, output: 300, cached: 200 };
+    let linuses = Tokens { input: 5_000, output: 1_000, cached: 0 };
+    core.record_spend_at(linus, dm(&core, linus), linuses, Timestamp::now()).unwrap();
+
+    let report = core.usage_report(UsageRange::Month).unwrap();
+    assert_eq!(report.unpriced, adas, "Ada's model has no price");
+    assert_eq!(report.total.tokens.total(), adas.total() + linuses.total());
+    assert_eq!(report.total.cost_micros, Some(price.cost_micros(linuses)), "the money is Linus's alone");
+}
+
+/// Pricing a model prices the turns it ran before it had a price. A turn that already cost
+/// something keeps that when the price changes, other models' turns stay unpriced, and a message
+/// keeps what it said its turn spent.
+#[test]
+fn pricing_a_model_prices_its_earlier_unpriced_turns() {
+    use rtveli_core::model::{ModelPrice, Timestamp, Tokens};
+    let dir = tempfile::tempdir().unwrap();
+    let (mut core, _, channel) = spending_team(dir.path());
+    let codex = Provider::Codex { model: Some("gpt-6-luna".into()) };
+    let linus = create(&mut core, AgentSpec { provider: codex, ..spec("Linus", dir.path(), "") });
+    let turn = Tokens { input: 1200, output: 300, cached: 200 };
+    let linuses = Tokens { input: 5_000, output: 1_000, cached: 0 };
+
+    send(&mut core, channel, "fix the failing test");
+    settle(&mut core);
+    core.record_spend_at(linus, dm(&core, linus), linuses, Timestamp::now()).unwrap();
+    let report = core.usage_report(UsageRange::Month).unwrap();
+    assert_eq!((report.total.cost_micros, report.unpriced.total()), (None, turn.total() + linuses.total()));
+
+    // The name is kept trimmed, and that is the model whose turns are priced.
+    let first = ModelPrice { model: " custom/default ".into(), input: 3.0, output: 15.0, cached: Some(0.3) };
+    core.execute(Command::SetPrice { price: first.clone() }).unwrap();
+    let cost = first.cost_micros(turn);
+    let report = core.usage_report(UsageRange::Month).unwrap();
+    assert_eq!(report.total.cost_micros, Some(cost), "the earlier turn costs what the price makes it");
+    assert_eq!(report.days.last().map(|day| day.spend.cost_micros), Some(Some(cost)));
+    assert_eq!(report.unpriced, linuses, "another model's turns stay unpriced");
+    let ada_model = report.models.iter().find(|m| m.model == "custom/default").unwrap();
+    assert_eq!((ada_model.spend.cost_micros, ada_model.price.is_some()), (Some(cost), true));
+    let said = core.messages(channel).iter().filter_map(|m| m.spent).next_back().unwrap();
+    assert_eq!(said.cost_micros, None, "the message says what it said then");
+
+    // A new price is for the turns after it.
+    let second = ModelPrice { model: "custom/default".into(), input: 30.0, output: 150.0, cached: None };
+    core.execute(Command::SetPrice { price: second.clone() }).unwrap();
+    assert_eq!(
+        core.usage_report(UsageRange::Month).unwrap().total.cost_micros,
+        Some(cost),
+        "a priced turn keeps its cost"
+    );
+    send(&mut core, channel, "and the docs");
+    settle(&mut core);
+    let report = core.usage_report(UsageRange::Month).unwrap();
+    assert_eq!(report.total.cost_micros, Some(cost + second.cost_micros(turn)));
+    assert_eq!(report.unpriced, linuses);
 }
 
 /// The team tools for asking and looking: a question that waits for a person's answer (which
@@ -3048,20 +3217,21 @@ fn budgets_hold_work_until_raised_or_let_through_once() {
     settle(&mut core);
     assert_eq!((turns(&core), core.queued(ada, channel), core.budget_hold(ada)), (3, 0, None), "raised, the rest goes");
 
-    // The workspace's monthly cap, in money: only priced turns count.
+    // The workspace's monthly cap, in money: only priced turns count. Pricing the model priced
+    // the three turns before it too, at $0.0015 each.
     core.execute(Command::RemoveBudget { agent: Some(ada) }).unwrap();
     let price = ModelPrice { model: "custom/default".into(), input: 1.0, output: 1.0, cached: None };
     core.execute(Command::SetPrice { price }).unwrap();
-    core.execute(Command::SetBudget { budget: Budget { agent: None, limit: Limit::Dollars(1_500) } }).unwrap();
+    core.execute(Command::SetBudget { budget: Budget { agent: None, limit: Limit::Dollars(6_000) } }).unwrap();
     send(&mut core, channel, "four");
     settle(&mut core);
     send(&mut core, channel, "five");
     settle(&mut core);
-    assert_eq!(turns(&core), 4, "the first priced turn spends $0.0015, the cap");
+    assert_eq!(turns(&core), 4, "the fourth turn's $0.0015 reaches the cap");
     assert!(core.budget_hold(ada).is_some_and(|h| h.starts_with("The workspace reached its monthly budget")));
-    let report = core.usage_report().unwrap();
+    let report = core.usage_report(UsageRange::default()).unwrap();
     assert_eq!(report.budgets.len(), 1);
-    assert_eq!((report.budgets[0].budget.agent, report.budgets[0].spent.cost_micros), (None, Some(1_500)));
+    assert_eq!((report.budgets[0].budget.agent, report.budgets[0].spent.cost_micros), (None, Some(6_000)));
 
     core.execute(Command::RemoveBudget { agent: None }).unwrap();
     settle(&mut core);
@@ -3476,7 +3646,7 @@ fn a_model_picked_for_one_message_answers_it_then_the_agents_own_comes_back() {
     let models: Vec<Option<&str>> =
         core.messages(channel).iter().filter(|m| m.spent.is_some()).map(|m| m.model.as_deref()).collect();
     assert_eq!(models, [None, Some("fake-2"), None]);
-    let report = core.usage_report().unwrap();
+    let report = core.usage_report(UsageRange::default()).unwrap();
     assert!(report.models.iter().any(|m| m.model == "fake-2"), "priced as the model that answered");
 }
 
@@ -3891,7 +4061,7 @@ fn a_side_question_is_answered_to_the_asker_alone_and_stays_out_of_the_chat() {
     let channel = dm(&core, ada);
     send(&mut core, channel, "hello");
     settle(&mut core);
-    let spent_before = core.usage_report().unwrap().total.tokens.input;
+    let spent_before = core.usage_report(UsageRange::default()).unwrap().total.tokens.input;
     // Busy with its real turn: the side question doesn't wait for it.
     send(&mut core, channel, "permission please");
     wait_until(&mut core, |c| !c.permissions(channel).is_empty());
@@ -3910,7 +4080,11 @@ fn a_side_question_is_answered_to_the_asker_alone_and_stays_out_of_the_chat() {
     let someone_else = core.snapshot_for(Some(rtveli_core::model::PersonId(99)));
     assert!(someone_else.side_questions.is_empty(), "nobody else does");
     assert_eq!(core.messages(channel).len(), before, "nothing new in the chat");
-    assert_eq!(core.usage_report().unwrap().total.tokens.input, spent_before + 1200, "what it spent counts");
+    assert_eq!(
+        core.usage_report(UsageRange::default()).unwrap().total.tokens.input,
+        spent_before + 1200,
+        "what it spent counts"
+    );
 
     // The agent's own session never heard it: its turns say only what they were asked.
     core.execute(Command::AnswerPermission { channel, agent: ada, option_id: None, thread: None }).unwrap();
@@ -4065,7 +4239,7 @@ fn a_program_gone_while_its_turn_waits_on_a_steer_ends_the_turn_and_keeps_the_wo
     core.apply_event(ada, channel, SessionEvent::Exited(Some(1))).unwrap();
     // The ended turn's spending is kept, and the words wait for the program started again.
     settle(&mut core);
-    assert_eq!(core.usage_report().unwrap().total.tokens.input, 500 + 1200);
+    assert_eq!(core.usage_report(UsageRange::default()).unwrap().total.tokens.input, 500 + 1200);
     let last = replies(&core, channel, ada).pop().unwrap_or_default();
     assert!(last.ends_with("Use the blue one."), "{last}");
 }

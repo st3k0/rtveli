@@ -115,29 +115,56 @@ impl Store {
         Ok(())
     }
 
+    /// Give the turns of `price`'s model that have no cost one, at that price: the turns recorded
+    /// before the model was priced. Turns that already cost something keep it. Answers how many
+    /// it priced.
+    pub fn price_unpriced(&mut self, price: &ModelPrice) -> Result<usize> {
+        let tx = self.conn.transaction()?;
+        let unpriced: Vec<(i64, Tokens)> = {
+            let mut stmt = tx.prepare_cached(
+                "SELECT id, input, output, cached FROM usage WHERE model = ?1 AND cost_micros IS NULL",
+            )?;
+            let rows = stmt.query_map(params![price.model], |row| {
+                let tokens =
+                    Tokens { input: count(row.get(1)?), output: count(row.get(2)?), cached: count(row.get(3)?) };
+                Ok((row.get(0)?, tokens))
+            })?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        {
+            let mut update = tx.prepare_cached("UPDATE usage SET cost_micros = ?2 WHERE id = ?1")?;
+            for (id, tokens) in &unpriced {
+                update.execute(params![id, db(price.cost_micros(*tokens))])?;
+            }
+        }
+        tx.commit()?;
+        Ok(unpriced.len())
+    }
+
+    /// What everyone spent from `from` up to, not including, `to`.
+    pub fn spent_between(&self, from: Timestamp, to: Timestamp) -> Result<Spend> {
+        let spent = self
+            .conn
+            .prepare_cached(
+                "SELECT SUM(input), SUM(output), SUM(cached), SUM(cost_micros) FROM usage WHERE at >= ?1 AND at < ?2",
+            )?
+            .query_row(params![from.0, to.0], summed)?;
+        Ok(spent)
+    }
+
     /// What `agent` (or, `None`, everyone) spent since `since`.
     pub fn spent_since(&self, agent: Option<AgentId>, since: Timestamp) -> Result<Spend> {
-        let row = |r: &rusqlite::Row<'_>| {
-            Ok(Spend {
-                tokens: Tokens {
-                    input: count(r.get::<_, Option<i64>>(0)?.unwrap_or(0)),
-                    output: count(r.get::<_, Option<i64>>(1)?.unwrap_or(0)),
-                    cached: count(r.get::<_, Option<i64>>(2)?.unwrap_or(0)),
-                },
-                cost_micros: r.get::<_, Option<i64>>(3)?.map(count),
-            })
-        };
         let spent = match agent {
             Some(agent) => self
                 .conn
                 .prepare_cached(
                     "SELECT SUM(input), SUM(output), SUM(cached), SUM(cost_micros) FROM usage WHERE agent_id = ?1 AND at >= ?2",
                 )?
-                .query_row(params![agent.0, since.0], row)?,
+                .query_row(params![agent.0, since.0], summed)?,
             None => self
                 .conn
                 .prepare_cached("SELECT SUM(input), SUM(output), SUM(cached), SUM(cost_micros) FROM usage WHERE at >= ?1")?
-                .query_row(params![since.0], row)?,
+                .query_row(params![since.0], summed)?,
         };
         Ok(spent)
     }
@@ -175,6 +202,19 @@ impl Store {
         self.conn.prepare_cached("DELETE FROM budgets WHERE scope = ?1")?.execute(params![scope(agent)])?;
         Ok(())
     }
+}
+
+/// A `SUM(input), SUM(output), SUM(cached), SUM(cost_micros)` row as a spend: no rows are no
+/// tokens, and no cost unless some row had one.
+fn summed(r: &rusqlite::Row<'_>) -> rusqlite::Result<Spend> {
+    Ok(Spend {
+        tokens: Tokens {
+            input: count(r.get::<_, Option<i64>>(0)?.unwrap_or(0)),
+            output: count(r.get::<_, Option<i64>>(1)?.unwrap_or(0)),
+            cached: count(r.get::<_, Option<i64>>(2)?.unwrap_or(0)),
+        },
+        cost_micros: r.get::<_, Option<i64>>(3)?.map(count),
+    })
 }
 
 /// A budget's key: the workspace's, or an agent's.

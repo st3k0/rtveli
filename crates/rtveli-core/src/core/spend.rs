@@ -3,15 +3,12 @@
 
 use std::collections::HashMap;
 
-use rtveli_model::{DaySpend, ModelPrice, ModelShare, Share, Spend, Timestamp, UsageReport};
+use rtveli_model::{DaySpend, ModelPrice, ModelShare, Share, Spend, Timestamp, Tokens, UsageRange, UsageReport};
 use rtveli_store::UsageRecord;
 
 use super::Core;
 use super::turns::SessionKey;
 use crate::command::CoreError;
-
-/// How many days the report covers, today included.
-pub const REPORT_DAYS: i64 = 30;
 
 impl Core {
     /// The turn that just ended spent its tokens: price them, mark its last message and record
@@ -99,29 +96,49 @@ impl Core {
         Ok(self.store.record_usage(&record)?)
     }
 
-    /// What was spent in the last [`REPORT_DAYS`] days, day by day (in the workspace's time
-    /// zone), by agent, channel and model.
-    pub fn usage_report(&self) -> Result<UsageReport, CoreError> {
-        let today = Timestamp::now().0;
+    /// What was spent over `range`, today included: day by day (in the workspace's time zone),
+    /// by agent, channel and model, and beside it what the equally long stretch before spent.
+    pub fn usage_report(&self, range: UsageRange) -> Result<UsageReport, CoreError> {
+        let count = i64::from(range.days());
+        let back = |days: i64| jiff::Span::new().days(days);
         let day_of = |at: i64| -> Option<jiff::civil::Date> {
             Some(jiff::Timestamp::from_millisecond(at).ok()?.to_zoned_datetime(self.tz.clone()).date())
         };
-        let Some(last) = day_of(today) else { return Ok(UsageReport::default()) };
-        let first = last.checked_sub(jiff::Span::new().days(REPORT_DAYS - 1)).unwrap_or(last);
-        let since = first.to_zoned_datetime(self.tz.clone()).map(|z| z.timestamp().as_millisecond()).unwrap_or(0);
-        let records = self.store.usage_since(Timestamp(since))?;
+        let start_of = |day: jiff::civil::Date| -> Option<Timestamp> {
+            Some(Timestamp(day.to_zoned_datetime(self.tz.clone()).ok()?.timestamp().as_millisecond()))
+        };
+        let now = jiff::Timestamp::now().to_zoned_datetime(self.tz.clone());
+        let last = now.date();
+        let first = last.checked_sub(back(count - 1)).unwrap_or(last);
+        let records = self.store.usage_since(start_of(first).unwrap_or(Timestamp(0)))?;
+        // The same days one range earlier, up to this time of day then: today is a part of a day,
+        // and compares with as much of the day it lines up with.
+        let before = first.checked_sub(back(count)).ok().and_then(start_of);
+        let until = now.checked_sub(back(count)).ok().map(|z| Timestamp(z.timestamp().as_millisecond()));
+        let previous = match (before, until) {
+            (Some(from), Some(to)) => Some(self.store.spent_between(from, to)?),
+            _ => None,
+        };
 
-        let mut days: Vec<DaySpend> = (0..REPORT_DAYS)
-            .filter_map(|i| first.checked_add(jiff::Span::new().days(i)).ok())
-            .map(|d| DaySpend { day: d.strftime("%b %-d").to_string(), spend: Spend::default() })
+        let mut days: Vec<DaySpend> = (0..count)
+            .filter_map(|i| first.checked_add(back(i)).ok())
+            .map(|d| DaySpend {
+                day: d.strftime("%b %-d").to_string(),
+                date: d.strftime("%Y-%m-%d").to_string(),
+                spend: Spend::default(),
+            })
             .collect();
         let mut agents: HashMap<i64, Share> = HashMap::new();
         let mut channels: HashMap<i64, Share> = HashMap::new();
         let mut models: HashMap<(String, String), Spend> = HashMap::new();
         let mut total = Spend::default();
+        let mut unpriced = Tokens::default();
         for record in &records {
             let spend = record.spend;
             total.add(spend);
+            if spend.cost_micros.is_none() {
+                unpriced.add(spend.tokens);
+            }
             if let Some(day) = day_of(record.at.0)
                 && let Ok(span) = first.until(day)
                 && let Some(slot) = usize::try_from(span.get_days()).ok().and_then(|i| days.get_mut(i))
@@ -155,16 +172,22 @@ impl Core {
             .collect();
         models.sort_by(|a, b| most(&a.spend, &b.spend));
         let budgets = self.budget_states()?;
-        Ok(UsageReport { days, agents, channels, models, total, prices, budgets })
+        Ok(UsageReport { days, agents, channels, models, total, previous, unpriced, prices, budgets })
     }
 
-    /// Price `model`'s tokens from now on (dollars per million); turns already recorded keep
-    /// what they cost.
+    /// Price `model`'s tokens (dollars per million): its turns from now on, and its earlier ones
+    /// that had no cost. A turn that already cost something keeps that, and a message keeps what
+    /// it said its turn spent.
     pub(super) fn set_price(&mut self, price: &ModelPrice) -> Result<(), CoreError> {
         if !price.is_valid() {
             return Err(CoreError::BadPrice);
         }
-        Ok(self.store.set_price(&ModelPrice { model: price.model.trim().to_string(), ..price.clone() })?)
+        // Stored first: if pricing the earlier turns fails, setting the price again finishes it.
+        let price = ModelPrice { model: price.model.trim().to_string(), ..price.clone() };
+        self.store.set_price(&price)?;
+        let priced = self.store.price_unpriced(&price)?;
+        tracing::debug!("priced {priced} earlier turns of {}", price.model);
+        Ok(())
     }
 
     pub(super) fn remove_price(&mut self, model: &str) -> Result<(), CoreError> {

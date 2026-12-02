@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use rtveli_agents::test_support::fake_agent;
 use rtveli_core::model::{
     AgentId, AgentRef, AgentSpec, Author, Budget, ChannelId, Limit, Message, MessageBody, Provider, ThreadId,
-    ToolStatus,
+    ToolStatus, UsageRange,
 };
 use rtveli_core::prompt::{NOTES_ASK, NOTES_PREFACE, SUMMARY_PREFACE};
 use rtveli_core::{Command, CompactHow, Core, CoreError, Outcome, Status, Workspace};
@@ -151,7 +151,7 @@ fn compact_now_waits_for_a_pause_and_counts_what_it_spent() {
     send(&mut core, channel, "hello [context 170000/200000]");
     settle(&mut core);
     assert!(core.compacted(ada, channel).is_none(), "compact_at: None never compacts by itself");
-    let one_turn = core.usage_report().unwrap().total.tokens.total();
+    let one_turn = core.usage_report(UsageRange::default()).unwrap().total.tokens.total();
 
     core.execute(Command::PauseAgent { agent: ada, paused: true }).unwrap();
     compact(&mut core, channel, ada).unwrap();
@@ -169,7 +169,11 @@ fn compact_now_waits_for_a_pause_and_counts_what_it_spent() {
         notices(core.messages(channel))
             .contains(&"notice: Ada compacted its context: 170k \u{2192} 21k tokens.".to_string())
     );
-    assert_eq!(core.usage_report().unwrap().total.tokens.total(), 2 * one_turn, "the compaction's spending counts");
+    assert_eq!(
+        core.usage_report(UsageRange::default()).unwrap().total.tokens.total(),
+        2 * one_turn,
+        "the compaction's spending counts"
+    );
 }
 
 #[test]

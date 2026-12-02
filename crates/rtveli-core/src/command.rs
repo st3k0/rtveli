@@ -450,7 +450,8 @@ pub enum Command {
     ContinueOnce {
         agent: AgentId,
     },
-    /// Price a model's tokens from now on, in dollars per million (owners).
+    /// Price a model's tokens, in dollars per million: its turns from now on, and its earlier
+    /// ones that had no cost (owners).
     SetPrice {
         price: rtveli_model::ModelPrice,
     },

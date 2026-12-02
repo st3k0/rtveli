@@ -2,6 +2,7 @@
   "days": [
     {
       "day": "Nov 10",
+      "date": "2026-11-10",
       "spend": {
         "tokens": {
           "input": 40000,
@@ -13,6 +14,7 @@
     },
     {
       "day": "Nov 11",
+      "date": "2026-11-11",
       "spend": {
         "tokens": {
           "input": 1200000,
@@ -89,6 +91,19 @@
       "cached": 0
     },
     "cost_micros": 2170000
+  },
+  "previous": {
+    "tokens": {
+      "input": 900000,
+      "output": 45000,
+      "cached": 0
+    },
+    "cost_micros": 1600000
+  },
+  "unpriced": {
+    "input": 40000,
+    "output": 2000,
+    "cached": 0
   },
   "prices": [
     {

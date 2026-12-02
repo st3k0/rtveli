@@ -103,6 +103,20 @@ fn the_owner_manages_and_other_channels_load_when_shown() {
     assert!(remote.agents_folder().is_absolute());
 }
 
+/// The usage report comes from the server for the stretch asked for, with the one before it.
+#[test]
+fn the_usage_report_covers_the_days_asked_of_the_server() {
+    use rtveli_core::model::UsageRange;
+    let server = demo_server();
+    let (mut remote, _) = connect(&server, &server.member);
+    for (range, days) in [(UsageRange::Week, 7), (UsageRange::Month, 30), (UsageRange::Quarter, 90)] {
+        let report = remote.usage_report(range).unwrap();
+        assert_eq!(report.days.len(), days, "{range:?}");
+        assert!(report.days.iter().all(|day| day.date.len() == 10), "each day has its date");
+        assert!(report.previous.is_some(), "the server says what the stretch before spent");
+    }
+}
+
 /// An owner invites someone, whose link then signs them in, and removes them, which stops it.
 /// Members see the team but can't change it.
 #[test]

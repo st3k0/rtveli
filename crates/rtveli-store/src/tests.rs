@@ -1251,3 +1251,49 @@ fn sessions_from_before_accounts_ran_on_the_own_sign_in() {
     let saved = store.saved_session(AgentId(1), rtveli_model::ChannelId(3)).unwrap().unwrap();
     assert_eq!((saved.session_id.as_str(), saved.account), ("s1", None));
 }
+
+/// A ledger row for `model` at `at`, costing `cost_micros`.
+fn spent(model: &str, input: u64, cost_micros: Option<u64>, at: i64) -> crate::UsageRecord {
+    use rtveli_model::{Spend, Tokens};
+    crate::UsageRecord {
+        agent: AgentId(1),
+        agent_name: "Ada".into(),
+        channel: rtveli_model::ChannelId(1),
+        message: None,
+        provider: "codex".into(),
+        model: model.into(),
+        spend: Spend { tokens: Tokens { input, output: 100, cached: 0 }, cost_micros },
+        at: rtveli_model::Timestamp(at),
+    }
+}
+
+#[test]
+fn spending_between_two_moments_leaves_out_the_later_one() {
+    use rtveli_model::{Spend, Timestamp, Tokens};
+    let store = Store::open_in_memory().unwrap();
+    for (input, cost, at) in [(1, None, 99), (10, None, 100), (100, Some(7), 150), (1_000, Some(9), 200)] {
+        store.record_usage(&spent("gpt-6-luna", input, cost, at)).unwrap();
+    }
+    let between = store.spent_between(Timestamp(100), Timestamp(200)).unwrap();
+    assert_eq!(between, Spend { tokens: Tokens { input: 110, output: 200, cached: 0 }, cost_micros: Some(7) });
+    let unpriced = store.spent_between(Timestamp(0), Timestamp(101)).unwrap();
+    assert_eq!((unpriced.tokens.input, unpriced.cost_micros), (11, None), "no cost when no turn had one");
+    assert_eq!(store.spent_between(Timestamp(300), Timestamp(400)).unwrap(), Spend::default());
+}
+
+#[test]
+fn pricing_unpriced_turns_leaves_priced_ones_and_other_models_alone() {
+    use rtveli_model::{ModelPrice, Timestamp};
+    let mut store = Store::open_in_memory().unwrap();
+    store.record_usage(&spent("gpt-6-luna", 1_000, None, 1)).unwrap();
+    store.record_usage(&spent("gpt-6-luna", 2_000, Some(5), 2)).unwrap();
+    store.record_usage(&spent("gpt-6-luna", 3_000, Some(0), 3)).unwrap();
+    store.record_usage(&spent("gpt-6-luna-mini", 4_000, None, 4)).unwrap();
+
+    let price = ModelPrice { model: "gpt-6-luna".into(), input: 2.0, output: 10.0, cached: None };
+    assert_eq!(store.price_unpriced(&price).unwrap(), 1);
+    let costs: Vec<Option<u64>> =
+        store.usage_since(Timestamp(0)).unwrap().iter().map(|record| record.spend.cost_micros).collect();
+    assert_eq!(costs, [Some(2_000 + 1_000), Some(5), Some(0), None]);
+    assert_eq!(store.price_unpriced(&price).unwrap(), 0, "nothing is left to price");
+}

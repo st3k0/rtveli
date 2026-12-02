@@ -500,8 +500,13 @@ impl Workspace for Remote {
         self.http.get_with("/api/search", "q", query).map_err(|e| CoreError::Remote(e.to_string()))
     }
 
-    fn usage_report(&mut self) -> Result<rtveli_core::model::UsageReport, CoreError> {
-        self.http.get("/api/usage").map_err(|e| CoreError::Remote(e.to_string()))
+    fn usage_report(
+        &mut self,
+        range: rtveli_core::model::UsageRange,
+    ) -> Result<rtveli_core::model::UsageReport, CoreError> {
+        self.http
+            .get_with("/api/usage", "days", &range.days().to_string())
+            .map_err(|e| CoreError::Remote(e.to_string()))
     }
 
     fn export_chat(&mut self, channel: ChannelId) -> Result<String, CoreError> {

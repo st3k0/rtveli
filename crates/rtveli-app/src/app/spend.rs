@@ -106,7 +106,7 @@ impl App {
 
     /// Fetch the report afresh (on a server, ask it).
     pub fn load_usage(&mut self) {
-        match self.core.usage_report() {
+        match self.core.usage_report(rtveli_core::model::UsageRange::default()) {
             Ok(report) => {
                 self.usage.report = Some(report);
                 self.usage.error = None;
