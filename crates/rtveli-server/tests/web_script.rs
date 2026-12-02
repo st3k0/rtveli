@@ -819,3 +819,40 @@ fn a_plan_window_resets_in_minutes_then_hours_then_at_a_time() {
         ])
     );
 }
+
+#[test]
+fn usage_leads_with_money_only_when_something_cost_some() {
+    // Ollama's turns are recorded with a cost of zero: they read as their tokens, as unpriced ones do.
+    let Some(leads) =
+        usage_sums("[{ cost_micros: 1 }, { cost_micros: 0 }, { cost_micros: null }, {}, null, undefined].map(hasCost)")
+    else {
+        eprintln!("node isn't installed: not checked");
+        return;
+    };
+    assert_eq!(leads, serde_json::json!([true, false, false, false, false, false]));
+}
+
+#[test]
+fn a_model_under_two_providers_gets_its_provider_in_its_ids() {
+    let Some(keys) = usage_sums(
+        "modelKeys([{ provider: \"codex\", model: \"gpt-5\" }, { provider: \"claude_code\", model: \"claude_code/default\" },\n\
+         { provider: \"opencode\", model: \"gpt-5\" }, { provider: \"\", model: \"old/model\" }])",
+    ) else {
+        eprintln!("node isn't installed: not checked");
+        return;
+    };
+    assert_eq!(keys, serde_json::json!(["codex-gpt-5", "claude_code-default", "opencode-gpt-5", "old-model"]));
+}
+
+#[test]
+fn the_usage_switch_says_the_period_of_the_report_on_the_page() {
+    let Some(ranges) = usage_sums(
+        "[usageRange({ days: new Array(90) }, 90), usageRange({ days: new Array(30) }, 7), usageRange(null, 7), usageRange({ days: new Array(12) }, 90)]",
+    ) else {
+        eprintln!("node isn't installed: not checked");
+        return;
+    };
+    // Asked and answered; an older server's 30 days, or the report kept after a load failed; no
+    // report yet; a length that is no period.
+    assert_eq!(ranges, serde_json::json!([90, 30, 7, 90]));
+}

@@ -5,8 +5,8 @@
 
 use rtveli_core::Place;
 use rtveli_core::model::{
-    Account, AgentId, BudgetState, ChannelId, DaySpend, ModelPrice, ProviderKind, Share, Spend, Timestamp, UsageRange,
-    UsageReport, UsageWindow,
+    Account, AccountId, AgentId, BudgetState, ChannelId, DaySpend, ModelPrice, ProviderKind, Share, Spend, Timestamp,
+    UsageRange, UsageReport, UsageWindow,
 };
 use rtveli_i18n::{mark, tr, trf};
 use rune::{El, col, el, icon, row, spacer, text};
@@ -14,8 +14,8 @@ use rune_kit::{Button, ButtonVariant, Kit, TextInput};
 
 use super::settings::{divided, list_card, section};
 use super::spend::{
-    in_out_label, limit_label, limit_spent_label, limit_used, nice_ceiling, percent_label, scale_dollars, scale_tokens,
-    share, spend_label, tokens_label,
+    in_out_label, limit_label, limit_spent_label, limit_used, money_of, nice_ceiling, percent_label, scale_dollars,
+    scale_tokens, share, spend_label, tokens_label, whole,
 };
 use crate::app::{App, ChatRef, Confirm, Measure, UsageForm, short_label};
 use crate::ui::{avatar, form, icons, logos, style, time};
@@ -186,9 +186,9 @@ fn faint(words: String, k: &Kit) -> El {
     text(words).font(k.ty.small).color(k.c.text_faint).wrap().w_full()
 }
 
-/// A spend's leading number: its money where it's priced, else its tokens.
+/// A spend's leading number: its money where it cost some, else its tokens.
 fn leading(spend: Spend) -> String {
-    match spend.cost_micros {
+    match money_of(spend) {
         Some(cost) => rtveli_core::model::dollars(cost),
         None => tokens_label(spend.tokens.total()),
     }
@@ -200,7 +200,7 @@ fn today_tile(today: Spend, k: &Kit) -> El {
         return out.child(text(tr("Nothing yet")).font(super::title(k)).color(k.c.text_muted));
     }
     let mut out = out.child(big(leading(today), k).key("usage-today-label"));
-    if today.cost_micros.is_some() {
+    if money_of(today).is_some() {
         out = out.child(small(tokens_label(today.tokens.total()), k));
     }
     out.child(faint(in_out_label(today.tokens), k))
@@ -210,7 +210,7 @@ fn period_tile(report: &UsageReport, k: &Kit) -> El {
     let (n, total) = (days_of(report), report.total);
     let mut out = tile("usage-total", trf("Last {n} days", &[("n", &n)]), k)
         .child(big(leading(total), k).key("usage-total-label"));
-    if total.cost_micros.is_some() {
+    if money_of(total).is_some() {
         let tokens = tokens_label(total.tokens.total());
         out = out.child(small(
             if report.unpriced.is_empty() {
@@ -237,12 +237,13 @@ fn change_line(report: &UsageReport) -> Option<String> {
     if before == 0 {
         return Some(trf("Nothing spent in the {n} days before.", &[("n", &n)]));
     }
-    let change = (now as f64 - before as f64) / before as f64 * 100.0;
-    let percent = format!("{:.0}", change.abs());
+    let apart = now.abs_diff(before);
+    let percent = whole(apart as f64 / before as f64 * 100.0);
     let args = [("percent", percent.as_str()), ("n", n.as_str())];
-    Some(if change.abs() <= 1.0 {
+    // Within a hundredth of what came before, counted in whole tokens.
+    Some(if u128::from(apart) * 100 <= u128::from(before) {
         trf("About the same as the {n} days before", &[("n", &n)])
-    } else if change > 0.0 {
+    } else if now > before {
         trf("{percent}% more tokens than the {n} days before", &args)
     } else {
         trf("{percent}% fewer tokens than the {n} days before", &args)
@@ -317,16 +318,30 @@ struct Limit {
     sub: String,
     /// How full, 0 to 1.
     used: f32,
-    /// Whether it's reached: said in red, whatever rounding makes of `used`.
+    /// From 80% of the way: said in amber. Judged on the number the words show, where they show one.
+    near: bool,
+    /// Whether it's reached: said in red, and in words.
     reached: bool,
     trailing: Vec<El>,
     /// What waits on it, under the meter.
     under: Vec<El>,
 }
 
+/// A limit's colour, here only: info, amber once it's near, red once it's reached. Other screens'
+/// meters keep `style::meter_color`, which never turns red.
+fn limit_color(near: bool, reached: bool, k: &Kit) -> rune::Color {
+    if reached {
+        k.c.danger.fg
+    } else if near {
+        k.c.warning.fg
+    } else {
+        k.c.info.fg
+    }
+}
+
 fn limit_row(limit: Limit, k: &Kit) -> El {
-    let color = if limit.reached { k.c.danger.fg } else { style::meter_color(limit.used.min(0.999), k) };
-    let sub_color = if limit.reached || limit.used >= 0.8 { color } else { k.c.text_muted };
+    let color = limit_color(limit.near, limit.reached, k);
+    let sub_color = if limit.reached || limit.near { color } else { k.c.text_muted };
     col()
         .key(limit.key)
         .w_full()
@@ -349,6 +364,8 @@ fn limit_row(limit: Limit, k: &Kit) -> El {
 }
 
 /// Each provider's plan as its sessions last reported it: a row a window, account by account.
+/// By provider, the account its new sessions use now first, then its own sign-in, then the others
+/// in their order: the order a server's snapshot lists them in, so every client shows the same.
 fn plans(app: &App, k: &Kit) -> El {
     let accounts = app.core.accounts();
     let now = Timestamp::now();
@@ -360,8 +377,8 @@ fn plans(app: &App, k: &Kit) -> El {
             Place::Here => tr(Account::OWN_SIGN_IN),
             Place::Server { .. } => tr(Account::SERVER_SIGN_IN),
         };
-        let pool = std::iter::once((None, own)).chain(added.iter().map(|a| (Some(a.id), a.name.clone())));
-        for (account, name) in pool {
+        let pool = std::iter::once((None, own)).chain(added.iter().map(|a| (Some(a.id), a.name.clone()))).collect();
+        for (account, name) in in_use_first(pool, app.core.account_in_use(kind)) {
             // The account is named only where there's more than one to tell apart.
             let name = (!added.is_empty()).then_some(name);
             let base = match account {
@@ -389,6 +406,13 @@ fn plans(app: &App, k: &Kit) -> El {
     list
 }
 
+/// A provider's accounts (`None`: its own sign-in, then the added ones in their order) with the
+/// one new sessions use now moved to the front, the rest as they were.
+fn in_use_first<T>(mut pool: Vec<(Option<AccountId>, T)>, in_use: Option<AccountId>) -> Vec<(Option<AccountId>, T)> {
+    pool.sort_by_key(|(account, _)| *account != in_use);
+    pool
+}
+
 fn plan_row(
     key: String,
     kind: ProviderKind,
@@ -397,10 +421,11 @@ fn plan_row(
     now: Timestamp,
     k: &Kit,
 ) -> El {
+    // One rounded number says where the window stands, in words and in colour alike.
     let percent = window.used_percent.max(0.0).round();
     let reached = percent >= 100.0;
     let standing =
-        if reached { tr("Limit reached") } else { trf("{percent}% used", &[("percent", &format!("{percent:.0}"))]) };
+        if reached { tr("Limit reached") } else { trf("{percent}% used", &[("percent", &whole(percent.into()))]) };
     let mut parts: Vec<&str> = account_name.into_iter().collect();
     parts.push(&window.label);
     parts.push(&standing);
@@ -415,6 +440,7 @@ fn plan_row(
             title: tr(short_label(kind)),
             sub: parts.join(" \u{b7} "),
             used: window.used_percent / 100.0,
+            near: percent >= 80.0,
             reached,
             trailing: resets.into_iter().collect(),
             under: Vec::new(),
@@ -424,7 +450,8 @@ fn plan_row(
 }
 
 /// When a plan's window starts again: in minutes under an hour (1 to 59), in hours under a day
-/// (1 to 23), then the day and time. Nothing once it's past.
+/// (1 to 23), then the date and time (a weekly window's weekday alone could be next week's).
+/// Nothing once it's past.
 fn resets_label(at: Timestamp, now: Timestamp) -> Option<String> {
     const MINUTE: f64 = 60_000.0;
     const HOUR: i64 = 3_600_000;
@@ -439,7 +466,7 @@ fn resets_label(at: Timestamp, now: Timestamp) -> Option<String> {
         let hours = (left as f64 / HOUR as f64).round().clamp(1.0, 23.0);
         trf("Resets in {n} h", &[("n", &format!("{hours:.0}"))])
     } else {
-        trf("Resets {time}", &[("time", &time::until(at, now))])
+        trf("Resets {time}", &[("time", &time::day_and_time(at))])
     })
 }
 
@@ -510,30 +537,25 @@ fn budget_row(app: &App, report: &UsageReport, state: &BudgetState, manage: bool
         ));
     }
     let under = held_by(app, report, agent).into_iter().map(|held| held_strip(app, held, manage, k)).collect();
+    let used = limit_used(limit, state.spent);
     limit_row(
-        Limit {
-            key: format!("budget-{key}"),
-            face,
-            title,
-            sub,
-            used: limit_used(limit, state.spent),
-            reached,
-            trailing,
-            under,
-        },
+        Limit { key: format!("budget-{key}"), face, title, sub, used, near: used >= 0.8, reached, trailing, under },
         k,
     )
 }
 
 /// The agents whose work waits on this budget (`None`: the workspace's). An agent waits on its
-/// own only when that one is reached, else on the workspace's.
+/// own when that one is reached, else on the workspace's; and on its own all the same when the
+/// workspace has none, so one that's held is always under a budget with its Continue once (the
+/// report can be from before its cap was crossed).
 fn held_by(app: &App, report: &UsageReport, budget: Option<AgentId>) -> Vec<AgentId> {
     let own_reached = |agent: AgentId| {
         report.budgets.iter().any(|b| b.budget.agent == Some(agent) && b.budget.limit.reached(b.spent))
     };
     let held = |agent: AgentId| app.core.budget_hold(agent).is_some();
+    let workspace = report.budgets.iter().any(|b| b.budget.agent.is_none());
     match budget {
-        Some(agent) if held(agent) && own_reached(agent) => vec![agent],
+        Some(agent) if held(agent) && (own_reached(agent) || !workspace) => vec![agent],
         Some(_) => Vec::new(),
         None => app.core.agents().iter().map(|a| a.id).filter(|&a| held(a) && !own_reached(a)).collect(),
     }
@@ -670,7 +692,7 @@ const TICK_ROOM: f32 = 64.0;
 fn over_time(app: &App, report: &UsageReport, width: f32, k: &Kit) -> El {
     let n = report.days.len();
     let last = n.saturating_sub(1);
-    let priced = report.total.cost_micros.unwrap_or(0) > 0;
+    let priced = money_of(report.total).is_some();
     let by_cost = priced && app.usage.measure == Measure::Cost;
     let value = |day: &DaySpend| {
         if by_cost { day.spend.cost_micros.unwrap_or(0) as f64 } else { day.spend.tokens.total() as f64 }
@@ -814,7 +836,9 @@ fn ticks(days: &[DaySpend], plot_width: f32, k: &Kit) -> El {
     for (i, day) in days.iter().enumerate() {
         let back = last - i;
         let mut cell = row().grow(1.0).min_w(0.0).h(line_height).center();
-        let clear = back as f32 * cell_width >= TICK_ROOM;
+        // A week's labels each have a cell of their own; the others are wider than theirs, and
+        // one too near "Today" would run into it.
+        let clear = week || back as f32 * cell_width >= TICK_ROOM;
         let said = match time::civil(&day.date) {
             _ if back == 0 => Some(tr("Today")),
             Some(date) if back.is_multiple_of(every) && clear => {
@@ -899,7 +923,8 @@ fn share_row(app: &App, rows: Rows, i: usize, part: &Share, total: u64, spend_wi
     // Neutral on purpose: on this page only the limits carry colour.
     let mut bar = row().w(160.0).min_w(64.0).shrink().h(6.0).radius(3.0).fill(style::track(k));
     if tokens > 0 {
-        bar = bar.child(el().w_frac(share(tokens, total)).min_w(2.0).h_full().radius(3.0).fill(style::measure(k)));
+        bar =
+            bar.child(el().w_frac(share(tokens, total) as f32).min_w(2.0).h_full().radius(3.0).fill(style::measure(k)));
     }
     let line = row()
         .key(part.id.map_or_else(|| format!("{prefix}-gone-{i}"), |id| format!("{prefix}-{id}")))
@@ -941,8 +966,13 @@ fn models(app: &App, report: &UsageReport, k: &Kit) -> El {
     if priced.is_empty() {
         list = list.child(style::card_note(tr("No models used yet."), k));
     }
-    for (i, (model, provider, spend, price)) in priced.into_iter().enumerate() {
-        list = list.child(divided(i, model_row(app, &model, &provider, spend, price.as_ref(), manage, k), k));
+    for (i, (model, provider, spend, price)) in priced.iter().enumerate() {
+        // The report has a row for each provider a model ran on: where a model has more than one,
+        // the provider goes into its rows' keys to tell them apart.
+        let shared = priced.iter().filter(|(other, ..)| other == model).count() > 1;
+        let slug = if shared { format!("{provider}-{}", key_of(model)) } else { key_of(model) };
+        let row = ModelRow { model, provider, slug, spend: *spend, price: price.as_ref() };
+        list = list.child(divided(i, model_row(app, row, manage, k), k));
     }
     let mut part = col().w_full().gap(10.0);
     if !report.unpriced.is_empty() {
@@ -981,16 +1011,18 @@ fn unpriced_hint(report: &UsageReport, manage: bool, k: &Kit) -> El {
         .child(text(words).font(k.ty.small).color(k.c.text_muted).wrap().grow(1.0).min_w(0.0))
 }
 
-fn model_row(
-    app: &App,
-    model: &str,
-    provider: &str,
+/// One row of By model: a model on a provider, what it spent there, its price, and the part of
+/// its controls' keys that is its own.
+struct ModelRow<'a> {
+    model: &'a str,
+    provider: &'a str,
+    slug: String,
     spend: Spend,
-    price: Option<&ModelPrice>,
-    manage: bool,
-    k: &Kit,
-) -> El {
-    let slug = key_of(model);
+    price: Option<&'a ModelPrice>,
+}
+
+fn model_row(app: &App, row_of: ModelRow<'_>, manage: bool, k: &Kit) -> El {
+    let ModelRow { model, provider, slug, spend, price } = row_of;
     let under = match (price, provider.is_empty()) {
         (Some(p), true) => price_label(p),
         (Some(p), false) => format!("{} \u{b7} {}", provider_label(provider), price_label(p)),
@@ -1015,7 +1047,7 @@ fn model_row(
     if !spend.tokens.is_empty() {
         let tokens = text(tokens_label(spend.tokens.total())).font(k.ty.small).color(k.c.text_muted);
         let mut spent = col().key(format!("usage-model-spend-{slug}")).items_end();
-        if let Some(cost) = spend.cost_micros {
+        if let Some(cost) = money_of(spend) {
             spent = spent.child(text(rtveli_core::model::dollars(cost)).font(k.ty.ui_medium).color(k.c.text_base));
         }
         line = line.child(spent.child(tokens));
@@ -1118,4 +1150,57 @@ fn price_form(app: &App, k: &Kit) -> El {
 /// A model's name as an element key: rune reads a `/` in a key as a path.
 fn key_of(model: &str) -> String {
     model.replace('/', "-")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_providers_plan_rows_start_with_the_account_in_use() {
+        let pool = || vec![(None, "own"), (Some(AccountId(4)), "Work"), (Some(AccountId(9)), "Spare")];
+        let names = |in_use| in_use_first(pool(), in_use).into_iter().map(|(_, name)| name).collect::<Vec<_>>();
+        assert_eq!(names(None), ["own", "Work", "Spare"]);
+        assert_eq!(names(Some(AccountId(4))), ["Work", "own", "Spare"]);
+        assert_eq!(names(Some(AccountId(9))), ["Spare", "own", "Work"]);
+        // An account that's gone moves nothing.
+        assert_eq!(names(Some(AccountId(2))), ["own", "Work", "Spare"]);
+    }
+
+    #[test]
+    fn a_plans_reset_reads_in_minutes_then_hours_then_as_a_date() {
+        const MINUTE: i64 = 60_000;
+        let now = Timestamp::now();
+        let after = |ms: i64| resets_label(Timestamp(now.0 + ms), now);
+        assert_eq!(after(-MINUTE), None, "past, it says nothing");
+        assert_eq!(after(20_000).as_deref(), Some("Resets in 1 min"));
+        assert_eq!(after(59 * MINUTE + 50_000).as_deref(), Some("Resets in 59 min"));
+        assert_eq!(after(130 * MINUTE).as_deref(), Some("Resets in 2 h"));
+        assert_eq!(after(23 * 60 * MINUTE + 50 * MINUTE).as_deref(), Some("Resets in 23 h"));
+        // More than a day off, the date: a weekday alone could be next week's.
+        let week = Timestamp(now.0 + 8 * 24 * 60 * MINUTE);
+        assert_eq!(resets_label(week, now), Some(format!("Resets {}", time::day_and_time(week))));
+        let day = time::date(week).unwrap();
+        assert!(time::day_and_time(week).starts_with(&time::weekday_day_month(day)));
+    }
+
+    #[test]
+    fn a_period_within_a_hundredth_of_the_one_before_is_about_the_same() {
+        use rtveli_core::model::Tokens;
+        let report = |now: u64, before: u64| UsageReport {
+            days: vec![DaySpend { day: String::new(), date: String::new(), spend: Spend::default() }; 7],
+            total: Spend { tokens: Tokens { input: now, output: 0, cached: 0 }, cost_micros: None },
+            previous: Some(Spend { tokens: Tokens { input: before, output: 0, cached: 0 }, cost_micros: None }),
+            ..UsageReport::default()
+        };
+        let line = |now, before| change_line(&report(now, before)).unwrap_or_default();
+        assert_eq!(line(101, 100), "About the same as the 7 days before");
+        assert_eq!(line(99, 100), "About the same as the 7 days before");
+        assert_eq!(line(500, 0), "Nothing spent in the 7 days before.");
+        // A half goes up, as the web's rounding has it.
+        assert_eq!(line(225, 200), "13% more tokens than the 7 days before");
+        assert_eq!(line(175, 200), "13% fewer tokens than the 7 days before");
+        assert_eq!(line(134, 100), "34% more tokens than the 7 days before");
+        assert_eq!(change_line(&UsageReport { previous: None, ..report(5, 5) }), None);
+    }
 }

@@ -296,3 +296,153 @@ fn the_chart_counts_money_only_when_asked_and_says_what_that_leaves_out() {
     assert_eq!(text_of(&rt, "usage-total-label").as_deref(), Some("1k tokens"));
     assert!(rt.find("usage-measure-cost").is_none() && rt.find("usage-measure").is_none());
 }
+
+/// With no workspace budget, a held agent is listed under its own, even when the report on
+/// screen is from before its cap was crossed: its Continue once is never out of reach.
+#[test]
+fn a_held_agent_with_only_its_own_budget_still_shows_under_it() {
+    let mut rt = preview(scenes::usage);
+    let rusa = agent(&rt, "Rusa");
+    let (held, once) = (format!("usage-held-{}", rusa.0), format!("usage-continue-{}", rusa.0));
+    assert!(rt.state.core.budget_hold(rusa).is_some());
+    // The report as it was fetched a moment before Rusa went over, in a workspace with no cap of
+    // its own.
+    set(&mut rt, |app| {
+        let report = app.usage.report.as_mut().unwrap();
+        report.budgets.retain(|b| b.budget.agent == Some(rusa));
+        report.budgets[0].spent = rtveli_core::model::Spend::default();
+    });
+    let budgets = &rt.state.usage.report.as_ref().unwrap().budgets;
+    assert!(budgets.len() == 1 && !budgets[0].budget.limit.reached(budgets[0].spent));
+    assert_on_screen(&rt, &[held.as_str(), once.as_str()]);
+    assert!(text_of_inside(&rt, &format!("budget-{}", rusa.0)).contains("Rusa is waiting on this budget."));
+
+    // With a workspace budget there, an agent whose own isn't reached waits on the workspace's.
+    set(&mut rt, |app| {
+        app.load_usage();
+        let report = app.usage.report.as_mut().unwrap();
+        for budget in report.budgets.iter_mut().filter(|b| b.budget.agent == Some(rusa)) {
+            budget.spent = rtveli_core::model::Spend::default();
+        }
+    });
+    assert!(text_of_inside(&rt, "budget-workspace").contains("Rusa is waiting on this budget."));
+    assert!(!text_of_inside(&rt, &format!("budget-{}", rusa.0)).contains("is waiting"));
+    let strips = rt.elements().into_iter().filter(|e| !e.exiting && e.key.as_deref() == Some(held.as_str())).count();
+    assert_eq!(strips, 1, "under one budget, not both");
+}
+
+/// One model on two providers has a row for each, and each row's controls have keys of their own.
+#[test]
+fn a_model_on_two_providers_has_a_row_and_keys_for_each() {
+    use rtveli_core::Command;
+    use rtveli_core::model::{AgentSpec, Provider, Timestamp, Tokens};
+    let mut rt = preview(scenes::usage_empty);
+    let (rusa, dato) = (agent(&rt, "Rusa"), agent(&rt, "Dato"));
+    let tokens = Tokens { input: 900, output: 100, cached: 0 };
+    set(&mut rt, |app| {
+        // Dato runs gpt-6-luna on Codex; Rusa now runs it on OpenCode.
+        let spec = app.core.agent(rusa).map(|a| a.spec.clone()).unwrap();
+        let spec = AgentSpec { provider: Provider::OpenCode { model: Some("gpt-6-luna".into()) }, ..spec };
+        app.core.execute(Command::UpdateAgent { agent: rusa, spec }).unwrap();
+        for who in [rusa, dato] {
+            let chat = app.core.direct_channel(who).unwrap();
+            app.core.local().unwrap().record_spend_at(who, chat, tokens, Timestamp::now()).unwrap();
+        }
+        app.load_usage();
+    });
+    let report = rt.state.usage.report.as_ref().unwrap();
+    let providers: Vec<&str> =
+        report.models.iter().filter(|m| m.model == "gpt-6-luna").map(|m| m.provider.as_str()).collect();
+    assert_eq!(providers.len(), 2, "{:?}", report.models);
+    for provider in providers {
+        assert_on_screen(
+            &rt,
+            &[
+                format!("usage-model-{provider}-gpt-6-luna").as_str(),
+                format!("usage-model-spend-{provider}-gpt-6-luna").as_str(),
+                format!("usage-price-{provider}-gpt-6-luna").as_str(),
+            ],
+        );
+    }
+    for bare in ["usage-model-gpt-6-luna", "usage-price-gpt-6-luna"] {
+        assert_eq!(
+            rt.elements().iter().filter(|e| e.key.as_deref() == Some(bare)).count(),
+            0,
+            "`{bare}` names two rows"
+        );
+    }
+    let mut keys: Vec<String> = rt.elements().into_iter().filter(|e| e.focusable).filter_map(|e| e.key).collect();
+    keys.retain(|key| key.starts_with("usage-"));
+    let unique: std::collections::BTreeSet<&String> = keys.iter().collect();
+    assert_eq!(unique.len(), keys.len(), "{keys:?}");
+
+    // Either row prices the model, and the price's Remove is keyed the same way.
+    press(&mut rt, "usage-price-codex-gpt-6-luna");
+    assert_eq!(rt.state.usage.form.model.text, "gpt-6-luna");
+    set(&mut rt, |app| {
+        app.usage.form.input = TextEdit::new("1");
+        app.usage.form.output = TextEdit::new("2");
+    });
+    press(&mut rt, "price-save");
+    assert_on_screen(&rt, &["usage-unprice-codex-gpt-6-luna", "usage-unprice-opencode-gpt-6-luna"]);
+}
+
+/// A team whose only "cost" is turns that ran free (Ollama's are recorded at zero) reads in
+/// tokens, as a team on plans does: no "$0" headline, and no Cost to chart.
+#[test]
+fn spending_that_cost_nothing_reads_as_tokens() {
+    use rtveli_core::Command;
+    use rtveli_core::model::{ModelPrice, Timestamp, Tokens};
+    let mut rt = preview(scenes::usage_empty);
+    let rusa = agent(&rt, "Rusa");
+    set(&mut rt, |app| {
+        let free = ModelPrice { model: "claude_code/default".into(), input: 0.0, output: 0.0, cached: None };
+        app.core.execute(Command::SetPrice { price: free }).unwrap();
+        let chat = app.core.direct_channel(rusa).unwrap();
+        let tokens = Tokens { input: 900, output: 100, cached: 0 };
+        app.core.local().unwrap().record_spend_at(rusa, chat, tokens, Timestamp::now()).unwrap();
+        app.load_usage();
+    });
+    assert_eq!(rt.state.usage.report.as_ref().and_then(|r| r.total.cost_micros), Some(0), "recorded, at nothing");
+    for key in ["usage-total-label", "usage-today-label", "usage-day-spend"] {
+        assert_eq!(text_of(&rt, key).as_deref(), Some("1k tokens"), "`{key}` leads with tokens");
+    }
+    for row in ["usage-most", &format!("usage-agent-{}", rusa.0), "usage-model-spend-claude_code-default"] {
+        let said = text_of_inside(&rt, row);
+        assert!(said.contains("1k tokens") && !said.contains('$'), "`{row}` says {said:?}");
+    }
+    assert!(rt.find("usage-measure").is_none(), "no money to chart");
+}
+
+/// Where a provider has more than one account, each plan row says whose it is.
+#[test]
+fn plan_windows_name_their_account_where_a_provider_has_several() {
+    let mut rt = preview(scenes::accounts);
+    set(&mut rt, App::open_usage);
+    // Claude Code has this computer's sign-in (at its limit) and two accounts added to it.
+    let own = text_of_inside(&rt, "usage-plan-claude_code");
+    assert!(own.contains("This computer's sign-in \u{b7} 5-hour \u{b7} Limit reached"), "{own}");
+    assert!(text_of_inside(&rt, "usage-plan-claude_code-1").contains("Weekly \u{b7} 41% used"));
+    // Codex has only its own, so there is nothing to tell apart.
+    let codex = text_of_inside(&rt, "usage-plan-codex");
+    assert!(codex.contains("5-hour \u{b7} 18% used") && !codex.contains("sign-in"), "{codex}");
+}
+
+/// A week's chart names every day under its bar, in a narrow window too.
+#[test]
+fn a_weeks_ticks_name_every_day_in_a_narrow_window() {
+    let mut app = App::new(rtveli_core::Core::in_memory(std::sync::Arc::new(|| {})).unwrap());
+    scenes::usage(&mut app);
+    app.set_usage_range(UsageRange::Week);
+    let mut rt = Runtime::new(app, crate::ui::view, (520.0, 900.0), rune::Env::new(true, 2.0));
+    rt.poll = Some(crate::poll);
+    rt.frame(0.0);
+    rt.frame(1.0 / 60.0);
+    let said = text_of_inside(&rt, "usage-ticks");
+    let days: Vec<&str> = said.split(' ').collect();
+    assert_eq!(days.len(), 7, "{said}");
+    assert_eq!(days.last(), Some(&"Today"));
+    let report = rt.state.usage.report.as_ref().unwrap();
+    let yesterday = crate::ui::time::civil(&report.days[5].date).map(crate::ui::time::weekday_of).unwrap();
+    assert_eq!(days[5], yesterday, "yesterday keeps its weekday beside Today");
+}

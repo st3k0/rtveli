@@ -105,6 +105,21 @@ pub fn until(at: Timestamp, now: Timestamp) -> String {
     }
 }
 
+/// A time on a day that may be weeks off, where the weekday alone wouldn't say which:
+/// "Thu 12 Nov, 09:00".
+pub fn day_and_time(at: Timestamp) -> String {
+    let Some(day) = date(at) else { return String::new() };
+    trf(
+        "{weekday} {day} {month}, {time}",
+        &[
+            ("weekday", &weekday_of(day)),
+            ("day", &day.day().to_string()),
+            ("month", &month_of(day)),
+            ("time", &clock(at)),
+        ],
+    )
+}
+
 /// A day's short name: "Mon".
 pub fn weekday_short(day: Weekday) -> String {
     tr(WEEKDAYS[monday_zero(day)])
@@ -155,6 +170,13 @@ mod tests {
         assert!(long_ago.len() >= 8 && long_ago != "Yesterday", "{long_ago}");
         assert_eq!(short(now, now), clock(now));
         assert_eq!(clock(now).len(), 5);
+    }
+
+    #[test]
+    fn a_time_weeks_off_names_its_date() {
+        let at = Timestamp::now();
+        let day = date(at).unwrap();
+        assert_eq!(day_and_time(at), format!("{}, {}", weekday_day_month(day), clock(at)));
     }
 
     #[test]

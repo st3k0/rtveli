@@ -1821,6 +1821,7 @@
   "{tokens} · {unpriced} with no price": "",
   "{used} / {size} tokens": "",
   "{weekday} {day} {month}": "",
+  "{weekday} {day} {month}, {time}": "",
   "{weekday} {time}": "",
   "{window} {percent} · until {time}": "",
   "{window} {percent}%": "",

@@ -10,11 +10,19 @@ pub fn tokens_label(n: u64) -> String {
     trn(n, "{n} token", "{n} tokens", &[("n", &count_label(n))])
 }
 
-/// What was spent, on Usage: money first where it's priced ("$4.78 · 2.6M tokens"), tokens alone
-/// where it isn't ("6.3M tokens").
+/// What a spend cost, where Usage leads with money: only a cost above zero. Turns on a model
+/// that runs free (Ollama) are recorded as costing nothing, and "$0" in front of a team that is
+/// otherwise on plans says less than its tokens do. The chart's Tokens | Cost switch shows by the
+/// same test.
+pub fn money_of(spend: Spend) -> Option<u64> {
+    spend.cost_micros.filter(|&cost| cost > 0)
+}
+
+/// What was spent, on Usage: money first where it cost some ("$4.78 · 2.6M tokens"), tokens
+/// alone where it didn't ("6.3M tokens").
 pub fn spend_label(spend: Spend) -> String {
     let tokens = tokens_label(spend.tokens.total());
-    match spend.cost_micros {
+    match money_of(spend) {
         Some(cost) => format!("{} \u{b7} {tokens}", dollars(cost)),
         None => tokens,
     }
@@ -68,14 +76,21 @@ pub fn in_out_label(tokens: Tokens) -> String {
 }
 
 /// `part` of `whole`, 0 to 1 (0 of nothing).
-pub fn share(part: u64, whole: u64) -> f32 {
-    if whole == 0 { 0.0 } else { (part as f32 / whole as f32).clamp(0.0, 1.0) }
+pub fn share(part: u64, whole: u64) -> f64 {
+    if whole == 0 { 0.0 } else { (part as f64 / whole as f64).clamp(0.0, 1.0) }
 }
 
-/// A share as a whole percent: "71", and "<1" for a part too small to round up to one.
-pub fn percent_label(part: u64, whole: u64) -> String {
-    let percent = share(part, whole) * 100.0;
-    if part > 0 && whole > 0 && percent < 1.0 { "<1".to_string() } else { format!("{percent:.0}") }
+/// A number to the nearest whole, a half going up, as the web client's `Math.round` has it:
+/// formatting alone would send 12.5 to "12".
+pub fn whole(number: f64) -> String {
+    format!("{:.0}", number.round())
+}
+
+/// A share as a whole percent: "71", "13" for an eighth, and "<1" for a part too small to round
+/// up to one.
+pub fn percent_label(part: u64, whole_of: u64) -> String {
+    let percent = share(part, whole_of) * 100.0;
+    if part > 0 && whole_of > 0 && percent < 1.0 { "<1".to_string() } else { whole(percent) }
 }
 
 /// The first of 1, 1.5, 2, 2.5, 3, 4, 5, 6 and 8 times a power of ten that `most` fits under:
@@ -112,21 +127,17 @@ pub fn scale_tokens(n: f64) -> String {
     }
 }
 
-/// Money on a chart's scale, in dollars: "$0", "$4", "$2.50", "$0.50", "$0.025".
+/// Money on a chart's scale, in dollars: "$0", "$4", "$2.50", "$0.50", "$0.00125". Cents at
+/// least, and as many more places as the amount needs (a millionth of a dollar at the smallest),
+/// as the web client's `axisLabel` writes it.
 pub fn scale_dollars(micros: f64) -> String {
     let dollars = micros.max(0.0) / 1_000_000.0;
-    if dollars == 0.0 {
-        "$0".to_string()
-    } else if dollars.fract() == 0.0 {
-        format!("${dollars:.0}")
-    } else if dollars >= 1.0 {
-        format!("${dollars:.2}")
-    } else {
-        // Cents, and their parts where there are any: "$0.50", "$0.05", "$0.025".
-        let text = format!("{dollars:.4}");
-        let cents = text.trim_end_matches('0');
-        format!("${cents:0<4}")
+    if dollars.fract() == 0.0 {
+        return format!("${dollars:.0}");
     }
+    let exact = format!("{dollars:.6}");
+    let places = exact.trim_end_matches('0').split('.').nth(1).map_or(0, str::len).max(2);
+    format!("${dollars:.places$}")
 }
 
 #[cfg(test)]
@@ -162,8 +173,10 @@ mod tests {
             ["0", "500", "1.25k", "250k", "1M", "1.25M", "2.5M"].map(String::from)
         );
         assert_eq!(
-            [0.0, 4_000_000.0, 2_500_000.0, 1_250_000.0, 500_000.0, 50_000.0, 25_000.0].map(scale_dollars),
-            ["$0", "$4", "$2.50", "$1.25", "$0.50", "$0.05", "$0.025"].map(String::from)
+            [0.0, 4_000_000.0, 2_500_000.0, 1_250_000.0, 1_125_000.0, 500_000.0, 50_000.0, 25_000.0, 1_250.0, 1.0]
+                .map(scale_dollars),
+            ["$0", "$4", "$2.50", "$1.25", "$1.125", "$0.50", "$0.05", "$0.025", "$0.00125", "$0.000001"]
+                .map(String::from)
         );
     }
 
@@ -189,6 +202,30 @@ mod tests {
         assert_eq!(percent_label(0, 1_000), "0");
         assert_eq!(percent_label(5, 0), "0");
         assert_eq!(percent_label(999, 1_000), "100");
+        // A half goes up, as it does on the web: an eighth is 13%, not 12%.
+        assert_eq!(percent_label(1, 8), "13");
+        assert_eq!(percent_label(5, 200), "3");
+        assert_eq!(percent_label(3, 8), "38");
+        // Worked out as the web does, part over whole times a hundred: 29 of 200 comes to a hair
+        // under 14.5 there and here, and reads 14 in both.
+        assert_eq!(percent_label(29, 200), "14");
+        assert_eq!(
+            (whole(12.5), whole(13.5), whole(0.5), whole(12.49)),
+            ("13".into(), "14".into(), "1".into(), "12".into())
+        );
+    }
+
+    #[test]
+    fn money_leads_only_where_something_was_paid() {
+        let tokens = Tokens { input: 900, output: 100, cached: 0 };
+        let free = Spend { tokens, cost_micros: Some(0) };
+        let paid = Spend { tokens, cost_micros: Some(31_000) };
+        assert_eq!(
+            (money_of(free), money_of(paid), money_of(Spend { tokens, cost_micros: None })),
+            (None, Some(31_000), None)
+        );
+        assert_eq!(spend_label(free), "1k tokens", "a turn that cost nothing reads as its tokens");
+        assert_eq!(spend_label(paid), "$0.031 \u{b7} 1k tokens");
     }
 
     #[test]

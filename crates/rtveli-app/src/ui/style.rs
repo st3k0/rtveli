@@ -528,15 +528,9 @@ pub fn meter(used: f32, color: Color, k: &Kit) -> El {
     bar
 }
 
-/// The colour of a meter `used` full: info, amber from 80%, red once it's reached.
+/// The colour of a meter `used` full: info, then amber past 80%.
 pub fn meter_color(used: f32, k: &Kit) -> Color {
-    if used >= 1.0 {
-        k.c.danger.fg
-    } else if used >= 0.8 {
-        k.c.warning.fg
-    } else {
-        k.c.info.fg
-    }
+    if used >= 0.8 { k.c.warning.fg } else { k.c.info.fg }
 }
 
 /// A page or pane with nothing in it yet: an icon, what it would hold, and the way to fill it.
