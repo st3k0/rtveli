@@ -190,6 +190,8 @@ final class FakeServer: WorkspaceAPI, EventSource {
 
     var commands: [Command] { state.withLock { $0.commands } }
     var asked: [String] { state.withLock { $0.asked } }
+    /// The asks for usage alone, in order: other fetches go on beside them.
+    var usageAsks: [String] { asked.filter { $0.hasPrefix("usage ") } }
 
     /// Say something changed, as the events socket does.
     func signal(_ signal: EventSignal = .changed) {
@@ -259,7 +261,7 @@ final class FakeServer: WorkspaceAPI, EventSource {
         try answer("export \(channel)") { _ in Data("# Rusa\n".utf8) }
     }
 
-    func usage() async throws(APIError) -> UsageReport { try answer("usage") { $0.usage } }
+    func usage(days: UsageRange) async throws(APIError) -> UsageReport { try answer("usage \(days.days)") { $0.usage } }
 
     func languages() async throws(APIError) -> [Language] {
         try answer("languages") { _ in [.english, Language(id: "ka", name: "ქართული")] }
@@ -718,14 +720,66 @@ private func until(_ done: @MainActor () -> Bool) async {
     let report = try decode(UsageReport.self, "usage")
     server.change { $0.usage = report }
     await store.loadUsage()
-    #expect(store.usage == report && server.asked.contains("usage"))
+    #expect(store.usage == report && server.asked.contains("usage 30"), "thirty days, until another period is asked for")
+    #expect(store.usageError == nil)
 
     server.change { $0.failing = .refused("Not now.") }
     await store.loadUsage()
     #expect(store.usage == report && store.banner == "Not now.", "what was shown stays, and the reason is said")
+    #expect(store.usageError == "Not now.", "on the page too, which is over the banner")
+
+    server.change { $0.failing = nil }
+    await store.loadUsage()
+    #expect(store.usage == report && store.usageError == nil)
 
     store.signOut()
-    #expect(store.usage == nil)
+    #expect(store.usage == nil && store.usageError == nil && store.monthSpend == nil && store.usageRange == .month)
+}
+
+@Test @MainActor func usageIsAskedForThePeriodChosenAndTheMonthsTotalIsKept() async throws {
+    let (store, server, _) = try await signedIn()
+    let report = try decode(UsageReport.self, "usage")
+    server.change { $0.usage = report }
+    await store.loadUsage(days: .month)
+    #expect(store.usageRange == .month && store.monthSpend == report.total)
+
+    // A week: the switch moves, and the week's report takes the month's place once it's in.
+    var week = report
+    week.total.tokens.input = 7
+    let sent = week
+    server.change { $0.usage = sent }
+    await store.loadUsage(days: .week)
+    #expect(server.usageAsks.last == "usage 7" && store.usageRange == .week && store.usage == week)
+    #expect(store.monthSpend == report.total, "the drawer's row still says the thirty days")
+
+    // Asked again with no period (pulled down, Try again): the one the switch is on.
+    await store.loadUsage()
+    #expect(server.usageAsks.last == "usage 7")
+
+    // The page's switch: it moves at once, and the period is fetched.
+    store.showUsage(days: .month)
+    #expect(store.usageRange == .month && store.usage == week)
+    await until { server.usageAsks.last == "usage 30" && store.monthSpend == week.total }
+    #expect(server.usageAsks.last == "usage 30" && store.monthSpend == week.total)
+    store.showUsage(days: .month)
+    await store.loadUsage(days: .week)
+    #expect(server.usageAsks.suffix(2) == ["usage 30", "usage 7"], "the period it's already on isn't fetched again")
+
+    // A failure keeps the week on the page, and the switch where it was put.
+    server.change { $0.failing = .refused("Not now.") }
+    await store.loadUsage(days: .quarter)
+    #expect(server.usageAsks.last == "usage 90" && store.usage == week && store.usageRange == .quarter && store.usageError == "Not now.")
+}
+
+@Test @MainActor func anOlderServersThirtyDaysMoveTheSwitchBack() async throws {
+    let (store, server, _) = try await signedIn()
+    // It answers with thirty days whatever it's asked.
+    let nothing = Spend(tokens: .init(), costMicros: nil)
+    let month = UsageReport(days: (1...30).map { DaySpend(day: "Nov \($0)", spend: nothing) }, total: Spend(tokens: .init(input: 9, output: 1), costMicros: nil))
+    server.change { $0.usage = month }
+    await store.loadUsage(days: .week)
+    #expect(server.usageAsks.last == "usage 7" && store.usageRange == .month, "the switch says what's shown")
+    #expect(store.monthSpend == month.total)
 }
 
 @Test @MainActor func aWorkflowIsStartedByItsCommand() async throws {

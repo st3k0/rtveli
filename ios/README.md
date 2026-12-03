@@ -34,7 +34,7 @@ runs, and the last compaction. A drawer over the chats opens the workflows (how 
 **New issues in st3k0/rtveli**, or what's wrong, such as **GitHub isn't signed in**; how a run
 stands, such as **Waiting until 09:12** on a Wait step, and what started it, **Started by GitHub:
 #42 Fix the booking time**, with **Open on GitHub** in its menu, or **Started at step 3 by hand**
-for a run started part-way on the desktop or the web; and a button to start it, always at the first step), usage (the last thirty days, budgets, who spent it) and the people
+for a run started part-way on the desktop or the web; and a button to start it, always at the first step), usage (the last 7, 30 or 90 days: today, the period against the one before it and who spent most; each provider's plan windows and the budgets, with **Continue once** for owners on an agent a budget holds; a bar a day in tokens or cost, where a tap on a day says what it spent; who and where it went, a row opening that chat; and each model with its price) and the people
 here; the rings at the top of the list show how much of each provider's plan is left, and open
 every window of it. The drawer also opens the **Marketplace** (apps to add to agents, with which
 of the keys each needs are set or missing; ready-made agents to start from; skills), and Settings
@@ -48,7 +48,7 @@ owners swipe to remove one and use Edit to change their order. Holding a chat, a
 desktop; owners can edit an agent (its look, name, instructions, provider, model, folder, branch,
 planning, **Compact its context**, **What it may do** and, on a server, who may ask it; the rest stays as it was) or a channel from that menu or the details' … menu. Not yet: the task board, branch
 review (and merging a thread), editing workflows (and their templates, import, export and **Run
-from this step**), budgets and people; adding and editing accounts; renaming a secret, changing who can use it, and typing a Marketplace app's
+from this step**), budgets, models' prices and people; adding and editing accounts; renaming a secret, changing who can use it, and typing a Marketplace app's
 missing keys as you add it (the phone points to Settings → Secrets); for threads, the **Threads at once** setting, the threads
 in a chat's details and the strip's rows for them.
 
@@ -137,8 +137,9 @@ demo each time, a server's or the desktop app's: it expects the demo's history a
   `blocks()` in `app.js`), agents' avatars (`Present/Avatar.swift` with
   `Avatar.shading`, `ui::avatar` with its `shaded!` macro, `SHAPES`, `SHADING` and `SWATCHES` in
   `app.js`), providers' marks (`Assets.xcassets/Providers`, `ui::logos`, `LOGOS` in
-  `app.js`) and the Marketplace's app marks (`Assets.xcassets/Apps`, `ui::logos`, `APP_LOGOS` in
-  `app.js`). Change all three together.
+  `app.js`), the Marketplace's app marks (`Assets.xcassets/Apps`, `ui::logos`, `APP_LOGOS` in
+  `app.js`) and the Usage page's sums and words (`Present/Spending.swift`, `ui/spend.rs` with
+  `ui/usage.rs`, `niceCeiling` to `usageParts` in `app.js`). Change all three together.
 - **After adding a target or a build setting,** change `project.yml` and run `xcodegen` in `ios/`
   (`brew install xcodegen`). Files added to `Rtveli/` need nothing: the folder is the target.
 

@@ -155,6 +155,59 @@ func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
     #expect(usage.budgets[0].agent == nil && usage.budgets[1].agent == 3 && usage.budgets[1].name == "Eka")
 }
 
+@Test func theUsageReportSaysWhatCameBeforeAndWhatHasNoPrice() throws {
+    let usage = try decode(UsageReport.self, "usage")
+    #expect(usage.days.map(\.date) == ["2026-11-10", "2026-11-11"])
+    #expect(usage.previous == Spend(tokens: .init(input: 900_000, output: 45_000), costMicros: 1_600_000))
+    #expect(usage.unpriced == Spend.Tokens(input: 40_000, output: 2_000))
+    let price = ModelPrice(model: "gpt-6-luna", input: 1.25, output: 10)
+    #expect(usage.models == [ModelShare(provider: "codex", model: "gpt-6-luna", spend: usage.total, price: price)])
+    #expect(usage.prices == [price])
+}
+
+@Test func anOlderServersUsageReportStillReads() throws {
+    // No dates, nothing about before or about prices, and tokens without their cached part.
+    let json = """
+        {"days": [{"day": "Nov 10", "spend": {"tokens": {"input": 5, "output": 1}}}],
+         "agents": [{"id": 1, "name": "Rusa", "spend": {"tokens": {"input": 5, "output": 1}}}], "channels": [],
+         "models": [{"provider": "codex", "model": "gpt-5", "spend": {"tokens": {"input": 5, "output": 1}}, "price": null}],
+         "total": {"tokens": {"input": 5, "output": 1}}, "prices": []}
+        """
+    let usage = try JSONDecoder().decode(UsageReport.self, from: Data(json.utf8))
+    #expect(usage.days == [DaySpend(day: "Nov 10", spend: usage.total)] && usage.days[0].date.isEmpty)
+    #expect(usage.previous == nil && usage.unpriced.isEmpty && usage.total.tokens.cached == 0)
+    #expect(usage.models == [ModelShare(provider: "codex", model: "gpt-5", spend: usage.total)])
+    #expect(usage.agents.count == 1 && usage.prices.isEmpty && usage.budgets.isEmpty)
+}
+
+@Test func aNewerServersUsageReportStillReads() throws {
+    // Keys this app doesn't know, wherever they are; a model and a price shaped differently; a
+    // "previous" it can't read.
+    let json = """
+        {"days": [{"day": "Nov 10", "date": "2026-11-10", "weekday": 2,
+                   "spend": {"tokens": {"input": 5, "output": 1, "cached": 3, "reasoning": 2}, "cost_micros": 7, "currency": "usd"}}],
+         "agents": [{"id": 1, "name": "Rusa", "spend": {"tokens": {"input": 5, "output": 1, "cached": 3}}, "rank": 1}],
+         "channels": [],
+         "models": [
+           {"provider": "codex", "model": "gpt-7", "tier": "flex", "spend": {"tokens": {"input": 5, "output": 1, "cached": 3}},
+            "price": {"model": "gpt-7", "input": 1, "output": 2, "cached": 0.5, "batch": 0.1}},
+           {"model": 7}],
+         "total": {"tokens": {"input": 5, "output": 1, "cached": 3}, "cost_micros": 7},
+         "previous": {"tokens": "many"},
+         "unpriced": {"input": 1, "output": 1, "cached": 0, "why": "plan"},
+         "forecast": {"next": 12},
+         "prices": [{"model": "gpt-7", "input": 1, "output": 2, "cached": 0.5}, 5],
+         "budgets": []}
+        """
+    let usage = try JSONDecoder().decode(UsageReport.self, from: Data(json.utf8))
+    #expect(usage.days[0].date == "2026-11-10" && usage.days[0].spend.tokens == Spend.Tokens(input: 5, output: 1, cached: 3))
+    let price = ModelPrice(model: "gpt-7", input: 1, output: 2, cached: 0.5)
+    #expect(usage.models.map(\.model) == ["gpt-7"] && usage.models[0].price == price, "the model it can't read is left out, alone")
+    #expect(usage.prices == [price])
+    #expect(usage.previous == nil, "no word on what came before, rather than no report")
+    #expect(usage.unpriced.total == 2 && usage.total.costMicros == 7)
+}
+
 @Test func aNewerServersPlanAndBudgetsStillRead() throws {
     let json = """
         {"me": null, "agents": [], "channels": [], "plan_usage": [

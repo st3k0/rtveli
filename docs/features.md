@@ -677,7 +677,8 @@ Owners set prices per model under **By model**: **Price…** beside a model that
 earlier turns that had no cost. Turns already priced keep their cost, and a message in the chat
 keeps what it said its turn spent.
 
-In the desktop app and the web client. The phone's page still adds up the last 30 days.
+In the desktop app and the web client. The phone shows the same page to read, with **Continue once**
+for owners; budgets and prices are set on the desktop or the web.
 
 ### Budgets that hold
 

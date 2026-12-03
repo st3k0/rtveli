@@ -82,18 +82,29 @@ private func client(_ answers: [ScriptedTransport.Answer]) throws -> (APIClient,
     ])
     _ = try await api.state()
     _ = try await api.messages(channel: 1, seen: Seen(epoch: 17_293_822_569_102_704_642, rev: 40))
-    #expect(try await api.usage().budgets.count == 2)
+    #expect(try await api.usage(days: .month).budgets.count == 2)
     let asked = transport.asked
     #expect(asked.map(\.url?.absoluteString) == [
         "http://127.0.0.1:7420/api/state",
         "http://127.0.0.1:7420/api/channels/1?epoch=17293822569102704642&since=40",
-        "http://127.0.0.1:7420/api/usage",
+        "http://127.0.0.1:7420/api/usage?days=30",
     ])
     for request in asked {
         #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer abc123")
         #expect(request.url?.absoluteString.contains("abc123") == false)
         #expect(request.timeoutInterval == 15)
     }
+}
+
+@Test func usageIsAskedForByItsDays() async throws {
+    let (api, transport) = try client(try UsageRange.allCases.map { _ in .init(body: try fixture("usage")) })
+    for range in UsageRange.allCases {
+        #expect(try await api.usage(days: range).days.count == 2)
+    }
+    #expect(transport.asked.map(\.url?.absoluteString) == [
+        "http://127.0.0.1:7420/api/usage?days=7", "http://127.0.0.1:7420/api/usage?days=30", "http://127.0.0.1:7420/api/usage?days=90",
+    ])
+    #expect(transport.asked.allSatisfy { $0.httpMethod == "GET" })
 }
 
 @Test func commandsArePostedAndTheirOutcomeRead() async throws {

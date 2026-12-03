@@ -439,14 +439,36 @@ public struct Spend: Decodable, Hashable, Sendable {
     }
 
     public struct Tokens: Decodable, Hashable, Sendable {
+        /// Read, cached reads included.
         public var input: UInt64
         public var output: UInt64
+        /// Of `input`, those read from the provider's cache. 0 from a server that doesn't say.
+        public var cached: UInt64
         public var total: UInt64 { input + output }
+        public var isEmpty: Bool { total == 0 }
+
+        enum CodingKeys: String, CodingKey {
+            case input, output, cached
+        }
+
+        public init(input: UInt64 = 0, output: UInt64 = 0, cached: UInt64 = 0) {
+            self.input = input
+            self.output = output
+            self.cached = cached
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            input = try c.decode(UInt64.self, forKey: .input)
+            output = try c.decode(UInt64.self, forKey: .output)
+            cached = try c.decodeIfPresent(UInt64.self, forKey: .cached) ?? 0
+        }
     }
 
     public mutating func add(_ more: Spend) {
         tokens.input += more.tokens.input
         tokens.output += more.tokens.output
+        tokens.cached += more.tokens.cached
         if costMicros != nil || more.costMicros != nil {
             costMicros = (costMicros ?? 0) + (more.costMicros ?? 0)
         }
