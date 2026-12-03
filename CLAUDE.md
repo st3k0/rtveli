@@ -37,6 +37,12 @@ cd site && bun run build                    # the website, built and type-checke
   test's own `CARGO_MANIFEST_DIR` to its inner `cargo build`.) After touching
   `ios/`, also run `swift test` and build the app (command in [ios/README.md](ios/README.md)).
   After touching `site/`, also run `bun run build` there.
+- **Keep `target/` from filling the disk.** It grows with every Rune bump and toolchain change,
+  and once reached 99 GB with the disk 98% full. At the start of a task that will build Rust, check
+  with `du -sh target` and `df -h .`: if `target/` is over 50 GB, or the disk has less than 30 GB
+  free, run `cargo clean` before the first build and say so. Only the main session cleans, and
+  never while an agent is building, because that deletes the files it's working with. The rebuild
+  after it takes a few minutes.
 - **Never run the real-agent checks unasked.** Anything behind `--ignored`, `RTVELI_E2E_*` or
   `agent_probe` spends the owner's paid plan. The fake agent and `--demo` cover everything else.
 - **Look at UI changes.** Render the screen with `--snap … --scene <name>` and read the PNG rather
