@@ -48,6 +48,13 @@ fn preview(scene: fn(&mut App)) -> Runtime<App> {
     runtime(app)
 }
 
+/// Take no more of the workspace's news, for a test that counts what an input alone builds
+/// again. Maths typeset for any window is news once in every window of the program (rune-kit
+/// counts it in one place), another test's included, and news builds the window again.
+fn take_no_news(rt: &mut Runtime<App>) {
+    rt.poll = None;
+}
+
 /// Change the app's state from a test, then redraw.
 fn set(rt: &mut Runtime<App>, change: impl FnOnce(&mut App)) {
     change(&mut rt.state);
@@ -1535,6 +1542,7 @@ fn an_avatar_blinks_on_hover_without_rebuilding_the_view() {
     for _ in 0..30 {
         rt.frame(1.0 / 60.0);
     }
+    take_no_news(&mut rt);
     let commits = rt.stats.commits;
     let (x, y) = at(&rt, "agent-avatar");
     rt.pointer_move(x, y);
