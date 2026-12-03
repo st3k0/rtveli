@@ -3349,12 +3349,24 @@ fn the_palette_goes_to_chats_and_finds_what_was_said() {
     assert!(rt.state.palette.is_none(), "Escape closes it");
 }
 
-/// Poll and draw frames until `done`, as the window does when an agent wakes it.
+/// Poll and draw frames until `done`, as the window does when an agent wakes it, then land what
+/// those frames set moving.
+///
+/// The app's window shows what a poll brings at once; this bare `Runtime` grows it in over several
+/// frames instead. How many of them have passed when `done` turns true is down to timing: on a
+/// busy machine a whole turn arrives in one poll, and a card it brought is still a few points
+/// tall, everything in it clipped away, when the test looks. Landed, what's on screen is what the
+/// state says, however the news was spread over the frames.
+///
+/// Landing also takes a chat that follows its end back there, as returning to the window does: a
+/// test that scrolls a conversation up and then waits here finds it at the latest message again.
 fn pump(rt: &mut Runtime<App>, limit: Duration, done: impl Fn(&App) -> bool) {
     let start = Instant::now();
     while start.elapsed() < limit {
         rt.frame(1.0 / 60.0);
         if done(&rt.state) {
+            rt.settle_all();
+            rt.frame(1.0 / 60.0);
             return;
         }
         std::thread::sleep(Duration::from_millis(20));
