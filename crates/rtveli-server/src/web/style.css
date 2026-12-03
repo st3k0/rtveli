@@ -692,10 +692,6 @@ button.mention { background: none; border: none; padding: 0; color: var(--accent
 .queue-item .from { color: var(--muted); font-weight: 600; flex: none; }
 .queue-item .preview { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .queue-item button { flex: none; }
-.budget-meter { height: 4px; border-radius: 2px; background: var(--track); margin-top: 6px; overflow: hidden; }
-.budget-meter > div { height: 100%; border-radius: 2px; background: var(--info); }
-.budget-meter > div.reached { background: var(--bad); }
-.budget-reached { color: var(--bad); }
 .check-line { display: flex; gap: 6px; align-items: baseline; font: var(--small) var(--sans); margin-top: 4px; }
 .check-line i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); transform: translateY(-1px); }
 .check-line.ok i { background: var(--ok); }
@@ -763,10 +759,6 @@ button.steer { display: inline-flex; gap: 6px; align-items: center; }
 .detail-buttons { display: flex; align-items: center; gap: var(--s); }
 .detail-buttons .grow { flex: 1; }
 .detail-buttons > button { display: inline-flex; gap: 6px; align-items: center; }
-.usage-days { display: flex; align-items: flex-end; gap: 3px; width: 100%; height: 96px; }
-.usage-days .bar { flex: 1; border-radius: 2px; background: var(--info); }
-.usage-days .bar.none { background: var(--track); }
-.usage-ends { justify-content: space-between; padding-top: 0; }
 .earlier { display: flex; gap: 6px; align-items: center; justify-content: center; width: 100%; border: none; background: none; color: var(--muted); padding: 6px; border-radius: 8px; }
 .earlier:hover { background: var(--hover); filter: none; }
 .jump { position: absolute; right: 24px; transform: translateY(-48px); display: inline-flex; gap: 6px; align-items: center; border-radius: 16px; padding: 6px 12px; box-shadow: 0 4px 12px rgb(0 0 0 / 0.18); z-index: 3; }
@@ -780,9 +772,108 @@ button.steer { display: inline-flex; gap: 6px; align-items: center; }
 .market-tabs { display: flex; align-items: center; gap: var(--m); margin-bottom: var(--l); }
 .market-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: var(--m); align-items: start; }
 .market-card { border: 1px solid var(--border); border-radius: var(--r-card); background: var(--tone); padding: var(--m); display: flex; flex-direction: column; gap: var(--s); }
-/* Usage, across the whole page too: its lists two by two where there's room. */
+/* Usage, across the whole page too: its cards two by two where there's room, one under the
+   other on a phone. */
 .usage-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr)); gap: 0 var(--l); align-items: start; }
-.usage-pair > section { min-width: 0; }
+.usage-pair > * { min-width: 0; }
+.usage-pair.cards { row-gap: var(--m); }
+/* The title and the period stay at the top while the page scrolls under them. */
+.usage-head { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s) var(--m); padding: var(--m) 0; background: var(--bg); }
+.usage-head h2 { margin: 0; }
+.usage-body { container-type: inline-size; padding-bottom: var(--page); }
+.usage-body .faint { color: var(--faint); }
+.usage-loading { padding: 48px 0; text-align: center; }
+.usage-empty { padding: 32px 0; }
+.usage-under { margin-top: var(--s); }
+.usage-face { flex: none; display: inline-flex; align-items: center; justify-content: center; border-radius: 30%; background: var(--selected); color: var(--muted); }
+/* Three tiles while each has 200px, else one column. */
+.usage-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--m); }
+@container (max-width: 623px) { .usage-tiles { grid-template-columns: minmax(0, 1fr); } }
+.usage-tile { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: var(--l); border: 1px solid var(--border); border-radius: var(--r-card); background: var(--tone); box-shadow: none; text-align: left; }
+button.usage-tile:hover { background: var(--hover); filter: none; }
+.usage-tile .caption { margin-bottom: 2px; color: var(--muted); font: 500 var(--small) var(--sans); }
+.usage-tile .big { display: flex; gap: var(--s); align-items: center; min-width: 0; font: 600 var(--title) var(--sans); }
+.usage-tile .big.muted { color: var(--muted); font-weight: 500; }
+.usage-tile .big span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Limits: a plan's window or a budget, over a meter as wide as its row. Only these carry colour:
+   blue, amber from 80%, red when reached. */
+.limit-row { flex-direction: column; align-items: stretch; gap: 6px; }
+.limit-top { display: flex; align-items: center; gap: var(--s); min-height: 28px; }
+/* The title and what it says of itself: side by side, or one over the other in a narrow card. */
+.limit-words { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s); }
+.limit-title { font-weight: 500; }
+.limit-actions { flex: none; display: flex; align-items: center; }
+.limit-sub.near { color: var(--warn); }
+.limit-sub.reached { color: var(--bad); }
+.limit-trail { flex: none; color: var(--faint); font: var(--small) var(--sans); white-space: nowrap; }
+.budget-meter { height: 4px; border-radius: 2px; background: var(--track); overflow: hidden; }
+.budget-meter > div { height: 100%; border-radius: 2px; background: var(--info); }
+.budget-meter.near > div { background: var(--warn); }
+.budget-meter.reached > div { background: var(--bad); }
+.usage-held { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s); padding: 6px var(--s); border-radius: var(--r-row); background: var(--warn-bg); }
+/* Over time: the day pointed at, the scale in a gutter, a bar a day and the ticks under them. */
+.usage-chart-card { display: flex; flex-direction: column; gap: var(--m); padding: var(--l); }
+.usage-chart-top { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--m); min-height: 30px; }
+.usage-readout { flex: 1; min-width: 0; height: 2lh; overflow: hidden; font: var(--small) var(--sans); }
+.usage-readout .date { font-weight: 500; }
+.usage-readout .note { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.usage-readout .note span + span::before { content: " · "; white-space: pre; }
+.usage-chart { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--xs) var(--s); }
+/* Each value sits on its line: the gutter runs half a line past the plot at both ends. */
+.usage-scale { display: flex; flex-direction: column; justify-content: space-between; align-items: flex-end; margin: -8px 0; color: var(--faint); font: var(--small) var(--sans); line-height: 16px; font-variant-numeric: tabular-nums; }
+.usage-plot { position: relative; height: 120px; }
+.usage-plot > i { position: absolute; left: 0; right: 0; height: 1px; background: var(--border); }
+.usage-plot > i:nth-child(1) { top: 0; }
+.usage-plot > i:nth-child(2) { top: 50%; }
+.usage-plot > i:nth-child(3) { bottom: 0; }
+.usage-days { position: absolute; inset: 0; display: flex; gap: 3px; }
+.usage-days.dense { gap: 1px; }
+.usage-col { flex: 1; min-width: 0; display: flex; align-items: flex-end; border-radius: 2px 2px 0 0; }
+.usage-col.on { background: var(--selected); }
+.usage-col .bar { width: 100%; min-height: 2px; border-radius: 2px 2px 0 0; background: var(--info); }
+.usage-ticks { grid-column: 2; position: relative; height: 16px; color: var(--faint); font: var(--small) var(--sans); line-height: 16px; }
+.usage-ticks .tick { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; }
+.usage-ticks .tick.first { left: 0; transform: none; }
+.usage-ticks .tick.last { right: 0; transform: none; }
+@container (max-width: 520px) {
+  .usage-readout { height: 3lh; }
+  .usage-readout .note span { display: block; overflow: hidden; text-overflow: ellipsis; }
+  .usage-readout .note span + span::before { content: none; }
+}
+/* By agent, by channel: every row on the card's one grid, so the bars and the numbers line up.
+   The bars are neutral on purpose. */
+.usage-shares { container-type: inline-size; }
+/* The first and last columns are `auto`: a row's padding counts into them, as a subgrid's does. */
+.usage-share-grid { display: grid; grid-template-columns: auto minmax(72px, 1fr) minmax(64px, 160px) auto auto; column-gap: var(--m); }
+.usage-share { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; column-gap: var(--m); align-items: center; width: 100%; min-height: 44px; padding: var(--xs) var(--m); border: none; border-radius: 0; background: none; box-shadow: none; text-align: left; }
+.usage-share + .usage-share { border-top: 1px solid var(--border); }
+button.usage-share:hover { background: var(--hover); filter: none; }
+button.usage-share:focus-visible { outline-offset: -2px; }
+.usage-share .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.usage-share.gone .name { color: var(--muted); }
+.usage-share .share-bar { height: 6px; border-radius: 3px; background: var(--track); overflow: hidden; }
+.usage-share .share-bar i { display: block; height: 100%; border-radius: 3px; background: var(--faint); }
+.usage-share .percent { min-width: 32px; text-align: right; font-variant-numeric: tabular-nums; }
+.usage-share .spend { text-align: right; white-space: nowrap; }
+.usage-share.more { display: block; color: var(--muted); }
+/* A narrow card: what was spent goes under the name, and the bar keeps its least width. */
+@container (max-width: 520px) {
+  .usage-share-grid { display: block; }
+  .usage-share { grid-template-columns: 20px minmax(0, 1fr) 64px 40px; grid-template-areas: "face name bar percent" "face spend bar percent"; }
+  .usage-share > :first-child { grid-area: face; }
+  .usage-share .name { grid-area: name; }
+  .usage-share .share-bar { grid-area: bar; }
+  .usage-share .percent { grid-area: percent; }
+  .usage-share .spend { grid-area: spend; text-align: left; overflow: hidden; text-overflow: ellipsis; }
+}
+/* By model. */
+.usage-hint { display: flex; gap: 6px; align-items: center; margin-bottom: var(--s); }
+.usage-hint svg { flex: none; }
+.usage-model { flex-wrap: wrap; }
+.usage-model .grow { flex: 1 1 220px; }
+.usage-model code { overflow-wrap: anywhere; }
+.usage-model-spend { text-align: right; }
+.usage-model-spend .lead { font-weight: 500; }
 .market-head { display: flex; align-items: center; gap: 10px; }
 .market-head .lines { min-width: 0; }
 .market-head strong { display: block; }

@@ -44,8 +44,8 @@ pub use pull::{Checks, PullReport, PullRequest, PullState, pull_number};
 pub use secret::{GoneSecret, Redactor, Secret, SecretError, SecretId, SecretScope, SecretValue};
 pub use skill::{Skill, SkillError, SkillId, SkillSpec, skill_call};
 pub use spend::{
-    Budget, BudgetState, DaySpend, Limit, ModelPrice, ModelShare, Share, Spend, Tokens, UsageReport, count_label,
-    dollars,
+    Budget, BudgetState, DaySpend, Limit, ModelPrice, ModelShare, Share, Spend, Tokens, UsageRange, UsageReport,
+    count_label, dollars,
 };
 pub use task::{Hook, HookId, HookSpec, Task, TaskError, TaskId, TaskSpec, TaskStatus, task_from_payload};
 pub use thread::{ChatThread, ThreadId, ThreadOutcome, ThreadState};

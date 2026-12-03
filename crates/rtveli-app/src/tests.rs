@@ -27,6 +27,7 @@ mod split;
 mod threads;
 mod triggers;
 mod update;
+mod usage;
 mod workflow_kinds;
 mod workflow_tools;
 
@@ -152,6 +153,29 @@ fn every_scene_lays_out_its_parts() {
         &["phones-switch", "phones-warning", "phones-address", "phone-1", "phone-2", "phone-pair", "phone-code"],
     );
     assert_on_screen(&preview(scenes::settings), &["setting-notifications", "setting-auto-update", "auto-update"]);
+    assert_on_screen(
+        &preview(scenes::usage),
+        &[
+            "usage-range",
+            "usage-today",
+            "usage-total",
+            "usage-most",
+            "usage-plans",
+            "budgets",
+            "budget-new",
+            "usage-over-time",
+            "usage-days",
+            "usage-day-readout",
+            "usage-ticks",
+            "usage-agents",
+            "usage-channels",
+            "usage-unpriced-hint",
+            "usage-models",
+            "price-new",
+        ],
+    );
+    assert_on_screen(&preview(scenes::usage_quarter), &["usage-day-89", "usage-cost-note", "budget-form"]);
+    assert_on_screen(&preview(scenes::usage_empty), &["usage-empty", "usage-plans", "budgets"]);
     assert_on_screen(&preview(scenes::about_up_to_date), &["about-version", "update-status", "update-check"]);
     assert_on_screen(&preview(scenes::about_update_ready), &["update-status", "update-restart", "update-notes"]);
     assert_on_screen(
@@ -4195,11 +4219,14 @@ fn usage_shows_what_turns_spent_and_prices_make_it_money() {
     assert!(rt.find("left").is_none(), "Usage takes the list's place, as the Marketplace does");
     assert_on_screen(
         &rt,
-        &["usage-total-label", "usage-days", "usage-day-29", "usage-model-custom-default", "price-form"],
+        &["usage-total-label", "usage-days", "usage-day-29", "usage-model-custom-default", "price-new"],
     );
     assert_eq!(rt.state.usage.report.as_ref().map(|r| r.total.tokens.total()), Some(1_500));
+    assert_eq!(text_of(&rt, "usage-total-label").as_deref(), Some("1.5k tokens"), "no price, so no money yet");
+    assert!(rt.find("price-form").is_none(), "the form waits to be asked for");
 
     press(&mut rt, "usage-price-custom-default");
+    assert_on_screen(&rt, &["price-form", "price-cancel"]);
     assert_eq!(rt.state.usage.form.model.text, "custom/default");
     set(&mut rt, |app| {
         app.usage.form.input = TextEdit::new("3");
@@ -4210,7 +4237,8 @@ fn usage_shows_what_turns_spent_and_prices_make_it_money() {
     set(&mut rt, |app| app.usage.form.output = TextEdit::new("$15"));
     press(&mut rt, "price-save");
     assert_eq!(rt.state.usage.form.error, None);
-    assert_on_screen(&rt, &["usage-unprice-custom-default"]);
+    assert_on_screen(&rt, &["usage-unprice-custom-default", "price-new"]);
+    assert!(rt.find("price-form").is_none(), "saved, the form closes");
 
     press(&mut rt, "rail-chats");
     set(&mut rt, |app| app.open_agent(rusa));
@@ -4231,7 +4259,10 @@ fn a_budget_holds_work_and_continue_once_lets_one_turn_through() {
     let mut rt = runtime(app);
 
     press(&mut rt, "rail-usage");
-    assert_on_screen(&rt, &["budgets", "budget-form", "budget-scope-workspace"]);
+    assert_on_screen(&rt, &["budgets", "budget-new"]);
+    assert!(rt.find("budget-form").is_none(), "the form waits to be asked for");
+    press(&mut rt, "budget-new");
+    assert_on_screen(&rt, &["budget-form", "budget-scope-workspace", "budget-cancel"]);
     press(&mut rt, &format!("budget-scope-{}", rusa.0));
     set(&mut rt, |app| app.usage.budget.amount = TextEdit::new("lots"));
     press(&mut rt, "budget-save");
@@ -4240,7 +4271,8 @@ fn a_budget_holds_work_and_continue_once_lets_one_turn_through() {
     press(&mut rt, "budget-save");
     assert_eq!(rt.state.usage.budget.error, None);
     let row = format!("budget-{}", rusa.0);
-    assert_on_screen(&rt, &[row.as_str()]);
+    assert_on_screen(&rt, &[row.as_str(), "budget-new"]);
+    assert!(rt.find("budget-form").is_none(), "saved, the form closes");
     let budgets = &rt.state.usage.report.as_ref().unwrap().budgets;
     assert_eq!(budgets.len(), 1);
     assert_eq!(budgets[0].budget.limit, rtveli_core::model::Limit::Tokens(1_500));

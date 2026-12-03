@@ -188,6 +188,11 @@ impl App {
         if self.pane == Pane::WorkflowEditor && self.workflow_escape() {
             return true;
         }
+        // Usage's open form closes before the page does.
+        if self.pane == Pane::Usage && self.usage.editing.is_some() {
+            self.cancel_usage_form();
+            return true;
+        }
         if self.pane == Pane::Chat || self.selected_channel().is_none() {
             return false;
         }

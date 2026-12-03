@@ -295,9 +295,9 @@ pub trait Workspace {
     /// asks it, and waits.
     fn changes(&mut self, agent: AgentId) -> Result<Vec<rtveli_model::FileEdit>, CoreError>;
 
-    /// What agents spent in the last 30 days, and the models' prices. On a server this asks
-    /// it, and waits.
-    fn usage_report(&mut self) -> Result<rtveli_model::UsageReport, CoreError>;
+    /// What agents spent over `range` and in the stretch before it, and the models' prices. On
+    /// a server this asks it, and waits.
+    fn usage_report(&mut self, range: rtveli_model::UsageRange) -> Result<rtveli_model::UsageReport, CoreError>;
 
     /// The whole chat as Markdown. On a server this asks it, and waits.
     fn export_chat(&mut self, channel: ChannelId) -> Result<String, CoreError>;
@@ -473,8 +473,8 @@ impl Workspace for Core {
     fn has_earlier(&self, channel: ChannelId) -> bool {
         Core::has_earlier(self, channel)
     }
-    fn usage_report(&mut self) -> Result<rtveli_model::UsageReport, CoreError> {
-        Core::usage_report(self)
+    fn usage_report(&mut self, range: rtveli_model::UsageRange) -> Result<rtveli_model::UsageReport, CoreError> {
+        Core::usage_report(self, range)
     }
     fn workflow_runs(&mut self, workflow: rtveli_model::WorkflowId) -> Result<Vec<rtveli_model::Run>, CoreError> {
         Core::workflow_runs(self, workflow)

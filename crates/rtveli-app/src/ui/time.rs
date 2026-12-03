@@ -43,20 +43,37 @@ pub fn day(at: Timestamp, now: Timestamp) -> String {
     match (date(at), date(now)) {
         (Some(day), Some(today)) if day == today => tr("Today"),
         (Some(day), Some(today)) if today.yesterday().ok() == Some(day) => tr("Yesterday"),
-        (Some(day), _) => {
-            let weekday = WEEKDAYS.get(usize::try_from(day.weekday().to_monday_zero_offset()).unwrap_or(0));
-            let month = MONTHS.get(usize::try_from(day.month() - 1).unwrap_or(0));
-            trf(
-                "{weekday} {day} {month}",
-                &[
-                    ("weekday", &weekday.map(|w| tr(w)).unwrap_or_default()),
-                    ("day", &day.day().to_string()),
-                    ("month", &month.map(|m| tr(m)).unwrap_or_default()),
-                ],
-            )
-        }
+        (Some(day), _) => weekday_day_month(day),
         _ => String::new(),
     }
+}
+
+/// A day a report names ("2026-11-09") as a date. It is the workspace's civil date already, so
+/// no time zone comes into reading it: the day it names is the day shown, wherever this window is.
+pub fn civil(date: &str) -> Option<Date> {
+    date.parse().ok()
+}
+
+/// A date's weekday, short: "Mon".
+pub fn weekday_of(day: Date) -> String {
+    WEEKDAYS.get(usize::try_from(day.weekday().to_monday_zero_offset()).unwrap_or(0)).map(|w| tr(w)).unwrap_or_default()
+}
+
+fn month_of(day: Date) -> String {
+    MONTHS.get(usize::try_from(day.month() - 1).unwrap_or(0)).map(|m| tr(m)).unwrap_or_default()
+}
+
+/// "9 Nov"
+pub fn day_month(day: Date) -> String {
+    trf("{day} {month}", &[("day", &day.day().to_string()), ("month", &month_of(day))])
+}
+
+/// "Mon 9 Nov"
+pub fn weekday_day_month(day: Date) -> String {
+    trf(
+        "{weekday} {day} {month}",
+        &[("weekday", &weekday_of(day)), ("day", &day.day().to_string()), ("month", &month_of(day))],
+    )
 }
 
 /// When something last happened, short, for a list: the time today, else the day.
@@ -86,6 +103,21 @@ pub fn until(at: Timestamp, now: Timestamp) -> String {
         }
         _ => clock(at),
     }
+}
+
+/// A time on a day that may be weeks off, where the weekday alone wouldn't say which:
+/// "Thu 12 Nov, 09:00".
+pub fn day_and_time(at: Timestamp) -> String {
+    let Some(day) = date(at) else { return String::new() };
+    trf(
+        "{weekday} {day} {month}, {time}",
+        &[
+            ("weekday", &weekday_of(day)),
+            ("day", &day.day().to_string()),
+            ("month", &month_of(day)),
+            ("time", &clock(at)),
+        ],
+    )
 }
 
 /// A day's short name: "Mon".
@@ -138,6 +170,24 @@ mod tests {
         assert!(long_ago.len() >= 8 && long_ago != "Yesterday", "{long_ago}");
         assert_eq!(short(now, now), clock(now));
         assert_eq!(clock(now).len(), 5);
+    }
+
+    #[test]
+    fn a_time_weeks_off_names_its_date() {
+        let at = Timestamp::now();
+        let day = date(at).unwrap();
+        assert_eq!(day_and_time(at), format!("{}, {}", weekday_day_month(day), clock(at)));
+    }
+
+    #[test]
+    fn a_reports_day_reads_as_the_date_it_names() {
+        let day = civil("2026-11-09").unwrap();
+        assert_eq!(
+            (weekday_of(day), day_month(day), weekday_day_month(day)),
+            ("Mon".into(), "9 Nov".into(), "Mon 9 Nov".into())
+        );
+        assert_eq!(day_month(civil("2026-01-31").unwrap()), "31 Jan");
+        assert_eq!((civil(""), civil("Nov 9")), (None, None));
     }
 
     #[test]

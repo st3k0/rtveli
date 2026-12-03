@@ -167,6 +167,8 @@ pub const SCENES: &[Scene] = &[
     ("settings", settings),
     ("language-menu", language_menu),
     ("usage", usage),
+    ("usage-quarter", usage_quarter),
+    ("usage-empty", usage_empty),
     ("activity", activity),
     ("providers", providers),
     ("accounts", accounts),
@@ -1145,7 +1147,9 @@ pub fn activity(app: &mut App) {
     app.open_settings_tab(crate::app::SettingsTab::Activity);
 }
 
-/// Usage after a month of the team's work, Dato's model priced.
+/// Usage after eleven weeks of the team's work: Dato's model priced and Rusa's not, a plan window
+/// that says when it starts again, a monthly budget with room left, and Rusa waiting on her daily
+/// one.
 pub fn usage(app: &mut App) {
     team(app);
     let price = ModelPrice { model: "gpt-6-luna".into(), input: 1.25, output: 10.0, cached: Some(0.125) };
@@ -1156,15 +1160,17 @@ pub fn usage(app: &mut App) {
     let Some(harvest) = app.core.channels().iter().find(|c| c.name() == "harvest").map(|c| c.id) else { return };
     let day = 24 * 60 * 60 * 1000;
     let now = rtveli_core::model::Timestamp::now().0;
-    for i in 0..30u64 {
-        // A working rhythm: busier midweek, quiet some days.
-        let busy = [3, 5, 8, 9, 6, 1, 0][(i % 7) as usize];
+    for back in 0..76u64 {
+        // A working rhythm, counted back from today: busier some days, quiet one in seven, and
+        // lighter further back, so each period has more in it than the one before.
+        let busy = [5, 9, 8, 6, 3, 1, 0][(back % 7) as usize] * if back < 30 { 4 } else { 3 };
         if busy == 0 {
             continue;
         }
-        let at = rtveli_core::model::Timestamp(now - (29 - i as i64) * day);
-        let rusa_tokens = Tokens { input: busy * 41_000, output: busy * 5_200, cached: busy * 26_000 };
-        let dato_tokens = Tokens { input: busy * 17_000, output: busy * 2_400, cached: busy * 9_000 };
+        // A second before the same time of day, so a day that ends a period is always inside it.
+        let at = rtveli_core::model::Timestamp(now - back as i64 * day - 1_000);
+        let rusa_tokens = Tokens { input: busy * 8_400, output: busy * 1_100, cached: busy * 5_300 };
+        let dato_tokens = Tokens { input: busy * 3_500, output: busy * 500, cached: busy * 1_900 };
         for (agent, tokens) in [(rusa, rusa_tokens), (dato, dato_tokens)] {
             if let Some(core) = app.core.local()
                 && let Err(e) = core.record_spend_at(agent, harvest, tokens, at)
@@ -1173,16 +1179,36 @@ pub fn usage(app: &mut App) {
             }
         }
     }
-    // A monthly cap with room left, and Rusa's daily one nearly reached.
+    // Claude Code's five hours are most of the way gone, and say when they start again.
+    let soon = rtveli_core::model::Timestamp(now + 2 * 60 * 60 * 1000 + 10 * 60 * 1000);
+    let window = rtveli_core::model::UsageWindow { label: "5-hour".into(), used_percent: 84.0, resets_at: Some(soon) };
+    event(app, rusa, harvest, SessionEvent::PlanUsage(vec![window]));
+    // A monthly cap with room left, and Rusa's daily one reached: what she's asked next waits.
     let budgets = [
         rtveli_core::model::Budget { agent: None, limit: rtveli_core::model::Limit::Tokens(25_000_000) },
-        rtveli_core::model::Budget { agent: Some(rusa), limit: rtveli_core::model::Limit::Tokens(800_000) },
+        rtveli_core::model::Budget { agent: Some(rusa), limit: rtveli_core::model::Limit::Tokens(200_000) },
     ];
     for budget in budgets {
         if let Err(e) = app.core.execute(Command::SetBudget { budget }) {
             panic!("preview budget: {e}");
         }
     }
+    let chat = direct(app, rusa);
+    say(app, chat, "Draft the note to the growers about the new booking dates.");
+    app.open_usage();
+}
+
+/// Usage looking back a quarter, the chart counting money, and the budget form open on Rusa's.
+pub fn usage_quarter(app: &mut App) {
+    usage(app);
+    app.set_usage_range(rtveli_core::model::UsageRange::Quarter);
+    app.set_usage_measure(crate::app::Measure::Cost);
+    app.edit_budget(agent_named(app, "Rusa"));
+}
+
+/// Usage before anything was spent: no plan has reported, no budgets, no models.
+pub fn usage_empty(app: &mut App) {
+    team_of_two(app);
     app.open_usage();
 }
 

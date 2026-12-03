@@ -626,7 +626,7 @@ fn turn(app: &App, channel: &Channel, author: &Author, at: Timestamp, items: &[I
     }
     if let (Some(spent), Some(first)) = (spent, first) {
         head = head.child(
-            text(spent.label())
+            text(super::spend::turn_label(spent))
                 .key(format!("spent-{}", first.0))
                 .font(k.ty.small)
                 .color(k.c.text_faint)
@@ -795,7 +795,7 @@ fn attempts_card(app: &App, channel: rtveli_core::model::ChannelId, message: &Me
                 .child(text(format!("\u{2212}{}", c.deletions)).font(k.ty.small).color(k.c.danger.fg));
         }
         if let Some(spent) = attempt.spent {
-            facts = facts.child(text(spent.label()).font(k.ty.small).color(k.c.text_faint));
+            facts = facts.child(text(super::spend::turn_label(spent)).font(k.ty.small).color(k.c.text_faint));
         }
         column = column.child(facts);
         if choosing && attempt.status == AttemptStatus::Done {

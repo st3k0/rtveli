@@ -1424,14 +1424,19 @@ fn commands() -> Vec<Command> {
     ]
 }
 
-/// What `/api/usage` answers: two days, a priced and an unpriced part, and both kinds of budget.
+/// What `/api/usage` answers: two days, a priced and an unpriced part, the stretch before, and
+/// both kinds of budget.
 fn usage() -> UsageReport {
     let spend = |input, output, cost_micros| Spend { tokens: Tokens { input, output, cached: 0 }, cost_micros };
     let price = ModelPrice { model: "gpt-6-luna".into(), input: 1.25, output: 10.0, cached: None };
     UsageReport {
         days: vec![
-            DaySpend { day: "Nov 10".into(), spend: spend(40_000, 2_000, Some(70_000)) },
-            DaySpend { day: "Nov 11".into(), spend: spend(1_200_000, 60_000, Some(2_100_000)) },
+            DaySpend { day: "Nov 10".into(), date: "2026-11-10".into(), spend: spend(40_000, 2_000, Some(70_000)) },
+            DaySpend {
+                day: "Nov 11".into(),
+                date: "2026-11-11".into(),
+                spend: spend(1_200_000, 60_000, Some(2_100_000)),
+            },
         ],
         agents: vec![
             Share { id: Some(RUSA.0), name: "Rusa".into(), spend: spend(1_200_000, 60_000, Some(2_100_000)) },
@@ -1449,6 +1454,8 @@ fn usage() -> UsageReport {
             price: Some(price.clone()),
         }],
         total: spend(1_240_000, 62_000, Some(2_170_000)),
+        previous: Some(spend(900_000, 45_000, Some(1_600_000))),
+        unpriced: Tokens { input: 40_000, output: 2_000, cached: 0 },
         prices: vec![price],
         budgets: vec![
             BudgetState {

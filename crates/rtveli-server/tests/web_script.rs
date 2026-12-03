@@ -721,3 +721,138 @@ fn accounts_show_for_providers_agents_use_or_that_have_some() {
     // An older server says nothing about accounts, so none show.
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "claude_code codex gemini\n0");
 }
+
+/// The Usage page's sums (app.js, from `niceCeiling` to the page itself), run in Node in a time
+/// zone behind UTC, with British dates: what `expression` comes to, as JSON. `None` where Node
+/// isn't installed.
+fn usage_sums(expression: &str) -> Option<serde_json::Value> {
+    let program = format!(
+        "const dateLocale = () => \"en-GB\";\n{}\nconsole.log(JSON.stringify({expression}));",
+        app_js_between("function niceCeiling(", "// Usage, from the rail")
+    );
+    let out = Command::new("node").arg("-e").arg(program).env("TZ", "America/Los_Angeles").output().ok()?;
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    Some(serde_json::from_slice(&out.stdout).unwrap())
+}
+
+#[test]
+fn the_usage_chart_tops_out_at_a_round_number_and_names_its_lines() {
+    let Some(tops) = usage_sums("[0, 1, 3, 950, 1000, 2400001, 2500000, 7300000, 61000000].map(niceCeiling)") else {
+        eprintln!("node isn't installed: not checked");
+        return;
+    };
+    assert_eq!(tops, serde_json::json!([1, 1, 3, 1000, 1000, 2500000, 2500000, 8000000, 80000000]));
+    // Tokens, then money (in millionths of a dollar): a half step keeps its digits.
+    let lines = usage_sums(
+        "[[5e6, 0], [2.5e6, 0], [1.25e6, 0], [12500, 0], [500, 0], [0, 0], [5e6, 1], [2.5e6, 1], [125000, 1], [0, 1]].map(([v, cost]) => axisLabel(v, cost))",
+    )
+    .unwrap();
+    assert_eq!(lines, serde_json::json!(["5M", "2.5M", "1.25M", "12.5k", "500", "0", "$5", "$2.50", "$0.125", "$0"]));
+}
+
+#[test]
+fn usage_shares_are_whole_percents_and_a_period_is_compared_with_the_one_before() {
+    let Some(percents) = usage_sums(
+        "[[0, 100], [1, 1000], [1, 100], [374, 1000], [375, 1000], [1000, 1000], [5, 0]].map(([part, whole]) => percentOf(part, whole))",
+    ) else {
+        eprintln!("node isn't installed: not checked");
+        return;
+    };
+    assert_eq!(percents, serde_json::json!(["0", "<1", "1", "37", "38", "100", "0"]));
+    let changes = usage_sums(
+        "[[500, null], [500, undefined], [500, 0], [1000, 1000], [1010, 1000], [990, 1000], [1011, 1000], [1240, 1000], [600, 1000], [0, 1000]].map(([now, before]) => usageChange(now, before))",
+    )
+    .unwrap();
+    assert_eq!(
+        changes,
+        serde_json::json!([
+            // An older server doesn't say what came before: no sentence.
+            null,
+            null,
+            { "kind": "none" },
+            { "kind": "same" },
+            { "kind": "same" },
+            { "kind": "same" },
+            { "kind": "more", "percent": 1 },
+            { "kind": "more", "percent": 24 },
+            { "kind": "fewer", "percent": 40 },
+            { "kind": "fewer", "percent": 100 },
+        ])
+    );
+}
+
+#[test]
+fn usage_days_keep_their_date_west_of_utc_and_tick_back_from_today() {
+    // Midnight UTC on the 8th is still the 7th in Los Angeles, where this runs: the day is worded
+    // as the workspace's date all the same.
+    let Some(days) = usage_sums(
+        "[civilWords(civilDate(\"2026-11-08\"), { day: \"numeric\", month: \"short\" }), civilWords(civilDate(\"2026-03-01\"), { weekday: \"short\" }), civilDate(\"\"), civilDate(\"Nov 8\"), civilDate(undefined)]",
+    ) else {
+        eprintln!("node isn't installed: not checked");
+        return;
+    };
+    assert_eq!(days, serde_json::json!(["8 Nov", "Sun", null, null, null]));
+    let ticks = usage_sums("[7, 30, 90].map(usageTicks)").unwrap();
+    assert_eq!(ticks, serde_json::json!([[0, 1, 2, 3, 4, 5, 6], [1, 8, 15, 22, 29], [5, 19, 33, 47, 61, 75, 89]]));
+}
+
+#[test]
+fn a_plan_window_resets_in_minutes_then_hours_then_at_a_time() {
+    let Some(resets) =
+        usage_sums("[-5, 0, 20000, 1500000, 3599000, 3600000, 9000000, 86399000, 86400000].map(resetsIn)")
+    else {
+        eprintln!("node isn't installed: not checked");
+        return;
+    };
+    assert_eq!(
+        resets,
+        serde_json::json!([
+            null,
+            null,
+            { "unit": "min", "n": 1 },
+            { "unit": "min", "n": 25 },
+            { "unit": "min", "n": 59 },
+            { "unit": "h", "n": 1 },
+            { "unit": "h", "n": 3 },
+            { "unit": "h", "n": 23 },
+            { "unit": "time" },
+        ])
+    );
+}
+
+#[test]
+fn usage_leads_with_money_only_when_something_cost_some() {
+    // Ollama's turns are recorded with a cost of zero: they read as their tokens, as unpriced ones do.
+    let Some(leads) =
+        usage_sums("[{ cost_micros: 1 }, { cost_micros: 0 }, { cost_micros: null }, {}, null, undefined].map(hasCost)")
+    else {
+        eprintln!("node isn't installed: not checked");
+        return;
+    };
+    assert_eq!(leads, serde_json::json!([true, false, false, false, false, false]));
+}
+
+#[test]
+fn a_model_under_two_providers_gets_its_provider_in_its_ids() {
+    let Some(keys) = usage_sums(
+        "modelKeys([{ provider: \"codex\", model: \"gpt-5\" }, { provider: \"claude_code\", model: \"claude_code/default\" },\n\
+         { provider: \"opencode\", model: \"gpt-5\" }, { provider: \"\", model: \"old/model\" }])",
+    ) else {
+        eprintln!("node isn't installed: not checked");
+        return;
+    };
+    assert_eq!(keys, serde_json::json!(["codex-gpt-5", "claude_code-default", "opencode-gpt-5", "old-model"]));
+}
+
+#[test]
+fn the_usage_switch_says_the_period_of_the_report_on_the_page() {
+    let Some(ranges) = usage_sums(
+        "[usageRange({ days: new Array(90) }, 90), usageRange({ days: new Array(30) }, 7), usageRange(null, 7), usageRange({ days: new Array(12) }, 90)]",
+    ) else {
+        eprintln!("node isn't installed: not checked");
+        return;
+    };
+    // Asked and answered; an older server's 30 days, or the report kept after a load failed; no
+    // report yet; a length that is no period.
+    assert_eq!(ranges, serde_json::json!([90, 30, 7, 90]));
+}

@@ -36,6 +36,7 @@ mod settings;
 mod shortcuts;
 mod sidebar;
 mod skills;
+pub mod spend;
 pub mod style;
 mod thread;
 pub mod time;
@@ -453,7 +454,9 @@ fn main_pane(app: &App, k: &Kit, cx: &Cx<App>, thread_here: bool) -> El {
         (Pane::Board, _) => board::view(app, k),
         (Pane::Needs, _) => needs::view(app, k),
         (Pane::Market, _) => market::view(app, k),
-        (Pane::Usage, _) => usage::view(app, k),
+        // Usage lays its parts side by side where the window has room, so it reads the window's
+        // width as layout has it: `app.width` is a frame behind on the first one.
+        (Pane::Usage, _) => usage::view(app, cx.layout_with("root", |r| r[2]).unwrap_or(app.width), k),
         // Only someone who can make agents gets the form for the first one.
         (Pane::Chat, _) if !app.core.place().can_manage() => nothing_yet(k),
         (Pane::AgentEditor | Pane::Chat, _) => agent_editor::view(app, k),

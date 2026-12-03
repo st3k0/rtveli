@@ -118,6 +118,7 @@ fn line(app: &App, i: usize, item: &Item, chosen: bool, k: &Kit) -> El {
         Target::NewChannel => glyph(&icons::HASH, k),
         Target::NewTask => glyph(&icons::LIST_TODO, k),
         Target::Settings => glyph(&icons::SETTINGS, k),
+        Target::Usage => glyph(&icons::CHART_COLUMN, k),
         Target::ToggleLeft => glyph(&icons::PANEL_LEFT, k),
         Target::ToggleRight => glyph(&icons::PANEL_RIGHT, k),
         Target::CheckUpdates => glyph(&icons::INFO, k),

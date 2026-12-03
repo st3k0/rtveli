@@ -746,6 +746,30 @@ fn anyone_reads_what_was_spent_and_only_owners_price_models() {
     assert_eq!(server.get(&server.owner, "/api/usage").0, 200);
 }
 
+/// `?days=` picks how far back the report looks: 7, 30 or 90 days, 30 when it isn't said. Each
+/// day comes with its date, and the report with the stretch before; any other number is refused,
+/// with the ones that work.
+#[test]
+fn usage_answers_for_the_days_asked_and_refuses_others() {
+    let server = server();
+    for (query, days) in [("", 30), ("?days=7", 7), ("?days=30", 30), ("?days=90", 90)] {
+        let (status, report) = server.get(&server.lela, &format!("/api/usage{query}"));
+        assert_eq!((status, report["days"].as_array().map(Vec::len)), (200, Some(days)), "{query}");
+        let today = report["days"][days - 1]["date"].as_str().unwrap();
+        assert_eq!((today.len(), today.matches('-').count()), (10, 2), "a date like 2026-11-08, not {today}");
+        assert!(report["previous"]["tokens"].is_object(), "the stretch before, {query}");
+        assert!(report["unpriced"]["input"].is_u64(), "{query}");
+    }
+    for query in ["?days=14", "?days=0", "?days=07", "?days=", "?days=week", "?days=-7"] {
+        let (status, answer) = server.get(&server.lela, &format!("/api/usage{query}"));
+        assert_eq!(
+            (status, answer["error"].as_str()),
+            (400, Some("Usage covers the last 7, 30 or 90 days.")),
+            "{query}"
+        );
+    }
+}
+
 /// Owners set budgets; an agent at its cap holds its work, the state says why, and only an owner
 /// lets one more turn through.
 #[test]

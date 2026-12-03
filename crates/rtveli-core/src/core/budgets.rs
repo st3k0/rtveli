@@ -65,9 +65,7 @@ impl Core {
         if self.held.insert(key.agent, reason.clone()).is_none()
             && let Some(conversation) = self.conversations.get_mut(&key.at())
         {
-            let text = format!(
-                "{reason} What it was asked waits: raise the budget in Settings \u{2192} Usage, or let it continue once."
-            );
+            let text = format!("{reason} What it was asked waits: raise the budget in Usage, or let it continue once.");
             if let Err(e) = conversation.push(&self.store, Author::System, MessageBody::Notice { text }) {
                 tracing::error!("could not store a notice: {e}");
             }

@@ -79,7 +79,7 @@ pub use prefs::{Accent, Prefs, TextSize, Theme};
 pub use rules::RuleForm;
 pub use secrets::{SecretAsks, SecretForm, Secrets, name_problem, scope_with, value_field};
 pub use skills::SkillForm;
-pub use spend::UsageView;
+pub use spend::{Measure, UsageForm, UsageView};
 pub use steer::Steering;
 use suggest::Suggest;
 pub use suggest::Suggestion;

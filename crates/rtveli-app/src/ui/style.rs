@@ -156,6 +156,17 @@ pub fn track(k: &Kit) -> Color {
     tone(k, 0.1)
 }
 
+/// The filled part of a bar that only measures (a share of spending): plain on purpose, so the
+/// colours stay with the meters that warn.
+pub fn measure(k: &Kit) -> Color {
+    tone(k, 0.45)
+}
+
+/// A line across a chart, behind its bars.
+pub fn gridline(k: &Kit) -> Color {
+    tone(k, 0.08)
+}
+
 /// A pane floating over another (the details over a narrow chat).
 pub fn float(e: El) -> El {
     e.shadow(8.0, 24.0, Color::BLACK.alpha(0.25))

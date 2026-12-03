@@ -36,6 +36,7 @@ pub enum Target {
     NewWorkflow,
     ImportWorkflow,
     Settings,
+    Usage,
     ToggleLeft,
     ToggleRight,
     /// Settings → About, looking for a new version.
@@ -141,6 +142,7 @@ impl App {
             (Target::NewWorkflow, tr("New workflow"), manage),
             (Target::ImportWorkflow, tr("Import a workflow…"), manage),
             (Target::Settings, tr("Settings"), true),
+            (Target::Usage, tr("Usage"), true),
             (Target::ToggleLeft, if self.left.is_open() { tr("Hide the list") } else { tr("Show the list") }, true),
             (Target::ToggleRight, if self.right_shown() { tr("Hide details") } else { tr("Show details") }, true),
             (Target::RestartToUpdate, tr("Restart to update"), self.update_ready().is_some()),
@@ -207,6 +209,7 @@ impl App {
             Target::NewWorkflow => self.new_workflow(),
             Target::ImportWorkflow => self.new_workflow_from_file(tx),
             Target::Settings => self.open_settings(),
+            Target::Usage => self.open_usage(),
             Target::ToggleLeft => self.toggle_left(),
             Target::ToggleRight => self.toggle_right(),
             Target::CheckUpdates => self.check_for_updates_in_about(),

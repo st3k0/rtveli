@@ -18,7 +18,7 @@ use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
-use rtveli_core::model::{Author, ChannelId, MessageId, Person, PersonId, Role};
+use rtveli_core::model::{Author, ChannelId, MessageId, Person, PersonId, Role, UsageRange};
 use rtveli_core::{ChannelMessages, Command, EarlierMessages, Seen, Snapshot, workflow_file};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -486,9 +486,29 @@ async fn earlier(
         .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }
 
-/// What agents spent lately, for anyone signed in; prices are the owner's to change.
-async fn usage(State(engine): State<Engine>, Me(_): Me) -> Result<Json<rtveli_core::model::UsageReport>, ApiError> {
-    let report = engine.read(|core| core.usage_report()).await.map_err(|_| gone())?;
+#[derive(Deserialize)]
+struct UsageQuery {
+    /// How many days back, today included: 7, 30 or 90. Read as text, so a wrong one is told
+    /// which are right.
+    days: Option<String>,
+}
+
+/// What agents spent over the last `days` days (30 unless said), for anyone signed in; prices
+/// are the owner's to change.
+async fn usage(
+    State(engine): State<Engine>,
+    Me(_): Me,
+    Query(query): Query<UsageQuery>,
+) -> Result<Json<rtveli_core::model::UsageReport>, ApiError> {
+    let range = match query.days {
+        None => UsageRange::default(),
+        // Exactly "7", "30" or "90": not "07", and not a number that happens to parse.
+        Some(days) => UsageRange::ALL
+            .into_iter()
+            .find(|range| range.days().to_string() == days)
+            .ok_or_else(|| ApiError(StatusCode::BAD_REQUEST, "Usage covers the last 7, 30 or 90 days.".into()))?,
+    };
+    let report = engine.read(move |core| core.usage_report(range)).await.map_err(|_| gone())?;
     report.map(Json).map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }
 
