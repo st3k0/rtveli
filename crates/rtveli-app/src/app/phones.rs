@@ -72,6 +72,12 @@ impl Phones {
     pub fn serving(&self) -> bool {
         self.sharing.is_some()
     }
+
+    /// How many times phones have been told to look again.
+    #[cfg(test)]
+    pub fn told_times(&self) -> u64 {
+        self.sharing.as_ref().map_or(0, |sharing| sharing.host.version())
+    }
 }
 
 impl App {
@@ -248,7 +254,8 @@ impl App {
     }
 
     /// Tell phones to look again when something they show may have changed: a command ran (here
-    /// or from a phone), or `news` came from agents.
+    /// or from a phone), or `news` came from agents. What only the window shows differently
+    /// (maths typeset, its browser panel, a new version of the app) isn't `news`.
     pub(super) fn tell_phones(&mut self, news: bool) {
         let (Some(sharing), Some(core)) = (&mut self.phones.sharing, self.core.local()) else { return };
         let run = core.commands_run();

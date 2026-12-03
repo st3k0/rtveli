@@ -114,6 +114,7 @@ fn scrolling_past_a_diagram_redraws_nothing() {
     // Leaving the end of the chat is news of its own (the jump button shows): past it, nothing is.
     rt.wheel(x, y, 60.0);
     frames(&mut rt);
+    super::take_no_news(&mut rt);
     let before = rt.stats.commits;
     for _ in 0..10 {
         rt.wheel(x, y, 30.0);

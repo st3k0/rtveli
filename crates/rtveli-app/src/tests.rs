@@ -49,6 +49,13 @@ fn preview(scene: fn(&mut App)) -> Runtime<App> {
     runtime(app)
 }
 
+/// Take no more of the workspace's news, for a test that counts what an input alone builds
+/// again. Maths typeset for any window is news once in every window of the program (rune-kit
+/// counts it in one place), another test's included, and news builds the window again.
+fn take_no_news(rt: &mut Runtime<App>) {
+    rt.poll = None;
+}
+
 /// Change the app's state from a test, then redraw.
 fn set(rt: &mut Runtime<App>, change: impl FnOnce(&mut App)) {
     change(&mut rt.state);
@@ -1559,6 +1566,7 @@ fn an_avatar_blinks_on_hover_without_rebuilding_the_view() {
     for _ in 0..30 {
         rt.frame(1.0 / 60.0);
     }
+    take_no_news(&mut rt);
     let commits = rt.stats.commits;
     let (x, y) = at(&rt, "agent-avatar");
     rt.pointer_move(x, y);
@@ -4787,6 +4795,36 @@ fn a_paired_phone_works_with_this_computers_agents() {
     set(&mut rt, App::stop_phones);
     let refused = ureq::get(format!("{}/api/state", link.server)).call();
     assert!(matches!(refused, Err(ureq::Error::Io(_) | ureq::Error::ConnectionFailed)), "{refused:?}");
+}
+
+/// Maths typeset for a window is that window's to draw again, not news for phones: they
+/// typeset their own, and would fetch everything again for nothing. rune-kit says maths changed
+/// to every window in the program when any of it is typeset, so another window's will do.
+#[test]
+fn maths_typeset_in_the_window_tells_phones_nothing() {
+    let mut rt = runtime(App::new(Core::in_memory(Arc::new(|| {})).unwrap()));
+    set(&mut rt, |app| app.share_with_phones("127.0.0.1:0".parse().unwrap()));
+    let told = rt.state.phones.told_times();
+
+    // From here the shared window takes no news until maths has been typeset somewhere: what
+    // this sees finish, that window hasn't seen.
+    let typeset = rune_kit::math::Client::default();
+    let mut other = preview(scenes::chat);
+    let (channel, rusa) = (other.state.selected.unwrap(), other.state.core.agents()[0].id);
+    // Maths no other test shows: typeset once, it's kept for the whole program.
+    let reply = r"The cask holds $$ V = \pi r^2 h \cdot \tfrac{7}{11} $$ litres.";
+    let event = rtveli_core::SessionEvent::MessageChunk(reply.into());
+    other.state.core.local().unwrap().apply_event(rusa, channel, event).unwrap();
+    pump(&mut other, Duration::from_secs(20), |_| typeset.changed());
+
+    assert!(rt.state.poll(), "the window draws again, with the maths");
+    assert_eq!(rt.state.phones.told_times(), told, "nothing phones show changed");
+
+    // What they do show still reaches them.
+    let spec = ChannelSpec { name: "notes".into(), topic: String::new(), members: vec![], lead: None };
+    rt.state.core.execute(Command::CreateChannel { spec }).unwrap();
+    rt.state.poll();
+    assert_eq!(rt.state.phones.told_times(), told + 1);
 }
 
 /// Settings → Workspace → Phones, by its buttons: off until switched on, a phone paired by

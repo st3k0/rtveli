@@ -586,8 +586,12 @@ impl App {
         // press followed (the card was let go over a part of it clipped away), and the next
         // press, Return on the card, is its own.
         self.workflow_editor.pressed = None;
-        let mut changed = self.serve_phones();
-        changed |= self.core.poll();
+        // What phones show too: what one of them changed, and the workspace's news.
+        let mut news = self.serve_phones();
+        news |= self.core.poll();
+        // The rest is this window's alone. Maths above all: rune-kit says it changed whenever any
+        // window's is typeset, and a phone typesets its own.
+        let mut changed = news;
         changed |= self.math.changed();
         // Agents' page tools wait for the browser panel, which is this window's.
         changed |= self.take_page_calls();
@@ -623,7 +627,7 @@ impl App {
         changed |= self.forget_answered_approvals();
         changed |= self.sync_pages();
         // Last, so what the window itself just did (marking a chat read) is told too.
-        self.tell_phones(changed);
+        self.tell_phones(news);
         // Once a frame, so every change to the workflow being edited is caught in one place.
         if self.pane == Pane::WorkflowEditor {
             changed |= self.workflow_editor.record();
